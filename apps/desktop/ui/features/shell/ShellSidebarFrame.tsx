@@ -157,27 +157,27 @@ export function ResizableSidebarFrame({
         >
           {children}
         </div>
-
-        {resizable && open && (
-          <hr
-            tabIndex={0}
-            aria-orientation="vertical"
-            aria-label={t("sidebar.resizeHandle")}
-            aria-valuemin={MIN_SIDEBAR_WIDTH}
-            aria-valuemax={maxNow}
-            aria-valuenow={sidebarWidth}
-            data-testid="sidebar-resize-handle"
-            onPointerDown={handlePointerDown}
-            onKeyDown={handleKeyDown}
-            className={cn(
-              "group absolute inset-y-0 right-0 z-20 m-0 flex h-full w-1.5 cursor-col-resize items-center justify-center border-0 bg-transparent outline-none",
-              "after:block after:h-full after:w-0.5 after:bg-transparent after:transition-colors",
-              "hover:after:bg-border-hover focus-visible:after:bg-ring",
-              dragging && "after:bg-ring",
-            )}
-          />
-        )}
       </div>
+
+      {resizable && open && (
+        <hr
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label={t("sidebar.resizeHandle")}
+          aria-valuemin={MIN_SIDEBAR_WIDTH}
+          aria-valuemax={maxNow}
+          aria-valuenow={sidebarWidth}
+          data-testid="sidebar-resize-handle"
+          onPointerDown={handlePointerDown}
+          onKeyDown={handleKeyDown}
+          className={cn(
+            "relative z-20 m-0 flex h-full w-1 shrink-0 cursor-col-resize items-center justify-center border-0 bg-transparent outline-none",
+            "after:pointer-events-none after:absolute after:inset-y-3 after:w-0.5 after:rounded-full after:bg-ring after:opacity-0 after:transition-opacity",
+            "hover:after:opacity-100 focus-visible:after:opacity-100",
+            dragging && "after:opacity-100",
+          )}
+        />
+      )}
     </TooltipProvider>
   );
 }

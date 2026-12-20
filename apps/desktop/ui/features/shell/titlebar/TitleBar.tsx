@@ -67,17 +67,23 @@ interface TitleBarProps {
   hideWindowControls?: boolean;
 }
 
-// Reusable tooltip-wrapped sidebar visibility toggle used in both collapsed and expanded header states.
-function SidebarToggleButton({
+// Unified top-left brand emblem / sidebar toggle button that cross-fades on hover/focus on Win/Linux.
+export function BrandSidebarToggleButton({
   sidebarOpen,
   shortcutLabel,
+  isMac,
   onToggle,
 }: {
   sidebarOpen: boolean;
   shortcutLabel: string;
+  isMac: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
+  const ToggleIcon = sidebarOpen
+    ? PanelLeftExpandedIcon
+    : PanelLeftCollapsedIcon;
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -85,15 +91,31 @@ function SidebarToggleButton({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon-md"
+            data-testid="brand-sidebar-toggle"
             aria-label={t("titlebar.toggleSidebar")}
             aria-pressed={sidebarOpen}
             onClick={onToggle}
-            className="text-muted-foreground"
+            className="group relative overflow-hidden rounded-lg text-foreground hover:bg-hover hover:text-foreground"
           />
         }
       >
-        {sidebarOpen ? <PanelLeftExpandedIcon /> : <PanelLeftCollapsedIcon />}
+        {isMac ? (
+          <ToggleIcon className="size-4" />
+        ) : (
+          <>
+            <span
+              aria-hidden="true"
+              className="flex size-5 items-center justify-center transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-0 group-focus-visible:opacity-0"
+            >
+              <BrandBadge />
+            </span>
+            <ToggleIcon
+              aria-hidden="true"
+              className="absolute inset-0 m-auto size-4 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 group-focus-visible:opacity-100"
+            />
+          </>
+        )}
       </TooltipTrigger>
       <AppTooltipContent side="bottom">
         <span className="text-sm">
@@ -139,7 +161,12 @@ export function TitleBar({
   ).join("+");
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-3 select-none">
+    <header
+      className={cn(
+        "flex h-12 shrink-0 items-center justify-between gap-2 border-b px-2 select-none",
+        threadChrome ? "border-border/50" : "border-transparent",
+      )}
+    >
       <div
         className={cn(
           "flex min-w-0 items-center gap-2",
@@ -154,12 +181,12 @@ export function TitleBar({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.15, ease: "easeOut" }}
-              className="flex shrink-0 items-center gap-1"
+              className="flex shrink-0 items-center gap-0.5"
             >
-              <BrandBadge />
-              <SidebarToggleButton
+              <BrandSidebarToggleButton
                 sidebarOpen={sidebarOpen}
                 shortcutLabel={sidebarShortcutLabel}
+                isMac={isMac}
                 onToggle={toggleSidebar}
               />
 
@@ -169,10 +196,10 @@ export function TitleBar({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-sm"
+                      size="icon-md"
                       aria-label={t("sidebar.newTask")}
                       onClick={() => startNewTask()}
-                      className="text-muted-foreground"
+                      className="text-foreground hover:bg-hover hover:text-foreground"
                     />
                   }
                 >
@@ -189,11 +216,11 @@ export function TitleBar({
         {threadChrome && (
           <div className="flex min-w-0 items-center gap-2 pl-1">
             {threadHasWorktree ? (
-              <FolderGit2 className="size-3.5 shrink-0 text-subtle-foreground" />
+              <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
             ) : (
-              <FolderOpen className="size-3.5 shrink-0 text-subtle-foreground" />
+              <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
             )}
-            <h1 className="truncate text-sm font-medium text-foreground">
+            <h1 className="truncate text-base font-semibold text-foreground">
               {threadChrome.title}
             </h1>
             {threadChrome.isArchived && (
@@ -241,12 +268,12 @@ export function TitleBar({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon-md"
                     aria-label={t("thread.searchToggle")}
                     aria-expanded={threadChrome.searchOpen}
                     onClick={threadChrome.onToggleSearch}
                     className={cn(
-                      "text-muted-foreground",
+                      "text-foreground hover:bg-hover hover:text-foreground",
                       threadChrome.searchOpen && "bg-selected text-foreground",
                     )}
                   />
@@ -267,14 +294,6 @@ export function TitleBar({
 
         <TitleBarHelpMenu />
 
-        {sidebarOpen && (
-          <SidebarToggleButton
-            sidebarOpen={sidebarOpen}
-            shortcutLabel={sidebarShortcutLabel}
-            onToggle={toggleSidebar}
-          />
-        )}
-
         {showTerminalToggle && onToggleTerminal && (
           <Tooltip>
             <TooltipTrigger
@@ -282,13 +301,13 @@ export function TitleBar({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-md"
                   data-testid="titlebar-toggle-terminal"
                   aria-label={t("titlebar.toggleTerminal")}
                   aria-pressed={terminalOpen}
                   onClick={onToggleTerminal}
                   className={cn(
-                    "text-muted-foreground",
+                    "text-foreground hover:bg-hover hover:text-foreground",
                     terminalOpen && "bg-selected text-foreground",
                   )}
                 />
@@ -311,13 +330,13 @@ export function TitleBar({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-md"
                   data-testid="titlebar-toggle-side-pane"
                   aria-label={t("titlebar.toggleSidePane")}
                   aria-pressed={sidePaneOpen}
                   onClick={toggleSidePane}
                   className={cn(
-                    "text-muted-foreground",
+                    "text-foreground hover:bg-hover hover:text-foreground",
                     sidePaneOpen && "bg-selected text-foreground",
                   )}
                 />

@@ -41,7 +41,7 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
-import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Collapsible } from "@/components/ui/collapsible";
@@ -106,20 +106,20 @@ function DiagnosticsCollapsibleBanner({
   return (
     <div
       data-testid="extensions-diagnostics-banner"
-      className="rounded-xl border border-border-subtle bg-warning-surface text-warning-surface-foreground"
+      className="rounded-xl border border-warning/40 bg-warning-surface text-foreground"
     >
       <Pressable
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium"
+        className="flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-left text-sm font-medium"
       >
         {expanded ? (
-          <ChevronDown className="size-3.5 shrink-0" />
+          <ChevronDown className="size-3.5 shrink-0 text-warning" />
         ) : (
-          <ChevronRight className="size-3.5 shrink-0" />
+          <ChevronRight className="size-3.5 shrink-0 text-warning" />
         )}
-        <AlertTriangle className="size-3.5 shrink-0" />
+        <AlertTriangle className="size-4 shrink-0 text-warning" />
         <span>
           {t("extensions.diagnosticsBanner", {
             errors: counts.errors,
@@ -129,7 +129,7 @@ function DiagnosticsCollapsibleBanner({
       </Pressable>
       <Collapsible open={expanded}>
         <SmoothCollapsibleContent>
-          <ul className="flex flex-col gap-1.5 border-t border-border-subtle px-4 py-3 text-xs">
+          <ul className="flex flex-col gap-1.5 border-t border-warning/20 px-4 py-3 text-sm">
             {diagnostics.map((item, index) => (
               <li
                 key={`${item.code}-${item.path ?? index}`}
@@ -191,8 +191,8 @@ function ProjectRuleRow({
         : "neutral";
 
   const content = (
-    <div className="flex min-w-0 flex-1 items-start gap-3">
-      <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
         <FileText className="size-4" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -212,7 +212,7 @@ function ProjectRuleRow({
             </StatusBadge>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <span className="truncate font-mono">{rule.displayPath}</span>
           {rule.recognizedBy.length > 0 && (
             <span>
@@ -223,7 +223,7 @@ function ProjectRuleRow({
           )}
         </div>
         {rule.diagnostic && (
-          <p className="text-xs text-destructive">{rule.diagnostic}</p>
+          <p className="text-sm text-destructive">{rule.diagnostic}</p>
         )}
       </div>
       {canOpen && (
@@ -291,10 +291,10 @@ function SkillRow({
   return (
     <div
       data-testid={`skill-row-${skill.id}`}
-      className="flex w-full items-center gap-3 px-4 py-3"
+      className="flex w-full items-center gap-3 px-4 py-3 transition-colors hover:bg-hover"
     >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
           <Sparkles className="size-4" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -333,7 +333,7 @@ function SkillRow({
               {skill.description}
             </p>
           )}
-          <span className="truncate font-mono text-xs text-subtle-foreground">
+          <span className="truncate font-mono text-sm text-subtle-foreground">
             {skill.displayPath ?? skill.sourceLabel}
           </span>
         </div>
@@ -505,9 +505,9 @@ export function RulesAndSkillsSectionBody({
         </div>
 
         <div className="flex items-center gap-2">
-          <AppInputGroup className="w-52 border-border bg-input">
+          <AppInputGroup className="h-9 w-64 rounded-xl border-input-border bg-input">
             <InputGroupAddon align="inline-start">
-              <Search className="size-3.5 text-subtle-foreground" />
+              <Search className="size-4 text-subtle-foreground" />
             </InputGroupAddon>
             <AppInputGroupInput
               type="text"
@@ -536,16 +536,19 @@ export function RulesAndSkillsSectionBody({
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-medium text-foreground">
-            {t("extensions.rulesSectionTitle")} ({filtered.rules.length})
+          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+            <span>{t("extensions.rulesSectionTitle")}</span>
+            <span className="text-sm font-normal text-muted-foreground">
+              {filtered.rules.length}
+            </span>
           </h2>
           {snapshot.rulesTruncated && (
-            <span className="text-xs text-warning-surface-foreground">
+            <span className="text-sm text-warning-surface-foreground">
               {t("extensions.rulesTruncatedHint")}
             </span>
           )}
         </div>
-        <SettingsCard className="overflow-hidden">
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface">
           {filtered.rules.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.rulesEmpty")}
@@ -559,21 +562,24 @@ export function RulesAndSkillsSectionBody({
               />
             ))
           )}
-        </SettingsCard>
+        </div>
       </section>
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-medium text-foreground">
-            {t("extensions.skillsSectionTitle")} ({filtered.skills.length})
+          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+            <span>{t("extensions.skillsSectionTitle")}</span>
+            <span className="text-sm font-normal text-muted-foreground">
+              {filtered.skills.length}
+            </span>
           </h2>
           {snapshot.skillsTruncated && (
-            <span className="text-xs text-warning-surface-foreground">
+            <span className="text-sm text-warning-surface-foreground">
               {t("extensions.skillsTruncatedHint")}
             </span>
           )}
         </div>
-        <SettingsCard className="overflow-hidden">
+        <div className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface">
           {filtered.skills.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.skillsEmpty")}
@@ -595,7 +601,7 @@ export function RulesAndSkillsSectionBody({
               />
             ))
           )}
-        </SettingsCard>
+        </div>
       </section>
     </div>
   );

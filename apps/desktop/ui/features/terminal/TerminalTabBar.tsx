@@ -22,13 +22,10 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
+import { AppTooltipContent } from "@/components/Overlays";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   formatSessionStatusLabel,
   getTerminalStatusTokens,
@@ -98,15 +95,15 @@ function TerminalHeaderIconButton({
         render={
           <Button
             type="button"
-            variant={active ? "secondary" : "ghost"}
-            size="icon-xs"
+            variant="ghost"
+            size="icon-sm"
             data-testid={testId}
             aria-label={label}
             disabled={disabled}
             onClick={onClick}
             className={cn(
               active
-                ? "bg-surface text-foreground"
+                ? "bg-selected text-foreground"
                 : "text-muted-foreground hover:text-foreground",
             )}
           />
@@ -114,9 +111,9 @@ function TerminalHeaderIconButton({
       >
         {icon}
       </TooltipTrigger>
-      <TooltipContent side="top">
+      <AppTooltipContent side="top">
         <span className="text-sm">{label}</span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }
@@ -268,7 +265,7 @@ function ActiveSessionControls({
               <Button
                 type="button"
                 variant="ghost"
-                size="xs"
+                size="sm"
                 data-testid="terminal-stop-button"
                 onClick={onStop}
                 className="gap-1 text-muted-foreground hover:text-foreground"
@@ -278,15 +275,15 @@ function ActiveSessionControls({
             <Square className="size-3" />
             <span>{t("terminal.stop")}</span>
           </TooltipTrigger>
-          <TooltipContent side="top">
+          <AppTooltipContent side="top">
             <span className="text-sm">{t("terminal.stop")}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       ) : (
         <Button
           type="button"
           variant="ghost"
-          size="xs"
+          size="sm"
           data-testid="terminal-restart-button"
           onClick={onRestart}
           className="gap-1 text-muted-foreground hover:text-foreground"
@@ -332,8 +329,8 @@ export function TerminalTabBar({
   const isReconnecting = connectionState === "reconnecting";
 
   return (
-    <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-panel px-2.5 select-none">
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+    <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-terminal-background px-2.5 select-none">
+      <div className="pamu-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         <ClosableTabs
           value={activeSession?.terminalId ?? null}
           onValueChange={onSelectTab}

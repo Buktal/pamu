@@ -5,22 +5,47 @@
  */
 
 import type { Turn } from "@pamu/contracts";
-import { ChevronRight, Square } from "lucide-react";
-import { useState } from "react";
+import { CircleStop } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { AppPopoverContent } from "@/components/Overlays";
+import { AppPopoverContent, useStatusCapsuleOpen } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { useLayoutStore } from "@/state";
 import {
   isSubagentActiveStatus,
   resolveSubagentTabTitle,
-  SUBAGENT_STATUS_LABEL_KEYS,
   type SubagentRowControls,
   SubagentStatusAvatar,
   type SubagentSummaryRowItem,
 } from "./SubagentSummaryRow";
+
+// Splits elapsed running seconds into structured i18n formatting components.
+function resolveElapsedRunningParts(
+  elapsedSeconds: number,
+):
+  | { unit: "seconds"; seconds: number }
+  | { unit: "minutes"; minutes: number; seconds: number }
+  | { unit: "hours"; hours: number; minutes: number } {
+  const safeSeconds = Math.max(0, Math.floor(elapsedSeconds));
+  if (safeSeconds < 60) {
+    return { unit: "seconds", seconds: safeSeconds };
+  }
+  const totalMinutes = Math.floor(safeSeconds / 60);
+  if (totalMinutes < 60) {
+    return {
+      unit: "minutes",
+      minutes: totalMinutes,
+      seconds: safeSeconds % 60,
+    };
+  }
+  return {
+    unit: "hours",
+    hours: Math.floor(totalMinutes / 60),
+    minutes: totalMinutes % 60,
+  };
+}
 
 export interface ActiveSubagentEntry {
   turnId: string;
@@ -60,7 +85,17 @@ export function ActiveSubagentsCapsule({
   onOpenSubagent,
 }: ActiveSubagentsCapsuleProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useStatusCapsuleOpen("active-subagents");
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!open || entries.length === 0) return;
+    setNow(Date.now());
+    const interval = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [entries.length, open]);
 
   if (entries.length === 0) {
     return null;
@@ -94,21 +129,32 @@ export function ActiveSubagentsCapsule({
             aria-label={t("subagents.activeCapsuleAria", {
               count: entries.length,
             })}
-            className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border-[0.5px] border-border bg-input/90 px-3 text-sm text-foreground backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
         <span className="flex items-center -space-x-1.5">
-          {avatarPreview.map((entry) => (
-            <SubagentStatusAvatar
+          {avatarPreview.map((entry, index) => (
+            <span
               key={entry.item.id}
-              status={entry.item.status}
-              className="size-4.5 ring-1 ring-background"
-            />
+              className="relative size-4 shrink-0"
+              style={{ zIndex: index + 1 }}
+            >
+              <SubagentStatusAvatar
+                name={entry.item.role || entry.item.name}
+                status={entry.item.status}
+                showResultBadge={false}
+                ringClassName="ring-input"
+                className="size-4 ring-1 ring-input"
+              />
+            </span>
           ))}
         </span>
-        <span className="font-medium">
-          {t("subagents.activeCapsuleLabel", { count: entries.length })}
+        <span className="whitespace-nowrap text-base text-foreground tabular-nums">
+          <span>{t("subagents.activeCapsuleShortLabel")}</span>{" "}
+          <span className="text-sm text-subtle-foreground">
+            {entries.length}
+          </span>
         </span>
       </PopoverTrigger>
 
@@ -117,18 +163,9 @@ export function ActiveSubagentsCapsule({
         align="center"
         sideOffset={8}
         data-testid="active-subagents-popover"
-        className="w-80 max-w-[calc(100vw-2rem)] gap-1.5 p-2 shadow-composer-soft"
+        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg"
       >
-        <div className="flex items-center justify-between gap-2 px-1.5 pb-1">
-          <span className="text-sm font-medium text-foreground">
-            {t("subagents.activePopoverTitle")}
-          </span>
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {entries.length}
-          </span>
-        </div>
-
-        <ul className="m-0 flex max-h-64 list-none flex-col gap-1 overflow-y-auto p-0">
+        <ul className="m-0 flex list-none flex-col gap-0 p-0">
           {entries.map((entry) => {
             const { item } = entry;
             const cancelling =
@@ -136,13 +173,32 @@ export function ActiveSubagentsCapsule({
             const showStop = Boolean(
               controls?.canCancel && item.canCancel && controls?.onCancel,
             );
-            const statusLabel = t(SUBAGENT_STATUS_LABEL_KEYS[item.status]);
+            const elapsedSeconds = Math.max(
+              0,
+              Math.floor((now - item.startedAt) / 1000),
+            );
+            const elapsedParts = resolveElapsedRunningParts(elapsedSeconds);
+            const elapsedLabel =
+              elapsedParts.unit === "seconds"
+                ? t("subagents.elapsedRunningSeconds", {
+                    seconds: elapsedParts.seconds,
+                  })
+                : elapsedParts.unit === "minutes"
+                  ? t("subagents.elapsedRunningMinutesSeconds", {
+                      minutes: elapsedParts.minutes,
+                      seconds: elapsedParts.seconds,
+                    })
+                  : t("subagents.elapsedRunningHoursMinutes", {
+                      hours: elapsedParts.hours,
+                      minutes: elapsedParts.minutes,
+                    });
+            const rowTitle = item.taskTitle?.trim() || item.name;
             return (
               <li
                 key={item.id}
                 data-testid="active-subagent-popover-row"
                 data-subagent-id={item.subagentId}
-                className="flex min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 hover:bg-surface-hover"
+                className="group relative flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 transition-colors hover:bg-hover"
               >
                 <Pressable
                   type="button"
@@ -151,53 +207,51 @@ export function ActiveSubagentsCapsule({
                   aria-label={t("subagents.openDetailAria", {
                     name: item.name,
                   })}
-                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <SubagentStatusAvatar status={item.status} />
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {item.name}
-                      </span>
-                      <span className="shrink-0 text-xs text-subtle-foreground">
-                        {statusLabel}
-                      </span>
-                    </div>
-                    {(item.summary ?? item.taskTitle) && (
-                      <span className="truncate text-xs text-muted-foreground pamu-shimmer-text">
-                        {item.summary ?? item.taskTitle}
-                      </span>
+                  className="absolute inset-0 z-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                />
+                <span className="pointer-events-none relative z-[1] flex h-5 w-4 shrink-0 items-center justify-center">
+                  <SubagentStatusAvatar
+                    name={item.role || item.name}
+                    status={item.status}
+                    showResultBadge={false}
+                  />
+                </span>
+                <div className="pointer-events-none relative z-[1] flex min-w-0 flex-1 flex-col gap-1.5">
+                  <span className="line-clamp-2 text-base leading-5 text-foreground">
+                    {rowTitle}
+                  </span>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="text-sm tabular-nums text-subtle-foreground">
+                      {elapsedLabel}
+                    </span>
+                    {showStop && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`active-subagent-stop-${item.nativeSubagentId}`}
+                        aria-label={t("subagents.stopActionAria", {
+                          name: item.name,
+                        })}
+                        disabled={cancelling}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (!cancelling) {
+                            controls?.onCancel(item.nativeSubagentId);
+                          }
+                        }}
+                        className="pointer-events-auto relative z-[2] ml-auto h-6 shrink-0 gap-1 px-1.5 text-base text-foreground hover:text-destructive"
+                      >
+                        {cancelling ? (
+                          <Spinner className="size-3" />
+                        ) : (
+                          <CircleStop className="size-3.5" />
+                        )}
+                        <span>{t("subagents.stopAction")}</span>
+                      </Button>
                     )}
                   </div>
-                  <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground" />
-                </Pressable>
-
-                {showStop && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-xs"
-                    data-testid={`active-subagent-stop-${item.nativeSubagentId}`}
-                    aria-label={t("subagents.stopActionAria", {
-                      name: item.name,
-                    })}
-                    title={t("subagents.stopActionAria", { name: item.name })}
-                    disabled={cancelling}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (!cancelling) {
-                        controls?.onCancel(item.nativeSubagentId);
-                      }
-                    }}
-                    className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-                  >
-                    {cancelling ? (
-                      <Spinner className="size-3" />
-                    ) : (
-                      <Square className="size-2.5 fill-current" />
-                    )}
-                  </Button>
-                )}
+                </div>
               </li>
             );
           })}

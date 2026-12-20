@@ -25,6 +25,7 @@ import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppTooltipContent,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
@@ -33,11 +34,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { hasMatchingBranchUpstream } from "@/features/workspace/git";
 import { PullRequestStatusPopover } from "@/features/workspace/pull-requests";
 
@@ -154,7 +151,7 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
             <Button
               type="button"
               variant="outline"
-              size="xs"
+              size="sm"
               data-testid="git-changes-push-trigger"
               disabled={guards.pushDisabled}
               onClick={props.onOpenPushDialog}
@@ -173,9 +170,9 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
             </span>
           )}
         </TooltipTrigger>
-        <TooltipContent side="bottom">
+        <AppTooltipContent side="bottom">
           <span className="text-sm">{t(guards.pushTooltipKey)}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       </Tooltip>
 
       {props.branchPullRequest ? (
@@ -187,7 +184,7 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
+                size="sm"
                 data-testid="git-changes-create-pr-trigger"
                 disabled={guards.createPrDisabled}
                 onClick={props.onOpenCreatePullRequest}
@@ -197,9 +194,9 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
             <GitPullRequest />
             <span>{t("pullRequests.createTriggerShort")}</span>
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <AppTooltipContent side="bottom">
             <span className="text-sm">{t(guards.createPrTooltipKey)}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       )}
     </>
@@ -355,7 +352,7 @@ function ChangesStageAndCommitButtons({
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
+                size="sm"
                 data-testid="git-batch-stage-action"
                 disabled={batchDisabled}
                 onClick={onBatchStageAction}
@@ -365,9 +362,9 @@ function ChangesStageAndCommitButtons({
             {isStagedSource ? <Minus /> : <Plus />}
             <span>{batchLabel}</span>
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <AppTooltipContent side="bottom">
             <span className="text-sm">{batchTooltip}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       )}
 
@@ -377,7 +374,7 @@ function ChangesStageAndCommitButtons({
             <Button
               type="button"
               variant="outline"
-              size="xs"
+              size="sm"
               data-testid="git-changes-commit-trigger"
               disabled={commitDisabled}
               onClick={onOpenCommitDialog}
@@ -387,9 +384,9 @@ function ChangesStageAndCommitButtons({
           <GitCommitHorizontal />
           <span>{t("git.commitActionShort")}</span>
         </TooltipTrigger>
-        <TooltipContent side="bottom">
+        <AppTooltipContent side="bottom">
           <span className="text-sm">{commitTooltip}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       </Tooltip>
     </>
   );
@@ -451,9 +448,9 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             >
               <RefreshCw className={cn(props.refreshing && "animate-spin")} />
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">{t("git.refresh")}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
 
           {(props.onFetchRemote ||

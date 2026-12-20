@@ -18,7 +18,7 @@ import type {
 import { formatCompactTokenCount } from "../ContextUsageButton";
 import { ThreadUsagePopoverSection } from "../ThreadUsagePopoverSection";
 
-const RING_RADIUS = 5.25;
+const RING_RADIUS = 10;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 // Maps semantic context ring tone to a foreground text class inherited by SVG stroke-current.
@@ -26,7 +26,7 @@ function ringToneClass(tone: ContextUsageRingModel["tone"]): string {
   if (tone === "critical") return "text-destructive";
   if (tone === "warning") return "text-warning";
   if (tone === "pending") return "text-subtle-foreground";
-  return "text-info";
+  return "text-muted-foreground";
 }
 
 // Maps semantic context ring tone to a Progress indicator fill class from App.css tokens.
@@ -37,7 +37,7 @@ function barToneIndicatorClass(tone: ContextUsageRingModel["tone"]): string {
     return "[&_[data-slot=progress-indicator]]:bg-warning";
   if (tone === "pending")
     return "[&_[data-slot=progress-indicator]]:bg-subtle-foreground";
-  return "[&_[data-slot=progress-indicator]]:bg-info";
+  return "[&_[data-slot=progress-indicator]]:bg-primary";
 }
 
 // Renders the refined 14px circular SVG progress ring representing reported context window occupancy.
@@ -56,28 +56,30 @@ export function ContextUsageRingIcon({
 
   return (
     <svg
-      viewBox="0 0 14 14"
+      viewBox="0 0 24 24"
       aria-hidden="true"
       className="size-3.5 -rotate-90"
       data-testid="context-usage-ring-svg"
     >
       <circle
-        cx="7"
-        cy="7"
+        cx="12"
+        cy="12"
         r={RING_RADIUS}
         fill="none"
-        strokeWidth="1.5"
-        className="stroke-current text-border"
+        strokeWidth="4"
+        opacity="0.25"
+        className={cn("stroke-current", ringToneClass(model.tone))}
       />
       <circle
-        cx="7"
-        cy="7"
+        cx="12"
+        cy="12"
         r={RING_RADIUS}
         fill="none"
-        strokeWidth="1.5"
+        strokeWidth="4"
+        opacity="0.7"
         strokeLinecap="round"
         strokeDasharray={
-          model.tone === "pending" ? "2.2 2.2" : String(RING_CIRCUMFERENCE)
+          model.tone === "pending" ? "4 4" : String(RING_CIRCUMFERENCE)
         }
         strokeDashoffset={model.tone === "pending" ? 0 : dashOffset}
         className={cn(
@@ -140,12 +142,12 @@ export function ContextUsagePopoverBody({
   return (
     <div
       data-testid="context-usage-popover"
-      className="flex w-80 flex-col gap-2.5 p-3"
+      className="flex w-80 flex-col gap-3 p-3"
     >
       {usage !== null && model !== null && usedLabel !== null && (
-        <>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-foreground">
+        <div className="space-y-2">
+          <div className="mb-3 flex min-w-0 items-center gap-3">
+            <span className="shrink-0 text-base font-medium text-foreground">
               {t("composer.contextUsageTitle")}
             </span>
             {pending && (
@@ -157,12 +159,9 @@ export function ContextUsagePopoverBody({
                 {t("composer.contextUsagePendingBadge")}
               </StatusBadge>
             )}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
             <span
               data-testid="context-usage-summary"
-              className="font-mono text-xs text-muted-foreground tabular-nums"
+              className="ml-auto shrink-0 text-right font-mono text-sm text-muted-foreground tabular-nums"
             >
               {maxLabel !== null && model.percent !== null
                 ? t("composer.contextUsageTokensRatio", {
@@ -172,23 +171,24 @@ export function ContextUsagePopoverBody({
                   })
                 : t("composer.contextUsageTokensOnly", { used: usedLabel })}
             </span>
-            {model.ratio !== null && (
-              <Progress
-                value={Math.round(model.ratio * 100)}
-                aria-label={t("composer.contextUsageTitle")}
-                className={cn(
-                  "w-full gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:transition-[width]",
-                  barToneIndicatorClass(model.tone),
-                )}
-              />
-            )}
-            {pending && (
-              <p className="text-xs leading-snug text-subtle-foreground">
-                {t("composer.contextUsagePendingHint")}
-              </p>
-            )}
           </div>
-        </>
+
+          {model.ratio !== null && (
+            <Progress
+              value={Math.round(model.ratio * 100)}
+              aria-label={t("composer.contextUsageTitle")}
+              className={cn(
+                "w-full gap-0 [&_[data-slot=progress-track]]:h-2 [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:min-w-2 [&_[data-slot=progress-indicator]]:transition-[width]",
+                barToneIndicatorClass(model.tone),
+              )}
+            />
+          )}
+          {pending && (
+            <p className="text-sm leading-snug text-subtle-foreground">
+              {t("composer.contextUsagePendingHint")}
+            </p>
+          )}
+        </div>
       )}
 
       {compactSupported && (

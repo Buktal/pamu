@@ -9,20 +9,24 @@ import { cn } from "cn";
 import {
   AlertCircle,
   Brain,
+  ChevronDown,
+  ChevronRight,
+  CircleStop,
   Info,
   ListTodo,
-  Square,
   Wrench,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cancelSubagent } from "@/agent/client";
 import { useThreadProjection } from "@/agent/projection";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { MarkdownContent } from "@/components/markdown";
+import { SmoothCollapsibleContent } from "@/components/motion";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import { Collapsible } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { appToast, type SubagentSidePaneTab } from "@/state";
 import {
@@ -32,6 +36,9 @@ import {
   type SubagentSummaryRowItem,
 } from "./SubagentSummaryRow";
 import { ToolKindIcon, ToolProgressBar } from "./ToolCallRow";
+
+const PROMPT_COLLAPSE_THRESHOLD_PX = 121;
+const PROMPT_COLLAPSED_HEIGHT_PX = 120;
 
 // Resolves the live or persisted `TurnItem::SubagentSummary` matching one open subagent tab.
 export function findSubagentSummaryInSnapshot(
@@ -64,7 +71,78 @@ export function findSubagentSummaryInSnapshot(
   return null;
 }
 
-// Renders one bounded read-only subagent trace entry using existing Markdown and tool styling.
+// Renders a right-aligned delegated prompt bubble with 120px long-message collapse matching user turns.
+function SubagentPromptBubble({ prompt }: { prompt: string }) {
+  const { t } = useTranslation();
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [collapsible, setCollapsible] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  useLayoutEffect(() => {
+    const node = contentRef.current;
+    if (!node || prompt.length === 0) {
+      setCollapsible(false);
+      return;
+    }
+    const measure = () => {
+      setCollapsible(node.scrollHeight > PROMPT_COLLAPSE_THRESHOLD_PX);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [prompt]);
+
+  const collapsed = collapsible && !expanded;
+
+  return (
+    <div className="flex w-full justify-end">
+      <div className="relative max-w-[min(100%,32rem)] rounded-xl rounded-tr-xs border border-border bg-message-user px-3.5 py-2.5 text-base leading-[1.6] text-foreground">
+        <div
+          ref={contentRef}
+          style={
+            collapsed
+              ? { maxHeight: `${PROMPT_COLLAPSED_HEIGHT_PX}px` }
+              : undefined
+          }
+          className={cn(
+            "whitespace-pre-wrap break-words transition-[max-height] duration-300 ease-out motion-reduce:transition-none",
+            collapsed && "overflow-hidden pamu-user-bubble-collapsed-mask",
+          )}
+        >
+          {prompt}
+        </div>
+        {collapsible && (
+          <div className="mt-1 flex justify-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-expanded={expanded}
+              aria-label={
+                expanded
+                  ? t("thread.collapseUserMessage")
+                  : t("thread.expandUserMessage")
+              }
+              onClick={() => setExpanded((prev) => !prev)}
+              className="size-6 rounded-full text-muted-foreground hover:bg-hover hover:text-foreground"
+            >
+              <ChevronDown
+                className={cn(
+                  "size-3.5 transition-transform duration-200 motion-reduce:transition-none",
+                  expanded && "rotate-180",
+                )}
+              />
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Renders one bounded read-only subagent trace entry using compact timeline disclosures and Markdown.
 function SubagentTraceEntryCard({
   entry,
   streaming,
@@ -73,6 +151,7 @@ function SubagentTraceEntryCard({
   streaming: boolean;
 }) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(() => Boolean(entry.error));
 
   if (entry.kind === "assistant_text") {
     return (
@@ -97,94 +176,160 @@ function SubagentTraceEntryCard({
   }
 
   if (entry.kind === "reasoning") {
+    const previewLine = entry.text
+      ?.split(/\r?\n/)
+      .find((l) => l.trim())
+      ?.trim();
     return (
-      <div
+      <Collapsible
+        open={open}
+        onOpenChange={setOpen}
         data-testid="subagent-trace-entry"
         data-trace-kind="reasoning"
-        className="flex flex-col gap-1 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-sm text-muted-foreground"
+        className="flex flex-col gap-1"
       >
-        <div className="flex items-center gap-1.5 text-xs font-medium text-subtle-foreground">
-          <Brain className="size-3.5 shrink-0" />
-          <span>{entry.title ?? t("thread.reasoningLabel")}</span>
-        </div>
+        <Pressable
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+          className="group/trace inline-flex w-fit max-w-full cursor-pointer items-center gap-2 rounded-md py-0.5 text-left text-base text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Brain className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/trace:text-foreground" />
+          <span
+            className={cn(
+              "shrink-0",
+              streaming && !entry.completed && "pamu-shimmer-text",
+            )}
+          >
+            {entry.title ?? t("thread.reasoningLabel")}
+          </span>
+          {!open && previewLine && (
+            <span className="min-w-0 truncate text-subtle-foreground">
+              {previewLine}
+            </span>
+          )}
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
+              open
+                ? "rotate-90 opacity-100"
+                : "opacity-0 group-hover/trace:opacity-100 group-focus-visible/trace:opacity-100",
+            )}
+          />
+        </Pressable>
         {entry.text && (
-          <div className="whitespace-pre-wrap break-words">{entry.text}</div>
+          <SmoothCollapsibleContent>
+            <div className="ml-2 border-l border-border pl-4 text-sm whitespace-pre-wrap break-words text-muted-foreground">
+              {entry.text}
+            </div>
+          </SmoothCollapsibleContent>
         )}
-      </div>
+      </Collapsible>
     );
   }
 
   if (entry.kind === "tool_call") {
     const running = entry.status === "running" && !entry.completed;
     const failed = entry.status === "failed";
+    const hasDetails = Boolean(
+      entry.inputPreview || entry.output || entry.error || entry.truncated,
+    );
     return (
-      <div
+      <Collapsible
+        open={open}
+        onOpenChange={setOpen}
         data-testid="subagent-trace-entry"
         data-trace-kind="tool_call"
-        className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-2.5 text-sm"
+        className="flex flex-col gap-1"
       >
         <div className="flex min-w-0 items-center gap-2">
-          {entry.toolKind ? (
-            <ToolKindIcon
-              kind={entry.toolKind}
-              className={cn(
-                "text-subtle-foreground",
-                failed && "text-destructive",
-              )}
-            />
-          ) : (
-            <Wrench className="size-3.5 shrink-0 text-subtle-foreground" />
-          )}
-          <span
+          <Pressable
+            type="button"
+            disabled={!hasDetails}
+            aria-expanded={hasDetails ? open : undefined}
+            onClick={() => {
+              if (hasDetails) setOpen((prev) => !prev);
+            }}
             className={cn(
-              "min-w-0 flex-1 truncate font-medium text-foreground",
-              running && "pamu-shimmer-text",
+              "group/trace inline-flex min-w-0 max-w-full items-center gap-2 rounded-md py-0.5 text-left text-base text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              hasDetails
+                ? "cursor-pointer hover:text-foreground"
+                : "cursor-default",
             )}
           >
-            {entry.title ?? entry.toolName ?? t("thread.toolKindOther")}
-          </span>
-          {entry.status && (
-            <StatusBadge
-              tone={
+            {entry.toolKind ? (
+              <ToolKindIcon
+                kind={entry.toolKind}
+                className={cn(
+                  "size-4 text-subtle-foreground transition-colors group-hover/trace:text-foreground",
+                  failed &&
+                    "text-destructive group-hover/trace:text-destructive",
+                )}
+              />
+            ) : (
+              <Wrench
+                className={cn(
+                  "size-4 shrink-0 text-subtle-foreground",
+                  failed && "text-destructive",
+                )}
+              />
+            )}
+            <span
+              className={cn(
+                "min-w-0 truncate",
                 failed
-                  ? "destructive"
-                  : entry.status === "completed"
-                    ? "success"
-                    : "neutral"
-              }
+                  ? "text-destructive"
+                  : "text-muted-foreground group-hover/trace:text-foreground",
+                running && "pamu-shimmer-text",
+              )}
             >
-              {entry.status === "failed"
-                ? t("thread.toolStatusFailed")
-                : entry.status === "interrupted"
-                  ? t("thread.toolStatusInterrupted")
-                  : entry.status === "completed"
-                    ? t("thread.planCapsuleCompleted")
-                    : t("thread.planCapsuleRunning")}
-            </StatusBadge>
-          )}
+              {entry.title ?? entry.toolName ?? t("thread.toolKindOther")}
+            </span>
+            {failed && (
+              <span className="shrink-0 text-sm text-destructive">
+                {t("thread.toolStatusFailed")}
+              </span>
+            )}
+            {hasDetails && (
+              <ChevronRight
+                className={cn(
+                  "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
+                  open
+                    ? "rotate-90 opacity-100"
+                    : "opacity-0 group-hover/trace:opacity-100 group-focus-visible/trace:opacity-100",
+                )}
+              />
+            )}
+          </Pressable>
+          {running && <ToolProgressBar testId="subagent-trace-tool-progress" />}
         </div>
-        {running && <ToolProgressBar testId="subagent-trace-tool-progress" />}
-        {entry.inputPreview && (
-          <pre className="pamu-code-body m-0 max-h-36 overflow-auto rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-foreground">
-            {entry.inputPreview}
-          </pre>
+        {hasDetails && (
+          <SmoothCollapsibleContent>
+            <div className="ml-2 flex flex-col gap-1.5 border-l border-border pl-4">
+              {entry.inputPreview && (
+                <pre className="pamu-code-body m-0 max-h-36 overflow-auto rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-foreground">
+                  {entry.inputPreview}
+                </pre>
+              )}
+              {entry.output && (
+                <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-muted-foreground">
+                  {entry.output}
+                </pre>
+              )}
+              {entry.error && (
+                <div className="rounded-lg border border-destructive bg-destructive-surface px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words text-destructive-surface-foreground">
+                  {entry.error}
+                </div>
+              )}
+              {entry.truncated && (
+                <span className="text-xs text-subtle-foreground">
+                  {t("subagents.detailTruncatedNotice")}
+                </span>
+              )}
+            </div>
+          </SmoothCollapsibleContent>
         )}
-        {entry.output && (
-          <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-muted-foreground">
-            {entry.output}
-          </pre>
-        )}
-        {entry.error && (
-          <div className="rounded-lg border border-destructive bg-destructive-surface px-2.5 py-1.5 text-xs whitespace-pre-wrap break-words text-destructive-surface-foreground">
-            {entry.error}
-          </div>
-        )}
-        {entry.truncated && (
-          <span className="text-xs text-subtle-foreground">
-            {t("subagents.detailTruncatedNotice")}
-          </span>
-        )}
-      </div>
+      </Collapsible>
     );
   }
 
@@ -193,9 +338,9 @@ function SubagentTraceEntryCard({
       <div
         data-testid="subagent-trace-entry"
         data-trace-kind="plan_update"
-        className="flex items-start gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm text-muted-foreground"
+        className="flex items-start gap-2 py-0.5 text-base text-muted-foreground"
       >
-        <ListTodo className="mt-0.5 size-3.5 shrink-0 text-subtle-foreground" />
+        <ListTodo className="mt-1 size-4 shrink-0 text-subtle-foreground" />
         <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">
           {entry.text ?? entry.title ?? t("thread.planUpdateRowLabel")}
         </div>
@@ -208,6 +353,7 @@ function SubagentTraceEntryCard({
       tone="destructive"
       density="compact"
       data-testid="subagent-trace-entry"
+      data-trace-kind="error"
       icon={<AlertCircle />}
       title={entry.title ?? t("subagents.failureLabel")}
       description={entry.error ?? entry.text ?? undefined}
@@ -241,57 +387,55 @@ export function SubagentDetailPaneContent({
       data-detailed-stream={item.hasDetailedStream ? "true" : "false"}
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border-subtle bg-panel px-4 py-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <SubagentStatusAvatar status={item.status} className="mt-0.5" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="truncate text-sm font-semibold text-foreground">
-                {item.name}
-              </span>
-              {item.role && (
-                <StatusBadge tone="neutral">{item.role}</StatusBadge>
-              )}
-              <StatusBadge
-                tone={
-                  item.status === "failed"
-                    ? "destructive"
-                    : item.status === "completed"
-                      ? "success"
-                      : isActive
-                        ? "info"
-                        : "neutral"
-                }
-              >
-                {statusLabel}
-              </StatusBadge>
-              <StatusBadge tone="neutral">
-                {t("subagents.detailReadOnlyBadge")}
-              </StatusBadge>
-            </div>
-            {item.taskTitle && (
-              <p className="m-0 text-sm text-muted-foreground break-words">
-                {item.taskTitle}
-              </p>
-            )}
-          </div>
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 bg-background px-5 py-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <SubagentStatusAvatar
+            name={item.role || item.name}
+            status={item.status}
+          />
+          <span className="truncate text-base font-medium text-foreground">
+            {item.taskTitle || item.name}
+          </span>
+          {item.taskTitle && item.name && item.taskTitle !== item.name && (
+            <span className="shrink-0 truncate text-sm text-subtle-foreground">
+              {item.name}
+            </span>
+          )}
+          <StatusBadge
+            tone={
+              item.status === "failed"
+                ? "destructive"
+                : item.status === "completed"
+                  ? "success"
+                  : isActive
+                    ? "info"
+                    : "neutral"
+            }
+            shape="pill"
+            className="border-transparent"
+          >
+            {statusLabel}
+          </StatusBadge>
+          <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-xs text-subtle-foreground">
+            {t("subagents.detailReadOnlyBadge")}
+          </span>
         </div>
 
         {showStop && (
           <Button
             type="button"
-            variant="outline"
-            size="xs"
+            variant="ghost"
+            size="sm"
             data-testid="subagent-detail-stop-button"
             aria-label={t("subagents.stopActionAria", { name: item.name })}
             disabled={cancelling}
             onClick={onCancel}
-            className="shrink-0 gap-1 text-muted-foreground hover:text-destructive"
+            className="h-7 shrink-0 gap-1 px-2 text-base text-muted-foreground hover:text-destructive"
           >
             {cancelling ? (
-              <Spinner className="size-3" />
+              <Spinner className="size-3.5" />
             ) : (
-              <Square className="size-2.5 fill-current" />
+              <CircleStop className="size-3.5" />
             )}
             <span>
               {cancelling
@@ -302,86 +446,79 @@ export function SubagentDetailPaneContent({
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
-        {item.promptPreview && (
-          <section className="flex flex-col gap-1 rounded-xl border border-border-subtle bg-surface px-3 py-2.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              {t("subagents.promptLabel")}
-            </span>
-            <p className="m-0 text-sm whitespace-pre-wrap break-words text-foreground">
-              {item.promptPreview}
-            </p>
-          </section>
-        )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+          {item.promptPreview && (
+            <SubagentPromptBubble prompt={item.promptPreview} />
+          )}
 
-        {item.error && (
-          <StatusAlert
-            tone="destructive"
-            density="compact"
-            data-testid="subagent-detail-error"
-            icon={<AlertCircle />}
-            title={t("subagents.failureLabel")}
-            description={item.error}
-          />
-        )}
-
-        {!item.hasDetailedStream && item.traceItems.length === 0 ? (
-          <div className="flex flex-col gap-2">
+          {item.error && (
             <StatusAlert
-              tone="neutral"
+              tone="destructive"
               density="compact"
-              data-testid="subagent-summary-only-notice"
-              icon={<Info className="text-info" />}
-              description={t("subagents.detailSummaryOnlyNotice")}
+              data-testid="subagent-detail-error"
+              icon={<AlertCircle />}
+              title={t("subagents.failureLabel")}
+              description={item.error}
             />
-            {item.summary && (
-              <div className="rounded-xl border border-border-subtle bg-surface px-3 py-2.5 text-sm whitespace-pre-wrap break-words text-muted-foreground">
-                {item.summary}
-              </div>
-            )}
-          </div>
-        ) : (
-          <section className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("subagents.detailTraceSectionTitle")}
-              </span>
-              {item.summary && isActive && (
-                <span className="truncate text-xs text-subtle-foreground pamu-shimmer-text">
-                  {item.summary}
-                </span>
-              )}
-            </div>
+          )}
 
-            {item.traceOmittedCount > 0 && (
+          {!item.hasDetailedStream && item.traceItems.length === 0 ? (
+            <div className="flex flex-col gap-2.5">
               <StatusAlert
                 tone="neutral"
                 density="compact"
-                data-testid="subagent-trace-omitted-notice"
-                icon={<Info className="text-muted-foreground" />}
-                description={t("subagents.detailTraceOmittedNotice", {
-                  count: item.traceOmittedCount,
-                })}
+                data-testid="subagent-summary-only-notice"
+                icon={<Info className="text-info" />}
+                description={t("subagents.detailSummaryOnlyNotice")}
               />
-            )}
+              {item.summary && (
+                <div className="rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-base whitespace-pre-wrap break-words text-muted-foreground">
+                  {item.summary}
+                </div>
+              )}
+            </div>
+          ) : (
+            <section className="flex flex-col gap-2.5">
+              {item.traceOmittedCount > 0 && (
+                <StatusAlert
+                  tone="neutral"
+                  density="compact"
+                  data-testid="subagent-trace-omitted-notice"
+                  icon={<Info className="text-muted-foreground" />}
+                  description={t("subagents.detailTraceOmittedNotice", {
+                    count: item.traceOmittedCount,
+                  })}
+                />
+              )}
 
-            {item.traceItems.length === 0 ? (
-              <p className="m-0 py-4 text-center text-sm text-subtle-foreground">
-                {t("subagents.detailEmptyTraceHint")}
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2.5">
-                {item.traceItems.map((entry) => (
-                  <SubagentTraceEntryCard
-                    key={entry.itemId}
-                    entry={entry}
-                    streaming={isActive}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        )}
+              {item.traceItems.length === 0 ? (
+                <p className="m-0 py-4 text-center text-base text-subtle-foreground">
+                  {t("subagents.detailEmptyTraceHint")}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {item.traceItems.map((entry) => (
+                    <SubagentTraceEntryCard
+                      key={entry.itemId}
+                      entry={entry}
+                      streaming={isActive}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {isActive && (
+            <div className="flex items-center gap-2 py-1 text-base text-subtle-foreground">
+              <Spinner className="size-3.5 shrink-0" />
+              <span className="truncate pamu-shimmer-text pamu-shimmer-text-subtle">
+                {item.summary || statusLabel}
+              </span>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

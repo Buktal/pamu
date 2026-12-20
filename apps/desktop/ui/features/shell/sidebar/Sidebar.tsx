@@ -29,14 +29,13 @@ import { previewThreadDelete } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
 import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
+import { ScrollFadeViewport } from "@/components/motion";
+import { AppTooltipContent } from "@/components/Overlays";
 import { ThreadDeleteDialog } from "@/components/thread-dialogs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useProviderInstances } from "@/features/providers";
 import { openNativeSessionImportDialog } from "@/features/providers/session-import";
+import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
@@ -59,7 +58,12 @@ import {
 } from "@/features/workspace";
 import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
-import { useDialogStore, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  useDialogStore,
+  useLayoutStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 
 // Selects the icon representing the currently active theme preference.
@@ -84,6 +88,8 @@ export function Sidebar() {
   const setSearchDialogOpen = useDialogStore(
     (state) => state.setSearchDialogOpen,
   );
+  const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
+  const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const theme = useSettingsStore((state) => state.settings.theme);
   const cycleTheme = useSettingsStore((state) => state.cycleTheme);
 
@@ -105,6 +111,10 @@ export function Sidebar() {
   );
 
   const isMac = platform === "macos";
+  const sidebarToggleShortcut = formatShortcutKeys(
+    getShortcutSpec("toggle-sidebar"),
+    platform,
+  ).join(isMac ? "" : "+");
   const newTaskShortcut = formatShortcutKeys(
     getShortcutSpec("new-task"),
     platform,
@@ -208,26 +218,31 @@ export function Sidebar() {
       <div
         data-tauri-drag-region
         className={cn(
-          "flex h-12 shrink-0 items-center gap-2 px-3.5 transition-opacity duration-150 motion-reduce:transition-none",
+          "flex h-12 shrink-0 items-center gap-1 px-3 transition-opacity duration-150 motion-reduce:transition-none",
           isMac && "pl-20",
         )}
       >
-        <BrandBadge />
+        <BrandSidebarToggleButton
+          sidebarOpen={sidebarOpen}
+          shortcutLabel={sidebarToggleShortcut}
+          isMac={isMac}
+          onToggle={toggleSidebar}
+        />
       </div>
 
-      <div className="flex flex-col gap-0.5 px-2.5 pb-2.5">
+      <div className="flex flex-col gap-1 px-2 py-3">
         <div className="flex items-center gap-1">
           <Button
             type="button"
             variant="ghost"
             onClick={() => startNewTask()}
-            className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
           >
             <span className="flex min-w-0 items-center gap-2">
-              <PlusCircle className="size-4 shrink-0 text-muted-foreground" />
+              <PlusCircle className="size-4 shrink-0 text-sidebar-foreground" />
               <span className="truncate">{t("sidebar.newTask")}</span>
             </span>
-            <span className="font-mono text-xs text-subtle-foreground">
+            <span className="font-sans text-xs font-normal text-subtle-foreground">
               {newTaskShortcut}
             </span>
           </Button>
@@ -255,36 +270,18 @@ export function Sidebar() {
                 />
               }
             >
-              <Download className="size-4" />
+              <Download className="size-3.5" />
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">{t("sessionImport.entryAction")}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         </div>
-
-        <Button
-          type="button"
-          variant="ghost"
-          data-testid="sidebar-search-button"
-          onClick={() => setSearchDialogOpen(true)}
-          className="h-8 w-full justify-between rounded-lg px-2.5 font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-        >
-          <span className="flex items-center gap-2">
-            <Search className="size-4 text-muted-foreground" />
-            <span>{t("sidebar.searchButton")}</span>
-          </span>
-          <span className="font-mono text-xs text-subtle-foreground">
-            {searchShortcut}
-          </span>
-        </Button>
       </div>
 
-      <div className="mx-3 h-px bg-border-subtle" />
-
-      <div className="flex min-h-0 flex-1 flex-col px-2.5 pt-3">
-        <div className="flex items-center justify-between px-2 pb-2">
-          <span className="text-sm font-medium text-muted-foreground">
+      <div className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3">
+        <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-2">
+          <span className="min-w-0 flex-1 truncate px-2.5 text-base font-medium text-muted-foreground">
             {t("sidebar.threadListHeading")}
           </span>
           <div className="flex items-center gap-0.5">
@@ -294,19 +291,19 @@ export function Sidebar() {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     disabled={!hostActionsAvailable}
                     aria-label={t("sidebar.openWorkspace")}
                     onClick={() => void openWorkspaceWithPicker()}
-                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
                   />
                 }
               >
-                <FolderPlus />
+                <FolderPlus className="size-3.5" />
               </TooltipTrigger>
-              <TooltipContent side="bottom">
+              <AppTooltipContent side="bottom">
                 <span className="text-sm">{t("sidebar.openWorkspace")}</span>
-              </TooltipContent>
+              </AppTooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -315,40 +312,42 @@ export function Sidebar() {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     data-testid="sidebar-search-trigger"
                     aria-label={t("sidebar.searchToggle")}
                     aria-expanded={searchDialogOpen}
                     onClick={() => setSearchDialogOpen(true)}
-                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
                   />
                 }
               >
-                <Search />
+                <Search className="size-3.5" />
               </TooltipTrigger>
-              <TooltipContent side="bottom">
-                <span className="text-sm">{t("sidebar.searchToggle")}</span>
-              </TooltipContent>
+              <AppTooltipContent side="bottom">
+                <span className="text-sm">
+                  {t("sidebar.searchToggle")} ({searchShortcut})
+                </span>
+              </AppTooltipContent>
             </Tooltip>
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1">
-          <div className="px-1.5 pb-1.5 text-xs font-medium text-subtle-foreground">
+        <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col">
+          <div className="ml-2 mr-1 flex h-7 shrink-0 items-center px-2.5 text-base font-medium text-subtle-foreground">
             {t("sidebar.projectsGroup")}
           </div>
 
           {grouped.groups.length === 0 ? (
-            <div className="flex flex-col gap-2 px-1.5 py-2">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <FolderOpen className="size-3.5 text-subtle-foreground" />
+            <div className="flex flex-col gap-2 px-4 py-2">
+              <div className="flex items-center gap-2 text-base text-muted-foreground">
+                <FolderOpen className="size-4 text-subtle-foreground" />
                 <span>{t("sidebar.emptyTitle")}</span>
               </div>
-              <p className="pl-5 text-sm text-subtle-foreground">
+              <p className="pl-6 text-sm text-subtle-foreground">
                 {t("sidebar.emptyDescription")}
               </p>
               {hostActionsAvailable && (
-                <div className="pl-5 pt-1">
+                <div className="pl-6 pt-1">
                   <Button
                     type="button"
                     variant="outline"
@@ -421,38 +420,36 @@ export function Sidebar() {
               })}
             </div>
           )}
-        </div>
+        </ScrollFadeViewport>
       </div>
 
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-medium text-muted-foreground">
-            P
-          </span>
-          <span className="truncate text-sm font-medium text-sidebar-foreground">
+      <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-4 pr-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <BrandBadge className="size-6" />
+          <span className="truncate text-base font-medium text-sidebar-foreground">
             {t("sidebar.localLabel")}
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-1.5">
           <Tooltip>
             <TooltipTrigger
               render={
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-lg"
                   aria-label={t("sidebar.quickTheme")}
                   onClick={() => void cycleTheme()}
-                  className="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                 />
               }
             >
               <ThemeIcon theme={theme} />
             </TooltipTrigger>
-            <TooltipContent side="top">
+            <AppTooltipContent side="top">
               <span className="text-sm">{t("sidebar.quickTheme")}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -461,18 +458,18 @@ export function Sidebar() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-lg"
                   aria-label={t("sidebar.settings")}
                   onClick={() => setActiveView("settings")}
-                  className="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                 />
               }
             >
               <Settings />
             </TooltipTrigger>
-            <TooltipContent side="top">
+            <AppTooltipContent side="top">
               <span className="text-sm">{t("sidebar.settings")}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         </div>
       </div>

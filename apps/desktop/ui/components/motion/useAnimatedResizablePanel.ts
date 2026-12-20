@@ -38,6 +38,7 @@ function startPanelFlexTransition(element: HTMLElement, onSettled: () => void) {
     }
     element.classList.remove(...TRANSITION_CLASSES);
     element.style.removeProperty("--pamu-pane-locked-width");
+    element.style.removeProperty("--pamu-pane-locked-height");
     onSettled();
   };
   return {
@@ -104,19 +105,50 @@ export function useAnimatedResizablePanel({
     if (shouldAnimate) {
       setIsAnimating(true);
     }
+    const lockAxis = (targetPct: number) => {
+      const parent = element?.parentElement;
+      if (!element || !parent || targetPct <= 0) return;
+      const panels = Array.from(
+        parent.querySelectorAll<HTMLElement>(":scope > [data-panel]"),
+      );
+      if (orientation === "horizontal") {
+        const groupWidth = panels.reduce(
+          (sum, node) => sum + node.offsetWidth,
+          0,
+        );
+        if (groupWidth > 0) {
+          element.style.setProperty(
+            "--pamu-pane-locked-width",
+            `${Math.round((groupWidth * targetPct) / 100)}px`,
+          );
+        }
+      } else {
+        const groupHeight = panels.reduce(
+          (sum, node) => sum + node.offsetHeight,
+          0,
+        );
+        if (groupHeight > 0) {
+          element.style.setProperty(
+            "--pamu-pane-locked-height",
+            `${Math.round((groupHeight * targetPct) / 100)}px`,
+          );
+        }
+      }
+    };
+
+    if (shouldAnimate && open) {
+      const parsedPct = Number.parseFloat(expandedSizeRef.current);
+      if (Number.isFinite(parsedPct) && parsedPct > 0) {
+        lockAxis(parsedPct);
+      }
+    }
+
     const transition =
       shouldAnimate && element
         ? startPanelFlexTransition(element, () => setIsAnimating(false))
         : null;
 
     const rafId = window.requestAnimationFrame(() => {
-      const parent = element?.parentElement;
-      const groupWidth =
-        transition && orientation === "horizontal" && parent
-          ? Array.from(
-              parent.querySelectorAll<HTMLElement>(":scope > [data-panel]"),
-            ).reduce((sum, node) => sum + node.offsetWidth, 0)
-          : 0;
       const prevPct = panel.getSize().asPercentage;
       if (open) {
         panel.resize(expandedSizeRef.current);
@@ -124,13 +156,8 @@ export function useAnimatedResizablePanel({
         panel.collapse();
       }
       if (transition && element) {
-        if (orientation === "horizontal" && groupWidth > 0) {
-          const targetPct = open ? panel.getSize().asPercentage : prevPct;
-          element.style.setProperty(
-            "--pamu-pane-locked-width",
-            `${Math.max(0, (groupWidth * targetPct) / 100)}px`,
-          );
-        }
+        const targetPct = open ? panel.getSize().asPercentage : prevPct;
+        lockAxis(targetPct);
         transition.settle();
       }
     });

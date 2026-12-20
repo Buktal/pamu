@@ -67,3 +67,44 @@ export function buildHeatmapGrid(
   }
   return weeks;
 }
+
+export interface HeatmapMonthSpan {
+  key: string;
+  label: string;
+  span: number;
+}
+
+// Groups consecutive heatmap week columns into up to 12 visible localized month spans.
+export function buildHeatmapMonthSpans(
+  weeks: readonly (readonly HeatmapCell[])[],
+  locale: string,
+): HeatmapMonthSpan[] {
+  if (weeks.length === 0) return [];
+  const formatter = new Intl.DateTimeFormat(locale, { month: "short" });
+  const spans: { key: string; label: string; span: number }[] = [];
+
+  for (const week of weeks) {
+    const first = week[0];
+    if (!first) continue;
+    const [yStr, mStr] = first.date.split("-");
+    const year = Number(yStr);
+    const month = Number(mStr);
+    const key = `${year}-${month}`;
+    const prev = spans[spans.length - 1];
+    if (prev && prev.key === key) {
+      prev.span += 1;
+    } else {
+      const label =
+        Number.isFinite(year) && Number.isFinite(month)
+          ? formatter.format(new Date(year, month - 1, 1))
+          : "";
+      spans.push({ key, label, span: 1 });
+    }
+  }
+
+  // Keep at most 12 visible month labels while preserving total grid column spans.
+  const overflowCount = Math.max(0, spans.length - 12);
+  return spans.map((item, idx) =>
+    idx < overflowCount ? { ...item, label: "" } : item,
+  );
+}

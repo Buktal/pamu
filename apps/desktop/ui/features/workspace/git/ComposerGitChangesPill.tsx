@@ -9,7 +9,7 @@ import { CloudUpload, FileDiff, GitPullRequest } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, type PressableProps } from "@/components/Button";
-import { AppPopoverContent } from "@/components/Overlays";
+import { AppPopoverContent, useStatusCapsuleOpen } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useLayoutStore } from "@/state";
 import {
@@ -69,21 +69,21 @@ function ComposerGitPillTriggerContent({
   if (isDirty) {
     return (
       <>
-        <FileDiff className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="font-medium">
+        <FileDiff className="size-4 shrink-0 text-muted-foreground" />
+        <span className="font-normal">
           {t("git.composerPillChangedFiles", { count: fileCount })}
         </span>
-        <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums">
+        <span className="inline-flex items-center gap-1 text-sm tabular-nums">
           <span className="text-git-added">+{totalAdditions}</span>
           <span className="text-git-deleted">-{totalDeletions}</span>
         </span>
         {aheadCount > 0 && (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          <span className="text-sm tabular-nums text-muted-foreground">
             {t("git.composerPillAheadBadge", { count: aheadCount })}
           </span>
         )}
         {openPr && (
-          <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-muted-foreground">
+          <span className="inline-flex items-center gap-1 text-sm tabular-nums text-muted-foreground">
             <span>
               {t("git.composerPillPrBadge", { number: openPr.number })}
             </span>
@@ -97,12 +97,12 @@ function ComposerGitPillTriggerContent({
   if (aheadCount > 0) {
     return (
       <>
-        <CloudUpload className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="font-medium">
+        <CloudUpload className="size-4 shrink-0 text-muted-foreground" />
+        <span className="font-normal">
           {t("git.composerPillCommitsToPush", { count: aheadCount })}
         </span>
         {openPr && (
-          <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-muted-foreground">
+          <span className="inline-flex items-center gap-1 text-sm tabular-nums text-muted-foreground">
             <span>
               {t("git.composerPillPrBadge", { number: openPr.number })}
             </span>
@@ -117,12 +117,12 @@ function ComposerGitPillTriggerContent({
 
   return (
     <>
-      <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="font-mono text-sm font-medium">
+      <GitPullRequest className="size-4 shrink-0 text-muted-foreground" />
+      <span className="text-base font-normal tabular-nums">
         {t("git.composerPillPrBadge", { number: openPr.number })}
       </span>
       <ComposerPrStatusIndicators pullRequest={openPr} />
-      <span className="max-w-32 truncate font-mono text-xs text-muted-foreground">
+      <span className="max-w-32 truncate text-sm text-muted-foreground">
         {branchDisplay}
       </span>
     </>
@@ -180,7 +180,7 @@ export function ComposerGitChangesPillTrigger({
         : t("git.composerPillCleanAria", { branch: branchDisplay });
 
   const pillBaseClass =
-    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border bg-input/90 px-3 text-sm text-foreground backdrop-blur-md hover:border-border-hover hover:bg-surface-hover";
+    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover";
   const mergedClassName =
     typeof className === "function"
       ? (state: Parameters<typeof className>[0]) =>
@@ -240,7 +240,7 @@ function useClosePopoverOnWorkflowDialog(setOpen: (open: boolean) => void) {
 
 // Renders the compact composer-dock changes & delivery summary pill and its popover.
 export function ComposerGitChangesPill() {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useStatusCapsuleOpen("git-changes");
   const [view, setView] = useState<PillPopoverView>("summary");
 
   const status = useWorkspaceGitStore((state) => state.status);
@@ -278,7 +278,7 @@ export function ComposerGitChangesPill() {
         align="center"
         sideOffset={8}
         data-testid="composer-git-changes-popover"
-        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-composer-soft"
+        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg"
       >
         {view === "branches" ? (
           <GitBranchListPanel

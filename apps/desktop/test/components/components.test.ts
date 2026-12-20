@@ -255,14 +255,15 @@ describe("components/ composition layer", () => {
     expect(tabsHtml).toContain('data-testid="closable-tab-close-1"');
   });
 
-  test("BrandBadge renders P emblem and BrandWatermark renders geometric P paths", () => {
+  test("BrandBadge uses canonical pamu.svg emblem and BrandWatermark shares its folded-ribbon P paths", () => {
     const badgeHtml = renderToStaticMarkup(createElement(BrandBadge));
-    expect(badgeHtml).toContain(">P<");
-    expect(badgeHtml).not.toContain(">D<");
+    expect(badgeHtml).toContain("pamu-brand-badge");
+    expect(badgeHtml).toContain('src="/pamu.svg"');
 
     const watermarkHtml = renderToStaticMarkup(createElement(BrandWatermark));
-    expect(watermarkHtml).toContain("M44 28H98");
-    expect(watermarkHtml).toContain("M72 52H96");
+    expect(watermarkHtml).toContain("pamu-brand-watermark");
+    expect(watermarkHtml).toContain("180.16260241553778,512.2210235640648");
+    expect(watermarkHtml).toContain("293.32396777831747,363.0171451778496");
   });
 
   test("closed Dialog, AlertDialog, and ConfirmDialog keep overlay portals and modal scopes unmounted", () => {

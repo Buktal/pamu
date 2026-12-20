@@ -6,6 +6,10 @@ export {
   type RollingTriggerLabelProps,
 } from "./RollingTriggerLabel";
 export {
+  ScrollFadeViewport,
+  type ScrollFadeViewportProps,
+} from "./ScrollFadeViewport";
+export {
   Collapsible,
   CollapsibleTrigger,
   prefersReducedMotion,

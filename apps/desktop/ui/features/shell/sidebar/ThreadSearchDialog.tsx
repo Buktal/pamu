@@ -579,7 +579,7 @@ export function ThreadSearchDialog() {
       <AppDialogContent
         showCloseButton={false}
         data-testid="thread-search-dialog"
-        className="top-16 w-[512px] max-w-[calc(100vw-2rem)] translate-y-0 gap-0 overflow-hidden p-0 sm:top-20 sm:max-w-[512px]"
+        className="top-16 max-w-lg translate-y-0 gap-0 overflow-hidden border-border p-0 shadow-lg sm:top-20 sm:max-w-lg"
       >
         <AppDialogTitle className="sr-only">
           {t("threadSearch.title")}
@@ -588,10 +588,10 @@ export function ThreadSearchDialog() {
           {t("threadSearch.description")}
         </AppDialogDescription>
 
-        <div className="border-b border-border-subtle px-3 py-2.5">
-          <AppInputGroup className="h-8 rounded-full border-input-border bg-input px-3">
+        <div className="border-b border-border px-2 py-1.5">
+          <AppInputGroup className="h-8 border-0 bg-transparent px-1.5 shadow-none hover:border-transparent focus-within:border-transparent has-[[data-slot=input-group-control]:focus-visible]:border-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-0">
             <InputGroupAddon align="inline-start" className="pl-0">
-              <Search className="size-3.5 text-subtle-foreground" />
+              <Search className="size-4 text-subtle-foreground" />
             </InputGroupAddon>
             <AppInputGroupInput
               ref={inputRef}
@@ -633,7 +633,7 @@ export function ThreadSearchDialog() {
         </div>
 
         {!parsedQuery.commandOnly && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <SegmentedControl<ThreadSearchScope>
                 value={effectiveScope}
@@ -774,7 +774,7 @@ export function ThreadSearchDialog() {
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface px-4 py-2 text-xs text-subtle-foreground">
+        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface px-3 py-2 text-sm text-subtle-foreground">
           <span className="inline-flex items-center gap-1.5">
             <CornerDownLeft className="size-3" />
             <span>{t("threadSearch.keyboardHint")}</span>

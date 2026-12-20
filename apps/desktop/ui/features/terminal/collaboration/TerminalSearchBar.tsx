@@ -121,7 +121,7 @@ export function TerminalSearchBar({
     <search
       data-testid="terminal-search-bar"
       aria-label={t("terminal.searchLabel")}
-      className="flex items-center gap-1 rounded-xl border border-border bg-popover px-2 py-1 text-popover-foreground shadow-composer-soft"
+      className="flex items-center gap-1 rounded-xl border border-border bg-popover px-2.5 py-1 text-popover-foreground shadow-composer-soft"
     >
       <Search className="size-3.5 shrink-0 text-subtle-foreground" />
       <Input
@@ -140,7 +140,7 @@ export function TerminalSearchBar({
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           data-testid="terminal-search-clear"
           aria-label={t("terminal.searchClear")}
           onClick={() => {
@@ -155,8 +155,8 @@ export function TerminalSearchBar({
 
       <Button
         type="button"
-        variant={caseSensitive ? "secondary" : "ghost"}
-        size="icon-xs"
+        variant="ghost"
+        size="icon-sm"
         data-testid="terminal-search-case"
         aria-pressed={caseSensitive}
         aria-label={t("terminal.searchCaseSensitive")}
@@ -164,7 +164,7 @@ export function TerminalSearchBar({
         onClick={onToggleCaseSensitive}
         className={cn(
           caseSensitive
-            ? "bg-surface text-foreground"
+            ? "bg-selected text-foreground"
             : "text-muted-foreground hover:text-foreground",
         )}
       >
@@ -173,8 +173,8 @@ export function TerminalSearchBar({
 
       <Button
         type="button"
-        variant={regex ? "secondary" : "ghost"}
-        size="icon-xs"
+        variant="ghost"
+        size="icon-sm"
         data-testid="terminal-search-regex"
         aria-pressed={regex}
         aria-label={t("terminal.searchRegex")}
@@ -182,34 +182,36 @@ export function TerminalSearchBar({
         onClick={onToggleRegex}
         className={cn(
           regex
-            ? "bg-surface text-foreground"
+            ? "bg-selected text-foreground"
             : "text-muted-foreground hover:text-foreground",
         )}
       >
         <Regex />
       </Button>
 
-      <span
-        data-testid="terminal-search-count"
-        aria-live="polite"
-        className={cn(
-          "min-w-12 shrink-0 text-right font-mono text-xs tabular-nums",
-          !regexValid
-            ? "text-destructive"
-            : hasQuery && !hasMatches
-              ? "text-warning"
-              : "text-muted-foreground",
-        )}
-      >
-        {statusLabel}
-      </span>
+      {hasQuery && (
+        <span
+          data-testid="terminal-search-count"
+          aria-live="polite"
+          className={cn(
+            "min-w-12 shrink-0 text-right font-mono text-xs tabular-nums",
+            !regexValid
+              ? "text-destructive"
+              : !hasMatches
+                ? "text-warning"
+                : "text-muted-foreground",
+          )}
+        >
+          {statusLabel}
+        </span>
+      )}
 
       <Separator orientation="vertical" className="h-4 bg-border-subtle" />
 
       <Button
         type="button"
         variant="ghost"
-        size="icon-xs"
+        size="icon-sm"
         data-testid="terminal-search-prev"
         disabled={!hasQuery || !regexValid}
         aria-label={t("terminal.searchPrev")}
@@ -221,7 +223,7 @@ export function TerminalSearchBar({
       <Button
         type="button"
         variant="ghost"
-        size="icon-xs"
+        size="icon-sm"
         data-testid="terminal-search-next"
         disabled={!hasQuery || !regexValid}
         aria-label={t("terminal.searchNext")}
@@ -233,7 +235,7 @@ export function TerminalSearchBar({
       <Button
         type="button"
         variant="ghost"
-        size="icon-xs"
+        size="icon-sm"
         data-testid="terminal-search-close"
         aria-label={t("terminal.searchClose")}
         onClick={onClose}

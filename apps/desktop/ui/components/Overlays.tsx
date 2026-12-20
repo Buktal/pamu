@@ -42,7 +42,7 @@ export function AppDialogContent({
   return (
     <UiDialogContent
       className={cn(
-        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground ring-0",
+        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0",
         className,
       )}
       {...props}
@@ -206,7 +206,7 @@ export function AppDropdownMenuRadioItem({
   return (
     <UiDropdownMenuRadioItem
       className={cn(
-        "rounded-md text-sm focus:bg-surface-hover focus:text-foreground",
+        "rounded-md text-base focus:bg-menu-hover focus:text-foreground",
         className,
       )}
       {...props}
@@ -222,7 +222,7 @@ export function AppDropdownMenuSubTrigger({
   return (
     <UiDropdownMenuSubTrigger
       className={cn(
-        "rounded-md text-sm focus:bg-surface-hover focus:text-foreground data-open:bg-surface-hover data-open:text-foreground",
+        "rounded-md text-base focus:bg-menu-hover focus:text-foreground data-open:bg-menu-hover data-open:text-foreground",
         className,
       )}
       {...props}
@@ -238,7 +238,7 @@ export function AppDropdownMenuSubContent({
   return (
     <UiDropdownMenuSubContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground ring-0",
+        "rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
         className,
       )}
       {...props}
@@ -254,10 +254,56 @@ export function AppContextMenuContent({
   return (
     <UiContextMenuContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground ring-0",
+        "rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
         className,
       )}
       {...props}
     />
   );
+}
+
+interface StatusCapsuleContextValue {
+  openId: string | null;
+  setOpenId: (next: string | null) => void;
+}
+
+const StatusCapsuleContext =
+  React.createContext<StatusCapsuleContextValue | null>(null);
+
+// Coordinates sibling composer-dock status capsules so only one popover stays open at a time.
+export function StatusCapsuleGroup({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const [openId, setOpenId] = React.useState<string | null>(null);
+  const value = React.useMemo(() => ({ openId, setOpenId }), [openId]);
+  return (
+    <StatusCapsuleContext.Provider value={value}>
+      {children}
+    </StatusCapsuleContext.Provider>
+  );
+}
+
+// Binds a status capsule popover's open state to the enclosing StatusCapsuleGroup, falling back to local state.
+export function useStatusCapsuleOpen(
+  capsuleId: string,
+): [boolean, (open: boolean) => void] {
+  const ctx = React.useContext(StatusCapsuleContext);
+  const [localOpen, setLocalOpen] = React.useState(false);
+
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      if (ctx) {
+        ctx.setOpenId(
+          next ? capsuleId : ctx.openId === capsuleId ? null : ctx.openId,
+        );
+      } else {
+        setLocalOpen(next);
+      }
+    },
+    [capsuleId, ctx],
+  );
+
+  return [ctx ? ctx.openId === capsuleId : localOpen, setOpen];
 }

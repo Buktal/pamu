@@ -30,7 +30,8 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
-import { AppTooltipContent } from "@/components/Overlays";
+import { AppPopoverContent, AppTooltipContent } from "@/components/Overlays";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import {
@@ -277,18 +278,26 @@ function SettingsNavGroup({
   items,
   activeSection,
   onSelect,
+  showDividerAbove = false,
 }: {
   title: string;
   items: readonly SettingsNavItem[];
   activeSection: SettingsSection;
   onSelect: (section: SettingsSection) => void;
+  showDividerAbove?: boolean;
 }) {
   const { t } = useTranslation();
   if (items.length === 0) return null;
 
   return (
-    <div className="flex flex-col items-center gap-0.5 lg:items-stretch">
-      <div className="hidden px-2.5 pb-1 text-xs font-medium text-subtle-foreground lg:block">
+    <div
+      className={cn(
+        "flex flex-col items-center gap-1 lg:items-stretch",
+        showDividerAbove &&
+          "max-lg:w-full max-lg:border-t max-lg:border-border max-lg:pt-3",
+      )}
+    >
+      <div className="hidden px-2.5 pb-1 text-sm font-medium text-muted-foreground lg:block">
         {title}
       </div>
       {items.map((item) => {
@@ -307,10 +316,10 @@ function SettingsNavGroup({
                   onClick={() => onSelect(item.id)}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "size-9 justify-center rounded-lg px-0 lg:h-8 lg:w-full lg:justify-start lg:gap-2.5 lg:px-2.5",
+                    "size-10 justify-center rounded-xl px-0 text-base text-foreground lg:h-8 lg:w-full lg:justify-start lg:gap-2 lg:px-2.5",
                     active
-                      ? "bg-selected font-medium text-foreground hover:bg-selected"
-                      : "font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                      ? "bg-selected font-normal text-foreground hover:bg-selected"
+                      : "font-normal text-foreground hover:bg-sidebar-accent hover:text-foreground",
                   )}
                 />
               }
@@ -403,11 +412,11 @@ export function SettingsSidebar() {
                 data-testid="settings-back-to-workspace"
                 aria-label={t("settings.backToWorkspace")}
                 onClick={() => setActiveView("home")}
-                className="size-9 justify-center rounded-lg bg-surface px-0 font-normal text-sidebar-foreground hover:bg-sidebar-accent lg:h-8 lg:w-full lg:justify-start lg:gap-2 lg:px-2.5"
+                className="size-10 justify-center rounded-xl bg-surface px-0 text-base font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-foreground lg:h-9 lg:w-full lg:justify-start lg:gap-2 lg:px-2.5"
               />
             }
           >
-            <ArrowLeft className="size-4 shrink-0 text-muted-foreground" />
+            <ArrowLeft className="size-4 shrink-0" />
             <span className="sr-only truncate lg:not-sr-only">
               {t("settings.backToWorkspace")}
             </span>
@@ -417,9 +426,68 @@ export function SettingsSidebar() {
           </AppTooltipContent>
         </Tooltip>
 
-        <AppInputGroup className="hidden border-border bg-transparent hover:border-border-hover lg:flex">
+        <Popover>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <PopoverTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      aria-label={t("settings.searchLabel")}
+                      className="size-10 justify-center rounded-xl border-border bg-transparent px-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground lg:hidden"
+                    />
+                  }
+                />
+              }
+            >
+              <Search className="size-4" />
+            </TooltipTrigger>
+            <AppTooltipContent side="right" className="lg:hidden">
+              <span>{t("settings.searchLabel")}</span>
+            </AppTooltipContent>
+          </Tooltip>
+          <AppPopoverContent side="right" align="start" className="w-64 p-2">
+            <AppInputGroup className="h-9 rounded-xl border-border bg-input">
+              <InputGroupAddon align="inline-start">
+                <Search className="size-4 text-muted-foreground" />
+              </InputGroupAddon>
+              <AppInputGroupInput
+                type="text"
+                value={settingsSearch}
+                onChange={(event) => setSettingsSearch(event.target.value)}
+                placeholder={t("settings.searchPlaceholder")}
+                aria-label={t("settings.searchLabel")}
+              />
+            </AppInputGroup>
+            <div className="mt-2 flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+              {filterSettingsNavItems(settingsSearch, t).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSettingsSection(item.id)}
+                    className={cn(
+                      "h-8 w-full justify-start gap-2 rounded-lg px-2 text-base font-normal",
+                      settingsSection === item.id && "bg-selected",
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    <span className="truncate">{t(item.labelKey)}</span>
+                  </Button>
+                );
+              })}
+            </div>
+          </AppPopoverContent>
+        </Popover>
+
+        <AppInputGroup className="hidden h-9 rounded-xl border-border bg-transparent hover:border-border-hover lg:flex">
           <InputGroupAddon align="inline-start">
-            <Search className="size-3.5 text-subtle-foreground" />
+            <Search className="size-4 text-muted-foreground" />
           </InputGroupAddon>
           <AppInputGroupInput
             type="text"
@@ -456,6 +524,7 @@ export function SettingsSidebar() {
           items={extensionItems}
           activeSection={settingsSection}
           onSelect={setSettingsSection}
+          showDividerAbove={basicItems.length > 0}
         />
 
         <SettingsNavGroup
@@ -463,6 +532,7 @@ export function SettingsSidebar() {
           items={dataItems}
           activeSection={settingsSection}
           onSelect={setSettingsSection}
+          showDividerAbove={basicItems.length + extensionItems.length > 0}
         />
 
         <SettingsNavGroup
@@ -470,6 +540,9 @@ export function SettingsSidebar() {
           items={diagnosticItems}
           activeSection={settingsSection}
           onSelect={setSettingsSection}
+          showDividerAbove={
+            basicItems.length + extensionItems.length + dataItems.length > 0
+          }
         />
 
         {filtered.length === 0 && (
@@ -479,34 +552,23 @@ export function SettingsSidebar() {
         )}
       </nav>
 
-      <div className="flex items-center justify-center gap-2 px-2 py-2.5 lg:justify-between lg:px-3">
-        <div className="hidden min-w-0 items-center gap-2 lg:flex">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-medium text-muted-foreground">
-            P
-          </span>
-          <span className="truncate text-sm font-medium text-sidebar-foreground">
+      <div className="hidden items-center justify-between gap-2 px-4 pt-2 pb-4 pr-3 lg:flex">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <BrandBadge className="size-6" />
+          <span className="truncate text-base font-medium text-sidebar-foreground">
             {t("sidebar.localLabel")}
           </span>
         </div>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("settings.backToWorkspace")}
-                onClick={() => setActiveView("home")}
-                className="text-foreground hover:bg-sidebar-accent"
-              />
-            }
-          >
-            <Settings />
-          </TooltipTrigger>
-          <AppTooltipContent side="right" className="lg:hidden">
-            <span>{t("settings.backToWorkspace")}</span>
-          </AppTooltipContent>
-        </Tooltip>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("settings.backToWorkspace")}
+          onClick={() => setActiveView("home")}
+          className="text-foreground hover:bg-sidebar-accent"
+        >
+          <Settings />
+        </Button>
       </div>
     </aside>
   );

@@ -249,22 +249,22 @@ export function ArchiveManagementSection({
 
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-medium text-foreground">
+          <h2 className="text-xl font-medium text-foreground">
             {t("archive.sectionTitle")}
           </h2>
 
           <Button
             type="button"
             data-testid="archive-delete-all"
-            variant="destructive-outline"
-            size="sm"
+            variant="ghost"
+            size="default"
             disabled={
               busyRestoringGroup ||
               filteredQuery.isLoading ||
               filteredThreads.length === 0
             }
             onClick={handleRequestDeleteVisible}
-            className="gap-1.5 hover:bg-destructive hover:text-destructive-foreground"
+            className="gap-1.5 rounded-lg bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80"
           >
             <Trash2 />
             <span>
@@ -279,9 +279,9 @@ export function ArchiveManagementSection({
           data-testid="archive-filters"
           className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,13rem)]"
         >
-          <AppInputGroup className="h-9 hover:border-border-hover sm:col-span-2 lg:col-span-1">
+          <AppInputGroup className="h-9 rounded-xl hover:border-border-hover sm:col-span-2 lg:col-span-1">
             <InputGroupAddon align="inline-start">
-              <Search className="size-3.5 text-subtle-foreground" />
+              <Search className="size-4 text-subtle-foreground" />
             </InputGroupAddon>
             <AppInputGroupInput
               type="text"
@@ -308,7 +308,7 @@ export function ArchiveManagementSection({
           <div className="flex min-w-0 items-center gap-2">
             <span
               id={sortLabelId}
-              className="shrink-0 text-sm text-muted-foreground"
+              className="shrink-0 text-base text-muted-foreground"
             >
               {t("archive.sortLabel")}
             </span>
@@ -320,7 +320,7 @@ export function ArchiveManagementSection({
                     variant="outline"
                     data-testid="archive-sort"
                     aria-labelledby={sortLabelId}
-                    className="h-9 min-w-32 flex-1 justify-between gap-2 bg-surface px-3 font-normal hover:border-border-hover"
+                    className="h-9 min-w-32 flex-1 justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
                   />
                 }
               >
@@ -362,7 +362,7 @@ export function ArchiveManagementSection({
                   variant="outline"
                   data-testid="archive-workspace-filter"
                   aria-label={t("archive.workspaceFilterLabel")}
-                  className="h-9 w-full min-w-0 justify-between gap-2 bg-surface px-3 font-normal hover:border-border-hover"
+                  className="h-9 w-full min-w-0 justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
                 />
               }
             >

@@ -27,14 +27,13 @@ import {
   subscribeRuntimeQuotaUpdated,
   syncModelPricing,
 } from "@/agent/usage";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
-import { SegmentedControl } from "@/components/SegmentedControl";
-import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import { SettingsCard } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -65,30 +64,138 @@ export function shouldShowUsageTabLoading(params: {
     : !params.hasRuntimeStatus;
 }
 
-// Renders the header title, pricing sync button, and sync status pill.
+const USAGE_TABS: readonly {
+  value: UsageSettingsTab;
+  labelKey: "usage.tabAppUsage" | "usage.tabRuntimeStatus";
+}[] = [
+  { value: "app-usage", labelKey: "usage.tabAppUsage" },
+  { value: "runtime-status", labelKey: "usage.tabRuntimeStatus" },
+];
+
+// Renders the inline title, pill tabs, workspace filter, pricing sync button, and sync status pill.
 function UsageStatsHeader({
+  activeTab,
+  onTabChange,
+  workspaces,
+  selectedWorkspaceId,
+  onSelectWorkspace,
   syncingPricing,
   pricingStatus,
   onSyncPricing,
 }: {
+  activeTab: UsageSettingsTab;
+  onTabChange: (tab: UsageSettingsTab) => void;
+  workspaces: readonly Workspace[];
+  selectedWorkspaceId: string | null;
+  onSelectWorkspace: (workspaceId: string | null) => void;
   syncingPricing: boolean;
   pricingStatus?: PricingSyncStatus;
   onSyncPricing: () => void;
 }) {
   const { t } = useTranslation();
+  const selectedWorkspace =
+    workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null;
 
   return (
-    <>
-      <SettingsPageHeader
-        title={t("usage.pageTitle")}
-        description={t("usage.pageDescription")}
-        actions={
+    <div className="flex flex-col gap-2">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground lg:text-3xl">
+            {t("usage.pageTitle")}
+          </h1>
+          <div
+            className="flex items-center gap-1.5"
+            role="tablist"
+            aria-label={t("usage.pageTitle")}
+          >
+            {USAGE_TABS.map((tab) => (
+              <Pressable
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.value}
+                onClick={() => onTabChange(tab.value)}
+                className={cn(
+                  "cursor-pointer rounded-full px-3 py-1 text-base font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  activeTab === tab.value
+                    ? "bg-selected text-foreground"
+                    : "text-muted-foreground hover:bg-hover hover:text-foreground",
+                )}
+              >
+                {t(tab.labelKey)}
+              </Pressable>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {activeTab === "app-usage" && workspaces.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="usage-workspace-filter"
+                    aria-label={t("usage.workspaceFilterLabel")}
+                    className="h-8 rounded-lg border-input-border bg-input px-2.5 text-sm font-normal hover:border-border-hover"
+                  />
+                }
+              >
+                {selectedWorkspace ? (
+                  <Folder data-icon="inline-start" />
+                ) : (
+                  <Globe data-icon="inline-start" />
+                )}
+                <span className="max-w-44 truncate">
+                  {selectedWorkspace
+                    ? selectedWorkspace.name
+                    : t("usage.workspaceAll")}
+                </span>
+                <ChevronDown data-icon="inline-end" />
+              </DropdownMenuTrigger>
+              <AppDropdownMenuContent align="end" className="min-w-48">
+                <DropdownMenuGroup>
+                  <AppDropdownMenuItem
+                    onClick={() => onSelectWorkspace(null)}
+                    className="justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <Globe className="size-3.5 text-muted-foreground" />
+                      {t("usage.workspaceAll")}
+                    </span>
+                    {selectedWorkspaceId === null && (
+                      <Check className="size-3.5 text-foreground" />
+                    )}
+                  </AppDropdownMenuItem>
+                  {workspaces.map((ws) => (
+                    <AppDropdownMenuItem
+                      key={ws.id}
+                      onClick={() => onSelectWorkspace(ws.id)}
+                      className="justify-between gap-2"
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Folder className="size-3.5 text-muted-foreground" />
+                        <span className="truncate">{ws.name}</span>
+                      </span>
+                      {selectedWorkspaceId === ws.id && (
+                        <Check className="size-3.5 text-foreground" />
+                      )}
+                    </AppDropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </AppDropdownMenuContent>
+            </DropdownMenu>
+          )}
+
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={syncingPricing}
             onClick={onSyncPricing}
+            className="h-8 rounded-lg"
           >
             <RefreshCw
               data-icon="inline-start"
@@ -98,8 +205,8 @@ function UsageStatsHeader({
               ? t("usage.syncingPricing")
               : t("usage.syncPricing")}
           </Button>
-        }
-      />
+        </div>
+      </header>
 
       {pricingStatus && (
         <div className="flex flex-wrap items-center gap-2">
@@ -114,99 +221,6 @@ function UsageStatsHeader({
               : ""}
           </StatusBadge>
         </div>
-      )}
-    </>
-  );
-}
-
-// Renders the dual-view tab bar (`App Usage` / `Runtime Status`) and optional workspace filter dropdown.
-function UsageTabToolbar({
-  activeTab,
-  onTabChange,
-  workspaces,
-  selectedWorkspaceId,
-  onSelectWorkspace,
-}: {
-  activeTab: UsageSettingsTab;
-  onTabChange: (tab: UsageSettingsTab) => void;
-  workspaces: readonly Workspace[];
-  selectedWorkspaceId: string | null;
-  onSelectWorkspace: (workspaceId: string | null) => void;
-}) {
-  const { t } = useTranslation();
-  const selectedWorkspace =
-    workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null;
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
-      <SegmentedControl<UsageSettingsTab>
-        value={activeTab}
-        onValueChange={onTabChange}
-        ariaLabel={t("usage.pageTitle")}
-        size="sm"
-        options={[
-          { value: "app-usage", label: t("usage.tabAppUsage") },
-          { value: "runtime-status", label: t("usage.tabRuntimeStatus") },
-        ]}
-      />
-
-      {activeTab === "app-usage" && workspaces.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid="usage-workspace-filter"
-                aria-label={t("usage.workspaceFilterLabel")}
-              />
-            }
-          >
-            {selectedWorkspace ? (
-              <Folder data-icon="inline-start" />
-            ) : (
-              <Globe data-icon="inline-start" />
-            )}
-            <span className="max-w-44 truncate">
-              {selectedWorkspace
-                ? selectedWorkspace.name
-                : t("usage.workspaceAll")}
-            </span>
-            <ChevronDown data-icon="inline-end" />
-          </DropdownMenuTrigger>
-          <AppDropdownMenuContent align="end" className="min-w-48">
-            <DropdownMenuGroup>
-              <AppDropdownMenuItem
-                onClick={() => onSelectWorkspace(null)}
-                className="justify-between gap-2"
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <Globe className="size-3.5 text-muted-foreground" />
-                  {t("usage.workspaceAll")}
-                </span>
-                {selectedWorkspaceId === null && (
-                  <Check className="size-3.5 text-foreground" />
-                )}
-              </AppDropdownMenuItem>
-              {workspaces.map((ws) => (
-                <AppDropdownMenuItem
-                  key={ws.id}
-                  onClick={() => onSelectWorkspace(ws.id)}
-                  className="justify-between gap-2"
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <Folder className="size-3.5 text-muted-foreground" />
-                    <span className="truncate">{ws.name}</span>
-                  </span>
-                  {selectedWorkspaceId === ws.id && (
-                    <Check className="size-3.5 text-foreground" />
-                  )}
-                </AppDropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </AppDropdownMenuContent>
-        </DropdownMenu>
       )}
     </div>
   );
@@ -344,17 +358,14 @@ export function UsageStatsSection() {
   return (
     <div className="flex flex-col gap-5">
       <UsageStatsHeader
-        syncingPricing={syncingPricing}
-        pricingStatus={dashboard?.pricingStatus ?? runtimeStatus?.pricingStatus}
-        onSyncPricing={() => void handleSyncPricing()}
-      />
-
-      <UsageTabToolbar
         activeTab={activeTab}
         onTabChange={setUsageSettingsTab}
         workspaces={workspaces}
         selectedWorkspaceId={effectiveWorkspaceId}
         onSelectWorkspace={setWorkspaceId}
+        syncingPricing={syncingPricing}
+        pricingStatus={dashboard?.pricingStatus ?? runtimeStatus?.pricingStatus}
+        onSyncPricing={() => void handleSyncPricing()}
       />
 
       {actionError && (

@@ -75,7 +75,7 @@ describe("Home adaptive greeting, waterfall chips, and unified composer popovers
     expect(html).toContain("--pamu-starter-delay:130ms");
     expect(html).toContain("--pamu-starter-delay:195ms");
     expect(html).toContain("opacity-70");
-    expect(html).toContain("hover:opacity-100");
+    expect(html).toContain("group-hover/button:opacity-100");
   });
 
   test("ModelPickerContent uses 288px width, 32px option rows, 240px scroll cap, and ReasoningEffortSlider max-tier particles", () => {
@@ -167,7 +167,7 @@ describe("Home adaptive greeting, waterfall chips, and unified composer popovers
         />
       </I18nextProvider>,
     );
-    expect(ringHtml).toContain('viewBox="0 0 14 14"');
+    expect(ringHtml).toContain('viewBox="0 0 24 24"');
     expect(ringHtml).toContain("size-3.5");
 
     const bodyHtml = renderToStaticMarkup(

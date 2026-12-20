@@ -17,6 +17,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { StatusCapsuleGroup } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   QueuedFollowupsStrip,
@@ -38,7 +39,7 @@ import { ExecutionPlanCapsule } from "./turn/ExecutionPlanCapsule";
 export const THREAD_BOTTOM_DOCK_ENTER_SEC = 0.26;
 export const THREAD_BOTTOM_DOCK_EXIT_SEC = 0.18;
 
-const DOCK_EASE: readonly [number, number, number, number] = [0.22, 1, 0.36, 1];
+const DOCK_EASE: readonly [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 export interface ThreadBottomDockProps {
   threadId: string;
@@ -167,26 +168,28 @@ export function ThreadBottomDock({
   );
 
   const motionInitial = prefersReducedMotion
-    ? { opacity: 1, y: 0, scale: 1 }
-    : { opacity: 0, y: 8, scale: 0.985 };
+    ? false
+    : { opacity: 0, y: 32, scale: 0.96 };
   const motionExit = prefersReducedMotion
     ? { opacity: 1, y: 0, scale: 1 }
-    : { opacity: 0, y: 6, scale: 0.985 };
+    : { opacity: 0, y: 32, scale: 0.97 };
 
   return (
     <div data-testid="thread-bottom-dock" className="shrink-0">
       {showCapsules && (
         <div
           data-testid="execution-plan-dock"
-          className="@container/plan-dock shrink-0 px-6 pb-2"
+          className="@container/plan-dock shrink-0 px-6 pb-4"
         >
-          <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-center gap-2">
-            {showExecutionPlanCapsule && (
-              <ExecutionPlanCapsule plan={executionPlan} inline />
-            )}
-            {showComposerGitPill && composerGitSlot}
-            {activeSubagentsSlot}
-          </div>
+          <StatusCapsuleGroup>
+            <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-center gap-2">
+              {showExecutionPlanCapsule && (
+                <ExecutionPlanCapsule plan={executionPlan} inline />
+              )}
+              {showComposerGitPill && composerGitSlot}
+              {activeSubagentsSlot}
+            </div>
+          </StatusCapsuleGroup>
         </div>
       )}
 
@@ -245,9 +248,10 @@ export function ThreadBottomDock({
       <div
         data-testid="thread-bottom-dock-slot"
         data-dock-mode={showingInteraction ? "interaction" : "composer"}
+        className="grid w-full"
       >
         <AnimatePresence
-          mode="wait"
+          mode="sync"
           initial={false}
           onExitComplete={restoreComposerFocus}
         >
@@ -271,7 +275,7 @@ export function ThreadBottomDock({
                   : THREAD_BOTTOM_DOCK_ENTER_SEC,
                 ease: DOCK_EASE,
               }}
-              className="max-h-[45dvh] overflow-y-auto"
+              className="col-start-1 row-start-1 w-full min-w-0 origin-bottom self-end will-change-transform"
             >
               <InteractionDock
                 threadId={threadId}
@@ -301,6 +305,7 @@ export function ThreadBottomDock({
                   : THREAD_BOTTOM_DOCK_ENTER_SEC,
                 ease: DOCK_EASE,
               }}
+              className="col-start-1 row-start-1 w-full min-w-0 origin-bottom self-end will-change-transform"
             >
               <ThreadComposerArea
                 {...composerProps}

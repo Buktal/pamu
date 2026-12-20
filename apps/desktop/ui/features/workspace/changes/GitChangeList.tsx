@@ -13,18 +13,17 @@ import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { AppContextMenuContent } from "@/components/Overlays";
+import {
+  AppContextMenuContent,
+  AppTooltipContent,
+} from "@/components/Overlays";
 import {
   ContextMenu,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   buildStagedChangeRows,
   buildUnstagedChangeRows,
@@ -36,7 +35,7 @@ import {
 import type { TranslationKey } from "@/i18n";
 
 const SECTION_ROW_HEIGHT = 26;
-const ENTRY_ROW_HEIGHT = 34;
+const ENTRY_ROW_HEIGHT = 32;
 
 export interface GitChangeListProps {
   scope: GitDiffScope;
@@ -146,7 +145,7 @@ function GitChangeRow({
         >
           <span
             className={cn(
-              "shrink-0 truncate text-sm font-medium",
+              "shrink-0 truncate text-base font-normal",
               entry.kind === "deleted"
                 ? "text-muted-foreground line-through"
                 : "text-foreground",
@@ -155,13 +154,13 @@ function GitChangeRow({
             {fileName}
           </span>
           {parentDir && (
-            <span className="min-w-0 truncate text-xs text-muted-foreground">
+            <span className="min-w-0 truncate text-sm text-subtle-foreground">
               {parentDir}
             </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
+        <div className="flex shrink-0 items-center gap-1.5 font-mono text-sm tabular-nums">
           {entry.isBinary ? (
             <span className="text-subtle-foreground">
               {t("git.binaryShort")}
@@ -211,13 +210,13 @@ function GitChangeRow({
             >
               <Undo2 />
             </TooltipTrigger>
-            <TooltipContent side="left">
+            <AppTooltipContent side="left">
               <span className="text-sm">
                 {writeLeaseBusy
                   ? t("git.writeLeaseBlockedTooltip")
                   : t("git.discardFileTooltip")}
               </span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         )}
 
@@ -246,9 +245,9 @@ function GitChangeRow({
           >
             {isStagedScope ? <Minus /> : <Plus />}
           </TooltipTrigger>
-          <TooltipContent side="left">
+          <AppTooltipContent side="left">
             <span className="text-sm">{stageTooltip}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       </ContextMenuTrigger>
 

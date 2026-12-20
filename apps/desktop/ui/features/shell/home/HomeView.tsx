@@ -344,23 +344,32 @@ export function HomeView() {
       data-testid="home-view"
       className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6"
     >
-      <BrandWatermark className="pointer-events-none absolute top-1/2 left-1/2 w-[300px] -translate-x-1/2 -translate-y-[calc(50%+40px)]" />
-
-      <div aria-hidden="true" className="min-h-[52px] shrink-0 basis-[29dvh]" />
+      <div
+        aria-hidden="true"
+        className="min-h-[52px] w-full shrink basis-[29dvh]"
+      />
 
       <div
         ref={adaptiveGreeting.containerRef}
-        className="relative z-10 flex w-full max-w-2xl flex-col items-center gap-6"
+        className="relative z-10 flex w-full max-w-2xl flex-col items-center"
       >
-        <h1
-          ref={adaptiveGreeting.headingRef}
-          data-testid="home-greeting"
-          className="pamu-home-greeting w-full truncate text-center font-semibold tracking-tight text-foreground"
-        >
-          {greetingText}
-        </h1>
+        <div className="relative mb-10 flex w-full flex-col items-center justify-center sm:mb-8">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-1/2 -mt-12 aspect-square w-[min(64vw,21rem)] -translate-x-1/2 -translate-y-1/2"
+          >
+            <BrandWatermark className="size-full" />
+          </div>
+          <h1
+            ref={adaptiveGreeting.headingRef}
+            data-testid="home-greeting"
+            className="pamu-home-greeting relative z-10 w-full px-4 text-center font-medium text-foreground"
+          >
+            {greetingText}
+          </h1>
+        </div>
 
-        <div className="flex w-full flex-col rounded-2xl border border-border bg-surface p-1.5 shadow-composer-soft transition-colors focus-within:border-border-hover">
+        <div className="relative flex w-full flex-col rounded-2xl bg-surface shadow-composer-soft">
           <HomeHeaderControls
             workspaces={workspaces}
             activeWorkspace={activeWorkspace}
@@ -406,25 +415,24 @@ export function HomeView() {
             richDraft={richDraft}
             placeholder={t("home.composerPlaceholder")}
             ariaLabel={t("home.composerLabel")}
-            minRows={3}
+            minRows={2}
             referenceInserterEnabled
             plusDisabled={busy}
             permissionDisabled={busy}
             modelDisabled={busy}
             attachments={attachments}
             providerSwitcher={providerSwitcher}
-            className="relative flex flex-col rounded-xl border-[0.5px] border-border bg-input"
-            toolbarClassName="px-2.5 pb-2.5"
+            className="relative flex flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
               noticeVisible && needsSetup ? (
-                <div className="border-b border-border-subtle px-3.5 py-1.5 text-xs text-warning">
+                <div className="border-b border-border-subtle pb-2 text-xs text-warning">
                   {noticeText}
                 </div>
               ) : null
             }
             errorMessage={composerError}
             errorTestId="home-composer-error"
-            errorPaddingClassName="px-3.5 py-2"
+            errorPaddingClassName="pb-2"
             onDismissError={() => setComposerError(null)}
             onDraftChange={(change) => {
               setDraft(change.text);
@@ -473,7 +481,7 @@ export function HomeView() {
             submitControl={
               <Button
                 type="button"
-                size="icon-sm"
+                size="icon"
                 aria-label={
                   hasDraft ? t("home.send") : t("home.createEmptyThread")
                 }
@@ -484,7 +492,7 @@ export function HomeView() {
                   (!activeWorkspace && !hasDraft)
                 }
                 onClick={() => void handleCreateOrPrompt()}
-                className="size-7 shrink-0 rounded-full"
+                className="shrink-0 rounded-full"
               >
                 {busy ? <Spinner /> : <ArrowUp />}
               </Button>
@@ -493,6 +501,7 @@ export function HomeView() {
         </div>
 
         <HomeStarterChips
+          className="mt-6"
           onSelectPrompt={(prompt) => {
             setDraft(prompt);
             composerEditorRef.current?.setText(prompt);

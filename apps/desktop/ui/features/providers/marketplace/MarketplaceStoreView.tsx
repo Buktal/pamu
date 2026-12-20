@@ -148,7 +148,7 @@ export function MarketplaceStoreView({
   return (
     <div
       data-testid="marketplace-store-view"
-      className="mx-auto flex w-full max-w-5xl flex-col gap-5"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
       {/* Marketplace header */}
       <SettingsPageHeader
@@ -158,8 +158,8 @@ export function MarketplaceStoreView({
           <>
             <Button
               type="button"
-              variant="outline"
-              size="sm"
+              variant="secondary"
+              size="lg"
               disabled={isCheckingUpdates || isLoading}
               data-testid="marketplace-check-updates-button"
               onClick={onCheckUpdates}
@@ -178,8 +178,8 @@ export function MarketplaceStoreView({
 
             <Button
               type="button"
-              variant="outline"
-              size="sm"
+              variant="default"
+              size="lg"
               data-testid="marketplace-open-manage-button"
               onClick={onOpenManage}
             >
@@ -282,10 +282,10 @@ export function MarketplaceStoreView({
                 key={pill.key}
                 value={pill.key}
                 data-testid={`marketplace-filter-${pill.key}`}
-                className="h-8 flex-none gap-1.5 rounded-lg border border-transparent bg-surface px-3 text-sm font-normal text-muted-foreground after:hidden hover:bg-surface-hover hover:text-foreground data-active:border-border-hover data-active:bg-selected data-active:font-medium data-active:text-foreground"
+                className="h-auto flex-none gap-1.5 rounded-full border-0 bg-transparent px-3 py-1 text-base font-medium text-muted-foreground after:hidden hover:bg-hover hover:text-foreground data-active:bg-selected data-active:text-foreground"
               >
                 <span>{t(pill.labelKey)}</span>
-                <span className="font-mono text-xs tabular-nums text-subtle-foreground">
+                <span className="font-mono text-sm tabular-nums text-subtle-foreground">
                   {counts[pill.key]}
                 </span>
               </TabsTrigger>
@@ -293,9 +293,9 @@ export function MarketplaceStoreView({
           </TabsList>
         </Tabs>
 
-        <AppInputGroup className="w-full max-w-xs border-input-border bg-input hover:border-border-hover">
+        <AppInputGroup className="h-9 w-full max-w-xs rounded-xl border-input-border bg-input hover:border-border-hover">
           <InputGroupAddon align="inline-start">
-            <Search className="size-3.5 text-subtle-foreground" />
+            <Search className="size-4 text-subtle-foreground" />
           </InputGroupAddon>
           <AppInputGroupInput
             type="text"
@@ -360,17 +360,18 @@ export function MarketplaceStoreView({
           {grouped.builtin.length > 0 && (
             <section
               data-testid="marketplace-section-builtin"
-              className="flex flex-col gap-3"
+              className="flex flex-col"
             >
-              <div className="flex flex-col gap-0.5">
-                <h2 className="text-base font-semibold text-foreground">
+              <div className="flex flex-col gap-0.5 px-2 pb-2">
+                <h2 className="text-lg font-medium text-foreground">
                   {t("marketplace.sectionBuiltinTitle")}
                 </h2>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   {t("marketplace.sectionBuiltinDescription")}
                 </p>
               </div>
-              <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
+              <div aria-hidden="true" className="h-px bg-surface" />
+              <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
                 {grouped.builtin.map((entry) => (
                   <MarketplaceCard
                     key={entry.id}
@@ -391,17 +392,18 @@ export function MarketplaceStoreView({
           {grouped.external.length > 0 && (
             <section
               data-testid="marketplace-section-external"
-              className="flex flex-col gap-3"
+              className="flex flex-col"
             >
-              <div className="flex flex-col gap-0.5">
-                <h2 className="text-base font-semibold text-foreground">
+              <div className="flex flex-col gap-0.5 px-2 pb-2">
+                <h2 className="text-lg font-medium text-foreground">
                   {t("marketplace.sectionExternalTitle")}
                 </h2>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   {t("marketplace.sectionExternalDescription")}
                 </p>
               </div>
-              <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
+              <div aria-hidden="true" className="h-px bg-surface" />
+              <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
                 {grouped.external.map((entry) => (
                   <MarketplaceCard
                     key={entry.id}

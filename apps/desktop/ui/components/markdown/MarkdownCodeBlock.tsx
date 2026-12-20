@@ -9,11 +9,9 @@ import { WrapText } from "lucide-react";
 import { Fragment, type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { WorkspaceFileIcon } from "@/components/file-icon";
+import { AppTooltipContent } from "@/components/Overlays";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import { trimTrailingSingleNewline } from "./markdownSafety";
@@ -235,14 +233,21 @@ export function MarkdownCodeBlock({
       data-language={normalizedLanguage}
       data-incomplete={isIncomplete ? "true" : "false"}
       data-highlighted={highlighted ? "true" : "false"}
-      className="my-3 overflow-hidden rounded-xl border border-border bg-panel text-foreground"
+      className="my-4 overflow-hidden rounded-xl border border-border bg-card text-foreground"
     >
       <div
         data-markdown-code-chrome=""
-        className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-xs text-muted-foreground"
+        className="flex items-center justify-between gap-2 px-3 py-2 text-base text-muted-foreground"
       >
-        <span className="truncate font-mono lowercase select-none">
-          {normalizedLanguage}
+        <span className="inline-flex min-w-0 items-center gap-1.5 select-none">
+          <WorkspaceFileIcon
+            name={`snippet.${normalizedLanguage}`}
+            kind="file"
+            className="size-4 shrink-0"
+          />
+          <span className="truncate font-mono text-sm lowercase">
+            {normalizedLanguage}
+          </span>
         </span>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -265,7 +270,9 @@ export function MarkdownCodeBlock({
             >
               <WrapText className="size-3.5" />
             </TooltipTrigger>
-            <TooltipContent side="top">{wrapLabel}</TooltipContent>
+            <AppTooltipContent side="top">
+              <span className="text-sm">{wrapLabel}</span>
+            </AppTooltipContent>
           </Tooltip>
 
           <MarkdownCopyIconButton

@@ -63,7 +63,7 @@ export function MarketplaceManageView({
   return (
     <div
       data-testid="marketplace-manage-view"
-      className="mx-auto flex w-full max-w-5xl flex-col gap-5"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-5"
     >
       <div className="flex flex-col gap-3">
         <Button
@@ -267,7 +267,7 @@ export function MarketplacePage({
     <div
       data-testid="marketplace-page"
       data-marketplace-view={activeView}
-      className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-12"
+      className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8"
     >
       {activeView === "store" && (
         <MarketplaceStoreView

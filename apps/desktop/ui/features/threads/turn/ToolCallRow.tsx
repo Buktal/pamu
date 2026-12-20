@@ -63,7 +63,7 @@ export function ToolKindIcon({
   kind: ToolKind;
   className?: string;
 }) {
-  const iconClass = cn("size-3.5 shrink-0", className);
+  const iconClass = cn("size-4 shrink-0", className);
   switch (kind) {
     case "command":
       return <Terminal className={iconClass} />;
@@ -105,33 +105,48 @@ interface ToolCallRowProps {
   searchHighlight?: SearchTargetHighlight;
 }
 
-/** Shared thin progress track rendered beneath active tool calls and running activity groups. */
+/** Shared inline compact progress indicator rendered inside active tool calls and running activity groups. */
 export function ToolProgressBar({
   progress = null,
+  message = null,
   testId = "tool-call-progress",
 }: {
   progress?: number | null;
+  message?: string | null;
   testId?: string;
 }) {
   const determinate = typeof progress === "number" && Number.isFinite(progress);
   const clamped = determinate ? Math.max(0, Math.min(100, progress)) : null;
 
   return (
-    <div
+    <span
       data-testid={testId}
       data-progress-mode={determinate ? "determinate" : "indeterminate"}
-      aria-hidden="true"
-      className="relative mx-1 h-0.5 overflow-hidden rounded-full bg-border-subtle"
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={clamped ?? undefined}
+      className="inline-flex min-w-0 shrink-0 items-center gap-2"
     >
-      {determinate && clamped !== null ? (
-        <div
-          className="h-full rounded-full bg-info transition-[width] duration-200 ease-out motion-reduce:transition-none"
-          style={{ width: `${clamped}%` }}
-        />
-      ) : (
-        <div className="pamu-tool-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-info" />
+      <span className="text-subtle-foreground" aria-hidden="true">
+        ·
+      </span>
+      <span className="relative inline-block h-1 w-16 shrink-0 overflow-hidden rounded-full bg-surface-hover">
+        {determinate && clamped !== null ? (
+          <span
+            className="absolute inset-y-0 left-0 rounded-full bg-info transition-[width] duration-200 ease-out motion-reduce:transition-none"
+            style={{ width: `${clamped}%` }}
+          />
+        ) : (
+          <span className="pamu-tool-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-info" />
+        )}
+      </span>
+      {message && (
+        <span className="min-w-0 truncate text-sm text-muted-foreground">
+          {message}
+        </span>
       )}
-    </div>
+    </span>
   );
 }
 
@@ -216,7 +231,7 @@ export function ToolCallRow({
         searchHighlight === "match" && "ring-1 ring-border-hover",
       )}
     >
-      <div className="group/tool-row flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-surface">
+      <div className="group/tool-row flex min-w-0 items-center gap-2">
         <Pressable
           type="button"
           aria-expanded={expanded}
@@ -225,7 +240,7 @@ export function ToolCallRow({
             if (hasExpandableDetail) toggleExpanded();
           }}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "flex min-w-0 flex-1 items-center gap-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             hasExpandableDetail ? "cursor-pointer" : "cursor-default",
           )}
         >
@@ -238,8 +253,8 @@ export function ToolCallRow({
           />
           <span
             className={cn(
-              "shrink-0 text-sm text-muted-foreground @max-[420px]/tool-row:hidden",
-              isRunning && "pamu-shimmer-text",
+              "shrink-0 text-base text-muted-foreground transition-colors group-hover/tool-row:text-foreground @max-[420px]/tool-row:hidden",
+              isRunning && "pamu-shimmer-text pamu-shimmer-text-subtle",
             )}
           >
             {actionLabel}
@@ -247,18 +262,20 @@ export function ToolCallRow({
           <span
             title={summary}
             className={cn(
-              "min-w-0 flex-1 truncate text-sm text-foreground",
+              "min-w-0 flex-1 truncate text-base transition-colors group-hover/tool-row:text-foreground",
               useMonoSummary && "font-mono text-sm",
-              isRunning && "pamu-shimmer-text",
+              isRunning && "pamu-shimmer-text pamu-shimmer-text-subtle",
               !isRunning && !isFailed && "text-muted-foreground",
+              isFailed && "text-foreground",
             )}
           >
             {summary}
           </span>
+          {isRunning && <ToolProgressBar />}
           {hasExpandableDetail && (
             <ChevronRight
               className={cn(
-                "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
+                "size-4 shrink-0 text-subtle-foreground transition-[opacity,transform]",
                 expanded
                   ? "rotate-90 opacity-100 text-muted-foreground"
                   : "opacity-0 group-hover/tool-row:opacity-100 group-focus-within/tool-row:opacity-100",
@@ -318,8 +335,6 @@ export function ToolCallRow({
           </div>
         )}
       </div>
-
-      {isRunning && <ToolProgressBar />}
 
       {hasExpandableDetail && (
         <SmoothCollapsibleContent>

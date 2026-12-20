@@ -8,10 +8,10 @@ import type {
   UsageSummary,
 } from "@pamu/contracts";
 import { Trash2 } from "lucide-react";
+import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { SettingsCard } from "@/components/SettingsLayout";
 import {
   formatCompactTokens,
   formatPercent,
@@ -66,104 +66,99 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
     `${t("usage.bucketReasoning")}: ${summary.tokens.reasoningTokens.toLocaleString()}`,
   ].join(" · ");
 
+  const items = [
+    {
+      key: "tokens",
+      value: formatCompactTokens(summary.tokens.totalTokens),
+      label: t("usage.cardTotalTokens"),
+      title: tokenBreakdownTitle,
+      subLabel: `${t("usage.bucketInput")} ${formatCompactTokens(summary.tokens.inputTokens)} · ${t("usage.bucketOutput")} ${formatCompactTokens(summary.tokens.outputTokens)}`,
+    },
+    {
+      key: "cost",
+      value: totalCostText,
+      valueTestId: "usage-summary-cost-value",
+      label: t("usage.cardTotalCost"),
+      badge: <CostConfidenceBadge confidence={summary.cost.confidence} />,
+      subLabel:
+        summary.cost.confidence === "unknown"
+          ? t("usage.cardUnknownCostHint")
+          : summary.cost.cacheSavingsNanodollars > 0
+            ? t("usage.cardCacheSavings", {
+                amount: formatSavingsUsd(summary.cost.cacheSavingsNanodollars),
+              })
+            : t("usage.cardMixedConfidenceHint", {
+                known: summary.cost.knownCostTurns,
+                estimated: summary.cost.estimatedCostTurns,
+                unknown: summary.cost.unknownCostTurns,
+              }),
+    },
+    {
+      key: "turns",
+      value: summary.totalTurns.toLocaleString(),
+      label: t("usage.cardActiveDaysTurns"),
+      subLabel: t("usage.cardActiveDaysCount", { days: summary.activeDays }),
+    },
+    {
+      key: "cache",
+      value: formatPercent(summary.cacheHitRate),
+      label: t("usage.cardCacheHitRate"),
+      subLabel:
+        summary.tokens.cacheReadTokens > 0
+          ? `${t("usage.bucketCacheRead")} ${formatCompactTokens(summary.tokens.cacheReadTokens)}`
+          : t("usage.cardNoCacheHits"),
+    },
+    {
+      key: "models",
+      value: String(summary.activeModels),
+      label: t("usage.cardActiveModelsProviders"),
+      subLabel: t("usage.cardProvidersModelsSub", {
+        providers: summary.activeProviders,
+        models: summary.activeModels,
+      }),
+    },
+  ];
+
   return (
-    <div
+    <section
       data-testid="usage-summary-strip"
-      className="grid grid-cols-2 divide-y divide-border-subtle rounded-xl bg-surface sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0"
+      className="flex flex-col overflow-hidden rounded-xl bg-surface sm:flex-row sm:items-center"
     >
-      <div
-        className="flex flex-col gap-1 px-4 py-3"
-        title={tokenBreakdownTitle}
-      >
-        <span className="text-xs text-muted-foreground">
-          {t("usage.cardTotalTokens")}
-        </span>
-        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
-          {formatCompactTokens(summary.tokens.totalTokens)}
-        </span>
-        <span className="truncate text-xs text-subtle-foreground">
-          {t("usage.bucketInput")}{" "}
-          {formatCompactTokens(summary.tokens.inputTokens)} ·{" "}
-          {t("usage.bucketOutput")}{" "}
-          {formatCompactTokens(summary.tokens.outputTokens)}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-1 px-4 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">
-            {t("usage.cardTotalCost")}
-          </span>
-          <CostConfidenceBadge confidence={summary.cost.confidence} />
-        </div>
-        <span
-          data-testid="usage-summary-cost-value"
-          className="font-mono text-lg font-semibold text-foreground tabular-nums"
-        >
-          {totalCostText}
-        </span>
-        <span className="truncate text-xs text-subtle-foreground">
-          {summary.cost.confidence === "unknown"
-            ? t("usage.cardUnknownCostHint")
-            : summary.cost.cacheSavingsNanodollars > 0
-              ? t("usage.cardCacheSavings", {
-                  amount: formatSavingsUsd(
-                    summary.cost.cacheSavingsNanodollars,
-                  ),
-                })
-              : t("usage.cardMixedConfidenceHint", {
-                  known: summary.cost.knownCostTurns,
-                  estimated: summary.cost.estimatedCostTurns,
-                  unknown: summary.cost.unknownCostTurns,
-                })}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-1 px-4 py-3">
-        <span className="text-xs text-muted-foreground">
-          {t("usage.cardActiveDaysTurns")}
-        </span>
-        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
-          {summary.totalTurns.toLocaleString()}
-        </span>
-        <span className="text-xs text-subtle-foreground">
-          {t("usage.cardActiveDaysCount", { days: summary.activeDays })}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-1 px-4 py-3">
-        <span className="text-xs text-muted-foreground">
-          {t("usage.cardCacheHitRate")}
-        </span>
-        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
-          {formatPercent(summary.cacheHitRate)}
-        </span>
-        <span className="truncate text-xs text-subtle-foreground">
-          {summary.tokens.cacheReadTokens > 0
-            ? `${t("usage.bucketCacheRead")} ${formatCompactTokens(summary.tokens.cacheReadTokens)}`
-            : t("usage.cardNoCacheHits")}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-1 px-4 py-3">
-        <span className="text-xs text-muted-foreground">
-          {t("usage.cardActiveModelsProviders")}
-        </span>
-        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
-          {summary.activeModels}
-        </span>
-        <span className="truncate text-xs text-subtle-foreground">
-          {t("usage.cardProvidersModelsSub", {
-            providers: summary.activeProviders,
-            models: summary.activeModels,
-          })}
-        </span>
-      </div>
-    </div>
+      {items.map((item, index) => (
+        <Fragment key={item.key}>
+          {index > 0 && (
+            <div
+              aria-hidden="true"
+              className="mx-4 h-px bg-border sm:mx-0 sm:h-7 sm:w-px"
+            />
+          )}
+          <div
+            className="min-w-0 flex-1 px-4 py-3.5 text-center"
+            title={item.title}
+          >
+            <div
+              data-testid={item.valueTestId}
+              className="truncate text-lg font-medium text-foreground tabular-nums"
+            >
+              {item.value}
+            </div>
+            <div className="mt-1 flex items-center justify-center gap-1.5 truncate text-sm text-muted-foreground">
+              <span className="truncate">{item.label}</span>
+              {item.badge}
+            </div>
+            {item.subLabel && (
+              <div className="mt-0.5 truncate text-sm text-subtle-foreground">
+                {item.subLabel}
+              </div>
+            )}
+          </div>
+        </Fragment>
+      ))}
+    </section>
   );
 }
 
-// Renders the date-range segmented header and lazy daily trend chart card.
+// Renders the external time-range pill switcher and borderless `bg-surface` lazy daily trend chart card.
 function UsageTrendCard({
   snapshot,
   dateRange,
@@ -176,24 +171,27 @@ function UsageTrendCard({
   const { t } = useTranslation();
 
   return (
-    <SettingsCard divided={false} className="gap-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-foreground">
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-medium text-foreground">
           {t("usage.trendTitle")}
         </h2>
         <SegmentedControl<UsageDateRange>
           value={dateRange}
           onValueChange={onDateRangeChange}
           ariaLabel={t("usage.trendTitle")}
-          size="xs"
+          size="sm"
+          variant="pill"
           options={DATE_RANGES.map((opt) => ({
             value: opt.value,
             label: t(opt.labelKey),
           }))}
         />
       </div>
-      <UsageTrendChartSlot points={snapshot.dailySeries} />
-    </SettingsCard>
+      <section className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+        <UsageTrendChartSlot points={snapshot.dailySeries} />
+      </section>
+    </div>
   );
 }
 
@@ -230,11 +228,8 @@ export function AppUsageBody({
         onOpenThread={onOpenThread}
       />
 
-      <SettingsCard
-        divided={false}
-        className="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3"
-      >
-        <span className="text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface px-4 py-3">
+        <span className="text-sm text-muted-foreground">
           {t("usage.storageStatsFooter", {
             raw: snapshot.rawRecordCount.toLocaleString(),
             rollups: snapshot.rollupRowCount.toLocaleString(),
@@ -251,7 +246,7 @@ export function AppUsageBody({
           <Trash2 data-icon="inline-start" />
           {t("usage.resetButton")}
         </Button>
-      </SettingsCard>
+      </div>
     </div>
   );
 }

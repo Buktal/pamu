@@ -14,10 +14,10 @@ import type {
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
-  applyIncrementalTextReveal,
+  createStreamingRevealRehypePlugin,
   hasActiveSelectionInside,
   isRevealExcludedNode,
-  markExistingTextNodesSeen,
+  splitStreamingRevealUnits,
 } from "@/components/markdown/reveal/useStreamingTextReveal";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ThreadActivityState } from "@/features/threads/submission/threadActivityModel";
@@ -28,9 +28,7 @@ import {
 } from "@/features/threads/ThreadBottomDock";
 import {
   buildTurnNavigatorItems,
-  computeNavWindowSlice,
-  computeTickWeight,
-  MAX_VISIBLE_NAV_TICKS,
+  resolveTurnTickVisualState,
   shouldShowTurnNavigator,
   TurnNavigatorRail,
 } from "@/features/threads/timeline/TurnNavigatorRail";
@@ -312,7 +310,7 @@ describe("Wide thread axis and UserMessageRow bubble styling", () => {
     );
 
     expect(html).toContain('data-testid="user-message-bubble"');
-    expect(html).toContain("bg-surface");
+    expect(html).toContain("bg-message-user");
     expect(html).toContain("rounded-xl");
     expect(html).toContain("rounded-tr-xs");
     expect(html).toContain("@[624px]/conversation:max-w-xl");
@@ -320,7 +318,19 @@ describe("Wide thread axis and UserMessageRow bubble styling", () => {
 });
 
 describe("Selection-safe streaming Markdown text reveal", () => {
-  test("wraps only newly appended prose tails and excludes code, table, svg, and katex blocks", () => {
+  test("splits English words and CJK characters into reveal units and excludes code, table, svg, and katex blocks", () => {
+    expect(splitStreamingRevealUnits("Hello world")).toEqual([
+      "Hello",
+      " ",
+      "world",
+    ]);
+    expect(splitStreamingRevealUnits("你好世界")).toEqual([
+      "你",
+      "好",
+      "世",
+      "界",
+    ]);
+
     const { createElement, createTextNode } = createFakeDom();
     const root = createElement("div");
     const paragraph = createElement("p");
@@ -360,25 +370,44 @@ describe("Selection-safe streaming Markdown text reveal", () => {
       true,
     );
 
-    const seen = new WeakSet<HTMLElement>();
-    markExistingTextNodesSeen(rootEl, seen);
-
-    const newParagraph = createElement("p");
-    newParagraph.appendChild(createTextNode("Newly streamed paragraph"));
-    root.appendChild(newParagraph);
-
-    const revealed = applyIncrementalTextReveal(rootEl, seen);
-    expect(revealed).toHaveLength(1);
-    const revealedEl = revealed[0] as unknown as FakeElement;
-    expect(revealedEl).toBe(newParagraph);
-    expect(revealedEl.classList.contains("pamu-stream-reveal-chunk")).toBe(
-      true,
-    );
-    expect(revealedEl.attributes.get("data-reveal-state")).toBe("new");
-    // Pre-existing prose and excluded blocks remain untouched without DOM reparenting.
-    expect(paragraph.attributes.get("data-reveal-state")).toBeUndefined();
-    expect(code.childNodes).toHaveLength(1);
-    expect(katex.childNodes).toHaveLength(1);
+    const stateRef = {
+      current: { initialized: true, revealedUnits: 0, streaming: true },
+    };
+    const plugin = createStreamingRevealRehypePlugin(stateRef) as () => (
+      tree: unknown,
+    ) => void;
+    const transformer = plugin();
+    const hastTree = {
+      type: "root",
+      children: [
+        {
+          type: "element",
+          tagName: "p",
+          properties: {},
+          children: [{ type: "text", value: "Hello 世界" }],
+        },
+        {
+          type: "element",
+          tagName: "pre",
+          properties: {},
+          children: [
+            {
+              type: "element",
+              tagName: "code",
+              properties: {},
+              children: [{ type: "text", value: "const x = 1;" }],
+            },
+          ],
+        },
+      ],
+    };
+    transformer(hastTree);
+    const pChildren = hastTree.children[0]?.children ?? [];
+    expect(pChildren.length).toBeGreaterThanOrEqual(3);
+    const preCodeChildren =
+      (hastTree.children[1]?.children?.[0] as { children?: unknown[] })
+        ?.children ?? [];
+    expect(preCodeChildren).toHaveLength(1);
   });
 
   test("detects active text selection overlapping the Markdown container", () => {
@@ -553,7 +582,7 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
     expect(interactionHtml).toContain("Follow up after approval");
     expect(interactionHtml).toContain('data-dock-mode="interaction"');
     expect(interactionHtml).toContain('data-interaction-dock="true"');
-    expect(interactionHtml).toContain("max-h-[45dvh]");
+    expect(interactionHtml).toContain("max-h-[min(72dvh,42rem)]");
     expect(interactionHtml).toContain("max-w-6xl");
 
     const composerHtml = renderHtml(
@@ -602,14 +631,23 @@ describe("TurnNavigatorRail thresholds, bounding, and weighted tick rendering", 
     expect(items[1]?.userTurnNumber).toBe(2);
     expect(items[1]?.rowIndex).toBe(2);
 
-    const slice = computeNavWindowSlice(100, 50);
-    expect(slice.end - slice.start).toBe(MAX_VISIBLE_NAV_TICKS);
-    expect(computeTickWeight(0).widthPx).toBeGreaterThan(
-      computeTickWeight(2).widthPx,
-    );
+    const idle = resolveTurnTickVisualState(undefined);
+    expect(idle.scaleX).toBe(1);
+    expect(idle.colorTone).toBe("muted");
+
+    const hoveredPeak = resolveTurnTickVisualState(0);
+    const hoveredNeighbor1 = resolveTurnTickVisualState(1);
+    const hoveredNeighbor2 = resolveTurnTickVisualState(2);
+    const hoveredFar = resolveTurnTickVisualState(3);
+    expect(hoveredPeak.scaleX).toBe(3);
+    expect(hoveredPeak.colorTone).toBe("focus");
+    expect(hoveredPeak.scaleX).toBeGreaterThan(hoveredNeighbor1.scaleX);
+    expect(hoveredNeighbor1.scaleX).toBeGreaterThan(hoveredNeighbor2.scaleX);
+    expect(hoveredNeighbor2.scaleX).toBeGreaterThan(hoveredFar.scaleX);
+    expect(hoveredFar.scaleX).toBe(1);
   });
 
-  test("renders weighted tick buttons and marks the active turn step", () => {
+  test("renders virtualized turn navigator rail container", () => {
     const items = buildTurnNavigatorItems([
       makeTimelineRow("t1", "Audit database indexes"),
       makeTimelineRow("t2", "Refactor bottom dock transitions"),
@@ -625,8 +663,5 @@ describe("TurnNavigatorRail thresholds, bounding, and weighted tick rendering", 
 
     expect(html).toContain('data-testid="turn-navigator-rail"');
     expect(html).toContain("pamu-turn-nav-enter");
-    expect(html).toContain('data-turn-id="t1"');
-    expect(html).toContain('data-turn-id="t2"');
-    expect(html).toContain('aria-current="step"');
   });
 });

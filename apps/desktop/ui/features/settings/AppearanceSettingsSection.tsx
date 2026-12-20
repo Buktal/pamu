@@ -38,6 +38,7 @@ import {
   SettingsCard,
   SettingsPageHeader,
   SettingsRow,
+  SettingsSectionGroup,
 } from "@/components/SettingsLayout";
 import {
   DropdownMenu,
@@ -122,7 +123,7 @@ export function FontSizeNumberControl({
 
   return (
     <div className="flex items-center gap-1.5">
-      <div className="relative flex items-center">
+      <div className="relative w-28">
         <Input
           id={inputId}
           type="number"
@@ -145,9 +146,9 @@ export function FontSizeNumberControl({
               setDraft(String(value));
             }
           }}
-          className="h-8 w-20 bg-input pr-7 text-right font-mono text-sm tabular-nums"
+          className="h-8 w-full rounded-lg border-input-border bg-input pr-8 text-right font-mono text-base tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
         />
-        <span className="pointer-events-none absolute right-2 text-xs text-subtle-foreground">
+        <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-base text-subtle-foreground">
           px
         </span>
       </div>
@@ -197,154 +198,167 @@ export function AppearanceSettingsSection() {
         description={t("settings.appearanceDescription")}
       />
 
-      <SettingsCard>
-        <SettingsRow
-          label={t("settings.themeLabel")}
-          description={t("settings.themeHint")}
-          control={
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    aria-label={t("settings.themeLabel")}
-                    className="h-8 w-full justify-between gap-2 bg-surface px-3 font-normal hover:border-border-hover"
-                  />
-                }
-              >
-                <span className="inline-flex items-center gap-2">
-                  <ActiveThemeIcon className="size-3.5 text-muted-foreground" />
-                  <span>{activeTheme ? t(activeTheme.labelKey) : ""}</span>
+      <SettingsSectionGroup
+        title={t("settings.appearanceInterfaceTitle")}
+        description={t("settings.appearanceInterfaceDescription")}
+      >
+        <SettingsCard>
+          <SettingsRow
+            label={t("settings.themeLabel")}
+            description={t("settings.themeHint")}
+            controlWidth="wide"
+            control={
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      aria-label={t("settings.themeLabel")}
+                      className="h-8 w-full max-w-[260px] justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
+                    />
+                  }
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ActiveThemeIcon className="size-4 text-muted-foreground" />
+                    <span>{activeTheme ? t(activeTheme.labelKey) : ""}</span>
+                  </span>
+                  <ChevronDown className="size-4 text-subtle-foreground" />
+                </DropdownMenuTrigger>
+
+                <AppDropdownMenuContent
+                  align="end"
+                  side="bottom"
+                  sideOffset={6}
+                  className="w-[260px] rounded-lg p-1"
+                >
+                  <DropdownMenuGroup>
+                    {THEME_OPTIONS.map((option) => {
+                      const OptionIcon = option.icon;
+                      return (
+                        <AppDropdownMenuItem
+                          key={option.value}
+                          onClick={() => void setTheme(option.value)}
+                          className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <OptionIcon className="size-4 text-muted-foreground" />
+                            <span>{t(option.labelKey)}</span>
+                          </span>
+                          {option.value === settings.theme && (
+                            <Check className="size-4 shrink-0 text-foreground" />
+                          )}
+                        </AppDropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuGroup>
+                </AppDropdownMenuContent>
+              </DropdownMenu>
+            }
+          />
+
+          <SettingsRow
+            testId="ui-font-size-setting-row"
+            label={t("settings.uiFontSizeLabel")}
+            description={t("settings.uiFontSizeHint")}
+            control={
+              <FontSizeNumberControl
+                value={settings.uiFontSize}
+                min={MIN_UI_FONT_SIZE}
+                max={MAX_UI_FONT_SIZE}
+                defaultValue={DEFAULT_UI_FONT_SIZE}
+                ariaLabel={t("settings.uiFontSizeLabel")}
+                testIdPrefix="ui-font-size"
+                onCommit={setUiFontSize}
+              />
+            }
+          />
+
+          <SettingsRow
+            testId="ui-zoom-setting-row"
+            label={t("settings.uiZoomLabel")}
+            description={
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span>{t("settings.uiZoomHint")}</span>
+                <span className="inline-flex items-center gap-1">
+                  {zoomShortcuts.map((combo) => (
+                    <ShortcutKbd key={combo}>{combo}</ShortcutKbd>
+                  ))}
                 </span>
-                <ChevronDown className="size-3.5 text-subtle-foreground" />
-              </DropdownMenuTrigger>
-
-              <AppDropdownMenuContent
-                align="end"
-                side="bottom"
-                sideOffset={6}
-                className="w-48 rounded-lg p-1"
-              >
-                <DropdownMenuGroup>
-                  {THEME_OPTIONS.map((option) => {
-                    const OptionIcon = option.icon;
-                    return (
-                      <AppDropdownMenuItem
-                        key={option.value}
-                        onClick={() => void setTheme(option.value)}
-                        className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
-                      >
-                        <span className="inline-flex items-center gap-2">
-                          <OptionIcon className="size-3.5 text-muted-foreground" />
-                          <span>{t(option.labelKey)}</span>
-                        </span>
-                        {option.value === settings.theme && (
-                          <Check className="size-3.5 shrink-0 text-foreground" />
-                        )}
-                      </AppDropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuGroup>
-              </AppDropdownMenuContent>
-            </DropdownMenu>
-          }
-        />
-
-        <SettingsRow
-          testId="ui-font-size-setting-row"
-          label={t("settings.uiFontSizeLabel")}
-          description={t("settings.uiFontSizeHint")}
-          control={
-            <FontSizeNumberControl
-              value={settings.uiFontSize}
-              min={MIN_UI_FONT_SIZE}
-              max={MAX_UI_FONT_SIZE}
-              defaultValue={DEFAULT_UI_FONT_SIZE}
-              ariaLabel={t("settings.uiFontSizeLabel")}
-              testIdPrefix="ui-font-size"
-              onCommit={setUiFontSize}
-            />
-          }
-        />
-
-        <SettingsRow
-          testId="code-font-size-setting-row"
-          label={t("settings.codeFontSizeLabel")}
-          description={t("settings.codeFontSizeHint")}
-          control={
-            <FontSizeNumberControl
-              value={settings.codeFontSize}
-              min={MIN_CODE_FONT_SIZE}
-              max={MAX_CODE_FONT_SIZE}
-              defaultValue={DEFAULT_CODE_FONT_SIZE}
-              ariaLabel={t("settings.codeFontSizeLabel")}
-              testIdPrefix="code-font-size"
-              onCommit={setCodeFontSize}
-            />
-          }
-        />
-
-        <SettingsRow
-          testId="ui-zoom-setting-row"
-          label={t("settings.uiZoomLabel")}
-          description={
-            <span className="flex flex-wrap items-center gap-1.5">
-              <span>{t("settings.uiZoomHint")}</span>
-              <span className="inline-flex items-center gap-1">
-                {zoomShortcuts.map((combo) => (
-                  <ShortcutKbd key={combo}>{combo}</ShortcutKbd>
-                ))}
               </span>
-            </span>
-          }
-          controlWidth="wide"
-          control={
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("settings.uiZoomDecreaseAria")}
-                data-testid="ui-zoom-decrease-button"
-                disabled={settings.uiZoomPercent <= MIN_UI_ZOOM_PERCENT}
-                onClick={() => void adjustUiZoom(-10)}
-              >
-                <Minus />
-              </Button>
-              <span
-                data-testid="ui-zoom-value"
-                className="min-w-14 text-center font-mono text-sm text-foreground tabular-nums"
-              >
-                {settings.uiZoomPercent}%
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                aria-label={t("settings.uiZoomIncreaseAria")}
-                data-testid="ui-zoom-increase-button"
-                disabled={settings.uiZoomPercent >= MAX_UI_ZOOM_PERCENT}
-                onClick={() => void adjustUiZoom(10)}
-              >
-                <Plus />
-              </Button>
-              {settings.uiZoomPercent !== DEFAULT_UI_ZOOM_PERCENT && (
+            }
+            controlWidth="wide"
+            control={
+              <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  data-testid="ui-zoom-reset-button"
-                  onClick={() => void resetUiZoom()}
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={t("settings.uiZoomDecreaseAria")}
+                  data-testid="ui-zoom-decrease-button"
+                  disabled={settings.uiZoomPercent <= MIN_UI_ZOOM_PERCENT}
+                  onClick={() => void adjustUiZoom(-10)}
                 >
-                  <RotateCcw data-icon="inline-start" />
-                  {t("settings.uiZoomReset")}
+                  <Minus />
                 </Button>
-              )}
-            </div>
-          }
-        />
-      </SettingsCard>
+                <span
+                  data-testid="ui-zoom-value"
+                  className="min-w-14 text-center font-mono text-base text-foreground tabular-nums"
+                >
+                  {settings.uiZoomPercent}%
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label={t("settings.uiZoomIncreaseAria")}
+                  data-testid="ui-zoom-increase-button"
+                  disabled={settings.uiZoomPercent >= MAX_UI_ZOOM_PERCENT}
+                  onClick={() => void adjustUiZoom(10)}
+                >
+                  <Plus />
+                </Button>
+                {settings.uiZoomPercent !== DEFAULT_UI_ZOOM_PERCENT && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="ui-zoom-reset-button"
+                    onClick={() => void resetUiZoom()}
+                  >
+                    <RotateCcw data-icon="inline-start" />
+                    {t("settings.uiZoomReset")}
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        </SettingsCard>
+      </SettingsSectionGroup>
+
+      <SettingsSectionGroup
+        title={t("settings.appearanceCodeTitle")}
+        description={t("settings.appearanceCodeDescription")}
+      >
+        <SettingsCard>
+          <SettingsRow
+            testId="code-font-size-setting-row"
+            label={t("settings.codeFontSizeLabel")}
+            description={t("settings.codeFontSizeHint")}
+            control={
+              <FontSizeNumberControl
+                value={settings.codeFontSize}
+                min={MIN_CODE_FONT_SIZE}
+                max={MAX_CODE_FONT_SIZE}
+                defaultValue={DEFAULT_CODE_FONT_SIZE}
+                ariaLabel={t("settings.codeFontSizeLabel")}
+                testIdPrefix="code-font-size"
+                onCommit={setCodeFontSize}
+              />
+            }
+          />
+        </SettingsCard>
+      </SettingsSectionGroup>
     </>
   );
 }

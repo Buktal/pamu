@@ -12,16 +12,13 @@ import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { AppTooltipContent } from "@/components/Overlays";
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { appToast, useDraftStore, useWorkbenchSyncStore } from "@/state";
@@ -218,9 +215,9 @@ export function WorkspaceFilesPane({
           >
             <Search />
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <AppTooltipContent side="bottom">
             <span className="text-sm">{t("files.grepToggleLabel")}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger
@@ -239,9 +236,9 @@ export function WorkspaceFilesPane({
           >
             <RefreshCw className={cn(tree.isRefreshing && "animate-spin")} />
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <AppTooltipContent side="bottom">
             <span className="text-sm">{t("files.refresh")}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       </div>
 

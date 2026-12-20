@@ -49,7 +49,7 @@ export interface ProviderInstanceSwitchControl {
   onSelectInstance: (option: ProviderInstanceSwitchOption) => void;
 }
 
-// Renders the model picker top bar showing provider status dot, optional clickable instance switcher, refresh button, and settings link.
+// Renders the model picker top bar showing provider status dot, single-chevron switcher row, and refresh control.
 export function ModelPickerHeader({
   providerLabel,
   providerDotClass,
@@ -60,6 +60,7 @@ export function ModelPickerHeader({
   switchDisabled = false,
   switchDisabledReason = null,
   onOpenProviderSwitcher,
+  providerSwitcherTriggerRef,
   onProviderSwitcherMouseEnter,
   onProviderSwitcherMouseLeave,
 }: {
@@ -72,76 +73,79 @@ export function ModelPickerHeader({
   switchDisabled?: boolean;
   switchDisabledReason?: string | null;
   onOpenProviderSwitcher?: () => void;
+  providerSwitcherTriggerRef?: RefObject<HTMLButtonElement | null>;
   onProviderSwitcherMouseEnter?: () => void;
   onProviderSwitcherMouseLeave?: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2.5">
-      {canSwitchProvider && onOpenProviderSwitcher ? (
-        <Pressable
-          type="button"
-          data-testid="model-picker-provider-switch-trigger"
-          disabled={switchDisabled}
-          title={
-            switchDisabled
-              ? (switchDisabledReason ??
-                t("providerSwitch.switchBlockedActiveTurn"))
-              : t("providerSwitch.switchProviderHeading")
-          }
-          onMouseEnter={onProviderSwitcherMouseEnter}
-          onMouseLeave={onProviderSwitcherMouseLeave}
-          onClick={onOpenProviderSwitcher}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <span
-            className={cn("size-2 shrink-0 rounded-full", providerDotClass)}
-          />
-          <span className="truncate text-base font-medium text-foreground">
-            {providerLabel}
-          </span>
-          <ChevronRight className="ml-auto size-3.5 shrink-0 text-subtle-foreground" />
-        </Pressable>
-      ) : (
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className={cn("size-2 shrink-0 rounded-full", providerDotClass)}
-          />
-          <span className="truncate text-base font-medium text-foreground">
-            {providerLabel}
-          </span>
-        </div>
-      )}
-      <div className="flex shrink-0 items-center gap-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid="model-picker-refresh"
-          aria-label={t("composer.modelPickerRefresh")}
-          title={t("composer.modelPickerRefresh")}
-          disabled={busy}
-          onClick={onRefresh}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
-        </Button>
-        {onOpenProviderSettings && (
+    <>
+      <div className="flex items-center gap-1">
+        {canSwitchProvider && onOpenProviderSwitcher ? (
+          <Pressable
+            ref={providerSwitcherTriggerRef}
+            type="button"
+            data-testid="model-picker-provider-switch-trigger"
+            disabled={switchDisabled}
+            title={
+              switchDisabled
+                ? (switchDisabledReason ??
+                  t("providerSwitch.switchBlockedActiveTurn"))
+                : t("providerSwitch.switchProviderHeading")
+            }
+            onMouseEnter={onProviderSwitcherMouseEnter}
+            onMouseLeave={onProviderSwitcherMouseLeave}
+            onClick={onOpenProviderSwitcher}
+            className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-base font-normal text-foreground transition-colors hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <span
+              className={cn("size-2 shrink-0 rounded-full", providerDotClass)}
+            />
+            <span className="truncate">{providerLabel}</span>
+            <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground" />
+          </Pressable>
+        ) : (
+          <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2">
+            <span
+              className={cn("size-2 shrink-0 rounded-full", providerDotClass)}
+            />
+            <span className="truncate text-base font-normal text-foreground">
+              {providerLabel}
+            </span>
+          </div>
+        )}
+        <div className="flex shrink-0 items-center gap-0.5">
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            data-testid="model-picker-provider-settings"
-            aria-label={t("composer.modelPickerManageProvider")}
-            title={t("composer.modelPickerManageProvider")}
-            onClick={onOpenProviderSettings}
+            data-testid="model-picker-refresh"
+            aria-label={t("composer.modelPickerRefresh")}
+            title={t("composer.modelPickerRefresh")}
+            disabled={busy}
+            onClick={onRefresh}
             className="text-muted-foreground hover:text-foreground"
           >
-            <ChevronRight className="size-3.5" />
+            <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
           </Button>
-        )}
+          {!canSwitchProvider && onOpenProviderSettings && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              data-testid="model-picker-provider-settings"
+              aria-label={t("composer.modelPickerManageProvider")}
+              title={t("composer.modelPickerManageProvider")}
+              onClick={onOpenProviderSettings}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <ChevronRight className="size-3.5" />
+            </Button>
+          )}
+        </div>
       </div>
-    </div>
+      <hr className="-mx-1 my-1 h-px shrink-0 border-0 bg-border-subtle" />
+    </>
   );
 }
 
@@ -196,7 +200,7 @@ export function ModelPickerInstanceList({
       <div
         role="listbox"
         aria-label={t("providerSwitch.switchProviderHeading")}
-        className="max-h-60 overflow-y-auto p-1.5"
+        className="max-h-60 overflow-y-auto py-1"
       >
         {switcher.options.map((option) => {
           const isCurrent = option.instanceId === switcher.currentInstanceId;
@@ -208,12 +212,7 @@ export function ModelPickerInstanceList({
               aria-selected={isCurrent}
               data-testid={`provider-switch-option-${option.instanceId}`}
               onClick={() => switcher.onSelectInstance(option)}
-              className={cn(
-                "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                isCurrent
-                  ? "bg-selected text-foreground"
-                  : "text-popover-foreground hover:bg-surface-hover",
-              )}
+              className="relative flex min-h-8 w-full items-center justify-between gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none"
             >
               <div className="flex min-w-0 items-center gap-2">
                 <span
@@ -223,7 +222,7 @@ export function ModelPickerInstanceList({
                   )}
                 />
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-sm font-medium text-foreground">
+                  <span className="truncate text-base font-normal text-foreground">
                     {option.displayName}
                   </span>
                   <span className="truncate text-xs text-muted-foreground">
@@ -232,7 +231,7 @@ export function ModelPickerInstanceList({
                 </div>
               </div>
               {isCurrent && (
-                <Check className="size-3.5 shrink-0 text-foreground" />
+                <Check className="absolute right-2 size-4 shrink-0 text-muted-foreground" />
               )}
             </Pressable>
           );
@@ -256,11 +255,11 @@ export function ModelPickerSearchBar({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5">
-      <span className="shrink-0 text-sm font-normal text-muted-foreground">
+    <div className="flex items-center gap-2 py-1 pl-2">
+      <span className="shrink-0 py-1 text-sm font-normal text-muted-foreground">
         {t("composer.modelPickerHeading")}
       </span>
-      <AppInputGroup className="h-7 min-w-0 flex-1 rounded-lg border-transparent bg-surface focus-within:border-input-border focus-within:bg-input">
+      <AppInputGroup className="h-7 min-w-0 flex-1 rounded-full border-transparent bg-transparent shadow-none hover:border-border focus-within:border-border focus-within:bg-transparent">
         <InputGroupAddon align="inline-start">
           <Search
             aria-hidden="true"
@@ -373,7 +372,7 @@ export function ModelOptionList({
       role="listbox"
       aria-label={t("composer.modelPickerHeading")}
       data-testid="model-picker-list"
-      className="max-h-60 overflow-y-auto px-1.5 pb-1.5"
+      className="max-h-60 overflow-y-auto py-0.5"
     >
       {showDefaultOption && (
         <Pressable
@@ -382,15 +381,10 @@ export function ModelOptionList({
           aria-selected={modelId === null}
           data-testid="model-option-default"
           onClick={() => onChooseModel(null)}
-          className={cn(
-            "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            modelId === null
-              ? "bg-selected text-foreground"
-              : "text-popover-foreground hover:bg-surface-hover",
-          )}
+          className="relative flex min-h-8 w-full items-center justify-between gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none"
         >
           <div className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium text-foreground">
+            <span className="truncate text-base font-normal text-foreground">
               {defaultTitle}
             </span>
             <span className="truncate text-xs text-muted-foreground">
@@ -398,7 +392,7 @@ export function ModelOptionList({
             </span>
           </div>
           {modelId === null && (
-            <Check className="size-3.5 shrink-0 text-foreground" />
+            <Check className="absolute right-2 size-4 shrink-0 text-muted-foreground" />
           )}
         </Pressable>
       )}
@@ -414,16 +408,11 @@ export function ModelOptionList({
             aria-selected={isSelected}
             data-testid={`model-option-${model.id}`}
             onClick={() => onChooseModel(model)}
-            className={cn(
-              "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              isSelected
-                ? "bg-selected text-foreground"
-                : "text-popover-foreground hover:bg-surface-hover",
-            )}
+            className="relative flex min-h-8 w-full items-center justify-between gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none"
           >
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-sm font-medium text-foreground">
+                <span className="truncate text-base font-normal text-foreground">
                   {model.displayName}
                 </span>
                 {model.supportsVision && (
@@ -431,7 +420,7 @@ export function ModelOptionList({
                     tone="neutral"
                     shape="pill"
                     data-testid="model-vision-badge"
-                    className="shrink-0 font-normal"
+                    className="shrink-0 border border-border bg-surface px-1.5 py-px text-xs font-medium text-muted-foreground"
                   >
                     {t("composer.modelPickerVisionBadge")}
                   </StatusBadge>
@@ -444,7 +433,7 @@ export function ModelOptionList({
               )}
             </div>
             {isSelected && (
-              <Check className="size-3.5 shrink-0 text-foreground" />
+              <Check className="absolute right-2 size-4 shrink-0 text-muted-foreground" />
             )}
           </Pressable>
         );
@@ -453,7 +442,7 @@ export function ModelOptionList({
       {isLoading && totalModelCount === 0 && (
         <div
           data-testid="model-picker-loading"
-          className="flex items-center gap-2 px-2.5 py-2 text-sm text-muted-foreground"
+          className="flex items-center gap-2 px-2 py-2 text-sm text-muted-foreground"
         >
           <Spinner className="size-3.5" />
           <span>{t("composer.modelPickerLoading")}</span>
@@ -463,7 +452,7 @@ export function ModelOptionList({
       {!showDefaultOption && filteredModels.length === 0 && !isLoading && (
         <div
           data-testid="model-picker-empty"
-          className="px-2.5 py-3 text-sm text-subtle-foreground"
+          className="px-2 py-3 text-sm text-subtle-foreground"
         >
           {t("composer.modelPickerEmptySearch")}
         </div>

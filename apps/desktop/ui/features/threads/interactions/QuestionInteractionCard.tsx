@@ -58,13 +58,12 @@ const stepPillVariants = cva(
 );
 
 const questionOptionRowVariants = cva(
-  "flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+  "flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       selected: {
-        true: "border-foreground bg-selected text-foreground",
-        false:
-          "border-border-subtle bg-card text-foreground hover:border-border-hover hover:bg-surface-hover",
+        true: "bg-selected text-foreground",
+        false: "text-foreground hover:bg-hover",
       },
     },
     defaultVariants: { selected: false },
@@ -187,7 +186,7 @@ export function QuestionInteractionCard({
   return (
     <section
       aria-label={t("thread.questionCardTitle")}
-      className="flex flex-col gap-3 rounded-2xl border border-border bg-panel p-3.5 shadow-composer-soft"
+      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -255,7 +254,7 @@ export function QuestionInteractionCard({
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-1">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-base font-medium leading-snug text-foreground">
             {currentQuestion.prompt}
@@ -280,7 +279,7 @@ export function QuestionInteractionCard({
         </div>
 
         {currentQuestion.options.length > 0 && (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1">
             {currentQuestion.options.map((option) => {
               const selected = selectedOptionIds.includes(option.id);
               return (
@@ -303,9 +302,11 @@ export function QuestionInteractionCard({
                     {selected && <Check className="size-3" />}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-medium">{option.label}</span>
+                    <span className="text-base font-medium">
+                      {option.label}
+                    </span>
                     {option.description && (
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-sm text-muted-foreground">
                         {option.description}
                       </span>
                     )}
@@ -410,7 +411,7 @@ export function QuestionInteractionCard({
         />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-0.5">
         <span className="text-xs text-muted-foreground">
           {submitting ? (
             <span className="inline-flex items-center gap-1.5 text-foreground">

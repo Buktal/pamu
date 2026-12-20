@@ -16,7 +16,9 @@
   }
 }
 
-.pamu-shimmer-text {
+.pamu-shimmer-text,
+.pamu-shimmer-text-foreground,
+.pamu-shimmer-text-subtle {
   display: inline-block;
   background-image: linear-gradient(
     90deg,
@@ -33,6 +35,30 @@
   -webkit-text-fill-color: transparent;
   animation: pamu-shimmer 4s linear infinite;
   will-change: background-position;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+.pamu-shimmer-text-foreground {
+  background-image: linear-gradient(
+    90deg,
+    var(--foreground) 0%,
+    var(--foreground) 34%,
+    var(--shimmer-soft) 50%,
+    var(--foreground) 66%,
+    var(--foreground) 100%
+  );
+}
+
+.pamu-shimmer-text-subtle {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 34%,
+    var(--shimmer-soft) 50%,
+    var(--muted-foreground) 66%,
+    var(--muted-foreground) 100%
+  );
 }
 
 /* Indeterminate thin tool-progress bar sweep. */
@@ -86,14 +112,26 @@
   }
 }
 
-/* Smooth incremental reveal for streaming assistant prose without shifting text layout or selection. */
+/* Smooth incremental word/CJK-char reveal for streaming assistant prose, inline code, and list markers. */
+[data-pamu-reveal],
 .pamu-stream-reveal-chunk {
   transition: opacity 300ms ease-out var(--pamu-reveal-delay, 0ms);
 }
 
 @starting-style {
+  [data-pamu-reveal="new"],
   .pamu-stream-reveal-chunk[data-reveal-state="new"] {
     opacity: 0;
+  }
+}
+
+[data-pamu-reveal-marker]::marker {
+  transition: color 300ms ease-out var(--pamu-reveal-marker-delay, 0ms);
+}
+
+@starting-style {
+  [data-pamu-reveal-marker="new"]::marker {
+    color: transparent;
   }
 }
 
@@ -154,11 +192,52 @@
   line-height: 1.2;
 }
 
-/* Conversation left/right inset interpolation when Turn Navigator appears or hides. */
+/* Symmetric conversation inset interpolation when Turn Navigator appears or hides. */
+@property --conversation-inset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 16px;
+}
+
+.pamu-conversation-inset {
+  width: min(100%, calc(100cqw - 2 * var(--conversation-inset, 16px)));
+  margin-inline: auto;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .pamu-conversation-inset {
-    transition: padding-inline 150ms ease-out;
+    transition: --conversation-inset 150ms ease-out;
   }
+}
+
+/* Rotating conic border sweep on the circular scroll-to-bottom pill while streaming. */
+@keyframes pamu-scroll-ring-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pamu-scroll-to-bottom-streaming::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: -0.75px;
+  border-radius: 9999px;
+  padding: 1px;
+  background: conic-gradient(
+    transparent 0deg,
+    transparent 90deg,
+    var(--border-hover) 360deg
+  );
+  mask:
+    linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box,
+    linear-gradient(rgb(0 0 0 / 100%) 0 0);
+  -webkit-mask:
+    linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box,
+    linear-gradient(rgb(0 0 0 / 100%) 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  animation: pamu-scroll-ring-spin 1s linear infinite;
 }
 
 /* Frosted toast transition curve (200ms cubic-bezier(.77, 0, .175, 1), scale 0.98, y ±4px). */
@@ -210,21 +289,22 @@
 
 @keyframes pamu-effort-particle-flow {
   0% {
-    left: 102%;
+    transform: translateX(104%);
     opacity: 0;
   }
   15%,
   80% {
-    opacity: 0.45;
+    opacity: 0.4;
   }
   100% {
-    left: -4%;
+    transform: translateX(-4%);
     opacity: 0;
   }
 }
 
 .pamu-effort-particle {
   opacity: 0;
+  will-change: transform, opacity;
   animation: pamu-effort-particle-flow linear infinite;
 }
 
@@ -246,37 +326,6 @@
   opacity: 1;
 }
 
-.pamu-effort-slider-range::-webkit-slider-runnable-track {
-  height: 32px;
-  background: transparent;
-}
-
-.pamu-effort-slider-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 28px;
-  height: 28px;
-  margin-top: 2px;
-  border: 0;
-  border-radius: 9999px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.pamu-effort-slider-range::-moz-range-track {
-  height: 32px;
-  background: transparent;
-}
-
-.pamu-effort-slider-range::-moz-range-thumb {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 9999px;
-  background: transparent;
-  cursor: pointer;
-}
-
 /* Reduced-motion safety net across all keyframes, reveals, shimmer, progress, particles, and transitions. */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -288,11 +337,19 @@
     scroll-behavior: auto;
   }
 
-  .pamu-shimmer-text {
+  .pamu-shimmer-text,
+  .pamu-shimmer-text-subtle {
     animation: none;
     background-image: none;
     color: var(--muted-foreground);
     -webkit-text-fill-color: var(--muted-foreground);
+  }
+
+  .pamu-shimmer-text-foreground {
+    animation: none;
+    background-image: none;
+    color: var(--foreground);
+    -webkit-text-fill-color: var(--foreground);
   }
 
   .pamu-tool-progress-indeterminate {

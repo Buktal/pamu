@@ -83,7 +83,7 @@ function measureGreetingTextWidthAtMaxPx(
   const computed =
     typeof window !== "undefined" ? window.getComputedStyle(element) : null;
   const fontFamily = computed?.fontFamily || "sans-serif";
-  const fontWeight = computed?.fontWeight || "600";
+  const fontWeight = computed?.fontWeight || "500";
   context.font = `${fontWeight} ${GREETING_MAX_FONT_PX}px ${fontFamily}`;
   return context.measureText(text).width;
 }
@@ -120,7 +120,13 @@ export function useAdaptiveGreeting(renderedText: string) {
     if (!container || !heading) return;
 
     const update = () => {
-      const containerWidth = container.clientWidth;
+      const headingStyle =
+        typeof window !== "undefined" ? window.getComputedStyle(heading) : null;
+      const paddingX = headingStyle
+        ? (Number.parseFloat(headingStyle.paddingLeft) || 0) +
+          (Number.parseFloat(headingStyle.paddingRight) || 0)
+        : 0;
+      const containerWidth = Math.max(0, container.clientWidth - paddingX);
       if (containerWidth <= 0) return;
       const textWidthAtMaxPx = measureGreetingTextWidthAtMaxPx(
         heading,

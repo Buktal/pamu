@@ -7,10 +7,10 @@
 import type { ExecutionPlan } from "@pamu/contracts";
 import { cn } from "cn";
 import { ArrowRight, CheckCircle2, Circle, ListTodo } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import { AppPopoverContent } from "@/components/Overlays";
+import { AppPopoverContent, useStatusCapsuleOpen } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 
 export interface ExecutionPlanSummary {
@@ -65,7 +65,7 @@ export function ExecutionPlanCapsule({
   inline = false,
 }: ExecutionPlanCapsuleProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useStatusCapsuleOpen("execution-plan");
   const activeStepRef = useRef<HTMLLIElement | null>(null);
 
   const summary = summarizeExecutionPlan(plan);
@@ -98,19 +98,19 @@ export function ExecutionPlanCapsule({
               completed: summary.completedCount,
               total: summary.totalCount,
             })}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border bg-input/90 px-3 text-sm text-foreground backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
         {summary.allCompleted ? (
-          <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+          <CheckCircle2 className="size-4 shrink-0 text-success" />
         ) : (
-          <ListTodo className="size-3.5 shrink-0 text-muted-foreground" />
+          <ListTodo className="size-4 shrink-0 text-muted-foreground" />
         )}
-        <span className="font-medium @max-[560px]/plan-dock:hidden">
+        <span className="font-normal @max-[560px]/plan-dock:hidden">
           {statusText}
         </span>
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+        <span className="text-sm tabular-nums text-muted-foreground">
           {`${summary.completedCount}/${summary.totalCount}`}
         </span>
       </PopoverTrigger>
@@ -120,24 +120,15 @@ export function ExecutionPlanCapsule({
         align="center"
         sideOffset={8}
         data-testid="execution-plan-popover"
-        className="w-80 max-w-[calc(100vw-2rem)] gap-1.5 p-2.5 shadow-composer-soft"
+        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-1 overflow-y-auto rounded-xl p-2 shadow-lg"
       >
-        <div className="flex items-center justify-between gap-2 px-1.5 pb-1">
-          <span className="text-sm font-medium text-foreground">
-            {t("thread.planPopoverTitle")}
-          </span>
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {`${summary.completedCount}/${summary.totalCount}`}
-          </span>
-        </div>
-
         {plan.explanation && (
-          <p className="m-0 px-1.5 pb-1 text-xs text-muted-foreground">
+          <p className="m-0 px-2 pb-1 text-sm text-muted-foreground">
             {plan.explanation}
           </p>
         )}
 
-        <ul className="m-0 flex max-h-72 list-none flex-col gap-0.5 overflow-y-auto p-0">
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
           {plan.steps.map((step) => {
             const isActive = step.id === summary.activeStepId;
             return (
@@ -146,25 +137,23 @@ export function ExecutionPlanCapsule({
                 ref={isActive ? activeStepRef : undefined}
                 data-step-status={step.status}
                 className={cn(
-                  "flex items-start gap-2.5 rounded-lg px-2 py-1.5",
+                  "flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-base transition-colors hover:bg-hover",
                   step.status === "in_progress" && "bg-surface",
                 )}
               >
                 {step.status === "completed" ? (
-                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success" />
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
                 ) : step.status === "in_progress" ? (
-                  <ArrowRight className="mt-0.5 size-3.5 shrink-0 text-foreground" />
+                  <ArrowRight className="mt-0.5 size-4 shrink-0 text-foreground" />
                 ) : (
-                  <Circle className="mt-0.5 size-3.5 shrink-0 text-subtle-foreground" />
+                  <Circle className="mt-0.5 size-4 shrink-0 text-subtle-foreground" />
                 )}
                 <span
                   className={cn(
-                    "min-w-0 flex-1 text-sm break-words",
-                    step.status === "completed" &&
-                      "text-muted-foreground line-through",
-                    step.status === "in_progress" &&
-                      "font-medium text-foreground",
-                    step.status === "pending" && "text-muted-foreground",
+                    "min-w-0 flex-1 leading-5 break-words",
+                    step.status === "completed"
+                      ? "text-subtle-foreground line-through"
+                      : "text-foreground",
                   )}
                 >
                   {step.content}

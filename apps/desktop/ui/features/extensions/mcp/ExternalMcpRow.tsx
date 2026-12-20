@@ -17,6 +17,7 @@ import {
   Copy,
   Download,
   Pencil,
+  Plug,
   PlugZap,
   ShieldAlert,
   ShieldOff,
@@ -164,19 +165,26 @@ export function ExternalMcpRow({
     <div
       data-testid={`mcp-row-${server.id}`}
       data-mcp-status={effectiveStatus}
-      className="flex flex-col gap-2 px-4 py-3.5"
+      className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-hover"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <span
-            aria-hidden="true"
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div
             title={t(`extensions.mcp.statusLabel.${effectiveStatus}`)}
-            data-testid={`mcp-status-dot-${server.id}`}
-            className={cn(
-              "mt-1.5 size-2 shrink-0 rounded-full",
-              statusDotClass(effectiveStatus),
-            )}
-          />
+            className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground"
+          >
+            <Plug className="size-4" aria-hidden="true" />
+            <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-background">
+              <span
+                aria-hidden="true"
+                data-testid={`mcp-status-dot-${server.id}`}
+                className={cn(
+                  "size-2.5 rounded-full",
+                  statusDotClass(effectiveStatus),
+                )}
+              />
+            </span>
+          </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate text-base font-medium text-foreground">
@@ -238,12 +246,12 @@ export function ExternalMcpRow({
             {isUntrustedWorkspace ? (
               <p
                 data-testid={`mcp-untrusted-summary-${server.id}`}
-                className="text-xs text-warning-surface-foreground"
+                className="text-sm text-warning-surface-foreground"
               >
                 {t("extensions.mcp.untrustedHiddenSummary")}
               </p>
             ) : (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                 <span>
                   {t(`extensions.mcp.statusLabel.${effectiveStatus}`)}
                 </span>

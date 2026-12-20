@@ -19,7 +19,7 @@ import {
   Folder,
   Pencil,
 } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
@@ -27,7 +27,9 @@ import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
 } from "@/components/markdown";
+import { AppTooltipContent } from "@/components/Overlays";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   type CheckpointRestoreContext,
   TurnCheckpointCard,
@@ -94,7 +96,38 @@ function HighlightedText({
   );
 }
 
-// Compact copy-to-clipboard button with transient Check feedback.
+// Formats elapsed seconds into compact tabular duration text (`12s`, `1m 05s`).
+function formatLiveElapsed(startedAt: number | string): string {
+  const startMs =
+    typeof startedAt === "number" ? startedAt : Date.parse(startedAt);
+  if (!Number.isFinite(startMs)) return "0s";
+  const totalSec = Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${String(secs).padStart(2, "0")}s`;
+}
+
+// Live 1-second ticking elapsed counter shown alongside the active turn shimmer indicator.
+function LiveElapsedCounter({ startedAt }: { startedAt: number | string }) {
+  const [label, setLabel] = useState(() => formatLiveElapsed(startedAt));
+
+  useEffect(() => {
+    setLabel(formatLiveElapsed(startedAt));
+    const timer = window.setInterval(() => {
+      setLabel(formatLiveElapsed(startedAt));
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  return (
+    <span className="font-mono text-sm text-muted-foreground tabular-nums">
+      {label}
+    </span>
+  );
+}
+
+// Compact icon-only copy-to-clipboard action button with tooltip and transient Check feedback.
 function CopyMarkdownActionButton({
   text,
   testId,
@@ -110,28 +143,35 @@ function CopyMarkdownActionButton({
     void copyText(text);
   };
 
+  const label = copied
+    ? t("thread.copiedMarkdownAction")
+    : t("thread.copyMarkdownAction");
+
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="xs"
-      data-testid={testId}
-      aria-label={t("thread.copyMarkdownAction")}
-      title={t("thread.copyMarkdownAction")}
-      onClick={handleCopy}
-      className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-    >
-      {copied ? (
-        <Check className="size-3 text-success" />
-      ) : (
-        <Copy className="size-3" />
-      )}
-      <span>
-        {copied
-          ? t("thread.copiedMarkdownAction")
-          : t("thread.copyMarkdownAction")}
-      </span>
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-testid={testId}
+            aria-label={label}
+            onClick={handleCopy}
+            className="text-muted-foreground hover:text-foreground"
+          />
+        }
+      >
+        {copied ? (
+          <Check className="size-3.5 text-success" />
+        ) : (
+          <Copy className="size-3.5" />
+        )}
+      </TooltipTrigger>
+      <AppTooltipContent side="bottom">
+        <span className="text-sm">{label}</span>
+      </AppTooltipContent>
+    </Tooltip>
   );
 }
 
@@ -191,6 +231,7 @@ export function UserMessageRow({
 
   // Measures natural prompt content height to collapse prompts taller than 121px cleanly.
   useLayoutEffect(() => {
+    void text;
     const node = bodyRef.current;
     if (!node) return;
     const measure = () => {
@@ -202,7 +243,7 @@ export function UserMessageRow({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [text]);
 
   const isCollapsible = measuredHeight > USER_BUBBLE_COLLAPSE_THRESHOLD_PX;
   const effectiveExpanded = expanded || matches.length > 0;
@@ -221,121 +262,136 @@ export function UserMessageRow({
       <div
         data-testid="user-message-bubble"
         data-collapsed={isCollapsed ? "true" : "false"}
-        className="relative max-w-full rounded-xl rounded-tr-xs border border-border-subtle bg-surface px-4 py-2.5 text-base whitespace-pre-wrap break-words text-foreground @[624px]/conversation:max-w-xl"
+        className="flex max-w-full flex-col gap-2 rounded-xl rounded-tr-xs border border-border bg-message-user px-4 py-3 text-base whitespace-pre-wrap break-words text-foreground @[624px]/conversation:max-w-xl"
       >
-        <div
-          ref={bodyRef}
-          style={maxHeightStyle}
-          className={cn(
-            isCollapsible &&
-              "overflow-hidden transition-[max-height] duration-300 ease-out motion-reduce:transition-none",
-            isCollapsed && "pamu-user-bubble-collapsed-mask",
-          )}
-        >
-          {attachments.length > 0 && (
-            <TurnAttachmentsList
-              threadId={threadId}
-              attachments={attachments}
-            />
-          )}
-          {references && references.length > 0 && (
-            <div
-              data-testid="user-message-references"
-              className="mb-1.5 flex flex-wrap gap-1.5"
-            >
-              {references.map((ref) => {
-                const labelMatches = buildReferenceLabelMatches(
-                  ref.label,
-                  searchQuery,
-                );
-                return (
-                  <span
-                    key={`${ref.kind}:${ref.relativePath}`}
-                    title={ref.relativePath}
-                    data-testid="user-message-reference-chip"
-                    data-workspace-ref={ref.relativePath}
-                    className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-panel px-1.5 py-0.5 text-xs font-medium text-foreground"
-                  >
-                    {ref.kind === "directory" ? (
-                      <Folder className="size-3 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <FileText className="size-3 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="truncate">
-                      <HighlightedText
-                        text={ref.label}
-                        matches={labelMatches}
-                        activeMatchIndex={-2}
-                      />
+        <div className="relative min-w-0 flex-1">
+          <div
+            ref={bodyRef}
+            style={maxHeightStyle}
+            className={cn(
+              isCollapsible &&
+                "overflow-hidden transition-[max-height] duration-300 ease-out motion-reduce:transition-none",
+              isCollapsed && "pamu-user-bubble-collapsed-mask",
+            )}
+          >
+            {attachments.length > 0 && (
+              <TurnAttachmentsList
+                threadId={threadId}
+                attachments={attachments}
+              />
+            )}
+            {references && references.length > 0 && (
+              <div
+                data-testid="user-message-references"
+                className="mb-1.5 flex flex-wrap gap-1.5"
+              >
+                {references.map((ref) => {
+                  const labelMatches = buildReferenceLabelMatches(
+                    ref.label,
+                    searchQuery,
+                  );
+                  return (
+                    <span
+                      key={`${ref.kind}:${ref.relativePath}`}
+                      title={ref.relativePath}
+                      data-testid="user-message-reference-chip"
+                      data-workspace-ref={ref.relativePath}
+                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-panel px-1.5 py-0.5 text-xs font-medium text-foreground"
+                    >
+                      {ref.kind === "directory" ? (
+                        <Folder className="size-3 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <FileText className="size-3 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="truncate">
+                        <HighlightedText
+                          text={ref.label}
+                          matches={labelMatches}
+                          activeMatchIndex={-2}
+                        />
+                      </span>
                     </span>
-                  </span>
-                );
-              })}
+                  );
+                })}
+              </div>
+            )}
+            {text.length > 0 && (
+              <HighlightedText
+                text={text}
+                matches={matches}
+                activeMatchIndex={activeMatchIndex}
+              />
+            )}
+          </div>
+
+          {isCollapsible && (
+            <div
+              className={cn(
+                "flex items-center justify-center",
+                effectiveExpanded
+                  ? "w-full pt-2"
+                  : "absolute inset-x-0 bottom-0 mx-auto",
+              )}
+            >
+              <Pressable
+                type="button"
+                data-testid="user-bubble-collapse-toggle"
+                aria-expanded={effectiveExpanded}
+                aria-label={
+                  effectiveExpanded
+                    ? t("thread.collapseUserMessage")
+                    : t("thread.expandUserMessage")
+                }
+                title={
+                  effectiveExpanded
+                    ? t("thread.collapseUserMessage")
+                    : t("thread.expandUserMessage")
+                }
+                onClick={() => setExpanded((value) => !value)}
+                className="inline-flex h-7 cursor-pointer items-center justify-center rounded-full border border-border bg-background px-2.5 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:border-border-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {effectiveExpanded ? (
+                  <ChevronUp className="size-4" />
+                ) : (
+                  <ChevronDown className="size-4" />
+                )}
+              </Pressable>
             </div>
           )}
-          {text.length > 0 && (
-            <HighlightedText
-              text={text}
-              matches={matches}
-              activeMatchIndex={activeMatchIndex}
-            />
-          )}
         </div>
-
-        {isCollapsible && (
-          <div className="pointer-events-none absolute right-0 -bottom-3 left-0 flex justify-center">
-            <Pressable
-              type="button"
-              data-testid="user-bubble-collapse-toggle"
-              aria-expanded={effectiveExpanded}
-              aria-label={
-                effectiveExpanded
-                  ? t("thread.collapseUserMessage")
-                  : t("thread.expandUserMessage")
-              }
-              title={
-                effectiveExpanded
-                  ? t("thread.collapseUserMessage")
-                  : t("thread.expandUserMessage")
-              }
-              onClick={() => setExpanded((value) => !value)}
-              className="pointer-events-auto inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-panel text-muted-foreground shadow-sm transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {effectiveExpanded ? (
-                <ChevronUp className="size-3.5" />
-              ) : (
-                <ChevronDown className="size-3.5" />
-              )}
-            </Pressable>
-          </div>
-        )}
       </div>
       {text.trim().length > 0 && (
         <div
           data-testid="user-turn-hover-actions"
-          className={cn(
-            "flex items-center gap-1 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100",
-            isCollapsible && "mt-2.5",
-          )}
+          className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
         >
           <CopyMarkdownActionButton
             text={text}
             testId="copy-user-markdown-button"
           />
           {onEditAndResend && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              data-testid="edit-resend-user-turn-button"
-              aria-label={t("thread.editAndResendAction")}
-              title={t("thread.editAndResendAction")}
-              onClick={() => onEditAndResend(text)}
-              className="gap-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <Pencil className="size-3" />
-              <span>{t("thread.editAndResendAction")}</span>
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    data-testid="edit-resend-user-turn-button"
+                    aria-label={t("thread.editAndResendAction")}
+                    onClick={() => onEditAndResend(text)}
+                    className="text-muted-foreground hover:text-foreground"
+                  />
+                }
+              >
+                <Pencil className="size-3.5" />
+              </TooltipTrigger>
+              <AppTooltipContent side="bottom">
+                <span className="text-sm">
+                  {t("thread.editAndResendAction")}
+                </span>
+              </AppTooltipContent>
+            </Tooltip>
           )}
         </div>
       )}
@@ -420,7 +476,6 @@ export function AssistantMessageRow({
     );
   }
 
-  const { hasActiveRunningWork } = presentation;
   const hasVisibleContent =
     presentation.workFold !== null || presentation.segments.length > 0;
   const hasActiveMatch = matches.some(
@@ -488,16 +543,20 @@ export function AssistantMessageRow({
         </p>
       )}
 
-      {active && (turn.status === "stopping" || !hasActiveRunningWork) && (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          {turn.status === "stopping" && (
-            <Spinner className="size-3.5 shrink-0" />
-          )}
+      {active && (
+        <div className="flex items-center gap-2 pt-1 text-base text-muted-foreground">
+          <Spinner className="size-4 shrink-0 text-muted-foreground" />
           <span
-            className={cn(turn.status !== "stopping" && "pamu-shimmer-text")}
+            className={cn(
+              turn.status !== "stopping" &&
+                "pamu-shimmer-text pamu-shimmer-text-foreground",
+            )}
           >
             {activeHint}
           </span>
+          {turn.status !== "stopping" && turn.startedAt && (
+            <LiveElapsedCounter startedAt={turn.startedAt} />
+          )}
         </div>
       )}
 

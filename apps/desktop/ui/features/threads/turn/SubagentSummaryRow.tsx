@@ -6,12 +6,35 @@
 
 import type { SubagentStatus, TurnItem } from "@pamu/contracts";
 import { cn } from "cn";
-import { Bot, ChevronRight, Square } from "lucide-react";
+import { Check, CircleStop } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import { useLayoutStore } from "@/state";
+
+const SUBAGENT_IDENTITY_ACCENTS = [
+  { bg: "bg-provider-accent-blue", text: "text-provider-accent-blue" },
+  { bg: "bg-provider-accent-cyan", text: "text-provider-accent-cyan" },
+  { bg: "bg-provider-accent-amber", text: "text-provider-accent-amber" },
+  { bg: "bg-provider-accent-violet", text: "text-provider-accent-violet" },
+  { bg: "bg-provider-accent-emerald", text: "text-provider-accent-emerald" },
+  { bg: "bg-provider-accent-orange", text: "text-provider-accent-orange" },
+  { bg: "bg-provider-accent-rose", text: "text-provider-accent-rose" },
+  { bg: "bg-provider-accent-slate", text: "text-provider-accent-slate" },
+] as const;
+
+// Maps a subagent role or name deterministically onto one semantic identity accent palette entry.
+export function resolveSubagentAccent(identityKey: string) {
+  let hash = 0;
+  for (let i = 0; i < identityKey.length; i += 1) {
+    hash = (hash * 31 + identityKey.charCodeAt(i)) >>> 0;
+  }
+  return (
+    SUBAGENT_IDENTITY_ACCENTS[hash % SUBAGENT_IDENTITY_ACCENTS.length] ??
+    SUBAGENT_IDENTITY_ACCENTS[0]
+  );
+}
 
 export type SubagentSummaryRowItem = Extract<
   TurnItem,
@@ -74,30 +97,65 @@ export function resolveSubagentTabTitle(item: SubagentSummaryRowItem): string {
   return name || title || item.nativeSubagentId;
 }
 
-// Compact square bot avatar with a corner status dot indicating live or terminal subagent state.
+// Identity-colored 16px squircle face avatar with a bottom-left terminal outcome badge.
 export function SubagentStatusAvatar({
+  name = "subagent",
   status,
+  showResultBadge = true,
+  ringClassName = "ring-background",
   className,
 }: {
+  name?: string;
   status: SubagentStatus;
+  showResultBadge?: boolean;
+  ringClassName?: string;
   className?: string;
 }) {
+  const accent = resolveSubagentAccent(name);
+  const badgeKind = !showResultBadge
+    ? null
+    : status === "completed"
+      ? "completed"
+      : status === "failed"
+        ? "failed"
+        : status === "cancelled" || status === "interrupted"
+          ? "stopped"
+          : null;
+
   return (
     <span
+      data-status={status}
       className={cn(
-        "relative inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-primary-surface text-primary-surface-foreground",
+        "relative inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-primary-foreground",
+        accent.bg,
         className,
       )}
     >
-      <Bot className="size-3.5" />
-      <span
-        data-status={status}
-        className={cn(
-          "absolute -right-0.5 -bottom-0.5 size-2 rounded-full border border-background",
-          SUBAGENT_STATUS_DOT_CLASSES[status],
-          isSubagentActiveStatus(status) && "animate-pulse",
-        )}
-      />
+      <span className="flex items-center gap-[2.5px]" aria-hidden="true">
+        <span className="h-[5px] w-[2.5px] rounded-full bg-current" />
+        <span className="h-[5px] w-[2.5px] rounded-full bg-current" />
+      </span>
+      {badgeKind && (
+        <span
+          className={cn(
+            "absolute -bottom-0.5 -left-0.5 flex size-2.5 items-center justify-center rounded-full ring-[1.5px]",
+            ringClassName,
+            badgeKind === "completed"
+              ? "bg-success text-destructive-foreground"
+              : badgeKind === "failed"
+                ? "bg-destructive text-destructive-foreground"
+                : "bg-subtle-foreground text-background",
+          )}
+        >
+          {badgeKind === "completed" ? (
+            <Check className="size-1.5 stroke-[3]" />
+          ) : badgeKind === "failed" ? (
+            <span className="text-xs leading-none font-bold">!</span>
+          ) : (
+            <span className="size-1 rounded-[1px] bg-current" />
+          )}
+        </span>
+      )}
     </span>
   );
 }
@@ -116,6 +174,8 @@ export function SubagentSummaryRow({
 
   const isActive = isSubagentActiveStatus(item.status);
   const statusLabel = t(SUBAGENT_STATUS_LABEL_KEYS[item.status]);
+  const identityKey = item.role || item.name;
+  const accent = resolveSubagentAccent(identityKey);
   const showCancelButton =
     isActive && item.canCancel && Boolean(canCancel && onCancel);
 
@@ -140,65 +200,63 @@ export function SubagentSummaryRow({
       data-testid="subagent-summary-row"
       data-subagent-id={item.subagentId}
       data-subagent-status={item.status}
-      className="flex min-w-0 items-center gap-1.5"
+      className="flex min-w-0 items-center gap-2"
     >
       <Pressable
         type="button"
         data-testid="subagent-summary-open-button"
         onClick={handleOpenDetail}
         aria-label={t("subagents.openDetailAria", { name: item.name })}
-        className="group/subagent flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/subagent inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 self-start rounded-md py-0.5 text-left text-base leading-[1.5] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <SubagentStatusAvatar status={item.status} />
-        <span className="shrink-0 font-medium text-info">{item.name}</span>
-        {item.role && (
-          <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-xs text-muted-foreground">
-            {item.role}
-          </span>
-        )}
+        <SubagentStatusAvatar name={identityKey} status={item.status} />
+        <span
+          className={cn("max-w-36 shrink-0 truncate font-normal", accent.text)}
+        >
+          {item.name}
+        </span>
         {item.taskTitle && (
-          <span className="min-w-0 truncate text-muted-foreground">
+          <span className="min-w-0 truncate text-subtle-foreground transition-colors group-hover/subagent:text-foreground">
             {item.taskTitle}
           </span>
         )}
         {isActive && item.summary && item.summary !== item.taskTitle && (
           <span
             data-testid="subagent-live-step"
-            className="min-w-0 truncate text-sm text-subtle-foreground pamu-shimmer-text"
+            className="min-w-0 truncate text-base text-subtle-foreground pamu-shimmer-text"
           >
-            · {item.summary}
+            {item.summary}
           </span>
         )}
-        {!isActive && (
+        {item.status !== "running" && item.status !== "completed" && (
           <span
             className={cn(
-              "ml-auto shrink-0 text-xs",
+              "shrink-0 text-sm transition-colors",
               item.status === "failed"
-                ? "font-medium text-destructive"
-                : "text-subtle-foreground",
+                ? "text-destructive"
+                : "text-subtle-foreground group-hover/subagent:text-foreground",
             )}
           >
             {statusLabel}
           </span>
         )}
-        <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground opacity-0 transition-opacity group-hover/subagent:opacity-100 group-focus-visible/subagent:opacity-100" />
       </Pressable>
 
       {showCancelButton && (
         <Button
           type="button"
-          variant="outline"
-          size="xs"
+          variant="ghost"
+          size="sm"
           data-testid={`subagent-cancel-${item.nativeSubagentId}`}
           aria-label={t("subagents.stopActionAria", { name: item.name })}
           disabled={cancelling}
           onClick={onCancel}
-          className="shrink-0 gap-1 text-muted-foreground hover:text-foreground"
+          className="h-6 shrink-0 gap-1 px-1.5 text-sm text-muted-foreground hover:text-destructive"
         >
           {cancelling ? (
             <Spinner className="size-3" />
           ) : (
-            <Square className="size-2.5 fill-current" />
+            <CircleStop className="size-3.5" />
           )}
           <span>
             {cancelling

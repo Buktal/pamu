@@ -36,7 +36,7 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
-import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   DropdownMenu,
@@ -223,10 +223,12 @@ export function ExternalMcpSectionBody({
             defaultInstanceId={defaultProviderInstanceId}
             onSelectInstance={onSelectProviderInstance}
           />
+        </div>
 
-          <AppInputGroup className="h-8 w-56">
+        <div className="flex items-center gap-2">
+          <AppInputGroup className="h-9 w-64 rounded-xl border-input-border bg-input">
             <InputGroupAddon align="inline-start">
-              <Search className="size-3.5 text-subtle-foreground" />
+              <Search className="size-4 text-subtle-foreground" />
             </InputGroupAddon>
             <AppInputGroupInput
               value={searchQuery}
@@ -235,20 +237,22 @@ export function ExternalMcpSectionBody({
               onChange={(event) => setSearchQuery(event.target.value)}
             />
           </AppInputGroup>
-        </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isFetching}
-          data-testid="mcp-refresh-btn"
-          onClick={onRefresh}
-          className="h-8 gap-1.5 px-3"
-        >
-          <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
-          <span>{t("extensions.refresh")}</span>
-        </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isFetching}
+            data-testid="mcp-refresh-btn"
+            onClick={onRefresh}
+            className="h-9 gap-1.5 rounded-xl px-3"
+          >
+            <RefreshCw
+              className={cn("size-3.5", isFetching && "animate-spin")}
+            />
+            <span>{t("extensions.refresh")}</span>
+          </Button>
+        </div>
       </div>
 
       <StatusAlert
@@ -328,14 +332,17 @@ export function ExternalMcpSectionBody({
       {/* Section 1: Pamu User External MCP */}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">
-            {t("extensions.mcp.sectionUserTitle")}
+          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+            <span>{t("extensions.mcp.sectionUserTitle")}</span>
+            <span className="text-sm font-normal text-muted-foreground">
+              {grouped.userPamu.length}
+            </span>
           </h2>
-          <span className="text-xs text-subtle-foreground">
-            {grouped.userPamu.length}
-          </span>
         </div>
-        <SettingsCard testId="mcp-user-section">
+        <div
+          data-testid="mcp-user-section"
+          className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
+        >
           {grouped.userPamu.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionUserEmpty")}
@@ -355,20 +362,18 @@ export function ExternalMcpSectionBody({
               />
             ))
           )}
-        </SettingsCard>
+        </div>
       </section>
 
       {/* Section 2: Workspace Discovered MCP (.mcp.json) */}
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-foreground">
-              {t("extensions.mcp.sectionWorkspaceTitle")}
-            </h2>
-            <span className="text-xs text-subtle-foreground">
+          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+            <span>{t("extensions.mcp.sectionWorkspaceTitle")}</span>
+            <span className="text-sm font-normal text-muted-foreground">
               {grouped.workspaceDeclaration.length}
             </span>
-          </div>
+          </h2>
           {selectedWorkspaceId && hasTrustedWorkspaceServers && (
             <Button
               type="button"
@@ -391,7 +396,10 @@ export function ExternalMcpSectionBody({
             title={t("extensions.mcp.workspaceTruncatedHint")}
           />
         )}
-        <SettingsCard testId="mcp-workspace-section">
+        <div
+          data-testid="mcp-workspace-section"
+          className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
+        >
           {!selectedWorkspaceId ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionWorkspaceGlobalHint")}
@@ -414,20 +422,23 @@ export function ExternalMcpSectionBody({
               />
             ))
           )}
-        </SettingsCard>
+        </div>
       </section>
 
       {/* Section 3: Provider Native MCP (Read-only with one-click import) */}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">
-            {t("extensions.mcp.sectionNativeTitle")}
+          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+            <span>{t("extensions.mcp.sectionNativeTitle")}</span>
+            <span className="text-sm font-normal text-muted-foreground">
+              {grouped.providerNative.length}
+            </span>
           </h2>
-          <span className="text-xs text-subtle-foreground">
-            {grouped.providerNative.length}
-          </span>
         </div>
-        <SettingsCard testId="mcp-native-section">
+        <div
+          data-testid="mcp-native-section"
+          className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
+        >
           {grouped.providerNative.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionNativeEmpty")}
@@ -442,7 +453,7 @@ export function ExternalMcpSectionBody({
               />
             ))
           )}
-        </SettingsCard>
+        </div>
       </section>
     </div>
   );

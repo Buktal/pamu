@@ -43,7 +43,7 @@ import {
   classifyMarkdownImageSource,
   escapeRawHtmlRemarkPlugin,
 } from "./markdownSafety";
-import { useStreamingTextReveal } from "./reveal/useStreamingTextReveal";
+import { useStreamingRevealRehypePlugins } from "./reveal/useStreamingTextReveal";
 import type { CodeThemeMode } from "./shikiHighlighter";
 
 export interface MarkdownContentProps {
@@ -217,7 +217,7 @@ function MarkdownCodeRenderer({
     return (
       <code
         className={cn(
-          "mx-0.5 rounded-sm bg-markdown-inline-code px-1.5 py-0.5 font-mono text-sm text-foreground",
+          "mx-0.5 rounded-md bg-markdown-inline-code/50 px-1.5 py-0.5 font-mono text-sm text-foreground",
           className,
         )}
         {...rest}
@@ -253,62 +253,56 @@ function MarkdownCodeRenderer({
 const MARKDOWN_COMPONENTS: Components = {
   h1: ({ className: c, node: _node, ...props }) => (
     <h1
-      className={cn(
-        "mt-6 mb-3 text-xl font-semibold tracking-tight text-foreground",
-        c,
-      )}
+      className={cn("mt-6 mb-4 text-xl font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h2: ({ className: c, node: _node, ...props }) => (
     <h2
-      className={cn(
-        "mt-5 mb-2.5 text-lg font-semibold tracking-tight text-foreground",
-        c,
-      )}
+      className={cn("mt-6 mb-4 text-lg font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h3: ({ className: c, node: _node, ...props }) => (
     <h3
-      className={cn("mt-4 mb-2 text-base font-semibold text-foreground", c)}
+      className={cn("mt-6 mb-4 text-base font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h4: ({ className: c, node: _node, ...props }) => (
     <h4
-      className={cn("mt-3.5 mb-1.5 text-sm font-semibold text-foreground", c)}
+      className={cn("mt-6 mb-4 text-base font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h5: ({ className: c, node: _node, ...props }) => (
     <h5
-      className={cn("mt-3 mb-1.5 text-sm font-medium text-foreground", c)}
+      className={cn("mt-6 mb-4 text-base font-medium text-foreground", c)}
       {...props}
     />
   ),
   h6: ({ className: c, node: _node, ...props }) => (
     <h6
-      className={cn("mt-3 mb-1 text-sm font-medium text-muted-foreground", c)}
+      className={cn("mt-6 mb-4 text-base font-normal text-foreground", c)}
       {...props}
     />
   ),
   p: ({ className: c, node: _node, ...props }) => (
     <p
       className={cn(
-        "my-2.5 text-base leading-[1.75] tracking-[0.005em] text-foreground",
+        "my-3.5 text-base leading-[1.75] tracking-wide text-foreground",
         c,
       )}
       {...props}
     />
   ),
   strong: ({ className: c, node: _node, ...props }) => (
-    <strong className={cn("font-semibold text-foreground", c)} {...props} />
+    <strong className={cn("font-medium text-foreground", c)} {...props} />
   ),
   ul: ({ className: c, node: _node, ...props }) => (
     <ul
       className={cn(
-        "my-2.5 list-outside list-disc space-y-1.5 pl-5 marker:text-subtle-foreground [&_ol]:my-1.5 [&_ul]:my-1.5",
+        "my-3 list-outside list-disc space-y-1.5 pl-5 marker:text-subtle-foreground [&_ol]:my-1.5 [&_ul]:my-1.5",
         c,
       )}
       {...props}
@@ -317,7 +311,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ol: ({ className: c, node: _node, ...props }) => (
     <ol
       className={cn(
-        "my-2.5 list-inside list-decimal space-y-1.5 pl-0 marker:text-subtle-foreground [&_ol]:my-1.5 [&_ul]:my-1.5",
+        "my-3 list-inside list-decimal space-y-1.5 pl-0 marker:text-subtle-foreground [&_ol]:my-1.5 [&_ul]:my-1.5",
         c,
       )}
       {...props}
@@ -326,7 +320,7 @@ const MARKDOWN_COMPONENTS: Components = {
   li: ({ className: c, node: _node, ...props }) => (
     <li
       className={cn(
-        "pl-1 text-base leading-[1.75] tracking-[0.005em] [&>p]:my-0 [&>p]:inline",
+        "pl-1 text-base leading-[1.75] tracking-wide [&>p]:my-0 [&>p]:inline",
         c,
       )}
       {...props}
@@ -335,7 +329,7 @@ const MARKDOWN_COMPONENTS: Components = {
   blockquote: ({ className: c, node: _node, ...props }) => (
     <blockquote
       className={cn(
-        "my-3 border-l-2 border-border pl-3.5 text-muted-foreground [&_p]:my-0 [&_p+p]:mt-2",
+        "my-4 border-l-2 border-border pl-3 text-muted-foreground [&_p]:my-0 [&_p+p]:mt-2",
         c,
       )}
       {...props}
@@ -384,7 +378,11 @@ export const MarkdownContent = memo(function MarkdownContent({
     [streaming, themeMode],
   );
 
-  useStreamingTextReveal(containerRef, streaming, normalizedMarkdown);
+  const rehypePlugins = useStreamingRevealRehypePlugins(
+    containerRef,
+    streaming,
+    REHYPE_PLUGINS,
+  );
 
   return (
     <MarkdownErrorBoundary fallbackText={content} className={className}>
@@ -393,7 +391,7 @@ export const MarkdownContent = memo(function MarkdownContent({
           ref={containerRef}
           data-markdown-content=""
           className={cn(
-            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] tracking-[0.005em] text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] tracking-wide text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
             className,
           )}
         >
@@ -407,7 +405,7 @@ export const MarkdownContent = memo(function MarkdownContent({
             linkSafety={LINK_SAFETY_CONFIG}
             plugins={STREAMDOWN_PLUGINS}
             remarkPlugins={REMARK_PLUGINS}
-            rehypePlugins={REHYPE_PLUGINS}
+            rehypePlugins={rehypePlugins}
             remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
             urlTransform={sanitizeMarkdownUrl}
             components={MARKDOWN_COMPONENTS}

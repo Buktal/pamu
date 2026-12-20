@@ -9,7 +9,6 @@ import { useReducedMotion } from "motion/react";
 import { type CSSProperties, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ShortcutKbd } from "@/components/FormField";
-import { StatusBadge } from "@/components/StatusBadge";
 import { Slider } from "@/components/ui/slider";
 
 export interface ReasoningEffortSliderProps {
@@ -24,22 +23,26 @@ export interface ReasoningEffortSliderProps {
 
 interface EffortParticleSpec {
   id: number;
-  topPct: number;
+  topPx: number;
   sizePx: number;
   durationSec: number;
   delaySec: number;
 }
 
-// Deterministic bounded particle pool rendered solely on the highest reasoning effort tier.
+// Deterministic bounded 12-particle pool rendered solely on the highest reasoning effort tier.
 const MAX_TIER_PARTICLES: readonly EffortParticleSpec[] = [
-  { id: 0, topPct: 24, sizePx: 3, durationSec: 2.8, delaySec: -0.2 },
-  { id: 1, topPct: 68, sizePx: 2, durationSec: 3.3, delaySec: -1.1 },
-  { id: 2, topPct: 40, sizePx: 3, durationSec: 2.5, delaySec: -1.8 },
-  { id: 3, topPct: 76, sizePx: 2, durationSec: 3.1, delaySec: -0.6 },
-  { id: 4, topPct: 30, sizePx: 2, durationSec: 2.9, delaySec: -2.2 },
-  { id: 5, topPct: 58, sizePx: 3, durationSec: 3.5, delaySec: -1.5 },
-  { id: 6, topPct: 46, sizePx: 2, durationSec: 2.7, delaySec: -0.9 },
-  { id: 7, topPct: 22, sizePx: 2, durationSec: 3.2, delaySec: -2.6 },
+  { id: 0, topPx: 4, sizePx: 3, durationSec: 2.8, delaySec: -0.2 },
+  { id: 1, topPx: 16, sizePx: 2, durationSec: 3.3, delaySec: -1.1 },
+  { id: 2, topPx: 9, sizePx: 4, durationSec: 2.5, delaySec: -1.8 },
+  { id: 3, topPx: 18, sizePx: 2, durationSec: 3.1, delaySec: -0.6 },
+  { id: 4, topPx: 6, sizePx: 2, durationSec: 2.9, delaySec: -2.2 },
+  { id: 5, topPx: 14, sizePx: 3, durationSec: 3.5, delaySec: -1.5 },
+  { id: 6, topPx: 11, sizePx: 2, durationSec: 2.7, delaySec: -0.9 },
+  { id: 7, topPx: 3, sizePx: 2, durationSec: 3.2, delaySec: -2.6 },
+  { id: 8, topPx: 15, sizePx: 3, durationSec: 2.6, delaySec: -0.4 },
+  { id: 9, topPx: 8, sizePx: 2, durationSec: 3.4, delaySec: -1.9 },
+  { id: 10, topPx: 17, sizePx: 3, durationSec: 2.9, delaySec: -2.4 },
+  { id: 11, topPx: 5, sizePx: 2, durationSec: 3.0, delaySec: -1.3 },
 ];
 
 // Renders the discrete reasoning effort slider section when the active model exposes >= 2 effort levels.
@@ -85,24 +88,21 @@ export function ReasoningEffortSlider({
       data-testid="reasoning-effort-section"
       data-disabled={disabled ? "true" : "false"}
       data-max-tier={isMaxTier ? "true" : "false"}
-      className="pamu-effort-slider border-t border-border-subtle px-3 py-2.5"
+      className="pamu-effort-slider px-2 pt-1.5 pb-1"
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span id={headingId} className="text-sm text-muted-foreground">
-            {t("composer.effortHeading")}
-          </span>
-          <StatusBadge
-            tone="neutral"
-            data-testid="reasoning-effort-active-label"
-            className="text-foreground"
-          >
-            {activeEffortLabel}
-          </StatusBadge>
-        </div>
+      <div className="mb-2 flex items-center gap-2">
+        <span id={headingId} className="shrink-0 text-sm text-muted-foreground">
+          {t("composer.effortHeading")}
+        </span>
+        <span
+          data-testid="reasoning-effort-active-label"
+          className="min-w-0 truncate text-base text-foreground"
+        >
+          {activeEffortLabel}
+        </span>
         <ShortcutKbd
           data-testid="reasoning-effort-shortcut"
-          className="shrink-0"
+          className="ml-auto h-4 shrink-0 border-0 bg-tag px-1.5 font-sans text-xs font-medium text-muted-foreground"
         >
           {effortShortcutLabel}
         </ShortcutKbd>
@@ -113,15 +113,21 @@ export function ReasoningEffortSlider({
         onPointerLeave={() => setHoveredIndex(null)}
         className="relative isolate flex h-8 w-full items-center"
       >
-        {/* Visual 24px track with smooth fill, max-tier gradient overlay, and bounded floating particles. */}
+        {/* Visual 24px track with underlying hairline border, thumb-aligned fill, max-tier gradient, and GPU particles. */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 h-6 overflow-hidden rounded-full border border-border bg-surface"
+          className="pointer-events-none absolute inset-x-0 top-1 h-6 overflow-hidden rounded-full bg-foreground/10"
         >
+          <div className="absolute inset-0 rounded-full border border-border" />
           <div
             data-testid="reasoning-effort-fill"
             data-max={isMaxTier ? "true" : "false"}
-            style={{ width: `max(24px, ${fillPercent}%)` }}
+            style={{
+              width:
+                clampedIndex > 0
+                  ? `calc(14px + (100% - 28px) * ${fillPercent / 100})`
+                  : 0,
+            }}
             className="pamu-effort-slider-fill relative h-full overflow-hidden rounded-full"
           >
             {showParticles && (
@@ -134,15 +140,21 @@ export function ReasoningEffortSlider({
                     key={particle.id}
                     style={
                       {
-                        top: `${particle.topPct}%`,
-                        width: `${particle.sizePx}px`,
-                        height: `${particle.sizePx}px`,
+                        top: `${particle.topPx}px`,
                         animationDuration: `${particle.durationSec}s`,
                         animationDelay: `${particle.delaySec}s`,
                       } as CSSProperties
                     }
-                    className="pamu-effort-particle absolute rounded-full bg-primary-foreground"
-                  />
+                    className="pamu-effort-particle absolute inset-x-0"
+                  >
+                    <span
+                      style={{
+                        width: `${particle.sizePx}px`,
+                        height: `${particle.sizePx}px`,
+                      }}
+                      className="block rounded-full bg-effort-slider-thumb"
+                    />
+                  </span>
                 ))}
               </div>
             )}
@@ -176,7 +188,7 @@ export function ReasoningEffortSlider({
             disabled && "cursor-not-allowed",
             "[&_[data-slot=slider-track]]:h-6 [&_[data-slot=slider-track]]:bg-transparent",
             "[&_[data-slot=slider-range]]:bg-transparent",
-            "[&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-7 [&_[data-slot=slider-thumb]]:border [&_[data-slot=slider-thumb]]:border-border [&_[data-slot=slider-thumb]]:shadow-composer-soft [&_[data-slot=slider-thumb]]:ring-ring",
+            "[&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-7 [&_[data-slot=slider-thumb]]:border-0 [&_[data-slot=slider-thumb]]:bg-effort-slider-thumb [&_[data-slot=slider-thumb]]:shadow-sm [&_[data-slot=slider-thumb]]:ring-ring",
           )}
         />
 

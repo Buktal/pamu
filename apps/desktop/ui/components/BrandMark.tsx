@@ -1,53 +1,82 @@
 /**
- * Renders the geometric monochrome Pamu brand badge and ultra-subtle home canvas watermark.
- * Styled exclusively with semantic tokens so both light and dark modes stay crisp.
+ * Renders the unified Pamu brand badge and large home canvas watermark from a single vector source.
+ * `BrandBadge` renders the canonical `public/pamu.svg` emblem directly, while `BrandWatermark`
+ * reuses the exact same folded-ribbon `P` SVG paths recolored through semantic theme tokens.
  */
 import { cn } from "cn";
 
-// Compact square brand emblem placed in the top-left corner of the desktop sidebar.
+// Canonical folded-ribbon `P` vector geometry mirrored verbatim from `apps/desktop/public/pamu.svg`.
+const PAMU_RIBBON_PATH =
+  "M 180.16260241553778,512.2210235640648 L 180.16263687106488,297.7338540538484 C 180.1626,229.1782 235.0740,166.3903 311.9000,166.3903 L 341.8323506235443,166.3902958043255 C 420.2644,166.3903 474.8812,228.9056 474.8812,297.8778 L 474.8811610598559,297.8778283430766 C 474.8812,371.4298 415.3153,429.3416 344.4962,429.3416 L 246.46240455645912,429.341618839496 L 293.32396777831747,363.0171451778496 L 344.5489894338932,363.0171451778496 C 378.1388,363.0171 408.7377,335.4858 408.7377,297.8541 L 408.73767305196424,297.8541495271608 C 408.7377,262.2093 380.2825,232.7596 344.2450,232.7596 L 310.231686620202,232.7595873977242 C 275.7507,232.7596 246.4624,260.4553 246.4624,297.8828 L 246.46240455645912,512.2210235640648 Z";
+const PAMU_FOLD_PATH =
+  "M 180.16260241553778,512.2210235640648 L 180.16260241553778,348.8324585115251 C 180.1626,282.4893 225.8766,232.2226 295.6109,232.2226 L 310.231686620202,232.7595873977242 C 275.7507,232.7596 246.4624,260.4553 246.4624,297.8828 L 246.46240455645912,512.2210235640648 Z";
+const PAMU_RETURN_PATH =
+  "M 246.46240455645912,429.341618839496 L 293.32396777831747,363.0171451778496 H 350 V 429.341618839496 Z";
+
+// Canonical Pamu app icon (`public/pamu.svg`) placed in the top-left corner, footers, and dialogs.
 export function BrandBadge({ className }: { className?: string }) {
   return (
-    <span
+    <img
+      src="/pamu.svg"
+      alt=""
       aria-hidden="true"
+      draggable={false}
+      data-testid="brand-badge"
       className={cn(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-serif text-sm font-semibold text-primary-foreground select-none",
+        "pamu-brand-badge inline-block size-5 shrink-0 select-none object-contain",
         className,
       )}
-    >
-      P
-    </span>
+    />
   );
 }
 
-// Large 5:4 low-contrast geometric watermark anchored behind the centered home greeting with theme-aware fade.
+// Large home canvas watermark sharing the exact folded-ribbon `P` silhouette from `public/pamu.svg`.
 export function BrandWatermark({ className }: { className?: string }) {
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 225 180"
+      data-testid="brand-watermark"
+      viewBox="120 130 415 415"
       fill="none"
       className={cn(
-        "pointer-events-none aspect-[5/4] select-none text-watermark",
+        "pamu-brand-watermark pointer-events-none aspect-square select-none text-watermark",
         className,
       )}
     >
       <defs>
-        <linearGradient id="pamu-watermark-fade" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.95" />
-          <stop offset="62%" stopColor="currentColor" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </linearGradient>
+        <clipPath id="pamu-watermark-ribbon-clip">
+          <path d={PAMU_RIBBON_PATH} />
+        </clipPath>
+        <filter
+          id="pamu-watermark-blur"
+          x="-5%"
+          y="-5%"
+          width="110%"
+          height="110%"
+        >
+          <feGaussianBlur stdDeviation="1.4" />
+        </filter>
       </defs>
-      <g transform="translate(22.5 0)" stroke="url(#pamu-watermark-fade)">
-        <path
-          d="M44 28H98C128 28 148 44 148 66C148 88 128 104 98 104H72V152H44V28Z"
-          strokeWidth="1.5"
-        />
-        <path
-          d="M72 52H96C112 52 122 57 122 66C122 75 112 80 96 80H72V52Z"
-          strokeWidth="1.5"
-        />
+      <g
+        filter="url(#pamu-watermark-blur)"
+        className="hidden fill-current opacity-15 dark:block"
+      >
+        <path d={PAMU_RIBBON_PATH} />
       </g>
+      <g
+        clipPath="url(#pamu-watermark-ribbon-clip)"
+        className="fill-current opacity-20 dark:opacity-25"
+      >
+        <path d={PAMU_FOLD_PATH} />
+        <path d={PAMU_RETURN_PATH} />
+      </g>
+      <path
+        d={PAMU_RIBBON_PATH}
+        stroke="currentColor"
+        strokeWidth="1"
+        vectorEffect="non-scaling-stroke"
+        className="opacity-75 dark:opacity-100"
+      />
     </svg>
   );
 }

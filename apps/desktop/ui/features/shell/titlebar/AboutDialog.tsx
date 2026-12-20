@@ -6,6 +6,7 @@
 import type { HostInfo } from "@pamu/contracts";
 import { Bug, FileArchive, FolderOpen, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import {
   AppDialogContent,
@@ -79,8 +80,9 @@ export function AboutDialogBody({
   return (
     <>
       <DialogHeader>
-        <AppDialogTitle className="font-serif">
-          {t("about.title")}
+        <AppDialogTitle className="flex items-center gap-2.5">
+          <BrandBadge className="size-6" />
+          <span>{t("about.title")}</span>
         </AppDialogTitle>
         <AppDialogDescription>{t("about.description")}</AppDialogDescription>
       </DialogHeader>

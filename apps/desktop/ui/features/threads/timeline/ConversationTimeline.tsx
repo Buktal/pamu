@@ -418,7 +418,12 @@ export function ConversationTimeline({
         : [];
 
     return (
-      <div className="flex flex-col gap-4">
+      <div
+        className={cn(
+          "flex flex-col gap-5 pb-5",
+          row.showUserRow ? "pt-14" : "pt-0",
+        )}
+      >
         {row.showUserRow && (
           <UserMessageRow
             threadId={threadId}
@@ -469,108 +474,120 @@ export function ConversationTimeline({
         onWheel={handleWheel}
         data-testid="conversation-timeline"
         data-turn-navigator-visible={showTurnNavigator ? "true" : "false"}
-        className={cn(
-          "pamu-timeline-scroll pamu-conversation-inset min-h-0 flex-1 overflow-y-auto py-5",
-          showTurnNavigator ? "pr-6 pl-12" : "px-6",
-        )}
+        className="pamu-timeline-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable_both-edges]"
       >
-        {onLoadOlderHistory && (
-          <ThreadHistoryTopBar
-            loadedTurnCount={loadedTurnCount}
-            totalTurnCount={totalTurnCount}
-            hasMoreHistory={hasMoreHistory}
-            loadingOlder={loadingOlder}
-            historyError={historyError}
-            onLoadOlder={onLoadOlderHistory}
-          />
-        )}
+        <div
+          className={cn(
+            "pamu-conversation-inset flex min-h-full flex-col",
+            showTurnNavigator &&
+              "@min-[800px]/conversation:[--conversation-inset:48px]",
+          )}
+        >
+          {onLoadOlderHistory && (
+            <ThreadHistoryTopBar
+              loadedTurnCount={loadedTurnCount}
+              totalTurnCount={totalTurnCount}
+              hasMoreHistory={hasMoreHistory}
+              loadingOlder={loadingOlder}
+              historyError={historyError}
+              onLoadOlder={onLoadOlderHistory}
+            />
+          )}
 
-        {frozenRows.length > 0 && (
-          <div
-            data-testid="timeline-frozen-history"
-            className="relative mx-auto w-full max-w-6xl"
-            style={{ height: `${totalSize}px` }}
-          >
-            {virtualItems.map((virtualRow) => {
-              const row = frozenRows[virtualRow.index];
-              if (!row) return null;
-              const isAnchored =
-                anchoredTurnId !== null && row.turnId === anchoredTurnId;
-              return (
-                <div
-                  key={row.key}
-                  ref={virtualizer.measureElement}
-                  data-index={virtualRow.index}
-                  data-row-key={row.key}
-                  data-anchored-turn={isAnchored ? "true" : undefined}
-                  className={cn(
-                    "absolute top-0 left-0 w-full pb-4",
-                    isAnchored && "rounded-xl ring-2 ring-ring",
-                  )}
-                  style={{
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                >
-                  {renderTimelineRow(row, virtualRow.index)}
-                </div>
-              );
-            })}
-          </div>
-        )}
+          {frozenRows.length > 0 && (
+            <div
+              data-testid="timeline-frozen-history"
+              className="relative mx-auto w-full max-w-6xl"
+              style={{ height: `${totalSize}px` }}
+            >
+              {virtualItems.map((virtualRow) => {
+                const row = frozenRows[virtualRow.index];
+                if (!row) return null;
+                const isAnchored =
+                  anchoredTurnId !== null && row.turnId === anchoredTurnId;
+                return (
+                  <div
+                    key={row.key}
+                    ref={virtualizer.measureElement}
+                    data-index={virtualRow.index}
+                    data-row-key={row.key}
+                    data-anchored-turn={isAnchored ? "true" : undefined}
+                    className={cn(
+                      "absolute top-0 left-0 w-full",
+                      isAnchored && "rounded-xl ring-2 ring-ring",
+                    )}
+                    style={{
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                  >
+                    {renderTimelineRow(row, virtualRow.index)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
-        {liveTailRows.length > 0 && (
-          <div
-            ref={liveTailRef}
-            data-testid="timeline-live-tail"
-            className="mx-auto flex w-full max-w-6xl flex-col"
-          >
-            {liveTailRows.map(({ row, rowIndex }) => {
-              const isAnchored =
-                anchoredTurnId !== null && row.turnId === anchoredTurnId;
-              return (
-                <div
-                  key={row.key}
-                  data-index={rowIndex}
-                  data-row-key={row.key}
-                  data-live-tail="true"
-                  data-anchored-turn={isAnchored ? "true" : undefined}
-                  className={cn(
-                    "w-full pb-4",
-                    isAnchored && "rounded-xl ring-2 ring-ring",
-                  )}
-                >
-                  {renderTimelineRow(row, rowIndex)}
-                </div>
-              );
-            })}
-          </div>
-        )}
+          {liveTailRows.length > 0 && (
+            <div
+              ref={liveTailRef}
+              data-testid="timeline-live-tail"
+              className="mx-auto flex w-full max-w-6xl flex-col"
+            >
+              {liveTailRows.map(({ row, rowIndex }) => {
+                const isAnchored =
+                  anchoredTurnId !== null && row.turnId === anchoredTurnId;
+                return (
+                  <div
+                    key={row.key}
+                    data-index={rowIndex}
+                    data-row-key={row.key}
+                    data-live-tail="true"
+                    data-anchored-turn={isAnchored ? "true" : undefined}
+                    className={cn(
+                      "w-full",
+                      isAnchored && "rounded-xl ring-2 ring-ring",
+                    )}
+                  >
+                    {renderTimelineRow(row, rowIndex)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
-        {onLoadNewerHistory && onJumpToLatestHistory && (
-          <ThreadHistoryBottomBar
-            hasNewerHistory={hasNewerHistory}
-            loadingNewer={loadingNewer}
-            onLoadNewer={onLoadNewerHistory}
-            onJumpToLatest={onJumpToLatestHistory}
-          />
-        )}
+          {onLoadNewerHistory && onJumpToLatestHistory && (
+            <ThreadHistoryBottomBar
+              hasNewerHistory={hasNewerHistory}
+              loadingNewer={loadingNewer}
+              onLoadNewer={onLoadNewerHistory}
+              onJumpToLatest={onJumpToLatestHistory}
+            />
+          )}
+        </div>
       </div>
 
       {!pinnedToBottom && rows.length > 0 && (
-        <div className="pointer-events-none absolute right-0 bottom-3 left-0 flex justify-center">
+        <div className="pointer-events-none absolute right-0 bottom-4 left-0 z-20 flex justify-center">
           <Pressable
             type="button"
             data-testid="scroll-to-bottom-button"
-            onClick={scrollToBottom}
-            className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-sm text-popover-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {isStreaming && <span className="size-1.5 rounded-full bg-info" />}
-            <ArrowDown className="size-3.5 text-muted-foreground" />
-            <span>
-              {isStreaming
+            aria-label={
+              isStreaming
                 ? t("thread.scrollToBottomStreaming")
-                : t("thread.scrollToBottom")}
-            </span>
+                : t("thread.scrollToBottom")
+            }
+            title={
+              isStreaming
+                ? t("thread.scrollToBottomStreaming")
+                : t("thread.scrollToBottom")
+            }
+            onClick={scrollToBottom}
+            className={cn(
+              "pointer-events-auto relative inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-input-border bg-input bg-clip-border text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              isStreaming && "pamu-scroll-to-bottom-streaming",
+            )}
+          >
+            <ArrowDown className="size-4" />
           </Pressable>
         </div>
       )}

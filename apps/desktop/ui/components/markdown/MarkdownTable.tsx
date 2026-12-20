@@ -1,12 +1,22 @@
 /**
- * GFM table card with narrow-viewport horizontal scroll, dynamic left/right edge shadows,
- * and one-click Copy Markdown action.
+ * GFM table card with transparent header, text-base readability, hidden native horizontal scrollbar
+ * paired with edge shadows and a hover-revealed virtual scrollbar, plus Copy Markdown, CSV download,
+ * and fullscreen modal preview actions.
  */
 
 import { cn } from "cn";
+import { Download, Maximize2 } from "lucide-react";
 import type { ComponentProps } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import {
+  AppDialogContent,
+  AppDialogTitle,
+  AppTooltipContent,
+} from "@/components/Overlays";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import {
@@ -17,7 +27,7 @@ import {
 
 type MarkdownNodeProp = { node?: unknown };
 
-// Extracts normalized text rows from a rendered HTML table element for Markdown clipboard export.
+// Extracts normalized text rows from a rendered HTML table element for Markdown and CSV export.
 function extractRowsFromDomTable(table: HTMLTableElement | null): string[][] {
   if (!table) return [];
   return Array.from(table.querySelectorAll("tr"))
@@ -29,7 +39,32 @@ function extractRowsFromDomTable(table: HTMLTableElement | null): string[][] {
     .filter((row) => row.length > 0);
 }
 
-// Renders a rounded GFM table container with horizontal scroll shadows and Copy Markdown control.
+// Serializes table rows to RFC 4180 CSV with UTF-8 BOM and spreadsheet formula-injection neutralization.
+function buildCsvTableText(rows: readonly (readonly string[])[]): string {
+  if (rows.length === 0) return "";
+  const escapeCell = (raw: string): string => {
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    if (/[",\n\r]/.test(safe)) {
+      return `"${safe.replace(/"/g, '""')}"`;
+    }
+    return safe;
+  };
+  return `﻿${rows.map((row) => row.map(escapeCell).join(",")).join("\r\n")}`;
+}
+
+interface ScrollThumbMetrics {
+  overflowing: boolean;
+  thumbWidthPct: number;
+  thumbOffsetPct: number;
+}
+
+const IDLE_THUMB: ScrollThumbMetrics = {
+  overflowing: false,
+  thumbWidthPct: 100,
+  thumbOffsetPct: 0,
+};
+
+// Renders a rounded GFM table container with horizontal scroll shadows, virtual scrollbar, and export actions.
 export function MarkdownTable({
   className,
   children,
@@ -41,31 +76,48 @@ export function MarkdownTable({
   const tableRef = useRef<HTMLTableElement | null>(null);
   const [edgeShadow, setEdgeShadow] =
     useState<HorizontalEdgeShadowState>("none");
+  const [thumb, setThumb] = useState<ScrollThumbMetrics>(IDLE_THUMB);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [copied, copyText] = useCopyFeedback();
 
-  // Recalculates left/right overflow shadow visibility from current scroll container geometry.
-  const updateEdgeShadow = useCallback(() => {
+  // Recalculates left/right overflow shadows and virtual scrollbar thumb metrics from container geometry.
+  const updateScrollMetrics = useCallback(() => {
     const node = scrollRef.current;
     if (!node) return;
-    const next = computeHorizontalEdgeShadow({
-      scrollLeft: node.scrollLeft,
-      clientWidth: node.clientWidth,
-      scrollWidth: node.scrollWidth,
+    const { scrollLeft, clientWidth, scrollWidth } = node;
+    const nextShadow = computeHorizontalEdgeShadow({
+      scrollLeft,
+      clientWidth,
+      scrollWidth,
     });
-    setEdgeShadow((current) => (current === next ? current : next));
+    setEdgeShadow((current) => (current === nextShadow ? current : nextShadow));
+
+    if (scrollWidth <= clientWidth + 1 || clientWidth <= 0) {
+      setThumb((current) => (current.overflowing ? IDLE_THUMB : current));
+      return;
+    }
+    const thumbWidthPct = Math.max(12, (clientWidth / scrollWidth) * 100);
+    const maxScroll = Math.max(1, scrollWidth - clientWidth);
+    const thumbOffsetPct =
+      (scrollLeft / maxScroll) * Math.max(0, 100 - thumbWidthPct);
+    setThumb({
+      overflowing: true,
+      thumbWidthPct,
+      thumbOffsetPct,
+    });
   }, []);
 
   // Observes container and table width changes so narrow-screen edge shadows stay accurate.
   useEffect(() => {
-    updateEdgeShadow();
+    updateScrollMetrics();
     const scrollNode = scrollRef.current;
     const tableNode = tableRef.current;
     if (!scrollNode || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => updateEdgeShadow());
+    const observer = new ResizeObserver(() => updateScrollMetrics());
     observer.observe(scrollNode);
     if (tableNode) observer.observe(tableNode);
     return () => observer.disconnect();
-  }, [updateEdgeShadow]);
+  }, [updateScrollMetrics]);
 
   // Serializes table cells to GFM Markdown and copies them to the clipboard.
   const handleCopyMarkdown = useCallback(() => {
@@ -75,6 +127,19 @@ export function MarkdownTable({
     if (markdown) void copyText(markdown);
   }, [copyText]);
 
+  // Downloads table rows as a safe UTF-8 CSV file.
+  const handleDownloadCsv = useCallback(() => {
+    const csv = buildCsvTableText(extractRowsFromDomTable(tableRef.current));
+    if (!csv || typeof URL === "undefined") return;
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "table.csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
   const copyLabel = copied
     ? t("markdown.copied")
     : t("markdown.copyTableMarkdown");
@@ -82,25 +147,68 @@ export function MarkdownTable({
   const showRightShadow = edgeShadow === "right" || edgeShadow === "both";
 
   return (
-    <div data-markdown-table="" className="my-3 flex min-w-0 flex-col gap-1.5">
+    <div
+      data-markdown-table=""
+      className="group/table my-0 flex min-w-0 flex-col gap-2"
+    >
       <div className="flex items-center justify-end gap-1">
         <MarkdownCopyIconButton
           copied={copied}
           label={copyLabel}
           onClick={handleCopyMarkdown}
         />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="CSV"
+                onClick={handleDownloadCsv}
+                className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              />
+            }
+          >
+            <Download className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">CSV</span>
+          </AppTooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("markdown.copyTableMarkdown")}
+                onClick={() => setFullscreenOpen(true)}
+                className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              />
+            }
+          >
+            <Maximize2 className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">
+              {t("common.expand", { defaultValue: "Expand" })}
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
       </div>
 
       <div className="relative w-full overflow-hidden rounded-xl border border-border bg-background">
         <div
           ref={scrollRef}
-          onScroll={updateEdgeShadow}
-          className="w-full overflow-x-auto overflow-y-visible"
+          onScroll={updateScrollMetrics}
+          className="pamu-scrollbar-hidden w-full overflow-x-auto overflow-y-visible"
         >
           <table
             ref={tableRef}
             className={cn(
-              "w-max min-w-full border-separate border-spacing-0 text-sm",
+              "w-max min-w-full border-separate border-spacing-0 text-base",
               className,
             )}
             {...props}
@@ -113,28 +221,58 @@ export function MarkdownTable({
           <div
             aria-hidden="true"
             data-table-edge-shadow="left"
-            className="pamu-table-shadow-left pointer-events-none absolute inset-y-0 left-0 z-10 w-5 rounded-l-xl"
+            className="pamu-table-shadow-left pointer-events-none absolute inset-y-0 left-0 z-10 w-6 rounded-l-xl"
           />
         )}
         {showRightShadow && (
           <div
             aria-hidden="true"
             data-table-edge-shadow="right"
-            className="pamu-table-shadow-right pointer-events-none absolute inset-y-0 right-0 z-10 w-5 rounded-r-xl"
+            className="pamu-table-shadow-right pointer-events-none absolute inset-y-0 right-0 z-10 w-6 rounded-r-xl"
           />
         )}
       </div>
+
+      {thumb.overflowing && (
+        <div
+          aria-hidden="true"
+          className="relative mt-1 h-3.5 w-full overflow-hidden rounded-full bg-foreground/5 opacity-0 transition-opacity group-hover/table:opacity-100"
+        >
+          <div
+            className="absolute top-0.25 h-3 rounded-full bg-foreground/20 transition-colors hover:bg-foreground/40"
+            style={{
+              width: `${thumb.thumbWidthPct}%`,
+              left: `${thumb.thumbOffsetPct}%`,
+            }}
+          />
+        </div>
+      )}
+
+      <Dialog open={fullscreenOpen} onOpenChange={setFullscreenOpen}>
+        <AppDialogContent className="max-h-[85dvh] max-w-[min(92vw,72rem)] overflow-hidden p-4 sm:max-w-[min(92vw,72rem)]">
+          <DialogHeader className="pb-2">
+            <AppDialogTitle className="text-base font-medium">
+              {t("markdown.copyTableMarkdown")}
+            </AppDialogTitle>
+          </DialogHeader>
+          <div className="max-h-[72dvh] overflow-auto rounded-xl border border-border">
+            <table className="w-max min-w-full border-separate border-spacing-0 text-base">
+              {children}
+            </table>
+          </div>
+        </AppDialogContent>
+      </Dialog>
     </div>
   );
 }
 
-// Renders a GFM table header section.
+// Renders a transparent GFM table header section.
 export function MarkdownTableHead({
   className,
   node: _node,
   ...props
 }: ComponentProps<"thead"> & MarkdownNodeProp) {
-  return <thead className={cn("bg-surface", className)} {...props} />;
+  return <thead className={cn("bg-transparent", className)} {...props} />;
 }
 
 // Renders a GFM table body section without Streamdown's conflicting default divide borders.
@@ -157,7 +295,7 @@ export function MarkdownTableRow({
   return (
     <tr
       className={cn(
-        "transition-colors hover:bg-surface last:[&>td]:border-b-0",
+        "transition-colors hover:bg-hover/20 last:[&>td]:border-b-0",
         className,
       )}
       {...props}
@@ -165,7 +303,7 @@ export function MarkdownTableRow({
   );
 }
 
-// Renders a muted GFM table header cell.
+// Renders a calm GFM table header cell.
 export function MarkdownTableHeaderCell({
   className,
   node: _node,
@@ -174,7 +312,7 @@ export function MarkdownTableHeaderCell({
   return (
     <th
       className={cn(
-        "min-w-20 max-w-md border-b border-border px-3 py-2 text-left text-sm font-medium whitespace-normal break-words text-muted-foreground",
+        "min-w-16 max-w-md border-b border-border px-3 py-2 text-left text-base font-normal whitespace-normal break-words text-subtle-foreground",
         className,
       )}
       {...props}
@@ -182,7 +320,7 @@ export function MarkdownTableHeaderCell({
   );
 }
 
-// Renders a calm GFM table body cell aligned cleanly to the top baseline.
+// Renders a crisp GFM table body cell aligned cleanly to the top baseline.
 export function MarkdownTableDataCell({
   className,
   node: _node,
@@ -191,7 +329,7 @@ export function MarkdownTableDataCell({
   return (
     <td
       className={cn(
-        "min-w-20 max-w-md border-b border-border-subtle px-3 py-2 align-top text-sm whitespace-normal break-words text-foreground",
+        "min-w-16 max-w-md border-b border-border px-3 py-2 align-top text-base whitespace-normal break-words text-foreground",
         className,
       )}
       {...props}

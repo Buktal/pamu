@@ -57,7 +57,7 @@ export function HomeWorktreeToggle({
       htmlFor="home-worktree-toggle-checkbox"
       title={t("worktreeFlow.toggleTooltip")}
       className={cn(
-        "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+        "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-full px-3 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
         checked && "text-foreground",
         disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
         className,
@@ -69,6 +69,7 @@ export function HomeWorktreeToggle({
         checked={checked}
         disabled={disabled}
         onCheckedChange={(value) => onCheckedChange(Boolean(value))}
+        className="border-input-border bg-input"
       />
       <span>{t("worktreeFlow.toggleLabel")}</span>
     </label>
@@ -676,7 +677,7 @@ export function HomeWorktreePicker({
             disabled={disabled}
             aria-label={t("worktreeFlow.pickerAria")}
             className={cn(
-              "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+              "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-full pr-2 pl-3 text-base text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
               branchInvalid && "text-destructive",
               className,
             )}
@@ -684,16 +685,16 @@ export function HomeWorktreePicker({
         }
       >
         {selection.mode === "existing" ? (
-          <FolderGit2 className="size-3.5 shrink-0 text-subtle-foreground" />
+          <FolderGit2 className="size-4 shrink-0 text-subtle-foreground" />
         ) : (
-          <GitBranch className="size-3.5 shrink-0 text-subtle-foreground" />
+          <GitBranch className="size-4 shrink-0 text-subtle-foreground" />
         )}
         <span className="min-w-0 truncate font-mono">{triggerLabel}</span>
-        <ChevronDown className="size-3 shrink-0 text-subtle-foreground" />
+        <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
       </PopoverTrigger>
 
       <AppPopoverContent
-        side="bottom"
+        side="top"
         align="start"
         sideOffset={6}
         data-testid="home-worktree-picker-popover"

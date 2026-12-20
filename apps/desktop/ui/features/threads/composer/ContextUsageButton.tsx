@@ -348,8 +348,8 @@ export function ContextUsageButton({
       <AppPopoverContent
         align="end"
         side="top"
-        sideOffset={8}
-        className="w-80 p-0 shadow-composer-soft"
+        sideOffset={4}
+        className="w-80 rounded-xl bg-menu p-0 shadow-md"
       >
         <ContextUsagePopoverBody
           usage={usage}

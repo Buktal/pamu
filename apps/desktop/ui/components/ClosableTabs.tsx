@@ -90,10 +90,10 @@ export function StaticTabItem({
       data-slot="tabs-trigger"
       data-testid={tabTestId}
       className={cn(
-        "relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 px-2.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+        "relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border-0 px-2.5 text-base font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
         selected
-          ? "bg-selected text-foreground"
-          : "bg-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+          ? "bg-selected text-foreground shadow-xs"
+          : "bg-transparent text-subtle-foreground hover:bg-hover hover:text-foreground",
         className,
       )}
     >
@@ -116,11 +116,17 @@ export function ClosableTabItem({
 }: ClosableTabItemProps) {
   return (
     <div
+      onAuxClick={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }}
       className={cn(
-        "group flex h-7 shrink-0 items-center rounded-md pr-1 text-sm transition-colors",
+        "group relative flex h-7 min-w-20 shrink items-center overflow-hidden rounded-lg text-base transition-colors",
         selected
-          ? "bg-selected font-medium text-foreground"
-          : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+          ? "bg-selected font-medium text-foreground shadow-xs"
+          : "text-subtle-foreground hover:bg-hover hover:text-foreground",
         className,
       )}
     >
@@ -128,7 +134,10 @@ export function ClosableTabItem({
         value={value}
         title={title}
         data-testid={tabTestId}
-        className="h-full min-w-0 flex-1 cursor-pointer justify-start gap-1.5 rounded-l-md rounded-r-none border-0 bg-transparent px-0 pl-2 pr-1 text-left text-sm font-medium text-inherit shadow-none after:hidden hover:text-inherit focus-visible:ring-1 focus-visible:ring-ring data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+        className={cn(
+          "h-full min-w-0 flex-1 cursor-pointer justify-start gap-1.5 overflow-hidden rounded-lg border-0 bg-transparent pr-1 pl-2 text-left text-base font-medium text-inherit shadow-none after:hidden hover:text-inherit focus-visible:ring-1 focus-visible:ring-ring data-active:bg-transparent data-active:text-foreground data-active:shadow-none",
+          selected ? "pamu-tab-fade-mask" : "pamu-tab-fade-mask-hover",
+        )}
       >
         {children}
       </TabsTrigger>
@@ -139,9 +148,13 @@ export function ClosableTabItem({
         data-testid={closeTestId}
         aria-label={closeAriaLabel}
         onClick={onClose}
-        className="size-4 shrink-0 rounded-sm text-subtle-foreground hover:text-foreground"
+        className={cn(
+          "mr-1 size-5 shrink-0 rounded-md text-subtle-foreground hover:bg-surface-hover hover:text-foreground",
+          !selected &&
+            "pointer-events-none opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+        )}
       >
-        <X />
+        <X className="size-3" />
       </Button>
     </div>
   );

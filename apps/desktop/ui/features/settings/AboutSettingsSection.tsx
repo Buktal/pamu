@@ -473,12 +473,12 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
 
       <SettingsCard>
         <div className="flex flex-col gap-1 px-4 py-3">
-          <span className="text-sm font-medium text-foreground">
+          <span className="text-base font-medium text-foreground">
             {t("settings.logDirLabel")}
           </span>
           <span
             title={hostInfo.logDir ?? undefined}
-            className="truncate font-mono text-xs text-muted-foreground"
+            className="truncate font-mono text-sm text-muted-foreground"
           >
             {hostInfo.logDir ?? t("settings.logDirUnavailable")}
           </span>

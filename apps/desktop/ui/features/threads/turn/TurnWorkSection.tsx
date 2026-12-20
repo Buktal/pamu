@@ -13,10 +13,15 @@ import {
   ListTodo,
   RefreshCw,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
-import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
+import {
+  Collapsible,
+  ScrollFadeViewport,
+  SmoothCollapsibleContent,
+} from "@/components/motion";
 import { HandoffDivider } from "@/features/threads/provider-switch";
 import type { TranslationKey } from "@/i18n";
 import { ForkNoticeDivider } from "../fork";
@@ -134,7 +139,23 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
 
   const { text: effectiveText, truncated: effectiveTruncated } =
     resolveReasoningDetailOverlay(item, detailEntry);
-  const previewLine = firstNonEmptyLine(effectiveText) ?? "";
+  const nonEmptyLines = isRunning
+    ? effectiveText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+    : [];
+  const previewLine = isRunning
+    ? (nonEmptyLines[nonEmptyLines.length - 1] ?? "")
+    : (firstNonEmptyLine(effectiveText) ?? "");
+  const previewScrollRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    if (!isRunning || previewLine.length === 0 || !previewScrollRef.current) {
+      return;
+    }
+    previewScrollRef.current.scrollLeft = previewScrollRef.current.scrollWidth;
+  }, [isRunning, previewLine]);
 
   return (
     <Collapsible
@@ -149,13 +170,13 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
         type="button"
         aria-expanded={expanded}
         onClick={toggleExpanded}
-        className="group/reasoning flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/reasoning inline-flex w-fit max-w-full cursor-pointer items-center gap-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <Brain className="size-3.5 shrink-0 text-subtle-foreground transition-colors group-hover/reasoning:text-foreground" />
+        <Brain className="size-4 shrink-0 text-muted-foreground transition-colors group-hover/reasoning:text-foreground" />
         <span
           className={cn(
-            "shrink-0 text-muted-foreground",
-            isRunning && "pamu-shimmer-text",
+            "shrink-0 text-muted-foreground transition-colors group-hover/reasoning:text-foreground",
+            isRunning && "pamu-shimmer-text pamu-shimmer-text-subtle",
           )}
         >
           {isRunning
@@ -164,17 +185,15 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
         </span>
         {previewLine && (
           <span
-            className={cn(
-              "min-w-0 flex-1 truncate text-subtle-foreground",
-              isRunning && "pamu-shimmer-text",
-            )}
+            ref={previewScrollRef}
+            className="pamu-scrollbar-hidden min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-subtle-foreground"
           >
             {previewLine}
           </span>
         )}
         <ChevronRight
           className={cn(
-            "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
+            "size-4 shrink-0 text-subtle-foreground transition-[opacity,transform]",
             expanded
               ? "rotate-90 opacity-100 text-muted-foreground"
               : "opacity-0 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100",
@@ -308,9 +327,9 @@ function ActivityGroupRow({
         className="text-subtle-foreground transition-colors group-hover/activity:text-foreground"
       />
     ) : segment.latestActiveItem?.kind === "reasoning" ? (
-      <Brain className="size-3.5 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
+      <Brain className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
     ) : (
-      <ListTodo className="size-3.5 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
+      <ListTodo className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
     );
 
   return (
@@ -321,7 +340,7 @@ function ActivityGroupRow({
       }}
       data-testid="activity-group"
       data-disclosure-key={segment.id}
-      className="flex flex-col gap-1"
+      className="flex flex-col gap-1.5"
     >
       <Pressable
         type="button"
@@ -330,35 +349,34 @@ function ActivityGroupRow({
           count: segment.items.length,
         })}
         onClick={toggleExpanded}
-        className="group/activity flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/activity inline-flex w-fit max-w-full cursor-pointer items-center gap-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {leadingIcon}
         <span
           className={cn(
             "min-w-0 truncate text-muted-foreground transition-colors group-hover/activity:text-foreground",
-            segment.isRunning && "pamu-shimmer-text",
+            segment.isRunning && "pamu-shimmer-text pamu-shimmer-text-subtle",
           )}
         >
           {label}
         </span>
+        {segment.isRunning && !expanded && (
+          <ToolProgressBar testId="activity-group-progress" />
+        )}
         <ChevronRight
           className={cn(
-            "size-3.5 shrink-0 text-subtle-foreground transition-transform",
+            "size-4 shrink-0 text-subtle-foreground transition-transform",
             expanded && "rotate-90 text-muted-foreground",
           )}
         />
       </Pressable>
 
-      {segment.isRunning && !expanded && (
-        <ToolProgressBar testId="activity-group-progress" />
-      )}
-
       <SmoothCollapsibleContent>
         <div
           data-testid="activity-group-list"
-          className="ml-2 border-l border-border pl-3"
+          className="relative ml-2 pl-4 before:absolute before:inset-y-0 before:left-0 before:border-l before:border-border"
         >
-          <div className="pamu-activity-scroll-mask flex max-h-72 flex-col gap-1 overflow-y-auto py-1">
+          <ScrollFadeViewport className="flex max-h-72 flex-col gap-2 py-1">
             {segment.items.map((item) => (
               <WorkItemRow
                 key={item.id}
@@ -369,7 +387,7 @@ function ActivityGroupRow({
                 activeMatchIndex={activeMatchIndex}
               />
             ))}
-          </div>
+          </ScrollFadeViewport>
         </div>
       </SmoothCollapsibleContent>
     </Collapsible>
@@ -550,21 +568,23 @@ export function CompletedWorkFoldRow({
       data-disclosure-key={fold.id}
       className="flex flex-col gap-1.5"
     >
-      <Pressable
-        type="button"
-        aria-expanded={expanded}
-        aria-label={t("thread.workFoldToggle", { count: fold.workItemCount })}
-        onClick={toggleExpanded}
-        className="group/work-fold inline-flex w-fit cursor-pointer items-center gap-1 rounded-md py-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span>{durationLabel}</span>
-        <ChevronRight
-          className={cn(
-            "size-3.5 text-subtle-foreground transition-transform group-hover/work-fold:text-foreground",
-            expanded && "rotate-90",
-          )}
-        />
-      </Pressable>
+      <div className="flex w-full items-center justify-between gap-2 border-b border-border/50 pb-2">
+        <Pressable
+          type="button"
+          aria-expanded={expanded}
+          aria-label={t("thread.workFoldToggle", { count: fold.workItemCount })}
+          onClick={toggleExpanded}
+          className="group/work-fold inline-flex max-w-full cursor-pointer items-center gap-2 text-left text-base text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="truncate">{durationLabel}</span>
+          <ChevronRight
+            className={cn(
+              "size-4 shrink-0 text-subtle-foreground opacity-70 transition-transform group-hover/work-fold:text-foreground",
+              expanded && "rotate-90",
+            )}
+          />
+        </Pressable>
+      </div>
 
       <SmoothCollapsibleContent>
         <div className="ml-1.5 border-l border-border-subtle pl-3">

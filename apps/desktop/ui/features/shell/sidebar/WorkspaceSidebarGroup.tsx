@@ -12,8 +12,6 @@ import type {
 import { cn } from "cn";
 import {
   AlertTriangle,
-  ChevronDown,
-  ChevronRight,
   Download,
   FolderGit2,
   FolderOpen,
@@ -133,39 +131,31 @@ export function WorkspaceSidebarGroup({
     >
       <div
         className={cn(
-          "group flex h-8 items-center justify-between gap-1 rounded-lg px-1.5 transition-colors hover:bg-sidebar-accent",
+          "group mx-2 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1 transition-colors hover:bg-sidebar-accent",
           isSelectedWorkspace && "bg-selected",
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <CollapsibleTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={workspace.name}
-                className="size-5 shrink-0 rounded-sm text-subtle-foreground hover:bg-transparent hover:text-foreground"
-              />
-            }
-          >
-            {isCollapsed ? <ChevronRight /> : <ChevronDown />}
-          </CollapsibleTrigger>
-
-          <Pressable
-            type="button"
-            title={workspace.path}
-            onClick={onSelectWorkspace}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-medium text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {workspace.available ? (
-              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <AlertTriangle className="size-3.5 shrink-0 text-warning" />
-            )}
-            <span className="truncate">{workspace.name}</span>
-          </Pressable>
-        </div>
+        <CollapsibleTrigger
+          render={
+            <Pressable
+              type="button"
+              title={workspace.path}
+              onClick={() => {
+                if (isCollapsed) {
+                  onSelectWorkspace();
+                }
+              }}
+              className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg pl-2.5 pr-1 text-left text-base font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          }
+        >
+          {workspace.available ? (
+            <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <AlertTriangle className="size-4 shrink-0 text-warning" />
+          )}
+          <span className="truncate">{workspace.name}</span>
+        </CollapsibleTrigger>
 
         <div className="flex shrink-0 items-center gap-0.5">
           {!workspace.available ? (
@@ -186,7 +176,7 @@ export function WorkspaceSidebarGroup({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
+                size="icon-sm"
                 aria-label={t("sidebar.newThreadInWorkspace", {
                   name: workspace.name,
                 })}
@@ -194,7 +184,7 @@ export function WorkspaceSidebarGroup({
                   name: workspace.name,
                 })}
                 onClick={onQuickNewThread}
-                className="text-subtle-foreground opacity-0 transition-opacity focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 group-hover:opacity-100"
+                className="text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 group-hover:opacity-100"
               >
                 <Plus className="size-3.5" />
               </Button>
@@ -205,12 +195,12 @@ export function WorkspaceSidebarGroup({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon-xs"
+                        size="icon-sm"
                         data-testid="workspace-more-actions"
                         aria-label={t("sidebar.workspaceMoreActions")}
                         title={t("sidebar.workspaceMoreActions")}
                         className={cn(
-                          "text-subtle-foreground transition-opacity focus-visible:opacity-100",
+                          "text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
                           menuOpen
                             ? "opacity-100"
                             : "opacity-0 group-hover:opacity-100",
@@ -270,9 +260,9 @@ export function WorkspaceSidebarGroup({
         </div>
       </div>
 
-      <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 pl-5">
+      <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 px-2 pt-1">
         {visible.length === 0 ? (
-          <span className="px-2 py-1 text-xs text-subtle-foreground">
+          <span className="px-8.5 py-2 text-base text-subtle-foreground">
             {t("sidebar.noThreadsInWorkspace")}
           </span>
         ) : (
@@ -306,7 +296,7 @@ export function WorkspaceSidebarGroup({
                     (prev) => prev + SHOW_MORE_THREADS_STEP,
                   )
                 }
-                className="mt-0.5 h-7 w-full justify-start rounded-lg px-2 font-normal text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                className="ml-8.5 h-auto justify-start p-0 py-1 text-base font-normal text-subtle-foreground hover:bg-transparent hover:text-foreground"
               >
                 {t("sidebar.showMoreThreads", { count: remainingCount })}
               </Button>

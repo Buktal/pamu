@@ -55,26 +55,26 @@ export function WindowControls() {
   return (
     <div
       data-testid="window-controls"
-      className="ml-1 flex shrink-0 items-center gap-0.5"
+      className="flex shrink-0 items-center gap-0.5"
     >
       <Button
         type="button"
         variant="ghost"
-        size="icon"
+        size="icon-md"
         aria-label={t("titlebar.minimize")}
         onClick={() =>
           void minimizeWindow().catch((error) => {
             appToast.errorFromUnknown(error, "errors.windowControlFailed");
           })
         }
-        className="text-muted-foreground"
+        className="text-foreground hover:bg-hover hover:text-foreground"
       >
         <Minus className="size-4" />
       </Button>
       <Button
         type="button"
         variant="ghost"
-        size="icon"
+        size="icon-md"
         aria-label={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
         onClick={() =>
           void toggleMaximizeWindow()
@@ -83,7 +83,7 @@ export function WindowControls() {
               appToast.errorFromUnknown(error, "errors.windowControlFailed");
             })
         }
-        className="text-muted-foreground"
+        className="text-foreground hover:bg-hover hover:text-foreground"
       >
         {maximized ? (
           <WindowRestoreIcon className="size-4" />
@@ -94,7 +94,7 @@ export function WindowControls() {
       <Button
         type="button"
         variant="ghost"
-        size="icon"
+        size="icon-md"
         aria-label={t("titlebar.close")}
         onClick={() => {
           void useDraftStore
@@ -106,7 +106,7 @@ export function WindowControls() {
               });
             });
         }}
-        className="text-muted-foreground hover:bg-destructive hover:text-destructive-foreground"
+        className="text-foreground hover:bg-destructive hover:text-destructive-foreground"
       >
         <X className="size-4" />
       </Button>

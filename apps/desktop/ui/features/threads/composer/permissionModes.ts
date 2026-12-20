@@ -20,7 +20,7 @@ export const READ_ONLY_PERMISSION_SPEC: PermissionModeSpec = {
   titleKey: "permission.modeReadOnlyTitle",
   descriptionKey: "permission.modeReadOnlyDescription",
   triggerClassName: "text-muted-foreground hover:text-foreground",
-  iconClassName: "text-muted-foreground",
+  iconClassName: "text-foreground",
   titleClassName: "text-foreground",
 };
 
@@ -30,8 +30,8 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     id: "ask",
     titleKey: "permission.modeAskTitle",
     descriptionKey: "permission.modeAskDescription",
-    triggerClassName: "text-foreground",
-    iconClassName: "text-info",
+    triggerClassName: "text-muted-foreground hover:text-foreground",
+    iconClassName: "text-foreground",
     titleClassName: "text-foreground",
   },
   {
@@ -39,7 +39,7 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     titleKey: "permission.modeAutoEditTitle",
     descriptionKey: "permission.modeAutoEditDescription",
     triggerClassName: "text-warning",
-    iconClassName: "text-warning",
+    iconClassName: "text-foreground",
     titleClassName: "text-foreground",
   },
   {

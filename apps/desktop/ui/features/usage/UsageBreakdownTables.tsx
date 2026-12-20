@@ -11,7 +11,6 @@ import type {
 import { USAGE_THREAD_RANKING_LIMIT } from "@pamu/contracts";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import { SettingsCard } from "@/components/SettingsLayout";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -60,8 +59,8 @@ export function ProviderBreakdownTable({
   const unknownLabel = t("usage.confidenceUnknown");
 
   return (
-    <SettingsCard divided={false} className="gap-3 p-4">
-      <h2 className="text-base font-semibold text-foreground">
+    <section className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+      <h2 className="text-base font-medium text-foreground">
         {t("usage.tableProvidersTitle")}
       </h2>
       {providers.length === 0 ? (
@@ -72,7 +71,7 @@ export function ProviderBreakdownTable({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-border-subtle text-xs text-subtle-foreground">
+              <tr className="border-b border-border-subtle text-sm text-muted-foreground">
                 <th className="py-2 pr-3 font-medium">
                   {t("usage.colProvider")}
                 </th>
@@ -99,7 +98,7 @@ export function ProviderBreakdownTable({
                         {row.provider}
                       </span>
                       {row.instanceId && row.instanceId !== row.provider && (
-                        <span className="text-xs text-muted-foreground">
+                        <span className="text-sm text-muted-foreground">
                           ({row.instanceId})
                         </span>
                       )}
@@ -132,7 +131,7 @@ export function ProviderBreakdownTable({
           </table>
         </div>
       )}
-    </SettingsCard>
+    </section>
   );
 }
 
@@ -146,8 +145,8 @@ export function ModelBreakdownTable({
   const unknownLabel = t("usage.confidenceUnknown");
 
   return (
-    <SettingsCard divided={false} className="gap-3 p-4">
-      <h2 className="text-base font-semibold text-foreground">
+    <section className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+      <h2 className="text-base font-medium text-foreground">
         {t("usage.tableModelsTitle")}
       </h2>
       {models.length === 0 ? (
@@ -158,7 +157,7 @@ export function ModelBreakdownTable({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-border-subtle text-xs text-subtle-foreground">
+              <tr className="border-b border-border-subtle text-sm text-muted-foreground">
                 <th className="py-2 pr-3 font-medium">{t("usage.colModel")}</th>
                 <th className="py-2 px-3 font-medium">
                   {t("usage.colProvider")}
@@ -179,7 +178,7 @@ export function ModelBreakdownTable({
                 );
                 return (
                   <tr key={`${row.provider}:${row.modelId}`}>
-                    <td className="py-2.5 pr-3 font-mono text-xs text-foreground">
+                    <td className="py-2.5 pr-3 font-mono text-sm text-foreground">
                       {row.modelId}
                     </td>
                     <td className="py-2.5 px-3 text-muted-foreground">
@@ -190,9 +189,9 @@ export function ModelBreakdownTable({
                         <Progress
                           value={sharePct}
                           aria-label={row.modelId}
-                          className="w-20 gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:bg-info"
+                          className="w-20 gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-background [&_[data-slot=progress-indicator]]:bg-info"
                         />
-                        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                        <span className="font-mono text-sm tabular-nums text-muted-foreground">
                           {sharePct}%
                         </span>
                       </div>
@@ -219,7 +218,7 @@ export function ModelBreakdownTable({
           </table>
         </div>
       )}
-    </SettingsCard>
+    </section>
   );
 }
 
@@ -299,8 +298,8 @@ export function ThreadBreakdownTable({
   const unknownLabel = t("usage.confidenceUnknown");
 
   return (
-    <SettingsCard divided={false} className="gap-3 p-4">
-      <h2 className="text-base font-semibold text-foreground">
+    <section className="flex flex-col gap-3 rounded-xl bg-surface p-4">
+      <h2 className="text-base font-medium text-foreground">
         {t("usage.tableThreadsTitle", { limit: USAGE_THREAD_RANKING_LIMIT })}
       </h2>
       {threads.length === 0 ? (
@@ -311,7 +310,7 @@ export function ThreadBreakdownTable({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-border-subtle text-xs text-subtle-foreground">
+              <tr className="border-b border-border-subtle text-sm text-muted-foreground">
                 <th className="py-2 pr-3 font-medium">
                   {t("usage.colThread")}
                 </th>
@@ -339,6 +338,6 @@ export function ThreadBreakdownTable({
           </table>
         </div>
       )}
-    </SettingsCard>
+    </section>
   );
 }

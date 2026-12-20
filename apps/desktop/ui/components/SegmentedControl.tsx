@@ -23,6 +23,7 @@ export interface SegmentedControlProps<T extends string> {
   options: readonly SegmentedControlOption<T>[];
   ariaLabel: string;
   size?: "xs" | "sm";
+  variant?: "default" | "pill";
   fullWidth?: boolean;
   testId?: string;
   className?: string;
@@ -35,10 +36,13 @@ export function SegmentedControl<T extends string>({
   options,
   ariaLabel,
   size = "sm",
+  variant = "default",
   fullWidth = false,
   testId,
   className,
 }: SegmentedControlProps<T>) {
+  const isPill = variant === "pill";
+
   return (
     <ToggleGroup
       value={[value]}
@@ -52,7 +56,9 @@ export function SegmentedControl<T extends string>({
       data-testid={testId}
       spacing={0}
       className={cn(
-        "inline-flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface p-0.5",
+        isPill
+          ? "inline-flex h-7 items-center gap-0.5 rounded-full bg-surface p-0.5"
+          : "inline-flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface p-0.5",
         fullWidth && "flex w-full",
         className,
       )}
@@ -64,10 +70,14 @@ export function SegmentedControl<T extends string>({
           disabled={option.disabled}
           data-testid={option.testId}
           className={cn(
-            "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-selected data-pressed:text-foreground data-pressed:shadow-xs",
-            size === "xs"
-              ? "h-6 px-2 text-xs [&_svg:not([class*='size-'])]:size-3"
-              : "h-7 px-2.5 text-sm [&_svg:not([class*='size-'])]:size-3.5",
+            isPill
+              ? "inline-flex h-6 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-none [&_svg:not([class*='size-'])]:size-3.5"
+              : cn(
+                  "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-selected data-pressed:text-foreground data-pressed:shadow-xs",
+                  size === "xs"
+                    ? "h-6 px-2 text-sm [&_svg:not([class*='size-'])]:size-3"
+                    : "h-7 px-2.5 text-sm [&_svg:not([class*='size-'])]:size-3.5",
+                ),
             fullWidth && "min-w-0 flex-1",
           )}
         >

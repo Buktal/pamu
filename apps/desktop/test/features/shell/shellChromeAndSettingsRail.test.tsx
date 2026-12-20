@@ -44,7 +44,7 @@ describe("shell chrome, responsive settings rail, and compact palette rows", () 
     expect(html).toContain('data-testid="settings-nav-appearance"');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain("sr-only truncate lg:not-sr-only");
-    expect(html).toContain("hidden border-border");
+    expect(html).toContain("hidden h-9 rounded-xl border-border");
   });
 
   test("TitleBar and WorkspaceSidePane render 48px headers and platform-specific sheet radii", () => {

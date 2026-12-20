@@ -160,12 +160,12 @@ export function ComposerActionMenu({
           <Button
             type="button"
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             disabled={disabled}
             data-testid={triggerTestId}
             aria-label={t("composer.plusMenuLabel")}
             title={t("composer.plusMenuLabel")}
-            className="shrink-0 text-muted-foreground hover:text-foreground"
+            className="shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
           />
         }
       >

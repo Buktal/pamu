@@ -66,33 +66,33 @@ export function ThreadUsagePopoverSection({
   return (
     <div
       data-testid="popover-thread-usage-section"
-      className="flex flex-col gap-2 border-t border-border-subtle pt-2.5"
+      className="flex flex-col gap-2.5 border-t border-border pt-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-foreground">
+        <span className="text-base font-medium text-foreground">
           {t("usage.popoverThreadUsageTitle")}
         </span>
         {hasUsage && (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          <span className="font-mono text-sm tabular-nums text-muted-foreground">
             {t("usage.cardTurnsCount", { count: summary.turns })}
           </span>
         )}
       </div>
 
       {loading && !summary ? (
-        <p className="m-0 text-xs text-subtle-foreground">
+        <p className="m-0 text-sm text-subtle-foreground">
           {t("usage.loading")}
         </p>
       ) : !hasUsage ? (
         <p
           data-testid="popover-thread-usage-empty"
-          className="m-0 text-xs text-subtle-foreground"
+          className="m-0 text-sm text-subtle-foreground"
         >
           {t("usage.popoverNoThreadUsage")}
         </p>
       ) : (
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="text-muted-foreground">
               {t("usage.cardTotalTokens")}
             </span>
@@ -101,7 +101,7 @@ export function ThreadUsagePopoverSection({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs text-subtle-foreground">
+          <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-sm text-subtle-foreground">
             <span className="truncate font-mono tabular-nums">
               {t("usage.bucketInput")}{" "}
               {formatCompactTokens(summary.tokens.inputTokens)}
@@ -131,17 +131,17 @@ export function ThreadUsagePopoverSection({
           </div>
 
           {summary.tokens.cacheReadTokens > 0 && (
-            <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center justify-between gap-2 text-sm">
               <span className="text-muted-foreground">
                 {t("usage.cardCacheHitRate")}
               </span>
-              <span className="font-mono tabular-nums text-muted-foreground">
+              <span className="font-mono text-sm tabular-nums text-foreground">
                 {formatPercent(summary.cacheHitRate)}
               </span>
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center justify-between gap-2 text-sm">
             <span className="text-muted-foreground">{t("usage.colCost")}</span>
             <div className="inline-flex items-center gap-1.5">
               <span
@@ -163,7 +163,7 @@ export function ThreadUsagePopoverSection({
           type="button"
           data-testid="popover-view-full-stats"
           onClick={onOpenFullStats}
-          className="mt-0.5 flex w-full items-center justify-between rounded-md border-t border-border-subtle pt-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="mt-0.5 flex w-full items-center justify-between rounded-md border-t border-border-subtle pt-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <span>{t("usage.popoverViewFullStats")}</span>
           <ChevronRight className="size-3.5" />

@@ -96,35 +96,35 @@ export function HomeHeaderControls({
     t("home.branchPlaceholder");
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pt-1 pb-2">
-      <div className="flex min-w-0 items-center gap-1">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 p-1.5">
+      <div className="flex min-w-0 items-center gap-0.5">
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="max-w-52 gap-1.5 rounded-md px-2 font-normal text-foreground"
+                size="default"
+                className="h-7 max-w-60 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover"
               />
             }
           >
             {workspaceMissing ? (
-              <AlertTriangle className="shrink-0 text-warning" />
+              <AlertTriangle className="size-4 shrink-0 text-warning" />
             ) : (
-              <FolderOpen className="shrink-0 text-muted-foreground" />
+              <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
             )}
             <span className="truncate">
               {activeWorkspace
                 ? activeWorkspace.name
                 : t("home.workspacePlaceholder")}
             </span>
-            <ChevronDown className="size-3 shrink-0 text-subtle-foreground" />
+            <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
           </DropdownMenuTrigger>
 
           <AppDropdownMenuContent
             align="start"
-            side="bottom"
+            side="top"
             sideOffset={6}
             className="w-72 rounded-xl p-1.5"
           >
@@ -211,17 +211,17 @@ export function HomeHeaderControls({
           ) : activeWorkspace.isGitRepo && activeWorkspace.gitBranch ? (
             <span
               title={activeWorkspace.path}
-              className="inline-flex h-7 max-w-44 items-center gap-1.5 rounded-md px-2 font-mono text-sm text-muted-foreground"
+              className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-full pr-2 pl-3 font-mono text-base text-muted-foreground"
             >
-              <GitBranch className="size-3.5 shrink-0 text-subtle-foreground" />
+              <GitBranch className="size-4 shrink-0 text-subtle-foreground" />
               <span className="truncate">{activeWorkspace.gitBranch}</span>
             </span>
           ) : (
             <span
               title={activeWorkspace.path}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground"
+              className="inline-flex h-7 items-center gap-1.5 rounded-full pr-2 pl-3 text-base text-muted-foreground"
             >
-              <Folder className="size-3.5 shrink-0 text-subtle-foreground" />
+              <Folder className="size-4 shrink-0 text-subtle-foreground" />
               <span>{t("home.plainFolderLabel")}</span>
             </span>
           )
@@ -229,12 +229,12 @@ export function HomeHeaderControls({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
+            size="default"
             disabled={!hostActionsAvailable}
             onClick={onOpenWorkspacePicker}
-            className="gap-1.5 rounded-md px-2 font-normal text-muted-foreground"
+            className="h-7 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-muted-foreground hover:bg-hover"
           >
-            <FolderPlus className="text-subtle-foreground" />
+            <FolderPlus className="size-4 text-subtle-foreground" />
             <span>{t("sidebar.openWorkspace")}</span>
           </Button>
         )}

@@ -34,7 +34,7 @@ export function AgentBrandIcon({
   const showImage = Boolean(validIconUrl) && !imageFailed;
   const monogram = buildAgentMonogram(name);
 
-  const boxClass = size === "lg" ? "size-12 rounded-xl" : "size-10 rounded-lg";
+  const boxClass = size === "lg" ? "size-12 rounded-xl" : "size-10 rounded-xl";
   const imgClass = size === "lg" ? "size-7" : "size-6";
 
   if (showImage && validIconUrl) {

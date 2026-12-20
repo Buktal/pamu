@@ -24,14 +24,14 @@ export function WorkspaceFileTabBar({
   return (
     <div
       data-testid="workspace-file-tab-bar"
-      className="flex h-9 shrink-0 items-center border-b border-border-subtle bg-panel px-2 select-none"
+      className="flex h-9 shrink-0 items-center border-b border-border-subtle bg-background px-2 select-none"
     >
       <ClosableTabs
         value={activeTabPath}
         onValueChange={onSelectTab}
         ariaLabel={t("files.openTabsAriaLabel")}
         className="flex-1"
-        listClassName="w-full overflow-x-auto"
+        listClassName="pamu-scrollbar-hidden w-full overflow-x-auto"
       >
         {tabs.map((tab) => {
           const segments = tab.relativePath.split("/");

@@ -6,13 +6,7 @@
 
 import type { PermissionMode } from "@pamu/contracts";
 import { cn } from "cn";
-import {
-  ChevronDown,
-  Eye,
-  PencilLine,
-  ShieldAlert,
-  ShieldCheck,
-} from "lucide-react";
+import { ChevronDown, Eye, Hand, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
@@ -59,9 +53,9 @@ function PermissionModeIcon({
     case "read_only":
       return <Eye className={className} />;
     case "ask":
-      return <ShieldCheck className={className} />;
+      return <Hand className={className} />;
     case "auto_edit":
-      return <PencilLine className={className} />;
+      return <ShieldCheck className={className} />;
     case "full_access":
       return <ShieldAlert className={className} />;
   }
@@ -133,17 +127,17 @@ export function PermissionModeSelector({
         value={spec.id}
         disabled={modeUnsupported}
         data-testid={`permission-option-${spec.id}`}
-        className="min-h-[52px] items-start gap-2.5 rounded-md py-2 pr-8 pl-2.5"
+        className="min-h-13 items-start gap-3 rounded-md py-2 pr-8 pl-2 text-base"
       >
         <PermissionModeIcon
           mode={spec.id}
-          className={cn("mt-0.5 size-4 shrink-0", spec.iconClassName)}
+          className={cn("mt-0.5 size-4.5 shrink-0", spec.iconClassName)}
         />
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className={cn("font-medium", spec.titleClassName)}>
+          <span className={cn("text-base font-normal", spec.titleClassName)}>
             {t(spec.titleKey)}
           </span>
-          <span className="text-xs leading-snug text-muted-foreground">
+          <span className="text-sm leading-snug text-muted-foreground">
             {t(spec.descriptionKey)}
           </span>
         </div>
@@ -166,27 +160,27 @@ export function PermissionModeSelector({
               aria-label={`${t("permission.selectorLabel")}: ${t(activeSpec.titleKey)}`}
               title={t(activeSpec.titleKey)}
               className={cn(
-                "group/perm inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
+                "group/perm inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-base font-normal transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
                 activeSpec.triggerClassName,
               )}
             />
           }
         >
-          <PermissionModeIcon mode={value} className="size-3.5 shrink-0" />
+          <PermissionModeIcon mode={value} className="size-4 shrink-0" />
           <RollingTriggerLabel
             labelKey={value}
             label={t(activeSpec.titleKey)}
             className="whitespace-nowrap group-data-[composer-compact=true]/perm:hidden"
           />
-          <ChevronDown className="size-3 shrink-0 text-subtle-foreground group-data-[composer-compact=true]/perm:hidden" />
+          <ChevronDown className="size-3.5 shrink-0 group-data-[composer-compact=true]/perm:hidden" />
         </DropdownMenuTrigger>
 
         <AppDropdownMenuContent
           align="start"
           side="top"
-          sideOffset={6}
+          sideOffset={4}
           data-testid="permission-mode-popover"
-          className="w-64 rounded-lg p-1.5"
+          className="w-64 rounded-lg p-1"
         >
           <DropdownMenuRadioGroup
             value={value}

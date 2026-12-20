@@ -1,29 +1,29 @@
 /**
- * Selection-safe incremental prose reveal for streaming Markdown responses.
- * Applies `.pamu-stream-reveal-chunk[data-reveal-state="new"]` directly to newly mounted
- * prose block elements (`p`, `li`, `blockquote`, headings) without splitting or reparenting
- * React-owned DOM nodes, while skipping code blocks, tables, SVG diagrams, KaTeX math,
- * reduced-motion environments, and containers holding an active user text selection.
+ * Selection-safe word/CJK-character streaming reveal for Streamdown Markdown responses.
+ * Provides a per-message rehype plugin that wraps streaming prose units, inline code pills,
+ * and list item markers with stable `data-pamu-reveal="new|settled"` attributes driven by CSS
+ * `@starting-style` transitions while skipping code blocks, tables, SVG diagrams, and KaTeX math.
  */
 
-import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
+import { type RefObject, useMemo, useRef } from "react";
+import type { StreamdownProps } from "streamdown";
 import { prefersReducedMotion } from "@/components/motion";
 
-const EXCLUDED_TAG_NAMES = new Set(["PRE", "CODE", "TABLE", "SVG"]);
-const PROSE_BLOCK_TAGS = new Set([
-  "P",
-  "LI",
-  "BLOCKQUOTE",
-  "H1",
-  "H2",
-  "H3",
-  "H4",
-  "H5",
-  "H6",
-]);
-const REVEAL_SETTLE_MS = 340;
-const STAGGER_STEP_MS = 28;
-const MAX_STAGGER_MS = 112;
+const EXCLUDED_TAG_NAMES = new Set(["PRE", "TABLE", "SVG"]);
+const REVEAL_UNIT_PATTERN =
+  /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Hangul}|\S+|\s+/gu;
+const STAGGER_STEP_MS = 22;
+const MAX_STAGGER_MS = 132;
+
+let pluginSequence = 0;
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
 
 // Returns true when an element or any ancestor inside `root` is excluded (code, table, SVG, KaTeX, or opt-out).
 export function isRevealExcludedNode(node: Node, root: HTMLElement): boolean {
@@ -31,7 +31,8 @@ export function isRevealExcludedNode(node: Node, root: HTMLElement): boolean {
   while (current && current !== root) {
     if (current.nodeType === 1) {
       const element = current as HTMLElement;
-      if (EXCLUDED_TAG_NAMES.has(element.tagName.toUpperCase())) {
+      const tag = element.tagName.toUpperCase();
+      if (EXCLUDED_TAG_NAMES.has(tag) || tag === "CODE") {
         return true;
       }
       if (
@@ -76,125 +77,147 @@ export function hasActiveSelectionInside(root: HTMLElement): boolean {
   return false;
 }
 
-// Walks descendant elements under `root` and collects eligible prose block elements.
-function collectEligibleProseBlocks(root: HTMLElement): HTMLElement[] {
-  const result: HTMLElement[] = [];
-  const stack: Node[] = [];
-  for (let i = root.childNodes.length - 1; i >= 0; i -= 1) {
-    const child = root.childNodes[i];
-    if (child) stack.push(child);
-  }
-  while (stack.length > 0) {
-    const node = stack.pop();
-    if (node?.nodeType !== 1) continue;
-    const el = node as HTMLElement;
-    const tag = el.tagName.toUpperCase();
+// Segments a prose string into CJK single-character / Latin word / whitespace reveal tokens.
+export function splitStreamingRevealUnits(text: string): string[] {
+  return text.match(REVEAL_UNIT_PATTERN) ?? [];
+}
+
+// Checks whether a HAST element should be skipped from incremental reveal wrapping.
+function isExcludedHastElement(node: HastNode): boolean {
+  const tag = node.tagName?.toUpperCase();
+  if (!tag) return false;
+  if (EXCLUDED_TAG_NAMES.has(tag)) return true;
+  const className = node.properties?.className;
+  if (Array.isArray(className) && className.includes("katex")) return true;
+  if (typeof className === "string" && className.includes("katex")) return true;
+  return Boolean(node.properties?.["data-stream-reveal-skip"]);
+}
+
+interface RevealClockState {
+  initialized: boolean;
+  revealedUnits: number;
+  streaming: boolean;
+}
+
+// Creates a uniquely-named rehype plugin that wraps streaming prose units, inline code, and list markers.
+export function createStreamingRevealRehypePlugin(
+  stateRef: RefObject<RevealClockState>,
+  containerRef?: RefObject<HTMLDivElement | null>,
+): NonNullable<StreamdownProps["rehypePlugins"]>[number] {
+  const plugin = () => (tree: HastNode) => {
+    const state = stateRef.current;
+    if (!state.streaming || prefersReducedMotion()) return;
     if (
-      EXCLUDED_TAG_NAMES.has(tag) ||
-      el.classList.contains("katex") ||
-      el.hasAttribute("data-stream-reveal-skip")
+      containerRef?.current &&
+      hasActiveSelectionInside(containerRef.current)
     ) {
-      continue;
+      return;
     }
-    if (PROSE_BLOCK_TAGS.has(tag)) {
-      result.push(el);
-    }
-    for (let i = el.childNodes.length - 1; i >= 0; i -= 1) {
-      const child = el.childNodes[i];
-      if (child) stack.push(child);
-    }
-  }
-  return result;
+
+    let unitCursor = 0;
+    let frameNewIndex = 0;
+    const isInitialMount = !state.initialized;
+
+    const nextRevealAttrs = (): {
+      reveal: "new" | "settled";
+      delayMs: number;
+    } => {
+      const currentUnit = unitCursor;
+      unitCursor += 1;
+      if (isInitialMount || currentUnit < state.revealedUnits) {
+        return { reveal: "settled", delayMs: 0 };
+      }
+      const delayMs = Math.min(frameNewIndex * STAGGER_STEP_MS, MAX_STAGGER_MS);
+      frameNewIndex += 1;
+      return { reveal: "new", delayMs };
+    };
+
+    const visit = (node: HastNode) => {
+      if (node.type === "element" && isExcludedHastElement(node)) {
+        return;
+      }
+      if (node.type === "element" && node.tagName === "li") {
+        const { reveal, delayMs } = nextRevealAttrs();
+        node.properties = {
+          ...(node.properties ?? {}),
+          "data-pamu-reveal-marker": reveal,
+          style: `${node.properties?.style ? `${String(node.properties.style)};` : ""}--pamu-reveal-marker-delay:${delayMs}ms`,
+        };
+      }
+      if (
+        node.type === "element" &&
+        node.tagName === "code" &&
+        !("data-block" in (node.properties ?? {}))
+      ) {
+        const { reveal, delayMs } = nextRevealAttrs();
+        node.properties = {
+          ...(node.properties ?? {}),
+          "data-pamu-reveal": reveal,
+          style: `${node.properties?.style ? `${String(node.properties.style)};` : ""}--pamu-reveal-delay:${delayMs}ms`,
+        };
+        return;
+      }
+      if (!Array.isArray(node.children) || node.children.length === 0) return;
+
+      const nextChildren: HastNode[] = [];
+      for (const child of node.children) {
+        if (child.type === "text" && typeof child.value === "string") {
+          const units = splitStreamingRevealUnits(child.value);
+          for (const unit of units) {
+            if (/^\s+$/.test(unit)) {
+              nextChildren.push({ type: "text", value: unit });
+              continue;
+            }
+            const { reveal, delayMs } = nextRevealAttrs();
+            nextChildren.push({
+              type: "element",
+              tagName: "span",
+              properties: {
+                "data-pamu-reveal": reveal,
+                style: `--pamu-reveal-delay:${delayMs}ms`,
+              },
+              children: [{ type: "text", value: unit }],
+            });
+          }
+          continue;
+        }
+        visit(child);
+        nextChildren.push(child);
+      }
+      node.children = nextChildren;
+    };
+
+    visit(tree);
+    state.initialized = true;
+    state.revealedUnits = Math.max(state.revealedUnits, unitCursor);
+  };
+
+  Object.defineProperty(plugin, "name", {
+    value: `pamuRevealRehype$${++pluginSequence}`,
+  });
+  return plugin as NonNullable<StreamdownProps["rehypePlugins"]>[number];
 }
 
-// Marks all existing prose blocks inside `root` as seen so initial content never flashes.
-export function markExistingTextNodesSeen(
-  root: HTMLElement,
-  seenBlocks: WeakSet<HTMLElement>,
-): void {
-  for (const el of collectEligibleProseBlocks(root)) {
-    seenBlocks.add(el);
-  }
-}
-
-// Tags newly mounted prose blocks with reveal attributes without altering React-owned DOM structure.
-export function applyIncrementalTextReveal(
-  root: HTMLElement,
-  seenBlocks: WeakSet<HTMLElement>,
-): HTMLElement[] {
-  const newlyMounted: HTMLElement[] = [];
-  for (const el of collectEligibleProseBlocks(root)) {
-    if (seenBlocks.has(el)) continue;
-    seenBlocks.add(el);
-    newlyMounted.push(el);
-  }
-
-  for (let index = 0; index < newlyMounted.length; index += 1) {
-    const el = newlyMounted[index];
-    if (!el) continue;
-    el.classList.add("pamu-stream-reveal-chunk");
-    el.setAttribute("data-reveal-state", "new");
-    const delayMs = Math.min(index * STAGGER_STEP_MS, MAX_STAGGER_MS);
-    if (delayMs > 0) {
-      el.style.setProperty("--pamu-reveal-delay", `${delayMs}ms`);
-    }
-  }
-
-  return newlyMounted;
-}
-
-// Applies 300ms opacity reveal to newly mounted streaming prose blocks while preserving React reconciliation and text selection.
-export function useStreamingTextReveal(
+// Returns a referentially stable rehype plugin array enabling per-word/CJK-char streaming fade-in.
+export function useStreamingRevealRehypePlugins(
   containerRef: RefObject<HTMLDivElement | null>,
   streaming: boolean,
-  content: string,
-): void {
-  const seenBlocksRef = useRef<WeakSet<HTMLElement>>(new WeakSet());
-  const initializedRef = useRef(false);
-  const settleTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  basePlugins: NonNullable<StreamdownProps["rehypePlugins"]>,
+): NonNullable<StreamdownProps["rehypePlugins"]> {
+  const stateRef = useRef<RevealClockState>({
+    initialized: false,
+    revealedUnits: 0,
+    streaming,
+  });
+  stateRef.current.streaming = streaming;
 
-  useLayoutEffect(() => {
-    const root = containerRef.current;
-    if (!root) return;
+  const revealPlugin = useMemo(
+    () => createStreamingRevealRehypePlugin(stateRef, containerRef),
+    [containerRef],
+  );
 
-    if (!streaming || prefersReducedMotion()) {
-      markExistingTextNodesSeen(root, seenBlocksRef.current);
-      initializedRef.current = true;
-      return;
-    }
-
-    // Snapshot pre-populated blocks on first mount so historical content loaded mid-stream does not flash.
-    if (!initializedRef.current && content.length > 0) {
-      initializedRef.current = true;
-      markExistingTextNodesSeen(root, seenBlocksRef.current);
-      return;
-    }
-    initializedRef.current = true;
-
-    if (hasActiveSelectionInside(root)) {
-      return;
-    }
-
-    const revealed = applyIncrementalTextReveal(root, seenBlocksRef.current);
-    if (revealed.length === 0) return;
-
-    const timer = globalThis.setTimeout(() => {
-      settleTimersRef.current.delete(timer);
-      for (const el of revealed) {
-        el.removeAttribute("data-reveal-state");
-      }
-    }, REVEAL_SETTLE_MS);
-    settleTimersRef.current.add(timer);
-  }, [containerRef, content, streaming]);
-
-  // Clears pending reveal-state cleanup timers on unmount.
-  useEffect(() => {
-    const timers = settleTimersRef.current;
-    return () => {
-      for (const timer of timers) {
-        globalThis.clearTimeout(timer);
-      }
-      timers.clear();
-    };
-  }, []);
+  return useMemo(
+    () => (streaming ? [...basePlugins, revealPlugin] : basePlugins),
+    [basePlugins, revealPlugin, streaming],
+  );
 }

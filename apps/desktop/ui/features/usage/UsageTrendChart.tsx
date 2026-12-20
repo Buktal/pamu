@@ -225,18 +225,20 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
         <BarChart
           accessibilityLayer
           data={chartData}
-          margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+          margin={{ top: 8, right: 24, left: 24, bottom: 0 }}
         >
           <CartesianGrid vertical={false} strokeDasharray="3 3" />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} />
-          <YAxis
-            tickFormatter={(value) => formatCompactTokens(Number(value))}
+          <XAxis
+            dataKey="label"
             tickLine={false}
             axisLine={false}
-            width={48}
+            interval="preserveStartEnd"
+            minTickGap={8}
+            tickMargin={8}
           />
+          <YAxis hide />
           <ChartTooltip
-            cursor={{ fill: "var(--surface-hover)" }}
+            cursor={false}
             content={
               <ChartTooltipContent
                 labelFormatter={(_label, payload) => {
@@ -279,7 +281,7 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
           <ChartLegend
             verticalAlign="top"
             content={
-              <ChartLegendContent className="justify-end pb-2 pt-0 text-xs" />
+              <ChartLegendContent className="justify-start gap-x-3 pt-0 pb-3 text-sm text-muted-foreground" />
             }
           />
           {activeSeries.map((spec) => (

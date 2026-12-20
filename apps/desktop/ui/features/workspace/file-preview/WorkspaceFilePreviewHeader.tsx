@@ -17,13 +17,10 @@ import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { AppTooltipContent } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { FileTreeToggleButton } from "../file-tree/FileTreeToggleButton";
 import type { PreviewViewMode } from "./filePreviewModel";
 
@@ -65,7 +62,7 @@ function PreviewAction({
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
             aria-label={label}
             aria-pressed={pressed}
             onClick={onClick}
@@ -78,9 +75,9 @@ function PreviewAction({
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent side="bottom">
+      <AppTooltipContent side="bottom">
         <span className="text-sm">{label}</span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }

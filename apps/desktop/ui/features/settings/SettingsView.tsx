@@ -87,19 +87,19 @@ function SettingsSelectDropdown<T extends string>({
             type="button"
             variant="outline"
             aria-label={ariaLabel}
-            className="h-9 min-w-44 justify-between gap-2 bg-surface px-3 font-normal hover:border-border-hover"
+            className="h-8 w-full max-w-[260px] justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
           />
         }
       >
         <span>{activeOption ? t(activeOption.labelKey) : ""}</span>
-        <ChevronDown className="size-3.5 text-subtle-foreground" />
+        <ChevronDown className="size-4 text-subtle-foreground" />
       </DropdownMenuTrigger>
 
       <AppDropdownMenuContent
         align="end"
         side="bottom"
         sideOffset={6}
-        className="w-44 rounded-xl p-1.5"
+        className="w-[260px] rounded-lg p-1"
       >
         <DropdownMenuGroup>
           {options.map((option) => (
@@ -228,55 +228,65 @@ export function GeneralSettingsSection() {
         description={t("settings.generalDescription")}
       />
 
-      <SettingsCard>
-        <FormField
-          orientation="horizontal"
-          className="flex-wrap items-center justify-between gap-4 px-4 py-3 has-[>[data-slot=field-content]]:items-center"
-        >
-          <FieldContent>
-            <FormFieldTitle>{t("settings.languageLabel")}</FormFieldTitle>
-            <FormFieldDescription>
-              {t("settings.languageHint")}
-            </FormFieldDescription>
-          </FieldContent>
-
-          <SettingsSelectDropdown
-            ariaLabel={t("settings.languageLabel")}
-            value={settings.language}
-            options={LANGUAGE_OPTIONS}
-            onSelect={(next) => void setLanguage(next)}
-          />
-        </FormField>
-
-        {hostInfo.platform !== "macos" && (
+      <div className="flex flex-col gap-4">
+        <SettingsCard>
           <FormField
             orientation="horizontal"
-            data-testid="close-to-tray-setting-row"
             className="flex-wrap items-center justify-between gap-4 px-4 py-3 has-[>[data-slot=field-content]]:items-center"
           >
             <FieldContent>
-              <FormFieldTitle>
-                {t("settings.general.closeToTray.label")}
-              </FormFieldTitle>
+              <FormFieldTitle>{t("settings.languageLabel")}</FormFieldTitle>
               <FormFieldDescription>
-                {t("settings.general.closeToTray.description")}
+                {t("settings.languageHint")}
               </FormFieldDescription>
             </FieldContent>
 
-            <ToggleSwitch
-              checked={settings.closeToTray}
-              onCheckedChange={(checked) => void setCloseToTray(checked)}
-              ariaLabel={t("settings.general.closeToTray.label")}
-              testId="close-to-tray-toggle"
+            <SettingsSelectDropdown
+              ariaLabel={t("settings.languageLabel")}
+              value={settings.language}
+              options={LANGUAGE_OPTIONS}
+              onSelect={(next) => void setLanguage(next)}
             />
           </FormField>
-        )}
 
-        <OutboundProxySettingRow />
-        <ExternalEditorSettingRow />
-        <TerminalShellSettingRow />
-        <WorktreesDirectorySettingRow />
-      </SettingsCard>
+          {hostInfo.platform !== "macos" && (
+            <FormField
+              orientation="horizontal"
+              data-testid="close-to-tray-setting-row"
+              className="flex-wrap items-center justify-between gap-4 px-4 py-3 has-[>[data-slot=field-content]]:items-center"
+            >
+              <FieldContent>
+                <FormFieldTitle>
+                  {t("settings.general.closeToTray.label")}
+                </FormFieldTitle>
+                <FormFieldDescription>
+                  {t("settings.general.closeToTray.description")}
+                </FormFieldDescription>
+              </FieldContent>
+
+              <ToggleSwitch
+                checked={settings.closeToTray}
+                onCheckedChange={(checked) => void setCloseToTray(checked)}
+                ariaLabel={t("settings.general.closeToTray.label")}
+                testId="close-to-tray-toggle"
+              />
+            </FormField>
+          )}
+        </SettingsCard>
+
+        <SettingsCard>
+          <OutboundProxySettingRow />
+        </SettingsCard>
+
+        <SettingsCard>
+          <ExternalEditorSettingRow />
+          <TerminalShellSettingRow />
+        </SettingsCard>
+
+        <SettingsCard>
+          <WorktreesDirectorySettingRow />
+        </SettingsCard>
+      </div>
     </>
   );
 }
@@ -331,7 +341,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-12">
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8">
       <SettingsPageContainer>
         {section === "general" && <GeneralSettingsSection />}
 
@@ -345,12 +355,16 @@ export function SettingsView({
             />
 
             <SettingsCard>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 bg-surface px-4 py-2.5 text-sm font-medium text-muted-foreground">
+                <span>{t("settings.shortcutColumnAction")}</span>
+                <span>{t("settings.shortcutColumnKeys")}</span>
+              </div>
               {APP_SHORTCUTS.map((spec) => (
                 <div
                   key={spec.id}
                   className="flex items-center justify-between gap-4 px-4 py-3"
                 >
-                  <span className="text-sm text-foreground">
+                  <span className="text-base text-foreground">
                     {t(spec.labelKey)}
                   </span>
                   <div className="flex items-center gap-1">

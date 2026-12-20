@@ -97,10 +97,10 @@ export function GitBranchSwitcher({
       title={writeLeaseBusy ? t("git.writeLeaseBlockedTooltip") : displayLabel}
       aria-label={t("git.branchSwitcherAria", { branch: displayLabel })}
       className={cn(
-        "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+        "inline-flex min-w-0 cursor-pointer items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
         variant === "home"
-          ? "h-7 max-w-48 px-2 text-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-          : "h-6 max-w-44 border border-border-subtle bg-surface px-2 text-xs text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground",
+          ? "h-7 max-w-48 rounded-full pr-2 pl-3 text-base text-foreground hover:bg-hover"
+          : "h-6 max-w-44 rounded-md border border-border-subtle bg-surface px-2 text-xs text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground",
         className,
       )}
     />
@@ -129,7 +129,12 @@ export function GitBranchSwitcher({
         </Tooltip>
       ) : (
         <PopoverTrigger render={triggerButton}>
-          <GitBranch className="size-3 shrink-0 text-subtle-foreground" />
+          <GitBranch
+            className={cn(
+              "shrink-0 text-subtle-foreground",
+              variant === "home" ? "size-4" : "size-3",
+            )}
+          />
           <span className="min-w-0 truncate font-mono">{displayLabel}</span>
           {variant !== "dialog" && dirtyCount > 0 && (
             <span
@@ -143,13 +148,18 @@ export function GitBranchSwitcher({
           {mutationPending ? (
             <Spinner className="size-3 shrink-0" />
           ) : (
-            <ChevronDown className="size-3 shrink-0 text-subtle-foreground" />
+            <ChevronDown
+              className={cn(
+                "shrink-0 text-subtle-foreground",
+                variant === "home" ? "size-3.5" : "size-3",
+              )}
+            />
           )}
         </PopoverTrigger>
       )}
 
       <AppPopoverContent
-        side="bottom"
+        side={variant === "home" ? "top" : "bottom"}
         align={variant === "home" ? "start" : "end"}
         sideOffset={6}
         data-testid="git-branch-switcher-popover"

@@ -30,8 +30,8 @@ function DataActionRow({
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <h2 className="text-sm font-medium text-foreground">{title}</h2>
-        <p className="text-xs text-muted-foreground">{description}</p>
+        <h2 className="text-base font-medium text-foreground">{title}</h2>
+        <p className="text-sm text-muted-foreground">{description}</p>
       </div>
       {children}
     </div>

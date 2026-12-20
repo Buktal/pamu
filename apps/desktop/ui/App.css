@@ -54,7 +54,7 @@
   --surface-hover: rgb(13 13 13 / 5%);
   --hover: rgb(13 13 13 / 5%);
   --selected: rgb(13 13 13 / 5%);
-  --watermark: rgb(13 13 13 / 5%);
+  --watermark: rgb(13 13 13 / 16%);
 
   /* High-contrast monochrome primary action */
   --primary: #000000;
@@ -67,7 +67,7 @@
   --secondary-foreground: #171717;
   --muted: rgb(13 13 13 / 4%);
   --muted-foreground: rgb(23 23 23 / 70%);
-  --subtle-foreground: rgb(23 23 23 / 44%);
+  --subtle-foreground: rgb(23 23 23 / 40%);
   --accent: #ebf4ff;
   --accent-foreground: #0d0d0d;
 
@@ -77,6 +77,8 @@
   --border-hover: rgb(13 13 13 / 15%);
   --input: #ffffff;
   --input-border: rgb(13 13 13 / 10%);
+  --input-border-hover: rgb(13 13 13 / 16%);
+  --input-border-focused: rgb(13 13 13 / 24%);
   --ring: #0b7fff;
 
   /* Semantic runtime states */
@@ -133,7 +135,7 @@
   --provider-accent-slate: #475569;
 
   /* Conversation & developer content tokens */
-  --message-user: var(--surface);
+  --message-user: rgb(13 13 13 / 5%);
   --message-user-foreground: #171717;
   --find-highlight: #fff4eb;
   --find-highlight-active: #ffb26b;
@@ -169,7 +171,7 @@
   --terminal-ansi-bright-magenta: #9e77ed;
   --terminal-ansi-bright-cyan: #0aa7a7;
   --terminal-ansi-bright-white: #0d0d0d;
-  --markdown-inline-code: rgb(230 230 230 / 60%);
+  --markdown-inline-code: var(--tag);
   --git-modified: #e07b00;
   --git-added: #1e8a3e;
   --git-deleted: #e03131;
@@ -187,10 +189,10 @@
 .dark {
   color-scheme: dark;
 
-  /* Dark surface architecture: matte #2b2b2b outer shell/transparent sidebar framing a #161616 canvas */
-  --sidebar: #2b2b2b;
+  /* Dark surface architecture: calm matte #212121 outer shell/transparent sidebar framing a #161616 canvas */
+  --sidebar: #212121;
   --sidebar-foreground: #f5f5f5;
-  --sidebar-accent: rgb(255 255 255 / 5%);
+  --sidebar-accent: rgb(255 255 255 / 10%);
   --sidebar-accent-foreground: #ffffff;
 
   --background: #161616;
@@ -198,7 +200,7 @@
   --panel: #202020;
   --composer-tray: rgb(255 255 255 / 5%);
   --shadow-composer: none;
-  --card: #2b2b2b;
+  --card: #222222;
   --card-foreground: #f5f5f5;
   --popover: #2b2b2b;
   --popover-foreground: #f5f5f5;
@@ -214,7 +216,7 @@
   --surface-hover: rgb(255 255 255 / 10%);
   --hover: rgb(255 255 255 / 5%);
   --selected: rgb(255 255 255 / 10%);
-  --watermark: rgb(255 255 255 / 5%);
+  --watermark: rgb(255 255 255 / 14%);
 
   /* High-contrast monochrome primary action */
   --primary: #ffffff;
@@ -226,8 +228,8 @@
   --secondary: #363636;
   --secondary-foreground: #f5f5f5;
   --muted: rgb(255 255 255 / 5%);
-  --muted-foreground: rgb(212 212 212 / 65%);
-  --subtle-foreground: rgb(212 212 212 / 38%);
+  --muted-foreground: rgb(212 212 212 / 60%);
+  --subtle-foreground: rgb(212 212 212 / 30%);
   --accent: #001d3d;
   --accent-foreground: #ffffff;
 
@@ -237,6 +239,8 @@
   --border-hover: rgb(255 255 255 / 15%);
   --input: #2b2b2b;
   --input-border: rgb(255 255 255 / 10%);
+  --input-border-hover: rgb(255 255 255 / 16%);
+  --input-border-focused: rgb(255 255 255 / 24%);
   --ring: #60a5fa;
 
   /* Semantic runtime states */
@@ -293,7 +297,7 @@
   --provider-accent-slate: #94a3b8;
 
   /* Conversation & developer content tokens */
-  --message-user: var(--surface);
+  --message-user: rgb(255 255 255 / 8%);
   --message-user-foreground: #f5f5f5;
   --find-highlight: #542500;
   --find-highlight-active: #ff8a30;
@@ -329,7 +333,7 @@
   --terminal-ansi-bright-magenta: #a888f2;
   --terminal-ansi-bright-cyan: #8ee5e5;
   --terminal-ansi-bright-white: #f8f8f8;
-  --markdown-inline-code: rgb(54 54 54 / 60%);
+  --markdown-inline-code: var(--tag);
   --git-modified: #ff8a30;
   --git-added: #46bf72;
   --git-deleted: #ff5c5c;
@@ -427,6 +431,8 @@
   --color-border-hover: var(--border-hover);
   --color-input: var(--input);
   --color-input-border: var(--input-border);
+  --color-input-border-hover: var(--input-border-hover);
+  --color-input-border-focused: var(--input-border-focused);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -449,6 +455,7 @@
   --color-canvas-dot: var(--canvas-dot);
   --color-overlay-scrim: var(--overlay-scrim);
   --color-drop-overlay: var(--drop-overlay);
+  --color-effort-slider-thumb: var(--effort-slider-thumb);
 
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
@@ -483,14 +490,19 @@
   box-sizing: border-box;
 }
 
+html,
+body,
+#root {
+  height: 100dvh;
+  overflow: hidden;
+}
+
 body {
   margin: 0;
   font-size: var(--ui-font-size);
   line-height: calc(var(--ui-font-size) + 7px);
   background: var(--sidebar);
   color: var(--foreground);
-  overflow: hidden;
-  -webkit-font-smoothing: antialiased;
 }
 
 /* Global thin scrollbars styled exclusively with semantic tokens. */
@@ -588,4 +600,130 @@ body {
 
 .pamu-markdown .katex {
   font-size: 1em;
+}
+
+/* Canonical app badge icon soft shadow and dark-surface edge separation. */
+.pamu-brand-badge {
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 24%));
+}
+
+.dark .pamu-brand-badge {
+  filter: drop-shadow(0 0 0.5px rgb(255 255 255 / 22%))
+    drop-shadow(0 1px 2px rgb(0 0 0 / 35%));
+}
+
+/* Home canvas large watermark vertical fade dissolving cleanly behind the centered greeting. */
+.pamu-brand-watermark {
+  mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 55%) 42%,
+    transparent 74%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 55%) 42%,
+    transparent 74%,
+    transparent 100%
+  );
+}
+
+.pamu-collapsible-panel > .pamu-collapsible-inner {
+  --collapsible-panel-height: initial;
+}
+
+/* Right-edge smooth text fade for sidebar session titles so long titles dissolve before timestamps. */
+.pamu-sidebar-fade-mask {
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 100%) calc(100% - 1.5rem),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 100%) calc(100% - 1.5rem),
+    transparent 100%
+  );
+}
+
+/* Right-edge smooth text fade for closable tab triggers when their close button is revealed. */
+.pamu-tab-fade-mask,
+.group:hover .pamu-tab-fade-mask-hover,
+.group:focus-within .pamu-tab-fade-mask-hover {
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 100%) calc(100% - 1.75rem),
+    transparent calc(100% - 1.25rem)
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / 100%) 0%,
+    rgb(0 0 0 / 100%) calc(100% - 1.75rem),
+    transparent calc(100% - 1.25rem)
+  );
+}
+
+/* Dynamic top/bottom scroll edge fade mask controlled by data-fade-top and data-fade-bottom attributes. */
+.pamu-scroll-fade-y[data-fade-top="true"][data-fade-bottom="false"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 100%) 24px,
+    rgb(0 0 0 / 100%) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 100%) 24px,
+    rgb(0 0 0 / 100%) 100%
+  );
+}
+
+.pamu-scroll-fade-y[data-fade-top="false"][data-fade-bottom="true"] {
+  mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 100%) 0,
+    rgb(0 0 0 / 100%) calc(100% - 24px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 100%) 0,
+    rgb(0 0 0 / 100%) calc(100% - 24px),
+    transparent 100%
+  );
+}
+
+.pamu-scroll-fade-y[data-fade-top="true"][data-fade-bottom="true"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 100%) 24px,
+    rgb(0 0 0 / 100%) calc(100% - 24px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 100%) 24px,
+    rgb(0 0 0 / 100%) calc(100% - 24px),
+    transparent 100%
+  );
+}
+
+/* Utility hiding native scrollbars for horizontal tab strips and starter chip rows. */
+.pamu-scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.pamu-scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }

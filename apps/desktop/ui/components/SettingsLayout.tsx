@@ -23,7 +23,7 @@ export function SettingsPageContainer({
   return (
     <div
       data-testid={testId}
-      className={cn("mx-auto flex w-full max-w-4xl flex-col gap-6", className)}
+      className={cn("mx-auto flex w-full max-w-4xl flex-col gap-8", className)}
     >
       {children}
     </div>
@@ -56,7 +56,7 @@ export function SettingsPageHeader({
           {title}
         </h1>
         {description && (
-          <p className="m-0 text-sm text-muted-foreground">{description}</p>
+          <p className="m-0 text-base text-muted-foreground">{description}</p>
         )}
       </div>
       {actions && (
@@ -85,17 +85,17 @@ export function SettingsSectionGroup({
   className,
 }: SettingsSectionGroupProps) {
   return (
-    <section className={cn("flex flex-col gap-2.5", className)}>
+    <section className={cn("flex flex-col gap-3", className)}>
       {(title || description || actions) && (
         <div className="flex flex-wrap items-end justify-between gap-3 px-0.5">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             {title && (
-              <h2 className="text-base font-semibold text-foreground">
-                {title}
-              </h2>
+              <h2 className="text-lg font-semibold text-foreground">{title}</h2>
             )}
             {description && (
-              <p className="m-0 text-sm text-muted-foreground">{description}</p>
+              <p className="m-0 text-base leading-6 text-muted-foreground">
+                {description}
+              </p>
             )}
           </div>
           {actions && (
@@ -126,8 +126,8 @@ export function SettingsCard({
     <div
       data-testid={testId}
       className={cn(
-        "flex flex-col rounded-xl border border-border bg-card",
-        divided && "divide-y divide-border-subtle",
+        "flex flex-col overflow-hidden rounded-xl border border-border bg-card",
+        divided && "divide-y divide-border",
         className,
       )}
     >
@@ -147,7 +147,7 @@ export interface SettingsRowProps {
   testId?: string;
 }
 
-// Responsive `px-4 py-3` setting row with a standardized right-aligned control slot.
+// Responsive `px-4 py-3` setting row with deterministic 2-column grid alignment on `sm+`.
 export function SettingsRow({
   label,
   description,
@@ -162,28 +162,33 @@ export function SettingsRow({
       data-testid={testId}
       data-highlighted={highlighted ? "true" : undefined}
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3 transition-colors",
+        "px-4 py-3 transition-colors",
         highlighted && "bg-selected",
         className,
       )}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="text-sm font-medium text-foreground">{label}</div>
-        {description && (
-          <div className="text-sm leading-relaxed text-muted-foreground">
-            {description}
-          </div>
-        )}
-      </div>
-
       <div
         className={cn(
-          "flex shrink-0 items-center justify-end gap-2",
-          controlWidth === "default" && "w-full sm:w-48",
-          controlWidth === "wide" && "w-full sm:w-[280px]",
+          "grid items-center gap-4",
+          controlWidth === "wide"
+            ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_280px]"
+            : controlWidth === "default"
+              ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_192px]"
+              : "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto]",
         )}
       >
-        {control}
+        <div className="min-w-0">
+          <div className="text-base font-medium text-foreground">{label}</div>
+          {description && (
+            <div className="mt-1 text-base leading-6 text-muted-foreground">
+              {description}
+            </div>
+          )}
+        </div>
+
+        <div className="flex w-full flex-nowrap items-center justify-end gap-2">
+          {control}
+        </div>
       </div>
     </div>
   );

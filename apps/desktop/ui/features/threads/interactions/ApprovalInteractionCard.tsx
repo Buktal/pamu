@@ -60,18 +60,16 @@ const IMPACT_BADGE_TONE: Record<ApprovalImpactKind, StatusBadgeTone> = {
 };
 
 const optionRowVariants = cva(
-  "flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+  "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       tone: {
-        approve:
-          "border-border-subtle bg-card text-foreground hover:border-border-hover hover:bg-selected",
-        deny: "border-border-subtle bg-card text-foreground hover:border-destructive hover:bg-destructive-surface hover:text-destructive-surface-foreground",
-        neutral:
-          "border-border-subtle bg-card text-foreground hover:border-border-hover hover:bg-surface-hover",
+        approve: "text-foreground hover:bg-hover",
+        deny: "text-foreground hover:bg-destructive-surface hover:text-destructive-surface-foreground",
+        neutral: "text-foreground hover:bg-hover",
       },
       highlighted: {
-        true: "border-border-hover bg-selected",
+        true: "bg-selected",
         false: "",
       },
     },
@@ -149,107 +147,109 @@ export function ApprovalInteractionCard({
     <section
       aria-label={t("thread.approvalCardTitle")}
       onKeyDown={handleCardKeyDown}
-      className="flex flex-col gap-3 rounded-2xl border border-border bg-panel p-3.5 shadow-composer-soft"
+      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 shadow-xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ShieldAlert className="size-4 shrink-0 text-warning" />
-          <span className="text-sm font-semibold text-foreground">
-            {t("thread.approvalCardTitle")}
-          </span>
-          {request.subagentOrigin && (
-            <SubagentOriginBadge origin={request.subagentOrigin} />
-          )}
-          <StatusBadge tone="neutral" className="font-mono text-foreground">
-            {summary.toolName}
-          </StatusBadge>
-          <StatusBadge tone={IMPACT_BADGE_TONE[summary.impactKind]}>
-            <ImpactIcon />
-            <span>{t(impactMeta.labelKey)}</span>
-          </StatusBadge>
-          {queueCount > 1 && (
-            <StatusBadge tone="neutral" className="font-normal">
-              {t("thread.interactionQueueBadge", {
-                current: 1,
-                total: queueCount,
-              })}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <ShieldAlert className="size-4 shrink-0 text-warning" />
+            <span className="text-base font-medium text-foreground">
+              {t("thread.approvalCardTitle")}
+            </span>
+            {request.subagentOrigin && (
+              <SubagentOriginBadge origin={request.subagentOrigin} />
+            )}
+            <StatusBadge tone="neutral" className="font-mono text-foreground">
+              {summary.toolName}
             </StatusBadge>
-          )}
+            <StatusBadge tone={IMPACT_BADGE_TONE[summary.impactKind]}>
+              <ImpactIcon />
+              <span>{t(impactMeta.labelKey)}</span>
+            </StatusBadge>
+            {queueCount > 1 && (
+              <StatusBadge tone="neutral" className="font-normal">
+                {t("thread.interactionQueueBadge", {
+                  current: 1,
+                  total: queueCount,
+                })}
+              </StatusBadge>
+            )}
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={submitting}
+            onClick={() => onRespond({ type: "dismiss" })}
+            className="gap-1 text-muted-foreground"
+          >
+            <X />
+            <span>{t("thread.approvalDismissAction")}</span>
+          </Button>
         </div>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          disabled={submitting}
-          onClick={() => onRespond({ type: "dismiss" })}
-          className="gap-1 text-muted-foreground"
-        >
-          <X />
-          <span>{t("thread.approvalDismissAction")}</span>
-        </Button>
+        {(summary.reason || summary.targetSummary || summary.rawDetail) && (
+          <div className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface p-2.5">
+            {summary.reason && (
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("thread.approvalReasonLabel")}
+                </span>
+                <p className="text-sm leading-relaxed text-foreground">
+                  {summary.reason}
+                </p>
+              </div>
+            )}
+
+            {summary.targetSummary && (
+              <div className="flex flex-col gap-0.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t("thread.approvalTargetLabel")}
+                </span>
+                <code className="block overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 font-mono text-xs text-foreground">
+                  {summary.targetSummary}
+                </code>
+              </div>
+            )}
+
+            {summary.rawDetail && (
+              <Collapsible
+                open={showRawDetail}
+                onOpenChange={setShowRawDetail}
+                className="flex flex-col gap-1.5"
+              >
+                <CollapsibleTrigger
+                  render={
+                    <Pressable
+                      type="button"
+                      className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                    />
+                  }
+                >
+                  {showRawDetail ? (
+                    <ChevronDown className="size-3.5" />
+                  ) : (
+                    <ChevronRight className="size-3.5" />
+                  )}
+                  <span>
+                    {showRawDetail
+                      ? t("thread.approvalDetailsHide")
+                      : t("thread.approvalDetailsShow")}
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-xs text-muted-foreground">
+                    {summary.rawDetail}
+                  </pre>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </div>
+        )}
       </div>
 
-      {(summary.reason || summary.targetSummary || summary.rawDetail) && (
-        <div className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface p-2.5">
-          {summary.reason && (
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("thread.approvalReasonLabel")}
-              </span>
-              <p className="text-sm leading-relaxed text-foreground">
-                {summary.reason}
-              </p>
-            </div>
-          )}
-
-          {summary.targetSummary && (
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("thread.approvalTargetLabel")}
-              </span>
-              <code className="block overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 font-mono text-xs text-foreground">
-                {summary.targetSummary}
-              </code>
-            </div>
-          )}
-
-          {summary.rawDetail && (
-            <Collapsible
-              open={showRawDetail}
-              onOpenChange={setShowRawDetail}
-              className="flex flex-col gap-1.5"
-            >
-              <CollapsibleTrigger
-                render={
-                  <Pressable
-                    type="button"
-                    className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                  />
-                }
-              >
-                {showRawDetail ? (
-                  <ChevronDown className="size-3.5" />
-                ) : (
-                  <ChevronRight className="size-3.5" />
-                )}
-                <span>
-                  {showRawDetail
-                    ? t("thread.approvalDetailsHide")
-                    : t("thread.approvalDetailsShow")}
-                </span>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-xs text-muted-foreground">
-                  {summary.rawDetail}
-                </pre>
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-col gap-1.5">
+      <div className="flex shrink-0 flex-col gap-1">
         {request.options.map((option, index) => {
           const tone = classifyApprovalOptionTone(option);
           const highlighted = index === boundedSelectedIndex;
@@ -265,13 +265,13 @@ export function ApprovalInteractionCard({
               onClick={() => submitOption(option)}
               className={cn(optionRowVariants({ tone, highlighted }))}
             >
-              <span className="w-5 shrink-0 font-mono text-xs font-medium text-muted-foreground">
+              <span className="w-5 shrink-0 font-mono text-sm font-medium text-muted-foreground">
                 {index + 1}.
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-sm font-medium">{option.label}</span>
+                <span className="text-base font-medium">{option.label}</span>
                 {option.description && (
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-sm text-muted-foreground">
                     {option.description}
                   </span>
                 )}
@@ -289,7 +289,7 @@ export function ApprovalInteractionCard({
         />
       )}
 
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-muted-foreground">
         {submitting ? (
           <span className="inline-flex items-center gap-1.5 text-foreground">
             <Spinner className="size-3" />

@@ -122,7 +122,9 @@ export function SidebarThreadRow({
   const [draftTitle, setDraftTitle] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [savingRename, setSavingRename] = useState(false);
+  const [titleOverflowing, setTitleOverflowing] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const titleRef = useRef<HTMLSpanElement | null>(null);
   // Prevents blur from re-submitting or fighting an explicit Enter/Escape resolution.
   const renameSettledRef = useRef(false);
 
@@ -145,6 +147,24 @@ export function SidebarThreadRow({
     input.focus();
     input.select();
   }, [editing]);
+
+  // Tracks horizontal title overflow so soft right-edge fade masks apply only when clipped.
+  useEffect(() => {
+    if (editing || displayTitle.length === 0) {
+      setTitleOverflowing(false);
+      return;
+    }
+    const el = titleRef.current;
+    if (!el) return;
+    const check = () => {
+      setTitleOverflowing(el.scrollWidth > el.clientWidth + 1);
+    };
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [displayTitle, editing]);
 
   // Enters inline rename mode pre-populated with the thread's current title.
   const beginRename = () => {
@@ -255,10 +275,8 @@ export function SidebarThreadRow({
   return (
     <div
       className={cn(
-        "group/thread relative flex h-8 w-full items-center gap-1 rounded-lg px-2 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-        isSelected
-          ? "bg-selected font-medium text-foreground"
-          : "text-muted-foreground",
+        "group/thread relative flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1 text-foreground transition-colors",
+        isSelected ? "bg-selected" : "hover:bg-sidebar-accent",
       )}
     >
       <Pressable
@@ -266,32 +284,42 @@ export function SidebarThreadRow({
         onClick={onSelect}
         onContextMenu={handleContextMenu}
         title={displayTitle}
-        className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 text-left text-base font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {liveStatus !== "idle" &&
-          (() => {
-            const indicator = LIVE_STATUS_INDICATOR[liveStatus];
-            const label = t(indicator.labelKey);
-            return (
-              <span
-                role="img"
-                data-testid={`thread-status-dot-${liveStatus}`}
-                aria-label={label}
-                title={label}
-                className={cn(
-                  "size-2 shrink-0 rounded-full",
-                  indicator.dotClassName,
-                )}
-              />
-            );
-          })()}
-        {isPinned && (
-          <Pin
-            aria-label={t("sidebar.pinnedBadge")}
-            className="size-3 shrink-0 text-muted-foreground"
-          />
-        )}
-        <span className="truncate">{displayTitle}</span>
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          {liveStatus !== "idle" ? (
+            (() => {
+              const indicator = LIVE_STATUS_INDICATOR[liveStatus];
+              const label = t(indicator.labelKey);
+              return (
+                <span
+                  role="img"
+                  data-testid={`thread-status-dot-${liveStatus}`}
+                  aria-label={label}
+                  title={label}
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    indicator.dotClassName,
+                  )}
+                />
+              );
+            })()
+          ) : isPinned ? (
+            <Pin
+              aria-label={t("sidebar.pinnedBadge")}
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+          ) : null}
+        </span>
+        <span
+          ref={titleRef}
+          className={cn(
+            "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-base font-normal text-foreground",
+            titleOverflowing && "pamu-sidebar-fade-mask",
+          )}
+        >
+          {displayTitle}
+        </span>
       </Pressable>
 
       <SidebarWorktreeIndicator thread={thread} />
@@ -299,7 +327,7 @@ export function SidebarThreadRow({
       <div className="relative flex shrink-0 items-center">
         <span
           className={cn(
-            "font-mono text-xs text-subtle-foreground transition-opacity",
+            "mr-1 font-sans text-sm text-muted-foreground tabular-nums transition-opacity",
             menuOpen
               ? "opacity-0"
               : "group-hover/thread:opacity-0 group-focus-within/thread:opacity-0",
@@ -314,11 +342,11 @@ export function SidebarThreadRow({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
+                size="icon-sm"
                 aria-label={t("sidebar.threadMoreActions")}
                 onClick={(event) => event.stopPropagation()}
                 className={cn(
-                  "absolute right-0 text-muted-foreground transition-opacity focus-visible:opacity-100",
+                  "absolute right-0 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
                   menuOpen
                     ? "opacity-100"
                     : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100",

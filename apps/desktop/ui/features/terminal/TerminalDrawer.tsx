@@ -527,8 +527,8 @@ export function TerminalDrawer({
               <Fragment key={pane.terminalId}>
                 {idx > 0 && (
                   <ResizableHandle
-                    withHandle
                     onPointerDown={() => setIsSplitResizing(true)}
+                    className="bg-border-subtle transition-colors hover:bg-border-hover data-[separator=active]:bg-ring"
                   />
                 )}
                 <ResizablePanel

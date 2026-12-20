@@ -130,15 +130,15 @@ export function CommandPaletteEntryRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={entry.execute}
       className={cn(
-        "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
-          ? "bg-selected text-foreground"
-          : "text-foreground hover:bg-surface-hover",
+          ? "bg-menu-hover text-foreground"
+          : "text-foreground hover:bg-menu-hover",
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon className="size-3.5 shrink-0 text-subtle-foreground" />
-        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+        <Icon className="size-4 shrink-0 text-subtle-foreground" />
+        <span className="min-w-0 truncate text-base font-normal text-foreground">
           {query ? (
             <HighlightedSnippet text={primaryLabel} query={query} />
           ) : (
@@ -158,7 +158,9 @@ export function CommandPaletteEntryRow({
           </>
         )}
         {entry.kind === "action" && entry.shortcutHint && (
-          <ShortcutKbd>{entry.shortcutHint}</ShortcutKbd>
+          <ShortcutKbd className="inline-flex h-5 min-w-6 items-center justify-center rounded-sm border-0 bg-surface px-1.5 font-sans text-xs leading-none text-muted-foreground">
+            {entry.shortcutHint}
+          </ShortcutKbd>
         )}
       </div>
     </Pressable>
@@ -205,16 +207,16 @@ export function ThreadSearchHitRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={() => onSelect(hit)}
       className={cn(
-        "flex min-h-8 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full flex-col justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
-          ? "bg-selected text-foreground"
-          : "text-foreground hover:bg-surface-hover",
+          ? "bg-menu-hover text-foreground"
+          : "text-foreground hover:bg-menu-hover",
       )}
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {hasQuery && <MatchKindBadge kind={hit.kind} />}
-          <span className="min-w-0 truncate text-sm font-medium text-foreground">
+          <span className="min-w-0 truncate text-base font-normal text-foreground">
             {hasQuery && hit.kind === "title" ? (
               <HighlightedSnippet text={titleText} query={trimmedQuery} />
             ) : (
@@ -224,7 +226,7 @@ export function ThreadSearchHitRow({
         </div>
         <div className="flex shrink-0 items-center gap-2 text-xs text-subtle-foreground">
           <span className="max-w-28 truncate">{workspaceLabel}</span>
-          <span className="font-mono tabular-nums">{timestamp}</span>
+          <span className="font-sans tabular-nums">{timestamp}</span>
         </div>
       </div>
 
@@ -268,15 +270,15 @@ export function WorkspaceFileHitRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={() => onSelect(entry)}
       className={cn(
-        "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
-          ? "bg-selected text-foreground"
-          : "text-foreground hover:bg-surface-hover",
+          ? "bg-menu-hover text-foreground"
+          : "text-foreground hover:bg-menu-hover",
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon className="size-3.5 shrink-0 text-subtle-foreground" />
-        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+        <Icon className="size-4 shrink-0 text-subtle-foreground" />
+        <span className="min-w-0 truncate text-base font-normal text-foreground">
           <HighlightedSnippet text={entry.label} query={trimmedQuery} />
         </span>
       </div>
@@ -324,7 +326,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-actions"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
             {t("threadSearch.commandsHeading")}
           </div>
           {groupedCommands.actions.map((entry, idx) => (
@@ -346,7 +348,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-workspaces"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
             {t("threadSearch.workspacesHeading")}
           </div>
           {groupedCommands.workspaces.map((entry, idx) => (
@@ -368,7 +370,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-settings"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
             {t("threadSearch.settingsHeading")}
           </div>
           {groupedCommands.settings.map((entry, idx) => (
@@ -387,7 +389,7 @@ export function CommandPaletteResultsList({
 
       {!shouldSearchThreads && groupedHits.flatHits.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
             {t("threadSearch.recentHeading")}
           </div>
           {groupedHits.flatHits.map((hit, idx) => (
@@ -411,7 +413,7 @@ export function CommandPaletteResultsList({
           data-testid="thread-search-group-title"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
             {t("threadSearch.titleMatchesHeading")}
           </div>
           {groupedHits.titleHits.map((hit, idx) => (
@@ -435,7 +437,7 @@ export function CommandPaletteResultsList({
           data-testid="thread-search-group-messages"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
             {t("threadSearch.messageMatchesHeading")}
           </div>
           {groupedHits.messageHits.map((hit, idx) => (
@@ -462,7 +464,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-files"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
             {t("threadSearch.filesHeading")}
           </div>
           {fileHits.map((entry, idx) => (

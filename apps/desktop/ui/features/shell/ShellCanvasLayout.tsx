@@ -5,7 +5,6 @@
  */
 import type { Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DiffWorkerPoolProvider } from "@/components/code-view";
@@ -29,7 +28,11 @@ import {
   TerminalDrawer,
   useTerminalStore,
 } from "@/features/terminal";
-import { SubagentDetailPane, ThreadExportMenu } from "@/features/threads";
+import {
+  SubagentDetailPane,
+  SubagentStatusAvatar,
+  ThreadExportMenu,
+} from "@/features/threads";
 import { UsageStatsSection } from "@/features/usage";
 import {
   deleteArchivedWorkspaceThreads,
@@ -115,7 +118,6 @@ export function ShellWorkspaceBody({
   const setTerminalDrawerSize = useTerminalStore(
     (state) => state.setDrawerSize,
   );
-  const prefersReducedMotion = useReducedMotion();
   const [isDraggingTerminalResize, setIsDraggingTerminalResize] =
     useState(false);
 
@@ -147,19 +149,12 @@ export function ShellWorkspaceBody({
       ? terminalDrawerOpen
       : showTerminalDrawer;
   const [terminalMounted, setTerminalMounted] = useState(showBottomTerminal);
-  // Mounts immediately when opening and unmounts once the 200ms close transition settles.
+  // Keeps the terminal mounted once opened so xterm scrollback and viewport survive drawer toggles.
   useEffect(() => {
     if (showBottomTerminal) {
       setTerminalMounted(true);
-      return;
     }
-    if (prefersReducedMotion) {
-      setTerminalMounted(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setTerminalMounted(false), 220);
-    return () => window.clearTimeout(timer);
-  }, [prefersReducedMotion, showBottomTerminal]);
+  }, [showBottomTerminal]);
 
   const terminalAnimated = useAnimatedResizablePanel({
     open: showBottomTerminal,
@@ -246,25 +241,20 @@ export function ShellWorkspaceBody({
         {primaryContent}
       </ResizablePanel>
 
-      <ResizableHandle
-        aria-label={t("terminal.resizeHandleLabel")}
-        disabled={!showBottomTerminal}
-        onPointerDown={() => setIsDraggingTerminalResize(true)}
-        className={cn(
-          "group w-full bg-transparent hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring",
-          showBottomTerminal
-            ? "h-1.5 after:h-2"
-            : "pointer-events-none h-0 overflow-hidden opacity-0 after:h-0",
-        )}
-      >
-        <div className="h-0.5 w-8 rounded-full bg-transparent transition-colors group-hover:bg-border-hover group-data-[separator=active]:bg-ring" />
-      </ResizableHandle>
+      {showBottomTerminal && (
+        <ResizableHandle
+          aria-label={t("terminal.resizeHandleLabel")}
+          onPointerDown={() => setIsDraggingTerminalResize(true)}
+          className="group relative h-1 w-full bg-transparent outline-none hover:bg-transparent focus-visible:ring-0 after:pointer-events-none after:absolute after:inset-x-3 after:top-1/2 after:h-0.5 after:-translate-y-1/2 after:rounded-full after:bg-border-hover after:opacity-0 after:transition-opacity after:content-[''] hover:after:opacity-100 data-[separator=active]:after:bg-ring data-[separator=active]:after:opacity-100 focus-visible:after:opacity-100"
+        />
+      )}
 
       <ResizablePanel
         id="workspace-terminal"
         panelRef={terminalAnimated.panelRef}
         elementRef={terminalAnimated.elementRef}
-        collapsible
+        collapsible={!showBottomTerminal}
+        disabled={!showBottomTerminal}
         collapsedSize={0}
         defaultSize={showBottomTerminal ? `${terminalDrawerSize}%` : "0%"}
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minTerminalHeight}
@@ -278,7 +268,7 @@ export function ShellWorkspaceBody({
           <div
             aria-hidden={!showBottomTerminal}
             inert={!showBottomTerminal || undefined}
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
+            className="flex h-[var(--pamu-pane-locked-height,100%)] min-h-0 w-full min-w-0 shrink-0 flex-col"
           >
             <TerminalDrawer
               executionRoot={drawerExecutionRoot}
@@ -313,24 +303,8 @@ export function ShellHorizontalCanvas({
   const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
   const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
   const setSidePaneOpen = useLayoutStore((state) => state.setSidePaneOpen);
-  const prefersReducedMotion = useReducedMotion();
   const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
     useState(false);
-  const [sidePaneMounted, setSidePaneMounted] = useState(showRightSidePane);
-
-  // Mounts immediately when opening and tears down watchers/workers once the 200ms close finishes.
-  useEffect(() => {
-    if (showRightSidePane) {
-      setSidePaneMounted(true);
-      return;
-    }
-    if (prefersReducedMotion) {
-      setSidePaneMounted(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setSidePaneMounted(false), 220);
-    return () => window.clearTimeout(timer);
-  }, [prefersReducedMotion, showRightSidePane]);
 
   useEffect(() => {
     if (!isDraggingSidePaneResize) return;
@@ -349,6 +323,9 @@ export function ShellHorizontalCanvas({
     orientation: "horizontal",
     animate: !isDraggingSidePaneResize,
   });
+
+  // Unmounts side-pane watchers/workers only after the animated close transition has settled.
+  const sidePaneMounted = showRightSidePane || sidePaneAnimated.isAnimating;
 
   return (
     <ResizablePanelGroup
@@ -377,25 +354,20 @@ export function ShellHorizontalCanvas({
         {mainSheet}
       </ResizablePanel>
 
-      <ResizableHandle
-        aria-label={t("sidePane.resizeHandleLabel")}
-        disabled={!showRightSidePane}
-        onPointerDown={() => setIsDraggingSidePaneResize(true)}
-        className={cn(
-          "group bg-transparent hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring",
-          showRightSidePane
-            ? "w-1.5 after:w-2"
-            : "pointer-events-none w-0 overflow-hidden opacity-0 after:w-0",
-        )}
-      >
-        <div className="h-7 w-0.5 rounded-full bg-transparent transition-colors group-hover:bg-border-hover group-data-[separator=active]:bg-ring" />
-      </ResizableHandle>
+      {showRightSidePane && (
+        <ResizableHandle
+          aria-label={t("sidePane.resizeHandleLabel")}
+          onPointerDown={() => setIsDraggingSidePaneResize(true)}
+          className="group relative h-full w-1 bg-transparent outline-none hover:bg-transparent focus-visible:ring-0 after:pointer-events-none after:absolute after:inset-y-3 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border-hover after:opacity-0 after:transition-opacity after:content-[''] hover:after:opacity-100 data-[separator=active]:after:bg-ring data-[separator=active]:after:opacity-100 focus-visible:after:opacity-100"
+        />
+      )}
 
       <ResizablePanel
         id="workspace-side-pane"
         panelRef={sidePaneAnimated.panelRef}
         elementRef={sidePaneAnimated.elementRef}
-        collapsible
+        collapsible={!showRightSidePane}
+        disabled={!showRightSidePane}
         collapsedSize={0}
         defaultSize={showRightSidePane ? `${sidePaneSize}%` : "0%"}
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth}
@@ -409,8 +381,7 @@ export function ShellHorizontalCanvas({
           <div
             aria-hidden={!showRightSidePane}
             inert={!showRightSidePane || undefined}
-            style={{ minWidth: "var(--pamu-pane-locked-width, 0px)" }}
-            className="flex min-h-0 min-w-0 flex-1"
+            className="flex h-full min-h-0 w-[var(--pamu-pane-locked-width,100%)] shrink-0"
           >
             <DiffWorkerPoolProvider>
               <WorkspaceSidePane
@@ -425,6 +396,13 @@ export function ShellHorizontalCanvas({
                 changesSlot={
                   <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
                 }
+                renderSubagentTabIcon={(tab) => (
+                  <SubagentStatusAvatar
+                    name={tab.title.split(" · ")[0] || tab.title}
+                    status="running"
+                    showResultBadge={false}
+                  />
+                )}
                 renderSubagentDetailPane={(tab) => (
                   <SubagentDetailPane key={tab.tabId} tab={tab} />
                 )}

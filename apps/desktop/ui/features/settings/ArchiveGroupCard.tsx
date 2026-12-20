@@ -20,7 +20,6 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
-import { SettingsCard } from "@/components/SettingsLayout";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -176,7 +175,7 @@ export function ArchiveGroupCard({
         </div>
 
         <SmoothCollapsibleContent className="pt-2">
-          <SettingsCard className="overflow-hidden px-4">
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface px-4">
             {group.threads.slice(0, limit).map((thread) => {
               const providerLabel = providerDisplayLabel(
                 thread.provider.provider,
@@ -272,7 +271,7 @@ export function ArchiveGroupCard({
                 </Button>
               </div>
             )}
-          </SettingsCard>
+          </div>
         </SmoothCollapsibleContent>
       </Collapsible>
     </section>

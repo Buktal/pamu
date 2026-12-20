@@ -20,6 +20,7 @@ import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppTooltipContent,
 } from "@/components/Overlays";
 import {
   DropdownMenu,
@@ -27,11 +28,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUpdaterStore } from "@/features/settings/updater";
 import { openBugReport } from "@/features/shell/diagnostics/bugReportAction";
 import {
@@ -183,9 +180,9 @@ export function TitleBarHelpMenuView(props: TitleBarHelpMenuProps) {
                   type="button"
                   data-testid="titlebar-help-menu-trigger"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-md"
                   aria-label={t("titlebar.help")}
-                  className="text-muted-foreground hover:text-foreground"
+                  className="text-foreground hover:bg-hover hover:text-foreground"
                 />
               }
             />
@@ -193,9 +190,9 @@ export function TitleBarHelpMenuView(props: TitleBarHelpMenuProps) {
         >
           <HelpCircle />
         </TooltipTrigger>
-        <TooltipContent side="bottom">
+        <AppTooltipContent side="bottom">
           <span className="text-sm">{t("titlebar.help")}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       </Tooltip>
 
       <AppDropdownMenuContent

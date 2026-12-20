@@ -316,7 +316,11 @@ export const threadsLocale = defineLocaleBundle({
       openDetailAria: "在右侧栏查看子 Agent「{{name}}」详情",
       closeTabAria: "关闭子 Agent 页签：{{title}}",
       activeCapsuleLabel: "{{count}} 个活跃子 Agent",
+      activeCapsuleShortLabel: "活跃中",
       activeCapsuleAria: "查看 {{count}} 个活跃子 Agent",
+      elapsedRunningSeconds: "已运行 {{seconds}} 秒",
+      elapsedRunningMinutesSeconds: "已运行 {{minutes}} 分 {{seconds}} 秒",
+      elapsedRunningHoursMinutes: "已运行 {{hours}} 小时 {{minutes}} 分",
       activePopoverTitle: "活跃子 Agent",
       detailReadOnlyBadge: "只读",
       detailSummaryOnlyNotice:
@@ -660,7 +664,11 @@ export const threadsLocale = defineLocaleBundle({
       openDetailAria: "Inspect subagent {{name}} in side pane",
       closeTabAria: "Close subagent tab: {{title}}",
       activeCapsuleLabel: "{{count}} active subagent(s)",
+      activeCapsuleShortLabel: "Active",
       activeCapsuleAria: "View {{count}} active subagent(s)",
+      elapsedRunningSeconds: "Running {{seconds}}s",
+      elapsedRunningMinutesSeconds: "Running {{minutes}}m {{seconds}}s",
+      elapsedRunningHoursMinutes: "Running {{hours}}h {{minutes}}m",
       activePopoverTitle: "Active Subagents",
       detailReadOnlyBadge: "Read-only",
       detailSummaryOnlyNotice:

@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { PROVIDER_DRIVER_CATALOG } from "@/features/providers";
 import { AgentBrandIcon } from "./AgentBrandIcon";
@@ -57,12 +56,10 @@ export function MarketplaceCard({
         : entry.latestVersion
           ? t("marketplace.versionRemoteLabel", { latest: entry.latestVersion })
           : null;
-  const isAdded = configuredInstanceIds.length > 0;
-
-  const actionButtonVariant =
-    action === "install" || action === "upgrade" || action === "add_to_pamu"
-      ? "default"
-      : "outline";
+  const summary =
+    entry.origin === "builtin"
+      ? t(PROVIDER_DRIVER_CATALOG[entry.driver].subtitleKey)
+      : entry.description;
 
   const actionLabel = busy
     ? action === "add_to_pamu"
@@ -95,13 +92,13 @@ export function MarketplaceCard({
       data-origin={entry.origin}
       data-version-state={entry.versionState}
       data-busy={busy ? "true" : "false"}
-      className="group flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-border-hover"
+      className="group flex min-w-0 items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-hover"
     >
       <Pressable
         type="button"
         data-testid={`marketplace-card-open-${entry.id}`}
         onClick={() => onOpenDetail(entry.id)}
-        className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <AgentBrandIcon
           name={entry.name}
@@ -110,84 +107,60 @@ export function MarketplaceCard({
           driver={entry.driver}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="truncate text-base font-semibold text-foreground">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h3 className="truncate text-base font-medium leading-5 text-foreground">
               {entry.name}
             </h3>
+            <span
+              data-testid={`marketplace-version-badge-${entry.id}`}
+              title={versionDetail ?? undefined}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0 text-xs font-medium",
+                badge.toneClass,
+              )}
+            >
+              <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
+              <span>{t(badge.labelKey)}</span>
+            </span>
             {entry.origin === "builtin" ? (
-              <StatusBadge
-                tone="info"
+              <span
                 data-testid={`marketplace-native-badge-${entry.id}`}
-                className="shrink-0"
+                className="shrink-0 text-xs text-subtle-foreground"
               >
                 {t("marketplace.badgeNative")}
-              </StatusBadge>
-            ) : (
-              <StatusBadge tone="neutral" className="shrink-0 font-normal">
-                {t("marketplace.badgeExternal")}
-              </StatusBadge>
-            )}
-            {isAdded && (
-              <StatusBadge tone="success" className="shrink-0">
-                {t("marketplace.badgeAdded")}
-              </StatusBadge>
-            )}
+              </span>
+            ) : null}
           </div>
 
-          <p className="line-clamp-2 text-sm text-muted-foreground">
-            {entry.origin === "builtin"
-              ? t(PROVIDER_DRIVER_CATALOG[entry.driver].subtitleKey)
-              : entry.description}
-          </p>
-
-          {entry.brokenReason &&
-            entry.versionState === "installed_but_broken" && (
-              <p className="line-clamp-1 text-xs text-destructive">
-                {entry.brokenReason}
-              </p>
+          <p className="truncate text-sm leading-5 text-muted-foreground">
+            {entry.brokenReason &&
+            entry.versionState === "installed_but_broken" ? (
+              <span className="text-destructive">{entry.brokenReason}</span>
+            ) : (
+              summary
             )}
+          </p>
         </div>
       </Pressable>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <span
-            data-testid={`marketplace-version-badge-${entry.id}`}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
-              badge.toneClass,
-            )}
-          >
-            <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
-            <span>{t(badge.labelKey)}</span>
-          </span>
-
-          {versionDetail && (
-            <span className="truncate font-mono text-xs tabular-nums text-subtle-foreground">
-              {versionDetail}
-            </span>
-          )}
-        </div>
-
-        <Button
-          type="button"
-          variant={actionButtonVariant}
-          size="xs"
-          disabled={busy}
-          data-testid={`marketplace-card-action-${entry.id}`}
-          data-action-kind={action}
-          onClick={() => onPrimaryAction(entry, action)}
-          className="shrink-0"
-        >
-          {busy ? (
-            <Spinner data-icon="inline-start" />
-          ) : (
-            <ActionIcon data-icon="inline-start" />
-          )}
-          <span>{actionLabel}</span>
-        </Button>
-      </div>
+      <Button
+        type="button"
+        variant="secondary"
+        size="default"
+        disabled={busy}
+        data-testid={`marketplace-card-action-${entry.id}`}
+        data-action-kind={action}
+        onClick={() => onPrimaryAction(entry, action)}
+        className="shrink-0 rounded-full px-3"
+      >
+        {busy ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <ActionIcon data-icon="inline-start" />
+        )}
+        <span>{actionLabel}</span>
+      </Button>
     </article>
   );
 }

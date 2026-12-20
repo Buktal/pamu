@@ -111,7 +111,7 @@ export function ComposerToolbar({
       ref={toolbarRef}
       data-testid="composer-toolbar"
       className={cn(
-        "group/toolbar flex items-center justify-between gap-2 px-3 pb-2.5",
+        "group/toolbar flex items-end justify-between gap-3",
         className,
       )}
     >
@@ -145,7 +145,7 @@ export function ComposerToolbar({
       </div>
 
       <div
-        className="ml-auto flex shrink-0 items-center justify-end gap-1.5"
+        className="ml-auto flex shrink-0 items-center justify-end gap-1"
         data-composer-trailing-actions=""
       >
         {contextControl}

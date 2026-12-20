@@ -277,21 +277,21 @@ export function ThreadComposerArea({
     <Button
       type="button"
       variant={isPrimary ? undefined : "outline"}
-      size="icon-sm"
+      size="icon"
       aria-label={stopActionLabel}
       title={stopActionLabel}
       disabled={!activity.canInterrupt}
       onClick={onInterrupt}
       className={cn(
-        "size-7 shrink-0 rounded-full",
+        "shrink-0 rounded-full",
         isPrimary &&
           "bg-primary text-primary-foreground hover:bg-primary-hover",
       )}
     >
       {activity.isStopping ? (
-        <Spinner className="size-3.5" />
+        <Spinner className="size-4" />
       ) : (
-        <Square className="size-2.5 fill-current" />
+        <Square className="size-3 fill-current" />
       )}
     </Button>
   );
@@ -347,7 +347,7 @@ export function ThreadComposerArea({
           onFlushDraft();
         }
       }}
-      className={cn("shrink-0 px-6 pb-5", isHiddenByInteraction && "hidden")}
+      className={cn("shrink-0 px-6 pb-4", isHiddenByInteraction && "hidden")}
     >
       {activity.composerMode === "archived" ? (
         <div
@@ -541,7 +541,7 @@ export function ThreadComposerArea({
             shortcutsEnabled={!isHiddenByInteraction && !activity.isArchived}
             attachments={attachments}
             providerSwitcher={providerSwitcher}
-            className="relative mx-auto flex w-full max-w-6xl flex-col rounded-2xl border border-border bg-panel shadow-composer-soft transition-colors focus-within:border-border-hover"
+            className="relative mx-auto flex w-full max-w-6xl flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
               draftTruncated || draftError ? (
                 <>
@@ -674,17 +674,13 @@ export function ThreadComposerArea({
               ) : (
                 <Button
                   type="button"
-                  size="icon-sm"
+                  size="icon"
                   aria-label={t("thread.sendLabel")}
                   disabled={activity.sendDisabled}
                   onClick={onSend}
-                  className="size-7 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
+                  className="shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
                 >
-                  {isSubmitting ? (
-                    <Spinner className="size-3.5" />
-                  ) : (
-                    <ArrowUp />
-                  )}
+                  {isSubmitting ? <Spinner /> : <ArrowUp />}
                 </Button>
               )
             }

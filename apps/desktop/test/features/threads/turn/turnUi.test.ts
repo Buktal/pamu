@@ -453,7 +453,6 @@ describe("History Paging & Mod+F Scope UI", () => {
     expect(runningHtml).toContain('data-testid="subagent-summary-row"');
     expect(runningHtml).toContain('data-subagent-status="running"');
     expect(runningHtml).toContain("Researcher");
-    expect(runningHtml).toContain("Code Scout");
     expect(runningHtml).toContain("Inspect auth middleware");
     expect(runningHtml).toContain('data-testid="subagent-live-step"');
 

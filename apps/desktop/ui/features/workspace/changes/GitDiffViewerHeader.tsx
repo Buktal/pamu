@@ -18,13 +18,10 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { AppTooltipContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   type GitDiffViewStyle,
   getGitChangeBadgeMeta,
@@ -175,7 +172,7 @@ export function GitDiffViewerHeader({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   data-testid="git-diff-toggle-wrap"
                   aria-label={t("files.toggleWrap")}
                   aria-pressed={wrapLines}
@@ -189,9 +186,9 @@ export function GitDiffViewerHeader({
             >
               <WrapText />
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">{t("files.toggleWrap")}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         )}
 
@@ -201,7 +198,7 @@ export function GitDiffViewerHeader({
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
+                size="sm"
                 data-testid="git-diff-stage-button"
                 disabled={stageDisabled}
                 onClick={() => onToggleStageEntry(entry)}
@@ -211,9 +208,9 @@ export function GitDiffViewerHeader({
             {isStagedScope ? <Minus /> : <Plus />}
             <span>{stageLabel}</span>
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <AppTooltipContent side="bottom">
             <span className="text-sm">{stageTooltip}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
 
         {canOpenWorkspaceFile && (
@@ -223,7 +220,7 @@ export function GitDiffViewerHeader({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   aria-label={t("files.openExternal")}
                   onClick={() => onOpenExternal(entry)}
                   className="text-muted-foreground"
@@ -232,9 +229,9 @@ export function GitDiffViewerHeader({
             >
               <ExternalLink />
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">{t("files.openExternal")}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         )}
 
@@ -245,7 +242,7 @@ export function GitDiffViewerHeader({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   aria-label={t("git.closeDiff")}
                   onClick={onCloseDiff}
                   className="text-muted-foreground"
@@ -254,9 +251,9 @@ export function GitDiffViewerHeader({
             >
               <X />
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">{t("git.closeDiff")}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         )}
       </div>

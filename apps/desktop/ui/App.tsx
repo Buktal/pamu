@@ -192,7 +192,7 @@ function App() {
   const mainWorkspaceSheet = (
     <main
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border-subtle bg-background text-foreground",
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-[0.5px] border-border bg-background text-foreground shadow-xs",
         shellChrome.sheetRadiusClass,
       )}
     >
@@ -221,7 +221,7 @@ function App() {
       <LucideProvider strokeWidth={DEFAULT_LUCIDE_STROKE_WIDTH}>
         <AppToaster>
           <TooltipProvider delay={0}>
-            <div className="flex h-screen w-screen overflow-hidden bg-sidebar text-foreground">
+            <div className="flex h-dvh w-screen overflow-hidden bg-sidebar text-foreground">
               <ResizableSidebarFrame
                 open={stage.sidebarOpen}
                 resizable={stage.activeView !== "settings"}

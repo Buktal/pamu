@@ -116,6 +116,12 @@ export const settingsLocale = defineLocaleBundle({
       appearanceTitle: "外观",
       appearanceDescription:
         "切换浅色、深色或跟随系统，并分别配置界面字号、代码字号与原生整页缩放。",
+      appearanceInterfaceTitle: "界面设置",
+      appearanceInterfaceDescription:
+        "自定义应用的主题外观、主界面基础字号与窗口整页缩放。",
+      appearanceCodeTitle: "代码设置",
+      appearanceCodeDescription:
+        "单独控制代码块、Diff 与只读源码预览的等宽排版字号。",
       themeLabel: "主题模式",
       themeHint: "采用中性舒适灰黑与纯净浅色，适合长时间阅读与编码。",
       themeSystem: "跟随系统",
@@ -137,6 +143,8 @@ export const settingsLocale = defineLocaleBundle({
       shortcutsTitle: "键盘快捷键",
       shortcutsDescription:
         "输入法组合态下自动让位给选词，避免误触应用快捷键。",
+      shortcutColumnAction: "命令",
+      shortcutColumnKeys: "快捷键",
       shortcutNewTask: "新建任务",
       shortcutSearchThreads: "搜索会话与历史消息",
       shortcutToggleSidebar: "展开或收起侧栏",
@@ -329,6 +337,12 @@ export const settingsLocale = defineLocaleBundle({
       appearanceTitle: "Appearance",
       appearanceDescription:
         "Switch light, dark, or system mode, and independently configure UI font size, code font size, and native page zoom.",
+      appearanceInterfaceTitle: "Interface",
+      appearanceInterfaceDescription:
+        "Customize the application theme, base UI font size, and native window zoom.",
+      appearanceCodeTitle: "Code",
+      appearanceCodeDescription:
+        "Independently control monospace typography for code blocks, diffs, and file previews.",
       themeLabel: "Theme mode",
       themeHint:
         "Comfortable matte neutral charcoal and crisp light surfaces for long sessions.",
@@ -351,6 +365,8 @@ export const settingsLocale = defineLocaleBundle({
       shortcutsTitle: "Keyboard shortcuts",
       shortcutsDescription:
         "Yields to active IME composition so CJK input is never interrupted.",
+      shortcutColumnAction: "Action",
+      shortcutColumnKeys: "Shortcut",
       shortcutNewTask: "New task",
       shortcutSearchThreads: "Search sessions & history",
       shortcutToggleSidebar: "Toggle sidebar",

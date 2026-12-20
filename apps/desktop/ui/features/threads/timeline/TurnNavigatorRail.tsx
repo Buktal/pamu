@@ -1,14 +1,18 @@
 /**
- * Left-edge distance-weighted turn navigator rail for multi-turn formal threads.
- * Appears only when a thread has at least 2 real user turns and the conversation container
- * is at least 800px wide, rendering a bounded virtual slice of weighted ticks with hover/focus
- * prompt previews and smooth/instant turn jumping.
+ * Virtualized left-edge turn navigator rail for multi-turn formal threads.
+ * Appears when a thread has >= 2 real user turns and the conversation container is >= 800px wide,
+ * rendering GPU scaleX distance-weighted ticks on hover/focus with per-tick HoverCard user + assistant previews.
  */
 
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { useEffect, useId, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isTurnStatusActive } from "@/agent/projection";
 import { Pressable } from "@/components/Button";
+import { AppHoverCardContent } from "@/components/Overlays";
+import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
+import { extractAssistantTurnMarkdown } from "../submission/followupQueueStore";
 import type { TimelineRow } from "./timelineModel";
 
 /** Minimum number of real user turns required to show the turn navigator rail. */
@@ -17,25 +21,28 @@ export const TURN_NAVIGATOR_MIN_TURNS = 2;
 /** Minimum conversation container width in pixels required to show the turn navigator rail. */
 export const TURN_NAVIGATOR_MIN_WIDTH_PX = 800;
 
-/** Maximum number of simultaneous tick buttons rendered in the rail window for long threads. */
-export const MAX_VISIBLE_NAV_TICKS = 36;
+const TICK_PITCH_PX = 10;
 
 export interface TurnNavigatorItem {
-  /** 1-based real user turn index shown in previews and accessible labels. */
+  /** 1-based real user turn index shown in accessible labels. */
   userTurnNumber: number;
   /** 0-based index into the full timeline `rows` array. */
   rowIndex: number;
   rowKey: string;
   turnId: string;
   preview: string;
+  assistantPreview: string;
+  assistantPreviewKind: "text" | "running" | "empty";
+  isRunning: boolean;
 }
 
-export interface TurnTickWeight {
-  widthPx: number;
+export interface TurnTickVisualState {
+  colorTone: "focus" | "muted";
   opacity: number;
+  scaleX: number;
 }
 
-// Extracts real user turns (excluding synthetic/hidden-prompt rows) with compact single-line previews.
+// Extracts real user turns with compact user + assistant previews and live running flags.
 export function buildTurnNavigatorItems(
   rows: readonly TimelineRow[],
 ): TurnNavigatorItem[] {
@@ -43,15 +50,30 @@ export function buildTurnNavigatorItems(
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
     const row = rows[rowIndex];
     if (!row?.showUserRow) continue;
-    const compact = row.turn.prompt.replace(/\s+/g, " ").trim();
+    const compactUser = row.turn.prompt.replace(/\s+/g, " ").trim();
     const preview =
-      compact.length > 88 ? `${compact.slice(0, 87).trimEnd()}…` : compact;
+      compactUser.length > 140
+        ? `${compactUser.slice(0, 139).trimEnd()}…`
+        : compactUser;
+    const isRunning = isTurnStatusActive(row.turn.status);
+    const compactAssistant = extractAssistantTurnMarkdown(row.turn)
+      .replace(/\s+/g, " ")
+      .trim();
+    const assistantPreviewKind: TurnNavigatorItem["assistantPreviewKind"] =
+      compactAssistant.length > 0 ? "text" : isRunning ? "running" : "empty";
+    const assistantPreview =
+      compactAssistant.length > 180
+        ? `${compactAssistant.slice(0, 179).trimEnd()}…`
+        : compactAssistant;
     items.push({
       userTurnNumber: items.length + 1,
       rowIndex,
       rowKey: row.key,
       turnId: row.turnId,
       preview,
+      assistantPreview,
+      assistantPreviewKind,
+      isRunning,
     });
   }
   return items;
@@ -68,32 +90,18 @@ export function shouldShowTurnNavigator(
   );
 }
 
-// Computes a bounded centered slice around the focused/active index for very long threads.
-export function computeNavWindowSlice(
-  total: number,
-  focusIndex: number,
-  maxVisible = MAX_VISIBLE_NAV_TICKS,
-): { start: number; end: number } {
-  if (total <= maxVisible) {
-    return { start: 0, end: total };
+// Computes GPU scaleX mountain visual state around the hovered/focused tick (all flat at idle).
+export function resolveTurnTickVisualState(
+  distance: number | undefined,
+): TurnTickVisualState {
+  if (distance === undefined) {
+    return { colorTone: "muted", opacity: 0.58, scaleX: 1 };
   }
-  const half = Math.floor(maxVisible / 2);
-  let start = Math.max(0, focusIndex - half);
-  let end = start + maxVisible;
-  if (end > total) {
-    end = total;
-    start = Math.max(0, end - maxVisible);
-  }
-  return { start, end };
-}
-
-// Computes distance-weighted tick geometry so nearby ticks visually swell around the active or hovered turn.
-export function computeTickWeight(distance: number): TurnTickWeight {
   const abs = Math.abs(distance);
-  if (abs === 0) return { widthPx: 18, opacity: 1 };
-  if (abs === 1) return { widthPx: 14, opacity: 0.72 };
-  if (abs === 2) return { widthPx: 10, opacity: 0.48 };
-  return { widthPx: 7, opacity: 0.3 };
+  if (abs === 0) return { colorTone: "focus", opacity: 1, scaleX: 3 };
+  if (abs === 1) return { colorTone: "muted", opacity: 0.86, scaleX: 2.55 };
+  if (abs === 2) return { colorTone: "muted", opacity: 0.72, scaleX: 1.875 };
+  return { colorTone: "muted", opacity: 0.58, scaleX: 1 };
 }
 
 export interface TurnNavigatorRailProps {
@@ -102,128 +110,164 @@ export interface TurnNavigatorRailProps {
   onSelectTurn: (item: TurnNavigatorItem, navIndex: number) => void;
 }
 
-// Renders the left-edge weighted tick rail with hover/focus prompt summary preview and click/keyboard jump.
+// Renders the virtualized left-edge tick rail with hover mountain scaling and per-tick HoverCard previews.
 export function TurnNavigatorRail({
   items,
   activeIndex,
   onSelectTurn,
 }: TurnNavigatorRailProps) {
   const { t } = useTranslation();
-  const previewTooltipId = useId();
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const railScrollRef = useRef<HTMLDivElement | null>(null);
+  const [interactionIndex, setInteractionIndex] = useState<number | null>(null);
 
   const clampedActive =
     items.length > 0 ? Math.max(0, Math.min(items.length - 1, activeIndex)) : 0;
-  // Keep the visible window anchored to the active turn so hovering edge ticks never shifts ticks under the pointer.
-  const { start, end } = computeNavWindowSlice(items.length, clampedActive);
 
-  // Clears stale hover/focus indices whenever the active window or item list moves them out of view.
-  useEffect(() => {
-    setHoveredIndex((current) =>
-      current !== null && current >= start && current < end ? current : null,
-    );
-    setFocusedIndex((current) =>
-      current !== null && current >= start && current < end ? current : null,
-    );
-  }, [end, start]);
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => railScrollRef.current,
+    estimateSize: () => TICK_PITCH_PX,
+    overscan: 6,
+  });
 
   if (items.length < TURN_NAVIGATOR_MIN_TURNS) {
     return null;
   }
 
-  const boundedHovered =
-    hoveredIndex !== null && hoveredIndex >= start && hoveredIndex < end
-      ? hoveredIndex
-      : null;
-  const boundedFocused =
-    focusedIndex !== null && focusedIndex >= start && focusedIndex < end
-      ? focusedIndex
-      : null;
-  const previewIndex = boundedHovered ?? boundedFocused;
-  const weightAnchor = previewIndex ?? clampedActive;
-  const visibleSlice = items.slice(start, end);
-  const previewItem =
-    previewIndex !== null ? (items[previewIndex] ?? null) : null;
+  const virtualRows = virtualizer.getVirtualItems();
+  const renderedRows =
+    virtualRows.length > 0
+      ? virtualRows
+      : items.map((_, index) => ({
+          index,
+          start: index * TICK_PITCH_PX,
+        }));
 
   return (
-    <div className="pointer-events-none absolute top-0 bottom-0 left-2 z-10 flex w-8 items-center justify-center">
-      <nav
-        aria-label={t("thread.turnNavigatorAria")}
-        data-testid="turn-navigator-rail"
-        onMouseLeave={() => setHoveredIndex(null)}
-        className="pamu-turn-nav-enter pointer-events-auto relative flex flex-col items-start gap-0.5 py-2"
+    <nav
+      aria-label={t("thread.turnNavigatorAria")}
+      data-testid="turn-navigator-rail"
+      className="pointer-events-none invisible absolute inset-y-0 left-3 z-10 w-6 -translate-x-2 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none @min-[800px]/conversation:visible @min-[800px]/conversation:translate-x-0 @min-[800px]/conversation:opacity-100"
+    >
+      <div
+        ref={railScrollRef}
+        onPointerLeave={() => setInteractionIndex(null)}
+        onScroll={() => setInteractionIndex(null)}
+        className="pamu-scrollbar-hidden pointer-events-auto absolute top-1/2 left-0 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 overflow-x-hidden overflow-y-auto py-1"
       >
-        {visibleSlice.map((item, sliceOffset) => {
-          const navIndex = start + sliceOffset;
-          const isActive = navIndex === clampedActive;
-          const isPreviewed = navIndex === previewIndex;
-          const weight = computeTickWeight(navIndex - weightAnchor);
-          const previewLabel =
-            item.preview ||
-            t("thread.turnNavigatorEmptyPreview", {
-              index: item.userTurnNumber,
-            });
-
-          return (
-            <Pressable
-              key={item.turnId}
-              type="button"
-              data-testid="turn-navigator-tick"
-              data-turn-id={item.turnId}
-              data-active={isActive ? "true" : undefined}
-              aria-current={isActive ? "step" : undefined}
-              aria-describedby={isPreviewed ? previewTooltipId : undefined}
-              aria-label={t("thread.turnNavigatorItemAria", {
+        <div
+          className="relative w-6"
+          style={{ height: `${items.length * TICK_PITCH_PX}px` }}
+        >
+          {renderedRows.map((virtualRow) => {
+            const navIndex = virtualRow.index;
+            const item = items[navIndex];
+            if (!item) return null;
+            const isActive = navIndex === clampedActive;
+            const distance =
+              interactionIndex !== null
+                ? navIndex - interactionIndex
+                : undefined;
+            const visualState = resolveTurnTickVisualState(distance);
+            const showScrollActiveColor = interactionIndex === null && isActive;
+            const userPreview =
+              item.preview ||
+              t("thread.turnNavigatorEmptyPreview", {
                 index: item.userTurnNumber,
-                preview: previewLabel,
-              })}
-              onMouseEnter={() => setHoveredIndex(navIndex)}
-              onFocus={() => setFocusedIndex(navIndex)}
-              onBlur={() =>
-                setFocusedIndex((current) =>
-                  current === navIndex ? null : current,
-                )
-              }
-              onClick={() => onSelectTurn(item, navIndex)}
-              className="group/tick flex h-3 w-7 cursor-pointer items-center rounded-sm px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "block h-0.5 rounded-full transition-[width,opacity,background-color] duration-150 ease-out motion-reduce:transition-none",
-                  isActive || isPreviewed
-                    ? "bg-foreground"
-                    : "bg-muted-foreground group-hover/tick:bg-foreground",
-                )}
-                style={{
-                  width: `${weight.widthPx}px`,
-                  opacity: weight.opacity,
-                }}
-              />
-            </Pressable>
-          );
-        })}
+              });
+            const assistantText =
+              item.assistantPreviewKind === "text"
+                ? item.assistantPreview
+                : item.assistantPreviewKind === "running"
+                  ? t("thread.statusRunningHint")
+                  : t("thread.emptyResponse");
 
-        {previewItem && (
-          <div
-            id={previewTooltipId}
-            role="tooltip"
-            data-testid="turn-navigator-preview"
-            className="pointer-events-none absolute top-1/2 left-9 z-20 w-60 -translate-y-1/2 rounded-xl border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-composer-soft"
-          >
-            <div className="mb-0.5 font-mono text-xs text-muted-foreground tabular-nums">
-              #{previewItem.userTurnNumber}
-            </div>
-            <p className="m-0 line-clamp-3 break-words text-sm text-foreground">
-              {previewItem.preview ||
-                t("thread.turnNavigatorEmptyPreview", {
-                  index: previewItem.userTurnNumber,
-                })}
-            </p>
-          </div>
-        )}
-      </nav>
-    </div>
+            return (
+              <div
+                key={item.turnId}
+                className="absolute top-0 left-0 h-2.5 w-6"
+                style={{ transform: `translateY(${virtualRow.start}px)` }}
+              >
+                <HoverCard>
+                  <HoverCardTrigger
+                    delay={120}
+                    closeDelay={80}
+                    render={
+                      <Pressable
+                        type="button"
+                        data-testid="turn-navigator-tick"
+                        data-turn-id={item.turnId}
+                        data-active={isActive ? "true" : undefined}
+                        aria-current={isActive ? "step" : undefined}
+                        aria-label={t("thread.turnNavigatorItemAria", {
+                          index: item.userTurnNumber,
+                          preview: userPreview,
+                        })}
+                        onPointerEnter={() => setInteractionIndex(navIndex)}
+                        onFocus={() => setInteractionIndex(navIndex)}
+                        onBlur={() =>
+                          setInteractionIndex((current) =>
+                            current === navIndex ? null : current,
+                          )
+                        }
+                        onClick={() => onSelectTurn(item, navIndex)}
+                        className="flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    }
+                  >
+                    <span
+                      className="pamu-turn-nav-enter block"
+                      aria-hidden="true"
+                    >
+                      <span
+                        className={cn(
+                          "block h-0.5 w-2 origin-left rounded-full transition-[opacity,transform,background-color] duration-150 ease-out motion-reduce:transition-none",
+                          visualState.colorTone === "focus" ||
+                            showScrollActiveColor
+                            ? "bg-foreground"
+                            : "bg-subtle-foreground",
+                        )}
+                        style={{
+                          opacity: showScrollActiveColor
+                            ? 0.9
+                            : item.isRunning
+                              ? Math.max(visualState.opacity, 0.72)
+                              : visualState.opacity,
+                          transform: `scaleX(${visualState.scaleX})`,
+                        }}
+                      />
+                    </span>
+                  </HoverCardTrigger>
+
+                  <AppHoverCardContent
+                    side="right"
+                    align="start"
+                    sideOffset={8}
+                    data-testid="turn-navigator-preview"
+                    className="w-80 max-w-[calc(100vw-2rem)] border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+                  >
+                    <div className="space-y-2">
+                      <p className="m-0 line-clamp-2 whitespace-pre-line text-base font-medium leading-5 text-foreground">
+                        {userPreview}
+                      </p>
+                      <p
+                        className={cn(
+                          "m-0 line-clamp-3 whitespace-pre-line text-base leading-5",
+                          item.assistantPreviewKind === "text"
+                            ? "text-popover-foreground/80"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {assistantText}
+                      </p>
+                    </div>
+                  </AppHoverCardContent>
+                </HoverCard>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </nav>
   );
 }

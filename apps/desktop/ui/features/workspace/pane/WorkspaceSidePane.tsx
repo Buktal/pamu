@@ -45,6 +45,7 @@ export interface WorkspaceSidePaneProps {
   executionRoot: ExecutionRootContext | null;
   filesSlot?: ReactNode;
   changesSlot?: ReactNode;
+  renderSubagentTabIcon?: (tab: SubagentSidePaneTab) => ReactNode;
   renderSubagentDetailPane?: (tab: SubagentSidePaneTab) => ReactNode;
   showWindowControls?: boolean;
 }
@@ -135,6 +136,7 @@ export function WorkspaceSidePaneView({
   executionRoot,
   filesSlot,
   changesSlot,
+  renderSubagentTabIcon,
   renderSubagentDetailPane,
   showWindowControls = true,
   sidePaneTab,
@@ -168,12 +170,12 @@ export function WorkspaceSidePaneView({
       data-testid="workspace-side-pane"
       aria-label={t("titlebar.toggleSidePane")}
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border-subtle bg-background text-foreground",
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-[0.5px] border-border bg-background text-foreground shadow-xs",
         shellChrome.sheetRadiusClass,
       )}
     >
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 select-none">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-2 select-none">
+        <div className="pamu-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
           <ClosableTabs
             value={resolvedTabId}
             onValueChange={onSelectTab}
@@ -186,7 +188,7 @@ export function WorkspaceSidePaneView({
               selected={resolvedTabId === "files"}
               tabTestId="side-pane-tab-files"
             >
-              <FolderTree className="size-3.5 shrink-0" />
+              <FolderTree className="size-4 shrink-0" />
               <span>{t("sidePane.tabFiles")}</span>
             </StaticTabItem>
 
@@ -195,7 +197,7 @@ export function WorkspaceSidePaneView({
               selected={resolvedTabId === "changes"}
               tabTestId="side-pane-tab-changes"
             >
-              <GitCompareArrows className="size-3.5 shrink-0" />
+              <GitCompareArrows className="size-4 shrink-0" />
               <span>{t("sidePane.tabChanges")}</span>
             </StaticTabItem>
 
@@ -211,16 +213,20 @@ export function WorkspaceSidePaneView({
                   title: tab.title,
                 })}
                 onClose={() => onCloseSubagentTab(tab.tabId)}
-                className="max-w-44"
+                className="min-w-0 max-w-36"
               >
-                <Bot className="size-3.5 shrink-0 text-info" />
-                <span className="truncate">{tab.title}</span>
+                {renderSubagentTabIcon ? (
+                  renderSubagentTabIcon(tab)
+                ) : (
+                  <Bot className="size-4 shrink-0 text-info" />
+                )}
+                <span className="min-w-0 truncate">{tab.title}</span>
               </ClosableTabItem>
             ))}
           </ClosableTabs>
 
           {/* Native Tauri drag region fills the remaining header strip space. */}
-          <div data-tauri-drag-region className="h-8 min-w-4 flex-1" />
+          <div data-tauri-drag-region className="h-8 min-w-1 flex-1" />
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">

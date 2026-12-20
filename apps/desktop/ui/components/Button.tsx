@@ -35,6 +35,7 @@ export const appButtonVariants = cva(
         icon: "size-7 rounded-md [&_svg:not([class*='size-'])]:size-4",
         "icon-xs": "size-5 rounded-md [&_svg:not([class*='size-'])]:size-3",
         "icon-sm": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
+        "icon-md": "size-7 rounded-lg [&_svg:not([class*='size-'])]:size-4",
         "icon-lg": "size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4",
       },
     },
