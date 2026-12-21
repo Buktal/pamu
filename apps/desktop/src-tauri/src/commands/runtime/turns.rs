@@ -1,8 +1,6 @@
 //! Runtime Tauri IPC command handlers for turn submission, interruption, blocking interaction
 //! replies, snapshots, history paging, item detail fetching, and live thread stream subscriptions.
 
-use std::collections::hash_map::Entry;
-
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
     diagnostics::stage,
@@ -15,10 +13,7 @@ use tauri::{State, ipc::Channel};
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
-use super::{
-    IpcSubscriptions, MAX_IPC_SUBSCRIPTIONS, subscription_conflict, subscription_limit_reached,
-    subscription_state_unavailable,
-};
+use super::{IpcSubscriptions, subscription_state_unavailable};
 use crate::commands::{HostCommandError, HostResult, MainWindow};
 
 /// Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`.
@@ -158,17 +153,7 @@ pub async fn agent_subscribe(
         .await
         .map_err(HostCommandError::from)?;
     let (cancel, mut cancelled) = oneshot::channel();
-    {
-        let mut cancellations = subscriptions
-            .cancellations
-            .lock()
-            .map_err(|_| subscription_state_unavailable("会话订阅状态不可用"))?;
-        if cancellations.len() >= MAX_IPC_SUBSCRIPTIONS {
-            return Err(subscription_limit_reached("会话订阅数量已达上限"));
-        }
-        let Entry::Vacant(entry) = cancellations.entry(subscription_id) else {
-            return Err(subscription_conflict());
-        };
+    subscriptions.try_register(subscription_id, cancel, || {
         events
             .send(StreamMessage::Snapshot {
                 snapshot: subscription.snapshot,
@@ -180,9 +165,8 @@ pub async fn agent_subscribe(
                     "无法发送会话初始快照",
                     error.to_string(),
                 )
-            })?;
-        entry.insert(cancel);
-    }
+            })
+    })?;
 
     let runtime = runtime.inner().clone();
     let subscriptions = subscriptions.inner().clone();

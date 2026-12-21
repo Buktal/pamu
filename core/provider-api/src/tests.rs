@@ -288,3 +288,86 @@ fn question_validation_and_canonical_root_containment_hold() {
         ));
     }
 }
+
+/// Verifies `read_bounded_regular_file`, `is_symlink_or_reparse_point`, and config length bounds.
+#[test]
+fn shared_file_helpers_and_config_length_bounds_enforce_exact_limits() {
+    use crate::{
+        ClaudeInstanceConfig, ExternalMcpAuthConfig, ExternalMcpServerConfig,
+        ExternalMcpTransportConfig, MAX_CONFIG_PATH_LEN, MAX_EXTERNAL_MCP_NAME_CHARS,
+        MAX_EXTERNAL_MCP_URL_LEN, ProviderDriverConfig, default_builtin_instances,
+        util::{BoundedFileReadError, is_symlink_or_reparse_point, read_bounded_regular_file},
+        validate_external_mcp_config, validate_provider_instance_config,
+    };
+
+    let dir = std::env::temp_dir().join(format!("pamu-provider-api-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exact_file = dir.join("exact.bin");
+    let over_file = dir.join("over.bin");
+    std::fs::write(&exact_file, vec![b'a'; 32]).unwrap();
+    std::fs::write(&over_file, vec![b'b'; 33]).unwrap();
+
+    assert_eq!(
+        read_bounded_regular_file(&exact_file, 32).unwrap().len(),
+        32
+    );
+    assert!(matches!(
+        read_bounded_regular_file(&over_file, 32),
+        Err(BoundedFileReadError::TooLarge)
+    ));
+    // Windows rejects `File::open` on directories with `PermissionDenied`; Unix opens and fails `is_file()`.
+    #[cfg(windows)]
+    assert!(matches!(
+        read_bounded_regular_file(&dir, 32),
+        Err(BoundedFileReadError::NotRegularFile | BoundedFileReadError::Io(_))
+    ));
+    #[cfg(not(windows))]
+    assert!(matches!(
+        read_bounded_regular_file(&dir, 32),
+        Err(BoundedFileReadError::NotRegularFile)
+    ));
+    assert!(!is_symlink_or_reparse_point(
+        &std::fs::symlink_metadata(&exact_file).unwrap()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mcp_ok = ExternalMcpServerConfig {
+        id: "srv-1".into(),
+        name: "x".repeat(MAX_EXTERNAL_MCP_NAME_CHARS),
+        enabled: true,
+        transport: ExternalMcpTransportConfig::StreamableHttp {
+            url: format!(
+                "https://example.com/{}",
+                "a".repeat(MAX_EXTERNAL_MCP_URL_LEN - "https://example.com/".len())
+            ),
+            headers: Vec::new(),
+            auth: ExternalMcpAuthConfig::None,
+        },
+    };
+    assert!(validate_external_mcp_config(&mcp_ok).is_ok());
+    let mut mcp_bad_name = mcp_ok.clone();
+    mcp_bad_name.name.push('y');
+    assert!(validate_external_mcp_config(&mcp_bad_name).is_err());
+    let mut mcp_bad_url = mcp_ok;
+    if let ExternalMcpTransportConfig::StreamableHttp { ref mut url, .. } = mcp_bad_url.transport {
+        url.push('z');
+    }
+    assert!(validate_external_mcp_config(&mcp_bad_url).is_err());
+
+    let mut instance = default_builtin_instances()
+        .into_values()
+        .find(|i| matches!(i.config, ProviderDriverConfig::Claude(_)))
+        .unwrap();
+    instance.config = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        binary_path: Some("p".repeat(MAX_CONFIG_PATH_LEN)),
+        home_path: None,
+        custom_models: Vec::new(),
+    });
+    assert!(validate_provider_instance_config(&instance).is_ok());
+    instance.config = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        binary_path: Some("p".repeat(MAX_CONFIG_PATH_LEN + 1)),
+        home_path: None,
+        custom_models: Vec::new(),
+    });
+    assert!(validate_provider_instance_config(&instance).is_err());
+}

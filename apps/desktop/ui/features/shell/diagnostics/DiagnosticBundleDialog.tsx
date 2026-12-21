@@ -279,7 +279,10 @@ export function DiagnosticBundleDialog() {
         }
       }}
     >
-      <AppDialogContent className="flex max-h-[85vh] flex-col sm:max-w-lg">
+      <AppDialogContent
+        showCloseButton={!exporting}
+        className="flex max-h-[85vh] flex-col sm:max-w-lg"
+      >
         <DialogHeader className="shrink-0">
           <div className="flex items-center gap-2 pr-6">
             <FileArchive className="size-5 shrink-0 text-foreground" />

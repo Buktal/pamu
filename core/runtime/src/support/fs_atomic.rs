@@ -90,20 +90,7 @@ pub fn is_retryable_rename_error(error: &io::Error) -> bool {
     }
 }
 
-/// Returns whether `meta` (obtained via `symlink_metadata`) represents a POSIX symlink or Windows NTFS reparse point.
-pub fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_type().is_symlink()
-            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
-    }
-}
+pub use pamu_provider_api::util::is_symlink_or_reparse_point;
 
 /// Returns whether any existing path component along `rel` under `root` is a symlink or NTFS reparse point.
 pub fn has_symlink_or_reparse_ancestor(root: &Path, rel: &Path) -> bool {

@@ -501,6 +501,7 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
     );
 }
 
+/// Verifies child shell tools surface non-zero exit status and keep remote paths safe.
 #[test]
 fn child_shell_tool_nonzero_exit_and_remote_path_safety() {
     let mut tracker = OpenCodeSubagentTracker::default();
@@ -549,5 +550,58 @@ fn child_shell_tool_nonzero_exit_and_remote_path_safety() {
     assert!(crate::policy::is_safe_remote_relative_path(
         normal_ws,
         "/srv/repo/src/main.rs"
+    ));
+}
+
+/// Verifies child tool tracking clears once it reaches the 256-entry bound and tracks subsequent calls.
+#[test]
+fn child_tool_tracking_resets_after_256_entries() {
+    let mut tracker = OpenCodeSubagentTracker::default();
+    let turn_id = Uuid::new_v4();
+    let child_id = tracker
+        .resolve_child_session(
+            "parent-cap",
+            "session.created",
+            &json!({ "id": "child-cap", "parentID": "parent-cap" }),
+        )
+        .unwrap();
+
+    for idx in 0..=256 {
+        let _ = tracker.handle_child_event(
+            turn_id,
+            &child_id,
+            "session.tool.called",
+            &json!({
+                "sessionID": "child-cap",
+                "id": format!("cmd-{idx}"),
+                "name": "bash",
+                "kind": "execute",
+                "input": { "command": "exit 2" }
+            }),
+        );
+    }
+
+    let evicted_done = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.tool.success",
+        &json!({ "sessionID": "child-cap", "id": "cmd-0", "metadata": { "exit": 2 } }),
+    );
+    assert!(matches!(
+        evicted_done.first(),
+        Some(ProviderEvent::SubagentItemDelta { delta, .. })
+            if delta.status == Some(ToolCallStatus::Completed)
+    ));
+
+    let fresh_done = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.tool.success",
+        &json!({ "sessionID": "child-cap", "id": "cmd-256", "metadata": { "exit": 2 } }),
+    );
+    assert!(matches!(
+        fresh_done.first(),
+        Some(ProviderEvent::SubagentItemDelta { delta, .. })
+            if delta.status == Some(ToolCallStatus::Failed)
     ));
 }

@@ -586,10 +586,23 @@ impl CheckpointService {
                             ),
                         }
                     } else {
+                        let mut all_ok = true;
                         for ws_path in &fallback_workspaces {
-                            let _ = delete_checkpoint_refs(&cli, ws_path, &batch.refs);
+                            if !ws_path.join(".git").exists() {
+                                continue;
+                            }
+                            if let Err(err) = delete_checkpoint_refs(&cli, ws_path, &batch.refs) {
+                                log::warn!(
+                                    target: "pamu::checkpoints",
+                                    "checkpoint FIFO fallback ref delete failed for {}: {err}",
+                                    ws_path.display()
+                                );
+                                all_ok = false;
+                            }
                         }
-                        deleted_turn_ids.extend_from_slice(&batch.turn_ids);
+                        if all_ok {
+                            deleted_turn_ids.extend_from_slice(&batch.turn_ids);
+                        }
                     }
                 }
                 Ok(deleted_turn_ids)

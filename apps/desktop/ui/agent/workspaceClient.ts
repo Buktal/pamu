@@ -416,7 +416,6 @@ export const attachTerminal = bindCommand(
         if (closed) return;
         closed = true;
         await invokeCommand("agent_terminal_detach", {
-          terminalId,
           subscriptionId,
         }).catch(() => {});
       },

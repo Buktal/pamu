@@ -3,8 +3,6 @@
 
 use std::{
     collections::HashMap,
-    fs::File,
-    io::Read,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -219,21 +217,14 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
 fn read_profile_oauth_account(profile_dir: &Path) -> Option<Option<String>> {
     for filename in ANTIGRAVITY_OAUTH_CREDENTIAL_FILES {
         let path = profile_dir.join(filename);
-        let Ok(file) = File::open(&path) else {
+        let Ok(bytes) =
+            pamu_provider_api::util::read_bounded_regular_file(&path, MAX_OAUTH_CREDENTIAL_BYTES)
+        else {
             continue;
         };
-        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        let Ok(raw) = String::from_utf8(bytes) else {
             continue;
-        }
-        let mut raw = String::new();
-        if file
-            .take(MAX_OAUTH_CREDENTIAL_BYTES + 1)
-            .read_to_string(&mut raw)
-            .is_err()
-            || raw.len() as u64 > MAX_OAUTH_CREDENTIAL_BYTES
-        {
-            continue;
-        }
+        };
         let Ok(value) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };

@@ -749,6 +749,73 @@ mod terminal_tests {
         assert!(cancel_b_rx.try_recv().is_ok());
     }
 
+    /// Verifies both IPC and terminal registries enforce the 128 cap while still surfacing
+    /// `SubscriptionConflict` for duplicate IDs registered at capacity.
+    #[test]
+    fn subscription_registries_enforce_128_cap_and_prioritize_duplicate_conflict() {
+        let terminal_registry = TerminalSubscriptions::default();
+        let ipc_registry = super::super::runtime::IpcSubscriptions::default();
+        let term_id = Uuid::new_v4();
+        let mut first_id = None;
+
+        for idx in 0..128 {
+            let id = Uuid::new_v4();
+            if idx == 0 {
+                first_id = Some(id);
+            }
+            let (t_tx, _t_rx) = oneshot::channel();
+            terminal_registry
+                .insert(id, t_tx, term_id, Uuid::new_v4())
+                .expect("terminal registration within 128 cap must succeed");
+            let (i_tx, _i_rx) = oneshot::channel();
+            ipc_registry
+                .try_register(id, i_tx, || Ok(()))
+                .expect("ipc registration within 128 cap must succeed");
+        }
+
+        let dup_id = first_id.unwrap();
+        let (t_dup, _t_dup_rx) = oneshot::channel();
+        assert_eq!(
+            terminal_registry
+                .insert(dup_id, t_dup, term_id, Uuid::new_v4())
+                .unwrap_err()
+                .envelope()
+                .code,
+            CommandFailureCode::SubscriptionConflict
+        );
+        let (i_dup, _i_dup_rx) = oneshot::channel();
+        assert_eq!(
+            ipc_registry
+                .try_register(dup_id, i_dup, || Ok(()))
+                .unwrap_err()
+                .envelope()
+                .code,
+            CommandFailureCode::SubscriptionConflict
+        );
+
+        let (t_over, _t_over_rx) = oneshot::channel();
+        assert_eq!(
+            terminal_registry
+                .insert(Uuid::new_v4(), t_over, term_id, Uuid::new_v4())
+                .unwrap_err()
+                .envelope()
+                .code,
+            CommandFailureCode::HostCommandFailed
+        );
+        let (i_over, _i_over_rx) = oneshot::channel();
+        assert_eq!(
+            ipc_registry
+                .try_register(Uuid::new_v4(), i_over, || Ok(()))
+                .unwrap_err()
+                .envelope()
+                .code,
+            CommandFailureCode::HostCommandFailed
+        );
+
+        terminal_registry.cancel_all();
+        ipc_registry.cancel_all();
+    }
+
     /// Verifies explicit client detach resolves and detaches the real `SubscriberHub` subscription ID.
     #[tokio::test]
     async fn detach_uses_mapped_hub_subscription_id_rather_than_client_id() {

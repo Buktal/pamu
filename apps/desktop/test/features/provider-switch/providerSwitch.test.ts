@@ -28,6 +28,7 @@ import { resolveThreadComposerCapabilities } from "@/features/threads/ThreadView
 import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel";
 import i18n from "@/i18n";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
+import { MAX_CACHED_THREADS } from "@/lib/utils";
 import { installTestTransports } from "../../support/transportHarness";
 
 function renderWithI18n(node: ReturnType<typeof createElement>): string {
@@ -652,5 +653,54 @@ describe("provider switch & transparent handoff UI", () => {
     expect(tightWarnings).toEqual([
       { kind: "oversized_inline_fallback", limitBytes: 2 * 1024 * 1024 },
     ]);
+  });
+
+  test("useProviderSwitchStore caps draftsByThread at MAX_CACHED_THREADS and evicts oldest entry", async () => {
+    const restore = installTestTransports({
+      agent: {
+        previewProviderSwitch: async (req) => ({
+          threadId: req.threadId,
+          fromInstanceId: "claude-a",
+          fromProvider: "claude",
+          toInstanceId: req.targetInstanceId,
+          toProvider: "codex",
+          strategy: "full_summary",
+          estimatedCarriedTurns: 0,
+          estimatedOmittedTurns: 0,
+          sameContinuationIdentity: false,
+        }),
+      },
+    });
+    try {
+      const target = {
+        instanceId: "codex-a",
+        displayName: "Codex A",
+        provider: "codex",
+      };
+      for (let idx = 0; idx < MAX_CACHED_THREADS; idx += 1) {
+        await useProviderSwitchStore
+          .getState()
+          .startSwitch(`switch-cap-${idx}`, target);
+      }
+      expect(
+        Object.keys(useProviderSwitchStore.getState().draftsByThread),
+      ).toHaveLength(MAX_CACHED_THREADS);
+      expect(
+        useProviderSwitchStore.getState().draftsByThread["switch-cap-0"],
+      ).toBeDefined();
+
+      await useProviderSwitchStore
+        .getState()
+        .startSwitch(`switch-cap-${MAX_CACHED_THREADS}`, target);
+      const drafts = useProviderSwitchStore.getState().draftsByThread;
+      expect(Object.keys(drafts)).toHaveLength(MAX_CACHED_THREADS);
+      expect(drafts["switch-cap-0"]).toBeUndefined();
+      expect(drafts[`switch-cap-${MAX_CACHED_THREADS}`]).toBeDefined();
+    } finally {
+      for (let idx = 0; idx <= MAX_CACHED_THREADS; idx += 1) {
+        useProviderSwitchStore.getState().cancelSwitch(`switch-cap-${idx}`);
+      }
+      restore();
+    }
   });
 });

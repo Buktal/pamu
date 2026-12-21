@@ -4,8 +4,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File},
-    io::{BufRead, Read},
+    fs,
+    io::BufRead,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -72,21 +72,14 @@ pub(super) fn scan_active_external_locks(
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let Ok(file) = File::open(&path) else {
+        let Ok(bytes) =
+            pamu_provider_api::util::read_bounded_regular_file(&path, MAX_LOCK_FILE_BYTES)
+        else {
             continue;
         };
-        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        let Ok(raw) = String::from_utf8(bytes) else {
             continue;
-        }
-        let mut raw = String::new();
-        if file
-            .take(MAX_LOCK_FILE_BYTES + 1)
-            .read_to_string(&mut raw)
-            .is_err()
-            || raw.len() as u64 > MAX_LOCK_FILE_BYTES
-        {
-            continue;
-        }
+        };
         let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };

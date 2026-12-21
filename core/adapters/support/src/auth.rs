@@ -2,11 +2,7 @@
 //! detects configured instance API keys, parses bounded local `auth.json` provider stores,
 //! and inspects ambient provider API key environment variables without spawning daemons.
 
-use std::{
-    fs::File,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use pamu_provider_api::ProviderAuthStatus;
 use serde_json::Value;
@@ -71,17 +67,9 @@ fn has_non_empty_json_value(value: &Value) -> bool {
 /// Reads configured provider IDs from a bounded JSON object file (such as `auth.json`).
 /// Returns `None` if the file cannot be read or is not a JSON object, or `Some(providers)` when parsed.
 pub fn read_auth_json_providers(path: &Path) -> Option<Vec<String>> {
-    let file = File::open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut raw = String::new();
-    file.take(MAX_AUTH_JSON_BYTES + 1)
-        .read_to_string(&mut raw)
-        .ok()?;
-    if raw.len() as u64 > MAX_AUTH_JSON_BYTES {
-        return None;
-    }
+    let bytes =
+        pamu_provider_api::util::read_bounded_regular_file(path, MAX_AUTH_JSON_BYTES).ok()?;
+    let raw = String::from_utf8(bytes).ok()?;
     let parsed: Value = serde_json::from_str(&raw).ok()?;
     let object = parsed.as_object()?;
     let mut providers: Vec<String> = object

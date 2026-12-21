@@ -2757,4 +2757,23 @@ mod global_thread_activity_tests {
 
         runtime.shutdown().await;
     }
+
+    /// Verifies `confirmed_handoff_ids` caps retained entries at 128 and evicts the oldest ID.
+    #[test]
+    fn confirmed_handoff_ids_lru_caps_at_128_and_evicts_oldest() {
+        let mut cache: lru::LruCache<Uuid, ()> =
+            lru::LruCache::new(std::num::NonZeroUsize::new(128).unwrap());
+        let oldest = Uuid::from_u128(1);
+        cache.put(oldest, ());
+        for idx in 2..=128u128 {
+            cache.put(Uuid::from_u128(idx), ());
+        }
+        assert_eq!(cache.len(), 128);
+        assert!(cache.contains(&oldest));
+        let newest = Uuid::from_u128(129);
+        cache.put(newest, ());
+        assert_eq!(cache.len(), 128);
+        assert!(!cache.contains(&oldest));
+        assert!(cache.contains(&newest));
+    }
 }

@@ -9,8 +9,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io::Read,
+    fs,
     path::Path,
 };
 
@@ -111,54 +110,31 @@ fn read_validated_workspace_mcp_json(
         return None;
     }
 
-    let file = match File::open(&mcp_path) {
-        Ok(f) => f,
-        Err(err) => {
+    let bytes = match pamu_provider_api::util::read_bounded_regular_file(
+        &mcp_path,
+        MAX_WORKSPACE_MCP_FILE_BYTES,
+    ) {
+        Ok(bytes) => bytes,
+        Err(pamu_provider_api::util::BoundedFileReadError::NotRegularFile) => return None,
+        Err(pamu_provider_api::util::BoundedFileReadError::TooLarge) => {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
+                code: "workspace_mcp_too_large".into(),
+                severity: "warning".into(),
+                path: Some(".mcp.json".into()),
+                message: "Skipped .mcp.json because it exceeds the 1 MiB size bound".into(),
+            });
+            return None;
+        }
+        Err(pamu_provider_api::util::BoundedFileReadError::Io(err)) => {
             diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_unreadable".into(),
                 severity: "warning".into(),
                 path: Some(".mcp.json".into()),
-                message: format!("Unable to open .mcp.json: {err}"),
+                message: format!("Unable to read .mcp.json: {err}"),
             });
             return None;
         }
     };
-    match file.metadata() {
-        Ok(m) if m.is_file() => {}
-        Ok(_) => return None,
-        Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_unreadable".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: format!("Unable to read .mcp.json metadata: {err}"),
-            });
-            return None;
-        }
-    }
-
-    let mut bytes = Vec::new();
-    if let Err(err) = file
-        .take(MAX_WORKSPACE_MCP_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-    {
-        diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "workspace_mcp_unreadable".into(),
-            severity: "warning".into(),
-            path: Some(".mcp.json".into()),
-            message: format!("Unable to read .mcp.json: {err}"),
-        });
-        return None;
-    }
-    if bytes.len() as u64 > MAX_WORKSPACE_MCP_FILE_BYTES {
-        diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "workspace_mcp_too_large".into(),
-            severity: "warning".into(),
-            path: Some(".mcp.json".into()),
-            message: "Skipped .mcp.json because it exceeds the 1 MiB size bound".into(),
-        });
-        return None;
-    }
     let raw = match String::from_utf8(bytes) {
         Ok(content) => content,
         Err(err) => {

@@ -628,4 +628,58 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       fakeBridge.restore();
     }
   });
+
+  test("retains draftMutationEpochs beyond MAX_CACHED_THREADS up to MAX_THREAD_DRAFTS", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    let releaseFirstHydration = () => {};
+    installTestTransports({
+      agent: {
+        getComposerDraft: async (threadId) => {
+          if (threadId === "t-epoch-0") {
+            await new Promise<void>((resolve) => {
+              releaseFirstHydration = resolve;
+            });
+            return {
+              threadId,
+              text: "stale from sqlite",
+              richDocJson: null,
+              referencesJson: null,
+              truncated: false,
+              updatedAt: 1,
+            };
+          }
+          return null;
+        },
+        upsertComposerDraft: async (input) => ({
+          threadId: input.threadId,
+          text: input.text,
+          richDocJson: input.richDocJson ?? null,
+          referencesJson: input.referencesJson ?? null,
+          truncated: false,
+          updatedAt: Date.now(),
+        }),
+        deleteComposerDraft: async () => true,
+      },
+    });
+
+    try {
+      useDraftStore.getState().reset();
+      const pending = useDraftStore.getState().hydrateThreadDraft("t-epoch-0");
+      useDraftStore.getState().setThreadDraft("t-epoch-0", "fresh local");
+      useDraftStore.getState().clearThreadEphemeralState("t-epoch-0");
+      // Mutate more than MAX_CACHED_THREADS (20) but fewer than MAX_THREAD_DRAFTS (64) other threads.
+      for (let i = 1; i <= MAX_CACHED_THREADS + 5; i += 1) {
+        useDraftStore.getState().setThreadDraft(`t-epoch-${i}`, `text-${i}`);
+      }
+      expect(MAX_THREAD_DRAFTS).toBeGreaterThan(MAX_CACHED_THREADS + 5);
+      releaseFirstHydration();
+      await pending;
+      expect(
+        useDraftStore.getState().threadDrafts["t-epoch-0"],
+      ).toBeUndefined();
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
+    }
+  });
 });

@@ -9,7 +9,7 @@ use pamu_agent_runtime::{CommandFailureCode, diagnostics::stage};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use crate::commands::HostCommandError;
+use crate::commands::{HostCommandError, HostResult};
 
 /// Upper bound on concurrent active thread IPC stream subscriptions.
 pub(crate) const MAX_IPC_SUBSCRIPTIONS: usize = 128;
@@ -44,6 +44,31 @@ pub struct IpcSubscriptions {
 }
 
 impl IpcSubscriptions {
+    /// Registers a subscription cancel sender, rejecting duplicate IDs before enforcing the capacity bound.
+    pub(crate) fn try_register<F>(
+        &self,
+        subscription_id: Uuid,
+        cancel: oneshot::Sender<()>,
+        on_before_insert: F,
+    ) -> HostResult<()>
+    where
+        F: FnOnce() -> HostResult<()>,
+    {
+        let mut cancellations = self
+            .cancellations
+            .lock()
+            .map_err(|_| subscription_state_unavailable("会话订阅状态不可用"))?;
+        if cancellations.contains_key(&subscription_id) {
+            return Err(subscription_conflict());
+        }
+        if cancellations.len() >= MAX_IPC_SUBSCRIPTIONS {
+            return Err(subscription_limit_reached("会话订阅数量已达上限"));
+        }
+        on_before_insert()?;
+        cancellations.insert(subscription_id, cancel);
+        Ok(())
+    }
+
     /// Cancels all active thread stream subscriptions during desktop shutdown.
     pub fn cancel_all(&self) {
         if let Ok(mut cancellations) = self.cancellations.lock() {

@@ -6,8 +6,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
-    fs::File,
-    io::Read,
     path::Path,
 };
 
@@ -438,17 +436,8 @@ fn parse_json_mcp_entry(
 
 /// Reads a bounded regular native provider config file without TOCTOU metadata races.
 fn read_bounded_native_config(path: &Path) -> Option<String> {
-    let file = File::open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_NATIVE_CONFIG_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_NATIVE_CONFIG_BYTES {
-        return None;
-    }
+    let bytes =
+        pamu_provider_api::util::read_bounded_regular_file(path, MAX_NATIVE_CONFIG_BYTES).ok()?;
     String::from_utf8(bytes).ok()
 }
 

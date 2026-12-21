@@ -4,7 +4,8 @@
 //! and canonical path containment.
 
 use std::{
-    io,
+    fs::{self, File},
+    io::{self, Read},
     path::{Path, PathBuf},
 };
 
@@ -119,6 +120,48 @@ pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool
             || cand_str
                 .strip_prefix(&root_str)
                 .is_some_and(|rest| rest.starts_with('\\'))
+    }
+}
+
+/// Error returned by [`read_bounded_regular_file`].
+#[derive(Debug)]
+pub enum BoundedFileReadError {
+    Io(io::Error),
+    NotRegularFile,
+    TooLarge,
+}
+
+/// Opens a regular file once, rejects non-regular targets, and reads at most `max_bytes` bytes.
+pub fn read_bounded_regular_file(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, BoundedFileReadError> {
+    let file = File::open(path).map_err(BoundedFileReadError::Io)?;
+    if !file.metadata().map_err(BoundedFileReadError::Io)?.is_file() {
+        return Err(BoundedFileReadError::NotRegularFile);
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(BoundedFileReadError::Io)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(BoundedFileReadError::TooLarge);
+    }
+    Ok(bytes)
+}
+
+/// Returns whether `meta` (obtained via `symlink_metadata`) represents a POSIX symlink or Windows NTFS reparse point.
+pub fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
     }
 }
 

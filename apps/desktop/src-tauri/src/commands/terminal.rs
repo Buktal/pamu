@@ -2,7 +2,7 @@
 //! restart/clear/close, input writing, PTY resizing, bounded event streaming, and exact hub detach.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::HashMap,
     sync::{Arc, Mutex},
 };
 
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     HostCommandError, HostResult, MainWindow,
-    runtime::{subscription_conflict, subscription_state_unavailable},
+    runtime::{subscription_conflict, subscription_limit_reached, subscription_state_unavailable},
 };
 use crate::host_store::settings::SettingsStore;
 
@@ -49,21 +49,20 @@ impl TerminalSubscriptions {
             .entries
             .lock()
             .map_err(|_| subscription_state_unavailable("终端订阅状态不可用"))?;
-        if entries.len() >= MAX_TERMINAL_SUBSCRIPTIONS {
-            return Err(HostCommandError::host(
-                CommandFailureCode::HostCommandFailed,
-                stage::HOST,
-                "终端订阅数量已达上限",
-            ));
-        }
-        let Entry::Vacant(slot) = entries.entry(subscription_id) else {
+        if entries.contains_key(&subscription_id) {
             return Err(subscription_conflict());
-        };
-        slot.insert(TerminalStreamEntry {
-            cancel,
-            terminal_id,
-            hub_subscription_id,
-        });
+        }
+        if entries.len() >= MAX_TERMINAL_SUBSCRIPTIONS {
+            return Err(subscription_limit_reached("终端订阅数量已达上限"));
+        }
+        entries.insert(
+            subscription_id,
+            TerminalStreamEntry {
+                cancel,
+                terminal_id,
+                hub_subscription_id,
+            },
+        );
         Ok(())
     }
 
@@ -180,10 +179,8 @@ pub fn agent_terminal_detach(
     _main: MainWindow,
     terminals: State<'_, TerminalManager>,
     subscriptions: State<'_, TerminalSubscriptions>,
-    terminal_id: Uuid,
     subscription_id: Uuid,
 ) -> HostResult<()> {
-    let _ = terminal_id;
     detach_registered_terminal(&terminals, &subscriptions, subscription_id)
 }
 

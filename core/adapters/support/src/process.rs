@@ -469,14 +469,15 @@ async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
     Ok(buf)
 }
 
-/// Runs `command` under `ManagedChild` tree ownership with bounded stdout/stderr capture and timeout,
-/// returning the raw exit status so callers (such as auth probes) can inspect non-zero output.
-pub async fn read_bounded_output_within(
+/// Runs `command` under `ManagedChild` tree ownership with caller-supplied failure labels.
+async fn read_bounded_output_labeled(
     mut command: Command,
     name: &str,
     deadline: Duration,
     max_bytes: u64,
     capture_stderr: bool,
+    failure_label: &str,
+    timeout_label: &str,
 ) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), CliProbeError> {
     command
         .stdin(Stdio::null())
@@ -516,13 +517,36 @@ pub async fn read_bounded_output_within(
         Ok(Ok(parts)) => Ok(parts),
         Ok(Err(error)) => {
             let _ = child.kill_tree().await;
-            Err(CliProbeError::other(format!("{name} 执行失败：{error}")))
+            Err(CliProbeError::other(format!(
+                "{name} {failure_label}：{error}"
+            )))
         }
         Err(_) => {
             let _ = child.kill_tree().await;
-            Err(CliProbeError::other(format!("{name} 执行超时")))
+            Err(CliProbeError::other(format!("{name} {timeout_label}")))
         }
     }
+}
+
+/// Runs `command` under `ManagedChild` tree ownership with bounded stdout/stderr capture and timeout,
+/// returning the raw exit status so callers (such as auth probes) can inspect non-zero output.
+pub async fn read_bounded_output_within(
+    command: Command,
+    name: &str,
+    deadline: Duration,
+    max_bytes: u64,
+    capture_stderr: bool,
+) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), CliProbeError> {
+    read_bounded_output_labeled(
+        command,
+        name,
+        deadline,
+        max_bytes,
+        capture_stderr,
+        "执行失败",
+        "执行超时",
+    )
+    .await
 }
 
 /// Runs `--version` under `ManagedChild` tree ownership with 64 KiB bounded stream capture.
@@ -534,21 +558,16 @@ async fn run_bounded_version_probe(
 ) -> Result<(Vec<u8>, Vec<u8>), CliProbeError> {
     const MAX_VERSION_STREAM_BYTES: u64 = 64 * 1024;
     command.arg("--version");
-    let (stdout_bytes, stderr_bytes, status) = read_bounded_output_within(
+    let (stdout_bytes, stderr_bytes, status) = read_bounded_output_labeled(
         command,
         name,
         deadline,
         MAX_VERSION_STREAM_BYTES,
         capture_stderr,
+        "版本探测失败",
+        "版本探测超时",
     )
-    .await
-    .map_err(|err| CliProbeError {
-        kind: err.kind,
-        message: err
-            .message
-            .replace("执行失败", "版本探测失败")
-            .replace("执行超时", "版本探测超时"),
-    })?;
+    .await?;
     if !status.success() {
         return Err(CliProbeError::other(format!(
             "{name} 版本探测失败（{status}）"

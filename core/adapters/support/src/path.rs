@@ -81,7 +81,7 @@ pub fn is_path_within_canonical_root(canonical_root: &Path, candidate: &Path) ->
                             for next in next_steps.into_iter().rev() {
                                 queue.push_front(next);
                             }
-                        } else if meta.file_type().is_symlink() || is_windows_reparse_point(&meta) {
+                        } else if pamu_provider_api::util::is_symlink_or_reparse_point(&meta) {
                             return false;
                         } else if let Ok(canonical) = dunce::canonicalize(&resolved) {
                             resolved = canonical;
@@ -102,19 +102,4 @@ pub fn is_path_within_canonical_root(canonical_root: &Path, candidate: &Path) ->
         Err(_) => return false,
     };
     is_within_canonical_root(canonical_root, &final_path)
-}
-
-/// Reports whether file metadata carries the Windows `FILE_ATTRIBUTE_REPARSE_POINT` flag.
-fn is_windows_reparse_point(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        false
-    }
 }

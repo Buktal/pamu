@@ -18,6 +18,15 @@ use super::dashboard_accumulator::{
     DashboardAccumulator, RawUsageRow, UniformFact, read_raw_usage_row,
 };
 
+/// Shared local-date window bounds threaded across raw, heatmap-tail, and rollup usage queries.
+#[derive(Clone, Copy)]
+struct UsageDateWindow<'a> {
+    heatmap_start: &'a str,
+    heatmap_end: &'a str,
+    range_start: Option<&'a str>,
+    range_end: Option<&'a str>,
+}
+
 impl Store {
     /// Queries reconciled dashboard usage combining `usage_records` and `usage_daily_rollups`,
     /// using `jiff`-computed `[start_ms, end_ms)` integer bounds on `idx_usage_records_completed_at`.
@@ -50,6 +59,12 @@ impl Store {
             .map(|limit| (limit as usize).min(policy.thread_ranking_limit))
             .unwrap_or(policy.thread_ranking_limit);
 
+        let window = UsageDateWindow {
+            heatmap_start: &heatmap_start_str,
+            heatmap_end: &today_str,
+            range_start: range_start_str.as_deref(),
+            range_end: range_end_str,
+        };
         let mut acc = DashboardAccumulator::default();
         let _tx = self.read_tx()?;
         self.ingest_raw_usage_range(
@@ -57,10 +72,7 @@ impl Store {
             query.workspace_id,
             range_start_ms,
             range_start_ms.map(|_| range_end_ms),
-            &heatmap_start_str,
-            &today_str,
-            range_start_str.as_deref(),
-            range_end_str,
+            window,
             pricing,
         )?;
         // Populate annual heatmap days between `heatmap_start_ms` and `range_start_ms` without double-counting.
@@ -72,8 +84,7 @@ impl Store {
                 query.workspace_id,
                 heatmap_start_ms,
                 start_ms,
-                &heatmap_start_str,
-                &today_str,
+                window,
                 pricing,
             )?;
         }
@@ -85,10 +96,7 @@ impl Store {
             &mut acc,
             workspace_rollup_filter.as_deref(),
             rollup_min_date,
-            &heatmap_start_str,
-            &today_str,
-            range_start_str.as_deref(),
-            range_end_str,
+            window,
         )?;
         let (raw_record_count, rollup_row_count) = self.usage_table_counts()?;
         Ok(acc.into_snapshot(
@@ -102,17 +110,13 @@ impl Store {
 
     /// Reads raw `usage_records` inside `[start_ms, end_ms)` (or all rows when unbounded) using
     /// branched SQL predicates so SQLite always selects the B-Tree indexes without full scans.
-    #[allow(clippy::too_many_arguments)]
     fn ingest_raw_usage_range(
         &self,
         acc: &mut DashboardAccumulator,
         workspace_id: Option<Uuid>,
         start_ms: Option<i64>,
         end_ms: Option<i64>,
-        heatmap_start: &str,
-        heatmap_end: &str,
-        range_start: Option<&str>,
-        range_end: Option<&str>,
+        window: UsageDateWindow<'_>,
         pricing: &dyn PricingResolver,
     ) -> Result<(), RuntimeError> {
         const SELECT_COLS: &str =
@@ -182,22 +186,26 @@ impl Store {
                 cost,
                 duration_ms_sum: row.duration_ms,
             };
-            acc.ingest(&fact, heatmap_start, heatmap_end, range_start, range_end);
+            acc.ingest(
+                &fact,
+                window.heatmap_start,
+                window.heatmap_end,
+                window.range_start,
+                window.range_end,
+            );
             acc.ingest_thread_row(row, resolved);
         }
         Ok(())
     }
 
     /// Reads raw `usage_records` in `[heatmap_start_ms, range_start_ms)` solely for annual heatmap tiles.
-    #[allow(clippy::too_many_arguments)]
     fn ingest_raw_heatmap_tail(
         &self,
         acc: &mut DashboardAccumulator,
         workspace_id: Option<Uuid>,
         heatmap_start_ms: i64,
         range_start_ms: i64,
-        heatmap_start: &str,
-        heatmap_end: &str,
+        window: UsageDateWindow<'_>,
         pricing: &dyn PricingResolver,
     ) -> Result<(), RuntimeError> {
         type HeatmapTailRow = (String, Option<String>, i64, UsageTokenBuckets, Option<i64>);
@@ -257,7 +265,7 @@ impl Store {
                 cost,
                 duration_ms_sum: 0,
             };
-            acc.ingest_heatmap_only(&fact, heatmap_start, heatmap_end);
+            acc.ingest_heatmap_only(&fact, window.heatmap_start, window.heatmap_end);
         }
         Ok(())
     }
@@ -318,18 +326,14 @@ fn map_rollup_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RollupRow> {
 
 impl Store {
     /// Reads rolled-up `usage_daily_rollups` rows into the same accumulator using indexed predicates.
-    #[allow(clippy::too_many_arguments)]
     fn ingest_rollup_rows(
         &self,
         acc: &mut DashboardAccumulator,
         workspace_filter: Option<&str>,
         min_date: Option<&str>,
-        heatmap_start: &str,
-        heatmap_end: &str,
-        range_start: Option<&str>,
-        range_end: Option<&str>,
+        window: UsageDateWindow<'_>,
     ) -> Result<(), RuntimeError> {
-        let rows: Vec<RollupRow> = match (workspace_filter, min_date, range_end) {
+        let rows: Vec<RollupRow> = match (workspace_filter, min_date, window.range_end) {
             (Some(ws), Some(date), Some(max_date)) => self
                 .connection
                 .prepare_cached(&format!(
@@ -403,7 +407,13 @@ impl Store {
                 cost,
                 duration_ms_sum,
             };
-            acc.ingest(&fact, heatmap_start, heatmap_end, range_start, range_end);
+            acc.ingest(
+                &fact,
+                window.heatmap_start,
+                window.heatmap_end,
+                window.range_start,
+                window.range_end,
+            );
         }
         Ok(())
     }

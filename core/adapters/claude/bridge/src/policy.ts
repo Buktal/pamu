@@ -1,7 +1,6 @@
 // Claude Code permission policy resolver: maps Pamu's four PermissionModes to SDK query options,
 // enforces fail-closed bypass downgrade when local Claude settings forbid bypass, and derives
 // a deterministic policy key so mode changes trigger clean query restart-and-resume.
-import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type {
@@ -9,6 +8,7 @@ import type {
   PermissionMode as SdkPermissionMode,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionMode, TurnInput } from "@pamu/contracts";
+import { readBoundedRegularFile } from "./attachments";
 
 // Read-only built-in Claude tools permitted while the thread is in `read_only` mode.
 export const CLAUDE_READ_ONLY_TOOLS = [
@@ -97,12 +97,14 @@ async function readBypassFile(
   filePath: string,
 ): Promise<ClaudeBypassAvailability> {
   try {
-    const info = await stat(filePath);
-    if (!info.isFile() || info.size > MAX_CLAUDE_SETTINGS_BYTES) {
+    const result = await readBoundedRegularFile(
+      filePath,
+      MAX_CLAUDE_SETTINGS_BYTES,
+    );
+    if (!result.ok) {
       return { bypassDisabled: true, autoDisabled: false };
     }
-    const content = await readFile(filePath, "utf8");
-    const parsed: unknown = JSON.parse(content);
+    const parsed: unknown = JSON.parse(result.bytes.toString("utf8"));
     return extractBypassRestrictions(parsed);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code;

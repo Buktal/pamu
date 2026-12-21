@@ -11,6 +11,7 @@ import {
   buildClaudeUserContent,
   CLAUDE_MAX_SESSION_PDF_PAGES,
   countPdfPages,
+  readBoundedRegularFile,
 } from "../src/attachments";
 
 const tempDirs: string[] = [];
@@ -113,5 +114,25 @@ describe("Claude bridge pdf-lib attachment handling", () => {
     expect(textBlock && "text" in textBlock ? textBlock.text : "").toContain(
       "(path reference)",
     );
+  });
+
+  test("readBoundedRegularFile enforces exact cap, rejects limit + 1, and rejects directories", async () => {
+    const dir = makeTempDir();
+    const exactPath = join(dir, "exact.bin");
+    const overPath = join(dir, "over.bin");
+    writeFileSync(exactPath, Buffer.alloc(64, 0x61));
+    writeFileSync(overPath, Buffer.alloc(65, 0x62));
+
+    const exact = await readBoundedRegularFile(exactPath, 64);
+    expect(exact.ok).toBe(true);
+    if (exact.ok) expect(exact.bytes.length).toBe(64);
+    expect(await readBoundedRegularFile(overPath, 64)).toEqual({
+      ok: false,
+      reason: "too_large",
+    });
+    expect(await readBoundedRegularFile(dir, 64)).toEqual({
+      ok: false,
+      reason: "not_file",
+    });
   });
 });

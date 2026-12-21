@@ -6,7 +6,7 @@
  * Authoritative source for `CLAUDE_MAX_INLINE_BYTES` (`28 * 1024 * 1024`) and inline capability limits:
  * `core/adapters/claude/src/lib.rs` (`ProviderCapabilities::max_inline_attachment_bytes` / `max_inline_total_bytes`).
  */
-import { readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TurnAttachmentMeta, TurnInput } from "@pamu/contracts";
 import { PDFDocument } from "pdf-lib";
@@ -75,15 +75,42 @@ function appendAttachmentPaths(
   return prompt.trim().length === 0 ? block : `${prompt}\n\n${block}`;
 }
 
+// Opens one file handle, checks `isFile()`, and reads at most `maxBytes + 1` bytes to prevent TOCTOU and OOM.
+export async function readBoundedRegularFile(
+  filePath: string,
+  maxBytes: number,
+): Promise<
+  { ok: true; bytes: Buffer } | { ok: false; reason: "not_file" | "too_large" }
+> {
+  const handle = await open(filePath, "r");
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return { ok: false, reason: "not_file" };
+    if (info.size > maxBytes) return { ok: false, reason: "too_large" };
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const scratch = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
+    while (total <= maxBytes) {
+      const want = Math.min(scratch.length, maxBytes + 1 - total);
+      const { bytesRead } = await handle.read(scratch, 0, want, null);
+      if (bytesRead === 0) break;
+      chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+      total += bytesRead;
+    }
+    if (total > maxBytes) return { ok: false, reason: "too_large" };
+    return { ok: true, bytes: Buffer.concat(chunks, total) };
+  } finally {
+    await handle.close();
+  }
+}
+
 // Reads a regular file only when its size is within `(0, limit]`.
 async function readBoundedAttachment(
   filePath: string,
   limit: number,
 ): Promise<Buffer | null> {
-  const info = await stat(filePath);
-  if (!info.isFile() || info.size <= 0 || info.size > limit) return null;
-  const bytes = await readFile(filePath);
-  return bytes.length > 0 && bytes.length <= limit ? bytes : null;
+  const result = await readBoundedRegularFile(filePath, limit);
+  return result.ok && result.bytes.length > 0 ? result.bytes : null;
 }
 
 // Builds `SDKUserMessage["message"]["content"]` combining text paths, inline images, and budgeted inline PDFs.
