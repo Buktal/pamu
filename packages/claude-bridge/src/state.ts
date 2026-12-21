@@ -16,6 +16,17 @@ import type { Turn } from "./turns";
 export const executable = process.argv[2];
 let nativeSession = process.argv[3];
 
+// Validates that an explicit user-installed Claude CLI executable path was supplied (never falls back to bundled optional binaries).
+export function requireClaudeExecutable(rawPath: string | undefined): string {
+  const trimmed = rawPath?.trim() ?? "";
+  if (trimmed.length === 0) {
+    throw new Error(
+      "Missing explicit Claude executable path: refusing to fall back to bundled SDK binaries",
+    );
+  }
+  return trimmed;
+}
+
 // Writes one provider event to stdout as a JSON line.
 export function emit(event: ProviderEvent) {
   process.stdout.write(`${JSON.stringify(event)}\n`);

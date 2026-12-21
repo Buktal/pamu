@@ -7,9 +7,11 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.321",
+    "@pamu/contracts": "workspace:*",
     "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
+    "@pamu/tsconfig": "workspace:*",
     "@types/node": "24"
   }
 }

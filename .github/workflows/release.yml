@@ -424,7 +424,7 @@ jobs:
           (cd "$stage_dir" && sha256sum "$deb_name" "$appimage_name" > SHA256SUMS)
 
       - name: Verify locked dependencies
-        run: git diff --exit-code -- Cargo.lock bun.lock core/adapters/claude/bridge/bun.lock
+        run: git diff --exit-code -- Cargo.lock bun.lock
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

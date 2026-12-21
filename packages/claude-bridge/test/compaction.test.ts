@@ -11,7 +11,7 @@ import {
   ClaudeCompactionTracker,
   extractAssistantContextTokens,
   extractModelContextWindow,
-} from "../src/compaction";
+} from "@/compaction";
 
 describe("Claude bridge compaction & context usage protocol", () => {
   test("formats native /compact command with and without custom instructions", () => {

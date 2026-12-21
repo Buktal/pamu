@@ -4,8 +4,8 @@
     { "path": "./packages/contracts" },
     { "path": "./apps/desktop" },
     { "path": "./apps/desktop/tsconfig.test.json" },
-    { "path": "./core/adapters/claude/bridge" },
-    { "path": "./core/adapters/claude/bridge/tsconfig.test.json" },
+    { "path": "./packages/claude-bridge" },
+    { "path": "./packages/claude-bridge/tsconfig.test.json" },
     { "path": "./tsconfig.node.json" },
     { "path": "./scripts" }
   ]

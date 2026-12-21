@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import type { ProviderEvent } from "@pamu/contracts";
-import { buildProviderFailure } from "../src/classify";
+import { buildProviderFailure } from "@/classify";
 import {
   handleAssistantMessage,
   handleStreamEvent,
   inspectCommandResult,
-} from "../src/structured";
+} from "@/structured";
 import {
   type ClaudeModelUsageSnapshot,
   createTurn,
   extractClaudeQuotaWindows,
   extractClaudeRateLimitTiming,
   extractClaudeTurnUsage,
-} from "../src/turns";
+} from "@/turns";
 
 describe("Claude bridge usage normalization & rate-limit extraction", () => {
   test("diffs cumulative modelUsage across turns without double counting and ignores unpriced zero cost", () => {

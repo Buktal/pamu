@@ -63,7 +63,7 @@ binary="$application/Contents/MacOS/$executable"
 test "$(lipo -archs "$binary")" = "$architecture"
 icon=$(plutil -extract CFBundleIconFile raw "$plist")
 cmp "$workspace/apps/desktop/src-tauri/icons/icon.icns" "$application/Contents/Resources/$icon"
-cmp "$workspace/core/adapters/claude/bridge/dist/claude-bridge.mjs" \
+cmp "$workspace/apps/desktop/.stage/providers/claude-bridge.mjs" \
   "$application/Contents/Resources/providers/claude-bridge.mjs"
 
 data_dir="$HOME/Library/Application Support/$identifier"

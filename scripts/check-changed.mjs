@@ -204,7 +204,7 @@ function isFrontendPath(file) {
 
 // Updates `scopes` in place for one normalized repository path.
 function applyChangedFile(scopes, file) {
-  if (file.startsWith("core/adapters/claude/bridge/")) {
+  if (file.startsWith("packages/claude-bridge/")) {
     scopes.buildClaudeBridge = true;
     scopes.bridgeTests = true;
     scopes.fastStatic = true;
@@ -344,7 +344,7 @@ function appendTypeScriptSteps(scopes, add) {
     if (scopes.bridgeTests) {
       add("Run Claude bridge TypeScript tests", "bun", [
         "test",
-        "core/adapters/claude/bridge/test",
+        "packages/claude-bridge/test",
       ]);
     }
     if (!scopes.scriptsTests && scopes.docsTests) {

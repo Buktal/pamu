@@ -8,7 +8,7 @@ import {
   normalizeClaudeSessionMessages,
   runClaudeListSessions,
   runClaudeReadSessionHistory,
-} from "../src/sessions";
+} from "@/sessions";
 
 describe("Claude bridge native session discovery & history", () => {
   test("passes includeWorktrees:false and maps SDKSessionInfo entries", async () => {

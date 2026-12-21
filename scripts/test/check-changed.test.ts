@@ -115,7 +115,7 @@ describe("check-changed.mjs", () => {
 
   test("runs Claude bridge build, bridge type-check & bridge TS tests on bridge or contracts edits", () => {
     const bridgePlan = planChangedChecks([
-      "core/adapters/claude/bridge/src/index.ts",
+      "packages/claude-bridge/src/index.ts",
     ]);
     expect(bridgePlan.preSteps[0]?.name).toBe("Build Claude bridge");
     expect(

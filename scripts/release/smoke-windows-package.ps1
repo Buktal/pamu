@@ -20,7 +20,7 @@ $startupLog = Join-Path $env:LOCALAPPDATA "$($config.identifier)/logs/pamu.log"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($config.productName)"
 $publisher = $config.identifier.Split('.')[-2]
 $locationKey = "HKCU:\Software\$publisher\$($config.productName)"
-$bridgeSource = 'core/adapters/claude/bridge/dist/claude-bridge.mjs'
+$bridgeSource = 'apps/desktop/.stage/providers/claude-bridge.mjs'
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('pamu-smoke-' + [guid]::NewGuid().ToString('N'))
 $customLocation = Join-Path $testRoot '安装 位置'
 

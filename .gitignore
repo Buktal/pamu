@@ -12,6 +12,7 @@ node_modules
 
 # Build artifacts
 .cache/
+.stage/
 dist
 dist-ssr
 target

@@ -23,9 +23,9 @@ import {
   compactTitle,
   extractToolTitle,
   formatPayload,
-} from "../classify";
-import { emit, runtime } from "../state";
-import { markStarted, type Turn } from "../turns";
+} from "@/classify";
+import { emit, runtime } from "@/state";
+import { markStarted, type Turn } from "@/turns";
 import { hydrateClaudeSubagentHistory } from "./history";
 
 type ClaudeTaskSystemMessage =

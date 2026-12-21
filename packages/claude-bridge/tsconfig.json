@@ -1,0 +1,12 @@
+{
+  "extends": "@pamu/tsconfig/base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "types": ["node"],
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "references": [{ "path": "../contracts" }],
+  "include": ["src"]
+}

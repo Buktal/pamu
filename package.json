@@ -1,6 +1,7 @@
 {
   "workspaces": [
     "apps/desktop",
+    "packages/claude-bridge",
     "packages/contracts",
     "packages/tsconfig"
   ],

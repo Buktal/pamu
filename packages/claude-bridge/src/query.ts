@@ -23,6 +23,7 @@ import {
   emit,
   errorText,
   executable,
+  requireClaudeExecutable,
   runtime,
   session,
 } from "./state";
@@ -314,13 +315,14 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
     MISE_OFFLINE: "1",
   };
   delete childEnv.PAMU_CLAUDE_MCP_SERVERS_JSON;
+  const resolvedExecutable = requireClaudeExecutable(executable);
   const handle = query({
     prompt: prompts as AsyncIterable<SDKUserMessage>,
     options: {
       abortController: abort,
       cwd: process.cwd(),
       executable: "node",
-      pathToClaudeCodeExecutable: executable,
+      pathToClaudeCodeExecutable: resolvedExecutable,
       ...(resume ? { resume } : {}),
       includePartialMessages: true,
       permissionMode: policy.sdkPermissionMode,

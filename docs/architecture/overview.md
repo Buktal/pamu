@@ -31,11 +31,14 @@ Pamu/
 │  ├─ ui/                  # 前端生产源码（零测试文件）：agent/、components/、features/（8 域）、i18n/、state/、lib/
 │  ├─ test/                # 独立前端测试树与内存桥接桩
 │  └─ src-tauri/           # Rust 宿主：commands/、lifecycle/、host_store/、providers/、diagnostics_bundle.rs、updater/、windows/hooks.nsi
-├─ packages/contracts/     # @pamu/contracts（ts-rs 单源生成，禁止手改）
+├─ packages/
+│  ├─ contracts/           # @pamu/contracts（ts-rs 单源生成，禁止手改）
+│  ├─ claude-bridge/       # Claude Code TypeScript SDK 桥接包（单锁 Workspace，构建后暂存至 apps/desktop/.stage/）
+│  └─ tsconfig/            # @pamu/tsconfig 共享 TypeScript 编译基准配置
 ├─ core/                   # 宿主无关 Rust 工作区容器
 │  ├─ provider-api/        # 适配器契约、多实例、外部 MCP 与交互/用量共享类型（零上游依赖）
 │  ├─ runtime/             # 编排核心、SQLite 存储与全部同级子系统（tests/ 为黑盒集成套件）
-│  ├─ adapters/            # registry/、claude/（含 bridge/）、codex/、antigravity/、opencode/、pi/、acp/、support/
+│  ├─ adapters/            # registry/、claude/、codex/、antigravity/、opencode/、pi/、acp/、support/
 │  └─ testing/             # 真实 Runtime 协议回放基座
 ├─ xtask/                  # 独立 Rust 自动化工具箱（Ed25519 验签与真实 Runtime 冒烟库生成，不进入发行包）
 ├─ scripts/                # 构建、静态门禁（design/structure/contracts）、CI 与发布脚本

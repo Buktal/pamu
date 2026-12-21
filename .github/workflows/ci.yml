@@ -42,10 +42,10 @@ jobs:
               - 'apps/desktop/index.html'
               - 'apps/desktop/tsconfig*.json'
               - 'apps/desktop/vite.config.ts'
+              - 'packages/claude-bridge/**'
               - 'packages/contracts/**'
               - 'packages/tsconfig/**'
               - 'scripts/**'
-              - 'core/adapters/claude/bridge/**'
               - 'package.json'
               - 'bun.lock'
               - 'bunfig.toml'
@@ -133,7 +133,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock') }}
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
@@ -168,7 +168,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock') }}
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
@@ -180,11 +180,11 @@ jobs:
             .cache
             packages/contracts/.cache
             apps/desktop/.cache
-            core/adapters/claude/bridge/.cache
+            packages/claude-bridge/.cache
             scripts/.cache
-          key: tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'core/adapters/claude/bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'core/adapters/claude/bridge/src/**', 'core/adapters/claude/bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
+          key: tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
-            tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'core/adapters/claude/bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
+            tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
             tsc-v2-${{ runner.os }}-
       - name: Check formatting and lint
         id: biome
@@ -281,8 +281,8 @@ jobs:
           cache-on-failure: false
       - name: Prepare Tauri resource stubs for Clippy
         run: |
-          mkdir -p core/adapters/claude/bridge/dist apps/desktop/dist
-          : > core/adapters/claude/bridge/dist/claude-bridge.mjs
+          mkdir -p apps/desktop/.stage/providers apps/desktop/dist
+          : > apps/desktop/.stage/providers/claude-bridge.mjs
       - name: Check Rust formatting
         id: fmt
         continue-on-error: true
@@ -331,7 +331,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock') }}
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies and build Claude bridge
@@ -407,8 +407,8 @@ jobs:
       - name: Prepare Tauri resource stubs for Clippy
         shell: bash
         run: |
-          mkdir -p core/adapters/claude/bridge/dist apps/desktop/dist
-          : > core/adapters/claude/bridge/dist/claude-bridge.mjs
+          mkdir -p apps/desktop/.stage/providers apps/desktop/dist
+          : > apps/desktop/.stage/providers/claude-bridge.mjs
       - name: Check Rust lints (all targets, workspace lints)
         run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
       - name: Run targeted OS-boundary unit tests

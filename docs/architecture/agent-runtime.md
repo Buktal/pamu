@@ -1,6 +1,6 @@
 # Agent Runtime 架构
 
-宿主无关核心容器 `core/` 的包职责、Provider 适配契约、编排机制与同级子系统边界。决策依据见 ADR 0001–0018，精确常数见 `docs/reference/`。
+宿主无关核心容器 `core/` 的包职责、Provider 适配契约、编排机制与同级子系统边界。决策依据见 ADR 0001–0019，精确常数见 `docs/reference/`。
 
 ## 包边界
 
@@ -15,14 +15,14 @@
 
 运行时按 **Provider 实例**（`instanceId`）而非类型路由，支持多账号/多连接并存；界面与编排层仅消费声明或握手协商后的 `ProviderCapabilities`，不硬编码 Provider 名称分支。
 
-| Provider           | 接入机制                                                                          | 关键隔离与特色能力                                                                                                                                                     |
-| ------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code        | 系统 Node.js（`>= 18.14`）运行 `core/adapters/claude/bridge/` TypeScript SDK 桥接 | 三段独立诊断（Node / 桥 / CLI）；`CLAUDE_CONFIG_DIR` 隔离与宿主变量清洗；四档权限、图片/PDF 附件、原生斜杠命令、带内 `rate_limit_event` 配额与 `.claude.json` 手动刷新 |
-| Codex              | stdio JSON-RPC 连接 `codex app-server`                                            | `CODEX_HOME` 与可选 `shadowHomePath` 隔离；四档权限、分页模型目录、图片附件、外部 MCP 环境变量凭据引用、带内 `account/rateLimits/updated` 配额                         |
-| Antigravity        | 复用 `pamu-adapter-acp` 实现专属 `AcpFlavor`（`agy acp`）                         | 路径+大小+mtime 指纹缓存版本；`--gemini-dir` 隔离；4 种认证与应用内 OAuth；冷启读 `model-catalog-cache.json`；单选+标准表单问答与按需 `agy usage --json`               |
-| OpenCode（仅 2.x） | 本机按需托管 `opencode serve` 或连接远端 HTTP/SSE                                 | 拒收 1.x（`opencode_v1_unsupported`）；按 `(instance_id, executable, env_fingerprint, workspace_mcp_hash, project_trusted)` 隔离进程池；远端 Basic Auth 与登录态探活   |
-| Pi                 | stdio 连接 `pi --mode rpc` 并注入内嵌审批扩展                                     | 禁覆盖 `--mode`/`--extension`/`--session`；登录态探活；四档权限门禁（含路径与链接越界拦截）；原生会话文件跨重启恢复                                                    |
-| 通用 ACP           | 单一 `acp` 适配器（无默认实例），支持 `local` 字面参数与官方 `registry`           | `initialize` 握手动态收敛能力；未知 `session/update` 静默容错；CLI 就绪与三类标准认证解耦；前台启动经 `ProbePreemptionCoordinator` 抢占后台探测                        |
+| Provider           | 接入机制                                                                     | 关键隔离与特色能力                                                                                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code        | 系统 Node.js（`>= 18.14`）运行 `packages/claude-bridge/` TypeScript SDK 桥接 | 三段独立诊断（Node / 桥 / CLI）；`CLAUDE_CONFIG_DIR` 隔离与宿主变量清洗；四档权限、图片/PDF 附件、原生斜杠命令、带内 `rate_limit_event` 配额与 `.claude.json` 手动刷新 |
+| Codex              | stdio JSON-RPC 连接 `codex app-server`                                       | `CODEX_HOME` 与可选 `shadowHomePath` 隔离；四档权限、分页模型目录、图片附件、外部 MCP 环境变量凭据引用、带内 `account/rateLimits/updated` 配额                         |
+| Antigravity        | 复用 `pamu-adapter-acp` 实现专属 `AcpFlavor`（`agy acp`）                    | 路径+大小+mtime 指纹缓存版本；`--gemini-dir` 隔离；4 种认证与应用内 OAuth；冷启读 `model-catalog-cache.json`；单选+标准表单问答与按需 `agy usage --json`               |
+| OpenCode（仅 2.x） | 本机按需托管 `opencode serve` 或连接远端 HTTP/SSE                            | 拒收 1.x（`opencode_v1_unsupported`）；按 `(instance_id, executable, env_fingerprint, workspace_mcp_hash, project_trusted)` 隔离进程池；远端 Basic Auth 与登录态探活   |
+| Pi                 | stdio 连接 `pi --mode rpc` 并注入内嵌审批扩展                                | 禁覆盖 `--mode`/`--extension`/`--session`；登录态探活；四档权限门禁（含路径与链接越界拦截）；原生会话文件跨重启恢复                                                    |
+| 通用 ACP           | 单一 `acp` 适配器（无默认实例），支持 `local` 字面参数与官方 `registry`      | `initialize` 握手动态收敛能力；未知 `session/update` 静默容错；CLI 就绪与三类标准认证解耦；前台启动经 `ProbePreemptionCoordinator` 抢占后台探测                        |
 
 ### 统一适配器操作契约
 

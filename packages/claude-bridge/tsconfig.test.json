@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declarationDir": "${configDir}/.cache/tsc-test/dts",
+    "tsBuildInfoFile": "${configDir}/.cache/tsc-test/tsconfig.tsbuildinfo",
+    "types": ["node", "@types/bun"]
+  },
+  "references": [{ "path": "../contracts" }, { "path": "./tsconfig.json" }],
+  "include": ["test/**/*.ts"]
+}

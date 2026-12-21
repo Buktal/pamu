@@ -10,8 +10,8 @@ import {
   classifyToolKind,
   compactTitle,
   formatPayload,
-} from "../classify";
-import { emit, session } from "../state";
+} from "@/classify";
+import { emit, session } from "@/state";
 
 const MAX_HYDRATED_SUBAGENT_MESSAGES = 100;
 

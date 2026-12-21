@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { handleBridgeCommand } from "../src/commands";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { handleBridgeCommand } from "@/commands";
 import {
   parseBridgeMcpServersObject,
   resolveBridgeRestrictedSettingsPath,
   resolveBridgeSettingSources,
-} from "../src/query";
-import { runtime } from "../src/state";
+} from "@/query";
+import { requireClaudeExecutable, runtime } from "@/state";
 
 // Reads live runtime settings through a call so assertions are not narrowed by earlier assignments.
 function readRuntimeSettings() {
@@ -122,5 +124,50 @@ describe("Claude bridge untrusted workspace settingSources", () => {
       runtime.activeModelId = previousModel;
       runtime.activeReasoningEffort = previousEffort;
     }
+  });
+
+  test("enforces explicit non-empty pathToClaudeCodeExecutable on every SDK query call", () => {
+    expect(() => requireClaudeExecutable(undefined)).toThrow(
+      /Missing explicit Claude executable path/,
+    );
+    expect(() => requireClaudeExecutable("")).toThrow(
+      /Missing explicit Claude executable path/,
+    );
+    expect(() => requireClaudeExecutable("   \t\n  ")).toThrow(
+      /Missing explicit Claude executable path/,
+    );
+    expect(requireClaudeExecutable(" /usr/local/bin/claude ")).toBe(
+      "/usr/local/bin/claude",
+    );
+
+    // Every `query({...})` call under `packages/claude-bridge/src/` must pass explicit `pathToClaudeCodeExecutable`.
+    const srcRoot = resolve(import.meta.dir, "..", "src");
+    const tsFiles: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.name.endsWith(".ts")) {
+          tsFiles.push(full);
+        }
+      }
+    };
+    walk(srcRoot);
+
+    let totalQueryCalls = 0;
+    for (const file of tsFiles) {
+      const source = readFileSync(file, "utf8");
+      const matches = [...source.matchAll(/\bquery\s*\(\s*\{/g)];
+      for (const match of matches) {
+        totalQueryCalls += 1;
+        const snippet = source.slice(
+          match.index ?? 0,
+          (match.index ?? 0) + 600,
+        );
+        expect(snippet).toContain("pathToClaudeCodeExecutable:");
+      }
+    }
+    expect(totalQueryCalls).toBeGreaterThanOrEqual(2);
   });
 });

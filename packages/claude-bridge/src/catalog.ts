@@ -18,6 +18,7 @@ import {
   resolveBridgeRestrictedSettingsPath,
   resolveBridgeSettingSources,
 } from "./query";
+import { requireClaudeExecutable } from "./state";
 
 const STANDALONE_CATALOG_TIMEOUT_MS = 10_000;
 
@@ -113,13 +114,14 @@ export async function probeStandaloneClaudeCatalog(
   const abort = new AbortController();
   const settingSources = resolveBridgeSettingSources();
   const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath();
+  const resolvedExecutable = requireClaudeExecutable(claudeExecutable);
   const handle = query({
     prompt: prompts as AsyncIterable<SDKUserMessage>,
     options: {
       abortController: abort,
       cwd,
       executable: "node",
-      pathToClaudeCodeExecutable: claudeExecutable,
+      pathToClaudeCodeExecutable: resolvedExecutable,
       permissionMode: "default",
       settingSources,
       ...(restrictedSettingsPath ? { settings: restrictedSettingsPath } : {}),

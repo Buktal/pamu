@@ -37,7 +37,7 @@
     "createUpdaterArtifacts": true,
     "category": "DeveloperTool",
     "resources": {
-      "../../../core/adapters/claude/bridge/dist/claude-bridge.mjs": "providers/claude-bridge.mjs"
+      "../.stage/providers/claude-bridge.mjs": "providers/claude-bridge.mjs"
     },
     "icon": [
       "icons/32x32.png",

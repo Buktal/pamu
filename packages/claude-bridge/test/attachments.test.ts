@@ -12,7 +12,7 @@ import {
   CLAUDE_MAX_SESSION_PDF_PAGES,
   countPdfPages,
   readBoundedRegularFile,
-} from "../src/attachments";
+} from "@/attachments";
 
 const tempDirs: string[] = [];
 

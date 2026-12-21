@@ -2,9 +2,9 @@
 // nested parent_tool_use_id trace isolation, interaction origin attribution, and stopTask cancellation.
 import { describe, expect, test } from "bun:test";
 import type { ProviderEvent } from "@pamu/contracts";
-import { emit, runtime } from "../src/state";
-import { ClaudeSubagentTracker } from "../src/subagents";
-import { createTurn } from "../src/turns";
+import { emit, runtime } from "@/state";
+import { ClaudeSubagentTracker } from "@/subagents";
+import { createTurn } from "@/turns";
 
 // Captures emitted JSON lines on process.stdout during a synchronous or async callback.
 async function captureEmitted(

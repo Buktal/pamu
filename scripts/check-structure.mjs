@@ -41,12 +41,13 @@ const EXCLUDED_DIR_NAMES = new Set([
   "dist",
   "target",
   ".cache",
+  ".stage",
 ]);
 const EXCLUDED_REL_DIRS = new Set([
   "packages/contracts",
   "apps/desktop/ui/components/ui",
   "scripts/test",
-  "core/adapters/claude/bridge/test",
+  "packages/claude-bridge/test",
 ]);
 const PROD_EXTENSIONS = new Set([".ts", ".tsx", ".rs", ".js", ".mjs", ".css"]);
 const FORBIDDEN_TS_TEST_FILE =
