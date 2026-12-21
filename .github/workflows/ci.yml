@@ -23,7 +23,6 @@ jobs:
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
       rust: ${{ steps.filter.outputs.rust }}
-      rust_platform_tests: ${{ steps.filter.outputs.rust_platform_tests }}
       docs: ${{ steps.filter.outputs.docs }}
       workflows: ${{ steps.filter.outputs.workflows }}
     steps:
@@ -69,30 +68,6 @@ jobs:
               - 'bun.lock'
               - 'scripts/build-claude-bridge.mjs'
               - 'docker/ci.Dockerfile'
-              - '.github/workflows/ci.yml'
-            rust_platform_tests:
-              - 'core/provider-api/src/util.rs'
-              - 'core/provider-api/src/redaction/**'
-              - 'core/provider-api/src/tests.rs'
-              - 'core/adapters/support/src/process_tree.rs'
-              - 'core/adapters/support/src/process.rs'
-              - 'core/adapters/support/src/path.rs'
-              - 'core/adapters/support/src/tests.rs'
-              - 'core/runtime/src/terminal/**'
-              - 'core/runtime/src/workspace/**'
-              - 'core/runtime/src/workspace_files/**'
-              - 'core/runtime/src/worktrees/**'
-              - 'core/runtime/src/checkpoints/**'
-              - 'core/runtime/src/support/fs_atomic.rs'
-              - 'core/runtime/src/support/tests.rs'
-              - 'apps/desktop/src-tauri/src/lifecycle/**'
-              - 'apps/desktop/src-tauri/src/host_store/**'
-              - 'apps/desktop/src-tauri/src/commands/**'
-              - 'apps/desktop/src-tauri/src/providers/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'rust-toolchain.toml'
-              - '.cargo/**'
               - '.github/workflows/ci.yml'
             docs:
               - 'docs/**'
@@ -407,7 +382,6 @@ jobs:
       - name: Check Rust lints (all targets, workspace lints)
         run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
       - name: Run targeted OS-boundary unit tests
-        if: needs.changes.outputs.rust_platform_tests == 'true'
         shell: bash
         run: |
           set -euo pipefail

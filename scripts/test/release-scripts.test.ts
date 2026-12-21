@@ -1172,9 +1172,9 @@ describe("workflows, packaging config, and release docs invariants", () => {
         }
       >;
     };
-    expect(ciWorkflow.jobs.changes?.outputs?.rust_platform_tests).toContain(
-      "rust_platform_tests",
-    );
+    expect(
+      ciWorkflow.jobs.changes?.outputs?.rust_platform_tests,
+    ).toBeUndefined();
     for (const jobId of ["rust-lint", "rust-test"]) {
       const job = ciWorkflow.jobs[jobId];
       expect(job?.defaults?.run?.shell).toBe("bash");
@@ -1192,12 +1192,9 @@ describe("workflows, packaging config, and release docs invariants", () => {
       "steps.nextest.outcome == 'success'",
     );
     const platformTestsStep = ciWorkflow.jobs["rust-cross-clippy"]?.steps?.find(
-      (step) => step.if?.includes("rust_platform_tests"),
+      (step) => step.run?.includes("cargo test --locked --lib"),
     );
-    expect(platformTestsStep?.if).toContain(
-      "needs.changes.outputs.rust_platform_tests == 'true'",
-    );
-    expect(platformTestsStep?.run).toContain("--lib");
+    expect(platformTestsStep?.if).toBeUndefined();
     expect(platformTestsStep?.run).toContain("pamu-provider-api");
     expect(platformTestsStep?.run).toContain("pamu-adapter-support");
     expect(platformTestsStep?.run).toContain("pamu-agent-runtime");
