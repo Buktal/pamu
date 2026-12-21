@@ -184,20 +184,16 @@ pub(in crate::commands) fn apply_provider_defaults_patch(
     let Some(entry) = settings.provider_instances.get_mut(instance_id) else {
         return;
     };
-    if let Some(mode) = patch.last_permission_mode {
-        entry.last_permission_mode = Some(mode);
+    if let Some(mode_update) = patch.last_permission_mode {
+        entry.last_permission_mode = mode_update;
     }
-    if patch.clear_model_id {
-        entry.last_model_id = None;
-    } else if let Some(model_update) = patch.last_model_id {
+    if let Some(model_update) = patch.last_model_id {
         entry.last_model_id = model_update.and_then(|model_id| {
             let trimmed = model_id.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         });
     }
-    if patch.clear_reasoning_effort {
-        entry.last_reasoning_effort = None;
-    } else if let Some(effort_update) = patch.last_reasoning_effort {
+    if let Some(effort_update) = patch.last_reasoning_effort {
         entry.last_reasoning_effort = effort_update.and_then(|effort| {
             let trimmed = effort.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())

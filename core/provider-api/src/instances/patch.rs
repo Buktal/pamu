@@ -120,7 +120,12 @@ pub struct UpdateProviderInstanceInput {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::util::double_option"
+    )]
+    #[ts(optional, type = "ProviderAccentColor | null")]
     pub accent_color: Option<Option<ProviderAccentColor>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
@@ -297,7 +302,7 @@ pub fn validate_provider_instance_config(instance: &ProviderInstanceConfig) -> R
         if !is_valid_env_var_name(&entry.name) {
             return Err(format!("环境变量名无效：{}", entry.name));
         }
-        if !env_names.insert(entry.name.as_str()) {
+        if !env_names.insert(entry.name.to_ascii_uppercase()) {
             return Err(format!("存在重复的环境变量：{}", entry.name));
         }
         if entry.sensitive {
@@ -309,8 +314,20 @@ pub fn validate_provider_instance_config(instance: &ProviderInstanceConfig) -> R
             {
                 return Err("敏感环境变量凭据引用无效".into());
             }
-        } else if entry.secret_ref.is_some() {
-            return Err("非敏感环境变量不应携带凭据引用".into());
+        } else {
+            if entry.secret_ref.is_some() {
+                return Err("非敏感环境变量不应携带凭据引用".into());
+            }
+            if entry
+                .value
+                .as_deref()
+                .is_some_and(|v| v.contains('\0') || v.len() > 8192)
+            {
+                return Err(format!(
+                    "环境变量值包含非法字符或超过长度上限：{}",
+                    entry.name
+                ));
+            }
         }
     }
     if !is_valid_optional_text(instance.last_model_id.as_deref(), 256) {

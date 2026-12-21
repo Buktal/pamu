@@ -4,12 +4,39 @@
 //! and canonical path containment.
 
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
+
+/// Serde module distinguishing omitted JSON keys (`None`), explicit `null` (`Some(None)`),
+/// and concrete values (`Some(Some(T))`) across patch DTOs.
+pub mod double_option {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// Serializes `Some(inner)` so `Some(None)` emits explicit `null` when paired with `skip_serializing_if`.
+    pub fn serialize<T, S>(value: &Option<Option<T>>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        T: Serialize,
+        S: Serializer,
+    {
+        match value {
+            Some(inner) => inner.serialize(serializer),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    /// Deserializes a JSON patch field preserving explicit `null` as `Some(None)`.
+    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+    where
+        T: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Option::<T>::deserialize(deserializer).map(Some)
+    }
+}
 
 /// Windows `CreateProcess` flag (`CREATE_NO_WINDOW`) suppressing transient console windows
 /// when spawning background CLI subprocesses.
@@ -71,7 +98,7 @@ pub fn is_native_inline_image(mime_type: &str) -> bool {
 }
 
 /// Verifies that a canonical target path stays strictly inside `canonical_root` without matching sibling prefixes.
-/// Applies case-insensitive prefix matching on Windows while requiring a path separator boundary.
+/// Applies case-insensitive, separator-normalized matching on Windows after stripping `\\?\` verbatim prefixes.
 pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool {
     #[cfg(not(windows))]
     {
@@ -79,23 +106,19 @@ pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool
     }
     #[cfg(windows)]
     {
-        if candidate.starts_with(canonical_root) {
-            return true;
-        }
-        let root_str = canonical_root
-            .to_string_lossy()
-            .trim_end_matches(['\\', '/'])
-            .to_lowercase();
-        let cand_str = candidate
-            .to_string_lossy()
-            .trim_end_matches(['\\', '/'])
-            .to_lowercase();
-        if cand_str == root_str {
-            return true;
-        }
-        cand_str
-            .strip_prefix(&root_str)
-            .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
+        let normalize = |path: &Path| {
+            dunce::simplified(path)
+                .to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase()
+        };
+        let root_str = normalize(canonical_root);
+        let cand_str = normalize(candidate);
+        cand_str == root_str
+            || cand_str
+                .strip_prefix(&root_str)
+                .is_some_and(|rest| rest.starts_with('\\'))
     }
 }
 
@@ -105,7 +128,7 @@ pub fn canonicalize_future_path(path: &Path) -> io::Result<PathBuf> {
     let mut cursor = absolute.as_path();
     let mut tail = Vec::new();
     loop {
-        match fs::canonicalize(cursor) {
+        match dunce::canonicalize(cursor) {
             Ok(mut resolved) => {
                 for component in tail.into_iter().rev() {
                     if component == ".." {

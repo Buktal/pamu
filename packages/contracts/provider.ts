@@ -82,12 +82,12 @@ export type ExecutionPlan = { explanation: string | null, steps: Array<PlanStep>
  * Persisted, secret-free authentication configuration for remote external MCP transports.
  * Reserves an `oauth2` discriminated variant for future OAuth 2.1 interactive authorization.
  */
-export type ExternalMcpAuthConfig = { "kind": "none" } | { "kind": "bearer", tokenSecretRef: string | null, } | { "kind": "custom_headers" } | { "kind": "o_auth2", clientId: string | null, authorizationUrl: string | null, tokenUrl: string | null, scopes: Array<string>, };
+export type ExternalMcpAuthConfig = { "kind": "none" } | { "kind": "bearer", tokenSecretRef: string | null, } | { "kind": "custom_headers" } | { "kind": "oauth2", clientId: string | null, authorizationUrl: string | null, tokenUrl: string | null, scopes: Array<string>, };
 
 /**
  * Authentication patch payload accepted when creating or updating a remote external MCP server.
  */
-export type ExternalMcpAuthPatch = { "kind": "none" } | { "kind": "bearer", token: SecretFieldPatch, } | { "kind": "custom_headers" } | { "kind": "o_auth2", clientId: string | null, authorizationUrl: string | null, tokenUrl: string | null, scopes: Array<string>, };
+export type ExternalMcpAuthPatch = { "kind": "none" } | { "kind": "bearer", token: SecretFieldPatch, } | { "kind": "custom_headers" } | { "kind": "oauth2", clientId: string | null, authorizationUrl: string | null, tokenUrl: string | null, scopes: Array<string>, };
 
 /**
  * Persisted HTTP header entry on a remote external MCP server.
@@ -381,7 +381,7 @@ export type UpdateExternalMcpServerInput = { id: string, name?: string | null, e
 /**
  * Request payload for updating an existing provider instance via host IPC.
  */
-export type UpdateProviderInstanceInput = { id: string, displayName?: string | null, accentColor?: ProviderAccentColor | null | null, enabled?: boolean | null, environment?: Array<ProviderEnvVarPatch> | null, config?: ProviderDriverConfig | null, apiKey?: SecretFieldPatch | null, serverPassword?: SecretFieldPatch | null, };
+export type UpdateProviderInstanceInput = { id: string, displayName?: string | null, accentColor?: ProviderAccentColor | null, enabled?: boolean | null, environment?: Array<ProviderEnvVarPatch> | null, config?: ProviderDriverConfig | null, apiKey?: SecretFieldPatch | null, serverPassword?: SecretFieldPatch | null, };
 
 /**
  * Lightweight structured reference pointing to a validated file or directory inside the thread workspace.

@@ -83,15 +83,4 @@ pub const WORKSPACE_DIRS_CHANGED_EVENT: &str = "pamu://workspace-dirs-changed";
 /// Tauri event channel carrying managed worktree creation progress and terminal outcomes.
 pub const WORKTREE_CREATION_PROGRESS_EVENT: &str = "pamu://worktree-creation-progress";
 
-/// Serde module distinguishing omitted JSON keys (`None`), explicit `null` (`Some(None)`),
-/// and concrete values (`Some(Some(T))`) via `#[serde(with = "...")]` without `ts-rs` warnings.
-pub(crate) mod double_option {
-    /// Deserializes a JSON patch field preserving explicit `null` as `Some(None)`.
-    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-    where
-        T: serde::Deserialize<'de>,
-        D: serde::Deserializer<'de>,
-    {
-        serde::Deserialize::deserialize(deserializer).map(Some)
-    }
-}
+pub(crate) use pamu_provider_api::util::double_option;

@@ -12,7 +12,7 @@ use crate::{CONTRACTS_FILE, ProviderEnvVarPatch, SecretFieldPatch};
 use super::{ExternalMcpServerConfig, default_true};
 
 /// Patch payload describing one HTTP header entry during external MCP server creation or update.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ExternalMcpHeaderPatch {
@@ -23,6 +23,24 @@ pub struct ExternalMcpHeaderPatch {
     pub value: Option<String>,
     #[serde(default)]
     pub secret: SecretFieldPatch,
+}
+
+impl fmt::Debug for ExternalMcpHeaderPatch {
+    /// Formats header patches without ever printing sensitive plaintext values.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExternalMcpHeaderPatch")
+            .field("name", &self.name)
+            .field("sensitive", &self.sensitive)
+            .field(
+                "value",
+                &self
+                    .sensitive
+                    .then_some("[REDACTED]")
+                    .or(self.value.as_deref()),
+            )
+            .field("secret", &self.secret)
+            .finish()
+    }
 }
 
 /// Authentication patch payload accepted when creating or updating a remote external MCP server.
@@ -38,7 +56,7 @@ pub enum ExternalMcpAuthPatch {
         token: SecretFieldPatch,
     },
     CustomHeaders,
-    #[serde(rename_all = "camelCase")]
+    #[serde(rename = "oauth2", rename_all = "camelCase")]
     OAuth2 {
         #[serde(default)]
         client_id: Option<String>,
@@ -283,14 +301,7 @@ pub fn compute_external_mcp_fingerprint(servers: &[ResolvedExternalMcpServer]) -
             }
         }
     }
-    hasher
-        .finalize()
-        .iter()
-        .fold(String::with_capacity(64), |mut acc, b| {
-            use std::fmt::Write as _;
-            let _ = write!(acc, "{b:02x}");
-            acc
-        })
+    crate::util::format_hex_lower(&hasher.finalize())
 }
 
 /// Typed failure returned by `ExternalMcpResolver::resolve_for_connection` when hydration fails.

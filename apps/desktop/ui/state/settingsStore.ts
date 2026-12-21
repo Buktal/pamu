@@ -322,16 +322,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
           ? { lastPermissionMode: defaults.lastPermissionMode }
           : {}),
         ...(defaults.lastModelId !== undefined
-          ? {
-              lastModelId: defaults.lastModelId,
-              clearModelId: defaults.lastModelId === null,
-            }
+          ? { lastModelId: defaults.lastModelId }
           : {}),
         ...(defaults.lastReasoningEffort !== undefined
-          ? {
-              lastReasoningEffort: defaults.lastReasoningEffort,
-              clearReasoningEffort: defaults.lastReasoningEffort === null,
-            }
+          ? { lastReasoningEffort: defaults.lastReasoningEffort }
           : {}),
       },
     }),

@@ -236,3 +236,55 @@ fn session_ops_protocol_commands_events_and_interaction_origin_construct_cleanly
         Some("Explorer")
     );
 }
+
+/// Verifies question answer validation rejects duplicate choice IDs and mismatched empty variants,
+/// and canonical root containment normalizes Windows verbatim prefixes and separators.
+#[test]
+fn question_validation_and_canonical_root_containment_hold() {
+    use crate::{Question, QuestionAnswer};
+
+    let choice_q = Question {
+        id: "q1".into(),
+        options: vec![InteractionOption {
+            id: "a".into(),
+            label: "A".into(),
+            description: None,
+        }],
+        multiple: true,
+        allows_text: false,
+        required: false,
+        max_items: Some(1),
+        ..Question::default()
+    };
+    assert!(!choice_q.accepts_answer(Some(&QuestionAnswer::Choices {
+        option_ids: vec!["a".into(), "a".into()],
+    })));
+    assert!(!choice_q.accepts_answer(Some(&QuestionAnswer::Text {
+        text: String::new(),
+    })));
+    assert!(choice_q.accepts_answer(None));
+
+    let text_only_q = Question {
+        id: "q2".into(),
+        allows_text: true,
+        required: false,
+        ..Question::default()
+    };
+    assert!(!text_only_q.accepts_answer(Some(&QuestionAnswer::Choices {
+        option_ids: Vec::new(),
+    })));
+
+    #[cfg(windows)]
+    {
+        use crate::util::is_within_canonical_root;
+        use std::path::Path;
+        assert!(is_within_canonical_root(
+            Path::new(r"\\?\C:\Data"),
+            Path::new(r"C:/data/sub/file.db"),
+        ));
+        assert!(!is_within_canonical_root(
+            Path::new(r"C:\Data"),
+            Path::new(r"C:\Data2\file.db"),
+        ));
+    }
+}

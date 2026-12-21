@@ -243,21 +243,17 @@ export function applySettingsPatch(
         ...(patch.providerDefaults.lastPermissionMode !== undefined
           ? { lastPermissionMode: patch.providerDefaults.lastPermissionMode }
           : {}),
-        ...(patch.providerDefaults.clearModelId
-          ? { lastModelId: null }
-          : patch.providerDefaults.lastModelId !== undefined
-            ? {
-                lastModelId: patch.providerDefaults.lastModelId?.trim() || null,
-              }
-            : {}),
-        ...(patch.providerDefaults.clearReasoningEffort
-          ? { lastReasoningEffort: null }
-          : patch.providerDefaults.lastReasoningEffort !== undefined
-            ? {
-                lastReasoningEffort:
-                  patch.providerDefaults.lastReasoningEffort?.trim() || null,
-              }
-            : {}),
+        ...(patch.providerDefaults.lastModelId !== undefined
+          ? {
+              lastModelId: patch.providerDefaults.lastModelId?.trim() || null,
+            }
+          : {}),
+        ...(patch.providerDefaults.lastReasoningEffort !== undefined
+          ? {
+              lastReasoningEffort:
+                patch.providerDefaults.lastReasoningEffort?.trim() || null,
+            }
+          : {}),
       };
     }
   }

@@ -245,27 +245,21 @@ pub struct ProviderPathPatch {
 }
 
 /// Per-provider last successful turn defaults updated only after a turn submits cleanly.
-/// Supports both explicit JSON `null` (`Some(None)`) and legacy `clear*` booleans to reset seeds back to default.
+/// Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct ProviderDefaultsPatch {
     pub provider: String,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub last_permission_mode: Option<PermissionMode>,
+    #[serde(default, with = "double_option")]
+    #[ts(optional = nullable, as = "Option<PermissionMode>")]
+    pub last_permission_mode: Option<Option<PermissionMode>>,
     #[serde(default, with = "double_option")]
     #[ts(optional, type = "string | null")]
     pub last_model_id: Option<Option<String>>,
     #[serde(default, with = "double_option")]
     #[ts(optional, type = "string | null")]
     pub last_reasoning_effort: Option<Option<String>>,
-    #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
-    pub clear_model_id: bool,
-    #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
-    pub clear_reasoning_effort: bool,
 }
 
 /// Partial update sent by the UI when the user changes preferences or provider CLI overrides.

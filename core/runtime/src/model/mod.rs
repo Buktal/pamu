@@ -122,10 +122,10 @@ pub struct ThreadExecutionSettingsPatch {
     #[serde(default)]
     #[ts(optional)]
     pub permission_mode: Option<PermissionMode>,
-    #[serde(default, with = "crate::host_contracts::double_option")]
+    #[serde(default, with = "pamu_provider_api::util::double_option")]
     #[ts(optional, type = "string | null")]
     pub model_id: Option<Option<String>>,
-    #[serde(default, with = "crate::host_contracts::double_option")]
+    #[serde(default, with = "pamu_provider_api::util::double_option")]
     #[ts(optional, type = "string | null")]
     pub reasoning_effort: Option<Option<String>>,
 }

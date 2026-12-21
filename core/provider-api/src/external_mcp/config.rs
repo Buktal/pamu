@@ -98,7 +98,7 @@ pub enum ExternalMcpAuthConfig {
         token_secret_ref: Option<String>,
     },
     CustomHeaders,
-    #[serde(rename_all = "camelCase")]
+    #[serde(rename = "oauth2", rename_all = "camelCase")]
     OAuth2 {
         #[serde(default)]
         client_id: Option<String>,
@@ -340,7 +340,12 @@ fn validate_stdio_transport(
     env: &[ProviderEnvVarEntry],
 ) -> Result<(), String> {
     let trimmed_cmd = command.trim();
-    if trimmed_cmd.is_empty() || trimmed_cmd.contains('\0') || trimmed_cmd.contains('\n') {
+    if trimmed_cmd.is_empty()
+        || trimmed_cmd.len() > 1024
+        || trimmed_cmd.contains('\0')
+        || trimmed_cmd.contains('\n')
+        || trimmed_cmd.contains('\r')
+    {
         return Err("Stdio external MCP server command must be non-empty".into());
     }
     if args.len() > MAX_EXTERNAL_MCP_ARGS {
@@ -348,11 +353,14 @@ fn validate_stdio_transport(
             "External MCP server args cannot exceed {MAX_EXTERNAL_MCP_ARGS}"
         ));
     }
-    if args.iter().any(|arg| arg.contains('\0')) {
-        return Err("External MCP server argument contains NUL byte".into());
+    if args
+        .iter()
+        .any(|arg| arg.contains('\0') || arg.len() > 4096)
+    {
+        return Err("External MCP server argument contains NUL byte or exceeds max length".into());
     }
     if let Some(dir) = cwd
-        && (dir.contains('\0') || dir.contains('\n') || dir.contains('\r'))
+        && (dir.len() > 4096 || dir.contains('\0') || dir.contains('\n') || dir.contains('\r'))
     {
         return Err("External MCP server cwd contains invalid control characters".into());
     }
@@ -384,11 +392,23 @@ fn validate_stdio_transport(
             {
                 return Err(format!("Invalid secretRef on env var {}", entry.name));
             }
-        } else if entry.secret_ref.is_some() {
-            return Err(format!(
-                "Non-sensitive env var {} must not carry secretRef",
-                entry.name
-            ));
+        } else {
+            if entry.secret_ref.is_some() {
+                return Err(format!(
+                    "Non-sensitive env var {} must not carry secretRef",
+                    entry.name
+                ));
+            }
+            if entry
+                .value
+                .as_deref()
+                .is_some_and(|v| v.contains('\0') || v.len() > 8192)
+            {
+                return Err(format!(
+                    "Non-sensitive env var {} contains NUL byte or exceeds max length",
+                    entry.name
+                ));
+            }
         }
     }
     Ok(())
@@ -401,14 +421,18 @@ fn validate_remote_transport(
     auth: &ExternalMcpAuthConfig,
 ) -> Result<(), String> {
     let trimmed = url.trim();
+    let parsed_url = url::Url::parse(trimmed).ok();
+    let valid_remote_url = parsed_url
+        .as_ref()
+        .is_some_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host());
     if trimmed.is_empty()
         || trimmed.len() > MAX_EXTERNAL_MCP_URL_LEN
         || trimmed.contains('\0')
         || trimmed.contains('\n')
         || trimmed.contains('\r')
-        || !(trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        || !valid_remote_url
     {
-        return Err("Remote external MCP URL must start with http:// or https://".into());
+        return Err("Remote external MCP URL must be a valid http:// or https:// URL".into());
     }
     if headers.len() > MAX_EXTERNAL_MCP_HEADERS {
         return Err(format!(
@@ -442,13 +466,11 @@ fn validate_remote_transport(
                     entry.name
                 ));
             }
-            if entry
-                .value
-                .as_deref()
-                .is_some_and(|v| v.contains('\r') || v.contains('\n') || v.contains('\0'))
-            {
+            if entry.value.as_deref().is_some_and(|v| {
+                v.len() > 8192 || v.contains('\r') || v.contains('\n') || v.contains('\0')
+            }) {
                 return Err(format!(
-                    "Header {} contains invalid CR/LF characters",
+                    "Header {} contains invalid CR/LF characters or exceeds max length",
                     entry.name
                 ));
             }

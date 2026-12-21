@@ -83,7 +83,7 @@ fn match_absolute_path_at(rest: &str, prev: Option<u8>) -> Option<usize> {
 }
 
 /// Returns true when the preceding byte permits the start of a POSIX absolute path token.
-/// Excludes alphanumerics and URL syntax (`scheme:`, `//`, `?`, `&`, `=`) so links stay intact.
+/// Excludes alphanumerics and URL syntax (`scheme:`, `//`, `?`, `&`) so links stay intact while permitting `cwd=/path`.
 fn is_posix_path_boundary(prev: Option<u8>) -> bool {
     prev.is_none_or(|byte| {
         !byte.is_ascii_alphanumeric() && !matches!(byte, b'/' | b':' | b'.' | b'?' | b'&')
@@ -102,17 +102,23 @@ fn is_drive_path_boundary(prev: Option<u8>) -> bool {
     })
 }
 
-/// Matches a Windows drive-letter absolute path (`C:\...` or `C:/...`).
+/// Matches a Windows drive-letter absolute path (`C:\...`, `C:/...`, or JSON/Debug-escaped `C:\\...`).
 fn match_drive_path(rest: &str, enclosing_quote: Option<u8>) -> Option<usize> {
-    let first_after = rest[3..].chars().next()?;
+    let bytes = rest.as_bytes();
+    let sep_end = if bytes[2] == b'\\' && bytes.get(3) == Some(&b'\\') {
+        4
+    } else {
+        3
+    };
+    let first_after = rest[sep_end..].chars().next()?;
     if matches!(first_after, '\\' | '/') || !is_path_char(first_after) {
         return None;
     }
-    if let Some(end) = match_quoted_span(rest, 3, enclosing_quote) {
+    if let Some(end) = match_quoted_span(rest, sep_end, enclosing_quote) {
         return Some(end);
     }
-    let bridge_backslash_spaces = rest.as_bytes()[2] == b'\\';
-    consume_unquoted_path(rest, 3, bridge_backslash_spaces)
+    let bridge_backslash_spaces = bytes[2] == b'\\';
+    consume_unquoted_path(rest, sep_end, bridge_backslash_spaces)
 }
 
 /// Matches a multi-segment POSIX absolute path (`/a/b...`), rejecting single-segment slash
@@ -129,16 +135,26 @@ fn match_posix_path(rest: &str, enclosing_quote: Option<u8>) -> Option<usize> {
     inner.contains('/').then_some(end)
 }
 
-/// Matches Win32 extended-prefix (`\\?\C:\...`, `\\?\UNC\server\share...`) and plain UNC
-/// (`\\server\share...`) paths, including bare share roots without a trailing subpath.
+/// Matches Win32 extended-prefix (`\\?\C:\...`, `\\?\UNC\server\share...`), plain UNC
+/// (`\\server\share...`), and JSON/Debug-escaped UNC (`\\\\server\\share...`) paths.
 fn match_unc_path(rest: &str, enclosing_quote: Option<u8>) -> Option<usize> {
-    if let Some(after_prefix) = rest.strip_prefix(r"\\?\") {
-        // Extended UNC prefix: `\\?\UNC\server\share[\...]` (ASCII case-insensitive `UNC\`).
-        if after_prefix.len() >= 4
-            && after_prefix[..3].eq_ignore_ascii_case("UNC")
-            && after_prefix.as_bytes()[3] == b'\\'
+    let (escaped, prefix_len) = if rest.starts_with(r"\\\\") {
+        (true, 4)
+    } else {
+        (false, 2)
+    };
+    let body = &rest[prefix_len..];
+    let ext_sep = if escaped { r"?\\" } else { r"?\" };
+    if let Some(after_prefix) = body.strip_prefix(ext_sep) {
+        let sep_len = if escaped { 2 } else { 1 };
+        let unc_sep = if escaped { b"\\\\" as &[u8] } else { b"\\" };
+        // Extended UNC prefix: `\\?\UNC\server\share[\...]` (ASCII case-insensitive `UNC`).
+        if after_prefix.len() >= 3 + sep_len
+            && after_prefix.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
+            && after_prefix.as_bytes()[3..3 + sep_len] == *unc_sep
         {
-            let share_end = consume_server_and_share(rest, r"\\?\UNC\".len())?;
+            let share_start = prefix_len + ext_sep.len() + 3 + sep_len;
+            let share_end = consume_server_and_share(rest, share_start, escaped)?;
             return Some(extend_unc_tail(rest, share_end, enclosing_quote));
         }
         // Extended drive prefix: `\\?\C:\[...]` or `\\?\C:/[...]`.
@@ -148,23 +164,28 @@ fn match_unc_path(rest: &str, enclosing_quote: Option<u8>) -> Option<usize> {
             && bytes[1] == b':'
             && matches!(bytes[2], b'\\' | b'/')
         {
-            let root_end = r"\\?\C:\".len();
+            let drive_sep = if bytes[2] == b'\\' && bytes.get(3) == Some(&b'\\') {
+                2
+            } else {
+                1
+            };
+            let root_end = prefix_len + ext_sep.len() + 2 + drive_sep;
             return Some(extend_unc_tail(rest, root_end, enclosing_quote));
         }
         return None;
     }
-    let share_end = consume_server_and_share(rest, 2)?;
+    let share_end = consume_server_and_share(rest, prefix_len, escaped)?;
     Some(extend_unc_tail(rest, share_end, enclosing_quote))
 }
 
-/// Consumes `<server>\<share>` starting at `start`, returning the byte offset immediately
-/// after `<share>` when both segments are non-empty.
-fn consume_server_and_share(rest: &str, start: usize) -> Option<usize> {
+/// Consumes `<server>\<share>` (or escaped `<server>\\<share>`) starting at `start`.
+fn consume_server_and_share(rest: &str, start: usize, escaped: bool) -> Option<usize> {
     let server_end = consume_segment(rest, start);
-    if server_end == start || rest.as_bytes().get(server_end) != Some(&b'\\') {
+    let sep = if escaped { b"\\\\" as &[u8] } else { b"\\" };
+    if server_end == start || rest.as_bytes().get(server_end..server_end + sep.len()) != Some(sep) {
         return None;
     }
-    let share_start = server_end + 1;
+    let share_start = server_end + sep.len();
     let share_end = consume_segment(rest, share_start);
     (share_end > share_start).then_some(share_end)
 }

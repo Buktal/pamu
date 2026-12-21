@@ -138,7 +138,12 @@ mod secrets {
         let raw = concat!(
             "Error: Basic authentication failed for realm; ",
             "Authorization: Basic dXNlcjpwYXNz and Basic alice:topsecret; ",
-            "{\n  \"token\":\n    \"sk-multiline-secret-987654\"\n}"
+            "{\n  \"token\":\n    \"multiline_raw_secret_987654\"\n} ",
+            r#"{\"api_key\":\"escaped_json_secret_abc\"}"#,
+            " ",
+            r#"{"access_tokens": ["at_trunc_1", "at_trunc_2""#,
+            " Invalid JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart12345.",
+            " Invalid key AKIAIOSFODNN7EXAMPLE. Invalid token npm_1234567890abcdef1234."
         );
         let redacted = redact_secrets(raw);
         assert!(
@@ -149,12 +154,22 @@ mod secrets {
             redacted.contains("Authorization: Basic [REDACTED] and Basic [REDACTED]"),
             "Basic credential tokens must still be redacted: {redacted}"
         );
-        assert!(
-            !redacted.contains("dXNlcjpwYXNz")
-                && !redacted.contains("alice:topsecret")
-                && !redacted.contains("sk-multiline-secret-987654"),
-            "credential tokens and multi-line JSON secret leaked: {redacted}"
-        );
+        for leaked in [
+            "dXNlcjpwYXNz",
+            "alice:topsecret",
+            "multiline_raw_secret_987654",
+            "escaped_json_secret_abc",
+            "at_trunc_1",
+            "at_trunc_2",
+            "eyJhbGciOiJIUzI1NiJ9",
+            "AKIAIOSFODNN7EXAMPLE",
+            "npm_1234567890abcdef1234",
+        ] {
+            assert!(
+                !redacted.contains(leaked),
+                "secret token `{leaked}` leaked: {redacted}"
+            );
+        }
     }
 }
 
@@ -178,6 +193,17 @@ mod paths {
         assert_eq!(
             redact_absolute_paths(unquoted_spaced),
             "failed to open [PATH] for reading"
+        );
+        // Extended-prefix followed by multi-byte UTF-8 must never panic on char boundary.
+        assert_eq!(redact_absolute_paths(r"\\?\🚀"), r"\\?\🚀");
+        // JSON/Debug-escaped Windows drive and UNC paths must be redacted cleanly.
+        assert_eq!(
+            redact_absolute_paths(r#"{"path":"C:\\Users\\Alice\\AppData\\settings.json"}"#),
+            r#"{"path":"[PATH]"}"#
+        );
+        assert_eq!(
+            redact_absolute_paths(r#""\\\\FILESERVER\\shared\\secret.txt""#),
+            r#""[PATH]""#
         );
 
         // Non-ASCII (CJK) Windows path segments are fully redacted without leaking usernames.

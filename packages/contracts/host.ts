@@ -186,9 +186,9 @@ export type ProviderAuthChangedEvent = { instanceId: string, driver: string, };
 
 /**
  * Per-provider last successful turn defaults updated only after a turn submits cleanly.
- * Supports both explicit JSON `null` (`Some(None)`) and legacy `clear*` booleans to reset seeds back to default.
+ * Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
  */
-export type ProviderDefaultsPatch = { provider: string, lastPermissionMode?: PermissionMode | null, lastModelId?: string | null, lastReasoningEffort?: string | null, clearModelId?: boolean, clearReasoningEffort?: boolean, };
+export type ProviderDefaultsPatch = { provider: string, lastPermissionMode?: PermissionMode | null, lastModelId?: string | null, lastReasoningEffort?: string | null, };
 
 /**
  * Single-provider executable path update sent from the UI to persist or reset a CLI override.

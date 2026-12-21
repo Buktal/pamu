@@ -602,10 +602,32 @@ fn double_option_patches_preserve_omitted_vs_null_semantics() {
         serde_json::from_str(r#"{"terminalShell": null}"#).unwrap();
     assert_eq!(settings_cleared.terminal_shell, Some(None));
 
-    let defaults_cleared: ProviderDefaultsPatch =
-        serde_json::from_str(r#"{"provider": "codex", "lastModelId": null}"#).unwrap();
+    let defaults_cleared: ProviderDefaultsPatch = serde_json::from_str(
+        r#"{"provider": "codex", "lastPermissionMode": null, "lastModelId": null}"#,
+    )
+    .unwrap();
+    assert_eq!(defaults_cleared.last_permission_mode, Some(None));
     assert_eq!(defaults_cleared.last_model_id, Some(None));
     assert_eq!(defaults_cleared.last_reasoning_effort, None);
+
+    let accent_omitted: pamu_provider_api::UpdateProviderInstanceInput =
+        serde_json::from_str(r#"{"id": "claude"}"#).unwrap();
+    assert_eq!(accent_omitted.accent_color, None);
+    let accent_cleared: pamu_provider_api::UpdateProviderInstanceInput =
+        serde_json::from_str(r#"{"id": "claude", "accentColor": null}"#).unwrap();
+    assert_eq!(accent_cleared.accent_color, Some(None));
+
+    let oauth = pamu_provider_api::ExternalMcpAuthConfig::OAuth2 {
+        client_id: None,
+        authorization_url: None,
+        token_url: None,
+        scopes: Vec::new(),
+    };
+    assert!(
+        serde_json::to_string(&oauth)
+            .unwrap()
+            .contains(r#""kind":"oauth2""#)
+    );
 }
 
 /// Verifies wire JSON serialization format for desktop host enums and tagged events.

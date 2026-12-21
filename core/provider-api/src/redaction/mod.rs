@@ -93,7 +93,11 @@ fn redact_url_credentials(input: &str) -> String {
         let after_scheme = &rest[authority_start..];
         let authority_end = after_scheme
             .find(|ch: char| {
-                ch.is_whitespace() || matches!(ch, '/' | '?' | '#' | '"' | '\'' | ')' | '>' | ']')
+                ch.is_whitespace()
+                    || matches!(
+                        ch,
+                        '/' | '?' | '#' | '"' | '\'' | ')' | '>' | ']' | ',' | ';' | '}'
+                    )
             })
             .unwrap_or(after_scheme.len());
         let authority = &after_scheme[..authority_end];
@@ -303,11 +307,15 @@ fn redact_known_key_tokens(input: &str) -> String {
 
     while idx < bytes.len() {
         if is_secret_token_byte(bytes[idx]) && (idx == 0 || !is_secret_token_byte(bytes[idx - 1])) {
-            let token_end = idx
+            let mut token_end = idx
                 + input[idx..]
                     .bytes()
                     .take_while(|b| is_secret_token_byte(*b))
                     .count();
+            // Exclude trailing sentence periods so `... AKIA... .` or `... <jwt>.` still matches.
+            while token_end > idx && bytes[token_end - 1] == b'.' {
+                token_end -= 1;
+            }
             let token = &input[idx..token_end];
             if is_known_secret_token(token) {
                 out.push_str(REDACTED_MARKER);
@@ -431,15 +439,18 @@ fn is_allowlisted_token_count_key(compact: &str) -> bool {
     false
 }
 
-/// Locates the value span immediately following a key and `=` or `:` delimiter, handling quotes and JSON containers.
+/// Locates the value span immediately following a key and `=` or `:` delimiter, handling quotes,
+/// JSON-escaped quotes, indented multiline JSON/YAML values, and JSON containers (fail-closed on truncation).
 fn locate_assigned_value(
     input: &str,
     mut cursor: usize,
     preceded_by_query: bool,
 ) -> Option<(usize, usize)> {
     let bytes = input.as_bytes();
-    // Allow an optional closing quote around a JSON key name before `:`.
-    if cursor < bytes.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
+    // Allow an optional closing quote (or JSON-escaped `\"`) around a key name before `:`.
+    if bytes.get(cursor..cursor + 2) == Some(b"\\\"") {
+        cursor += 2;
+    } else if cursor < bytes.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
         cursor += 1;
     }
     while cursor < bytes.len() && (bytes[cursor] == b' ' || bytes[cursor] == b'\t') {
@@ -448,12 +459,46 @@ fn locate_assigned_value(
     if cursor >= bytes.len() || (bytes[cursor] != b'=' && bytes[cursor] != b':') {
         return None;
     }
+    let sep = bytes[cursor];
     cursor += 1;
     while cursor < bytes.len() && (bytes[cursor] == b' ' || bytes[cursor] == b'\t') {
         cursor += 1;
     }
+    // Support multiline JSON/YAML values where `:` is followed by a newline and indentation.
+    if sep == b':' && matches!(bytes.get(cursor), Some(b'\r' | b'\n')) {
+        let mut next = cursor;
+        if bytes.get(next) == Some(&b'\r') {
+            next += 1;
+        }
+        if bytes.get(next) == Some(&b'\n') {
+            next += 1;
+        }
+        let indent_start = next;
+        while next < bytes.len() && (bytes[next] == b' ' || bytes[next] == b'\t') {
+            next += 1;
+        }
+        if next > indent_start && next < bytes.len() && !matches!(bytes[next], b'\r' | b'\n') {
+            cursor = next;
+        }
+    }
     if cursor >= bytes.len() {
         return None;
+    }
+
+    if bytes.get(cursor..cursor + 2) == Some(b"\\\"") {
+        let val_start = cursor + 2;
+        let mut end = val_start;
+        while end < bytes.len() && bytes[end] != b'\n' && bytes[end] != b'\r' {
+            if bytes.get(end..end + 2) == Some(b"\\\"") {
+                break;
+            }
+            if bytes[end] == b'\\' && end + 1 < bytes.len() {
+                end += 2;
+                continue;
+            }
+            end += 1;
+        }
+        return Some((val_start, end));
     }
 
     if bytes[cursor] == b'"' || bytes[cursor] == b'\'' {
@@ -471,9 +516,9 @@ fn locate_assigned_value(
         return Some((val_start, end));
     }
 
-    if (bytes[cursor] == b'[' || bytes[cursor] == b'{')
-        && let Some(end) = scan_balanced_container(bytes, cursor)
-    {
+    if bytes[cursor] == b'[' || bytes[cursor] == b'{' {
+        let end = scan_balanced_container(bytes, cursor)
+            .unwrap_or_else(|| input.floor_char_boundary((cursor + 4096).min(bytes.len())));
         return Some((cursor, end));
     }
 

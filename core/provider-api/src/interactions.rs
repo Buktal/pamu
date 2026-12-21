@@ -91,12 +91,12 @@ impl Question {
         match answer {
             None => !self.required,
             Some(QuestionAnswer::Text { text }) => {
+                if !self.allows_text {
+                    return false;
+                }
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
                     return !self.required;
-                }
-                if !self.allows_text {
-                    return false;
                 }
                 match self.text_format.unwrap_or(QuestionTextFormat::Text) {
                     QuestionTextFormat::Text => true,
@@ -113,6 +113,9 @@ impl Question {
                 }
             }
             Some(QuestionAnswer::Choices { option_ids }) => {
+                if self.options.is_empty() {
+                    return false;
+                }
                 if option_ids.is_empty() {
                     return !self.required && self.min_items.unwrap_or(0) == 0;
                 }
@@ -128,9 +131,13 @@ impl Question {
                 let unique_count = option_ids
                     .iter()
                     .collect::<std::collections::HashSet<_>>()
-                    .len() as u32;
-                self.min_items.is_none_or(|lo| unique_count >= lo)
-                    && self.max_items.is_none_or(|hi| unique_count <= hi)
+                    .len();
+                if unique_count != option_ids.len() {
+                    return false;
+                }
+                let count = unique_count as u32;
+                self.min_items.is_none_or(|lo| count >= lo)
+                    && self.max_items.is_none_or(|hi| count <= hi)
             }
         }
     }
