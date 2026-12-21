@@ -83,7 +83,8 @@ const FRONTEND_GLOBAL_FILES = new Set([
   "biome.json",
   "commitlint.config.mjs",
   "tsconfig.json",
-  "tsconfig.base.json",
+  "packages/tsconfig/base.json",
+  "packages/tsconfig/package.json",
   "tsconfig.node.json",
 ]);
 
@@ -228,7 +229,11 @@ function applyChangedFile(scopes, file) {
     scopes.frontendTests = true;
     scopes.scriptsTypecheck = true;
     scopes.scriptsTests = true;
-    if (file === "tsconfig.json" || file === "tsconfig.base.json") {
+    if (
+      file === "tsconfig.json" ||
+      file === "packages/tsconfig/base.json" ||
+      file === "packages/tsconfig/package.json"
+    ) {
       scopes.buildClaudeBridge = true;
       scopes.bridgeTests = true;
     }

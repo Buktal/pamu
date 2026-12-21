@@ -1,11 +1,6 @@
 {
-  "extends": "../../../../tsconfig.base.json",
+  "extends": "../../../../packages/tsconfig/base.json",
   "compilerOptions": {
-    "composite": true,
-    "noEmit": false,
-    "emitDeclarationOnly": true,
-    "declarationDir": "../../../../node_modules/.cache/tsc/dts/claude-bridge",
-    "tsBuildInfoFile": "../../../../node_modules/.cache/tsc/claude-bridge.tsbuildinfo",
     "target": "ES2022",
     "types": ["node"],
     "paths": {

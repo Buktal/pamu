@@ -1,18 +1,9 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "./tsconfig.json",
   "compilerOptions": {
-    "composite": true,
-    "noEmit": false,
-    "emitDeclarationOnly": true,
-    "declarationDir": "../../node_modules/.cache/tsc/dts/desktop-test",
-    "tsBuildInfoFile": "../../node_modules/.cache/tsc/desktop-test.tsbuildinfo",
-    "lib": ["ES2020", "DOM"],
-    "types": ["@types/bun", "vite/client"],
-    "paths": {
-      "@/*": ["./ui/*"],
-      "@pamu/contracts": ["../../packages/contracts/index.ts"]
-    },
-    "jsx": "react-jsx"
+    "declarationDir": "${configDir}/.cache/tsc-test/dts",
+    "tsBuildInfoFile": "${configDir}/.cache/tsc-test/tsconfig.tsbuildinfo",
+    "types": ["@types/bun", "vite/client"]
   },
   "references": [
     { "path": "../../packages/contracts" },

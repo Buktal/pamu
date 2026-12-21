@@ -8,6 +8,8 @@
         "@biomejs/biome": "2.6.8",
         "@commitlint/cli": "^21.3.0",
         "@commitlint/config-conventional": "^21.3.0",
+        "@pamu/contracts": "workspace:*",
+        "@pamu/tsconfig": "workspace:*",
         "@types/brace-expansion": "^1.1.2",
         "@types/bun": "^1.4.4",
         "@types/mdast": "^4.0.4",
@@ -70,6 +72,7 @@
         "zustand": "^5.1.0",
       },
       "devDependencies": {
+        "@pamu/tsconfig": "workspace:*",
         "@tailwindcss/vite": "^4.3.5",
         "@tauri-apps/cli": "^2",
         "@types/react": "^19.1.8",
@@ -86,6 +89,10 @@
       "dependencies": {
         "@tauri-apps/api": "^2",
       },
+    },
+    "packages/tsconfig": {
+      "name": "@pamu/tsconfig",
+      "version": "0.1.0",
     },
   },
   "packages": {
@@ -284,6 +291,8 @@
     "@pamu/contracts": ["@pamu/contracts@workspace:packages/contracts"],
 
     "@pamu/desktop": ["@pamu/desktop@workspace:apps/desktop"],
+
+    "@pamu/tsconfig": ["@pamu/tsconfig@workspace:packages/tsconfig"],
 
     "@pierre/diffs": ["@pierre/diffs@1.7.2", "", { "dependencies": { "@pierre/highlights": "0.6.0", "@pierre/patches": "0.0.1", "@pierre/theme": "2.1.0", "@pierre/theming": "1.0.2", "diff": "9.0.0", "hast-util-to-html": "9.0.5", "lru_map": "0.4.1", "shiki": "^3.0.0 || ^4.0.0" }, "peerDependencies": { "react": "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-zMYTBWK4srIYKoKMTSwCVWxbgpJT8UXJ2v5ONTXBbzDSDYpOCpgqfoyQexDWo6FH9RDicZvkeZwIbiTrBBSJ2Q=="],
 

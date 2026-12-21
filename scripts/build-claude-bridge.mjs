@@ -70,7 +70,7 @@ export function isBridgeBundleFresh(
     path.join(bridgeDir, "bunfig.toml"),
     path.join(bridgeDir, "tsconfig.json"),
     path.join(bridgeDir, "src"),
-    path.join(repoRoot, "tsconfig.base.json"),
+    path.join(repoRoot, "packages", "tsconfig", "base.json"),
     path.join(repoRoot, CONTRACTS_REL_DIR),
   ];
   for (const inputPath of inputPaths) {

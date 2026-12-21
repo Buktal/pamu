@@ -1,17 +1,9 @@
 {
-  "extends": "../tsconfig.base.json",
+  "extends": "@pamu/tsconfig/base.json",
   "compilerOptions": {
-    "composite": true,
-    "noEmit": false,
-    "emitDeclarationOnly": true,
-    "declarationDir": "../node_modules/.cache/tsc/dts/scripts",
-    "tsBuildInfoFile": "../node_modules/.cache/tsc/scripts.tsbuildinfo",
     "lib": ["ES2022"],
     "types": ["@types/bun"],
-    "allowJs": true,
-    "paths": {
-      "@pamu/contracts": ["../packages/contracts/index.ts"]
-    }
+    "allowJs": true
   },
   "references": [
     { "path": "../packages/contracts" },

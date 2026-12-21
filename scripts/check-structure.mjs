@@ -36,7 +36,12 @@ export const SCAN_ROOTS = [
   "scripts",
 ];
 
-const EXCLUDED_DIR_NAMES = new Set(["node_modules", "dist", "target"]);
+const EXCLUDED_DIR_NAMES = new Set([
+  "node_modules",
+  "dist",
+  "target",
+  ".cache",
+]);
 const EXCLUDED_REL_DIRS = new Set([
   "packages/contracts",
   "apps/desktop/ui/components/ui",

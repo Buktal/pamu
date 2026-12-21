@@ -43,6 +43,7 @@ jobs:
               - 'apps/desktop/tsconfig*.json'
               - 'apps/desktop/vite.config.ts'
               - 'packages/contracts/**'
+              - 'packages/tsconfig/**'
               - 'scripts/**'
               - 'core/adapters/claude/bridge/**'
               - 'package.json'
@@ -175,11 +176,16 @@ jobs:
       - name: Restore TypeScript incremental build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: node_modules/.cache/tsc
-          key: tsc-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'core/adapters/claude/bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'core/adapters/claude/bridge/src/**', 'core/adapters/claude/bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
+          path: |
+            .cache
+            packages/contracts/.cache
+            apps/desktop/.cache
+            core/adapters/claude/bridge/.cache
+            scripts/.cache
+          key: tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'core/adapters/claude/bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'core/adapters/claude/bridge/src/**', 'core/adapters/claude/bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
-            tsc-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'core/adapters/claude/bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
-            tsc-v1-${{ runner.os }}-
+            tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'core/adapters/claude/bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
+            tsc-v2-${{ runner.os }}-
       - name: Check formatting and lint
         id: biome
         continue-on-error: true

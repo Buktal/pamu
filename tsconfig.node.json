@@ -1,13 +1,8 @@
 {
+  "extends": "@pamu/tsconfig/base.json",
   "compilerOptions": {
-    "composite": true,
-    "noEmit": false,
-    "emitDeclarationOnly": true,
-    "declarationDir": "./node_modules/.cache/tsc/dts/node",
-    "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo",
-    "skipLibCheck": true,
-    "module": "ESNext",
-    "moduleResolution": "bundler",
+    "declarationDir": "${configDir}/.cache/tsc-node/dts",
+    "tsBuildInfoFile": "${configDir}/.cache/tsc-node/tsconfig.tsbuildinfo",
     "allowSyntheticDefaultImports": true
   },
   "include": ["apps/desktop/vite.config.ts"]

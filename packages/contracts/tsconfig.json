@@ -1,11 +1,4 @@
 {
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "composite": true,
-    "noEmit": false,
-    "emitDeclarationOnly": true,
-    "declarationDir": "../../node_modules/.cache/tsc/dts/contracts",
-    "tsBuildInfoFile": "../../node_modules/.cache/tsc/contracts.tsbuildinfo"
-  },
+  "extends": "@pamu/tsconfig/base.json",
   "include": ["./*.ts"]
 }
