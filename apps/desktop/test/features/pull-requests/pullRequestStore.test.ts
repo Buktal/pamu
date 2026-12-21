@@ -285,8 +285,10 @@ describe("createPullRequestStore", () => {
     });
     await store.getState().refreshBranchStatus();
     expect(synced[synced.length - 1]?.number).toBe(301);
+    await store.getState().openCreatePullRequestDialog();
+    expect(store.getState().dialogOpen).toBe(true);
 
-    // Switching to another branch on the same root immediately drops stale PR #301.
+    // Switching to another branch on the same root immediately drops stale PR #301 and closes stale dialog.
     store.getState().syncExecutionRoot({
       workspaceId: "ws-1",
       worktreePath: null,
@@ -298,6 +300,8 @@ describe("createPullRequestStore", () => {
       detachedHead: false,
     });
     expect(synced[synced.length - 1]).toBeNull();
+    expect(store.getState().dialogOpen).toBe(false);
+    expect(store.getState().prepareResult).toBeNull();
     expect(
       getExecutionRootPullRequestSlice(store.getState().byRoot, rootKey).status,
     ).toBeNull();

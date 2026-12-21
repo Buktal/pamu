@@ -360,6 +360,7 @@ export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
       remoteOverride?: string | null;
       preserveFailure?: GitPushFailureState | null;
     }) => {
+      if (get().pushing) return;
       set({
         commitDialogOpen: false,
         createBranchOpen: false,

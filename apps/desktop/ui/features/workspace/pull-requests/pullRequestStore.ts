@@ -310,6 +310,8 @@ export function createPullRequestStore(
 
         if (branchChanged && params.rootKey) {
           activeRootGen += 1;
+          dialogSessionGen += 1;
+          prepareGen += 1;
           patchRootSlice(params.rootKey, () => ({
             ...EMPTY_ROOT_SLICE,
             branchName: params.branchName,
@@ -323,6 +325,7 @@ export function createPullRequestStore(
             hasRemotes: params.hasRemotes,
             detachedHead: params.detachedHead,
             statusPopoverOpen: false,
+            ...EMPTY_DIALOG_STATE,
           });
           notifyActivePr?.(null);
           return;
