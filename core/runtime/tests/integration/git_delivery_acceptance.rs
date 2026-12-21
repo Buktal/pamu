@@ -110,32 +110,7 @@ fn posix_path(path: &Path) -> String {
 /// Configures `origin` fetch URL to `display_fetch_url` (e.g. GitHub/GitLab URL) while routing
 /// `origin` push URL to the real local bare repository so `git push` performs genuine Git transfers.
 fn init_repo_with_bare_remote(root: &Path, display_fetch_url: Option<&str>) -> (PathBuf, PathBuf) {
-    let bare = root.join("remote.git");
-    let work = root.join("work");
-    fs::create_dir_all(&bare).unwrap();
-    fs::create_dir_all(&work).unwrap();
-
-    run_git(&bare, &["init", "--bare", "-b", "main"]);
-    run_git(&work, &["init", "-b", "main"]);
-    run_git(&work, &["config", "user.name", "Pamu Acceptance"]);
-    run_git(&work, &["config", "user.email", "acceptance@pamu.local"]);
-    run_git(&work, &["config", "core.autocrlf", "false"]);
-
-    fs::write(work.join("README.md"), "# Pamu Delivery\n").unwrap();
-    run_git(&work, &["add", "README.md"]);
-    run_git(&work, &["commit", "-m", "chore: initial commit"]);
-
-    let bare_url = posix_path(&bare);
-    run_git(&work, &["remote", "add", "origin", &bare_url]);
-    run_git(&work, &["push", "--set-upstream", "origin", "main"]);
-    run_git(&work, &["remote", "set-head", "origin", "main"]);
-
-    if let Some(fetch_url) = display_fetch_url {
-        run_git(&work, &["remote", "set-url", "origin", fetch_url]);
-        run_git(&work, &["remote", "set-url", "--push", "origin", &bare_url]);
-    }
-
-    (bare, work)
+    common::clone_template_repo_with_bare_remote(root, display_fetch_url)
 }
 
 /// Writes an executable hook script inside `hook_path` (`#!/bin/sh`, executable on Unix).
@@ -1889,11 +1864,12 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
         assert!(!res.from_cache);
     }
 
-    // Populate remaining entries `#3..=#128` concurrently across 8 independent copies of the repo
+    // Populate remaining entries `#3..=#128` concurrently across independent copies of the repo
     // sharing the same GitHub remote URL so `git status` spawns execute in parallel.
     const CACHE_WORKERS: usize = 8;
-    let mut worker_workspaces = Vec::with_capacity(CACHE_WORKERS);
-    for worker_idx in 0..CACHE_WORKERS {
+    let cache_workers = CACHE_WORKERS;
+    let mut worker_workspaces = Vec::with_capacity(cache_workers);
+    for worker_idx in 0..cache_workers {
         let worker_repo = dir.path().join(format!("work-cache-{worker_idx}"));
         copy_dir_recursive(&work, &worker_repo);
         let worker_ws = services
@@ -1909,7 +1885,7 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
     {
         let pr_service = pr_service.clone();
         join_set.spawn(async move {
-            for i in (3 + worker_idx..=PR_CACHE_MAX_ENTRIES).step_by(CACHE_WORKERS) {
+            for i in (3 + worker_idx..=PR_CACHE_MAX_ENTRIES).step_by(cache_workers) {
                 let branch = format!("feat/cache-{i:03}");
                 fs::write(&worker_head_file, format!("ref: refs/heads/{branch}\n")).unwrap();
                 let res = pr_service
@@ -2111,19 +2087,22 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
         .await
         .unwrap();
 
-    // Create 20 local+remote-tracked branches so `branch_pushed == true` for every branch.
+    // Create 20 local+remote-tracked branches directly via ref files so `branch_pushed == true` without 40 git spawns.
     let head_oid = run_git(&work, &["rev-parse", "HEAD"]);
+    let local_refs_dir = work.join(".git").join("refs").join("heads").join("feat");
+    let remote_refs_dir = work
+        .join(".git")
+        .join("refs")
+        .join("remotes")
+        .join("origin")
+        .join("feat");
+    fs::create_dir_all(&local_refs_dir).unwrap();
+    fs::create_dir_all(&remote_refs_dir).unwrap();
+    let git_head_file = work.join(".git").join("HEAD");
     for i in 1..=20 {
-        let branch = format!("feat/link-{i:02}");
-        run_git(&work, &["branch", &branch, &head_oid]);
-        run_git(
-            &work,
-            &[
-                "update-ref",
-                &format!("refs/remotes/origin/{branch}"),
-                &head_oid,
-            ],
-        );
+        let leaf = format!("link-{i:02}");
+        fs::write(local_refs_dir.join(&leaf), format!("{head_oid}\n")).unwrap();
+        fs::write(remote_refs_dir.join(&leaf), format!("{head_oid}\n")).unwrap();
     }
 
     // Link 17 open/draft/closed/merged PRs via branch inspection + create 3 more without 16-item cap.
@@ -2137,10 +2116,7 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
         };
         provider.set_branch_pr(&branch, make_snapshot(i as u64, &branch, "main", state));
         clock_ms.fetch_add(1_000, Ordering::SeqCst);
-        run_git(
-            &work,
-            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
-        );
+        fs::write(&git_head_file, format!("ref: refs/heads/{branch}\n")).unwrap();
         let res = pr_service
             .get_branch_pull_request(BranchPullRequestStatusRequest {
                 workspace_id: ws.id,
@@ -2155,14 +2131,11 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
 
     for i in 18..=20 {
         clock_ms.fetch_add(1_000, Ordering::SeqCst);
-        run_git(
-            &work,
-            &[
-                "symbolic-ref",
-                "HEAD",
-                &format!("refs/heads/feat/link-{i:02}"),
-            ],
-        );
+        fs::write(
+            &git_head_file,
+            format!("ref: refs/heads/feat/link-{i:02}\n"),
+        )
+        .unwrap();
         let created = pr_service
             .create_pull_request(CreatePullRequestRequest {
                 workspace_id: ws.id,

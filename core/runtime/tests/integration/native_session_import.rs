@@ -110,32 +110,36 @@ impl ProviderAdapter for MockImportAdapter {
             let resumed_session = context.native_session.clone();
             tokio::spawn(async move {
                 while let Some(cmd) = cmd_rx.recv().await {
-                    if let ProviderCommand::Start { turn_id, input } = cmd {
-                        let TurnInput {
-                            prompt,
-                            permission_mode,
-                            ..
-                        } = input;
-                        captured.lock().unwrap().push(CapturedDispatch {
-                            native_session: resumed_session.clone(),
-                            prompt: prompt.clone(),
-                            permission_mode,
-                        });
-                        let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
-                        let _ = evt_tx
-                            .send(ProviderEvent::TextDelta {
-                                turn_id,
-                                text: format!("resumed:{prompt}"),
-                            })
-                            .await;
-                        let _ = evt_tx
-                            .send(ProviderEvent::TurnFinished {
-                                turn_id,
-                                status: TurnStatus::Completed,
-                                error: None,
-                                failure: None,
-                            })
-                            .await;
+                    match cmd {
+                        ProviderCommand::Shutdown => break,
+                        ProviderCommand::Start { turn_id, input } => {
+                            let TurnInput {
+                                prompt,
+                                permission_mode,
+                                ..
+                            } = input;
+                            captured.lock().unwrap().push(CapturedDispatch {
+                                native_session: resumed_session.clone(),
+                                prompt: prompt.clone(),
+                                permission_mode,
+                            });
+                            let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                            let _ = evt_tx
+                                .send(ProviderEvent::TextDelta {
+                                    turn_id,
+                                    text: format!("resumed:{prompt}"),
+                                })
+                                .await;
+                            let _ = evt_tx
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: TurnStatus::Completed,
+                                    error: None,
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        _ => {}
                     }
                 }
             });

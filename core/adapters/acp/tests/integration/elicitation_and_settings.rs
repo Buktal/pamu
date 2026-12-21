@@ -403,7 +403,7 @@ async fn acp_explicit_hot_switch_rejection_and_timeout_fail_turn_explicitly() {
     let folder = tempfile::tempdir().unwrap();
     let limit = Duration::from_secs(20);
 
-    for (idx, (flag, mode, model, effort, expected_fragment)) in [
+    let cases = [
         (
             "--reject-mode",
             Some(PermissionMode::ReadOnly),
@@ -433,44 +433,51 @@ async fn acp_explicit_hot_switch_rejection_and_timeout_fail_turn_explicitly() {
             None,
             "不支持将模型切换为",
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let database = folder.path().join(format!("runtime-{idx}.sqlite3"));
-        let runtime = AgentRuntime::open(
-            &database,
-            [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
-        )
-        .unwrap();
-        let thread = runtime
-            .create_thread(CreateThread {
-                workspace: folder.path().into(),
-                worktree_path: None,
-                worktree_branch: None,
-                worktree_strategy: None,
-                provider: acp_settings(&peer, &format!("acp-err-{idx}"), vec![flag]),
-                instance_id: Some(format!("acp-err-{idx}")),
-                permission_mode: mode,
-                model_id: model.map(str::to_string),
-                reasoning_effort: effort.map(str::to_string),
-            })
-            .await
-            .unwrap()
-            .id;
+    ];
 
-        let turn = send_complete(&runtime, thread, Uuid::new_v4(), "hello", limit).await;
-        assert_eq!(turn.status, TurnStatus::Failed);
-        let msg = turn.error.unwrap_or_default();
-        assert!(
-            msg.contains(expected_fragment),
-            "case {flag}: expected '{expected_fragment}' in error, got: {msg}"
-        );
-        assert!(
-            turn.response.is_empty(),
-            "prompt must not run on stale settings after hot-switch failure"
-        );
-        runtime.shutdown().await;
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, (flag, mode, model, effort, expected_fragment)) in cases.into_iter().enumerate() {
+        let peer = peer.clone();
+        let workspace = folder.path().to_path_buf();
+        let database = folder.path().join(format!("runtime-{idx}.sqlite3"));
+        join_set.spawn(async move {
+            let runtime = AgentRuntime::open(
+                &database,
+                [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
+            )
+            .unwrap();
+            let thread = runtime
+                .create_thread(CreateThread {
+                    workspace,
+                    worktree_path: None,
+                    worktree_branch: None,
+                    worktree_strategy: None,
+                    provider: acp_settings(&peer, &format!("acp-err-{idx}"), vec![flag]),
+                    instance_id: Some(format!("acp-err-{idx}")),
+                    permission_mode: mode,
+                    model_id: model.map(str::to_string),
+                    reasoning_effort: effort.map(str::to_string),
+                })
+                .await
+                .unwrap()
+                .id;
+
+            let turn = send_complete(&runtime, thread, Uuid::new_v4(), "hello", limit).await;
+            assert_eq!(turn.status, TurnStatus::Failed);
+            let msg = turn.error.unwrap_or_default();
+            assert!(
+                msg.contains(expected_fragment),
+                "case {flag}: expected '{expected_fragment}' in error, got: {msg}"
+            );
+            assert!(
+                turn.response.is_empty(),
+                "prompt must not run on stale settings after hot-switch failure"
+            );
+            runtime.shutdown().await;
+        });
+    }
+    while let Some(res) = join_set.join_next().await {
+        res.unwrap();
     }
 }
 

@@ -69,15 +69,19 @@ impl ProviderAdapter for PreemptionMockAdapter {
             let (ev_tx, ev_rx) = mpsc::channel(8);
             tokio::spawn(async move {
                 while let Some(cmd) = cmd_rx.recv().await {
-                    if let pamu_provider_api::ProviderCommand::Start { turn_id, .. } = cmd {
-                        let _ = ev_tx
-                            .send(ProviderEvent::TurnFinished {
-                                turn_id,
-                                status: pamu_provider_api::TurnStatus::Completed,
-                                error: None,
-                                failure: None,
-                            })
-                            .await;
+                    match cmd {
+                        pamu_provider_api::ProviderCommand::Start { turn_id, .. } => {
+                            let _ = ev_tx
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: pamu_provider_api::TurnStatus::Completed,
+                                    error: None,
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        pamu_provider_api::ProviderCommand::Shutdown => break,
+                        _ => {}
                     }
                 }
             });
@@ -250,7 +254,8 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
 
     // Release foreground connect so turn completes cleanly.
     adapter.release_connect.notify_waiters();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let status = crate::common::wait_turn_terminal(&runtime, thread.id, turn_id).await;
+    assert_eq!(status, pamu_provider_api::TurnStatus::Completed);
 
     // 4. `authenticate_provider_instance` scrubs active secret values on error and invalidates catalog on success.
     let err = runtime

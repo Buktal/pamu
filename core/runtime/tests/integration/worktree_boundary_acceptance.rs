@@ -72,13 +72,7 @@ fn run_git(cwd: &Path, args: &[&str]) -> String {
 
 /// Initializes a real local Git repository with one initial commit on `main`.
 fn init_git_repo(repo: &Path) {
-    fs::create_dir_all(repo).unwrap();
-    run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.name", "Pamu Test"]);
-    run_git(repo, &["config", "user.email", "test@pamu.local"]);
-    fs::write(repo.join("README.md"), "initial\n").unwrap();
-    run_git(repo, &["add", "README.md"]);
-    run_git(repo, &["commit", "-m", "initial commit"]);
+    common::clone_template_git_repo(repo);
 }
 
 /// Installs a slow `post-checkout` hook so `git worktree add` stays active for cancellation/timeout tests.
@@ -608,22 +602,35 @@ async fn root_migration_recognizes_old_and_new_roots_past_16_entries() {
         .unwrap();
     assert_eq!(reused_thread.worktree_branch.as_deref(), Some("feat/old-1"));
 
-    // Create 15 more worktrees in `new_root` (2 old + 15 new = 17 total), verifying root
-    // migration recognizes both roots and scales past 16 entries in one workspace.
-    for _ in 0..15 {
-        let created = services
-            .worktrees
-            .create(CreateManagedWorktreeRequest {
-                workspace_id: ws.id,
-                operation_id: None,
-                start_ref: None,
-                branch_name: None,
-            })
-            .await
-            .unwrap();
-        assert!(
-            Path::new(&created.worktree.path).starts_with(dunce::canonicalize(&new_root).unwrap())
-        );
+    // Create 15 more worktrees in `new_root` (2 old + 15 new = 17 total) in bounded concurrent
+    // waves, verifying root migration recognizes both roots and scales past 16 entries.
+    let canonical_new_root = dunce::canonicalize(&new_root).unwrap_or_else(|_| new_root.clone());
+    let mut created_in_new = 0;
+    while created_in_new < 15 {
+        let wave = (15 - created_in_new).min(4);
+        let mut join_set = tokio::task::JoinSet::new();
+        for _ in 0..wave {
+            let worktrees = services.worktrees.clone();
+            let workspace_id = ws.id;
+            join_set.spawn(async move {
+                worktrees
+                    .create(CreateManagedWorktreeRequest {
+                        workspace_id,
+                        operation_id: None,
+                        start_ref: None,
+                        branch_name: None,
+                    })
+                    .await
+                    .unwrap()
+            });
+        }
+        while let Some(res) = join_set.join_next().await {
+            let created = res.unwrap();
+            let expected_root =
+                dunce::canonicalize(&new_root).unwrap_or_else(|_| canonical_new_root.clone());
+            assert!(Path::new(&created.worktree.path).starts_with(&expected_root));
+        }
+        created_in_new += wave;
     }
 
     // Removing `old_2` (living in `previousWorktreesDirectories`) succeeds cleanly.

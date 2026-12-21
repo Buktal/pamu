@@ -211,13 +211,7 @@ fn run_git(cwd: &Path, args: &[&str]) {
 
 /// Initializes a minimal Git repository with one commit on `main`.
 fn init_git_repo(repo: &Path) {
-    fs::create_dir_all(repo).unwrap();
-    run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.name", "Pamu Soak"]);
-    run_git(repo, &["config", "user.email", "soak@pamu.local"]);
-    fs::write(repo.join("README.md"), "# soak\n").unwrap();
-    run_git(repo, &["add", "README.md"]);
-    run_git(repo, &["commit", "-m", "init"]);
+    common::clone_template_git_repo(repo);
 }
 
 /// Asserts that `PRAGMA integrity_check` returns `"ok"` on `db_path`.

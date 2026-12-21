@@ -66,13 +66,7 @@ fn run_git(cwd: &Path, args: &[&str]) -> String {
 
 /// Initializes a real local Git repository with one initial commit on `main`.
 fn init_git_repo(repo: &Path) {
-    fs::create_dir_all(repo).unwrap();
-    run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.name", "Pamu Test"]);
-    run_git(repo, &["config", "user.email", "test@pamu.local"]);
-    fs::write(repo.join("README.md"), "main repo content\n").unwrap();
-    run_git(repo, &["add", "README.md"]);
-    run_git(repo, &["commit", "-m", "initial commit"]);
+    common::clone_template_git_repo(repo);
 }
 
 /// Controlled provider adapter supporting gated file writes and optional pending interaction requests.
@@ -728,17 +722,30 @@ async fn allows_more_than_16_managed_worktrees_per_workspace_without_cross_works
         .unwrap();
     fs::remove_dir_all(&sibling_repo).unwrap();
 
-    for _ in 0..17 {
-        services
-            .worktrees
-            .create(CreateManagedWorktreeRequest {
-                workspace_id: ws.id,
-                operation_id: None,
-                start_ref: None,
-                branch_name: None,
-            })
-            .await
-            .unwrap();
+    // Create 17 managed worktrees in bounded concurrent waves to avoid serial Git spawn stalls.
+    let mut created = 0;
+    while created < 17 {
+        let wave = (17 - created).min(4);
+        let mut join_set = tokio::task::JoinSet::new();
+        for _ in 0..wave {
+            let worktrees = services.worktrees.clone();
+            let workspace_id = ws.id;
+            join_set.spawn(async move {
+                worktrees
+                    .create(CreateManagedWorktreeRequest {
+                        workspace_id,
+                        operation_id: None,
+                        start_ref: None,
+                        branch_name: None,
+                    })
+                    .await
+                    .unwrap();
+            });
+        }
+        while let Some(res) = join_set.join_next().await {
+            res.unwrap();
+        }
+        created += wave;
     }
 
     let listed = services.worktrees.list(ws.id).await.unwrap();

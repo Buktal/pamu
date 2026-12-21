@@ -74,6 +74,9 @@ impl ProviderAdapter for AcceptanceProvider {
             let (evt_tx, evt_rx) = mpsc::channel(16);
             tokio::spawn(async move {
                 while let Some(cmd) = cmd_rx.recv().await {
+                    if matches!(cmd, ProviderCommand::Shutdown) {
+                        break;
+                    }
                     if let ProviderCommand::Start { turn_id, .. } = cmd {
                         let _ = evt_tx
                             .send(ProviderEvent::SessionBound {

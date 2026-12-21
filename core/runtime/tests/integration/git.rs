@@ -48,10 +48,7 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
 
 /// Initializes a test Git repository with local `user.name`, `user.email`, and disabled autocrlf.
 fn init_repo(dir: &Path) {
-    run_git(dir, &["init", "-b", "main"]);
-    run_git(dir, &["config", "user.name", "Pamu Tester"]);
-    run_git(dir, &["config", "user.email", "tester@pamu.local"]);
-    run_git(dir, &["config", "core.autocrlf", "false"]);
+    common::clone_empty_template_git_repo(dir);
 }
 
 /// Opens a fresh `RuntimeServices` bundle backed by a temporary SQLite database.

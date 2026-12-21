@@ -83,13 +83,7 @@ fn run_git(cwd: &Path, args: &[&str]) -> String {
 
 /// Initializes a real local Git repository with one initial commit on `main`.
 fn init_git_repo(repo: &Path) {
-    fs::create_dir_all(repo).unwrap();
-    run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.name", "Pamu Test"]);
-    run_git(repo, &["config", "user.email", "test@pamu.local"]);
-    fs::write(repo.join("README.md"), "main repo content\n").unwrap();
-    run_git(repo, &["add", "README.md"]);
-    run_git(repo, &["commit", "-m", "initial commit"]);
+    common::clone_template_git_repo(repo);
 }
 
 /// Behavior mode injected into `MockForkAdapter::fork_native_session`.

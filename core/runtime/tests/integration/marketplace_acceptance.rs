@@ -99,17 +99,21 @@ impl ProviderAdapter for LeakingAcpMockAdapter {
             let (ev_tx, ev_rx) = mpsc::channel(8);
             tokio::spawn(async move {
                 while let Some(cmd) = cmd_rx.recv().await {
-                    if let ProviderCommand::Start { turn_id, .. } = cmd {
-                        let _ = ev_tx
-                            .send(ProviderEvent::TurnFinished {
-                                turn_id,
-                                status: TurnStatus::Failed,
-                                error: Some(format!(
-                                    "provider stderr leaked secret {ENV_VAR_SECRET}"
-                                )),
-                                failure: None,
-                            })
-                            .await;
+                    match cmd {
+                        ProviderCommand::Start { turn_id, .. } => {
+                            let _ = ev_tx
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: TurnStatus::Failed,
+                                    error: Some(format!(
+                                        "provider stderr leaked secret {ENV_VAR_SECRET}"
+                                    )),
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        ProviderCommand::Shutdown => break,
+                        _ => {}
                     }
                 }
             });

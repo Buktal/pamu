@@ -700,34 +700,88 @@ mod remote_push_tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
-    /// Initializes a temporary bare remote + working repository with an initial pushed `main` branch.
+    /// Recursively copies `src` into `dst` for fast local Git template fixture cloning.
+    fn copy_dir_recursive(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let src_path = entry.path();
+            let dst_path = dst.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir_recursive(&src_path, &dst_path);
+            } else {
+                fs::copy(&src_path, &dst_path).unwrap();
+            }
+        }
+    }
+
+    /// Initializes a temporary bare remote + working repository from a cross-process shared template.
     fn setup_repo_with_bare_remote() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf)
     {
+        const BARE_URL_PLACEHOLDER: &str = "__PAMU_GIT_TEST_BARE_URL__";
+        let cache_root = std::env::temp_dir().join("pamu-nextest-git-templates-v1");
+        fs::create_dir_all(&cache_root).unwrap();
+        let target = cache_root.join("unit-git-bare-v1");
+        let sentinel = target.join(".ready");
+        let tpl_dir = if sentinel.is_file() {
+            target
+        } else {
+            let staging = cache_root.join(format!(
+                ".tmp-unit-git-bare-{}-{}",
+                std::process::id(),
+                Uuid::new_v4()
+            ));
+            let bare = staging.join("origin.git");
+            let work = staging.join("work");
+            fs::create_dir_all(&bare).unwrap();
+            fs::create_dir_all(&work).unwrap();
+            run_git(&bare, &["init", "--bare", "-b", "main"]);
+            run_git(&work, &["init", "-b", "main"]);
+            run_git(&work, &["config", "user.name", "Pamu Tester"]);
+            run_git(&work, &["config", "user.email", "tester@pamu.local"]);
+            fs::write(work.join("README.md"), "init\n").unwrap();
+            run_git(&work, &["add", "."]);
+            run_git(&work, &["commit", "-m", "initial commit"]);
+            let bare_url = bare.to_string_lossy().replace('\\', "/");
+            run_git(&work, &["remote", "add", "origin", &bare_url]);
+            run_git(&work, &["push", "-u", "origin", "main"]);
+            run_git(
+                &work,
+                &[
+                    "symbolic-ref",
+                    "refs/remotes/origin/HEAD",
+                    "refs/remotes/origin/main",
+                ],
+            );
+            let cfg_path = work.join(".git").join("config");
+            let cfg = fs::read_to_string(&cfg_path).unwrap();
+            fs::write(&cfg_path, cfg.replace(&bare_url, BARE_URL_PLACEHOLDER)).unwrap();
+            let _ = fs::remove_dir_all(bare.join("hooks"));
+            let _ = fs::remove_dir_all(work.join(".git").join("hooks"));
+            fs::write(staging.join(".ready"), b"ok").unwrap();
+            if fs::rename(&staging, &target).is_ok() {
+                target
+            } else {
+                let _ = fs::remove_dir_all(&staging);
+                for _ in 0..50 {
+                    if sentinel.is_file() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                target
+            }
+        };
+
         let root = tempfile::tempdir().unwrap();
         let bare = root.path().join("origin.git");
         let work = root.path().join("work");
-        fs::create_dir_all(&bare).unwrap();
-        fs::create_dir_all(&work).unwrap();
-
-        run_git(&bare, &["init", "--bare", "-b", "main"]);
-        run_git(&work, &["init", "-b", "main"]);
-        run_git(&work, &["config", "user.name", "Pamu Tester"]);
-        run_git(&work, &["config", "user.email", "tester@pamu.local"]);
-
-        fs::write(work.join("README.md"), "init\n").unwrap();
-        run_git(&work, &["add", "."]);
-        run_git(&work, &["commit", "-m", "initial commit"]);
-        run_git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
-        run_git(&work, &["push", "-u", "origin", "main"]);
-        run_git(
-            &work,
-            &[
-                "symbolic-ref",
-                "refs/remotes/origin/HEAD",
-                "refs/remotes/origin/main",
-            ],
-        );
-
+        copy_dir_recursive(&tpl_dir.join("origin.git"), &bare);
+        copy_dir_recursive(&tpl_dir.join("work"), &work);
+        let new_bare_url = bare.to_string_lossy().replace('\\', "/");
+        let cfg_path = work.join(".git").join("config");
+        let cfg = fs::read_to_string(&cfg_path).unwrap();
+        fs::write(&cfg_path, cfg.replace(BARE_URL_PLACEHOLDER, &new_bare_url)).unwrap();
         (root, bare, work)
     }
 
@@ -847,18 +901,56 @@ mod remote_push_tests {
         assert_eq!(p_override.remote_name.as_deref(), Some("origin"));
     }
 
+    /// Appends `count` empty commits onto `branch` via a single `git fast-import` invocation.
+    fn fast_import_empty_commits(repo: &Path, branch: &str, count: usize) {
+        use std::io::Write;
+        let base_oid = run_git(repo, &["rev-parse", "HEAD"]);
+        let mut script = String::new();
+        for i in 1..=count {
+            let msg = format!("commit #{i}\n");
+            let ts = 1_700_000_000 + i;
+            script.push_str(&format!(
+                "commit refs/heads/{branch}\n\
+                 mark :{i}\n\
+                 author Pamu Tester <tester@pamu.local> {ts} +0000\n\
+                 committer Pamu Tester <tester@pamu.local> {ts} +0000\n\
+                 data {}\n{msg}",
+                msg.len(),
+            ));
+            if i == 1 {
+                script.push_str(&format!("from {base_oid}\n"));
+            }
+        }
+        script.push_str("done\n");
+        let mut child = std::process::Command::new("git")
+            .current_dir(repo)
+            .args(["fast-import", "--quiet", "--done"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn git fast-import");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "git fast-import failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     /// Verifies 50 vs 51 pending commits boundary in `preview_git_push`.
     #[tokio::test]
     async fn preview_truncates_pending_commits_at_50_boundary() {
         let (root, _bare, work) = setup_repo_with_bare_remote();
         run_git(&work, &["checkout", "-b", "feat/many-commits"]);
 
-        for i in 1..=GIT_PUSH_PREVIEW_MAX_COMMITS {
-            run_git(
-                &work,
-                &["commit", "--allow-empty", "-m", &format!("commit #{i}")],
-            );
-        }
+        fast_import_empty_commits(&work, "feat/many-commits", GIT_PUSH_PREVIEW_MAX_COMMITS);
 
         let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
 

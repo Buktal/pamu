@@ -249,14 +249,7 @@ fn run_git(cwd: &Path, args: &[&str]) -> String {
 
 /// Initializes a fresh Git repository on `main` with deterministic LF line endings and one base commit.
 fn init_git_repo(repo: &Path) {
-    fs::create_dir_all(repo).unwrap();
-    run_git(repo, &["init", "-b", "main"]);
-    run_git(repo, &["config", "user.name", "User Dev"]);
-    run_git(repo, &["config", "user.email", "dev@example.com"]);
-    run_git(repo, &["config", "core.autocrlf", "false"]);
-    fs::write(repo.join("README.md"), "base readme\n").unwrap();
-    run_git(repo, &["add", "-A"]);
-    run_git(repo, &["commit", "-m", "initial commit"]);
+    common::clone_template_git_repo(repo);
 }
 
 /// Builds a `CreateThread` payload using `AutoEdit` so turns trigger automatic checkpoint capture.
@@ -294,13 +287,15 @@ fn open_services(
     .expect("open RuntimeServices")
 }
 
-/// Runs one scripted mutating turn and waits until both the turn and its checkpoint settle.
+/// Runs one scripted mutating turn and waits via live thread event subscription until both
+/// the turn finishes and its checkpoint summary settles (eliminating polling sleeps).
 async fn run_turn_and_wait_checkpoint(
     services: &RuntimeServices,
     adapter: &ScriptedCheckpointAdapter,
     thread_id: Uuid,
     action: impl FnOnce(&Path, Uuid) + Send + 'static,
 ) -> (Uuid, TurnCheckpointSummary) {
+    let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
     let turn_id = Uuid::new_v4();
     let prompt = format!("turn-{turn_id}");
     adapter.register_action(prompt.clone(), action);
@@ -309,10 +304,45 @@ async fn run_turn_and_wait_checkpoint(
         .send(thread_id, turn_id, prompt)
         .await
         .expect("send turn");
-    let status = wait_turn_terminal(&services.runtime, thread_id, turn_id).await;
-    assert_eq!(status, TurnStatus::Completed);
-    let summary = wait_checkpoint_settled(services, thread_id, turn_id).await;
-    (turn_id, summary)
+
+    let mut turn_done = false;
+    let mut settled_cp: Option<TurnCheckpointSummary> = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !turn_done || settled_cp.is_none() {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "timed out waiting for turn {turn_id} and its checkpoint to settle"
+        );
+        match tokio::time::timeout(remaining, sub.events.recv()).await {
+            Ok(Ok(event)) => match event.change {
+                pamu_agent_runtime::model::ThreadChange::TurnState {
+                    turn_id: finished_id,
+                    status,
+                    ..
+                } if finished_id == turn_id && status.is_terminal() => {
+                    assert_eq!(status, TurnStatus::Completed);
+                    turn_done = true;
+                }
+                pamu_agent_runtime::model::ThreadChange::TurnCheckpointUpdated {
+                    turn_id: cp_turn_id,
+                    checkpoint: Some(cp),
+                } if cp_turn_id == turn_id && cp.status != CheckpointStatus::Capturing => {
+                    settled_cp = Some(*cp);
+                }
+                _ => {}
+            },
+            Ok(Err(_)) | Err(_) => {
+                let status = wait_turn_terminal(&services.runtime, thread_id, turn_id).await;
+                assert_eq!(status, TurnStatus::Completed);
+                return (
+                    turn_id,
+                    wait_checkpoint_settled(services, thread_id, turn_id).await,
+                );
+            }
+        }
+    }
+    (turn_id, settled_cp.unwrap())
 }
 
 /// Polls the thread snapshot until `turn_id` carries a settled (non-`Capturing`) checkpoint summary.

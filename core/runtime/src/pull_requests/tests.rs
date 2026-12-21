@@ -672,28 +672,76 @@ mod service_and_cache_tests {
         }
     }
 
-    /// Initializes a local Git repository pointing `origin` at a GitHub URL with a pushed feature branch.
+    /// Recursively copies `src` into `dst` for fast local Git template fixture cloning.
+    fn copy_dir_recursive(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let src_path = entry.path();
+            let dst_path = dst.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir_recursive(&src_path, &dst_path);
+            } else {
+                fs::copy(&src_path, &dst_path).unwrap();
+            }
+        }
+    }
+
+    /// Initializes a local Git repository from a cross-process shared template pointing `origin` at `remote_url`.
     fn setup_github_repo(remote_url: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        const PLACEHOLDER_URL: &str = "https://placeholder.pamu.local/org/repo.git";
+        let cache_root = std::env::temp_dir().join("pamu-nextest-git-templates-v1");
+        fs::create_dir_all(&cache_root).unwrap();
+        let target = cache_root.join("unit-pr-github-v1");
+        let sentinel = target.join(".ready");
+        let tpl_dir = if sentinel.is_file() {
+            target
+        } else {
+            let staging = cache_root.join(format!(
+                ".tmp-unit-pr-github-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let work = staging.join("repo");
+            fs::create_dir_all(&work).unwrap();
+            run_git(&work, &["init", "-b", "main"]);
+            run_git(&work, &["config", "user.name", "Pamu Tester"]);
+            run_git(&work, &["config", "user.email", "tester@pamu.local"]);
+            fs::write(work.join("README.md"), "base\n").unwrap();
+            run_git(&work, &["add", "."]);
+            run_git(&work, &["commit", "-m", "initial"]);
+            run_git(&work, &["remote", "add", "origin", PLACEHOLDER_URL]);
+            run_git(&work, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            run_git(
+                &work,
+                &[
+                    "symbolic-ref",
+                    "refs/remotes/origin/HEAD",
+                    "refs/remotes/origin/main",
+                ],
+            );
+            let _ = fs::remove_dir_all(work.join(".git").join("hooks"));
+            fs::write(staging.join(".ready"), b"ok").unwrap();
+            if fs::rename(&staging, &target).is_ok() {
+                target
+            } else {
+                let _ = fs::remove_dir_all(&staging);
+                for _ in 0..50 {
+                    if sentinel.is_file() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                target
+            }
+        };
+
         let root = tempfile::tempdir().unwrap();
         let work = root.path().join("repo");
-        fs::create_dir_all(&work).unwrap();
-        run_git(&work, &["init", "-b", "main"]);
-        run_git(&work, &["config", "user.name", "Pamu Tester"]);
-        run_git(&work, &["config", "user.email", "tester@pamu.local"]);
-        fs::write(work.join("README.md"), "base\n").unwrap();
-        run_git(&work, &["add", "."]);
-        run_git(&work, &["commit", "-m", "initial"]);
-        run_git(&work, &["remote", "add", "origin", remote_url]);
-        // Seed local remote-tracking ref for `origin/main` without network calls.
-        run_git(&work, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        run_git(
-            &work,
-            &[
-                "symbolic-ref",
-                "refs/remotes/origin/HEAD",
-                "refs/remotes/origin/main",
-            ],
-        );
+        copy_dir_recursive(&tpl_dir.join("repo"), &work);
+        let cfg_path = work.join(".git").join("config");
+        let cfg = fs::read_to_string(&cfg_path).unwrap();
+        fs::write(&cfg_path, cfg.replace(PLACEHOLDER_URL, remote_url)).unwrap();
         (root, work)
     }
 
