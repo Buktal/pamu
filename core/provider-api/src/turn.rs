@@ -9,7 +9,7 @@ use crate::CONTRACTS_FILE;
 
 /// Controls read/write boundaries and approval enforcement for turns executed on a thread.
 /// New threads default to `ReadOnly` so writes require explicit user authorization.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PermissionMode {
@@ -50,7 +50,7 @@ impl PermissionMode {
 }
 
 /// Origin of a turn attachment staged by the user.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnAttachmentSource {
@@ -62,7 +62,7 @@ pub enum TurnAttachmentSource {
 }
 
 /// Delivery strategy used to transmit a claimed attachment to the provider.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnAttachmentDelivery {
@@ -73,7 +73,8 @@ pub enum TurnAttachmentDelivery {
 }
 
 /// Lightweight metadata describing one claimed turn attachment without storing raw binary payloads in SQLite.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnAttachmentMeta {
@@ -93,7 +94,7 @@ pub struct TurnAttachmentMeta {
 }
 
 /// Discriminates whether a structured workspace reference targets a file or a directory.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum WorkspaceReferenceKind {
@@ -103,7 +104,7 @@ pub enum WorkspaceReferenceKind {
 }
 
 /// Lightweight structured reference pointing to a validated file or directory inside the thread workspace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceReference {
@@ -115,7 +116,7 @@ pub struct WorkspaceReference {
 
 /// Unified per-turn execution input carrying prompt text, attachments, workspace references,
 /// effective permission mode, and optional model/reasoning overrides.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnInput {
@@ -133,7 +134,7 @@ pub struct TurnInput {
 }
 
 // Lifecycle state of a single conversation turn across queueing, execution, and settlement.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnStatus {
@@ -181,7 +182,7 @@ impl TurnStatus {
 }
 
 /// Stable cross-provider tool classification used for grouping, icons, and summary copy.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ToolKind {
@@ -195,7 +196,7 @@ pub enum ToolKind {
 }
 
 /// Lifecycle state of a single tool invocation within a turn.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ToolCallStatus {
@@ -218,7 +219,7 @@ impl ToolCallStatus {
 }
 
 /// Progress state of one step in a thread-level execution plan.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PlanStepStatus {
@@ -228,7 +229,7 @@ pub enum PlanStepStatus {
 }
 
 /// One step in a thread-level execution plan maintained across turns.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PlanStep {
@@ -238,7 +239,8 @@ pub struct PlanStep {
 }
 
 /// Thread-level structured execution plan persisted across turns.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ExecutionPlan {
@@ -249,7 +251,7 @@ pub struct ExecutionPlan {
 }
 
 /// Structured category for a turn-level failure.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum FailureCategory {
@@ -263,7 +265,8 @@ pub enum FailureCategory {
 }
 
 /// Provider-reported structured failure payload prior to runtime redaction and error numbering.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderFailure {
@@ -281,7 +284,8 @@ pub struct ProviderFailure {
 }
 
 /// Runtime-normalized, redacted, and error-numbered diagnostic record for a turn-level failure.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct FailureDetail {

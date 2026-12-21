@@ -12,7 +12,7 @@ use crate::session_ops::ActiveCompactionSummary;
 use crate::worktrees::ActiveWorktreeCreationSummary;
 
 /// Summary of one in-flight turn reported before confirming desktop exit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveTurnSummary {
@@ -25,7 +25,7 @@ pub struct ActiveTurnSummary {
 }
 
 /// Discriminates pending user interaction categories reported before desktop exit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PendingInteractionKind {
@@ -34,7 +34,7 @@ pub enum PendingInteractionKind {
 }
 
 /// Summary of one pending user approval or question request blocking clean exit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PendingInteractionSummary {
@@ -47,7 +47,7 @@ pub struct PendingInteractionSummary {
 }
 
 /// Summary of one active interactive terminal session blocking silent desktop exit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveTerminalSummary {
@@ -59,7 +59,7 @@ pub struct ActiveTerminalSummary {
 }
 
 /// Discriminates local mutating Git operations reported before confirming desktop exit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum LocalGitWriteKind {
@@ -75,7 +75,7 @@ pub enum LocalGitWriteKind {
 }
 
 /// Summary of one in-flight local Git write operation blocking silent desktop exit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveLocalGitWriteSummary {
@@ -87,7 +87,7 @@ pub struct ActiveLocalGitWriteSummary {
 }
 
 /// Summary of one in-flight external MCP tool invocation blocking silent desktop exit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveMcpToolCallSummary {
@@ -101,7 +101,7 @@ pub struct ActiveMcpToolCallSummary {
 /// sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
 /// deliveries, context compactions, and in-flight MCP tool calls queried by
 /// the desktop exit and update barriers.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct RuntimeExitSummary {
@@ -137,7 +137,7 @@ impl RuntimeExitSummary {
 }
 
 /// Describes one unfinished turn reconciled to `interrupted` when reopening the database.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ReconciledTurn {

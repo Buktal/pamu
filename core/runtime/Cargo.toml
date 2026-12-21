@@ -37,6 +37,7 @@ rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"] }
 sanitize-filename = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+specta = { workspace = true }
 sse-stream = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }

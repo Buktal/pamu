@@ -46,7 +46,8 @@ pub struct DiagnosticBundleRedactionSummary {
 }
 
 /// Outcome returned by the host after the user confirms or cancels saving the diagnostic `.zip`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct DiagnosticBundleExportResult {

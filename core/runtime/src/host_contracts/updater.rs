@@ -23,7 +23,7 @@ pub const AUTO_UPDATE_STARTUP_DELAY_MS: u64 = 15_000;
 pub const AUTO_UPDATE_CHECK_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// Explicit lifecycle state of the desktop auto-updater state machine.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdateStatus {
@@ -41,7 +41,7 @@ pub enum DesktopUpdateStatus {
 }
 
 /// Phase in which the most recent recoverable desktop updater failure occurred.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdateErrorContext {
@@ -52,7 +52,7 @@ pub enum DesktopUpdateErrorContext {
 }
 
 /// Packaging format detected for the running desktop binary.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdatePackagingKind {
@@ -66,7 +66,8 @@ pub enum DesktopUpdatePackagingKind {
 }
 
 /// Streaming byte progress reported while downloading an update artifact.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct DesktopUpdateDownloadProgress {
@@ -78,7 +79,7 @@ pub struct DesktopUpdateDownloadProgress {
 }
 
 /// Complete host-owned snapshot of the desktop auto-updater state pushed to the renderer.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct DesktopUpdateState {
@@ -101,7 +102,7 @@ pub struct DesktopUpdateState {
 }
 
 /// Result returned when the UI requests installing a verified update and restarting Pamu.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",

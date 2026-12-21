@@ -29,7 +29,7 @@ pub const PR_CACHE_MAX_ENTRIES: usize = 128;
 pub const PR_CACHE_TTL_MS: u64 = 60_000;
 
 /// Stable structured classification for controlled `git push` preview and execution failures.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum GitPushFailureKind {
@@ -49,7 +49,7 @@ pub enum GitPushFailureKind {
 }
 
 /// Identifies the remote code-hosting platform inferred from a Git remote URL.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestForgeKind {
@@ -66,7 +66,7 @@ pub enum PullRequestForgeKind {
 }
 
 /// Structured reason explaining why pull-request delivery or status is currently unavailable.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestUnavailableReason {
@@ -82,7 +82,7 @@ pub enum PullRequestUnavailableReason {
 }
 
 /// Lifecycle state of a pull request displayed in the workspace delivery UI and persisted in SQLite.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestState {
@@ -121,7 +121,7 @@ impl PullRequestState {
 }
 
 /// Aggregate review verdict reported for a pull request.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestReviewDecision {
@@ -156,7 +156,7 @@ impl PullRequestReviewDecision {
 }
 
 /// Rolled-up CI check status across all deduplicated checks on a pull request.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestChecksState {
@@ -191,7 +191,7 @@ impl PullRequestChecksState {
 }
 
 /// Normalized execution/conclusion status for one CI check run or commit status context.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestCheckStatus {
@@ -208,7 +208,9 @@ pub enum PullRequestCheckStatus {
 }
 
 /// Visual priority group for sorting and displaying CI checks in the PR review popover.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
+#[derive(
+    Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize, TS, specta::Type,
+)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestCheckGroup {
@@ -218,7 +220,7 @@ pub enum PullRequestCheckGroup {
 }
 
 /// Mergeability status reported by the hosting platform for a pull request.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestMergeability {
@@ -250,7 +252,7 @@ impl PullRequestMergeability {
 }
 
 /// Records how a pull request became linked to a local thread.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestLinkSource {
@@ -281,7 +283,7 @@ impl PullRequestLinkSource {
 }
 
 /// Outcome returned by `pr_create`, distinguishing freshly created PRs from reused open PRs.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum CreatePullRequestOutcome {
@@ -290,7 +292,7 @@ pub enum CreatePullRequestOutcome {
 }
 
 /// Latest review state submitted by an individual pull-request reviewer.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum PullRequestReviewerState {
@@ -302,7 +304,7 @@ pub enum PullRequestReviewerState {
 }
 
 /// Discriminates in-flight remote delivery operations tracked by the exit and update barriers.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum GitDeliveryKind {
@@ -311,7 +313,7 @@ pub enum GitDeliveryKind {
 }
 
 /// Summary of one in-flight remote push or pull-request creation blocking clean desktop exit.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveGitDeliverySummary {
@@ -325,7 +327,8 @@ pub struct ActiveGitDeliverySummary {
 }
 
 /// Summary of one local commit awaiting push in `git_preview_push`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitPushCommitSummary {
@@ -338,7 +341,7 @@ pub struct GitPushCommitSummary {
 }
 
 /// Request payload for previewing push target resolution and pending commits before pushing.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitPushPreviewRequest {
@@ -352,7 +355,7 @@ pub struct GitPushPreviewRequest {
 }
 
 /// Pre-flight push review payload detailing remote, branch mapping, default-branch warning, and commits.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitPushPreview {
@@ -377,7 +380,7 @@ pub struct GitPushPreview {
 }
 
 /// Request payload for executing a controlled, non-force Git branch push.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitPushBranchRequest {
@@ -398,7 +401,7 @@ pub struct GitPushBranchRequest {
 }
 
 /// Structured result of one controlled `git_push_branch` execution including redacted diagnostics.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitPushBranchResult {
@@ -418,7 +421,7 @@ pub struct GitPushBranchResult {
 }
 
 /// One deduplicated CI check run or commit status displayed in the pull-request review panel.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PullRequestCheck {
@@ -434,7 +437,7 @@ pub struct PullRequestCheck {
 }
 
 /// Latest review verdict submitted by one reviewer on a pull request.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PullRequestReviewer {
@@ -445,7 +448,8 @@ pub struct PullRequestReviewer {
 }
 
 /// Complete aggregated pull-request snapshot including reviews, deduplicated checks, and diff counts.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PullRequestSnapshot {
@@ -475,7 +479,7 @@ pub struct PullRequestSnapshot {
 }
 
 /// Request payload for querying the current branch's pull-request status and CI checks.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct BranchPullRequestStatusRequest {
@@ -491,7 +495,8 @@ pub struct BranchPullRequestStatusRequest {
 }
 
 /// Branch pull-request status response with provider readiness, cached snapshot, or fallback compare URL.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct BranchPullRequestStatus {
@@ -510,7 +515,7 @@ pub struct BranchPullRequestStatus {
 }
 
 /// Request payload for pre-flight pull-request creation checks and default field suggestions.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PreparePullRequestRequest {
@@ -524,7 +529,7 @@ pub struct PreparePullRequestRequest {
 }
 
 /// Pre-flight pull-request creation readiness payload including existing open PR detection and defaults.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PreparePullRequestResult {
@@ -549,7 +554,7 @@ pub struct PreparePullRequestResult {
 }
 
 /// Request payload for creating a pull request (or reusing an existing open PR for the branch).
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CreatePullRequestRequest {
@@ -567,7 +572,7 @@ pub struct CreatePullRequestRequest {
 }
 
 /// Outcome returned by `pr_create`, distinguishing new creation from `opened_existing`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CreatePullRequestResult {
@@ -576,7 +581,8 @@ pub struct CreatePullRequestResult {
 }
 
 /// Persisted bidirectional association between a local thread and a remote pull request.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadPullRequestLink {
@@ -601,7 +607,8 @@ pub struct ThreadPullRequestLink {
 }
 
 /// Request payload for reverse-looking up all non-deleted local threads linked to a pull request.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PullRequestLinkedThreadsRequest {
@@ -615,7 +622,8 @@ pub struct PullRequestLinkedThreadsRequest {
 }
 
 /// One non-deleted local thread associated with a pull request for one-click navigation.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PullRequestLinkedThread {

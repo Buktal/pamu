@@ -7,7 +7,7 @@ use ts_rs::TS;
 use crate::model::CONTRACTS_FILE;
 
 /// Request payload for Phase-1 staging of one attachment into the managed staging area.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -36,7 +36,8 @@ pub enum StageAttachmentInput {
 }
 
 /// Lightweight handle returned once Phase-1 staging completes for a pending attachment.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct StagedAttachment {

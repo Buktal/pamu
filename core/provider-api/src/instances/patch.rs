@@ -17,7 +17,7 @@ use crate::{CONTRACTS_FILE, ProviderSettings};
 
 /// One persisted environment variable binding on a provider instance.
 /// Sensitive entries NEVER store plaintext `value`; they carry only an opaque `secret_ref`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderEnvVarEntry {
@@ -32,7 +32,7 @@ pub struct ProviderEnvVarEntry {
 
 /// Three-state patch payload for sensitive fields (`apiKey`, `serverPassword`, sensitive env vars)
 /// so edits preserve existing stored secrets unless explicitly replaced or cleared.
-#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(
     tag = "action",
     rename_all = "camelCase",
@@ -59,7 +59,7 @@ impl fmt::Debug for SecretFieldPatch {
 }
 
 /// Write-time environment variable patch item accepted by create/update instance commands.
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderEnvVarPatch {
@@ -91,7 +91,7 @@ impl fmt::Debug for ProviderEnvVarPatch {
 }
 
 /// Request payload for creating a new custom or multi-account provider instance via host IPC.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CreateProviderInstanceInput {
@@ -113,7 +113,8 @@ pub struct CreateProviderInstanceInput {
 }
 
 /// Request payload for updating an existing provider instance via host IPC.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UpdateProviderInstanceInput {

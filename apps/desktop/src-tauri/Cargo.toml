@@ -47,7 +47,10 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+specta = { workspace = true }
+specta-typescript = { workspace = true }
 sys-locale = { workspace = true }
+tauri-specta = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }

@@ -17,7 +17,7 @@ pub const GIT_DIFF_MAX_BYTES: u64 = WORKSPACE_PREVIEW_MAX_BYTES;
 pub const GIT_DIFF_TRUNCATED_PREFIX_BYTES: usize = WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES;
 
 /// Structured reason explaining why Git status or branch data is unavailable for a workspace.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum GitUnavailableReason {
@@ -27,7 +27,7 @@ pub enum GitUnavailableReason {
 }
 
 /// Categorizes the working-tree or index state of one changed file in a Git status snapshot.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum GitChangeKind {
@@ -40,7 +40,7 @@ pub enum GitChangeKind {
 }
 
 /// Identifies an active multi-step Git state-machine operation detected in `.git`.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum GitOperationInProgress {
@@ -52,7 +52,8 @@ pub enum GitOperationInProgress {
 }
 
 /// One changed file entry reported in either the `unstaged` or `staged` section of a status snapshot.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitChangeEntry {
@@ -71,7 +72,8 @@ pub struct GitChangeEntry {
 }
 
 /// High-level Git repository metadata, counters, identity, and write-lease availability for a workspace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitStatusSummary {
@@ -132,7 +134,7 @@ impl GitStatusSummary {
 }
 
 /// Complete aggregated status snapshot returned by a single execution-root Git refresh.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitStatusSnapshot {
@@ -147,7 +149,7 @@ pub struct GitStatusSnapshot {
 }
 
 /// Selects whether a single-file diff inspects unstaged working-tree edits or staged index changes.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum GitDiffScope {
@@ -156,7 +158,8 @@ pub enum GitDiffScope {
 }
 
 /// Bounded single-file unified diff payload enforcing the 8 MiB hard cap and optional full-file context pair.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitDiffResult {
@@ -174,7 +177,7 @@ pub struct GitDiffResult {
 }
 
 /// Request payload for creating a local Git commit with explicit staged-only vs include-unstaged scope.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitCommitRequest {
@@ -188,7 +191,7 @@ pub struct GitCommitRequest {
 }
 
 /// Outcome returned after a local Git commit succeeds, including the refreshed repository summary.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitCommitResult {
@@ -198,7 +201,8 @@ pub struct GitCommitResult {
 }
 
 /// Metadata for one local Git branch returned by `GitService::list_branches`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitLocalBranch {
@@ -210,7 +214,7 @@ pub struct GitLocalBranch {
 }
 
 /// Sorted list of local branches for a workspace alongside current HEAD orientation.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitBranchListResult {
@@ -222,7 +226,7 @@ pub struct GitBranchListResult {
 }
 
 /// Stable structured classification for branch switch and branch creation outcomes.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum GitBranchMutationKind {
@@ -240,7 +244,7 @@ pub enum GitBranchMutationKind {
 }
 
 /// Structured result returned by `GitService::switch_branch` and `GitService::create_branch`, including conflict paths.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitBranchMutationResult {
@@ -256,7 +260,8 @@ pub struct GitBranchMutationResult {
 }
 
 /// Debounced change event emitted when the watched Git metadata directories observe external or local updates.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GitChangedEvent {

@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::model::CONTRACTS_FILE;
 
 /// One indexed file or directory inside a canonical local workspace returned by `@` reference search.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceFileEntry {
@@ -19,7 +19,7 @@ pub struct WorkspaceFileEntry {
 }
 
 /// Bounded response returned by `WorkspaceFilesService::search_files`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceFileSearchResponse {
@@ -30,7 +30,7 @@ pub struct WorkspaceFileSearchResponse {
 }
 
 /// Structured reason categorizing why a workspace reference failed pre-submit validation.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum WorkspaceReferenceIssue {
@@ -40,7 +40,7 @@ pub enum WorkspaceReferenceIssue {
 }
 
 /// Per-reference validation status returned before turn submission.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceReferenceValidation {
@@ -51,7 +51,8 @@ pub struct WorkspaceReferenceValidation {
 }
 
 /// One direct child file or directory returned by single-level lazy workspace directory listing.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceDirectoryEntry {
@@ -66,7 +67,7 @@ pub struct WorkspaceDirectoryEntry {
 }
 
 /// Bounded single-level directory listing response for one canonical local workspace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceDirectoryListing {
@@ -79,7 +80,8 @@ pub struct WorkspaceDirectoryListing {
 /// Bounded read-only file preview response enforcing the 8 MiB hard upper bound.
 /// Text over 8 MiB returns a safe 256 KiB UTF-8 prefix; raster images <= 8 MiB return base64 data;
 /// SVG <= 8 MiB is returned as UTF-8 text (`extension: Some("svg")`) so UI can toggle preview/source.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
@@ -123,7 +125,7 @@ pub enum WorkspaceFilePreview {
 }
 
 /// Debounced filesystem change notification emitted for watched expanded workspace directories.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceDirectoriesChangedEvent {
@@ -134,7 +136,7 @@ pub struct WorkspaceDirectoriesChangedEvent {
 }
 
 /// Request payload for bounded cross-file full-text search inside a workspace execution root.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceGrepRequest {
@@ -148,7 +150,8 @@ pub struct WorkspaceGrepRequest {
 }
 
 /// One bounded matching line returned by cross-file workspace full-text search.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceGrepMatch {
@@ -159,7 +162,7 @@ pub struct WorkspaceGrepMatch {
 }
 
 /// Bounded response returned by `WorkspaceFilesService::grep_files`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceGrepResponse {

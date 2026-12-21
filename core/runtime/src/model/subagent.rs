@@ -20,7 +20,7 @@ pub const MAX_SUBAGENT_TRACE_TOTAL_BYTES: usize = 64 * 1024;
 pub const MAX_OPEN_SUBAGENT_TABS: usize = 8;
 
 /// One bounded read-only execution trace entry captured from a native subagent's detail stream.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct SubagentTraceEntry {

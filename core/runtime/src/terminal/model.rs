@@ -120,7 +120,7 @@ impl Default for TerminalPolicy {
 }
 
 /// Deterministic lifecycle state of a host-managed terminal session.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum TerminalStatus {
@@ -138,7 +138,8 @@ impl TerminalStatus {
 }
 
 /// Authoritative metadata describing one managed terminal session.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TerminalSessionInfo {
@@ -165,7 +166,7 @@ pub struct TerminalSessionInfo {
 }
 
 /// Request payload for spawning a new terminal session inside a validated execution root.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CreateTerminalInput {
@@ -186,7 +187,8 @@ pub struct CreateTerminalInput {
 }
 
 /// Sequenced bounded snapshot returned when attaching or resynchronizing a terminal viewport.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TerminalSnapshot {
@@ -198,7 +200,8 @@ pub struct TerminalSnapshot {
 }
 
 /// Tagged live event frame delivered over a terminal attachment stream.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -239,7 +242,7 @@ pub enum TerminalStreamEvent {
 }
 
 /// Indicates which tier of the 3-level shell resolution precedence produced the effective terminal shell.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum TerminalShellSource {
@@ -249,7 +252,7 @@ pub enum TerminalShellSource {
 }
 
 /// Diagnostic summary of resolved terminal shell precedence surfaced in Settings -> General.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TerminalShellInfo {

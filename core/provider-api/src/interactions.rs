@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{CONTRACTS_FILE, session_ops::SubagentOrigin};
 
 // Selectable option displayed inside an approval or multiple-choice question interaction.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct InteractionOption {
@@ -20,7 +20,7 @@ pub struct InteractionOption {
 }
 
 // Expected textual input format for a free-text `Question` field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum QuestionTextFormat {
@@ -35,7 +35,7 @@ const fn default_question_required() -> bool {
 }
 
 // One question prompt within a `Question` interaction request.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct Question {
@@ -144,7 +144,7 @@ impl Question {
 }
 
 // Discriminated interaction payload representing either an approval prompt or a question form.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -163,7 +163,7 @@ pub enum Interaction {
 }
 
 // Provider-emitted interaction request bound to a specific turn and correlation identifier.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct InteractionRequest {
@@ -176,7 +176,7 @@ pub struct InteractionRequest {
 }
 
 // User response to one question inside an `Interaction::Question` prompt.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -189,7 +189,7 @@ pub enum QuestionAnswer {
 }
 
 // User reply sent back to a provider in response to an open `InteractionRequest`.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",

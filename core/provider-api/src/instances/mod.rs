@@ -75,7 +75,20 @@ pub const ALL_DRIVER_KINDS: &[ProviderDriverKind] = &[
 ];
 
 /// Supported provider driver kinds converged to 5 built-in first-class drivers + 1 generic ACP driver.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, TS)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Deserialize,
+    Serialize,
+    TS,
+    specta::Type,
+)]
 #[serde(rename_all = "lowercase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderDriverKind {
@@ -344,7 +357,7 @@ impl ProviderDriverKind {
 
 /// Semantic accent color preset IDs mapped to CSS design tokens in `apps/desktop/ui/App.css`.
 /// Never uses raw hex literals so `bun run check:design` stays strictly enforced.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "lowercase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderAccentColor {
@@ -390,7 +403,9 @@ impl ProviderAccentColor {
 }
 
 /// Supported authentication methods for Google Antigravity instances.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type,
+)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum AntigravityAuthMethod {
@@ -402,7 +417,9 @@ pub enum AntigravityAuthMethod {
 }
 
 /// Source mode of a generic ACP instance (`Local` for user-configured commands, `Registry` for official ACP Registry entries).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type,
+)]
 #[serde(rename_all = "lowercase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum AcpSourceKind {
@@ -412,7 +429,7 @@ pub enum AcpSourceKind {
 }
 
 /// Distribution channel for official ACP Registry entries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "lowercase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum AcpDistributionKind {
@@ -427,7 +444,7 @@ pub(super) const fn default_true() -> bool {
 }
 
 /// Persisted, secret-free configuration of one named Provider Instance in `settings.json` and IPC responses.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderInstanceConfig {

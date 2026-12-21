@@ -75,7 +75,7 @@ pub(super) const fn default_true() -> bool {
 }
 
 /// Supported upstream transport protocols for external MCP servers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpTransportKind {
@@ -86,7 +86,7 @@ pub enum ExternalMcpTransportKind {
 
 /// Persisted, secret-free authentication configuration for remote external MCP transports.
 /// Reserves an `oauth2` discriminated variant for future OAuth 2.1 interactive authorization.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpAuthConfig {
@@ -113,7 +113,7 @@ pub enum ExternalMcpAuthConfig {
 
 /// Persisted HTTP header entry on a remote external MCP server.
 /// Sensitive headers store only `secret_ref` (`sec_*`) and keep `value` strictly `None`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ExternalMcpHeaderEntry {
@@ -127,7 +127,7 @@ pub struct ExternalMcpHeaderEntry {
 }
 
 /// Persisted, secret-free transport definition for one external MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpTransportConfig {
@@ -210,7 +210,7 @@ impl ExternalMcpTransportConfig {
 }
 
 /// Persisted, secret-free user-level external MCP server definition stored in `settings.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ExternalMcpServerConfig {

@@ -12,7 +12,7 @@ use crate::{CONTRACTS_FILE, ProviderEnvVarPatch, SecretFieldPatch};
 use super::{ExternalMcpServerConfig, default_true};
 
 /// Patch payload describing one HTTP header entry during external MCP server creation or update.
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ExternalMcpHeaderPatch {
@@ -44,7 +44,7 @@ impl fmt::Debug for ExternalMcpHeaderPatch {
 }
 
 /// Authentication patch payload accepted when creating or updating a remote external MCP server.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpAuthPatch {
@@ -70,7 +70,7 @@ pub enum ExternalMcpAuthPatch {
 }
 
 /// Transport configuration input accepted when creating or updating a user-level external MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpTransportInput {
@@ -103,7 +103,7 @@ pub enum ExternalMcpTransportInput {
 }
 
 /// Payload accepted by desktop IPC to create a new user-level external MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CreateExternalMcpServerInput {
@@ -117,7 +117,7 @@ pub struct CreateExternalMcpServerInput {
 }
 
 /// Payload accepted by desktop IPC to update an existing user-level external MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UpdateExternalMcpServerInput {

@@ -25,6 +25,19 @@ pub(crate) type HostResult<T> = Result<T, HostCommandError>;
 /// Implements Tauri v2's `CommandArg` trait so individual commands cannot omit the security guard.
 pub struct MainWindow<R: Runtime = Wry>(WebviewWindow<R>);
 
+/// Opaque Specta marker identifying Tauri-injected `MainWindow` extractors so exporters strip them
+/// from frontend TypeScript command signatures without mutating Rust command signatures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct InjectedMainWindowMarker;
+
+impl<R: Runtime> specta::Type for MainWindow<R> {
+    fn definition(_types: &mut specta::Types) -> specta::datatype::DataType {
+        specta::datatype::DataType::Reference(specta::datatype::Reference::opaque(
+            InjectedMainWindowMarker,
+        ))
+    }
+}
+
 impl<R: Runtime> MainWindow<R> {
     /// Returns the underlying verified primary `WebviewWindow`.
     pub(crate) fn webview_window(&self) -> &WebviewWindow<R> {
@@ -144,5 +157,12 @@ impl Serialize for HostCommandError {
     /// Serializes as a structured `CommandFailureEnvelope` JSON object (`{ code, errorId, message }`).
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.envelope().serialize(serializer)
+    }
+}
+
+impl specta::Type for HostCommandError {
+    /// Exports `HostCommandError` identically to its wire representation `CommandFailureEnvelope`.
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        CommandFailureEnvelope::definition(types)
     }
 }

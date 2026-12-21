@@ -31,7 +31,8 @@ pub const NATIVE_SESSION_FILE_TIMEOUT_MS: u64 = 5_000;
 pub const NATIVE_SESSION_SCAN_TIMEOUT_MS: u64 = 30_000;
 
 /// Reported context window consumption for a native provider session.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ContextUsage {
@@ -43,7 +44,7 @@ pub struct ContextUsage {
 }
 
 /// Origin that triggered a context compaction operation.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum CompactionTrigger {
@@ -75,7 +76,7 @@ impl CompactionTrigger {
 }
 
 /// Unified 8-state lifecycle for a provider-native read-only subagent.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum SubagentStatus {
@@ -136,7 +137,7 @@ impl SubagentStatus {
 }
 
 /// Metadata identifying the subagent that bubbled up a parent-thread interaction request.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct SubagentOrigin {
@@ -147,7 +148,7 @@ pub struct SubagentOrigin {
 }
 
 /// Lifecycle update emitted by an adapter when a native subagent spawns, progresses, or finishes.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct SubagentLifecycleUpdate {
@@ -173,7 +174,7 @@ pub struct SubagentLifecycleUpdate {
 }
 
 /// Classification of one read-only trace entry inside a native subagent detail stream.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum SubagentItemKind {
@@ -210,7 +211,7 @@ impl SubagentItemKind {
 }
 
 /// Incremental trace update emitted for one item inside a native subagent's detail stream.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct SubagentItemDelta {
@@ -246,7 +247,8 @@ pub struct NativeSessionListRequest {
 }
 
 /// One discovered external native session returned by a provider adapter scan.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeSessionSummary {
@@ -273,7 +275,7 @@ pub struct NativeSessionSummary {
 }
 
 /// One bounded page of discovered external native sessions returned by a provider adapter.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeSessionListPage {
@@ -335,7 +337,7 @@ pub struct ForkNativeSessionResult {
 }
 
 /// Live external-process lock status detected before importing a native session directly.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(
     tag = "status",
     rename_all = "snake_case",

@@ -12,7 +12,7 @@ macro_rules! define_command_failure_codes {
     ($( $variant:ident => $wire:literal ),+ $(,)?) => {
         /// Stable machine-readable failure code returned across desktop IPC boundaries.
         /// Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, specta::Type)]
         #[serde(rename_all = "snake_case")]
         #[ts(export_to = HOST_CONTRACTS_FILE)]
         pub enum CommandFailureCode {
@@ -204,7 +204,7 @@ define_command_failure_codes!(
 /// Structured wire payload serialized by the desktop host for every rejected IPC command.
 /// Always carries a stable `CommandFailureCode`, the correlated `Pamu 错误编号` (`errorId`),
 /// and sanitized fallback text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct CommandFailureEnvelope {

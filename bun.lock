@@ -83,6 +83,9 @@
     "packages/contracts": {
       "name": "@pamu/contracts",
       "version": "0.1.0",
+      "dependencies": {
+        "@tauri-apps/api": "^2",
+      },
     },
   },
   "packages": {

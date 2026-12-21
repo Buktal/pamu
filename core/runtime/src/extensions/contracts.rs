@@ -22,7 +22,20 @@ pub trait ExternalMcpExitSummaryProvider: Send + Sync {
 }
 
 /// Kind of workspace-declared extension tracked in `workspace_extension_trust` and overrides.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize, TS)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Deserialize,
+    Serialize,
+    TS,
+    specta::Type,
+)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum WorkspaceExtensionKind {
@@ -59,7 +72,7 @@ impl WorkspaceExtensionKind {
 }
 
 /// Effective trust status computed for a discovered workspace extension declaration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum WorkspaceExtensionTrustStatus {
@@ -70,7 +83,8 @@ pub enum WorkspaceExtensionTrustStatus {
 }
 
 /// Persisted trust grant anchored to a parent workspace and SHA-256 declaration digest.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceExtensionTrustRecord {
@@ -85,7 +99,8 @@ pub struct WorkspaceExtensionTrustRecord {
 }
 
 /// Persisted workspace-level enable/disable override for an external MCP or extension item.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceExtensionOverride {
@@ -98,7 +113,7 @@ pub struct WorkspaceExtensionOverride {
 }
 
 /// Scope origin of a discovered project rule file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ProjectRuleScope {
@@ -109,7 +124,7 @@ pub enum ProjectRuleScope {
 }
 
 /// Effectiveness attribution of a project rule relative to the selected provider instance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ProjectRuleEffectiveness {
@@ -119,7 +134,8 @@ pub enum ProjectRuleEffectiveness {
 }
 
 /// Read-only metadata and bounded preview for one discovered project rule file.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ProjectRuleEntry {
@@ -139,7 +155,7 @@ pub struct ProjectRuleEntry {
 }
 
 /// Scope origin of a discovered skill entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum SkillScope {
@@ -149,7 +165,7 @@ pub enum SkillScope {
 }
 
 /// Read-only metadata for one discovered skill (`SKILL.md` or provider-native).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct SkillEntry {
@@ -170,7 +186,7 @@ pub struct SkillEntry {
 }
 
 /// Isolated discovery or parsing diagnostic attached to a workspace extensions snapshot.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ExtensionDiscoveryDiagnostic {
@@ -181,7 +197,7 @@ pub struct ExtensionDiscoveryDiagnostic {
 }
 
 /// Origin category of an external MCP server shown in Settings and Composer popovers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum McpServerSource {
@@ -191,7 +207,7 @@ pub enum McpServerSource {
 }
 
 /// Structured live lifecycle status of an external MCP server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum McpServerStatus {
@@ -204,7 +220,7 @@ pub enum McpServerStatus {
 }
 
 /// Structured machine-readable classification of an external MCP failure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum McpFailureKind {
@@ -223,7 +239,7 @@ pub enum McpFailureKind {
 }
 
 /// Execution stage at which an external MCP connection or probe failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum McpFailureStage {
@@ -238,7 +254,7 @@ pub enum McpFailureStage {
 }
 
 /// Conflict-governance outcome for an external MCP server entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum McpConflictState {
@@ -251,7 +267,7 @@ pub enum McpConflictState {
 }
 
 /// Structured, fully redacted diagnostic detail for a failed external MCP server or probe.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct McpFailureDiagnostic {
@@ -264,7 +280,7 @@ pub struct McpFailureDiagnostic {
 }
 
 /// Summary of one MCP tool returned by `tools/list`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct McpToolSummary {
@@ -274,7 +290,7 @@ pub struct McpToolSummary {
 
 /// One extracted key-value entry (env var or HTTP header) from a provider-native MCP config.
 /// Preserves `${env:VAR}` references and blanks detected literal credentials (`redacted = true`).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeMcpKeyValueEntry {
@@ -285,7 +301,7 @@ pub struct NativeMcpKeyValueEntry {
 }
 
 /// Secret-free extracted configuration preview for one read-only provider-native MCP entry.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeMcpImportPreview {
@@ -305,7 +321,7 @@ pub struct NativeMcpImportPreview {
 }
 
 /// Conflict resolution strategy when importing a provider-native MCP server into Pamu.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum NativeMcpImportConflictStrategy {
@@ -315,7 +331,7 @@ pub enum NativeMcpImportConflictStrategy {
 }
 
 /// Explicit user-provided credential or `${env:VAR}` value supplied during native MCP import.
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeMcpSecretFill {
@@ -342,7 +358,7 @@ const fn default_import_true() -> bool {
 }
 
 /// Request payload for `shell_import_native_mcp_server` one-click native MCP import.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ImportNativeMcpServerRequest {
@@ -362,7 +378,7 @@ pub struct ImportNativeMcpServerRequest {
 }
 
 /// Outcome returned by `shell_import_native_mcp_server`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ImportNativeMcpServerResult {
@@ -372,7 +388,7 @@ pub struct ImportNativeMcpServerResult {
 }
 
 /// Passive, secret-free status snapshot for one external MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct McpServerState {
@@ -397,7 +413,8 @@ pub struct McpServerState {
 }
 
 /// Result returned by an explicit `agent_probe_external_mcp` request.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct McpProbeResult {
@@ -412,7 +429,7 @@ pub struct McpProbeResult {
 
 /// Read-only risk notice emitted when a workspace holds native provider config files that
 /// the underlying protocol cannot block programmatically when untrusted.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceNativeConfigNotice {
@@ -423,7 +440,7 @@ pub struct WorkspaceNativeConfigNotice {
 
 /// Unified read-only snapshot of project rules, skills, external MCP servers, and diagnostics
 /// for either User Global scope (`workspace_id == None`) or a registered workspace / worktree.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceExtensionsSnapshot {
@@ -445,7 +462,7 @@ pub struct WorkspaceExtensionsSnapshot {
 }
 
 /// Request payload for `agent_get_workspace_extensions`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GetWorkspaceExtensionsRequest {
@@ -464,7 +481,7 @@ pub struct GetWorkspaceExtensionsRequest {
 }
 
 /// Single item payload inside `GrantWorkspaceExtensionTrustRequest`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TrustWorkspaceExtensionItem {
@@ -474,7 +491,7 @@ pub struct TrustWorkspaceExtensionItem {
 }
 
 /// Request payload for granting single or batch digest-anchored trust on a workspace (or its worktree).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct GrantWorkspaceExtensionTrustRequest {
@@ -486,7 +503,7 @@ pub struct GrantWorkspaceExtensionTrustRequest {
 }
 
 /// Request payload for revoking one extension item or all extensions (`item_key == None`) in a workspace.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct RevokeWorkspaceExtensionTrustRequest {
@@ -503,7 +520,7 @@ pub struct RevokeWorkspaceExtensionTrustRequest {
 }
 
 /// Request payload for toggling a workspace-level external MCP / extension enable override.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct SetWorkspaceExtensionOverrideRequest {
@@ -517,7 +534,7 @@ pub struct SetWorkspaceExtensionOverrideRequest {
 }
 
 /// Request payload for explicitly probing an authorized and enabled external MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ProbeExternalMcpRequest {

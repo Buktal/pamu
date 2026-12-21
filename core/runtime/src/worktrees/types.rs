@@ -22,7 +22,7 @@ pub const WORKTREE_CREATION_OUTPUT_MAX_BYTES: usize = 32 * 1024;
 pub const MAX_RETAINED_WORKTREE_CREATIONS: usize = 32;
 
 /// Git status dirty-change counters probed with `-c status.showUntrackedFiles=normal`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorktreeDirtySummary {
@@ -34,7 +34,7 @@ pub struct WorktreeDirtySummary {
 }
 
 /// Lifecycle health classification for one managed worktree entry.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ManagedWorktreeHealth {
@@ -46,7 +46,8 @@ pub enum ManagedWorktreeHealth {
 }
 
 /// Compact thread reference attached to one managed worktree listing entry.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ManagedWorktreeThreadRef {
@@ -58,7 +59,7 @@ pub struct ManagedWorktreeThreadRef {
 }
 
 /// Live reconciled snapshot for one Pamu-managed Git worktree belonging to a local workspace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ManagedWorktreeInfo {
@@ -83,7 +84,7 @@ pub struct ManagedWorktreeInfo {
 }
 
 /// Reconciled managed worktree listing for one workspace derived directly from local Git metadata.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ManagedWorktreeListResult {
@@ -93,7 +94,7 @@ pub struct ManagedWorktreeListResult {
 }
 
 /// Current HEAD commit and optional local branch reported as the default start reference.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorktreeStartHead {
@@ -103,7 +104,7 @@ pub struct WorktreeStartHead {
 }
 
 /// Local branches, remote-tracking branches, and HEAD available as start refs without running `git fetch`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorktreeStartRefsResult {
@@ -115,7 +116,7 @@ pub struct WorktreeStartRefsResult {
 }
 
 /// Request payload for creating one new managed worktree inside a registered local Git workspace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CreateManagedWorktreeRequest {
@@ -132,7 +133,7 @@ pub struct CreateManagedWorktreeRequest {
 }
 
 /// Discovered `.pamu/worktree-setup.json` hook paired with its SHA-256 digest and trust status.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorktreeSetupHookInfo {
@@ -143,7 +144,7 @@ pub struct WorktreeSetupHookInfo {
 }
 
 /// Outcome returned after a managed worktree has been created, configured, and unlocked.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CreateManagedWorktreeResult {
@@ -156,7 +157,7 @@ pub struct CreateManagedWorktreeResult {
 }
 
 /// Lifecycle phase of one in-memory managed worktree creation operation.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum WorktreeCreationPhase {
@@ -167,7 +168,8 @@ pub enum WorktreeCreationPhase {
 }
 
 /// Live in-memory record describing an active or recently settled managed worktree creation.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorktreeCreationRecord {
@@ -192,7 +194,7 @@ pub struct WorktreeCreationRecord {
 }
 
 /// Event frame pushed over `pamu://worktree-creation-progress` as creation progresses or terminates.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorktreeCreationProgressEvent {
@@ -200,7 +202,7 @@ pub struct WorktreeCreationProgressEvent {
 }
 
 /// Classification of one active resource blocking managed worktree removal.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum WorktreeRemovalBlockerKind {
@@ -213,7 +215,7 @@ pub enum WorktreeRemovalBlockerKind {
 }
 
 /// Structured occupancy summary describing one category of active resource blocking worktree removal.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct WorktreeRemovalBlocker {
@@ -223,7 +225,7 @@ pub struct WorktreeRemovalBlocker {
 }
 
 /// Request payload for removing one managed worktree through the synchronous removal gate.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct RemoveManagedWorktreeRequest {
@@ -236,7 +238,7 @@ pub struct RemoveManagedWorktreeRequest {
 }
 
 /// Outcome classification returned by `ManagedWorktreeService::remove` and coupled thread deletion.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum RemoveManagedWorktreeStatus {
@@ -250,7 +252,7 @@ pub enum RemoveManagedWorktreeStatus {
 /// Refusals due to live blockers (`blocked`), dirty/locked/submodule state (`requires_force`),
 /// or post-deletion cleanup errors (`failed`) carry structured counts, codes, and labels so the UI
 /// can explain blockers, prompt for force confirmation, or surface honest failure feedback.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct RemoveManagedWorktreeResult {
@@ -270,7 +272,7 @@ pub struct RemoveManagedWorktreeResult {
 }
 
 /// Outcome returned after pruning stale `prunable` worktree metadata records for a workspace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct PruneManagedWorktreesResult {
@@ -279,7 +281,7 @@ pub struct PruneManagedWorktreesResult {
 }
 
 /// Outcome returned after explicitly rebuilding a missing managed worktree from a thread's preserved branch.
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct RebuildThreadWorktreeResult {
@@ -289,7 +291,7 @@ pub struct RebuildThreadWorktreeResult {
 
 /// Exclusive managed worktree summary attached to `ThreadDeletePreview` when the target thread
 /// is the sole remaining thread (active or archived) bound to that managed worktree.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ExclusiveWorktreeDeletePreview {
@@ -306,7 +308,7 @@ pub struct ExclusiveWorktreeDeletePreview {
 }
 
 /// Optional flags controlling coupled managed worktree cleanup during single-thread deletion.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct DeleteThreadOptions {
@@ -318,7 +320,7 @@ pub struct DeleteThreadOptions {
 
 /// Three-mode worktree placement strategy accepted by `CreateThread` (`workspace_root`, `new_worktree`,
 /// or `existing_worktree`).
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(
     tag = "mode",
     rename_all = "snake_case",
@@ -344,7 +346,7 @@ pub enum ThreadWorktreeStrategy {
 }
 
 /// Summary of one in-flight managed worktree creation reported to the desktop exit and update barriers.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveWorktreeCreationSummary {

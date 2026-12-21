@@ -53,7 +53,8 @@ pub use pamu_provider_api::{
 pub(crate) const CONTRACTS_FILE: &str = "runtime.ts";
 
 /// Persisted per-thread composer draft snapshot stored in SQLite (`composer_drafts`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ComposerDraftRecord {
@@ -67,7 +68,7 @@ pub struct ComposerDraftRecord {
 }
 
 /// Request payload upserting a per-thread composer draft into SQLite (`composer_drafts`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UpsertComposerDraftInput {
@@ -83,7 +84,8 @@ pub struct UpsertComposerDraftInput {
 
 /// Payload sent over `agent_create_thread` to open a new thread in a workspace with optional overrides.
 /// Exported to TypeScript as `CreateThreadInput` to match existing renderer callers.
-#[derive(Clone, Debug, Deserialize, TS)]
+#[derive(Clone, Debug, Deserialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "CreateThreadInput", export_to = CONTRACTS_FILE)]
 pub struct CreateThread {
@@ -115,7 +117,8 @@ pub struct CreateThread {
 
 /// Partial execution settings patch for one thread (`apply_on_next_turn`).
 /// Uses double-option fields so JSON distinguishes omitted keys from explicit `null` resets.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadExecutionSettingsPatch {
@@ -130,7 +133,8 @@ pub struct ThreadExecutionSettingsPatch {
     pub reasoning_effort: Option<Option<String>>,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct Workspace {
@@ -154,7 +158,8 @@ pub struct Workspace {
     pub default_permission_mode: Option<PermissionMode>,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct Thread {
@@ -226,7 +231,8 @@ impl Thread {
 }
 
 /// Impact summary displayed before permanently deleting a local thread.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadDeletePreview {
@@ -245,7 +251,8 @@ pub struct ThreadDeletePreview {
 }
 
 /// Outcome reported after permanently deleting a local thread and running incremental vacuum.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct DeleteThreadResult {
@@ -260,7 +267,7 @@ pub struct DeleteThreadResult {
 }
 
 /// Sort order supported when listing archived threads in Archive Management.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum ArchivedThreadSort {
@@ -270,7 +277,7 @@ pub enum ArchivedThreadSort {
 }
 
 /// Filter and ordering parameters for listing archived threads.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ArchivedThreadsQuery {
@@ -281,7 +288,8 @@ pub struct ArchivedThreadsQuery {
 }
 
 /// Aggregated impact summary displayed before permanently deleting a batch of threads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct BatchThreadDeletePreview {
@@ -294,7 +302,8 @@ pub struct BatchThreadDeletePreview {
 }
 
 /// Outcome reported after batch-deleting archived threads and reclaiming freed SQLite pages.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct BatchDeleteThreadsResult {
@@ -305,7 +314,7 @@ pub struct BatchDeleteThreadsResult {
 }
 
 /// One styled text span produced by Rust's single-pass `vte` ANSI parser for tool/command output.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct AnsiSpan {
@@ -331,7 +340,8 @@ pub struct AnsiSpan {
 /// Ordered execution item within a turn.
 /// For completed tool and reasoning items inside `ThreadSnapshot`, large text fields are capped
 /// to compact previews (`<= 4 KiB`) and `has_more_detail` signals on-demand IPC loading.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
@@ -530,7 +540,7 @@ impl TurnItem {
 }
 
 /// Full retained payload for one historical reasoning or tool item fetched via `get_turn_item_detail`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
@@ -558,7 +568,7 @@ pub enum TurnItemDetail {
 }
 
 /// Identifies which streaming text field on a turn item is targeted by `ThreadChange::TurnItemDelta`.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnItemDeltaField {
@@ -567,7 +577,7 @@ pub enum TurnItemDeltaField {
 }
 
 /// Identifies the active workspace owner blocking a `Queued` mutating turn.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
@@ -583,7 +593,7 @@ pub enum TurnQueueBlocker {
 }
 
 /// Live queue metadata describing a `Queued` turn waiting on a workspace write lease.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnQueueSummary {
@@ -591,7 +601,8 @@ pub struct TurnQueueSummary {
     pub blocker: TurnQueueBlocker,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct Turn {
@@ -626,7 +637,8 @@ pub struct Turn {
     pub completed_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadSnapshot {
@@ -648,7 +660,7 @@ pub struct ThreadSnapshot {
 }
 
 /// Direction for cursor-based thread history pagination.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum HistoryPageDirection {
@@ -658,7 +670,8 @@ pub enum HistoryPageDirection {
 }
 
 /// One bounded page or target-anchored window of historical turns for a thread.
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadHistoryPage {
@@ -675,7 +688,8 @@ pub struct ThreadHistoryPage {
     pub anchor_turn_id: Option<Uuid>,
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -761,7 +775,8 @@ pub enum ThreadChange {
     },
 }
 
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadEvent {
@@ -771,7 +786,7 @@ pub struct ThreadEvent {
 }
 
 /// Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI.
-#[derive(Clone, Debug, Serialize, TS)]
+#[derive(Clone, Debug, Serialize, TS, specta::Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 #[allow(clippy::large_enum_variant)]

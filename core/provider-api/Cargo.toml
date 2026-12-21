@@ -17,6 +17,7 @@ dunce = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
+specta = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 ts-rs = { workspace = true }
 url = { workspace = true }

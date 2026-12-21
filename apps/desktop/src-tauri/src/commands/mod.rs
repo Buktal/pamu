@@ -20,5 +20,5 @@ pub mod worktrees;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use entry::HostResult;
 pub use entry::{HostCommandError, MainWindow};
+pub(crate) use entry::{HostResult, InjectedMainWindowMarker};
