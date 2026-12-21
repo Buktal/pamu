@@ -762,14 +762,16 @@ mod remote_push_tests {
             if fs::rename(&staging, &target).is_ok() {
                 target
             } else {
-                let _ = fs::remove_dir_all(&staging);
+                let mut resolved = None;
                 for _ in 0..50 {
                     if sentinel.is_file() {
+                        let _ = fs::remove_dir_all(&staging);
+                        resolved = Some(target.clone());
                         break;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                target
+                resolved.unwrap_or(staging)
             }
         };
 

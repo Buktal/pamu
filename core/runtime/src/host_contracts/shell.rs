@@ -89,7 +89,7 @@ pub struct HostInfo {
 
 /// Native macOS menu bar actions emitted to the main window on `pamu://menu-action`.
 /// Serialized in kebab-case to match native menu item identifiers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export_to = HOST_CONTRACTS_FILE)]
 pub enum MenuAction {

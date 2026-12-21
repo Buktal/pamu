@@ -11,6 +11,7 @@ import {
   commands,
   type DesktopUpdateState_Serialize,
   events,
+  type MenuAction,
   type StreamMessage_Serialize,
   type TerminalSnapshot_Serialize,
   type TerminalStreamEvent_Serialize,
@@ -19,6 +20,20 @@ import {
 } from "@pamu/contracts/specta-pilot";
 import { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+
+/** Type guard verifying an unknown object exposes Tauri mock's `runCallback` dispatcher. */
+function getMockRunCallback(): ((id: number, data: unknown) => void) | null {
+  const win = Reflect.get(globalThis, "window");
+  if (typeof win !== "object" || win === null) return null;
+  const internals = Reflect.get(win, "__TAURI_INTERNALS__");
+  if (typeof internals !== "object" || internals === null) return null;
+  const runCallback = Reflect.get(internals, "runCallback");
+  return typeof runCallback === "function"
+    ? (id: number, data: unknown) => {
+        Reflect.apply(runCallback, internals, [id, data]);
+      }
+    : null;
+}
 
 /** Invokes a Tauri Channel callback registered inside `@tauri-apps/api/core` mock internals. */
 function deliverMockChannelMessage(
@@ -32,28 +47,19 @@ function deliverMockChannelMessage(
     throw new Error(`Expected serialized Tauri channel token, got: ${token}`);
   }
   const callbackId = Number(match[1]);
-  const internals = (
-    globalThis as unknown as {
-      window?: {
-        __TAURI_INTERNALS__?: {
-          runCallback?: (id: number, data: unknown) => void;
-        };
-      };
-    }
-  ).window?.__TAURI_INTERNALS__;
-  if (!internals?.runCallback) {
+  const runCallback = getMockRunCallback();
+  if (!runCallback) {
     throw new Error("Tauri mock internals `runCallback` is unavailable");
   }
-  internals.runCallback(callbackId, { message, index: 0 });
+  runCallback(callbackId, { message, index: 0 });
 }
 
 describe("tauri-specta v2 pilot bindings round-trip", () => {
   let installedWindowShim = false;
 
   beforeEach(() => {
-    if (typeof (globalThis as { window?: unknown }).window === "undefined") {
-      (globalThis as unknown as { window: typeof globalThis }).window =
-        globalThis;
+    if (typeof Reflect.get(globalThis, "window") === "undefined") {
+      Reflect.set(globalThis, "window", globalThis);
       installedWindowShim = true;
     }
   });
@@ -61,7 +67,7 @@ describe("tauri-specta v2 pilot bindings round-trip", () => {
   afterEach(() => {
     clearMocks();
     if (installedWindowShim) {
-      delete (globalThis as { window?: unknown }).window;
+      Reflect.deleteProperty(globalThis, "window");
       installedWindowShim = false;
     }
   });
@@ -269,7 +275,7 @@ describe("tauri-specta v2 pilot bindings round-trip", () => {
     mockIPC(() => undefined, { shouldMockEvents: true });
 
     const seenStates: DesktopUpdateState_Serialize[] = [];
-    const seenMenus: string[] = [];
+    const seenMenus: MenuAction[] = [];
 
     const unlistenUpdater = await events.pamuUpdaterState.listen((event) => {
       seenStates.push(event.payload);

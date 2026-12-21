@@ -5,7 +5,7 @@ pub mod checkpoints;
 pub mod data_recovery;
 pub mod diagnostics_bundle;
 pub mod dialogs;
-mod entry;
+pub(crate) mod entry;
 pub mod extensions;
 pub mod git;
 pub mod lifecycle;
@@ -20,5 +20,5 @@ pub mod worktrees;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use entry::HostResult;
 pub use entry::{HostCommandError, MainWindow};
-pub(crate) use entry::{HostResult, InjectedMainWindowMarker};

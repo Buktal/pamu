@@ -28,7 +28,7 @@ pub struct MainWindow<R: Runtime = Wry>(WebviewWindow<R>);
 /// Opaque Specta marker identifying Tauri-injected `MainWindow` extractors so exporters strip them
 /// from frontend TypeScript command signatures without mutating Rust command signatures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct InjectedMainWindowMarker;
+pub struct InjectedMainWindowMarker;
 
 impl<R: Runtime> specta::Type for MainWindow<R> {
     fn definition(_types: &mut specta::Types) -> specta::datatype::DataType {

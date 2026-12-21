@@ -6,9 +6,10 @@ mod diagnostics_bundle;
 mod host_store;
 mod lifecycle;
 mod providers;
-pub mod specta_pilot;
 mod updater;
 
+#[cfg(test)]
+mod specta_pilot;
 #[cfg(test)]
 mod tests;
 

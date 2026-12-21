@@ -1867,9 +1867,8 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
     // Populate remaining entries `#3..=#128` concurrently across independent copies of the repo
     // sharing the same GitHub remote URL so `git status` spawns execute in parallel.
     const CACHE_WORKERS: usize = 8;
-    let cache_workers = CACHE_WORKERS;
-    let mut worker_workspaces = Vec::with_capacity(cache_workers);
-    for worker_idx in 0..cache_workers {
+    let mut worker_workspaces = Vec::with_capacity(CACHE_WORKERS);
+    for worker_idx in 0..CACHE_WORKERS {
         let worker_repo = dir.path().join(format!("work-cache-{worker_idx}"));
         copy_dir_recursive(&work, &worker_repo);
         let worker_ws = services
@@ -1885,7 +1884,7 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
     {
         let pr_service = pr_service.clone();
         join_set.spawn(async move {
-            for i in (3 + worker_idx..=PR_CACHE_MAX_ENTRIES).step_by(cache_workers) {
+            for i in (3 + worker_idx..=PR_CACHE_MAX_ENTRIES).step_by(CACHE_WORKERS) {
                 let branch = format!("feat/cache-{i:03}");
                 fs::write(&worker_head_file, format!("ref: refs/heads/{branch}\n")).unwrap();
                 let res = pr_service

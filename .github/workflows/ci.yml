@@ -139,6 +139,21 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Check Markdown formatting and lint
         run: bunx --no-install biome ci --error-on-warnings --reporter=github
+      - name: Read locked Rust toolchain channel
+        id: rust-toolchain
+        run: |
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n 1)"
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ci-xtask-v1
+          cache-on-failure: false
+      - name: Build xtask verify-sig helper for release script tests
+        run: cargo build --locked --package xtask --no-default-features
       - name: Install git-cliff for release notes tests
         run: |
           set -euo pipefail
@@ -214,6 +229,21 @@ jobs:
         id: typecheck
         continue-on-error: true
         run: bun run typecheck
+      - name: Read locked Rust toolchain channel
+        id: rust-toolchain
+        run: |
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n 1)"
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ci-xtask-v1
+          cache-on-failure: false
+      - name: Build xtask verify-sig helper for release script tests
+        run: cargo build --locked --package xtask --no-default-features
       - name: Install git-cliff for release notes tests
         run: |
           set -euo pipefail
@@ -412,7 +442,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --lib -p pamu-provider-api -p pamu-adapter-support -p pamu -- --skip export_bindings
+          cargo test --locked --lib -p pamu-provider-api -p pamu-adapter-support -p pamu -- --skip export_bindings --skip export_specta_pilot_bindings
           cargo test --locked --lib -p pamu-agent-runtime -- terminal:: workspace:: workspace_files:: worktrees:: checkpoints:: support::
 
   ci-gate:

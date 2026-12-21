@@ -48,9 +48,7 @@ tauri-plugin-updater = { version = "2", default-features = false, features = ["n
 serde = { workspace = true }
 serde_json = { workspace = true }
 specta = { workspace = true }
-specta-typescript = { workspace = true }
 sys-locale = { workspace = true }
-tauri-specta = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
@@ -70,6 +68,8 @@ zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
 minisign-verify = "0.3"
+specta-typescript = { workspace = true }
+tauri-specta = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 
 [lints]

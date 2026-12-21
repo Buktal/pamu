@@ -15,11 +15,17 @@ use minisign_verify::{Error as MinisignError, PublicKey, Signature};
 /// Chunk size used when streaming artifact bytes through the BLAKE2b prehash verifier.
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
+/// Source from which the minisign public key is loaded for `verify-sig`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PubkeySource {
+    Inline(String),
+    TauriConfig(PathBuf),
+}
+
 /// Parsed CLI options for `cargo xtask verify-sig`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct VerifySigArgs {
-    pub pubkey: Option<String>,
-    pub tauri_config: Option<PathBuf>,
+    pub pubkey_source: PubkeySource,
     pub artifact: PathBuf,
     pub sig: PathBuf,
 }
@@ -192,17 +198,22 @@ pub fn parse_cli_args(args: &[String]) -> Result<VerifySigArgs, String> {
         }
     }
 
-    if pubkey.is_some() && tauri_config.is_some() {
-        return Err("Pass either --pubkey or --tauri-config, not both".to_string());
-    }
-    if pubkey.is_none() && tauri_config.is_none() {
-        return Err("Either --pubkey <base64> or --tauri-config <path> is required".to_string());
-    }
+    let pubkey_source = match (pubkey, tauri_config) {
+        (Some(_), Some(_)) => {
+            return Err("Pass either --pubkey or --tauri-config, not both".to_string());
+        }
+        (None, None) => {
+            return Err(
+                "Either --pubkey <base64> or --tauri-config <path> is required".to_string(),
+            );
+        }
+        (Some(raw), None) => PubkeySource::Inline(raw),
+        (None, Some(path)) => PubkeySource::TauriConfig(path),
+    };
     let artifact = artifact.ok_or_else(|| "--artifact <path> is required".to_string())?;
     let sig = sig.ok_or_else(|| "--sig <path> is required".to_string())?;
     Ok(VerifySigArgs {
-        pubkey,
-        tauri_config,
+        pubkey_source,
         artifact,
         sig,
     })
@@ -211,10 +222,9 @@ pub fn parse_cli_args(args: &[String]) -> Result<VerifySigArgs, String> {
 /// Runs the `verify-sig` CLI subcommand.
 pub fn run_cli(args: &[String]) -> Result<(), String> {
     let parsed = parse_cli_args(args)?;
-    let public_key = match (&parsed.pubkey, &parsed.tauri_config) {
-        (Some(raw), None) => parse_public_key(raw)?,
-        (None, Some(config_path)) => load_pubkey_from_tauri_config(config_path)?,
-        _ => unreachable!("validated by parse_cli_args"),
+    let public_key = match &parsed.pubkey_source {
+        PubkeySource::Inline(raw) => parse_public_key(raw)?,
+        PubkeySource::TauriConfig(config_path) => load_pubkey_from_tauri_config(config_path)?,
     };
     verify_artifact_signature(&public_key, &parsed.artifact, &parsed.sig)
 }

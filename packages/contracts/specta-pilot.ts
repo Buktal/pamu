@@ -660,8 +660,14 @@ export type Interaction_Serialize = { kind: "approval"; title: string; detail: s
 /**  Discriminates local mutating Git operations reported before confirming desktop exit. */
 export type LocalGitWriteKind = "stage" | "unstage" | "commit" | "switch_branch" | "create_branch" | "discard" | "stash" | "fetch" | "pull";
 
-/**  Typed backend push event mirroring `pamu://menu-action` (native menu command identifier). */
-export type MenuActionEvent = string;
+/**
+ *  Native macOS menu bar actions emitted to the main window on `pamu://menu-action`.
+ *  Serialized in kebab-case to match native menu item identifiers.
+ */
+export type MenuAction = "open-settings" | "open-about" | "toggle-sidebar";
+
+/**  Typed backend push event mirroring `pamu://menu-action` (`MenuAction`). */
+export type MenuActionEvent = MenuAction;
 
 /**
  *  Typed persisted configuration for an OpenCode 2.x provider instance.

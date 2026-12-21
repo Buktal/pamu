@@ -8,6 +8,7 @@ use std::{fs, path::PathBuf};
 use pamu_agent_runtime::{
     CommandFailureCode, CommandFailureEnvelope,
     diagnostics::stage,
+    host_contracts::MenuAction,
     updater::{DesktopUpdatePackagingKind, DesktopUpdateState, DesktopUpdateStatus},
 };
 
@@ -152,9 +153,10 @@ fn pilot_error_envelope_and_event_payloads_round_trip() {
     assert_eq!(updater_back.0.status, DesktopUpdateStatus::Idle);
     assert_eq!(updater_back.0.current_version, "0.1.0");
 
-    let menu_event = MenuActionEvent("open-settings".into());
+    let menu_event = MenuActionEvent(MenuAction::OpenSettings);
     let menu_json = serde_json::to_value(&menu_event).expect("serialize MenuActionEvent");
+    assert_eq!(menu_json, serde_json::json!("open-settings"));
     let menu_back: MenuActionEvent =
         serde_json::from_value(menu_json).expect("deserialize MenuActionEvent");
-    assert_eq!(menu_back.0, "open-settings");
+    assert_eq!(menu_back.0, MenuAction::OpenSettings);
 }
