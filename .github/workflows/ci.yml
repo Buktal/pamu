@@ -49,6 +49,7 @@ jobs:
               - 'bun.lock'
               - 'bunfig.toml'
               - 'biome.json'
+              - 'cliff.toml'
               - 'commitlint.config.mjs'
               - 'tsconfig*.json'
               - 'DESIGN.md'
@@ -73,6 +74,7 @@ jobs:
             docs:
               - 'docs/**'
               - '*.md'
+              - 'cliff.toml'
             workflows:
               - '.github/**'
 
@@ -137,6 +139,18 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Check Markdown formatting and lint
         run: bunx --no-install biome ci --error-on-warnings --reporter=github
+      - name: Install git-cliff for release notes tests
+        run: |
+          set -euo pipefail
+          GIT_CLIFF_VERSION="2.14.2"
+          GIT_CLIFF_SHA256="24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"
+          cliff_dir="${RUNNER_TEMP}/git-cliff-bin"
+          mkdir -p "$cliff_dir"
+          cliff_archive="${RUNNER_TEMP}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL "https://github.com/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o "$cliff_archive"
+          echo "${GIT_CLIFF_SHA256}  ${cliff_archive}" | sha256sum -c -
+          tar -xzf "$cliff_archive" -C "$cliff_dir" --strip-components=1 "git-cliff-${GIT_CLIFF_VERSION}/git-cliff"
+          echo "$cliff_dir" >> "$GITHUB_PATH"
       - name: Verify docs and release invariants
         run: bun run test:docs
 
@@ -200,6 +214,18 @@ jobs:
         id: typecheck
         continue-on-error: true
         run: bun run typecheck
+      - name: Install git-cliff for release notes tests
+        run: |
+          set -euo pipefail
+          GIT_CLIFF_VERSION="2.14.2"
+          GIT_CLIFF_SHA256="24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"
+          cliff_dir="${RUNNER_TEMP}/git-cliff-bin"
+          mkdir -p "$cliff_dir"
+          cliff_archive="${RUNNER_TEMP}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL "https://github.com/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o "$cliff_archive"
+          echo "${GIT_CLIFF_SHA256}  ${cliff_archive}" | sha256sum -c -
+          tar -xzf "$cliff_archive" -C "$cliff_dir" --strip-components=1 "git-cliff-${GIT_CLIFF_VERSION}/git-cliff"
+          echo "$cliff_dir" >> "$GITHUB_PATH"
       - name: Run TypeScript tests
         id: ts_test
         continue-on-error: true

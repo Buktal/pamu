@@ -16,10 +16,6 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BUG_REPORT_AREAS } from "../../apps/desktop/ui/lib/feedbackLinks.ts";
-import {
-  buildReleaseNotes,
-  stripPgpSignature,
-} from "../release/build-release-notes.mjs";
 import { REQUIRED_PLATFORMS } from "../release/build-update-manifest.mjs";
 import {
   generateTestMinisignKeypair,
@@ -239,8 +235,73 @@ describe("GitHub Issue Templates", () => {
   });
 });
 
-describe("build-release-notes.mjs", () => {
+const CLIFF_CONFIG_PATH = join(REPO_ROOT, "cliff.toml");
+
+// Runs git inside a temporary test repository with deterministic author/committer identity.
+function runGit(repoDir: string, args: string[]): string {
+  const result = spawnSync("git", args, {
+    cwd: repoDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Pamu Test",
+      GIT_AUTHOR_EMAIL: "test@pamu.local",
+      GIT_COMMITTER_NAME: "Pamu Test",
+      GIT_COMMITTER_EMAIL: "test@pamu.local",
+    },
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `git ${args.join(" ")} failed (exit ${result.status}): ${result.stderr}`,
+    );
+  }
+  return result.stdout.trim();
+}
+
+// Initializes a temporary Git repository and commits the given subjects in chronological order.
+function createSyntheticGitRepo(subjects: string[]): string {
+  const dir = makeTempDir("pamu-git-cliff-repo-");
+  runGit(dir, ["init", "-b", "main"]);
+  for (const subject of subjects) {
+    runGit(dir, ["commit", "--allow-empty", "-m", subject]);
+  }
+  return dir;
+}
+
+// Runs `git-cliff` against a synthetic repository using the repository's `cliff.toml`.
+function runGitCliff(repoDir: string, extraArgs: string[]): string {
+  const result = spawnSync(
+    "git-cliff",
+    ["--config", CLIFF_CONFIG_PATH, "--repository", repoDir, ...extraArgs],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    },
+  );
+  if (result.status !== 0) {
+    throw new Error(
+      `git-cliff failed (exit ${result.status}): ${result.stderr || result.stdout}`,
+    );
+  }
+  return result.stdout;
+}
+
+describe("cliff.toml (git-cliff release notes)", () => {
   test("uses cleaned annotated tag notes above <details> and strips PGP signatures", () => {
+    const repo = createSyntheticGitRepo(["feat: bootstrap desktop"]);
+    runGit(repo, ["tag", "v0.1.0"]);
+    runGit(repo, [
+      "commit",
+      "--allow-empty",
+      "-m",
+      "feat(updater): verify minisign signatures",
+    ]);
+    runGit(repo, [
+      "commit",
+      "--allow-empty",
+      "-m",
+      "fix(desktop): prevent stuck turn spinner",
+    ]);
     const rawTagNotes = [
       "- Added three-platform installers and Ed25519 auto-updates.",
       "- Added offline redacted diagnostic bundle export.",
@@ -249,23 +310,9 @@ describe("build-release-notes.mjs", () => {
       "iQIzBAABCAAdFiEEexampleSignaturePayload",
       "-----END PGP SIGNATURE-----",
     ].join("\n");
+    runGit(repo, ["tag", "-a", "v0.1.1", "-m", rawTagNotes]);
 
-    expect(stripPgpSignature(rawTagNotes)).toBe(
-      "- Added three-platform installers and Ed25519 auto-updates.\n- Added offline redacted diagnostic bundle export.",
-    );
-
-    const markdown = buildReleaseNotes({
-      tag: "v0.1.1",
-      version: "0.1.1",
-      tagNotes: rawTagNotes,
-      commits: [
-        "feat(updater): verify minisign signatures\ta1b2c3d",
-        "fix(desktop): prevent stuck turn spinner\te4f5a6b",
-      ].join("\n"),
-      previousTag: "v0.1.0",
-      repoUrl: "https://github.com/Buktal/pamu/",
-    });
-
+    const markdown = runGitCliff(repo, ["--current"]);
     const detailsIndex = markdown.indexOf("<details>");
     expect(detailsIndex).toBeGreaterThan(0);
 
@@ -284,11 +331,11 @@ describe("build-release-notes.mjs", () => {
     expect(foldedSection).toContain(
       "<details>\n<summary>Full changelog</summary>",
     );
-    expect(foldedSection).toContain(
-      "- feat(updater): verify minisign signatures (a1b2c3d)",
+    expect(foldedSection).toMatch(
+      /- feat\(updater\): verify minisign signatures \([0-9a-f]{7}\)/,
     );
-    expect(foldedSection).toContain(
-      "- fix(desktop): prevent stuck turn spinner (e4f5a6b)",
+    expect(foldedSection).toMatch(
+      /- fix\(desktop\): prevent stuck turn spinner \([0-9a-f]{7}\)/,
     );
     expect(foldedSection).toContain(
       "https://github.com/Buktal/pamu/compare/v0.1.0...v0.1.1",
@@ -299,26 +346,21 @@ describe("build-release-notes.mjs", () => {
   });
 
   test("derives concise conventional-commit highlights capped at 7 bullets above <details> with full list folded", () => {
-    const commits = [
-      "chore: update lockfile\t1000001",
-      "docs: refresh install guide\t1000002",
-      "feat(desktop): add help dropdown menu\t1000003",
-      "feat(updater): support delta progress bar\t1000004",
-      "feat(providers): detect OpenCode binary on Windows\t1000005",
-      "feat(terminal): persist pane layout per workspace\t1000006",
-      "feat(git): show staged hunk counts\t1000007",
-      "fix(runtime): recover orphaned write lease on crash\t1000008",
-      "fix(chat): keep scroll position when streaming\t1000009",
-      "fix(acp): handle empty tool output cleanly\t1000010",
-      "perf(files): cache directory index lookups\t1000011",
-    ].join("\n");
+    const repo = createSyntheticGitRepo([
+      "chore: update lockfile",
+      "docs: refresh install guide",
+      "feat(desktop): add help dropdown menu",
+      "feat(updater): support delta progress bar",
+      "feat(providers): detect OpenCode binary on Windows",
+      "feat(terminal): persist pane layout per workspace",
+      "feat(git): show staged hunk counts",
+      "fix(runtime): recover orphaned write lease on crash",
+      "fix(chat): keep scroll position when streaming",
+      "fix(acp): handle empty tool output cleanly",
+      "perf(files): cache directory index lookups",
+    ]);
 
-    const markdown = buildReleaseNotes({
-      tag: "v0.1.0",
-      version: "0.1.0",
-      commits,
-    });
-
+    const markdown = runGitCliff(repo, ["--unreleased", "--tag", "v0.1.0"]);
     const detailsIndex = markdown.indexOf("<details>");
     expect(detailsIndex).toBeGreaterThan(0);
 
@@ -331,23 +373,29 @@ describe("build-release-notes.mjs", () => {
       .filter((line) => line.startsWith("- "));
     expect(bulletLines).toHaveLength(7);
     expect(summarySection).toContain("Add help dropdown menu");
-    expect(summarySection).toContain("Recover orphaned write lease on crash");
+    expect(summarySection).toContain("Show staged hunk counts");
     expect(summarySection).not.toContain("update lockfile");
     expect(summarySection).toContain("Plus 2 more");
 
-    expect(foldedSection).toContain("- chore: update lockfile (1000001)");
-    expect(foldedSection).toContain("- docs: refresh install guide (1000002)");
-    expect(foldedSection).toContain(
-      "- perf(files): cache directory index lookups (1000011)",
+    expect(foldedSection).toMatch(/- chore: update lockfile \([0-9a-f]{7}\)/);
+    expect(foldedSection).toMatch(
+      /- docs: refresh install guide \([0-9a-f]{7}\)/,
+    );
+    expect(foldedSection).toMatch(
+      /- perf\(files\): cache directory index lookups \([0-9a-f]{7}\)/,
     );
   });
 
   test("handles maintenance-only and empty commit lists cleanly", () => {
-    const maintenanceOnly = buildReleaseNotes({
-      tag: "v0.1.2",
-      version: "0.1.2",
-      commits: "chore: bump rust toolchain\tabc1234\ndocs: fix typo\tdef5678",
-    });
+    const maintenanceRepo = createSyntheticGitRepo([
+      "chore: bump rust toolchain",
+      "docs: fix typo",
+    ]);
+    const maintenanceOnly = runGitCliff(maintenanceRepo, [
+      "--unreleased",
+      "--tag",
+      "v0.1.2",
+    ]);
     const maintenanceSummary = maintenanceOnly.slice(
       0,
       maintenanceOnly.indexOf("<details>"),
@@ -355,15 +403,22 @@ describe("build-release-notes.mjs", () => {
     expect(maintenanceSummary).toContain("**v0.1.2** · 2 changes");
     expect(maintenanceSummary).toContain("2 maintenance");
 
-    const empty = buildReleaseNotes({
-      tag: "v0.1.0",
-      version: "0.1.0",
-      commits: "",
-    });
+    runGit(maintenanceRepo, ["tag", "v0.1.2"]);
+    const empty = runGitCliff(maintenanceRepo, [
+      "--unreleased",
+      "--tag",
+      "v0.1.3",
+    ]);
     const emptySummary = empty.slice(0, empty.indexOf("<details>"));
-    expect(emptySummary).toContain("**v0.1.0**");
-    expect(emptySummary).toContain("Pamu v0.1.0");
+    expect(emptySummary).toContain("**v0.1.3**");
+    expect(emptySummary).toContain("Pamu v0.1.3");
     expect(empty).toContain("<details>\n<summary>Full changelog</summary>");
+    expect(empty).toContain(
+      "_No commit entries were recorded for this release._",
+    );
+    expect(empty).toContain(
+      "https://github.com/Buktal/pamu/compare/v0.1.2...v0.1.3",
+    );
     expect(empty).toContain(
       "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md)",
     );
@@ -373,47 +428,24 @@ describe("build-release-notes.mjs", () => {
     const root = makeTempDir("pamu-release-notes-cli-");
     const artifactsDir = join(root, "artifacts");
     const keypair = seedFourPlatformArtifacts(artifactsDir);
+    const repo = createSyntheticGitRepo(["feat: add structured release notes"]);
+    runGit(repo, [
+      "tag",
+      "-a",
+      "v0.1.0",
+      "-m",
+      "Early Preview release highlights.\n\n- Built-in support for five Providers.",
+    ]);
 
-    const tagNotesFile = join(root, "tag-notes.txt");
-    const commitsFile = join(root, "commits.txt");
     const notesPath = join(root, "release-notes.md");
     const manifestPath = join(root, "latest.json");
 
-    writeFileSync(
-      tagNotesFile,
-      "Early Preview release highlights.\n\n- Built-in support for five Providers.\n",
-      "utf8",
-    );
-    writeFileSync(
-      commitsFile,
-      "feat: add structured release notes\t1234567\n",
-      "utf8",
-    );
-
-    const notesRun = spawnSync(
-      process.execPath,
-      [
-        join(REPO_ROOT, "scripts", "release", "build-release-notes.mjs"),
-        "--tag",
-        "v0.1.0",
-        "--version",
-        "0.1.0",
-        "--tag-notes-file",
-        tagNotesFile,
-        "--commits-file",
-        commitsFile,
-        "--repo-url",
-        "https://github.com/Buktal/pamu",
-        "--output",
-        notesPath,
-      ],
-      { cwd: REPO_ROOT, encoding: "utf8" },
-    );
-    expect(notesRun.status).toBe(0);
+    runGitCliff(repo, ["--current", "--output", notesPath]);
     expect(existsSync(notesPath)).toBe(true);
 
     const generatedNotes = readFileSync(notesPath, "utf8");
     expect(generatedNotes).toContain("**v0.1.0** · 1 change");
+    expect(generatedNotes).toContain("Built-in support for five Providers.");
     expect(generatedNotes).toContain(
       "<details>\n<summary>Full changelog</summary>",
     );
@@ -447,31 +479,22 @@ describe("build-release-notes.mjs", () => {
     expect(Object.keys(manifest.platforms)).toEqual([...REQUIRED_PLATFORMS]);
   });
 
-  test("derives version from --tag alone and rejects invalid SemVer inputs", () => {
-    const derived = buildReleaseNotes({
-      tag: "v0.1.0",
-      commits: "feat: first preview build\tabc1234",
-    });
-    expect(derived).toContain("**v0.1.0** · 1 change");
-    expect(derived).toContain("- **Feature:** First preview build");
+  test("release.yml wires SHA-256-verified git-cliff with cliff.toml and removes build-release-notes.mjs", () => {
+    expect(
+      existsSync(
+        join(REPO_ROOT, "scripts", "release", "build-release-notes.mjs"),
+      ),
+    ).toBe(false);
+    expect(existsSync(CLIFF_CONFIG_PATH)).toBe(true);
 
-    expect(() =>
-      buildReleaseNotes({
-        tag: "invalid-tag",
-        version: "not-a-semver",
-      }),
-    ).toThrow(/Invalid SemVer/);
-  });
-
-  test("release.yml wires build-release-notes.mjs, Pamu vX.Y.Z title, and non-prerelease 0.x.y publishing", () => {
     const releaseWorkflow = readFileSync(
       join(REPO_ROOT, ".github", "workflows", "release.yml"),
       "utf8",
     );
-    expect(releaseWorkflow).toContain(
-      "scripts/release/build-release-notes.mjs",
-    );
-    expect(releaseWorkflow).toContain('git cat-file -t "refs/tags/$tag"');
+    expect(releaseWorkflow).not.toContain("build-release-notes.mjs");
+    expect(releaseWorkflow).toContain("GIT_CLIFF_SHA256");
+    expect(releaseWorkflow).toContain("sha256sum -c -");
+    expect(releaseWorkflow).toContain("--config cliff.toml");
     expect(releaseWorkflow).toContain('--target "$RELEASE_COMMIT_SHA"');
     expect(releaseWorkflow).toContain('--title "Pamu $tag"');
     expect(releaseWorkflow).toContain("--notes-file release-notes.md");
@@ -479,7 +502,6 @@ describe("build-release-notes.mjs", () => {
       /if \[\[ "\$\{version%%\+\*\}" == \*-\* \]\]; then/,
     );
     expect(releaseWorkflow).toContain("args+=(--prerelease)");
-    expect(releaseWorkflow).toContain("--merged HEAD");
     expect(releaseWorkflow).toContain("APPLE_API_KEY_PATH");
     expect(releaseWorkflow).not.toMatch(/tag="\$\{\{\s*inputs\.tag\s*\}\}"/);
     expect(releaseWorkflow).not.toMatch(

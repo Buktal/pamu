@@ -169,7 +169,8 @@ describe("Early Preview documentation alignment", () => {
     const content = readFileSync(runbookPath, "utf8");
 
     expect(content).toContain("Pamu vX.Y.Z");
-    expect(content).toContain("build-release-notes.mjs");
+    expect(content).toContain("git-cliff");
+    expect(content).toContain("cliff.toml");
     expect(content).toContain("<details>");
     expect(content).toContain("Full changelog");
     expect(content).toContain("latest.json");

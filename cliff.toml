@@ -1,0 +1,92 @@
+# git-cliff configuration for Pamu desktop releases.
+# Keeps concise user-facing highlights strictly above `<details>` so the desktop updater modal
+# can truncate at `<details>` while GitHub Releases renders the full changelog and links.
+
+[changelog]
+header = ""
+body = """
+{%- set release_tag = version | default(value="v0.0.0") -%}
+{%- set total = commits | length -%}
+**{{ release_tag }}**{% if total > 0 %} · {{ total }} {% if total == 1 %}change{% else %}changes{% endif %}{% endif %}
+
+{% set cleaned_tag_notes = message | default(value="") | split(pat="-----BEGIN PGP SIGNATURE-----") | first | trim -%}
+{%- if cleaned_tag_notes != "" -%}
+{{ cleaned_tag_notes }}
+{%- elif total == 0 -%}
+Maintenance and stability updates for Pamu {{ release_tag }}.
+{%- else -%}
+{%- set feat_commits = commits | filter(attribute="group", value="<!-- 0 -->Feature") -%}
+{%- set fix_commits = commits | filter(attribute="group", value="<!-- 1 -->Fix") -%}
+{%- set perf_commits = commits | filter(attribute="group", value="<!-- 2 -->Performance") -%}
+{%- set highlights = feat_commits | concat(with=fix_commits) | concat(with=perf_commits) -%}
+{%- if highlights | length == 0 -%}
+Includes {{ total }} maintenance {% if total == 1 %}update{% else %}updates{% endif %} and internal improvements.
+{%- else -%}
+{%- for commit in highlights | slice(end=7) -%}
+{%- set fallback_label = commit.group | striptags | trim -%}
+{%- if commit.scope -%}
+{%- set label = commit.scope | trim | upper_first -%}
+{%- else -%}
+{%- set label = fallback_label -%}
+{%- endif -%}
+- **{{ label }}:** {{ commit.message | trim | upper_first }}
+{% endfor -%}
+{%- set remaining_count = highlights | length - 7 -%}
+{%- if remaining_count > 0 -%}
+{%- set remaining = highlights | slice(start=7) -%}
+{%- set rem_feat = remaining | filter(attribute="group", value="<!-- 0 -->Feature") | length -%}
+{%- set rem_fix = remaining | filter(attribute="group", value="<!-- 1 -->Fix") | length -%}
+{%- set rem_perf = remaining | filter(attribute="group", value="<!-- 2 -->Performance") | length -%}
+{%- if rem_feat > 0 -%}
+{%- set rem_kind = "changes" -%}
+{%- elif rem_fix > 0 and rem_perf > 0 -%}
+{%- set rem_kind = "bug fixes and performance improvements" -%}
+{%- elif rem_fix > 0 -%}
+{%- if remaining_count == 1 %}{% set rem_kind = "bug fix" %}{% else %}{% set rem_kind = "bug fixes" %}{% endif -%}
+{%- elif rem_perf > 0 -%}
+{%- if remaining_count == 1 %}{% set rem_kind = "performance improvement" %}{% else %}{% set rem_kind = "performance improvements" %}{% endif -%}
+{%- else -%}
+{%- set rem_kind = "changes" -%}
+{%- endif %}
+Plus {{ remaining_count }} more {{ rem_kind }}.
+{%- endif -%}
+{%- endif -%}
+{%- endif %}
+
+<details>
+<summary>Full changelog</summary>
+
+{% if total > 0 -%}
+{% for commit in commits -%}
+- {{ commit.raw_message | split(pat="\n") | first | trim }} ({{ commit.id | truncate(length=7, end="") }})
+{% endfor -%}
+{% else -%}
+_No commit entries were recorded for this release._
+{% endif -%}
+{% if previous.version and previous.version != release_tag %}
+**Full Changelog**: https://github.com/Buktal/pamu/compare/{{ previous.version }}...{{ release_tag }}
+{% endif %}
+</details>
+
+[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md) · [Report a Bug](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml)
+"""
+footer = ""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+split_commits = false
+commit_parsers = [
+  { message = "^feat", group = "<!-- 0 -->Feature" },
+  { message = "^fix", group = "<!-- 1 -->Fix" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = ".*", group = "<!-- 9 -->Other" },
+]
+protect_breaking_commits = false
+filter_commits = false
+tag_pattern = "v[0-9].*"
+skip_tags = ""
+ignore_tags = ""
+topo_order = false
+sort_commits = "newest"

@@ -492,31 +492,18 @@ jobs:
           done
 
           # Build structured Markdown release notes shared between `latest.json` and the GitHub Release body.
-          if [[ "$(git cat-file -t "refs/tags/$tag" 2>/dev/null || true)" == "tag" ]]; then
-            git tag -l --format='%(contents)' "$tag" > release-tag-notes.txt || true
-          else
-            : > release-tag-notes.txt
-          fi
-          prev_tag="$(git tag --list 'v*' --merged HEAD --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)"
-          if [[ -n "$prev_tag" ]]; then
-            git log "${prev_tag}..HEAD" --no-merges --pretty=format:'%s%x09%h' > release-commits.txt || true
-          else
-            git log -n 50 --no-merges --pretty=format:'%s%x09%h' > release-commits.txt || true
-          fi
+          GIT_CLIFF_VERSION="2.14.2"
+          GIT_CLIFF_SHA256="24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"
+          cliff_archive="${RUNNER_TEMP}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL "https://github.com/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o "$cliff_archive"
+          echo "${GIT_CLIFF_SHA256}  ${cliff_archive}" | sha256sum -c -
+          tar -xzf "$cliff_archive" -C "${RUNNER_TEMP}" --strip-components=1 "git-cliff-${GIT_CLIFF_VERSION}/git-cliff"
 
-          release_notes_args=(
-            scripts/release/build-release-notes.mjs
-            --tag "$tag"
-            --version "$RELEASE_VERSION"
-            --tag-notes-file release-tag-notes.txt
-            --commits-file release-commits.txt
-            --repo-url "https://github.com/${GITHUB_REPOSITORY}"
-            --output release-notes.md
-          )
-          if [[ -n "$prev_tag" ]]; then
-            release_notes_args+=(--previous-tag "$prev_tag")
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            "${RUNNER_TEMP}/git-cliff" --config cliff.toml --current --output release-notes.md
+          else
+            "${RUNNER_TEMP}/git-cliff" --config cliff.toml --unreleased --tag "$tag" --output release-notes.md
           fi
-          node "${release_notes_args[@]}"
 
           mkdir -p release-publish
           node scripts/release/build-update-manifest.mjs \

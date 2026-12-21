@@ -67,7 +67,7 @@ PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
 
 - **三段 SemVer、非 Prerelease**：Early Preview 统一使用 `0.1.0`、`0.1.1`、`0.2.0` 等标准三段版本号，不加 `-alpha` / `-preview` 后缀，以**非 Prerelease** 发布，确保 `/releases/latest/download/latest.json` 正常指向最新版本；`release.yml` 仅在版本号含 `-` 时附加 `--prerelease`。
 - **Release 标题**：固定为 `Pamu vX.Y.Z`。
-- **结构化 `<details>` 说明**：`publish` 阶段由 [scripts/release/build-release-notes.mjs](../../scripts/release/build-release-notes.mjs) 生成 `release-notes.md`，同时写入 GitHub Release 正文与 `latest.json` 的 `notes`：
+- **结构化 `<details>` 说明**：`publish` 阶段由 `git-cliff` 依据 [cliff.toml](../../cliff.toml) 生成 `release-notes.md`，同时写入 GitHub Release 正文与 `latest.json` 的 `notes`：
   - `<details>` 前仅放版本号、变更计数与精炼摘要（优先取 annotated tag 正文并剥离 PGP 签名；否则从 Conventional Commits 提取最多 7 条）。桌面更新弹窗在 `<details>` 边界截断。
   - `<details><summary>Full changelog</summary>...</details>` 内及下方保留完整提交、`Full Changelog` 对比链接与安装/反馈页脚。
 
@@ -96,7 +96,7 @@ PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
      git push origin vX.Y.Z
      ```
 
-4. 流水线三阶段：`preflight`（tag、四处版本号、Secrets 与签名开关预检）→ `build`（四平台编译、OS 签名/公证验证、Ed25519 签名与分平台 `SHA256SUMS`）→ `publish`（核对 `SHA256SUMS`，运行 `build-release-notes.mjs` 与 [build-update-manifest.mjs](../../scripts/release/build-update-manifest.mjs) 生成 `release-notes.md`、`latest.json` 与汇总 `SHA256SUMS`，以 `Pamu vX.Y.Z` 发布）。
+4. 流水线三阶段：`preflight`（tag、四处版本号、`CI Gate`、Secrets 与签名开关预检）→ `build`（四平台编译、OS 签名/公证验证、Ed25519 签名与分平台 `SHA256SUMS`）→ `publish`（核对 `SHA256SUMS`，运行 `git-cliff`（[cliff.toml](../../cliff.toml)）与 [build-update-manifest.mjs](../../scripts/release/build-update-manifest.mjs) 生成 `release-notes.md`、`latest.json` 与汇总 `SHA256SUMS`，以 `Pamu vX.Y.Z` 发布）。
 5. 发布后匿名抽检，核对 `version`、`pub_date`、`notes` 与四组 `platforms.*.url` / `platforms.*.signature` 均有效可下载：
 
    ```bash
