@@ -501,6 +501,7 @@ mod startup_tests {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 mod session_end_tests {
     use std::sync::{
         Arc,
@@ -590,6 +591,7 @@ mod session_end_tests {
 }
 
 #[cfg(unix)]
+#[allow(unsafe_code)]
 mod file_limit_tests {
     use super::super::startup::{file_descriptor_target, raise_file_descriptor_limit};
 
@@ -1107,7 +1109,7 @@ mod exit_tests {
             thread_id: uuid::Uuid::new_v4(),
             thread_title: Some("Fix parser".into()),
             target_turn_id: uuid::Uuid::new_v4(),
-            execution_root: r"D:\Project\Pamu".into(),
+            execution_root: r"C:\Users\dev\Projects\demo".into(),
             selected_file_count: 3,
         };
 
@@ -1153,7 +1155,7 @@ mod exit_tests {
             kind: pamu_agent_runtime::pull_requests::GitDeliveryKind::Push,
             workspace_id: uuid::Uuid::new_v4(),
             workspace_name: Some("Pamu".into()),
-            execution_root: r"D:\Project\Pamu".into(),
+            execution_root: r"C:\Users\dev\Projects\demo".into(),
             branch_name: Some("feat/remote-delivery".into()),
             remote_name: Some("origin".into()),
         };

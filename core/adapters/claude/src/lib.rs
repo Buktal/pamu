@@ -2,6 +2,8 @@
 //! SDK bridge under `bridge/` on demand, and exchanges commands and events over stdio NDJSON;
 //! the bridge subproject keeps its own build entry and ships with the desktop package.
 
+#![forbid(unsafe_code)]
+
 mod env;
 mod fork;
 mod probe;

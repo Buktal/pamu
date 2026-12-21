@@ -352,6 +352,7 @@ pub fn is_pamu_owned_pid(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 mod platform {
     use std::{
         any::Any,
@@ -586,6 +587,7 @@ mod platform {
 }
 
 #[cfg(unix)]
+#[allow(unsafe_code)]
 mod platform {
     use std::io;
 

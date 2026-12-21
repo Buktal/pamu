@@ -3,6 +3,8 @@
 //! protocol or persistence dependencies; Cargo enforces the dependency direction, with the
 //! core and adapters meeting only here.
 
+#![forbid(unsafe_code)]
+
 mod adapter;
 pub mod external_mcp;
 pub mod instances;

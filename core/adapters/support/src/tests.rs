@@ -337,6 +337,7 @@ mod process_tree {
     }
 
     // Checks whether an OS process with the given PID is currently alive.
+    #[allow(unsafe_code)]
     fn is_pid_alive(pid: u32) -> bool {
         #[cfg(windows)]
         {

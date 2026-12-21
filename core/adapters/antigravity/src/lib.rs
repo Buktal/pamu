@@ -6,6 +6,8 @@
 //! - All 4 authentication methods + in-app OAuth login/cancel/logout controller
 //! - Explicit per-model `thought_level` catalog refresh & remembered runtime modes with 4-tier client policy gate
 
+#![forbid(unsafe_code)]
+
 pub mod auth;
 pub mod catalog;
 pub mod discovery;

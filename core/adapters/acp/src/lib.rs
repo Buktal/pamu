@@ -2,6 +2,8 @@
 //! (generic user-configured `GenericLocalFlavor` and external vendor flavor crates such as
 //! `pamu-adapter-antigravity`), with dynamic capability negotiation after `initialize` and session setup.
 
+#![forbid(unsafe_code)]
+
 pub mod catalog;
 mod elicitation;
 mod events;

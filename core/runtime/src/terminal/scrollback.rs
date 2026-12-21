@@ -38,6 +38,7 @@ impl IncrementalUtf8Decoder {
                     let valid_len = error.valid_up_to();
                     if valid_len > 0 {
                         // SAFETY: `from_utf8` proved `offset..offset + valid_len` is valid UTF-8.
+                        #[allow(unsafe_code)]
                         let valid = unsafe {
                             std::str::from_utf8_unchecked(&self.pending[offset..offset + valid_len])
                         };

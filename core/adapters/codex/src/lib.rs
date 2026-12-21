@@ -2,6 +2,8 @@
 //! covering multi-thread reuse, structured reasoning/tool/plan events, approval reverse requests,
 //! and native session resume.
 
+#![forbid(unsafe_code)]
+
 mod catalog;
 mod compaction;
 mod events;

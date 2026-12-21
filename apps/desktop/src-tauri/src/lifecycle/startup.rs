@@ -155,6 +155,7 @@ type OpenedStorage = (
 
 /// Raises the Unix soft descriptor limit without changing the OS hard limit or lowering an existing limit.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 pub(super) fn raise_file_descriptor_limit() -> std::io::Result<()> {
     let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 {
@@ -524,6 +525,7 @@ pub fn show_host_initialization_failure() -> ! {
     let message = format_native_numbered_message(body_text, id, english);
     eprintln!("{message}");
     #[cfg(windows)]
+    #[allow(unsafe_code)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 

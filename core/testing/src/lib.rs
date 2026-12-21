@@ -2,6 +2,8 @@
 //! end-to-end acceptance of probing, thread creation, two-stage interactions, interrupts,
 //! and restart recovery; protocol work packages reuse it as a dev-dependency.
 
+#![forbid(unsafe_code)]
+
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,

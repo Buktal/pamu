@@ -1,5 +1,7 @@
 //! Native Windows session-end delivery with context ownership tied to the main window.
 
+#![allow(unsafe_code)]
+
 use std::{io, sync::Arc};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
