@@ -187,21 +187,42 @@ try {
         Assert-StartMenuLaunch $customLocation -ExpectStorageFailure:($fixture -ne 'current')
     }
 
-    # Seed a Managed Worktrees sentinel and request official app-data deletion to prove
-    # Pamu-owned data is cleaned while protected Managed Worktrees survive.
+    # Seed a Managed Worktrees sentinel, an Antigravity temp bucket, and an NTFS junction
+    # inside `providers/` pointing to an external directory so `/DELETEAPPDATA` proves Pamu-owned
+    # data is cleaned while protected Managed Worktrees and external junction targets survive.
     $worktreeGuardDir = Join-Path $data 'worktrees\smoke-guard'
     $worktreeGuardFile = Join-Path $worktreeGuardDir 'keep.txt'
+    $antigravityTmpDir = Join-Path $data 'antigravity-tmp\smoke-bucket\run-1'
+    $externalSkillsDir = Join-Path $testRoot 'external-skills'
+    $externalSkillFile = Join-Path $externalSkillsDir 'keep-skill.md'
+    $providerProfileDir = Join-Path $data 'providers\antigravity\smoke-profile'
+    $providerSkillsJunction = Join-Path $providerProfileDir 'skills'
     New-Item -ItemType Directory -Path $worktreeGuardDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $antigravityTmpDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $externalSkillsDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $providerProfileDir -Force | Out-Null
     Set-Content -LiteralPath $worktreeGuardFile -Value 'preserve-managed-worktree' -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $antigravityTmpDir 'temp.txt') -Value 'clean-me' -Encoding UTF8
+    Set-Content -LiteralPath $externalSkillFile -Value 'preserve-external-skills' -Encoding UTF8
+    New-Item -ItemType Junction -Path $providerSkillsJunction -Target $externalSkillsDir | Out-Null
     Invoke-SetupCommand (Join-Path $customLocation 'uninstall.exe') '/S /DELETEAPPDATA'
     Wait-UninstallComplete
     if (Test-Path -LiteralPath $database -PathType Leaf) {
         throw 'Windows uninstaller with /DELETEAPPDATA did not remove Pamu-owned agent.sqlite3.'
     }
+    if (Test-Path -LiteralPath (Join-Path $data 'antigravity-tmp')) {
+        throw 'Windows uninstaller with /DELETEAPPDATA did not remove Pamu-owned antigravity-tmp.'
+    }
+    if (Test-Path -LiteralPath (Join-Path $data 'providers')) {
+        throw 'Windows uninstaller with /DELETEAPPDATA did not remove Pamu-owned providers directory.'
+    }
+    if (-not (Test-Path -LiteralPath $externalSkillFile -PathType Leaf)) {
+        throw 'Windows uninstaller with /DELETEAPPDATA traversed the providers NTFS junction and deleted external files.'
+    }
     if (-not (Test-Path -LiteralPath $worktreeGuardFile -PathType Leaf)) {
         throw 'Windows uninstaller with /DELETEAPPDATA removed the protected Managed Worktrees directory.'
     }
-    Write-Output 'Windows uninstaller (/DELETEAPPDATA) cleaned Pamu-owned data while preserving Managed Worktrees.'
+    Write-Output 'Windows uninstaller (/DELETEAPPDATA) cleaned Pamu-owned data while preserving Managed Worktrees and external junction targets.'
 } finally {
     if (Test-Path -LiteralPath $uninstallKey) {
         $location = Get-InstallLocation

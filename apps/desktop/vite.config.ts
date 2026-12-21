@@ -2,29 +2,32 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, normalizePath, type Plugin } from "vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
 const VIRTUAL_HIGHLIGHTS_THEMES_ID = "\0pamu:highlights-themes";
 const VIRTUAL_PIERRE_THEMING_THEMES_ID = "\0pamu:pierre-theming-themes";
 const VIRTUAL_WORKER_EMPTY_LANGS_ID = "\0pamu:worker-empty-shiki-langs";
+const VIRTUAL_WORKER_EMPTY_HIGHLIGHTS_THEMES_ID =
+  "\0pamu:worker-empty-highlights-themes";
+const VIRTUAL_WORKER_EMPTY_PIERRE_THEMES_ID =
+  "\0pamu:worker-empty-pierre-theming-themes";
 
-const SHIKI_SUBSET_PATH = fileURLToPath(
-  new URL("./ui/components/code-view/shikiSubset.ts", import.meta.url),
+const SHIKI_SUBSET_PATH = normalizePath(
+  fileURLToPath(
+    new URL("./ui/components/code-view/shikiSubset.ts", import.meta.url),
+  ),
 );
+const PIERRE_DIFFS_ENTRY = fileURLToPath(import.meta.resolve("@pierre/diffs"));
 
 // Restricts `@pierre/diffs` and Shiki language/theme catalogs to Pamu's curated subset.
 function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
-  let highlightsImporter: string | undefined;
   return {
     name: isWorker
       ? "pamu-curate-code-assets-worker"
       : "pamu-curate-code-assets-main",
     enforce: "pre",
-    config() {
-      return isWorker ? { define: { __DIFFS_WORKER__: "true" } } : undefined;
-    },
     async resolveId(source, importer, options) {
       if (source === "shiki/langs") {
         // `@pierre/diffs` resolves languages exclusively on the main thread; stub its dead worker branch.
@@ -34,18 +37,20 @@ function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
         return SHIKI_SUBSET_PATH;
       }
       if (source === "@pierre/highlights/themes/loader") {
-        highlightsImporter = importer ?? highlightsImporter;
-        return VIRTUAL_HIGHLIGHTS_THEMES_ID;
+        return isWorker
+          ? VIRTUAL_WORKER_EMPTY_HIGHLIGHTS_THEMES_ID
+          : VIRTUAL_HIGHLIGHTS_THEMES_ID;
       }
       if (source === "@pierre/theming/themes") {
-        return VIRTUAL_PIERRE_THEMING_THEMES_ID;
+        return isWorker
+          ? VIRTUAL_WORKER_EMPTY_PIERRE_THEMES_ID
+          : VIRTUAL_PIERRE_THEMING_THEMES_ID;
       }
       if (
         importer === VIRTUAL_HIGHLIGHTS_THEMES_ID &&
-        source.startsWith("@pierre/highlights/themes/") &&
-        highlightsImporter
+        source.startsWith("@pierre/highlights/themes/")
       ) {
-        return this.resolve(source, highlightsImporter, {
+        return this.resolve(source, PIERRE_DIFFS_ENTRY, {
           ...options,
           skipSelf: true,
         });
@@ -55,6 +60,12 @@ function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
     load(id) {
       if (id === VIRTUAL_WORKER_EMPTY_LANGS_ID) {
         return "export const bundledLanguages = {};";
+      }
+      if (id === VIRTUAL_WORKER_EMPTY_HIGHLIGHTS_THEMES_ID) {
+        return "export const themes = {};";
+      }
+      if (id === VIRTUAL_WORKER_EMPTY_PIERRE_THEMES_ID) {
+        return "export const themes = { getTheme() { return undefined; } };";
       }
       if (id === VIRTUAL_HIGHLIGHTS_THEMES_ID) {
         return [
@@ -106,6 +117,13 @@ export default defineConfig(() => ({
   worker: {
     format: "es" as const,
     plugins: () => [curateCodeHighlighterAssetsPlugin(true)],
+    rolldownOptions: {
+      transform: {
+        define: {
+          __DIFFS_WORKER__: "true",
+        },
+      },
+    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
