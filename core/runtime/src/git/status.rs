@@ -535,10 +535,10 @@ fn parse_numstat_z(stdout: &str) -> HashMap<String, NumstatEntry> {
 
 /// Counts lines in an untracked file with a 1 MiB streaming cap, returning `(lines, is_binary)`.
 fn count_untracked_file_lines(path: &Path) -> (u64, bool) {
-    let Ok(metadata) = std::fs::metadata(path) else {
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
         return (0, false);
     };
-    if !metadata.is_file() || metadata.len() as usize > UNTRACKED_LINE_COUNT_MAX_BYTES {
+    if !metadata.file_type().is_file() || metadata.len() as usize > UNTRACKED_LINE_COUNT_MAX_BYTES {
         return (0, false);
     }
     let Ok(mut file) = File::open(path) else {

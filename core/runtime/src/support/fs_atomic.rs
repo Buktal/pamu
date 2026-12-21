@@ -104,3 +104,21 @@ pub fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
         meta.file_type().is_symlink()
     }
 }
+
+/// Returns whether any existing path component along `rel` under `root` is a symlink or NTFS reparse point.
+pub fn has_symlink_or_reparse_ancestor(root: &Path, rel: &Path) -> bool {
+    let mut current = root.to_path_buf();
+    for component in rel.components() {
+        current.push(component.as_os_str());
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if is_symlink_or_reparse_point(&meta) {
+                    return true;
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => break,
+            Err(_) => return true,
+        }
+    }
+    false
+}

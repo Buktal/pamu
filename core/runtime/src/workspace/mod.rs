@@ -17,6 +17,7 @@ pub use roots::{
     ExecutionRoot, ExecutionRootFuture, InMemoryWorkspaceRoots, ResolvedExecutionRoot,
     WorkspaceRootFuture, WorkspaceRootResolver, WorkspaceRoots,
 };
+pub(crate) use worktree_roots::verify_linked_git_worktree_for_cleanup;
 pub use worktree_roots::{
     DEFAULT_WORKTREES_DIR_NAME, MAX_PREVIOUS_WORKTREE_DIRS, MAX_WORKTREE_DIRECTORY_CHARS,
     ManagedWorktreeRootsProvider, StaticManagedWorktreeRoots, VerifiedLinkedWorktree,

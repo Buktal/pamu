@@ -748,10 +748,13 @@ pub(crate) fn delete_branch_for_rollback_if_unused(
     git_common_dir: &Path,
     branch_name: &str,
 ) {
-    if let Ok(entries) = list_porcelain_worktrees(cli, source_root)
-        && entries
-            .iter()
-            .any(|entry| entry.branch.as_deref() == Some(branch_name))
+    // Fail closed if worktree enumeration fails so a live branch is never force-deleted blindly.
+    let Ok(entries) = list_porcelain_worktrees(cli, source_root) else {
+        return;
+    };
+    if entries
+        .iter()
+        .any(|entry| entry.branch.as_deref() == Some(branch_name))
     {
         return;
     }

@@ -19,9 +19,7 @@ use crate::{
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
     host_contracts::CommandFailureCode,
     support::fs_atomic::is_symlink_or_reparse_point,
-    workspace::{
-        extract_managed_worktree_parts, normalize_identity_key, verify_linked_git_worktree,
-    },
+    workspace::{extract_managed_worktree_parts, normalize_identity_key},
 };
 
 use super::{
@@ -55,8 +53,11 @@ pub(crate) fn inspect_linked_worktree_for_removal(
     workspace_main_path: &Path,
     worktree_path: &Path,
 ) -> Result<WorktreeRemovalSafetyCheck, RuntimeError> {
-    let verified = verify_linked_git_worktree(workspace_main_path, worktree_path)
-        .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
+    let verified = crate::workspace::verify_linked_git_worktree_for_cleanup(
+        workspace_main_path,
+        worktree_path,
+    )
+    .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
 
     // Confirm `<git_dir>` resides directly inside `<git_common_dir>/worktrees/`.
     let expected_worktrees_parent = verified.git_common_dir.join("worktrees");

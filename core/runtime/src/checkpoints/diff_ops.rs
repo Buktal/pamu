@@ -633,12 +633,20 @@ fn append_deleted_untracked_diffs(
         .unwrap_or_else(|_| cwd.to_path_buf());
 
     for rel_path in paths {
+        if let Some(parent) = Path::new(rel_path).parent()
+            && !parent.as_os_str().is_empty()
+            && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(&repo_root, parent)
+        {
+            continue;
+        }
         let disk_path = repo_root.join(rel_path);
-        // Use `symlink_metadata` so symlinks never dereference and leak files outside the repository.
+        // Use `symlink_metadata` so symlinks and NTFS junctions never leak files outside the repository.
         let Ok(meta) = fs::symlink_metadata(&disk_path) else {
             continue;
         };
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        if crate::support::fs_atomic::is_symlink_or_reparse_point(&meta)
+            || !meta.file_type().is_file()
+        {
             continue;
         }
         let remaining = acc.remaining();

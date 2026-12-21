@@ -27,11 +27,11 @@ const GH_PR_VIEW_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,head
 
 /// RAII temporary markdown file holding a pull-request body passed to `gh pr create --body-file`.
 struct TempBodyFile {
-    file: tempfile::NamedTempFile,
+    path: tempfile::TempPath,
 }
 
 impl TempBodyFile {
-    /// Creates a uniquely named `0600` temporary file via `tempfile` containing `body`.
+    /// Creates a uniquely named `0600` temporary file via `tempfile` containing `body` and closes its write handle.
     fn create(body: &str) -> Result<Self, RuntimeError> {
         let mut file = tempfile::Builder::new()
             .prefix("pamu-pr-body-")
@@ -39,12 +39,14 @@ impl TempBodyFile {
             .tempfile()?;
         file.write_all(body.as_bytes())?;
         file.flush()?;
-        Ok(Self { file })
+        Ok(Self {
+            path: file.into_temp_path(),
+        })
     }
 
     /// Returns the filesystem path of the temporary body file.
     fn path(&self) -> &Path {
-        self.file.path()
+        self.path.as_ref()
     }
 }
 
@@ -313,7 +315,9 @@ pub(crate) fn select_best_branch_pr(
     candidates.sort_by(|left, right| {
         pr_state_priority(left.state)
             .cmp(&pr_state_priority(right.state))
-            .then_with(|| right.updated_at.cmp(&left.updated_at))
+            .then_with(|| {
+                super::checks::compare_iso_timestamps(&right.updated_at, &left.updated_at)
+            })
             .then_with(|| right.number.cmp(&left.number))
     });
     candidates.into_iter().next()

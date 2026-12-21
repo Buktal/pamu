@@ -7,10 +7,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -18,7 +15,7 @@ use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
-    sync::{Notify, broadcast, mpsc},
+    sync::{broadcast, mpsc},
 };
 use uuid::Uuid;
 
@@ -54,39 +51,30 @@ const SPOTLIGHT_MARKER_FILE: &str = ".metadata_never_index";
 /// Cancellation signal shared between `ActiveCreationRegistry` and a running `git worktree add` task.
 #[derive(Clone)]
 pub(crate) struct CreationCancelHandle {
-    cancelled: Arc<AtomicBool>,
-    notify: Arc<Notify>,
+    token: tokio_util::sync::CancellationToken,
 }
 
 impl CreationCancelHandle {
     /// Creates an unarmed cancellation handle.
     fn new() -> Self {
         Self {
-            cancelled: Arc::new(AtomicBool::new(false)),
-            notify: Arc::new(Notify::new()),
+            token: tokio_util::sync::CancellationToken::new(),
         }
     }
 
     /// Signals cancellation and wakes any awaiting task immediately.
     pub(crate) fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
-        self.notify.notify_waiters();
+        self.token.cancel();
     }
 
     /// Returns whether cancellation has already been requested.
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.token.is_cancelled()
     }
 
-    /// Waits asynchronously until `cancel()` is invoked.
+    /// Waits asynchronously until `cancel()` is invoked without losing early signals.
     pub(crate) async fn cancelled(&self) {
-        loop {
-            let notified = self.notify.notified();
-            if self.is_cancelled() {
-                return;
-            }
-            notified.await;
-        }
+        self.token.cancelled().await;
     }
 }
 

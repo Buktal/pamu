@@ -1476,9 +1476,9 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
     assert!(
         matches!(
             junction_err,
-            RuntimeError::Checkpoint(CheckpointError::RestoreFailed(_))
+            RuntimeError::Checkpoint(CheckpointError::Unavailable)
         ),
-        "deleting through symlink/NTFS junction must fail safely, got {junction_err:?}"
+        "deleting through symlink/NTFS junction must fail safely during classification, got {junction_err:?}"
     );
     assert_eq!(
         fs::read_to_string(outside_target.join("victim.txt")).unwrap(),

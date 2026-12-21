@@ -121,7 +121,7 @@ pub(crate) fn read_remote_url(
     if for_push
         && let Ok(out) = cli.run(
             repo_root,
-            &["remote", "get-url", "--push", remote_name],
+            &["remote", "get-url", "--push", "--", remote_name],
             &[],
             64 * 1024,
             None,
@@ -136,7 +136,7 @@ pub(crate) fn read_remote_url(
     let out = cli
         .run(
             repo_root,
-            &["remote", "get-url", remote_name],
+            &["remote", "get-url", "--", remote_name],
             &[],
             64 * 1024,
             None,

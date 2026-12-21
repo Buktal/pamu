@@ -71,7 +71,10 @@ pub(crate) fn collect_file_diff(
 
     if output.stdout.is_empty() && scope == GitDiffScope::Unstaged {
         let abs_path = repo.repo_root.join(&repo_rel_path);
-        if abs_path.is_file() && is_untracked_file(cli, &repo.repo_root, &repo_rel_path) {
+        let is_regular_file = std::fs::symlink_metadata(&abs_path)
+            .ok()
+            .is_some_and(|meta| meta.file_type().is_file());
+        if is_regular_file && is_untracked_file(cli, &repo.repo_root, &repo_rel_path) {
             return build_untracked_file_diff(&abs_path, repo_rel_path);
         }
     }
@@ -231,11 +234,12 @@ fn load_complete_diff_contents(
     scope: GitDiffScope,
     patch: &str,
 ) -> (Option<String>, Option<String>) {
-    let is_rename = patch.contains("\nrename from ");
+    let header = patch.split("\n@@ ").next().unwrap_or(patch);
+    let is_rename = header.contains("\nrename from ");
     let is_new_file =
-        !is_rename && (patch.contains("\nnew file mode ") || patch.contains("\n--- /dev/null\n"));
+        !is_rename && (header.contains("\nnew file mode ") || header.contains("\n--- /dev/null\n"));
     let is_deleted_file = !is_rename
-        && (patch.contains("\ndeleted file mode ") || patch.contains("\n+++ /dev/null\n"));
+        && (header.contains("\ndeleted file mode ") || header.contains("\n+++ /dev/null\n"));
 
     let (old_content, new_content) = match scope {
         GitDiffScope::Staged => {
@@ -339,8 +343,8 @@ fn read_git_blob_bounded(
 
 /// Reads a working-tree file up to `GIT_DIFF_MAX_BYTES`, returning `None` if missing, oversized, or binary.
 fn read_worktree_file_bounded(path: &Path) -> Option<String> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > GIT_DIFF_MAX_BYTES {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.file_type().is_file() || metadata.len() > GIT_DIFF_MAX_BYTES {
         return None;
     }
     let mut file = File::open(path).ok()?;

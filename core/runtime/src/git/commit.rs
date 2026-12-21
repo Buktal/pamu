@@ -179,8 +179,13 @@ pub(crate) fn commit_workspace_changes(
     }
 
     let repo_paths = match paths {
-        Some(raw) if !raw.is_empty() => validate_and_dedup_repo_paths(&repo, raw)?,
-        _ => Vec::new(),
+        Some([]) => {
+            return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+                "No file paths selected for commit".into(),
+            )));
+        }
+        Some(raw) => validate_and_dedup_repo_paths(&repo, raw)?,
+        None => Vec::new(),
     };
 
     let commit_oid = if include_unstaged {

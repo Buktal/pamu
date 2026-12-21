@@ -277,6 +277,24 @@ pub fn verify_linked_git_worktree(
     workspace_main_path: &Path,
     candidate: &Path,
 ) -> Option<VerifiedLinkedWorktree> {
+    verify_linked_git_worktree_inner(workspace_main_path, candidate, false)
+}
+
+/// Verifies bidirectional linked worktree ownership even if a monorepo subdirectory has already been
+/// partially removed or never finished checking out (used by cleanup/reconciliation paths).
+pub(crate) fn verify_linked_git_worktree_for_cleanup(
+    workspace_main_path: &Path,
+    candidate: &Path,
+) -> Option<VerifiedLinkedWorktree> {
+    verify_linked_git_worktree_inner(workspace_main_path, candidate, true)
+}
+
+/// Shared implementation verifying bidirectional linked worktree ownership.
+fn verify_linked_git_worktree_inner(
+    workspace_main_path: &Path,
+    candidate: &Path,
+    allow_missing_subdir: bool,
+) -> Option<VerifiedLinkedWorktree> {
     let canonical_main = dunce::canonicalize(workspace_main_path)
         .ok()
         .filter(|path| path.is_dir())?;
@@ -325,16 +343,21 @@ pub fn verify_linked_git_worktree(
         wt_toplevel.clone()
     } else {
         let expected_subdir = wt_toplevel.join(workspace_subpath);
-        let canonical_expected = dunce::canonicalize(&expected_subdir).ok().filter(|path| {
-            path.is_dir() && pamu_provider_api::util::is_within_canonical_root(&wt_toplevel, path)
-        })?;
         let candidate_key = normalize_identity_key(&canonical_candidate.to_string_lossy());
         let toplevel_key = normalize_identity_key(&wt_toplevel.to_string_lossy());
-        let expected_key = normalize_identity_key(&canonical_expected.to_string_lossy());
-        if candidate_key != toplevel_key && candidate_key != expected_key {
-            return None;
+        match dunce::canonicalize(&expected_subdir).ok().filter(|path| {
+            path.is_dir() && pamu_provider_api::util::is_within_canonical_root(&wt_toplevel, path)
+        }) {
+            Some(canonical_expected) => {
+                let expected_key = normalize_identity_key(&canonical_expected.to_string_lossy());
+                if candidate_key != toplevel_key && candidate_key != expected_key {
+                    return None;
+                }
+                canonical_expected
+            }
+            None if allow_missing_subdir && candidate_key == toplevel_key => expected_subdir,
+            None => return None,
         }
-        canonical_expected
     };
 
     Some(VerifiedLinkedWorktree {

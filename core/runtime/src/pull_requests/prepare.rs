@@ -138,6 +138,8 @@ impl PullRequestService {
         if base.repo.forge_kind == PullRequestForgeKind::Unknown {
             if is_host_claimed_by_probe(&probe, &base.repo.host) {
                 base.repo.forge_kind = PullRequestForgeKind::GitHubEnterprise;
+                base.compare_url =
+                    build_compare_url(&base.repo, base.default_base.as_deref(), &base.head_branch);
             } else {
                 return build_prepared_outcome(
                     &base,

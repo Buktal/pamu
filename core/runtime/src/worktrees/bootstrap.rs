@@ -11,7 +11,7 @@ use ignore::{WalkBuilder, overrides::OverrideBuilder};
 use serde::Deserialize;
 
 use crate::{
-    support::fs_atomic::is_symlink_or_reparse_point,
+    support::fs_atomic::{has_symlink_or_reparse_ancestor, is_symlink_or_reparse_point},
     workspace_files::validate::is_git_metadata_name,
 };
 
@@ -33,24 +33,6 @@ const MAX_SETUP_COMMAND_CHARS: usize = 2048;
 #[serde(rename_all = "camelCase")]
 struct WorktreeSetupConfig {
     setup_command: Option<String>,
-}
-
-/// Returns whether every existing ancestor along `rel` inside `root` is free of symlinks and junctions.
-fn has_symlink_or_reparse_ancestor(root: &Path, rel: &Path) -> bool {
-    let mut current = root.to_path_buf();
-    for component in rel.components() {
-        current.push(component.as_os_str());
-        match fs::symlink_metadata(&current) {
-            Ok(meta) => {
-                if is_symlink_or_reparse_point(&meta) {
-                    return true;
-                }
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
-            Err(_) => return true,
-        }
-    }
-    false
 }
 
 /// Returns whether a relative path stays strictly inside its root without parent-dir traversal or `.git` segments.

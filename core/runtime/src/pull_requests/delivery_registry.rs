@@ -7,12 +7,13 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
 
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::types::{ActiveGitDeliverySummary, GitDeliveryKind};
@@ -40,45 +41,34 @@ pub(crate) struct ActiveGitDeliveryEntry {
 /// Stored entry pairing delivery metadata with cooperative cancellation signaling.
 struct ActiveDeliverySlot {
     entry: ActiveGitDeliveryEntry,
-    cancelled: Arc<AtomicBool>,
-    cancel_notify: Arc<Notify>,
+    cancel_token: CancellationToken,
 }
 
 /// RAII guard unregistering an active remote delivery entry when the operation completes or fails.
 pub(crate) struct ActiveGitDeliveryGuard {
     registry: Arc<ActiveGitDeliveryRegistry>,
-    operation_id: String,
-    cancelled: Arc<AtomicBool>,
-    cancel_notify: Arc<Notify>,
+    slot_id: u64,
+    cancel_token: CancellationToken,
 }
 
 impl ActiveGitDeliveryGuard {
     /// Returns whether this operation has been cancelled by the user or runtime shutdown.
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.cancel_token.is_cancelled()
     }
 
     /// Waits until this operation is cancelled without losing early cancellation notifications.
     pub(crate) async fn cancelled(&self) {
-        loop {
-            let notified = self.cancel_notify.notified();
-            if self.is_cancelled() {
-                return;
-            }
-            notified.await;
-            if self.is_cancelled() {
-                return;
-            }
-        }
+        self.cancel_token.cancelled().await;
     }
 }
 
 impl Drop for ActiveGitDeliveryGuard {
-    /// Removes the active operation and wakes shutdown drain waiters once the registry empties.
+    /// Removes this guard's slot and wakes shutdown drain waiters once the registry empties.
     fn drop(&mut self) {
         let empty = {
             let mut entries = self.registry.entries.lock().expect("lock poisoned");
-            entries.remove(&self.operation_id);
+            entries.remove(&self.slot_id);
             entries.is_empty()
         };
         if empty {
@@ -91,49 +81,49 @@ impl Drop for ActiveGitDeliveryGuard {
 /// `PullRequestService`, `AgentRuntime::exit_summary`, and runtime shutdown cancellation.
 #[derive(Default)]
 pub(crate) struct ActiveGitDeliveryRegistry {
-    entries: StdMutex<HashMap<String, ActiveDeliverySlot>>,
+    next_slot_id: AtomicU64,
+    entries: StdMutex<HashMap<u64, ActiveDeliverySlot>>,
     drained: Notify,
 }
 
 impl ActiveGitDeliveryRegistry {
-    /// Registers an in-flight delivery operation and returns an RAII guard with its cancellation handle.
+    /// Registers an in-flight delivery operation under a unique slot ID and returns an RAII guard.
     pub(crate) fn register(
         self: &Arc<Self>,
         entry: ActiveGitDeliveryEntry,
     ) -> ActiveGitDeliveryGuard {
-        let operation_id = entry.operation_id.clone();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel_notify = Arc::new(Notify::new());
+        let slot_id = self.next_slot_id.fetch_add(1, Ordering::Relaxed);
+        let cancel_token = CancellationToken::new();
         let mut entries = self.entries.lock().expect("lock poisoned");
         entries.insert(
-            operation_id.clone(),
+            slot_id,
             ActiveDeliverySlot {
                 entry,
-                cancelled: Arc::clone(&cancelled),
-                cancel_notify: Arc::clone(&cancel_notify),
+                cancel_token: cancel_token.clone(),
             },
         );
         ActiveGitDeliveryGuard {
             registry: Arc::clone(self),
-            operation_id,
-            cancelled,
-            cancel_notify,
+            slot_id,
+            cancel_token,
         }
     }
 
-    /// Signals cancellation for `operation_id`, returning `true` when an active operation matched.
+    /// Signals cancellation for all active slots matching `operation_id`, returning `true` if any matched.
     pub(crate) fn cancel(&self, operation_id: &str) -> bool {
         let trimmed = operation_id.trim();
         if trimmed.is_empty() {
             return false;
         }
         let entries = self.entries.lock().expect("lock poisoned");
-        let Some(slot) = entries.get(trimmed) else {
-            return false;
-        };
-        slot.cancelled.store(true, Ordering::Release);
-        slot.cancel_notify.notify_waiters();
-        true
+        let mut matched = false;
+        for slot in entries.values() {
+            if slot.entry.operation_id == trimmed {
+                slot.cancel_token.cancel();
+                matched = true;
+            }
+        }
+        matched
     }
 
     /// Signals cancellation for every active remote delivery operation during runtime shutdown.
@@ -141,8 +131,7 @@ impl ActiveGitDeliveryRegistry {
         let entries = self.entries.lock().expect("lock poisoned");
         let count = entries.len();
         for slot in entries.values() {
-            slot.cancelled.store(true, Ordering::Release);
-            slot.cancel_notify.notify_waiters();
+            slot.cancel_token.cancel();
         }
         count
     }
@@ -152,11 +141,11 @@ impl ActiveGitDeliveryRegistry {
         let _ = tokio::time::timeout(budget, async {
             loop {
                 let notified = self.drained.notified();
-                {
-                    let entries = self.entries.lock().expect("lock poisoned");
-                    if entries.is_empty() {
-                        return;
-                    }
+                tokio::pin!(notified);
+                // Register before locking `entries` so the final Drop cannot race ahead of `.await`.
+                notified.as_mut().enable();
+                if self.entries.lock().expect("lock poisoned").is_empty() {
+                    return;
                 }
                 notified.await;
             }

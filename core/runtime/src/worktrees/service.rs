@@ -291,6 +291,23 @@ impl ManagedWorktreeService {
 
         let _common_guard = self.lock_common_dir(&ctx.source.git_common_dir_key).await;
 
+        // Re-check branch existence under the repo lock so rollback never deletes a pre-existing branch.
+        let cli_check = Arc::clone(&self.inner.cli);
+        let common_dir_check = ctx.source.git_common_dir.clone();
+        let branch_check = ctx.branch_name.to_string();
+        if self
+            .run_blocking("worktree branch precheck failed", move || {
+                super::git_ops::local_branch_exists(&cli_check, &common_dir_check, &branch_check)
+            })
+            .await?
+        {
+            self.rollback_creation_blocking(ctx.source, &bucket_dir, &worktree_path, None)
+                .await;
+            return Err(RuntimeError::Worktree(
+                crate::error::WorktreeError::BranchAlreadyExists,
+            ));
+        }
+
         let add_result = run_cancellable_worktree_add(WorktreeAddSpec {
             cli: &self.inner.cli,
             source: ctx.source,

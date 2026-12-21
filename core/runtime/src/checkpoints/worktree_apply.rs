@@ -194,6 +194,16 @@ pub(super) fn run_git_restore_worktree(
     if paths.is_empty() {
         return Ok(());
     }
+    for rel_path in paths {
+        if let Some(parent) = Path::new(rel_path).parent()
+            && !parent.as_os_str().is_empty()
+            && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(repo_root, parent)
+        {
+            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                format!("Refused to restore through symlink or junction ancestor: {rel_path}"),
+            )));
+        }
+    }
     for batch in batch_literal_paths(paths, MAX_PATHSPEC_CHARS) {
         let mut args = vec![
             "restore".to_string(),
@@ -241,11 +251,11 @@ pub(super) fn rollback_paths_to_commit(
         }
     }
 
-    let restore_paths = filter_divergent_restore_paths(cli, repo_root, &to_restore, timeout)?;
-    run_git_restore_worktree(cli, repo_root, target_commit, &restore_paths, timeout)?;
     for rel_path in &to_delete {
         safe_delete_worktree_file(repo_root, execution_root, rel_path)?;
     }
+    let restore_paths = filter_divergent_restore_paths(cli, repo_root, &to_restore, timeout)?;
+    run_git_restore_worktree(cli, repo_root, target_commit, &restore_paths, timeout)?;
 
     let groups = if to_restore.is_empty() {
         Vec::new()

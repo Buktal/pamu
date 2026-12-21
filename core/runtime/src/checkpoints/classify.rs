@@ -111,14 +111,27 @@ pub(super) fn is_safe_repo_relative_path(path: &str) -> bool {
     if path.is_empty() || path.starts_with('/') || path.contains('\0') {
         return false;
     }
+    let mut has_normal = false;
     for component in Path::new(path).components() {
         match component {
-            Component::Normal(seg) if seg.eq_ignore_ascii_case(".git") => return false,
-            Component::Normal(_) | Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+            Component::Normal(seg) => {
+                if seg
+                    .to_str()
+                    .is_none_or(crate::workspace_files::validate::is_git_metadata_name)
+                {
+                    return false;
+                }
+                has_normal = true;
+            }
+            Component::CurDir
+            | Component::ParentDir
+            | Component::RootDir
+            | Component::Prefix(_) => {
+                return false;
+            }
         }
     }
-    true
+    has_normal
 }
 
 /// Aggregates affected files across `checkpoints`, loads tree blobs and live disk hashes in batches,
@@ -558,6 +571,12 @@ fn batch_hash_candidate_files(
         let candidate_paths = std::iter::once(spec.path.as_str()).chain(spec.old_path.as_deref());
         for rel_path in candidate_paths {
             if is_safe_repo_relative_path(rel_path) && seen.insert(rel_path.to_string()) {
+                if let Some(parent) = Path::new(rel_path).parent()
+                    && !parent.as_os_str().is_empty()
+                    && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(repo_root, parent)
+                {
+                    continue;
+                }
                 let abs = repo_root.join(rel_path);
                 if let Ok(meta) = fs::symlink_metadata(&abs)
                     && !is_symlink_or_reparse_point(&meta)
@@ -686,6 +705,15 @@ fn inspect_disk_against_expected(
     CheckpointRestoreFileClassification,
     Option<CheckpointRestoreFileReason>,
 ) {
+    if let Some(parent) = Path::new(rel_path).parent()
+        && !parent.as_os_str().is_empty()
+        && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(ctx.repo_root, parent)
+    {
+        return (
+            CheckpointRestoreFileClassification::Unavailable,
+            Some(CheckpointRestoreFileReason::TypeIncompatible),
+        );
+    }
     let abs_path = ctx.repo_root.join(rel_path);
     let meta = match fs::symlink_metadata(&abs_path) {
         Ok(meta) => Some(meta),

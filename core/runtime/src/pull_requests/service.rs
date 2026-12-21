@@ -469,30 +469,32 @@ impl PullRequestService {
             .await
         {
             Ok(snapshot) => {
+                let completed_ms = (self.inner.clock)();
                 self.inner
                     .cache
                     .lock()
                     .expect("lock poisoned")
-                    .record_success(lookup.key.clone(), snapshot.clone(), lookup.now_ms);
+                    .record_success(lookup.key.clone(), snapshot.clone(), completed_ms);
                 if let (Some(thread_id), Some(pr)) = (lookup.thread_id, snapshot.as_ref()) {
                     self.sync_thread_link_best_effort(ThreadLinkSync {
                         thread_id,
                         snapshot: pr,
                         source: PullRequestLinkSource::Discovered,
-                        now_ms: lookup.now_ms,
+                        now_ms: completed_ms,
                     })
                     .await;
                 }
                 lookup.available_status(snapshot, false)
             }
             Err(error) => {
+                let completed_ms = (self.inner.clock)();
                 let (reason, message) = map_provider_error(&error);
                 let backoff_ms = self
                     .inner
                     .cache
                     .lock()
                     .expect("lock poisoned")
-                    .record_failure(lookup.key.clone(), reason, message.clone(), lookup.now_ms);
+                    .record_failure(lookup.key.clone(), reason, message.clone(), completed_ms);
                 lookup.unavailable_status(reason, message, false, Some(backoff_ms))
             }
         }
@@ -515,14 +517,20 @@ impl PullRequestService {
             )));
         }
         if repo.forge_kind == PullRequestForgeKind::Unknown {
-            let claimed = self
-                .inner
-                .provider
-                .probe_auth(&repo.host)
-                .await
-                .ok()
-                .is_some_and(|probe| is_host_claimed_by_probe(&probe, &repo.host));
-            if claimed {
+            let probe = match self.inner.provider.probe_auth(&repo.host).await {
+                Ok(probe) => probe,
+                Err(error) => {
+                    let (reason, message) = map_provider_error(&error);
+                    return Err(Box::new(unavailable_branch_status(
+                        reason,
+                        &message,
+                        Some(&repo),
+                        Some(branch),
+                        compare_url.clone(),
+                    )));
+                }
+            };
+            if is_host_claimed_by_probe(&probe, &repo.host) {
                 repo.forge_kind = PullRequestForgeKind::GitHubEnterprise;
             } else {
                 return Err(Box::new(unavailable_branch_status(

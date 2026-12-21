@@ -159,11 +159,11 @@ impl ActiveRestoreRegistry {
         let _ = tokio::time::timeout(budget, async {
             loop {
                 let notified = self.drained.notified();
-                {
-                    let guard = self.entries.lock().expect("lock poisoned");
-                    if guard.is_empty() {
-                        return;
-                    }
+                tokio::pin!(notified);
+                // Register before locking `entries` so the final Drop cannot race ahead of `.await`.
+                notified.as_mut().enable();
+                if self.entries.lock().expect("lock poisoned").is_empty() {
+                    return;
                 }
                 notified.await;
             }
@@ -404,4 +404,62 @@ fn is_root_ancestor(parent: &str, child: &str) -> bool {
     child
         .strip_prefix(parent)
         .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+}
+
+/// Overflow checkpoint turn IDs and hidden refs grouped for one repository root.
+pub(super) struct RepoPruneBatch {
+    pub(super) turn_ids: Vec<Uuid>,
+    pub(super) refs: Vec<String>,
+}
+
+/// Partitioned FIFO prune plan separating ref-less rows from repo-backed batches.
+pub(super) struct FifoPrunePlan {
+    pub(super) db_only_turn_ids: Vec<Uuid>,
+    pub(super) repo_batches: HashMap<PathBuf, RepoPruneBatch>,
+}
+
+/// Groups overflow `ready`/`restored` checkpoints past `retain_limit` into ref-less turn IDs and per-repo ref batches.
+pub(super) fn collect_fifo_prune_batches(
+    all_rows: &[crate::storage::StoredTurnCheckpoint],
+    retain_limit: usize,
+) -> FifoPrunePlan {
+    let retained: Vec<&crate::storage::StoredTurnCheckpoint> = all_rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.status,
+                super::types::CheckpointStatus::Ready
+                    | super::types::CheckpointStatus::PartiallyRestored
+                    | super::types::CheckpointStatus::Restored
+            ) && (row.before_ref.is_some() || row.after_ref.is_some())
+        })
+        .collect();
+    if retained.len() <= retain_limit {
+        return FifoPrunePlan {
+            db_only_turn_ids: Vec::new(),
+            repo_batches: HashMap::new(),
+        };
+    }
+
+    let mut db_only_turn_ids = Vec::new();
+    let mut repo_batches: HashMap<PathBuf, RepoPruneBatch> = HashMap::new();
+    for row in &retained[retain_limit..] {
+        let Some(repo_root) = row.repo_root.as_deref() else {
+            db_only_turn_ids.push(row.turn_id);
+            continue;
+        };
+        let entry = repo_batches
+            .entry(PathBuf::from(repo_root))
+            .or_insert_with(|| RepoPruneBatch {
+                turn_ids: Vec::new(),
+                refs: Vec::new(),
+            });
+        entry.turn_ids.push(row.turn_id);
+        entry.refs.extend(row.before_ref.iter().cloned());
+        entry.refs.extend(row.after_ref.iter().cloned());
+    }
+    FifoPrunePlan {
+        db_only_turn_ids,
+        repo_batches,
+    }
 }

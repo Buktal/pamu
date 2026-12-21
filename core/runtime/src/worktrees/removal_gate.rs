@@ -111,6 +111,9 @@ impl WorktreeRemovalGate {
         let root_key = canonical_or_normalized_key(worktree_root);
         loop {
             let notified = self.settled.notified();
+            tokio::pin!(notified);
+            // Register before locking `state` so the last `RemovalOperationGuard::drop` cannot race ahead of `.await`.
+            notified.as_mut().enable();
             {
                 let guard = self.state.lock().expect("lock poisoned");
                 if !guard

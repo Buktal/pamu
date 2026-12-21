@@ -26,7 +26,7 @@ use super::{
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, CapturedSnapshot, capture_checkpoint_snapshot,
     },
-    service::{BASELINE_TIMEOUT_BACKOFF_THRESHOLD, CheckpointService},
+    service::{BASELINE_TIMEOUT_BACKOFF_THRESHOLD, CheckpointService, collect_fifo_prune_batches},
     types::{
         CheckpointStatus, TurnCheckpointSummary, after_ref_name, before_ref_name, thread_ref_prefix,
     },
@@ -565,23 +565,31 @@ impl CheckpointService {
         }
 
         let mut prunable_turn_ids = plan.db_only_turn_ids;
+        let fallback_workspaces = self
+            .resolve_fallback_workspaces_if_missing(
+                plan.repo_batches.keys().any(|repo| !repo.is_dir()),
+            )
+            .await;
         let cli = Arc::clone(&self.inner.cli);
         let repo_batches = plan.repo_batches;
         let deleted_repo_turn_ids = match self
             .run_blocking("checkpoint fifo prune refs", move || {
                 let mut deleted_turn_ids = Vec::new();
                 for (repo_root, batch) in repo_batches {
-                    if !repo_root.is_dir() {
+                    if repo_root.is_dir() {
+                        match delete_checkpoint_refs(&cli, &repo_root, &batch.refs) {
+                            Ok(_) => deleted_turn_ids.extend_from_slice(&batch.turn_ids),
+                            Err(err) => log::warn!(
+                                target: "pamu::checkpoints",
+                                "checkpoint FIFO ref delete failed for {}: {err}",
+                                repo_root.display()
+                            ),
+                        }
+                    } else {
+                        for ws_path in &fallback_workspaces {
+                            let _ = delete_checkpoint_refs(&cli, ws_path, &batch.refs);
+                        }
                         deleted_turn_ids.extend_from_slice(&batch.turn_ids);
-                        continue;
-                    }
-                    match delete_checkpoint_refs(&cli, &repo_root, &batch.refs) {
-                        Ok(_) => deleted_turn_ids.extend_from_slice(&batch.turn_ids),
-                        Err(err) => log::warn!(
-                            target: "pamu::checkpoints",
-                            "checkpoint FIFO ref delete failed for {}: {err}",
-                            repo_root.display()
-                        ),
                     }
                 }
                 Ok(deleted_turn_ids)
@@ -613,26 +621,53 @@ impl CheckpointService {
         }
     }
 
+    /// Lists live workspace paths as fallback Git roots when a linked worktree directory was deleted.
+    async fn resolve_fallback_workspaces_if_missing(&self, has_missing_repo: bool) -> Vec<PathBuf> {
+        if !has_missing_repo {
+            return Vec::new();
+        }
+        self.inner
+            .runtime
+            .workspaces()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|ws| ws.path)
+            .filter(|path| path.is_dir())
+            .collect()
+    }
+
     /// Batch-deletes all hidden Git refs owned by `thread_ids`.
     pub(super) async fn handle_cleanup_threads(
         &self,
         thread_ids: Vec<Uuid>,
         collected_refs: Vec<StoredCheckpointRef>,
     ) {
+        let fallback_workspaces = self
+            .resolve_fallback_workspaces_if_missing(
+                collected_refs
+                    .iter()
+                    .any(|item| !std::path::Path::new(&item.repo_root).is_dir()),
+            )
+            .await;
         let cli = Arc::clone(&self.inner.cli);
         let _ = self
             .run_blocking("checkpoint thread cleanup", move || {
                 let mut refs_by_repo: HashMap<PathBuf, HashSet<String>> = HashMap::new();
                 for item in collected_refs {
-                    refs_by_repo
-                        .entry(PathBuf::from(item.repo_root))
-                        .or_default()
-                        .insert(item.ref_name);
+                    let repo = PathBuf::from(item.repo_root);
+                    if repo.is_dir() {
+                        refs_by_repo.entry(repo).or_default().insert(item.ref_name);
+                    } else {
+                        for ws in &fallback_workspaces {
+                            refs_by_repo
+                                .entry(ws.clone())
+                                .or_default()
+                                .insert(item.ref_name.clone());
+                        }
+                    }
                 }
                 for (repo_root, mut refs) in refs_by_repo {
-                    if !repo_root.is_dir() {
-                        continue;
-                    }
                     for &thread_id in &thread_ids {
                         if let Ok(extra) =
                             list_checkpoint_refs(&cli, &repo_root, &thread_ref_prefix(thread_id))
@@ -651,7 +686,7 @@ impl CheckpointService {
     /// Batch-deletes any hidden Git refs owned by a removed workspace.
     pub(super) async fn handle_cleanup_workspace(
         &self,
-        _workspace_path: PathBuf,
+        workspace_path: PathBuf,
         collected_refs: Vec<StoredCheckpointRef>,
     ) {
         if collected_refs.is_empty() {
@@ -662,15 +697,21 @@ impl CheckpointService {
             .run_blocking("checkpoint workspace cleanup", move || {
                 let mut refs_by_repo: HashMap<PathBuf, Vec<String>> = HashMap::new();
                 for item in collected_refs {
+                    let target = PathBuf::from(item.repo_root);
+                    let resolved = if target.is_dir() {
+                        target
+                    } else if workspace_path.is_dir() {
+                        workspace_path.clone()
+                    } else {
+                        continue;
+                    };
                     refs_by_repo
-                        .entry(PathBuf::from(item.repo_root))
+                        .entry(resolved)
                         .or_default()
                         .push(item.ref_name);
                 }
                 for (repo_root, refs) in refs_by_repo {
-                    if repo_root.is_dir() {
-                        let _ = delete_checkpoint_refs(&cli, &repo_root, &refs);
-                    }
+                    let _ = delete_checkpoint_refs(&cli, &repo_root, &refs);
                 }
                 Ok(())
             })
@@ -713,62 +754,4 @@ impl CheckpointService {
 /// Returns whether `error` represents a checkpoint Git subprocess or deadline timeout.
 fn is_timeout_error(error: &RuntimeError) -> bool {
     matches!(error, RuntimeError::Checkpoint(CheckpointError::Timeout(_)))
-}
-
-/// Overflow checkpoint turn IDs and hidden refs grouped for one repository root.
-struct RepoPruneBatch {
-    turn_ids: Vec<Uuid>,
-    refs: Vec<String>,
-}
-
-/// Partitioned FIFO prune plan separating ref-less rows from repo-backed batches.
-struct FifoPrunePlan {
-    db_only_turn_ids: Vec<Uuid>,
-    repo_batches: HashMap<PathBuf, RepoPruneBatch>,
-}
-
-/// Groups overflow `ready`/`restored` checkpoints past `retain_limit` into ref-less turn IDs and per-repo ref batches.
-fn collect_fifo_prune_batches(
-    all_rows: &[StoredTurnCheckpoint],
-    retain_limit: usize,
-) -> FifoPrunePlan {
-    let retained: Vec<&StoredTurnCheckpoint> = all_rows
-        .iter()
-        .filter(|row| {
-            matches!(
-                row.status,
-                CheckpointStatus::Ready
-                    | CheckpointStatus::PartiallyRestored
-                    | CheckpointStatus::Restored
-            ) && (row.before_ref.is_some() || row.after_ref.is_some())
-        })
-        .collect();
-    if retained.len() <= retain_limit {
-        return FifoPrunePlan {
-            db_only_turn_ids: Vec::new(),
-            repo_batches: HashMap::new(),
-        };
-    }
-
-    let mut db_only_turn_ids = Vec::new();
-    let mut repo_batches: HashMap<PathBuf, RepoPruneBatch> = HashMap::new();
-    for row in &retained[retain_limit..] {
-        let Some(repo_root) = row.repo_root.as_deref() else {
-            db_only_turn_ids.push(row.turn_id);
-            continue;
-        };
-        let entry = repo_batches
-            .entry(PathBuf::from(repo_root))
-            .or_insert_with(|| RepoPruneBatch {
-                turn_ids: Vec::new(),
-                refs: Vec::new(),
-            });
-        entry.turn_ids.push(row.turn_id);
-        entry.refs.extend(row.before_ref.iter().cloned());
-        entry.refs.extend(row.after_ref.iter().cloned());
-    }
-    FifoPrunePlan {
-        db_only_turn_ids,
-        repo_batches,
-    }
 }

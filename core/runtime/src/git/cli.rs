@@ -621,6 +621,19 @@ fn wait_child_with_timeout(
 pub(crate) fn map_git_command_error(label: &str, output: &GitOutput) -> RuntimeError {
     let redacted = crate::pull_requests::redact_remote_url_credentials(output.stderr.trim());
     let detail = redacted.trim();
+    if output.timed_out {
+        let summary = if detail.is_empty() {
+            format!("{label} timed out")
+        } else {
+            format!("{label} timed out: {detail}")
+        };
+        return RuntimeError::Git(crate::error::GitError::CommandFailed(summary));
+    }
+    if output.truncated {
+        return RuntimeError::Git(crate::error::GitError::CommandFailed(format!(
+            "{label} output exceeded the allowed byte limit"
+        )));
+    }
     let lower = detail.to_lowercase();
     if lower.contains("index.lock") || lower.contains("unable to create") && lower.contains(".lock")
     {

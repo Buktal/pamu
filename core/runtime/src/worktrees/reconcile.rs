@@ -12,9 +12,7 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     error::GitError,
-    workspace::{
-        extract_managed_worktree_parts, normalize_identity_key, verify_linked_git_worktree,
-    },
+    workspace::{extract_managed_worktree_parts, normalize_identity_key},
 };
 
 use super::{
@@ -251,7 +249,10 @@ impl ManagedWorktreeService {
         let cli = Arc::clone(&self.inner.cli);
         let ws_path = ctx.workspace_path.to_path_buf();
         self.run_blocking("worktree inspect entry failed", move || {
-            let Some(verified) = verify_linked_git_worktree(&ws_path, &canonical_candidate) else {
+            let Some(verified) = crate::workspace::verify_linked_git_worktree_for_cleanup(
+                &ws_path,
+                &canonical_candidate,
+            ) else {
                 return Ok(None);
             };
             let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel).ok();
