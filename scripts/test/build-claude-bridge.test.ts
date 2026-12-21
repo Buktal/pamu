@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import {
   computeBridgeManifestHash,
   isBridgeBundleFresh,
+  isBridgeInstallCurrent,
 } from "../build-claude-bridge.mjs";
 
 const tempDirs: string[] = [];
@@ -49,6 +50,27 @@ afterEach(() => {
 });
 
 describe("build-claude-bridge.mjs", () => {
+  test("treats node_modules as current only when its stamp matches the manifest hash", () => {
+    const root = makeTempRepo();
+    const bridgeDir = join(root, "core", "adapters", "claude", "bridge");
+    writeTimedFile(root, "core/adapters/claude/bridge/package.json", "{}", 100);
+    writeTimedFile(root, "core/adapters/claude/bridge/bun.lock", "v1", 100);
+    expect(isBridgeInstallCurrent(bridgeDir)).toBe(false);
+
+    const stamp =
+      "core/adapters/claude/bridge/node_modules/.pamu-install.sha256";
+    writeTimedFile(
+      root,
+      stamp,
+      `${computeBridgeManifestHash(bridgeDir)}\n`,
+      100,
+    );
+    expect(isBridgeInstallCurrent(bridgeDir)).toBe(true);
+
+    writeTimedFile(root, "core/adapters/claude/bridge/bun.lock", "v2", 100);
+    expect(isBridgeInstallCurrent(bridgeDir)).toBe(false);
+  });
+
   test("computes deterministic manifest hash including bunfig.toml and fails closed when manifests are missing", () => {
     const root = makeTempRepo();
     const bridgeDir = join(root, "core", "adapters", "claude", "bridge");

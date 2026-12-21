@@ -7,6 +7,16 @@ import {
 } from "../src/query";
 import { runtime } from "../src/state";
 
+// Reads live runtime settings through a call so assertions are not narrowed by earlier assignments.
+function readRuntimeSettings() {
+  return {
+    permissionMode: runtime.activePermissionMode,
+    modelId: runtime.activeModelId,
+    reasoningEffort: runtime.activeReasoningEffort,
+    mcpServers: runtime.mcpServers,
+  };
+}
+
 describe("Claude bridge untrusted workspace settingSources", () => {
   test("defaults fail-closed to user-only settingSources when env is unset or blank", () => {
     expect(resolveBridgeSettingSources(undefined)).toEqual(["user"]);
@@ -93,15 +103,17 @@ describe("Claude bridge untrusted workspace settingSources", () => {
           },
         },
       });
-      expect(runtime.activePermissionMode).toBe("auto_edit");
-      expect(runtime.activeModelId).toBe("claude-opus-4-6");
-      expect(runtime.activeReasoningEffort).toBe("high");
-      expect(runtime.mcpServers).toEqual({
-        local: {
-          type: "stdio",
-          command: "npx",
-          args: ["demo"],
-          env: { SECRET: "s_123" },
+      expect(readRuntimeSettings()).toEqual({
+        permissionMode: "auto_edit",
+        modelId: "claude-opus-4-6",
+        reasoningEffort: "high",
+        mcpServers: {
+          local: {
+            type: "stdio",
+            command: "npx",
+            args: ["demo"],
+            env: { SECRET: "s_123" },
+          },
         },
       });
     } finally {

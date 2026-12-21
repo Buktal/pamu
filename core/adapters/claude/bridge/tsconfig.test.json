@@ -1,0 +1,20 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declarationDir": "../../../../node_modules/.cache/tsc/dts/claude-bridge-test",
+    "tsBuildInfoFile": "../../../../node_modules/.cache/tsc/claude-bridge-test.tsbuildinfo",
+    "target": "ES2022",
+    "types": ["node", "@types/bun"],
+    "paths": {
+      "@pamu/contracts": ["../../../../packages/contracts/index.ts"]
+    }
+  },
+  "references": [
+    { "path": "../../../../packages/contracts" },
+    { "path": "./tsconfig.json" }
+  ],
+  "include": ["test/**/*.ts"]
+}

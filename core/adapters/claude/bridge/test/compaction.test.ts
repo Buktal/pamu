@@ -4,6 +4,7 @@
  * deduplication, auto-compaction mid-turn, compaction failure, and `ContextUsageUpdated` extraction.
  */
 import { describe, expect, test } from "bun:test";
+import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { ProviderEvent } from "@pamu/contracts";
 import {
   buildClaudeCompactPrompt,
@@ -218,18 +219,18 @@ describe("Claude bridge compaction & context usage protocol", () => {
       }),
     ).toBeNull();
 
-    expect(
-      extractModelContextWindow({
-        "claude-sonnet-4-6": {
-          inputTokens: 1200,
-          outputTokens: 600,
-          cacheReadInputTokens: 45800,
-          cacheCreationInputTokens: 3000,
-          webSearchRequests: 0,
-          costUSD: 0.05,
-          contextWindow: 200_000,
-        },
-      }),
-    ).toBe(200_000);
+    const modelUsage: Record<string, ModelUsage> = {
+      "claude-sonnet-4-6": {
+        inputTokens: 1200,
+        outputTokens: 600,
+        cacheReadInputTokens: 45800,
+        cacheCreationInputTokens: 3000,
+        webSearchRequests: 0,
+        costUSD: 0.05,
+        contextWindow: 200_000,
+        maxOutputTokens: 64_000,
+      },
+    };
+    expect(extractModelContextWindow(modelUsage)).toBe(200_000);
   });
 });

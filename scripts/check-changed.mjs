@@ -223,7 +223,7 @@ function applyChangedFile(scopes, file) {
     scopes.frontendTests = true;
     scopes.scriptsTypecheck = true;
     scopes.scriptsTests = true;
-    if (file === "tsconfig.base.json") {
+    if (file === "tsconfig.json" || file === "tsconfig.base.json") {
       scopes.buildClaudeBridge = true;
       scopes.bridgeTests = true;
     }
@@ -306,8 +306,8 @@ export function classifyChangedScopes(changedFiles) {
 
 // Appends TypeScript type-check and test steps for `scopes`.
 function appendTypeScriptSteps(scopes, add) {
-  if (scopes.frontendTypecheck) {
-    add("Type-check desktop app and tests", "bun", ["run", "typecheck"]);
+  if (scopes.frontendTypecheck || scopes.bridgeTests) {
+    add("Type-check workspace projects", "bun", ["run", "typecheck"]);
   } else if (scopes.scriptsTypecheck) {
     add("Type-check scripts and tests", "bunx", [
       "--no-install",

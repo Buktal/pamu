@@ -96,23 +96,25 @@ function runBunInBridge(bridgeDir, args) {
   }
 }
 
-// Ensures bridge dependencies are installed and builds the standalone bridge bundle when needed.
-function runCli() {
-  const force =
-    process.argv.includes("--force") ||
-    process.env.CI === "true" ||
-    process.env.CI === "1";
-  const bridgeDir = path.join(DEFAULT_REPO_ROOT, BRIDGE_REL_DIR);
+// Returns whether `node_modules` was installed from the current bridge manifests.
+export function isBridgeInstallCurrent(bridgeDir) {
   const nodeModulesDir = path.join(bridgeDir, "node_modules");
   const stampPath = path.join(nodeModulesDir, INSTALL_STAMP_FILE);
-  const manifestHash = computeBridgeManifestHash(bridgeDir);
-
-  const installCurrent =
-    !force &&
-    fs.existsSync(nodeModulesDir) &&
+  return (
     fs.existsSync(stampPath) &&
-    fs.readFileSync(stampPath, "utf8").trim() === manifestHash;
+    fs.readFileSync(stampPath, "utf8").trim() ===
+      computeBridgeManifestHash(bridgeDir)
+  );
+}
 
+// Installs bridge dependencies when stale (or `force`); returns whether the install was already current.
+// The bridge is a standalone package (optional native SDK binaries and install scripts are omitted),
+// so every consumer of its sources, including the workspace type-check, must call this first.
+export function ensureBridgeDependencies({
+  force = false,
+  bridgeDir = path.join(DEFAULT_REPO_ROOT, BRIDGE_REL_DIR),
+} = {}) {
+  const installCurrent = !force && isBridgeInstallCurrent(bridgeDir);
   if (!installCurrent) {
     runBunInBridge(bridgeDir, [
       "install",
@@ -120,10 +122,25 @@ function runCli() {
       "--omit=optional",
       "--ignore-scripts",
     ]);
+    const nodeModulesDir = path.join(bridgeDir, "node_modules");
     fs.mkdirSync(nodeModulesDir, { recursive: true });
-    fs.writeFileSync(stampPath, `${manifestHash}\n`, "utf8");
+    fs.writeFileSync(
+      path.join(nodeModulesDir, INSTALL_STAMP_FILE),
+      `${computeBridgeManifestHash(bridgeDir)}\n`,
+      "utf8",
+    );
   }
+  return installCurrent;
+}
 
+// Ensures bridge dependencies are installed and builds the standalone bridge bundle when needed.
+function runCli() {
+  const force =
+    process.argv.includes("--force") ||
+    process.env.CI === "true" ||
+    process.env.CI === "1";
+  const bridgeDir = path.join(DEFAULT_REPO_ROOT, BRIDGE_REL_DIR);
+  const installCurrent = ensureBridgeDependencies({ force, bridgeDir });
   if (installCurrent && isBridgeBundleFresh(bridgeDir, DEFAULT_REPO_ROOT)) {
     console.log("Claude bridge bundle is up to date.");
     return;

@@ -65,7 +65,7 @@ describe("check-changed.mjs", () => {
     expect(steps.some((s) => s.command === "cargo")).toBe(false);
     expect(steps.map((s) => s.name)).toEqual([
       "Fast static gates",
-      "Type-check desktop app and tests",
+      "Type-check workspace projects",
       "Run desktop TypeScript tests",
     ]);
   });
@@ -104,11 +104,16 @@ describe("check-changed.mjs", () => {
     expect(nextest?.args).toContain("--workspace");
   });
 
-  test("runs Claude bridge build & bridge TS tests on bridge or contracts edits", () => {
+  test("runs Claude bridge build, bridge type-check & bridge TS tests on bridge or contracts edits", () => {
     const bridgePlan = planChangedChecks([
       "core/adapters/claude/bridge/src/index.ts",
     ]);
     expect(bridgePlan.preSteps[0]?.name).toBe("Build Claude bridge");
+    expect(
+      bridgePlan.parallelSteps.some(
+        (s) => s.name === "Type-check workspace projects",
+      ),
+    ).toBe(true);
     expect(
       bridgePlan.parallelSteps.some(
         (s) => s.name === "Run Claude bridge TypeScript tests",
@@ -117,6 +122,11 @@ describe("check-changed.mjs", () => {
 
     const contractsPlan = planChangedChecks(["packages/contracts/provider.ts"]);
     expect(contractsPlan.preSteps[0]?.name).toBe("Build Claude bridge");
+    expect(
+      contractsPlan.parallelSteps.some(
+        (s) => s.name === "Type-check workspace projects",
+      ),
+    ).toBe(true);
     expect(contractsPlan.scopes.bridgeTests).toBe(true);
   });
 

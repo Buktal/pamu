@@ -58,6 +58,7 @@ describe("Claude bridge native session discovery & history", () => {
         uuid: "u-1",
         session_id: "sess-1",
         parent_tool_use_id: null,
+        parent_agent_id: null,
         message: { role: "user", content: "Check Cargo.toml" },
       },
       {
@@ -65,6 +66,7 @@ describe("Claude bridge native session discovery & history", () => {
         uuid: "a-1",
         session_id: "sess-1",
         parent_tool_use_id: null,
+        parent_agent_id: null,
         message: {
           role: "assistant",
           content: [
@@ -84,6 +86,7 @@ describe("Claude bridge native session discovery & history", () => {
         uuid: "sub-1",
         session_id: "sess-1",
         parent_tool_use_id: "tu-1",
+        parent_agent_id: null,
         message: { role: "assistant", content: "Subagent private chatter" },
       },
       // Tool-result-only user message must NOT start a new turn.
@@ -92,6 +95,7 @@ describe("Claude bridge native session discovery & history", () => {
         uuid: "tr-1",
         session_id: "sess-1",
         parent_tool_use_id: null,
+        parent_agent_id: null,
         message: {
           role: "user",
           content: [
@@ -108,6 +112,7 @@ describe("Claude bridge native session discovery & history", () => {
         uuid: "a-2",
         session_id: "sess-1",
         parent_tool_use_id: null,
+        parent_agent_id: null,
         message: {
           role: "assistant",
           content: [{ type: "text", text: "Workspace has 12 crates." }],
