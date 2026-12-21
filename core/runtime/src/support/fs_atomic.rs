@@ -14,8 +14,11 @@ use std::{
 pub const DEFAULT_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200, 400];
 
 // Windows ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), and ERROR_LOCK_VIOLATION (33).
+#[cfg(windows)]
 pub(crate) const WIN_ERROR_ACCESS_DENIED: i32 = 5;
+#[cfg(windows)]
 pub(crate) const WIN_ERROR_SHARING_VIOLATION: i32 = 32;
+#[cfg(windows)]
 pub(crate) const WIN_ERROR_LOCK_VIOLATION: i32 = 33;
 
 /// Retries `std::fs::rename` over `DEFAULT_RENAME_RETRY_DELAYS_MS` to absorb transient file locks.
@@ -68,13 +71,23 @@ pub fn rename_with_retry_fn(
 
 /// Classifies transient OS errors (`EPERM`/`EACCES`/`EBUSY` and Windows sharing/lock errors) eligible for retry.
 pub fn is_retryable_rename_error(error: &io::Error) -> bool {
-    matches!(
+    if matches!(
         error.kind(),
         ErrorKind::PermissionDenied | ErrorKind::ResourceBusy
-    ) || matches!(
-        error.raw_os_error(),
-        Some(WIN_ERROR_ACCESS_DENIED | WIN_ERROR_SHARING_VIOLATION | WIN_ERROR_LOCK_VIOLATION)
-    )
+    ) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        matches!(
+            error.raw_os_error(),
+            Some(WIN_ERROR_ACCESS_DENIED | WIN_ERROR_SHARING_VIOLATION | WIN_ERROR_LOCK_VIOLATION)
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// Returns whether `meta` (obtained via `symlink_metadata`) represents a POSIX symlink or Windows NTFS reparse point.

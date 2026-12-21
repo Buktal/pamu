@@ -5,11 +5,12 @@ use std::{
     path::Path,
 };
 
+#[cfg(windows)]
+use super::fs_atomic::{
+    WIN_ERROR_ACCESS_DENIED, WIN_ERROR_LOCK_VIOLATION, WIN_ERROR_SHARING_VIOLATION,
+};
 use super::{
-    fs_atomic::{
-        WIN_ERROR_ACCESS_DENIED, WIN_ERROR_LOCK_VIOLATION, WIN_ERROR_SHARING_VIOLATION,
-        is_retryable_rename_error, rename_with_retry_fn,
-    },
+    fs_atomic::{is_retryable_rename_error, rename_with_retry_fn, write_bytes_atomic},
     time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp},
 };
 
@@ -52,19 +53,37 @@ fn classifies_retryable_and_non_retryable_rename_errors() {
         ErrorKind::ResourceBusy,
         "busy"
     )));
-    assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
-        WIN_ERROR_ACCESS_DENIED
-    )));
-    assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
-        WIN_ERROR_SHARING_VIOLATION
-    )));
-    assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
-        WIN_ERROR_LOCK_VIOLATION
-    )));
+    #[cfg(windows)]
+    {
+        assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_ACCESS_DENIED
+        )));
+        assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_SHARING_VIOLATION
+        )));
+        assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
+            WIN_ERROR_LOCK_VIOLATION
+        )));
+    }
+    #[cfg(unix)]
+    {
+        assert!(!is_retryable_rename_error(&io::Error::from_raw_os_error(5)));
+    }
     assert!(!is_retryable_rename_error(&io::Error::new(
         ErrorKind::NotFound,
         "missing"
     )));
+}
+
+/// Verifies `write_bytes_atomic` creates missing parent dirs and atomically replaces existing content.
+#[test]
+fn write_bytes_atomic_creates_parents_and_replaces_existing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("nested").join("state.json");
+    write_bytes_atomic(&target, b"v1").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"v1");
+    write_bytes_atomic(&target, b"v2-longer").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"v2-longer");
 }
 
 /// Verifies transient lock errors retry up to the bounded delay schedule and non-retryable errors abort immediately.
@@ -74,7 +93,7 @@ fn retries_transient_errors_and_stops_on_exhaustion_or_fatal_error() {
     let ok = rename_with_retry_fn(Path::new("a"), Path::new("b"), &[0, 0, 0], &mut |_, _| {
         calls += 1;
         if calls < 3 {
-            Err(io::Error::from_raw_os_error(WIN_ERROR_LOCK_VIOLATION))
+            Err(io::Error::new(ErrorKind::ResourceBusy, "transient lock"))
         } else {
             Ok(())
         }

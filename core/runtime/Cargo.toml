@@ -31,7 +31,6 @@ rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"] }
 sanitize-filename = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { workspace = true }
 sse-stream = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
@@ -45,9 +44,6 @@ vte = { workspace = true }
 yaml-rust2 = "0.10"
 zeroize = { workspace = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

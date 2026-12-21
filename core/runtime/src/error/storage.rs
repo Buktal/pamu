@@ -36,7 +36,18 @@ impl StorageError {
         if error.kind() == std::io::ErrorKind::StorageFull {
             return true;
         }
-        matches!(error.raw_os_error(), Some(28 | 39 | 112))
+        #[cfg(windows)]
+        {
+            matches!(error.raw_os_error(), Some(39 | 112))
+        }
+        #[cfg(unix)]
+        {
+            matches!(error.raw_os_error(), Some(28))
+        }
+        #[cfg(not(any(windows, unix)))]
+        {
+            false
+        }
     }
 
     /// Returns whether a `rusqlite::Error` indicates physical disk exhaustion (`SQLITE_FULL` / `ENOSPC`).
