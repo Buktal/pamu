@@ -316,11 +316,16 @@ export const subscribeThread = bindCommand(
         onMessage(message);
       }
     };
-    await invokeCommand("agent_subscribe", {
-      threadId,
-      subscriptionId,
-      events: channel,
-    });
+    try {
+      await invokeCommand("agent_subscribe", {
+        threadId,
+        subscriptionId,
+        events: channel,
+      });
+    } catch (error) {
+      closed = true;
+      throw error;
+    }
     return {
       subscriptionId,
       async unsubscribe() {

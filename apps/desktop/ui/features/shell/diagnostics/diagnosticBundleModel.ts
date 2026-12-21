@@ -34,6 +34,7 @@ export function createDiagnosticBundleController(
   onChange?: (state: DiagnosticBundleDialogState) => void,
 ) {
   let state = createInitialDiagnosticBundleState();
+  let generation = 0;
 
   const update = (next: DiagnosticBundleDialogState) => {
     state = next;
@@ -44,8 +45,9 @@ export function createDiagnosticBundleController(
     // Returns the latest immutable dialog state snapshot.
     getState: (): DiagnosticBundleDialogState => state,
 
-    // Resets export feedback when the dialog closes.
+    // Resets export feedback when the dialog closes and invalidates any in-flight export completion.
     reset: () => {
+      generation += 1;
       update(createInitialDiagnosticBundleState());
     },
 
@@ -54,9 +56,11 @@ export function createDiagnosticBundleController(
       if (state.exportPhase.kind === "exporting") {
         return null;
       }
+      const runGeneration = generation;
       update({ exportPhase: { kind: "exporting" } });
       try {
         const result = await deps.exportBundle();
+        if (runGeneration !== generation) return null;
         update({
           exportPhase: result.saved
             ? { kind: "saved", result }
@@ -64,6 +68,7 @@ export function createDiagnosticBundleController(
         });
         return result;
       } catch (error) {
+        if (runGeneration !== generation) return null;
         update({
           exportPhase: {
             kind: "error",

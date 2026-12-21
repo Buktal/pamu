@@ -1,5 +1,5 @@
 /**
- * Shared external URL allowlist validator mirroring apps/desktop/src-tauri/src/commands/shell.rs.
+ * Shared external URL allowlist validator mirroring apps/desktop/src-tauri/src/commands/shell/system_ops.rs.
  * Permits only well-formed http:, https:, and mailto: URLs without control characters.
  */
 

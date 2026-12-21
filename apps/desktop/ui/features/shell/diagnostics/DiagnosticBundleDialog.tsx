@@ -271,7 +271,14 @@ export function DiagnosticBundleDialog() {
   const exporting = dialogState.exportPhase.kind === "exporting";
 
   return (
-    <Dialog open={open} onOpenChange={setDiagnosticBundleOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen || !exporting) {
+          setDiagnosticBundleOpen(nextOpen);
+        }
+      }}
+    >
       <AppDialogContent className="flex max-h-[85vh] flex-col sm:max-w-lg">
         <DialogHeader className="shrink-0">
           <div className="flex items-center gap-2 pr-6">

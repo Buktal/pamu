@@ -1,7 +1,7 @@
 /**
  * Pure desktop settings model and optimistic patch helpers.
  * Mirrors `core/provider-api` default built-in provider instances and
- * `apps/desktop/src-tauri/src/commands/shell.rs` settings patching rules without touching any desktop host transport.
+ * `apps/desktop/src-tauri/src/commands/shell/settings_ops.rs` settings patching rules without touching any desktop host transport.
  */
 
 import {

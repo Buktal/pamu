@@ -51,7 +51,7 @@ const hydratedDraftThreads = new LRUCache<string, true>({
 });
 const inFlightDraftHydrations = new Set<string>();
 const draftMutationEpochs = new LRUCache<string, number>({
-  max: MAX_CACHED_THREADS,
+  max: MAX_COMPOSER_DRAFTS,
 });
 
 // Removes one thread entry from a bounded `{ record, order }` map, returning `null` if absent.

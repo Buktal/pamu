@@ -49,7 +49,7 @@ function buildCsvTableText(rows: readonly (readonly string[])[]): string {
     }
     return safe;
   };
-  return `﻿${rows.map((row) => row.map(escapeCell).join(",")).join("\r\n")}`;
+  return `\uFEFF${rows.map((row) => row.map(escapeCell).join(",")).join("\r\n")}`;
 }
 
 interface ScrollThumbMetrics {
@@ -137,7 +137,7 @@ export function MarkdownTable({
     anchor.href = url;
     anchor.download = "table.csv";
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, []);
 
   const copyLabel = copied
@@ -183,7 +183,7 @@ export function MarkdownTable({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={t("markdown.copyTableMarkdown")}
+                aria-label={t("markdown.expandTable")}
                 onClick={() => setFullscreenOpen(true)}
                 className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               />
@@ -192,9 +192,7 @@ export function MarkdownTable({
             <Maximize2 className="size-3.5" />
           </TooltipTrigger>
           <AppTooltipContent side="top">
-            <span className="text-sm">
-              {t("common.expand", { defaultValue: "Expand" })}
-            </span>
+            <span className="text-sm">{t("markdown.expandTable")}</span>
           </AppTooltipContent>
         </Tooltip>
       </div>
@@ -252,7 +250,7 @@ export function MarkdownTable({
         <AppDialogContent className="max-h-[85dvh] max-w-[min(92vw,72rem)] overflow-hidden p-4 sm:max-w-[min(92vw,72rem)]">
           <DialogHeader className="pb-2">
             <AppDialogTitle className="text-base font-medium">
-              {t("markdown.copyTableMarkdown")}
+              {t("markdown.expandTable")}
             </AppDialogTitle>
           </DialogHeader>
           <div className="max-h-[72dvh] overflow-auto rounded-xl border border-border">

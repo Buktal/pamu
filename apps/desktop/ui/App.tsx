@@ -4,7 +4,6 @@
  * theme/language watching, stage state derivation, notice banners, canvas split panes, and global
  * dialogs live in `state/` and `features/shell/`.
  */
-import "./App.css";
 import type { Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
 import { LucideProvider } from "lucide-react";

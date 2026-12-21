@@ -6,6 +6,7 @@ import type { DesktopUpdatePackagingKind, HostPlatform } from "@pamu/contracts";
 import { openExternalUrl } from "@/agent/shell";
 import { type BugReportArea, buildBugReportUrl } from "@/lib/feedbackLinks";
 import { useSettingsStore } from "./settingsStore";
+import { appToast } from "./toast";
 import { useWorkbenchSyncStore } from "./workbenchSyncStore";
 
 export interface BugReportActionOptions {
@@ -66,5 +67,7 @@ export function openBugReport(
 ): void {
   const href = buildCurrentBugReportUrl(options, deps?.snapshot);
   const openUrl = deps?.openUrl ?? openExternalUrl;
-  void openUrl(href);
+  void Promise.resolve(openUrl(href)).catch((error) => {
+    appToast.errorFromUnknown(error, "errors.openDocsFailed");
+  });
 }
