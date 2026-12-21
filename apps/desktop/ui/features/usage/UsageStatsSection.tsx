@@ -286,13 +286,18 @@ export function UsageStatsSection() {
           return matched ? { ...prev, instances } : prev;
         },
       );
-    }).then((fn) => {
-      if (!active) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
+    }).then(
+      (fn) => {
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      },
+      () => {
+        // Subscription registration failure degrades cleanly without crashing Usage Stats.
+      },
+    );
     return () => {
       active = false;
       unlisten?.();

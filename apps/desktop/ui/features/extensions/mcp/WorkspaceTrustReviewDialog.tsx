@@ -241,7 +241,13 @@ export function WorkspaceTrustReviewDialogBody({
           )}
         </div>
         <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={submitting}
+            onClick={onClose}
+          >
             {t("extensions.mcp.reviewDialog.close")}
           </Button>
           {approvable.length > 0 && (
@@ -274,10 +280,13 @@ export function WorkspaceTrustReviewDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) onClose();
+        if (!nextOpen && !bodyProps.submitting) onClose();
       }}
     >
-      <AppDialogContent className="sm:max-w-2xl">
+      <AppDialogContent
+        showCloseButton={!bodyProps.submitting}
+        className="sm:max-w-2xl"
+      >
         <WorkspaceTrustReviewDialogBody {...bodyProps} onClose={onClose} />
       </AppDialogContent>
     </Dialog>

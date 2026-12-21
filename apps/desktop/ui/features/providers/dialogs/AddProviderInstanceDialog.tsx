@@ -399,8 +399,14 @@ export function AddProviderInstanceDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !submitting) onClose();
+      }}
+    >
       <AppDialogContent
+        showCloseButton={!submitting}
         data-testid="add-provider-instance-dialog"
         className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
       >

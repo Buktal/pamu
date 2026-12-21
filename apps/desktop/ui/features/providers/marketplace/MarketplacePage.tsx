@@ -22,7 +22,9 @@ import {
   useProviderTerminalRoot,
 } from "@/features/providers";
 import { openNativeSessionImportDialog } from "@/features/providers/session-import";
+import { extractErrorMessage } from "@/i18n";
 import {
+  appToast,
   type MarketplaceView,
   type TerminalExecutionRootRef,
   useNavigationStore,
@@ -282,7 +284,13 @@ export function MarketplacePage({
           statusBanner={statusBanner}
           onFilterChange={setActiveFilter}
           onSearchChange={setSearchQuery}
-          onCheckUpdates={() => void catalog.checkUpdates()}
+          onCheckUpdates={() =>
+            void catalog.checkUpdates().catch((error) => {
+              appToast.error(
+                extractErrorMessage(error) ?? t("marketplace.loadFailed"),
+              );
+            })
+          }
           onRetry={() => void catalog.refetch()}
           onOpenManage={() => setMarketplaceView("manage")}
           onOpenDetail={(agentId) => {
@@ -309,7 +317,13 @@ export function MarketplacePage({
           onOpenManage={(instanceId) =>
             openMarketplace({ view: "manage", instanceId })
           }
-          onRefreshAgent={(agentId) => void catalog.refreshAgent(agentId)}
+          onRefreshAgent={(agentId) =>
+            void catalog.refreshAgent(agentId).catch((error) => {
+              appToast.error(
+                extractErrorMessage(error) ?? t("marketplace.loadFailed"),
+              );
+            })
+          }
           onTriggerCliAction={handleTriggerCliAction}
           onAddToPamu={(entry) => void handleAddAgentToPamu(entry)}
           onCloneInstance={(entry) => void handleCloneInstance(entry)}

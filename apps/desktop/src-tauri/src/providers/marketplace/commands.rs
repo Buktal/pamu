@@ -39,6 +39,26 @@ fn resolve_host_context(app: &AppHandle) -> HostResult<(PathBuf, DesktopSettings
     Ok((data_dir, settings))
 }
 
+/// Rejects control chars on all platforms and shell-expansion or quote-breakout chars on Windows
+/// before `display_command` is typed into an interactive terminal PTY.
+pub(super) fn validate_terminal_auth_argv(
+    command: &str,
+    args: &[String],
+    is_windows: bool,
+) -> bool {
+    let is_valid = |s: &str| {
+        !s.chars().any(char::is_control)
+            && (!is_windows
+                || !s.chars().any(|ch| {
+                    matches!(
+                        ch,
+                        '"' | '\'' | '`' | '$' | '%' | '!' | '&' | '|' | '^' | '<' | '>' | ';'
+                    )
+                }))
+    };
+    is_valid(command) && args.iter().all(|arg| is_valid(arg))
+}
+
 /// Formats one shell argument for display using `shlex` on Unix and cmd-safe quoting on Windows.
 fn format_display_arg(arg: &str) -> String {
     #[cfg(unix)]
@@ -265,14 +285,14 @@ pub async fn acp_prepare_terminal_auth(
         .unwrap_or(fallback_exe);
 
     let args = matched.terminal_args.clone().unwrap_or_default();
-    if command.chars().any(char::is_control)
-        || args.iter().any(|arg| arg.chars().any(char::is_control))
-    {
+    if !validate_terminal_auth_argv(&command, &args, cfg!(windows)) {
         return Err(HostCommandError::host_with_message(
             CommandFailureCode::AcpAuthMethodUnsupported,
             stage::PROVIDER,
-            "ACP 终端认证命令包含非法控制字符",
-            format!("实例 {trimmed_id} 的终端认证方式 {trimmed_method} 包含非法控制字符"),
+            "ACP 终端认证命令包含非法字符",
+            format!(
+                "实例 {trimmed_id} 的终端认证方式 {trimmed_method} 包含非法控制字符或危险 Shell 元字符"
+            ),
         ));
     }
     let display_command = format_terminal_auth_display(&command, &args);

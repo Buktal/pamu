@@ -11,6 +11,7 @@ use pamu_provider_api::AcpDistributionKind;
 use tempfile::tempdir;
 
 use super::{
+    commands::validate_terminal_auth_argv,
     discovery::{DiscoveryTarget, discover_primary_binary_in},
     guidance::{
         TargetPlatform, build_builtin_guidance, build_registry_guidance, registry_has_cli_command,
@@ -506,4 +507,34 @@ setTimeout(() => process.exit(0), 15000);
         !pamu_adapter_support::process::is_process_alive(grand_pid),
         "version probe grandchild {grand_pid} must be terminated on timeout"
     );
+}
+
+/// Verifies ACP terminal auth validation rejects control chars everywhere and shell metacharacters on Windows.
+#[test]
+fn validate_terminal_auth_argv_blocks_windows_shell_metacharacters_and_controls() {
+    let args = vec!["auth".to_string(), "login".to_string()];
+    assert!(validate_terminal_auth_argv(
+        r"C:\Program Files (x86)\agent.exe",
+        &args,
+        true
+    ));
+    assert!(!validate_terminal_auth_argv(
+        "agent",
+        &["login\n".to_string()],
+        false
+    ));
+    for payload in [
+        "%TEMP%", "\"&calc", "$(calc)", "`id`", "foo;bar", "a|b", "a'b", "!VAR!", "a^b", "a<b",
+        "a>b",
+    ] {
+        assert!(
+            !validate_terminal_auth_argv("agent", &[payload.to_string()], true),
+            "expected Windows rejection for {payload:?}"
+        );
+    }
+    assert!(validate_terminal_auth_argv(
+        "agent",
+        &["--note=a$b".to_string()],
+        false
+    ));
 }
