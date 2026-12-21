@@ -23,6 +23,7 @@ jobs:
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
       rust: ${{ steps.filter.outputs.rust }}
+      rust_platform_tests: ${{ steps.filter.outputs.rust_platform_tests }}
       docs: ${{ steps.filter.outputs.docs }}
       workflows: ${{ steps.filter.outputs.workflows }}
     steps:
@@ -68,6 +69,30 @@ jobs:
               - 'bun.lock'
               - 'scripts/build-claude-bridge.mjs'
               - 'docker/ci.Dockerfile'
+              - '.github/workflows/ci.yml'
+            rust_platform_tests:
+              - 'core/provider-api/src/util.rs'
+              - 'core/provider-api/src/redaction/**'
+              - 'core/provider-api/src/tests.rs'
+              - 'core/adapters/support/src/process_tree.rs'
+              - 'core/adapters/support/src/process.rs'
+              - 'core/adapters/support/src/path.rs'
+              - 'core/adapters/support/src/tests.rs'
+              - 'core/runtime/src/terminal/**'
+              - 'core/runtime/src/workspace/**'
+              - 'core/runtime/src/workspace_files/**'
+              - 'core/runtime/src/worktrees/**'
+              - 'core/runtime/src/checkpoints/**'
+              - 'core/runtime/src/support/fs_atomic.rs'
+              - 'core/runtime/src/support/tests.rs'
+              - 'apps/desktop/src-tauri/src/lifecycle/**'
+              - 'apps/desktop/src-tauri/src/host_store/**'
+              - 'apps/desktop/src-tauri/src/commands/**'
+              - 'apps/desktop/src-tauri/src/providers/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
               - '.github/workflows/ci.yml'
             docs:
               - 'docs/**'
@@ -248,7 +273,7 @@ jobs:
         with:
           key: ci-rust-lint-v3
           cache-bin: false
-          cache-on-failure: true
+          cache-on-failure: false
       - name: Prepare Tauri resource stubs for Clippy
         run: |
           mkdir -p core/adapters/claude/bridge/dist apps/desktop/dist
@@ -312,14 +337,14 @@ jobs:
         with:
           key: ci-rust-test-v3
           cache-bin: false
-          cache-on-failure: true
+          cache-on-failure: false
       - name: Run Rust workspace tests
         id: nextest
         continue-on-error: true
         run: cargo nextest run --locked --workspace --no-fail-fast
       - name: Verify generated TypeScript contracts are clean
         id: contracts
-        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         continue-on-error: true
         run: |
           if [[ -n "$(git status --porcelain -- 'packages/contracts/*.ts')" ]]; then
@@ -335,8 +360,8 @@ jobs:
             echo "::error::Rust workspace tests failed"
             failed=1
           fi
-          if [[ "${{ steps.contracts.outcome }}" == "failure" ]]; then
-            echo "::error::Generated TypeScript contracts out of sync with Rust single source"
+          if [[ "${{ steps.contracts.outcome }}" != "success" ]]; then
+            echo "::error::Generated TypeScript contracts out of sync with Rust single source (outcome: ${{ steps.contracts.outcome }})"
             failed=1
           fi
           exit "$failed"
@@ -373,7 +398,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-clippy-${{ matrix.platform }}-v3
-          cache-on-failure: true
+          cache-on-failure: false
       - name: Prepare Tauri resource stubs for Clippy
         shell: bash
         run: |
@@ -381,6 +406,13 @@ jobs:
           : > core/adapters/claude/bridge/dist/claude-bridge.mjs
       - name: Check Rust lints (all targets, workspace lints)
         run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+      - name: Run targeted OS-boundary unit tests
+        if: needs.changes.outputs.rust_platform_tests == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib -p pamu-provider-api -p pamu-adapter-support -p pamu -- --skip export_bindings
+          cargo test --locked --lib -p pamu-agent-runtime -- terminal:: workspace:: workspace_files:: worktrees:: checkpoints:: support::
 
   ci-gate:
     name: CI Gate

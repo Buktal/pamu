@@ -1092,8 +1092,20 @@ describe("workflows, packaging config, and release docs invariants", () => {
       }
 
       expect(content).not.toContain(".github/scripts/");
+      expect(content).not.toContain("cache-on-failure: true");
       for (const match of content.matchAll(scriptRefPattern)) {
         expect(existsSync(join(REPO_ROOT, match[0]))).toBe(true);
+      }
+      const jobsMap = (parsed.jobs ?? {}) as Record<
+        string,
+        { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }
+      >;
+      for (const job of Object.values(jobsMap)) {
+        for (const step of job.steps ?? []) {
+          if (step.uses?.startsWith("Swatinem/rust-cache@")) {
+            expect(step.with?.["cache-on-failure"]).toBe(false);
+          }
+        }
       }
     }
 
@@ -1102,9 +1114,12 @@ describe("workflows, packaging config, and release docs invariants", () => {
       "utf8",
     );
     expect(releaseWorkflow).toContain("PAMU_ENABLE_WINDOWS_SIGN");
+    expect(releaseWorkflow).toContain("PAMU_WINDOWS_PUBLISHER_CN");
     expect(releaseWorkflow).toContain("PAMU_ENABLE_MAC_SIGN");
     expect(releaseWorkflow).toContain("TAURI_SIGNING_PRIVATE_KEY");
     expect(releaseWorkflow).toContain("Get-AuthenticodeSignature");
+    expect(releaseWorkflow).toContain("TimeStamperCertificate");
+    expect(releaseWorkflow).toContain("SignerCertificate.Subject");
     expect(releaseWorkflow).toContain("doctor-macos-release.sh");
     expect(releaseWorkflow).toContain("build-update-manifest.mjs");
     expect(releaseWorkflow).toContain("check-release-signing.mjs");
@@ -1113,9 +1128,22 @@ describe("workflows, packaging config, and release docs invariants", () => {
     );
     expect(releaseWorkflow).toContain("--notes-file release-notes.md");
     expect(releaseWorkflow).not.toContain('--notes "Pamu ');
+    expect(releaseWorkflow).not.toContain("actions/cache@");
     const parsedRelease = Bun.YAML.parse(releaseWorkflow) as {
-      jobs: Record<string, { steps?: Array<{ run?: string }> }>;
+      jobs: Record<
+        string,
+        {
+          permissions?: Record<string, string>;
+          steps?: Array<{ name?: string; run?: string }>;
+        }
+      >;
     };
+    expect(parsedRelease.jobs.preflight?.permissions?.checks).toBe("read");
+    const ciGateStep = parsedRelease.jobs.preflight?.steps?.find((step) =>
+      step.run?.includes("/check-runs"),
+    );
+    expect(ciGateStep?.run).toContain("CI Gate");
+    expect(ciGateStep?.run).toContain("success");
     for (const jobId of ["preflight", "build", "publish"]) {
       expect(
         parsedRelease.jobs[jobId]?.steps?.some((step) =>
@@ -1130,12 +1158,23 @@ describe("workflows, packaging config, and release docs invariants", () => {
       jobs: Record<
         string,
         {
+          outputs?: Record<string, string>;
           defaults?: { run?: { shell?: string } };
           container?: { image?: string; options?: string };
-          steps?: Array<{ uses?: string; with?: Record<string, unknown> }>;
+          steps?: Array<{
+            id?: string;
+            name?: string;
+            if?: string;
+            uses?: string;
+            run?: string;
+            with?: Record<string, unknown>;
+          }>;
         }
       >;
     };
+    expect(ciWorkflow.jobs.changes?.outputs?.rust_platform_tests).toContain(
+      "rust_platform_tests",
+    );
     for (const jobId of ["rust-lint", "rust-test"]) {
       const job = ciWorkflow.jobs[jobId];
       expect(job?.defaults?.run?.shell).toBe("bash");
@@ -1145,6 +1184,24 @@ describe("workflows, packaging config, and release docs invariants", () => {
       );
       expect(rustCacheStep?.with?.["cache-bin"]).toBe(false);
     }
+    const contractsStep = ciWorkflow.jobs["rust-test"]?.steps?.find(
+      (step) => step.id === "contracts",
+    );
+    expect(contractsStep?.if).toContain("steps.nextest.outcome != 'skipped'");
+    expect(contractsStep?.if).not.toContain(
+      "steps.nextest.outcome == 'success'",
+    );
+    const platformTestsStep = ciWorkflow.jobs["rust-cross-clippy"]?.steps?.find(
+      (step) => step.if?.includes("rust_platform_tests"),
+    );
+    expect(platformTestsStep?.if).toContain(
+      "needs.changes.outputs.rust_platform_tests == 'true'",
+    );
+    expect(platformTestsStep?.run).toContain("--lib");
+    expect(platformTestsStep?.run).toContain("pamu-provider-api");
+    expect(platformTestsStep?.run).toContain("pamu-adapter-support");
+    expect(platformTestsStep?.run).toContain("pamu-agent-runtime");
+    expect(platformTestsStep?.run).toContain("-p pamu");
 
     const ciDockerfile = readFileSync(
       join(REPO_ROOT, "docker", "ci.Dockerfile"),

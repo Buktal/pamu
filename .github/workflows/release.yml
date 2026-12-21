@@ -28,6 +28,9 @@ jobs:
     name: Signing & version preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
@@ -89,6 +92,20 @@ jobs:
             echo "pub_date=$pub_date"
             echo "commit_sha=$head_sha"
           } >> "$GITHUB_OUTPUT"
+      - name: Verify CI Gate passed for release commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ steps.resolve.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          passed_count="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs?check_name=CI%20Gate&per_page=100" --jq '[.check_runs[] | select(.name == "CI Gate" and .status == "completed" and .conclusion == "success")] | length' | awk '{s += $1} END {print s + 0}')"
+          if [[ "$passed_count" -lt 1 ]]; then
+            echo "Release commit ${COMMIT_SHA} does not have a passing 'CI Gate' check run." >&2
+            exit 1
+          fi
+          echo "Verified passing CI Gate check run for ${COMMIT_SHA} (count: ${passed_count})."
       - name: Validate release signing credentials and version alignment
         env:
           EXPECTED_VERSION: ${{ steps.resolve.outputs.version }}
@@ -176,7 +193,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.target }}
-          cache-on-failure: true
+          cache-on-failure: false
       - run: bun install --frozen-lockfile
 
       - name: Build and sign Windows release artifacts
@@ -186,6 +203,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           PAMU_ENABLE_WINDOWS_SIGN: ${{ vars.PAMU_ENABLE_WINDOWS_SIGN }}
+          PAMU_WINDOWS_PUBLISHER_CN: ${{ vars.PAMU_WINDOWS_PUBLISHER_CN }}
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
@@ -258,10 +276,20 @@ jobs:
             }
 
             if ($signEnabled) {
+              $expectedPublisherCn = ($env:PAMU_WINDOWS_PUBLISHER_CN ?? '').Trim()
               foreach ($binaryPath in @('target/x86_64-pc-windows-msvc/release/pamu.exe', $setupFile.FullName)) {
                 $signature = Get-AuthenticodeSignature -LiteralPath $binaryPath
                 if ($signature.Status -ne 'Valid') {
                   throw "Authenticode verification failed for ${binaryPath}: $($signature.Status) ($($signature.StatusMessage))"
+                }
+                if (-not $signature.TimeStamperCertificate) {
+                  throw "Authenticode verification failed for ${binaryPath}: missing RFC3161 TimeStamperCertificate"
+                }
+                if ($expectedPublisherCn) {
+                  $subject = $signature.SignerCertificate.Subject
+                  if (-not $subject -or $subject -notmatch "(?:^|,\s*)CN=`"?$([regex]::Escape($expectedPublisherCn))`"?(?:,|$)") {
+                    throw "Authenticode publisher mismatch for ${binaryPath}: expected CN=${expectedPublisherCn}, got '${subject}'"
+                  }
                 }
               }
             }
