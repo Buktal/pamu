@@ -12,7 +12,7 @@ import { isTurnStatusActive } from "@/agent/projection";
 import { Pressable } from "@/components/Button";
 import { AppHoverCardContent } from "@/components/Overlays";
 import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
-import { extractAssistantTurnMarkdown } from "../submission/followupQueueStore";
+import { extractAssistantTurnMarkdown } from "@/features/threads/submission/followupQueueStore";
 import type { TimelineRow } from "./timelineModel";
 
 /** Minimum number of real user turns required to show the turn navigator rail. */

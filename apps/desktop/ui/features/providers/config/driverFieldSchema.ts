@@ -14,12 +14,12 @@ import type {
   ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { normalizePathInput } from "@/agent/shell";
-import type { TranslationKey } from "@/i18n";
 import {
   createDefaultDriverConfig,
   MAX_PROVIDER_INSTANCES,
   PROVIDER_DRIVER_CATALOG,
-} from "../providerDrivers";
+} from "@/features/providers/providerDrivers";
+import type { TranslationKey } from "@/i18n";
 import { createSecretFieldDraft, type SecretFieldDraft } from "./SecretField";
 
 export interface EnvVarDraftRow {

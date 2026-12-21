@@ -9,12 +9,12 @@ import { useQuery } from "@tanstack/react-query";
 import { type RefObject, useEffect, useRef } from "react";
 import { listProviders } from "@/agent/client";
 import { subscribeDragDrop } from "@/agent/shell";
-import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   type ComposerDropPayload,
   extractDroppedPathsFromTransfer,
   shouldInterceptHtmlDrop,
-} from "../composer/composerDropRouter";
+} from "@/features/threads/composer/composerDropRouter";
+import { useSafeQueryClient } from "@/lib/queryClient";
 
 /** Shared React Query cache key for runtime-declared provider attachment capabilities. */
 export const PROVIDER_CAPABILITIES_QUERY_KEY = [

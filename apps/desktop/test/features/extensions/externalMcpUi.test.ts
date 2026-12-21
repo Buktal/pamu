@@ -17,6 +17,7 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import { createDefaultBuiltinInstances } from "@/agent/shell";
 import { Dialog } from "@/components/ui/dialog";
 import {
@@ -40,7 +41,6 @@ import {
 } from "@/features/extensions";
 import i18n from "@/i18n";
 import { getToastSnapshot } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
 
 afterEach(() => {
   resetAppStateForTests();

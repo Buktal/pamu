@@ -13,6 +13,11 @@ import {
   MIN_CODE_FONT_SIZE,
   MIN_UI_FONT_SIZE,
 } from "@pamu/contracts";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { DEFAULT_DESKTOP_SETTINGS } from "@/agent/desktopSettingsModel";
 import {
   applyTypographyPreferences,
@@ -20,11 +25,6 @@ import {
   normalizeUiFontSize,
 } from "@/lib/theme";
 import { appToast, useSettingsStore } from "@/state";
-import {
-  createCommandFailure,
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTestTransports();

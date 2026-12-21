@@ -15,17 +15,17 @@ import {
   pushGitBranch,
   switchGitBranch,
 } from "@/agent/client";
+import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
+import {
+  type WorkspaceGitStoreState,
+  workspaceGitStore,
+} from "@/features/workspace/git/workspaceGitStore";
 import { extractErrorMessage } from "@/i18n";
 import {
   buildExecutionRootKey,
   normalizeWorktreePath,
 } from "@/lib/executionRoot";
 import { useDialogStore } from "@/state";
-import { isWriteLeaseBusyError } from "../git/gitModel";
-import {
-  type WorkspaceGitStoreState,
-  workspaceGitStore,
-} from "../git/workspaceGitStore";
 import {
   buildSwitchAssistContext,
   evaluateCommitSubmitGuard,

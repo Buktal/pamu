@@ -9,11 +9,11 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ComposerRichDraftPayload } from "@/state";
 import {
   consumePendingStartInWorktree,
   subscribeStartThreadInWorktree,
-} from "../worktreeShared";
+} from "@/features/workspace/worktreeShared";
+import type { ComposerRichDraftPayload } from "@/state";
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,

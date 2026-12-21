@@ -6,14 +6,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { MAX_PREVIOUS_WORKTREE_DIRS } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
   openExternalUrl,
 } from "@/agent/shell";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTestTransports();

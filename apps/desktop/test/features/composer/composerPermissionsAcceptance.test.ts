@@ -21,6 +21,10 @@ import type {
   Turn,
   WorkspaceReference,
 } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { getDefaultDriverCapabilities } from "@/features/providers/status/providerCapabilitiesModel";
 import { ComposerActionMenuBody } from "@/features/threads/composer/ComposerActionMenu";
 import {
@@ -65,10 +69,6 @@ import {
 } from "@/features/threads/submission/turnSubmitGuard";
 import { matchAppShortcut } from "@/lib/shortcuts";
 import { useDraftStore } from "@/state";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Creates a minimal ready attachment fixture for exact capacity boundary assertions.
 function makeReadyAttachment(

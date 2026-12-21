@@ -25,10 +25,13 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  SecretField,
+  type SecretFieldDraft,
+} from "@/features/providers/config/SecretField";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { appToast } from "@/state";
-import { SecretField, type SecretFieldDraft } from "../config/SecretField";
 import type { AntigravityLoginPhase } from "./useAntigravityAuth";
 import type { ProviderInstanceState } from "./useProviderInstances";
 

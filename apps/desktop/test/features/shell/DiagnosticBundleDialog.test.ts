@@ -8,6 +8,11 @@ import type { DiagnosticBundleExportResult } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { exportDiagnosticBundle } from "@/agent/shell";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import {
@@ -21,11 +26,6 @@ import {
 } from "@/features/shell/diagnostics/diagnosticBundleModel";
 import i18n from "@/i18n";
 import { useDialogStore } from "@/state";
-import {
-  createCommandFailure,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Renders `DiagnosticBundleDialogBody` to static HTML under the specified locale.
 async function renderBody(

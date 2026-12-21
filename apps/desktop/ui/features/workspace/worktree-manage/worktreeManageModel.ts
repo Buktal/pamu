@@ -17,7 +17,7 @@ import {
   type StartThreadInWorktreeDetail,
   subscribeOpenManageWorktrees,
   worktreeBlockerTranslationKey,
-} from "../worktreeShared";
+} from "@/features/workspace/worktreeShared";
 
 export {
   dispatchOpenManageWorktrees,

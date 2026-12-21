@@ -21,8 +21,8 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import type { TranslationKey } from "@/i18n";
-import { useWriteLeaseBusy } from "../git/writeLeaseStore";
 import { gitWorkflowStore, useGitWorkflowStore } from "./gitWorkflowStore";
 
 export interface GitCreateBranchDialogBodyProps {

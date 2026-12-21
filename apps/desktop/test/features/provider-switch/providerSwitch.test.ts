@@ -12,6 +12,7 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { installTestTransports } from "#test/support/transportHarness";
 import {
   type ComposerAttachmentItem,
   evaluateProviderAttachmentWarnings,
@@ -29,7 +30,6 @@ import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel
 import i18n from "@/i18n";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
-import { installTestTransports } from "../../support/transportHarness";
 
 function renderWithI18n(node: ReturnType<typeof createElement>): string {
   return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, node));

@@ -34,12 +34,15 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  getGitChangeBadgeMeta,
+  splitChangePath,
+} from "@/features/workspace/git/gitModel";
+import { useWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
+import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
-import { getGitChangeBadgeMeta, splitChangePath } from "../git/gitModel";
-import { useWorkspaceGitStore } from "../git/workspaceGitStore";
-import { useWriteLeaseBusy } from "../git/writeLeaseStore";
 import { GitCommitPreconditionAlerts } from "./GitCommitDialog";
 import {
   computeCommitScopeSummary,

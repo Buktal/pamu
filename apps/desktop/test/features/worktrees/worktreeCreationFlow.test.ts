@@ -15,6 +15,12 @@ import type {
   WorktreeCreationProgressEvent,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
@@ -28,12 +34,6 @@ import {
 } from "@/features/workspace/worktree-creation/worktreeCreationFlow";
 import i18n from "@/i18n";
 import { useDraftStore, useNavigationStore } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import {
-  createCommandFailure,
-  createEventChannel,
-  installTestTransports,
-} from "../../support/transportHarness";
 
 // Builds a minimal Git Workspace fixture for launch flow tests.
 function makeWorkspace(): Workspace {

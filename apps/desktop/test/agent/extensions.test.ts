@@ -18,6 +18,14 @@ import {
   MAX_WORKSPACE_PROJECT_RULES,
   MAX_WORKSPACE_SKILLS,
 } from "@pamu/contracts";
+import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "#test/support/fakeTauriBridge";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { CommandFailure, decodeCommandFailure } from "@/agent/errors";
 import {
   cloneExternalMcpServer,
@@ -31,14 +39,6 @@ import {
   setWorkspaceExtensionOverride,
   updateExternalMcpServer,
 } from "@/agent/extensions";
-import {
-  installFakeTauriBridge,
-  resetTauriBridge,
-} from "../support/fakeTauriBridge";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTauriBridge();

@@ -12,8 +12,8 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { ModelPickerPopover } from "../composer-catalog/ModelPickerPopover";
-import type { ProviderInstanceSwitchControl } from "../composer-catalog/ModelPickerSections";
+import { ModelPickerPopover } from "@/features/threads/composer-catalog/ModelPickerPopover";
+import type { ProviderInstanceSwitchControl } from "@/features/threads/composer-catalog/ModelPickerSections";
 import { ComposerActionMenu } from "./ComposerActionMenu";
 import { PermissionModeSelector } from "./PermissionModeSelector";
 import { useComposerToolbarFit } from "./useComposerToolbarFit";

@@ -9,7 +9,7 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
-import { PROVIDER_DRIVER_CATALOG } from "../providerDrivers";
+import { PROVIDER_DRIVER_CATALOG } from "@/features/providers/providerDrivers";
 import {
   buildDriverConfigFromDraft,
   type EnvVarDraftRow,

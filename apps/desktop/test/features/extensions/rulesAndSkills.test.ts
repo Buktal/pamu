@@ -8,6 +8,11 @@ import type { Workspace, WorkspaceExtensionsSnapshot } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createCommandFailure,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import { createDefaultBuiltinInstances } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
 import {
@@ -30,11 +35,6 @@ import {
   useLayoutStore,
   useNavigationStore,
 } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import {
-  createCommandFailure,
-  installTestTransports,
-} from "../../support/transportHarness";
 
 afterEach(() => {
   resetAppStateForTests();

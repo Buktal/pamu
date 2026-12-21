@@ -11,8 +11,6 @@ import type {
 } from "@pamu/contracts";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { extractErrorMessage } from "@/i18n";
-import { upsertLruRecord } from "@/lib/utils";
 import {
   fetchThreadSnapshot,
   getThreadHistoryAroundTurn,
@@ -20,7 +18,9 @@ import {
   getTurnItemDetail,
   subscribeThread,
   type ThreadSubscriptionHandle,
-} from "../client";
+} from "@/agent/client";
+import { extractErrorMessage } from "@/i18n";
+import { upsertLruRecord } from "@/lib/utils";
 import {
   buildProjectionEntry,
   createProjectionHistoryActions,

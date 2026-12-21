@@ -1,4 +1,4 @@
-import { createExitSummary } from "../../support/runtimeFixtures";
+import { createExitSummary } from "#test/support/runtimeFixtures";
 /**
  * Unit tests for `updaterViewModel.ts`:
  * - Canonical `isManualDownloadOnly` semantics across packaging kinds and in-app support flags

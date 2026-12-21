@@ -8,11 +8,11 @@ import {
   type CuratedLanguageId,
   type CuratedThemeName,
   isCuratedLanguageId,
-} from "../code-view/shikiCatalog";
+} from "@/components/code-view/shikiCatalog";
 import {
   bundledLanguages,
   SHIKI_THEME_LOADERS,
-} from "../code-view/shikiSubset";
+} from "@/components/code-view/shikiSubset";
 
 export interface ShikiWorkerRequest {
   id: number;

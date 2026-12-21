@@ -13,6 +13,10 @@ import {
   type ThreadSnapshot,
   type Turn,
 } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { searchThreads } from "@/agent/client";
 import {
   createThreadProjectionStore,
@@ -30,10 +34,6 @@ import {
   useNavigationStore,
   useThreadNavigationStore,
 } from "@/state";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Creates a minimal thread fixture for search and projection tests.
 function makeThread(

@@ -22,14 +22,14 @@ import {
   ScrollFadeViewport,
   SmoothCollapsibleContent,
 } from "@/components/motion";
+import { ForkNoticeDivider } from "@/features/threads/fork";
 import { HandoffDivider } from "@/features/threads/provider-switch";
-import type { TranslationKey } from "@/i18n";
-import { ForkNoticeDivider } from "../fork";
-import { useThreadDisclosure } from "../threadViewMemory";
+import { useThreadDisclosure } from "@/features/threads/threadViewMemory";
 import {
   resolveSearchTargetHighlight,
   type TimelineSearchMatch,
-} from "../timeline/timelineModel";
+} from "@/features/threads/timeline/timelineModel";
+import type { TranslationKey } from "@/i18n";
 import { CompactionDivider } from "./CompactionDivider";
 import {
   type SubagentRowControls,

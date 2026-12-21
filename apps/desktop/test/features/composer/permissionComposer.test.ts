@@ -8,6 +8,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type { Thread, ThreadSnapshot, Turn } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   createThread,
   fetchThreadSnapshot,
   interruptTurn,
@@ -32,10 +36,6 @@ import {
   resolveProviderSeedPermissionMode,
 } from "@/features/threads/composer/permissionModes";
 import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 afterEach(() => {
   resetTestTransports();

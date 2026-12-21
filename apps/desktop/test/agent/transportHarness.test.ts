@@ -6,18 +6,18 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopUpdateState } from "@pamu/contracts";
+import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { startAntigravityLogin } from "@/agent/antigravityAuth";
 import { listWorkspaces } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { getMarketplaceCommandGuidance } from "@/agent/marketplace";
 import { getHostInfo, subscribeUpdateState } from "@/agent/shell";
 import type { AgentTransport, ShellTransport } from "@/agent/transport";
-import {
-  createCommandFailure,
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTestTransports();

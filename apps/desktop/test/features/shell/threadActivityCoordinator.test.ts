@@ -12,6 +12,11 @@ import type {
   ThreadSnapshot,
   Turn,
 } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createEventChannel,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import { threadProjectionStore } from "@/agent/projection";
 import { startThreadActivityCoordinator } from "@/features/shell/lifecycle";
 import i18n from "@/i18n";
@@ -22,11 +27,6 @@ import {
   useNavigationStore,
   useThreadActivityStore,
 } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import {
-  createEventChannel,
-  installTestTransports,
-} from "../../support/transportHarness";
 
 function makeThread(
   id: string,

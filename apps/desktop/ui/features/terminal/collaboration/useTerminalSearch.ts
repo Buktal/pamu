@@ -11,8 +11,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { readTerminalSearchDecorations } from "@/features/terminal/terminalTheme";
 import { useShortcut } from "@/lib/shortcuts";
-import { readTerminalSearchDecorations } from "../terminalTheme";
 import { isValidTerminalSearchRegex } from "./TerminalSearchBar";
 
 // Returns whether a keyboard event target or active element is contained inside `container`.

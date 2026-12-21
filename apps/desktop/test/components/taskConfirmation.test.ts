@@ -3,12 +3,12 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createExitSummary } from "#test/support/runtimeFixtures";
 import {
   TaskConfirmationBody,
   TaskWorkSummary,
 } from "@/components/task-confirmation";
 import i18n from "@/i18n";
-import { createExitSummary } from "../support/runtimeFixtures";
 
 // Renders a node inside I18nextProvider using English copy for deterministic assertions.
 async function render(node: ReturnType<typeof createElement>): Promise<string> {

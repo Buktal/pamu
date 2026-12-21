@@ -32,15 +32,15 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+  dispatchOpenManageWorktrees,
+  formatWorktreeLabel,
+} from "@/features/workspace/worktreeShared";
+import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { appToast } from "@/state";
-import {
-  dispatchOpenManageWorktrees,
-  formatWorktreeLabel,
-} from "../worktreeShared";
 
 // Renders the structured hover-card body shown when hovering a Worktree indicator in the sidebar.
 export function WorktreeHoverCardBody({ thread }: { thread: Thread }) {

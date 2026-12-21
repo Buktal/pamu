@@ -11,20 +11,20 @@ import { useTranslation } from "react-i18next";
 import { Pressable, type PressableProps } from "@/components/Button";
 import { AppPopoverContent, useStatusCapsuleOpen } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { useLayoutStore } from "@/state";
 import {
   dispatchOpenPullRequestDialog,
   isOpenPullRequest,
   shouldShowComposerGitPill,
-} from "../git-workflow/gitPushModel";
+} from "@/features/workspace/git-workflow/gitPushModel";
 import {
   buildCombinedChangedFiles,
   resolveGitBranchLabel,
-} from "../git-workflow/gitWorkflowModel";
+} from "@/features/workspace/git-workflow/gitWorkflowModel";
 import {
   gitWorkflowStore,
   useGitWorkflowStore,
-} from "../git-workflow/gitWorkflowStore";
+} from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { useLayoutStore } from "@/state";
 import {
   ComposerGitChangesPopoverBody,
   type ComposerGitChangesPopoverBodyProps,

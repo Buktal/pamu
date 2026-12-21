@@ -4,15 +4,15 @@ import type { RuntimeExitSummary } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { DataStorageSection } from "@/features/settings/storage";
-import { createDataStorageStore } from "@/features/settings/storage/dataStorageStore";
-import i18n from "@/i18n";
-import { createExitSummary } from "../../support/runtimeFixtures";
+import { createExitSummary } from "#test/support/runtimeFixtures";
 import {
   createCommandFailure,
   installTestTransports,
   resetTestTransports,
-} from "../../support/transportHarness";
+} from "#test/support/transportHarness";
+import { DataStorageSection } from "@/features/settings/storage";
+import { createDataStorageStore } from "@/features/settings/storage/dataStorageStore";
+import i18n from "@/i18n";
 
 afterEach(resetTestTransports);
 

@@ -18,6 +18,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type { Thread, WorkspaceReference } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   ComposerActionMenu,
   ComposerActionMenuBody,
 } from "@/features/threads/composer/ComposerActionMenu";
@@ -46,10 +50,6 @@ import {
 } from "@/features/threads/submission/turnSubmitGuard";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import { useDraftStore } from "@/state";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Creates a headless Lexical editor with WorkspaceReferenceNode + SlashCommandNode for trigger insertion tests.
 function createTestEditor() {

@@ -11,6 +11,10 @@ import {
   watchWorkspaceDirectories,
 } from "@/agent/client";
 import {
+  computeTabsToRefreshOnWatchEvent,
+  getWatchedWorkspaceDirs,
+} from "@/features/workspace/file-tree/fileTreeModel";
+import {
   createWorkspaceExternalChangeSubscription,
   type WorkspaceExternalChangeSubscription,
   type WorkspaceExternalSignalSources,
@@ -21,10 +25,6 @@ import {
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
 import { appToast } from "@/state";
-import {
-  computeTabsToRefreshOnWatchEvent,
-  getWatchedWorkspaceDirs,
-} from "../file-tree/fileTreeModel";
 import {
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,

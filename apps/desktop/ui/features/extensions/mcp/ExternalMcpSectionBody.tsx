@@ -43,7 +43,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ExtensionsProviderSelector } from "../ExtensionsProviderSelector";
+import { ExtensionsProviderSelector } from "@/features/extensions/ExtensionsProviderSelector";
 import { ExternalMcpRow } from "./ExternalMcpRow";
 import { groupMcpServers } from "./mcpHelpers";
 

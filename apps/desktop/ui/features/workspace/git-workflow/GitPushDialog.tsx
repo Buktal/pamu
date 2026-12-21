@@ -29,7 +29,7 @@ import {
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { useWriteLeaseBusy } from "../git/writeLeaseStore";
+import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import {
   GitPushCommitsSection,
   GitPushDefaultBranchGuard,

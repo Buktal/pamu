@@ -15,6 +15,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type { Thread, WorkspaceReference } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { ComposerTokenPopover } from "@/features/threads/composer-editor/ComposerTokenPopover";
 import {
   buildInvalidReferenceIssueMap,
@@ -55,10 +59,6 @@ import {
   useDraftStore,
   utf8ByteLength,
 } from "@/state";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../../support/transportHarness";
 
 // Creates a headless Lexical editor registered with WorkspaceReferenceNode for deterministic unit tests.
 function createHeadlessComposerEditor() {

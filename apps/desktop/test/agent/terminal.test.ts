@@ -11,6 +11,12 @@ import {
   type TerminalStreamEvent,
 } from "@pamu/contracts";
 import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   attachTerminal,
   clearTerminal,
   closeTerminal,
@@ -30,12 +36,6 @@ import {
   getTerminalShellInfo,
   updateDesktopSettings,
 } from "@/agent/shell";
-import {
-  createCommandFailure,
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTestTransports();

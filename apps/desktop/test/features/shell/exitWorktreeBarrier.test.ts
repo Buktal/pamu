@@ -12,6 +12,12 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import { createExitSummary } from "#test/support/runtimeFixtures";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import { countPendingExitBarrierItems } from "@/features/settings/storage/storageUtils";
 import { UpdateStatusDialogBody } from "@/features/settings/updater/UpdateStatusDialog";
@@ -21,12 +27,6 @@ import {
 } from "@/features/settings/updater/updaterStore";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
 import i18n from "@/i18n";
-import { createExitSummary } from "../../support/runtimeFixtures";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
-import { resetUpdaterStoreForTesting } from "../updater/resetUpdaterStore";
 
 // Builds one deterministic in-flight managed worktree creation summary for exit/update barrier tests.
 function makeCreationSummary(

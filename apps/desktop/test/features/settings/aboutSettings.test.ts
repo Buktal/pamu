@@ -15,6 +15,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
   getDesktopSettings,
@@ -34,11 +39,6 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import {
-  createCommandFailure,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Builds a baseline DesktopUpdateState for deterministic AboutSettingsSection tests.
 function makeUpdateState(

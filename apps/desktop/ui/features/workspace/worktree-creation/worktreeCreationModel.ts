@@ -12,12 +12,12 @@ import type {
   Workspace,
   WorktreeCreationRecord,
 } from "@pamu/contracts";
+import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
 import {
   canRebuildMissingWorktree,
   isThreadWorktreeMissing,
 } from "@/lib/executionRoot";
 import type { ComposerRichDraftPayload } from "@/state";
-import { formatWorktreeLabel } from "../worktreeShared";
 
 export { canRebuildMissingWorktree, isThreadWorktreeMissing };
 

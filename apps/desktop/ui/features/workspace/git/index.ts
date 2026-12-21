@@ -61,7 +61,7 @@ export {
   type SwitchAssistStep,
   shouldShowComposerGitPill,
   useGitWorkflowStore,
-} from "../git-workflow";
+} from "@/features/workspace/git-workflow";
 export {
   ComposerGitChangesPill,
   ComposerGitChangesPillTrigger,

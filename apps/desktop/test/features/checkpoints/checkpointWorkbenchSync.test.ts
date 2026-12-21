@@ -1,6 +1,8 @@
 /** Acceptance for checkpoint-driven preview, Git, and tree refresh scoped to execution roots. */
 import { afterEach, expect, test } from "bun:test";
 import type { GitStatusSnapshot, WorkspaceFilePreview } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
@@ -9,8 +11,6 @@ import {
   syncWorkbenchAfterCheckpointMutation,
 } from "@/features/workspace/pane/checkpointWorkbenchSync";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
 
 afterEach(resetAppStateForTests);
 

@@ -17,9 +17,9 @@ import {
 import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { isImeComposing } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
-import type { ProviderInstanceState } from "../status/useProviderInstances";
 import {
   getDriverExecutableField,
   type ProviderInstanceFormDraft,

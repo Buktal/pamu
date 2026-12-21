@@ -19,11 +19,14 @@ import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { prefersReducedMotion } from "@/components/motion";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
+import type { ThreadForkContext } from "@/features/threads/fork";
+import { threadViewMemory } from "@/features/threads/threadViewMemory";
+import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
+import {
+  AssistantMessageRow,
+  UserMessageRow,
+} from "@/features/threads/turn/TurnMessageRows";
 import { isImeComposing } from "@/lib/shortcuts";
-import type { ThreadForkContext } from "../fork";
-import { threadViewMemory } from "../threadViewMemory";
-import type { SubagentRowControls } from "../turn/SubagentSummaryRow";
-import { AssistantMessageRow, UserMessageRow } from "../turn/TurnMessageRows";
 import {
   ThreadHistoryBottomBar,
   ThreadHistoryTopBar,

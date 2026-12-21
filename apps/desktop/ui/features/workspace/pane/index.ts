@@ -6,7 +6,7 @@ export {
   type GitDiffViewerPaneProps,
   WorkspaceChangesPane,
   type WorkspaceChangesPaneProps,
-} from "../changes";
+} from "@/features/workspace/changes";
 export {
   createWorkspaceFilePreviewStore,
   getExecutionRootFilePreviewSlice,
@@ -17,14 +17,14 @@ export {
   type WorkspaceFilePreviewSlice,
   type WorkspaceFilePreviewStoreState,
   type WorkspaceFilePreviewTab,
-} from "../file-preview";
+} from "@/features/workspace/file-preview";
 export {
   createWorkspaceFileTreeController,
   type GitFileStatusKind,
   type WorkspaceFileTreeController,
   type WorkspaceFileTreeControllerState,
   type WorkspaceFileTreeTransport,
-} from "../file-tree";
+} from "@/features/workspace/file-tree";
 export {
   type CheckpointWorkbenchSyncDeps,
   collectAffectedParentDirs,

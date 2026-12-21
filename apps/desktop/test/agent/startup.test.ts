@@ -8,14 +8,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { UiFailure } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   notifyMainWindowReady,
   reportUiFailure,
   watchUiFailures,
 } from "@/agent/startup";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 /** One listener registered by `watchUiFailures` on the fake `window`. */
 interface RegisteredListener {

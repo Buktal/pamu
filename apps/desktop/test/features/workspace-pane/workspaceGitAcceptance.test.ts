@@ -22,6 +22,10 @@ import type {
   WorkspaceFilePreview,
 } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   HIGH_LINE_COUNT_THRESHOLD,
   resolveCodeViewThemeName,
   resolveCodeViewTokenizeMaxLength,
@@ -57,10 +61,6 @@ import {
   buildExecutionRootKey,
   createExecutionRootTarget,
 } from "@/lib/executionRoot";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 function mainRoot(workspaceId: string) {
   return createExecutionRootTarget({

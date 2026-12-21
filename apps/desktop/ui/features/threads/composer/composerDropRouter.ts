@@ -10,8 +10,8 @@ import type {
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import { validateWorkspaceReferences } from "@/agent/client";
-import { normalizeWorkspaceRelativePath } from "../composer-editor/referenceMarkdown";
-import { resolveDroppedWorkspacePaths } from "../composer-editor/tokenTriggers";
+import { normalizeWorkspaceRelativePath } from "@/features/threads/composer-editor/referenceMarkdown";
+import { resolveDroppedWorkspacePaths } from "@/features/threads/composer-editor/tokenTriggers";
 
 export type ComposerDropPayload =
   | { kind: "paths"; paths: readonly string[] }

@@ -10,4 +10,4 @@ export {
   PAMU_BUG_REPORT_BASE_URL,
   PAMU_DISCUSSIONS_IDEAS_URL,
   PAMU_INSTALL_GUIDE_URL,
-} from "../../../lib/feedbackLinks";
+} from "@/lib/feedbackLinks";

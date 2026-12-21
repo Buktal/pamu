@@ -16,6 +16,11 @@ import React, {
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { AboutSettingsSection } from "@/features/settings/AboutSettingsSection";
 import { UpdaterErrorBanner } from "@/features/settings/updater/UpdaterErrorBanner";
 import { UpdateStatusDialog } from "@/features/settings/updater/UpdateStatusDialog";
@@ -37,11 +42,6 @@ import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import i18n from "@/i18n";
 import { useDialogStore, useSettingsStore } from "@/state";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
-import { resetUpdaterStoreForTesting } from "../updater/resetUpdaterStore";
 
 type AnyElement = ReactElement<Record<string, unknown>>;
 

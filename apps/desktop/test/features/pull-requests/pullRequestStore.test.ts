@@ -14,6 +14,7 @@ import {
   type PullRequestSnapshot,
   type ThreadPullRequestLink,
 } from "@pamu/contracts";
+import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
 import { CommandFailure } from "@/agent/errors";
 import {
   createPullRequestStore,
@@ -25,7 +26,6 @@ import {
   pullRequestStore,
 } from "@/features/workspace/pull-requests";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
 
 // Builds a deferred promise for deterministic in-flight concurrency and stale-response tests.
 function createDeferred<T>() {

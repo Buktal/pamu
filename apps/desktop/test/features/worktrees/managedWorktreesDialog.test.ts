@@ -20,6 +20,7 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import { Dialog } from "@/components/ui/dialog";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
@@ -34,7 +35,6 @@ import {
 } from "@/features/workspace/worktree-manage";
 import i18n from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { resetAppStateForTests } from "../../support/resetAppState";
 
 // Builds one deterministic ManagedWorktreeInfo fixture with targeted overrides.
 function makeWorktree(
@@ -291,7 +291,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
   test("default production store transitions active ThreadView projection to executionRootAvailable=false in place on worktree removal", async () => {
     const { threadProjectionStore } = await import("@/agent/projection");
     const { installTestTransports } = await import(
-      "../../support/transportHarness"
+      "#test/support/transportHarness"
     );
     const activeWt = makeWorktree({ bucket: "7777dddd" });
     let available = true;

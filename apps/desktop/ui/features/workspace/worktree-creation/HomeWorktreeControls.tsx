@@ -22,8 +22,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
+import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
 import i18n, { extractErrorMessage } from "@/i18n";
-import { formatWorktreeLabel } from "../worktreeShared";
 import {
   filterReusableWorktrees,
   type HomeWorktreeSelection,

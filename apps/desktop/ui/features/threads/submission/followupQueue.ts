@@ -13,14 +13,14 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { cancelStagedAttachment } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
-import { appToast, snapshotHasActiveTurn, useDraftStore } from "@/state";
 import {
   type ComposerAttachmentItem,
   evaluateAttachmentSubmissionGuard,
-} from "../composer-attachments/attachmentModel";
-import { useComposerAttachmentStore } from "../composer-attachments/composerAttachmentStore";
-import type { ComposerEditorHandle } from "../composer-editor/ComposerEditor";
-import { parseCompactSlashCommand } from "../composer-editor/slashCommandHelpers";
+} from "@/features/threads/composer-attachments/attachmentModel";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
+import { parseCompactSlashCommand } from "@/features/threads/composer-editor/slashCommandHelpers";
+import { appToast, snapshotHasActiveTurn, useDraftStore } from "@/state";
 import {
   buildThreadPromptHistory,
   EMPTY_FOLLOWUP_QUEUE,

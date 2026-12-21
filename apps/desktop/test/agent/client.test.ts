@@ -5,11 +5,11 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ArchivedThreadsQuery } from "@pamu/contracts";
-import { getThreadHistoryPage, listArchivedThreads } from "@/agent/client";
 import {
   installTestTransports,
   resetTestTransports,
-} from "../support/transportHarness";
+} from "#test/support/transportHarness";
+import { getThreadHistoryPage, listArchivedThreads } from "@/agent/client";
 
 afterEach(() => {
   resetTestTransports();

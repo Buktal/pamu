@@ -8,6 +8,8 @@ import type { Workspace } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import {
   FolderTrustDialogBody,
@@ -15,8 +17,6 @@ import {
   openWorkspaceWithPicker,
   useFolderTrustStore,
 } from "@/features/workspace";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {

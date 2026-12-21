@@ -7,16 +7,16 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import {
-  onWorkspaceDirectoriesChanged,
-  watchWorkspaceDirectories,
-} from "@/agent/client";
-import { useDraftStore } from "@/state";
-import {
   createCommandFailure,
   createEventChannel,
   installTestTransports,
   resetTestTransports,
-} from "../../../support/transportHarness";
+} from "#test/support/transportHarness";
+import {
+  onWorkspaceDirectoriesChanged,
+  watchWorkspaceDirectories,
+} from "@/agent/client";
+import { useDraftStore } from "@/state";
 
 afterEach(() => {
   useDraftStore.getState().reset();

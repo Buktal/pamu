@@ -5,16 +5,16 @@
 import type { WorkspaceFileEntry } from "@pamu/contracts";
 import { useEffect, useMemo, useRef } from "react";
 import { type StoreApi, type UseBoundStore, useStore } from "zustand";
-import type { ExecutionRootTarget } from "@/lib/executionRoot";
 import {
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
-} from "../file-preview/filePreviewStore";
+} from "@/features/workspace/file-preview/filePreviewStore";
 import {
   bindWorkspaceFileTree,
   setWorkspaceFileTreeExpandedDirs,
   workspaceFileSyncStore,
-} from "../file-preview/workspaceFileSync";
+} from "@/features/workspace/file-preview/workspaceFileSync";
+import type { ExecutionRootTarget } from "@/lib/executionRoot";
 import {
   buildTreeNodes,
   type WorkspaceFileTreeNode,

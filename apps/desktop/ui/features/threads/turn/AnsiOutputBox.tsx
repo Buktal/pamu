@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import {
   computeNextAnchorOnScroll,
   type ScrollMetrics,
-} from "../timeline/scrollAnchor";
+} from "@/features/threads/timeline/scrollAnchor";
 
 export interface AnsiScrollFollowState {
   following: boolean;

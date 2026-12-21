@@ -15,6 +15,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
   getWorktreesDirectoryInfo,
@@ -30,11 +35,6 @@ import {
 } from "@/features/settings/worktreesDirectorySetting";
 import i18n from "@/i18n";
 import { appToast, useSettingsStore } from "@/state";
-import {
-  createCommandFailure,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Installs a per-test ShellTransport harness backed by local settings and worktree directory info state.
 function installWorktreesDirectoryTestHarness(options?: {

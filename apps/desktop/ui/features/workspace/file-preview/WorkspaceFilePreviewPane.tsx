@@ -7,9 +7,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { EmptyState } from "@/components/EmptyState";
+import { FileTreeToggleButton } from "@/features/workspace/file-tree/FileTreeToggleButton";
+import { useWorkspacePathActions } from "@/features/workspace/pane/useWorkspacePathActions";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { FileTreeToggleButton } from "../file-tree/FileTreeToggleButton";
-import { useWorkspacePathActions } from "../pane/useWorkspacePathActions";
 import {
   classifyWorkspaceFilePreview,
   splitBreadcrumbSegments,

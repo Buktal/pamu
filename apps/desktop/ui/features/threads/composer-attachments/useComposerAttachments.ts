@@ -6,12 +6,12 @@
 import type { ProviderCapabilities } from "@pamu/contracts";
 import { type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { pickAttachments } from "@/agent/shell";
-import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
 import {
   type ComposerDropPayload,
   routeComposerDrop,
-} from "../composer/composerDropRouter";
-import type { ComposerEditorHandle } from "../composer-editor/ComposerEditor";
+} from "@/features/threads/composer/composerDropRouter";
+import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
+import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
 import {
   extractClipboardFiles,
   readFileAsBase64,

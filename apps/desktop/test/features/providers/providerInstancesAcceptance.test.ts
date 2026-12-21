@@ -22,6 +22,11 @@ import type {
   ProviderDriverKind,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createCommandFailure,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import { createDefaultBuiltinInstances } from "@/agent/shell";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
@@ -42,11 +47,6 @@ import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/provide
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { useSettingsStore } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import {
-  createCommandFailure,
-  installTestTransports,
-} from "../../support/transportHarness";
 
 // Installs a per-test ShellTransport createProviderInstance stub enforcing the 64-instance ceiling and secret redaction.
 function installScopedCreateInstanceTransport(): void {

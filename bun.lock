@@ -9,6 +9,7 @@
         "@commitlint/cli": "^21.3.0",
         "@commitlint/config-conventional": "^21.3.0",
         "@pamu/contracts": "workspace:*",
+        "@pamu/desktop": "workspace:*",
         "@pamu/tsconfig": "workspace:*",
         "@types/brace-expansion": "^1.1.2",
         "@types/bun": "^1.4.4",

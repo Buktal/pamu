@@ -9,8 +9,8 @@ import type {
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import { create } from "zustand";
-import type { ComposerAttachmentItem } from "../composer-attachments/attachmentModel";
-import type { ComposerRichDraftPayload } from "../composer-editor/ComposerEditor";
+import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
+import type { ComposerRichDraftPayload } from "@/features/threads/composer-editor/ComposerEditor";
 import type { DirectPromptSendExtras } from "./submissionRecovery";
 
 /** Maximum queued follow-up messages buffered per thread while a turn is streaming. */

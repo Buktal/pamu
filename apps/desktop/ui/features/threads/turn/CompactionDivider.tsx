@@ -14,8 +14,8 @@ import { MarkdownContent } from "@/components/markdown";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { Spinner } from "@/components/ui/spinner";
 import { formatCompactTokenCount } from "@/features/threads/composer";
+import { useThreadDisclosure } from "@/features/threads/threadViewMemory";
 import type { TranslationKey } from "@/i18n";
-import { useThreadDisclosure } from "../threadViewMemory";
 
 export type CompactionTurnItem = Extract<TurnItem, { kind: "compaction" }>;
 

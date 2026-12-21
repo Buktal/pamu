@@ -13,6 +13,11 @@ import {
   type TerminalSessionInfo,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createCommandFailure,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import {
   createTerminalStore,
   getExecutionRootTerminalState,
@@ -23,11 +28,6 @@ import {
   removeEmptyWorkspace,
 } from "@/features/workspace";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import {
-  createCommandFailure,
-  installTestTransports,
-} from "../../support/transportHarness";
 
 afterEach(() => {
   useTerminalStore.getState().resetForTests();

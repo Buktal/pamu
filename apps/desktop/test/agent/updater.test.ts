@@ -12,6 +12,12 @@ import {
   UPDATER_STATE_EVENT,
 } from "@pamu/contracts";
 import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   applySettingsPatch,
   checkForUpdates,
   DEFAULT_DESKTOP_SETTINGS,
@@ -22,12 +28,6 @@ import {
   subscribeUpdateState,
 } from "@/agent/shell";
 import { appToast, getToastSnapshot, useSettingsStore } from "@/state";
-import {
-  createCommandFailure,
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTestTransports();

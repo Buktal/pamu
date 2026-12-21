@@ -24,6 +24,11 @@ import type {
   WorktreeStartRefsResult,
 } from "@pamu/contracts";
 import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "#test/support/fakeTauriBridge";
+import { resetTestTransports } from "#test/support/transportHarness";
+import {
   cancelSubagent,
   cancelThreadCompaction,
   compactThread,
@@ -61,11 +66,6 @@ import {
   revealWorkspacePath,
   setDefaultProviderInstance,
 } from "@/agent/shell";
-import {
-  installFakeTauriBridge,
-  resetTauriBridge,
-} from "../support/fakeTauriBridge";
-import { resetTestTransports } from "../support/transportHarness";
 
 afterEach(() => {
   resetTauriBridge();

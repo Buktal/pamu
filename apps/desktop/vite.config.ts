@@ -81,20 +81,9 @@ function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
 export default defineConfig(() => ({
   plugins: [react(), tailwindcss(), curateCodeHighlighterAssetsPlugin(false)],
 
-  // Source aliases kept in sync with apps/desktop/tsconfig paths so `@pamu/contracts` resolves runtime constants directly from `packages/contracts/`.
+  // Resolve `@/*` from `apps/desktop/tsconfig.json` and `@pamu/contracts` via workspace exports.
   resolve: {
-    alias: [
-      {
-        find: "@",
-        replacement: fileURLToPath(new URL("./ui", import.meta.url)),
-      },
-      {
-        find: "@pamu/contracts",
-        replacement: fileURLToPath(
-          new URL("../../packages/contracts/index.ts", import.meta.url),
-        ),
-      },
-    ],
+    tsconfigPaths: true,
   },
 
   worker: {

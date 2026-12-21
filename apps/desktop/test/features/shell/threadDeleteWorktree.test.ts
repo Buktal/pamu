@@ -18,6 +18,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import {
   buildDeleteThreadOptions,
   deriveExclusiveWorktreeDeleteState,
@@ -31,8 +33,6 @@ import {
   createExecutionRootTarget,
 } from "@/lib/executionRoot";
 import { appToast, getToastSnapshot } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
 
 // Builds one minimal thread record bound to a managed worktree for delete-dialog tests.
 function makeWorktreeThread(overrides: Partial<Thread> = {}): Thread {

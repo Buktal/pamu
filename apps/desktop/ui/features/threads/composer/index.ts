@@ -11,21 +11,21 @@ export {
   useComposerAttachmentStore,
   useComposerAttachments,
   useProviderCapabilitiesMap,
-} from "../composer-attachments";
+} from "@/features/threads/composer-attachments";
 export type {
   ProviderInstanceSwitchControl,
   ProviderInstanceSwitchOption,
-} from "../composer-catalog/ModelPickerSections";
-export { resolveProviderSeedExecutionSettings } from "../composer-catalog/modelCatalogUtils";
+} from "@/features/threads/composer-catalog/ModelPickerSections";
+export { resolveProviderSeedExecutionSettings } from "@/features/threads/composer-catalog/modelCatalogUtils";
 export type {
   ComposerEditorChange,
   ComposerEditorHandle,
   ComposerRichDraftPayload,
-} from "../composer-editor/ComposerEditor";
+} from "@/features/threads/composer-editor/ComposerEditor";
 export {
   type ParsedCompactSlashCommand,
   parseCompactSlashCommand,
-} from "../composer-editor/slashCommandHelpers";
+} from "@/features/threads/composer-editor/slashCommandHelpers";
 export {
   ComposerTray,
   type ComposerTrayAttachments,

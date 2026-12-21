@@ -15,6 +15,8 @@ import type {
   ManagedWorktreeInfo,
   ManagedWorktreeListResult,
 } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import {
   buildThreadWorktreeStrategy,
@@ -33,8 +35,6 @@ import {
   useManagedWorktreesDialogStore,
 } from "@/features/workspace/worktree-manage";
 import { isBlockingModalOpen, useNavigationStore } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
 
 // Builds one deterministic ManagedWorktreeInfo fixture for cross-feature wiring assertions.
 function makeWorktree(

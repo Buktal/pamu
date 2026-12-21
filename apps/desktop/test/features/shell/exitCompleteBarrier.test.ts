@@ -8,13 +8,13 @@ import type { DesktopUpdateState, RuntimeExitSummary } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createExitSummary } from "#test/support/runtimeFixtures";
 import { Dialog } from "@/components/ui/dialog";
 import { countPendingExitBarrierItems } from "@/features/settings/storage/storageUtils";
 import { UpdateStatusDialogBody } from "@/features/settings/updater/UpdateStatusDialog";
 import { createInitialUpdateState } from "@/features/settings/updater/updaterStore";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
 import i18n from "@/i18n";
-import { createExitSummary } from "../../support/runtimeFixtures";
 
 // Builds a baseline idle RuntimeExitSummary for complete exit barrier tests.
 function makeBaseSummary(

@@ -16,20 +16,20 @@ import {
   MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
 } from "@pamu/contracts";
 import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "#test/support/fakeTauriBridge";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   authenticateAcpInstance,
   getMarketplaceCommandGuidance,
   listMarketplaceCatalog,
   prepareAcpTerminalAuth,
   refreshMarketplaceAgent,
 } from "@/agent/marketplace";
-import {
-  installFakeTauriBridge,
-  resetTauriBridge,
-} from "../support/fakeTauriBridge";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTauriBridge();

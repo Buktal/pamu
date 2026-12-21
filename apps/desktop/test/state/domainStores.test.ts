@@ -5,6 +5,12 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopSettings } from "@pamu/contracts";
+import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
@@ -31,12 +37,6 @@ import {
   useSettingsStore,
   utf8ByteLength,
 } from "@/state";
-import { installFakeTauriBridge } from "../support/fakeTauriBridge";
-import {
-  createCommandFailure,
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 // Resets ephemeral thread state on the singleton draftStore and navigationStore between tests.
 function resetEphemeralStores(): void {

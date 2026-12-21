@@ -18,6 +18,11 @@ import {
   type ThreadActivityEvent,
 } from "@pamu/contracts";
 import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "#test/support/fakeTauriBridge";
+import { resetTestTransports } from "#test/support/transportHarness";
+import {
   invokeCommand,
   isDesktopHost,
   listenEvent,
@@ -47,11 +52,6 @@ import {
   toggleMaximizeWindow,
   type WindowDragDropEvent,
 } from "@/agent/shell";
-import {
-  installFakeTauriBridge,
-  resetTauriBridge,
-} from "../support/fakeTauriBridge";
-import { resetTestTransports } from "../support/transportHarness";
 
 afterEach(() => {
   resetTauriBridge();

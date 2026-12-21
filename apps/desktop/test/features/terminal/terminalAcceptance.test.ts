@@ -23,6 +23,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   attachTerminal,
   fetchThreadSnapshot,
   getThreadHistoryAroundTurn,
@@ -61,12 +67,6 @@ import {
   computeShellPaneVisibility,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
-import {
-  createCommandFailure,
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 const WS_ALPHA: Workspace = {
   id: "ws-alpha",

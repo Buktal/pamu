@@ -35,12 +35,12 @@ import {
 import {
   hasMatchingBranchUpstream,
   isOpenPullRequest,
-} from "../git-workflow/gitPushModel";
+} from "@/features/workspace/git-workflow/gitPushModel";
 import {
   buildCombinedChangedFiles,
   type CombinedGitChangeEntry,
   resolveGitBranchLabel,
-} from "../git-workflow/gitWorkflowModel";
+} from "@/features/workspace/git-workflow/gitWorkflowModel";
 import { splitChangePath } from "./gitModel";
 
 export interface ComposerGitChangesPopoverBodyProps {

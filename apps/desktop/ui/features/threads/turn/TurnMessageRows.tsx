@@ -35,17 +35,20 @@ import {
   TurnCheckpointCard,
 } from "@/features/threads/checkpoints";
 import { TurnAttachmentsList } from "@/features/threads/composer";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { ForkDestinationMenu, type ThreadForkContext } from "../fork";
-import { extractAssistantTurnMarkdown } from "../submission/followupQueueStore";
-import { interruptedReasonKey } from "../submission/recoveryModel";
+import {
+  ForkDestinationMenu,
+  type ThreadForkContext,
+} from "@/features/threads/fork";
+import { extractAssistantTurnMarkdown } from "@/features/threads/submission/followupQueueStore";
+import { interruptedReasonKey } from "@/features/threads/submission/recoveryModel";
 import {
   isSyntheticForkNoticeTurn,
   resolveSearchTargetHighlight,
   splitTextByMatches,
   type TimelineSearchMatch,
   userPromptTargetId,
-} from "../timeline/timelineModel";
+} from "@/features/threads/timeline/timelineModel";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import {
   CompactionDivider,
   resolveTurnCompactionItem,

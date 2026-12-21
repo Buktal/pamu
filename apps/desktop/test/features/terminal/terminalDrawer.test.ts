@@ -13,6 +13,12 @@ import {
   type TerminalStreamEvent,
   type Workspace,
 } from "@pamu/contracts";
+import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { attachTerminal, resizeTerminal, writeTerminal } from "@/agent/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TitleBar } from "@/features/shell/titlebar/TitleBar";
@@ -27,12 +33,6 @@ import {
   type XtermLike,
 } from "@/features/terminal/terminalViewportController";
 import { deriveExecutionRootContext } from "@/lib/executionRoot";
-import {
-  createCommandFailure,
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 const SAMPLE_WORKSPACE: Workspace = {
   id: "ws-pamu",

@@ -24,6 +24,8 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import {
   createThreadProjectionStore,
@@ -44,8 +46,6 @@ import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane"
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { isBlockingModalOpen } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
 
 const EXEC_ROOT = "/repos/pamu-demo";
 const ROOT_KEY = "ws-1::main";

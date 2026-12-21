@@ -8,6 +8,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { create } from "zustand";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createEventChannel,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
 import {
@@ -20,11 +25,6 @@ import {
   createExecutionRootTarget,
   type ExecutionRootContext,
 } from "@/lib/executionRoot";
-import { resetAppStateForTests } from "../../../support/resetAppState";
-import {
-  createEventChannel,
-  installTestTransports,
-} from "../../../support/transportHarness";
 
 const root: ExecutionRootContext = {
   ...createExecutionRootTarget({

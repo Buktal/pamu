@@ -7,20 +7,20 @@ import type {
   UsageResetResult,
 } from "@pamu/contracts";
 import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "#test/support/fakeTauriBridge";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   getRuntimeStatus,
   getThreadUsageSummary,
   getUsageDashboard,
   resetUsageStats,
   syncModelPricing,
 } from "@/agent/usage";
-import {
-  installFakeTauriBridge,
-  resetTauriBridge,
-} from "../support/fakeTauriBridge";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../support/transportHarness";
 
 afterEach(() => {
   resetTauriBridge();

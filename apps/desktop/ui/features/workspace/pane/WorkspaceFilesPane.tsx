@@ -19,23 +19,23 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
-import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
-import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { appToast, useDraftStore, useWorkbenchSyncStore } from "@/state";
 import {
   getExecutionRootFilePreviewSlice,
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
-} from "../file-preview/filePreviewStore";
-import { WorkspaceFilePreviewPane } from "../file-preview/WorkspaceFilePreviewPane";
+} from "@/features/workspace/file-preview/filePreviewStore";
+import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
 import {
   fileTreeRevealStore,
   useFileTreeRevealStore,
-} from "../file-tree/fileTreeRevealStore";
-import { useWorkspaceFileTree } from "../file-tree/useWorkspaceFileTree";
-import { WorkspaceFileSearchBar } from "../file-tree/WorkspaceFileSearchBar";
-import { WorkspaceFileTree } from "../file-tree/WorkspaceFileTree";
-import { WorkspaceGrepPanel } from "../file-tree/WorkspaceGrepPanel";
+} from "@/features/workspace/file-tree/fileTreeRevealStore";
+import { useWorkspaceFileTree } from "@/features/workspace/file-tree/useWorkspaceFileTree";
+import { WorkspaceFileSearchBar } from "@/features/workspace/file-tree/WorkspaceFileSearchBar";
+import { WorkspaceFileTree } from "@/features/workspace/file-tree/WorkspaceFileTree";
+import { WorkspaceGrepPanel } from "@/features/workspace/file-tree/WorkspaceGrepPanel";
+import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
+import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { appToast, useDraftStore, useWorkbenchSyncStore } from "@/state";
 import { useWideSplitPane } from "./useWideSplitPane";
 import { useWorkspacePathActions } from "./useWorkspacePathActions";
 

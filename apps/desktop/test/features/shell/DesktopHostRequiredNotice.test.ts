@@ -6,12 +6,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { DesktopHostRequiredNotice } from "@/features/shell/lifecycle/DesktopHostRequiredNotice";
-import i18n from "@/i18n";
 import {
   installTestTransports,
   resetTestTransports,
-} from "../../support/transportHarness";
+} from "#test/support/transportHarness";
+import { DesktopHostRequiredNotice } from "@/features/shell/lifecycle/DesktopHostRequiredNotice";
+import i18n from "@/i18n";
 
 // Renders the notice component under a specific bundled locale.
 async function renderNotice(locale: "zh-CN" | "en-US"): Promise<string> {

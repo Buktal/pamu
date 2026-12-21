@@ -43,12 +43,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { GitBranchSwitcher } from "@/features/workspace/git/GitBranchSwitcher";
+import { useWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
+import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
-import { GitBranchSwitcher } from "../git/GitBranchSwitcher";
-import { useWorkspaceGitStore } from "../git/workspaceGitStore";
-import { useWriteLeaseBusy } from "../git/writeLeaseStore";
 import {
   type CommitPushPartialState,
   canCommitAndPush,

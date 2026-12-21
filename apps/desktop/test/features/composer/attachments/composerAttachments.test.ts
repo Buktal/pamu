@@ -14,6 +14,11 @@ import type {
   TurnAttachmentMeta,
 } from "@pamu/contracts";
 import {
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   pickAttachments,
   subscribeDragDrop,
   type WindowDragDropEvent,
@@ -39,11 +44,6 @@ import {
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
-import {
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../../../support/transportHarness";
 
 const TINY_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";

@@ -31,8 +31,8 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { EMPTY_EXTENSIONS_SNAPSHOT } from "@/features/extensions/useWorkspaceExtensions";
 import { useNavigationStore } from "@/state";
-import { EMPTY_EXTENSIONS_SNAPSHOT } from "../useWorkspaceExtensions";
 import {
   computeComposerExtensionIndicator,
   runMcpBusyMutation,

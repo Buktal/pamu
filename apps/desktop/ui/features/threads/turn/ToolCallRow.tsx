@@ -30,10 +30,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useThreadDisclosure } from "@/features/threads/threadViewMemory";
+import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { useThreadDisclosure } from "../threadViewMemory";
-import type { SearchTargetHighlight } from "../timeline/timelineModel";
 import { AnsiOutputBox } from "./AnsiOutputBox";
 import {
   deriveToolDisplaySummary,

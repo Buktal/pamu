@@ -5,6 +5,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopUpdateState, RuntimeExitSummary } from "@pamu/contracts";
 import {
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   formatDownloadBytes,
   formatDownloadProgressSummary,
   resolveExternalDownloadUrl,
@@ -12,11 +17,6 @@ import {
 } from "@/features/settings/updater/updaterFormat";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import { useLifecycleStore } from "@/state";
-import {
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 import { resetUpdaterStoreForTesting } from "./resetUpdaterStore";
 
 // Builds a baseline DesktopUpdateState snapshot for deterministic updater store tests.

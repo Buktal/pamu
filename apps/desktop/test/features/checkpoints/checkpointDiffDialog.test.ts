@@ -15,6 +15,10 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -22,10 +26,6 @@ import {
   fetchTurnCheckpointDiff,
 } from "@/features/threads/checkpoints";
 import i18n from "@/i18n";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 const NOOP = () => {};
 

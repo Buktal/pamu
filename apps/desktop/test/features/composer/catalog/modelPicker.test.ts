@@ -14,6 +14,10 @@ import type {
   ThreadSnapshot,
 } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   createThread,
   fetchThreadSnapshot,
   listProviderCatalog,
@@ -38,10 +42,6 @@ import {
   clearRendererCatalogCache,
 } from "@/features/threads/composer-catalog/useProviderCatalog";
 import i18n from "@/i18n";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "../../../support/transportHarness";
 
 const SAMPLE_MODELS: readonly ModelInfo[] = [
   {

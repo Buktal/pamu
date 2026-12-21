@@ -10,6 +10,9 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
+import { installTestTransports } from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   WorkspaceChangesToolbar,
@@ -22,9 +25,6 @@ import {
 import i18n from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { useLayoutStore } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
-import { installTestTransports } from "../../support/transportHarness";
 
 const NOOP = () => {};
 

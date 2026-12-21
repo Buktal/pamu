@@ -26,8 +26,8 @@ import {
 } from "@/agent/extensions";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useExtensionsScope } from "@/features/extensions/useWorkspaceExtensions";
 import { appToast } from "@/state";
-import { useExtensionsScope } from "../useWorkspaceExtensions";
 import { ExternalMcpFormDialog } from "./ExternalMcpFormDialog";
 import { ExternalMcpSectionBody } from "./ExternalMcpSectionBody";
 import { runMcpBusyMutation } from "./mcpHelpers";

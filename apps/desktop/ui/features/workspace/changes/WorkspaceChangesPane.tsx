@@ -14,6 +14,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
+import { fileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
 import {
   gitWorkflowStore,
   useMutationWriteLeaseBlocked,
@@ -21,6 +22,8 @@ import {
   useWriteLeaseBusy,
   workspaceGitStore,
 } from "@/features/workspace/git";
+import { useWideSplitPane } from "@/features/workspace/pane/useWideSplitPane";
+import { useWorkspacePathActions } from "@/features/workspace/pane/useWorkspacePathActions";
 import {
   getExecutionRootPullRequestSlice,
   pullRequestStore,
@@ -28,10 +31,6 @@ import {
 } from "@/features/workspace/pull-requests";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { appToast, useLayoutStore } from "@/state";
-import { fileTreeRevealStore } from "../file-tree/fileTreeRevealStore";
-
-import { useWideSplitPane } from "../pane/useWideSplitPane";
-import { useWorkspacePathActions } from "../pane/useWorkspacePathActions";
 import { GitChangeList } from "./GitChangeList";
 import { GitDiffViewerPane } from "./GitDiffViewerPane";
 import {

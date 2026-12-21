@@ -12,7 +12,7 @@ import {
 import {
   isLatestFailedTurn,
   resolveTurnFailure,
-} from "../turn/turnFailureModel";
+} from "@/features/threads/turn/turnFailureModel";
 import {
   buildTurnWorkPresentation,
   deriveToolDisplaySummary,
@@ -21,7 +21,7 @@ import {
   type TurnContentSegment,
   type TurnWorkPresentation,
   toolDisclosureKey,
-} from "../turn/turnWorkModel";
+} from "@/features/threads/turn/turnWorkModel";
 
 export interface TimelineRow {
   key: string;

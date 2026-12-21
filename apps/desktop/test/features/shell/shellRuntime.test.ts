@@ -4,6 +4,13 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { RuntimeExitSummary } from "@pamu/contracts";
+import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
+import {
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   registerGlobalShellShortcuts,
@@ -23,13 +30,6 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
-import {
-  createEventChannel,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
-import { resetUpdaterStoreForTesting } from "../updater/resetUpdaterStore";
 
 // Builds a minimal KeyboardEvent-like object tracking `preventDefault()` calls.
 function keyEvent(

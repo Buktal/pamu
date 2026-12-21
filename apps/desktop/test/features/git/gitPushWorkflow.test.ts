@@ -15,6 +15,10 @@ import type {
   GitStatusSnapshot,
 } from "@pamu/contracts";
 import {
+  createCommandFailure,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   createWorkspaceGitStore,
   type WorkspaceGitTransport,
 } from "@/features/workspace/git/workspaceGitStore";
@@ -28,10 +32,6 @@ import {
 } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import {
-  createCommandFailure,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Creates a main execution-root target fixture for push workflow tests.
 function mainRoot(workspaceId: string) {

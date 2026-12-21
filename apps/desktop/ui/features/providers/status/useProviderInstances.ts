@@ -18,6 +18,12 @@ import {
   pickWorkspaceDirectory,
   subscribeProviderAuthChanged,
 } from "@/agent/shell";
+import {
+  groupProviderInstances,
+  MAX_PROVIDER_INSTANCES,
+  PROVIDER_DRIVER_CATALOG,
+  type ProviderDriverMeta,
+} from "@/features/providers/providerDrivers";
 import { resolveWorkspaceMainExecutionRoot } from "@/lib/executionRoot";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
@@ -28,12 +34,6 @@ import {
   useThreadsQuery,
   useWorkspacesQuery,
 } from "@/state";
-import {
-  groupProviderInstances,
-  MAX_PROVIDER_INSTANCES,
-  PROVIDER_DRIVER_CATALOG,
-  type ProviderDriverMeta,
-} from "../providerDrivers";
 import { resolveEffectiveCapabilities } from "./providerCapabilitiesModel";
 import {
   CHECKING_READINESS,

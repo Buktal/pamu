@@ -3,6 +3,13 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "imports": {
+    "#test/*": "./test/*.ts"
+  },
+  "exports": {
+    "./shortcuts": "./ui/lib/shortcuts.ts",
+    "./feedback-links": "./ui/lib/feedbackLinks.ts"
+  },
   "scripts": {
     "dev": "vite",
     "preview": "vite preview",

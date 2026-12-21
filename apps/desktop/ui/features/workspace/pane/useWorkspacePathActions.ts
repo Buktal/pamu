@@ -6,9 +6,9 @@
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { openInExternalEditor, revealWorkspacePath } from "@/agent/shell";
+import { sanitizePreviewErrorMessage } from "@/features/workspace/file-preview/filePreviewModel";
+import { joinWorkspaceAbsolutePath } from "@/features/workspace/file-tree/fileTreeModel";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { sanitizePreviewErrorMessage } from "../file-preview/filePreviewModel";
-import { joinWorkspaceAbsolutePath } from "../file-tree/fileTreeModel";
 
 export interface UseWorkspacePathActionsOptions {
   executionRoot: Pick<

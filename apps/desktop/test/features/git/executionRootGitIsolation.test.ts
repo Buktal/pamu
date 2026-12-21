@@ -17,6 +17,7 @@ import type {
   Thread,
   Turn,
 } from "@pamu/contracts";
+import { createEventChannel } from "#test/support/transportHarness";
 import type { ThreadProjection } from "@/agent/projection";
 import { hasActiveMutatingTurnForExecutionRoot } from "@/features/workspace/git/gitModel";
 import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
@@ -24,7 +25,6 @@ import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitSt
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import { createEventChannel } from "../../support/transportHarness";
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
   return {

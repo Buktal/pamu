@@ -28,6 +28,10 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
+import { createExitSummary } from "#test/support/runtimeFixtures";
+import { installTestTransports } from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { countPendingExitBarrierItems } from "@/features/settings/storage/storageUtils";
@@ -60,10 +64,6 @@ import {
   useLayoutStore,
   useNavigationStore,
 } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
-import { createExitSummary } from "../../support/runtimeFixtures";
-import { installTestTransports } from "../../support/transportHarness";
 
 const NOOP = () => {};
 const WORKSPACE_ID = "ws-delivery-wiring";

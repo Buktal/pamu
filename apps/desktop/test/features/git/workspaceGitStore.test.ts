@@ -11,6 +11,11 @@ import type {
   GitDiffScope,
   GitStatusSnapshot,
 } from "@pamu/contracts";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
 import {
   createWorkspaceGitStore,
@@ -18,11 +23,6 @@ import {
 } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import {
-  createCommandFailure,
-  installTestTransports,
-  resetTestTransports,
-} from "../../support/transportHarness";
 
 // Creates a main execution-root target fixture for Git store tests.
 function mainRoot(workspaceId: string) {

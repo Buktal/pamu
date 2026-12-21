@@ -10,18 +10,18 @@ import type {
   WorkspaceReference,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
-import { writeClipboardText } from "@/lib/clipboard";
-import { appToast, TOAST_PERSISTENT_TIMEOUT_MS, useDraftStore } from "@/state";
 import {
   type ComposerAttachmentItem,
   toTurnAttachmentMetas,
-} from "../composer-attachments/attachmentModel";
-import { useComposerAttachmentStore } from "../composer-attachments/composerAttachmentStore";
+} from "@/features/threads/composer-attachments/attachmentModel";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type {
   ComposerEditorHandle,
   ComposerRichDraftPayload,
-} from "../composer-editor/ComposerEditor";
-import { buildWorkspaceReferenceMarkdown } from "../composer-editor/referenceMarkdown";
+} from "@/features/threads/composer-editor/ComposerEditor";
+import { buildWorkspaceReferenceMarkdown } from "@/features/threads/composer-editor/referenceMarkdown";
+import { writeClipboardText } from "@/lib/clipboard";
+import { appToast, TOAST_PERSISTENT_TIMEOUT_MS, useDraftStore } from "@/state";
 import {
   readComposerSubmissionSnapshot,
   submitComposerTurn,

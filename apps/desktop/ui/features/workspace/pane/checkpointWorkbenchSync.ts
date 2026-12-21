@@ -1,6 +1,14 @@
 /** Refreshes affected read-only previews, Git state, and the mounted tree after checkpoint mutations. */
 import type { StoreApi } from "zustand";
 import {
+  useWorkspaceFilePreviewStore,
+  type WorkspaceFilePreviewStoreState,
+} from "@/features/workspace/file-preview/filePreviewStore";
+import {
+  refreshWorkspaceFiles,
+  workspaceFileSyncStore,
+} from "@/features/workspace/file-preview/workspaceFileSync";
+import {
   type WorkspaceGitStoreState,
   workspaceGitStore,
 } from "@/features/workspace/git/workspaceGitStore";
@@ -9,14 +17,6 @@ import {
   normalizeExecutionRootPathKey,
 } from "@/lib/executionRoot";
 import { useWorkbenchSyncStore } from "@/state";
-import {
-  useWorkspaceFilePreviewStore,
-  type WorkspaceFilePreviewStoreState,
-} from "../file-preview/filePreviewStore";
-import {
-  refreshWorkspaceFiles,
-  workspaceFileSyncStore,
-} from "../file-preview/workspaceFileSync";
 
 export interface CheckpointWorkbenchSyncDeps {
   previewStore?: StoreApi<WorkspaceFilePreviewStoreState>;

@@ -20,11 +20,11 @@ import {
   countUniqueChangedFiles,
   isGitWorkflowAvailable,
   resolveGitBranchLabel,
-} from "../git-workflow/gitWorkflowModel";
+} from "@/features/workspace/git-workflow/gitWorkflowModel";
 import {
   gitWorkflowStore,
   useGitWorkflowStore,
-} from "../git-workflow/gitWorkflowStore";
+} from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { GitBranchListPanel } from "./GitBranchListPanel";
 import { useWorkspaceGitStore } from "./workspaceGitStore";
 import { useWriteLeaseBusy } from "./writeLeaseStore";

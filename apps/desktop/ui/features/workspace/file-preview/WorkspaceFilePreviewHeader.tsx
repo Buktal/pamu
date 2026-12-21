@@ -21,7 +21,7 @@ import { AppTooltipContent } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
-import { FileTreeToggleButton } from "../file-tree/FileTreeToggleButton";
+import { FileTreeToggleButton } from "@/features/workspace/file-tree/FileTreeToggleButton";
 import type { PreviewViewMode } from "./filePreviewModel";
 
 export interface WorkspaceFilePreviewHeaderProps {

@@ -7,6 +7,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import "@/i18n";
 import type { Thread, Workspace } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import { threadSubmitRegistry } from "@/features/threads";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import {
@@ -29,8 +31,6 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
 
 // Creates a minimal Workspace fixture for headless command tests.
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {

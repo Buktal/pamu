@@ -10,9 +10,9 @@ import {
   previewGitPush as defaultPreviewGitPush,
   pushGitBranch as defaultPushGitBranch,
 } from "@/agent/client";
+import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
+import type { WorkspaceGitStoreState } from "@/features/workspace/git/workspaceGitStore";
 import { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
-import { isWriteLeaseBusyError } from "../git/gitModel";
-import type { WorkspaceGitStoreState } from "../git/workspaceGitStore";
 import {
   canCommitAndPush,
   evaluatePushSubmitGuard,

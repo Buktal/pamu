@@ -9,9 +9,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import * as contracts from "@pamu/contracts";
+import { APP_SHORTCUTS } from "@pamu/desktop/shortcuts";
 import expand from "brace-expansion";
 import { parseSync } from "oxc-parser";
-import { APP_SHORTCUTS } from "../../apps/desktop/ui/lib/shortcuts";
 import {
   collectInlineCodeSpans,
   collectTableInlineCodeSpans,

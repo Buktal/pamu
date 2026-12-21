@@ -17,7 +17,7 @@ import {
   applyMarkdownFindHighlights,
   clearMarkdownFindHighlights,
 } from "@/components/markdown";
-import type { TurnContentSegment } from "../turn/turnWorkModel";
+import type { TurnContentSegment } from "@/features/threads/turn/turnWorkModel";
 import {
   TIMELINE_ROW_KEY_ATTR,
   TIMELINE_SEARCH_TARGET_ATTR,

@@ -13,7 +13,7 @@ export {
   START_THREAD_IN_WORKTREE_EVENT,
   type StartThreadInWorktreeDetail,
   subscribeStartThreadInWorktree,
-} from "../worktreeShared";
+} from "@/features/workspace/worktreeShared";
 export {
   HomeWorktreePicker,
   HomeWorktreePickerPanel,

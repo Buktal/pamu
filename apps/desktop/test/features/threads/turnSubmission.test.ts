@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { TurnAttachmentMeta, WorkspaceReference } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
@@ -22,7 +23,6 @@ import {
   threadSubmitRegistry,
 } from "@/features/threads/submission/turnSubmitGuard";
 import { useDraftStore } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
 
 const DEFAULT_EXECUTION: TurnExecutionSettings = {
   instanceId: "claude-work",

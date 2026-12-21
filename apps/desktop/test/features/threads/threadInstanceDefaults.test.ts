@@ -12,6 +12,8 @@ import type {
   ProviderInstanceConfig,
   Thread,
 } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import {
   applySettingsPatch,
   createDefaultBuiltinInstances,
@@ -25,8 +27,6 @@ import {
   resolveThreadExecutionInstanceId,
 } from "@/features/threads/ThreadView";
 import { useSettingsStore } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
 
 function makeThread(overrides: Partial<Thread>): Thread {
   return {

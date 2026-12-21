@@ -13,6 +13,8 @@ import type {
   Turn,
   TurnItem,
 } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import { cancelSubagent } from "@/agent/client";
 import { CommandFailure } from "@/agent/errors";
 import { providerNoticeKey } from "@/agent/projection";
@@ -37,8 +39,6 @@ import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { executeSubagentCancellation } from "@/features/threads/useThreadActions";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
 import { MAX_DISMISSED_PROVIDER_NOTICE_KEYS, useLifecycleStore } from "@/state";
-import { resetAppStateForTests } from "../../../support/resetAppState";
-import { installTestTransports } from "../../../support/transportHarness";
 
 afterEach(() => {
   resetAppStateForTests();

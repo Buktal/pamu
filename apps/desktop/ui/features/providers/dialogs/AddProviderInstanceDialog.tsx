@@ -29,10 +29,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import type { TranslationKey } from "@/i18n";
-import { isImeComposing } from "@/lib/shortcuts";
-import { useModalScope } from "@/state";
-import { AcpCommandArgsEditor } from "../config/AcpCommandArgsEditor";
+import { AcpCommandArgsEditor } from "@/features/providers/config/AcpCommandArgsEditor";
 import {
   type AddInstanceDraft,
   compileCreateInstanceInput,
@@ -40,14 +37,17 @@ import {
   type DriverFieldDescriptor,
   getDriverAddFields,
   validateAddInstanceDraft,
-} from "../config/driverFieldSchema";
+} from "@/features/providers/config/driverFieldSchema";
 import {
   ALL_DRIVER_IDS,
   MAX_PROVIDER_INSTANCES,
   PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
   PROVIDER_DRIVER_CATALOG,
-} from "../providerDrivers";
+} from "@/features/providers/providerDrivers";
+import type { TranslationKey } from "@/i18n";
+import { isImeComposing } from "@/lib/shortcuts";
+import { useModalScope } from "@/state";
 
 export interface AddProviderInstanceDialogProps {
   open: boolean;

@@ -27,6 +27,12 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+} from "#test/support/transportHarness";
 import {
   logoutAntigravity,
   refreshAntigravityModels,
@@ -74,12 +80,6 @@ import type { ProviderInstanceState } from "@/features/providers/status/useProvi
 import i18n from "@/i18n";
 import { DEFAULT_DRIVER_ACCENT_COLOR } from "@/lib/providerDrivers";
 import { getToastSnapshot, useSettingsStore } from "@/state";
-import { resetAppStateForTests } from "../../support/resetAppState";
-import {
-  createCommandFailure,
-  createEventChannel,
-  installTestTransports,
-} from "../../support/transportHarness";
 
 // Applies a 3-state secret patch (keep/set/clear) to an opaque secret reference without echoing plaintext.
 function applySecretRefPatch(

@@ -6,9 +6,9 @@
 
 import type { GitBranchMutationResult } from "@pamu/contracts";
 import type { StoreApi } from "zustand/vanilla";
+import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
+import type { WorkspaceGitStoreState } from "@/features/workspace/git/workspaceGitStoreHelpers";
 import { extractErrorMessage } from "@/i18n";
-import { isWriteLeaseBusyError } from "../git/gitModel";
-import type { WorkspaceGitStoreState } from "../git/workspaceGitStoreHelpers";
 import {
   buildSwitchAssistContext,
   evaluateCommitSubmitGuard,

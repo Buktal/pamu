@@ -14,9 +14,9 @@ import { Spinner } from "@/components/ui/spinner";
 import type {
   ComposerCompactionState,
   ContextUsageRingModel,
-} from "../ContextUsageButton";
-import { formatCompactTokenCount } from "../ContextUsageButton";
-import { ThreadUsagePopoverSection } from "../ThreadUsagePopoverSection";
+} from "@/features/threads/composer/ContextUsageButton";
+import { formatCompactTokenCount } from "@/features/threads/composer/ContextUsageButton";
+import { ThreadUsagePopoverSection } from "@/features/threads/composer/ThreadUsagePopoverSection";
 
 const RING_RADIUS = 10;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;

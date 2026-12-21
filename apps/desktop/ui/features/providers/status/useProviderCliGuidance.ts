@@ -5,7 +5,7 @@
 import type { CliCommandGuidance, CliGuidanceAction } from "@pamu/contracts";
 import { useEffect, useState } from "react";
 import { getMarketplaceCommandGuidance } from "@/agent/marketplace";
-import { isBuiltinDriverId } from "../providerDrivers";
+import { isBuiltinDriverId } from "@/features/providers/providerDrivers";
 
 export interface UseProviderCliGuidanceParams {
   driver: string;

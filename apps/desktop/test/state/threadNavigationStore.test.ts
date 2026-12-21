@@ -5,13 +5,13 @@
  * and `setSearchOpen` / `toggleSearch` focus nonce behavior.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { resetTestTransports } from "#test/support/transportHarness";
 import { threadProjectionStore } from "@/agent/projection";
 import {
   useDialogStore,
   useNavigationStore,
   useThreadNavigationStore,
 } from "@/state";
-import { resetTestTransports } from "../support/transportHarness";
 
 afterEach(() => {
   resetTestTransports();

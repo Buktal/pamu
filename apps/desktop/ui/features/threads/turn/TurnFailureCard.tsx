@@ -26,11 +26,11 @@ import {
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { openBugReport, useModalScope } from "@/state";
-import type { SearchTargetHighlight } from "../timeline/timelineModel";
 import { formatFailureDiagnosticsText } from "./turnFailureModel";
 
 /** Localized category labels indexed exhaustively by FailureCategory. */

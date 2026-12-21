@@ -21,24 +21,24 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import type { TranslationKey } from "@/i18n";
-import { useDraftStore, useWorkbenchSyncStore } from "@/state";
 import {
   AttachmentStrip,
   type ComposerAttachmentItem,
   ComposerDropOverlay,
   type ProviderAttachmentWarning,
-} from "../composer-attachments";
-import type { ProviderInstanceSwitchControl } from "../composer-catalog/ModelPickerSections";
+} from "@/features/threads/composer-attachments";
+import type { ProviderInstanceSwitchControl } from "@/features/threads/composer-catalog/ModelPickerSections";
 import {
   ComposerEditor,
   type ComposerEditorChange,
   type ComposerEditorHandle,
   type ComposerRichDraftPayload,
-} from "../composer-editor/ComposerEditor";
-import { SlashCommandNode } from "../composer-editor/SlashCommandNode";
-import { SlashCommandPlugin } from "../composer-editor/SlashCommandPlugin";
-import type { LocalSlashCommandAction } from "../composer-editor/slashCommandHelpers";
+} from "@/features/threads/composer-editor/ComposerEditor";
+import { SlashCommandNode } from "@/features/threads/composer-editor/SlashCommandNode";
+import { SlashCommandPlugin } from "@/features/threads/composer-editor/SlashCommandPlugin";
+import type { LocalSlashCommandAction } from "@/features/threads/composer-editor/slashCommandHelpers";
+import type { TranslationKey } from "@/i18n";
+import { useDraftStore, useWorkbenchSyncStore } from "@/state";
 import { ComposerToolbar } from "./ComposerToolbar";
 
 const COMPOSER_TRAY_EXTRA_NODES = [SlashCommandNode] as const;

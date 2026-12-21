@@ -44,8 +44,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { stepPromptHistory } from "@/features/threads/submission/followupQueueStore";
 import { isImeComposing } from "@/lib/shortcuts";
-import { stepPromptHistory } from "../submission/followupQueueStore";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
 import {
   buildInvalidReferenceIssueMap,

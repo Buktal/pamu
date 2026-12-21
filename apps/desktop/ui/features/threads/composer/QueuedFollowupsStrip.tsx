@@ -11,7 +11,7 @@ import { Button } from "@/components/Button";
 import {
   MAX_QUEUED_FOLLOWUPS,
   type ThreadFollowupQueueControls,
-} from "../submission/followupQueueStore";
+} from "@/features/threads/submission/followupQueueStore";
 
 export interface QueuedFollowupsStripProps {
   controls: ThreadFollowupQueueControls;
