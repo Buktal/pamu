@@ -42,6 +42,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
       - name: Resolve release tag and metadata
         id: resolve
         shell: bash
@@ -417,6 +422,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
       - name: Download platform release bundles
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

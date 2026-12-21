@@ -12,7 +12,7 @@ Usage:
 Checks performed when signing verification is enabled:
   1. codesign --verify --deep --strict <app-path>
   2. spctl -a -vv -t exec <app-path>
-  3. xcrun stapler validate <dmg-path-or-app-path>
+  3. xcrun stapler validate <app-path>
 
 When PAMU_ENABLE_MAC_SIGN is unset, empty, or "0" (and --require-signed is not passed),
 the script exits 0 and reports unsigned preview mode. Any other PAMU_ENABLE_MAC_SIGN value
@@ -52,7 +52,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-MAC_SIGN_FLAG="${PAMU_ENABLE_MAC_SIGN:-}"
+MAC_SIGN_FLAG="$(printf '%s' "${PAMU_ENABLE_MAC_SIGN:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 case "$MAC_SIGN_FLAG" in
   ""|"0")
     ;;
@@ -87,19 +87,23 @@ require_command() {
   fi
 }
 
+DOCTOR_TMP=""
+trap 'if [[ -n "$DOCTOR_TMP" ]]; then rm -f -- "$DOCTOR_TMP"; fi' EXIT
+
 run_quiet_validation() {
   local label="$1"
   shift
-  local output_file
-  output_file="$(mktemp "${TMPDIR:-/tmp}/pamu-macos-doctor.XXXXXX")"
-  if "$@" >"$output_file" 2>&1; then
-    rm -f "$output_file"
+  DOCTOR_TMP="$(mktemp "${TMPDIR:-/tmp}/pamu-macos-doctor.XXXXXX")"
+  if "$@" >"$DOCTOR_TMP" 2>&1; then
+    rm -f -- "$DOCTOR_TMP"
+    DOCTOR_TMP=""
     return 0
   fi
 
   echo "[pamu-macos-doctor] ${label} failed:" >&2
-  cat "$output_file" >&2
-  rm -f "$output_file"
+  cat "$DOCTOR_TMP" >&2
+  rm -f -- "$DOCTOR_TMP"
+  DOCTOR_TMP=""
   return 1
 }
 
@@ -109,7 +113,7 @@ if [[ ! -d "$APP_PATH" ]]; then
 fi
 
 APP_MACOS_DIR="$APP_PATH/Contents/MacOS"
-if [[ ! -d "$APP_MACOS_DIR" ]] || [[ -z "$(find "$APP_MACOS_DIR" -maxdepth 1 -type f -perm -111 2>/dev/null)" ]]; then
+if [[ ! -d "$APP_MACOS_DIR" ]] || [[ -z "$(find "$APP_MACOS_DIR" -maxdepth 1 -type f -perm -100 2>/dev/null)" ]]; then
   echo "[pamu-macos-doctor] no executable found inside $APP_MACOS_DIR" >&2
   exit 1
 fi
@@ -127,8 +131,7 @@ echo "[pamu-macos-doctor] validating app bundle: $APP_PATH"
 run_quiet_validation "codesign verify" codesign --verify --deep --strict "$APP_PATH"
 run_quiet_validation "Gatekeeper exec assessment" spctl -a -vv -t exec "$APP_PATH"
 
-STAPLE_TARGET="${DMG_PATH:-$APP_PATH}"
-echo "[pamu-macos-doctor] validating notarization staple: $STAPLE_TARGET"
-run_quiet_validation "notarization staple" xcrun stapler validate "$STAPLE_TARGET"
+echo "[pamu-macos-doctor] validating notarization staple: $APP_PATH"
+run_quiet_validation "notarization staple" xcrun stapler validate "$APP_PATH"
 
 echo "[pamu-macos-doctor] macOS release verification passed."

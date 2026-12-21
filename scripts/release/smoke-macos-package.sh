@@ -2,6 +2,7 @@
 # Checks and opens an app copied from its DMG, as Finder does.
 # The "stage" token matched in the startup log mirrors core/runtime/src/diagnostics.rs.
 set -euo pipefail
+shopt -s nullglob
 
 architecture="$1"
 workspace="$PWD"
@@ -15,11 +16,13 @@ version=$(node -p 'require("./build.json").version')
 
 work=$(mktemp -d)
 mounted=false
+created_smoke_state=false
 pid=
 # Stops this disposable instance before replacing any fixture or removing the copied bundle.
 stop_application() {
   if [[ -z "$pid" ]]; then return; fi
   kill "$pid" 2>/dev/null || true
+  local attempt
   for attempt in {1..20}; do
     if ! kill -0 "$pid" 2>/dev/null; then pid=; return; fi
     sleep 0.25
@@ -35,8 +38,13 @@ stop_application() {
 
 cleanup() {
   stop_application || true
-  if "$mounted"; then hdiutil detach "$work/mount" -quiet || true; fi
-  rm -rf -- "$work"
+  if "$mounted"; then
+    hdiutil detach "$work/mount" -quiet || hdiutil detach -force "$work/mount" -quiet || true
+  fi
+  if "$created_smoke_state"; then
+    rm -rf -- "$data_dir" "$(dirname "$startup_log")" || true
+  fi
+  rm -rf -- "$work" || true
 }
 trap cleanup EXIT
 
@@ -67,13 +75,15 @@ if pgrep -x "$executable" >/dev/null; then
   echo "Another Pamu process is already running." >&2
   exit 1
 fi
+created_smoke_state=true
 stdout="$work/launch.stdout"
 stderr="$work/launch.stderr"
 touch "$stdout" "$stderr"
 
 # Removes the prior active log so archived readiness cannot satisfy a fresh launch.
 launch_and_wait() {
-  expected="$1"
+  local expected="$1"
+  local attempt
   rm -f -- "$startup_log"
   open -n --stdout "$stdout" --stderr "$stderr" "$application"
   # Launch Services can canonicalize the temporary bundle's executable path.

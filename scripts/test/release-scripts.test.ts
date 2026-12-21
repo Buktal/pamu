@@ -1113,6 +1113,16 @@ describe("workflows, packaging config, and release docs invariants", () => {
     );
     expect(releaseWorkflow).toContain("--notes-file release-notes.md");
     expect(releaseWorkflow).not.toContain('--notes "Pamu ');
+    const parsedRelease = Bun.YAML.parse(releaseWorkflow) as {
+      jobs: Record<string, { steps?: Array<{ run?: string }> }>;
+    };
+    for (const jobId of ["preflight", "build", "publish"]) {
+      expect(
+        parsedRelease.jobs[jobId]?.steps?.some((step) =>
+          step.run?.includes("bun install --frozen-lockfile"),
+        ),
+      ).toBe(true);
+    }
 
     const ciWorkflow = Bun.YAML.parse(
       readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8"),

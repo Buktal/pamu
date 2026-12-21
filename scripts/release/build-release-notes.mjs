@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { isValidSemVer } from "./build-update-manifest.mjs";
+import { isValidSemVer } from "./release-utils.mjs";
 
 const DEFAULT_REPO_URL = "https://github.com/Buktal/pamu";
 const MAX_HIGHLIGHT_BULLETS = 7;
@@ -207,7 +207,7 @@ function buildFullChangelogSection(commits, previousTag, tag, repoUrl) {
     typeof previousTag === "string" ? previousTag.trim() : "";
   if (normalizedPrevious.length > 0 && normalizedPrevious !== tag) {
     parts.push(
-      `**Full Changelog**: ${repoUrl}/compare/${normalizedPrevious}...${tag}`,
+      `**Full Changelog**: ${repoUrl}/compare/${encodeURIComponent(normalizedPrevious)}...${encodeURIComponent(tag)}`,
     );
   }
 

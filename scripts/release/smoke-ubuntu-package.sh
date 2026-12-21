@@ -3,6 +3,7 @@
 # and opens the installed desktop entry to verify startup and single-instance activation.
 # The "stage" tokens matched in the startup log mirror core/runtime/src/diagnostics.rs.
 set -euo pipefail
+shopt -s nullglob
 
 cd /package
 packages=(./*.deb)
@@ -32,7 +33,7 @@ trap 'rm -f -- "$package"; rmdir -- "$staging"' EXIT
 chmod 0755 "$staging"
 install -m 0644 "${packages[0]}" "$package"
 cd "$staging"
-grep -F "  $deb_basename" /package/SHA256SUMS | sha256sum -c -
+awk -v f="$deb_basename" 'substr($0, 67) == f' /package/SHA256SUMS | sha256sum -c -
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -58,7 +59,14 @@ done
 useradd --create-home --shell /bin/bash pamu-smoke
 entry=$(basename "$desktop" .desktop)
 runuser -u pamu-smoke -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
-  trap "pkill -u $(id -u) -x pamu 2>/dev/null || true" EXIT
+  stop_pamu() {
+    local uid; uid="$(id -u)"
+    pkill -u "$uid" -x pamu 2>/dev/null || return 0
+    for _ in {1..20}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
+    pkill -9 -u "$uid" -x pamu 2>/dev/null || true
+    for _ in {1..8}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
+  }
+  trap stop_pamu EXIT
   gtk-launch "$1"
   database="$HOME/.local/share/win.buktal.pamu/agent.sqlite3"
   startup_log="$HOME/.local/share/win.buktal.pamu/logs/pamu.log"
@@ -97,7 +105,14 @@ for fixture in current higher-version corrupt; do
   install -o "$account" -g "$account" -m 0600 "/fixtures/$fixture.sqlite3" "$database"
   before=$(sha256sum "$database")
   runuser -u "$account" -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
-    trap "pkill -u $(id -u) -x pamu 2>/dev/null || true" EXIT
+    stop_pamu() {
+      local uid; uid="$(id -u)"
+      pkill -u "$uid" -x pamu 2>/dev/null || return 0
+      for _ in {1..20}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
+      pkill -9 -u "$uid" -x pamu 2>/dev/null || true
+      for _ in {1..8}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
+    }
+    trap stop_pamu EXIT
     gtk-launch "$1"
     data_dir="$HOME/.local/share/win.buktal.pamu"
     startup_log="$data_dir/logs/pamu.log"

@@ -51,6 +51,7 @@ if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $location
     (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
     throw 'Use an account with no existing Pamu installation or user data.'
 }
+$smokeStarted = $true
 
 # Runs NSIS without adding a graphical prompt to the smoke test.
 function Invoke-SetupCommand([string]$Executable, [string]$Arguments) {
@@ -224,11 +225,23 @@ try {
     }
     Write-Output 'Windows uninstaller (/DELETEAPPDATA) cleaned Pamu-owned data while preserving Managed Worktrees and external junction targets.'
 } finally {
-    if (Test-Path -LiteralPath $uninstallKey) {
-        $location = Get-InstallLocation
-        if ($location -in @($defaultLocation, $customLocation)) {
-            Invoke-SetupCommand (Join-Path $location 'uninstall.exe') '/S'
-            Wait-UninstallComplete
+    try {
+        if (Test-Path -LiteralPath $uninstallKey) {
+            $location = Get-InstallLocation
+            $uninstaller = Join-Path $location 'uninstall.exe'
+            if ($location -in @($defaultLocation, $customLocation) -and (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+                Invoke-SetupCommand $uninstaller '/S'
+                Wait-UninstallComplete
+            }
+        }
+    } catch {
+        Write-Warning "Cleanup uninstall failed: $_"
+    }
+    if ($smokeStarted -and -not (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
+        foreach ($dir in @($testRoot, $data, $localData)) {
+            if (Test-Path -LiteralPath $dir) {
+                Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 }

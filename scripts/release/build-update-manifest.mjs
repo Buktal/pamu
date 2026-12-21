@@ -13,8 +13,6 @@ import {
   isValidSemVer,
 } from "./release-utils.mjs";
 
-export { isValidSemVer };
-
 const ISO8601_UTC_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
@@ -63,6 +61,11 @@ export function validateHttpsBaseUrl(rawBaseUrl) {
   if (parsed.username || parsed.password) {
     throw new Error(
       "Release download base URL must not contain embedded credentials",
+    );
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error(
+      "Release download base URL must not contain query or hash fragments",
     );
   }
   return parsed.toString().replace(/\/+$/, "");
@@ -299,7 +302,13 @@ export async function buildUpdateManifest({
     });
   }
 
-  checksums.sort((left, right) => left.artifact.localeCompare(right.artifact));
+  checksums.sort((left, right) =>
+    left.artifact < right.artifact
+      ? -1
+      : left.artifact > right.artifact
+        ? 1
+        : 0,
+  );
 
   const manifest = {
     version,
