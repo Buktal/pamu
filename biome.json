@@ -44,5 +44,51 @@
         "organizeImports": "on"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["apps/desktop/test/**", "packages/claude-bridge/test/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["..", "../*", "../**"],
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #test/* within the package, or @pamu/* across packages."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/desktop/ui/**", "packages/*/src/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["..", "../*", "../**"],
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #test/* within the package, or @pamu/* across packages."
+                  },
+                  {
+                    "group": ["#test", "#test/*", "#test/**"],
+                    "message": "Production source files must not import test helpers (#test/*)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
