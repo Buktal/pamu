@@ -515,7 +515,12 @@ pub fn validate_https_url(raw: &str) -> Option<String> {
 /// Strictly allowlists official ACP Registry CDN `.svg` / `.png` icon URLs; all others return `None`.
 pub fn validate_registry_icon_url(raw: &str) -> Option<String> {
     let valid = validate_https_url(raw)?;
-    if !valid.starts_with(ACP_REGISTRY_ICON_PREFIX) || valid.contains("..") || valid.contains('\\')
+    let lower_valid = valid.to_ascii_lowercase();
+    if !valid.starts_with(ACP_REGISTRY_ICON_PREFIX)
+        || valid.contains("..")
+        || valid.contains('\\')
+        || lower_valid.contains("%2e%2e")
+        || lower_valid.contains("%5c")
     {
         return None;
     }

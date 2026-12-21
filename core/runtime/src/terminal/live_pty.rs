@@ -159,14 +159,17 @@ impl LivePty {
                 process_guard.mark_reaped();
             }
         }
-        if let Ok(mut killer) = self.killer.lock() {
+        if !self.is_exited()
+            && let Ok(mut killer) = self.killer.lock()
+        {
             let _ = killer.kill();
         }
     }
 
     /// Releases OS process-tree tracking after child exit when stop was explicitly requested.
-    /// On natural shell exit (`stop_requested == false`), returns the still-active guard so the
-    /// owning session keeps Unix PGID / Windows Job reclamation alive until stop, restart, close, or shutdown.
+    /// On Windows natural shell exit (`stop_requested == false`), returns the Job Object guard so
+    /// the owning session can reclaim grandchildren without PID reuse risk. On Unix, always marks
+    /// the numeric PGID reaped after `child.wait()` so a recycled PGID is never signalled later.
     pub(super) fn release_guard_after_exit(&self) -> Option<ManagedProcessGuard> {
         let mut guard = self.process_guard.lock().expect("lock poisoned");
         let process_guard = guard.take()?;
@@ -174,8 +177,11 @@ impl LivePty {
             let _ = process_guard.terminate_tree();
             process_guard.mark_reaped();
             None
-        } else {
+        } else if cfg!(windows) {
             Some(process_guard)
+        } else {
+            process_guard.mark_reaped();
+            None
         }
     }
 
@@ -183,6 +189,9 @@ impl LivePty {
     pub(super) async fn wait_exited(&self) {
         loop {
             let notified = self.exited_notify.notified();
+            tokio::pin!(notified);
+            // Register before reading `exited` so `mark_exited()` cannot race ahead of `.await`.
+            notified.as_mut().enable();
             if self.exited.load(Ordering::Acquire) {
                 return;
             }

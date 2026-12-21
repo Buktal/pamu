@@ -9,7 +9,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs::{self, File},
+    io::Read,
     path::Path,
 };
 
@@ -20,14 +21,18 @@ use pamu_provider_api::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::project_trust::{compute_workspace_project_config_digest, is_within_workspace_boundary};
+use super::{
+    mcp_router::native_import::is_safe_env_reference_value,
+    project_trust::{compute_workspace_project_config_digest, is_within_workspace_boundary},
+};
 use crate::{
     extensions::{
         ExtensionDiscoveryDiagnostic, McpConflictState, McpServerSource, McpServerState,
         McpServerStatus, WorkspaceExtensionKind, WorkspaceExtensionOverride,
         WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, compute_declaration_digest,
-        redact_declaration_url,
+        is_valid_declaration_digest, redact_declaration_url,
     },
+    redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets},
     storage::Store,
 };
 
@@ -106,8 +111,20 @@ fn read_validated_workspace_mcp_json(
         return None;
     }
 
-    let file_meta = match fs::metadata(&mcp_path) {
-        Ok(m) if m.is_file() => m,
+    let file = match File::open(&mcp_path) {
+        Ok(f) => f,
+        Err(err) => {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
+                code: "workspace_mcp_unreadable".into(),
+                severity: "warning".into(),
+                path: Some(".mcp.json".into()),
+                message: format!("Unable to open .mcp.json: {err}"),
+            });
+            return None;
+        }
+    };
+    match file.metadata() {
+        Ok(m) if m.is_file() => {}
         Ok(_) => return None,
         Err(err) => {
             diagnostics.push(ExtensionDiscoveryDiagnostic {
@@ -118,9 +135,22 @@ fn read_validated_workspace_mcp_json(
             });
             return None;
         }
-    };
+    }
 
-    if file_meta.len() > MAX_WORKSPACE_MCP_FILE_BYTES {
+    let mut bytes = Vec::new();
+    if let Err(err) = file
+        .take(MAX_WORKSPACE_MCP_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+    {
+        diagnostics.push(ExtensionDiscoveryDiagnostic {
+            code: "workspace_mcp_unreadable".into(),
+            severity: "warning".into(),
+            path: Some(".mcp.json".into()),
+            message: format!("Unable to read .mcp.json: {err}"),
+        });
+        return None;
+    }
+    if bytes.len() as u64 > MAX_WORKSPACE_MCP_FILE_BYTES {
         diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "workspace_mcp_too_large".into(),
             severity: "warning".into(),
@@ -129,15 +159,14 @@ fn read_validated_workspace_mcp_json(
         });
         return None;
     }
-
-    let raw = match fs::read_to_string(&mcp_path) {
+    let raw = match String::from_utf8(bytes) {
         Ok(content) => content,
         Err(err) => {
             diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_unreadable".into(),
                 severity: "warning".into(),
                 path: Some(".mcp.json".into()),
-                message: format!("Unable to read .mcp.json: {err}"),
+                message: format!("Unable to decode .mcp.json as UTF-8: {err}"),
             });
             return None;
         }
@@ -179,6 +208,7 @@ pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredW
 
     // Sort keys deterministically so truncation and digests are reproducible across platforms.
     let sorted_entries: BTreeMap<&String, &Value> = servers_obj.iter().collect();
+    let mut seen_trimmed = BTreeSet::new();
     for (name, entry_val) in sorted_entries {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -191,6 +221,16 @@ pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredW
             continue;
         }
         result.all_declared_names.push(trimmed.to_string());
+        if name.as_str() != trimmed || !seen_trimmed.insert(trimmed.to_string()) {
+            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
+                code: "workspace_mcp_entry_invalid".into(),
+                severity: "warning".into(),
+                path: Some(format!(".mcp.json#{trimmed}")),
+                message: "Skipped workspace MCP entry with untrimmed or duplicate server name"
+                    .into(),
+            });
+            continue;
+        }
         if result.declarations.len() >= MAX_WORKSPACE_EXTERNAL_MCP_SERVERS {
             if !result.truncated {
                 result.truncated = true;
@@ -402,17 +442,19 @@ pub fn evaluate_workspace_session_trust_policy(
     }
 
     // Project-level non-MCP extensions (hooks, shell helpers, project configs, Pi extensions)
-    // require an explicit digest-anchored project trust grant and zero untrusted `.mcp.json` entries.
+    // require a clean digest-anchored project trust grant and zero `.mcp.json` diagnostics or untrusted entries.
     let project_digest = compute_workspace_project_config_digest(execution_root);
-    let has_project_grant = trusts.iter().any(|row| {
-        matches!(
-            row.extension_kind,
-            WorkspaceExtensionKind::ProjectConfig
-                | WorkspaceExtensionKind::ProjectHook
-                | WorkspaceExtensionKind::ProjectExtension
-        ) && row.declaration_digest == project_digest
-    });
-    let workspace_extensions_trusted = has_project_grant && disabled.is_empty();
+    let has_project_grant = is_valid_declaration_digest(&project_digest)
+        && trusts.iter().any(|row| {
+            matches!(
+                row.extension_kind,
+                WorkspaceExtensionKind::ProjectConfig
+                    | WorkspaceExtensionKind::ProjectHook
+                    | WorkspaceExtensionKind::ProjectExtension
+            ) && row.declaration_digest == project_digest
+        });
+    let workspace_extensions_trusted =
+        has_project_grant && disabled.is_empty() && discovered.diagnostics.is_empty();
 
     WorkspaceSessionTrustPolicy {
         workspace_extensions_trusted,
@@ -560,16 +602,38 @@ fn build_redacted_declaration_json(
         root.insert("command".into(), Value::String(cmd.to_string()));
     }
     if !args.is_empty() {
-        let safe_args = args
-            .iter()
-            .map(|arg| {
-                if arg.contains("://") {
-                    Value::String(redact_declaration_url(arg))
+        let mut safe_args = Vec::with_capacity(args.len());
+        let mut pending_sensitive_flag = false;
+        for arg in args {
+            let safe = if pending_sensitive_flag {
+                pending_sensitive_flag = false;
+                if arg.trim().is_empty() || is_safe_env_reference_value(arg, true) {
+                    arg.clone()
                 } else {
-                    Value::String(arg.clone())
+                    REDACTED_MARKER.to_string()
                 }
-            })
-            .collect();
+            } else if let Some((flag, val)) = arg.split_once('=')
+                && flag.starts_with('-')
+                && is_sensitive_key(flag.trim_start_matches('-'))
+            {
+                if val.trim().is_empty() || is_safe_env_reference_value(val, true) {
+                    arg.clone()
+                } else {
+                    format!("{flag}={REDACTED_MARKER}")
+                }
+            } else {
+                if arg.starts_with('-') && is_sensitive_key(arg.trim_start_matches('-')) {
+                    pending_sensitive_flag = true;
+                }
+                let url_scrubbed = if arg.contains("://") {
+                    redact_declaration_url(arg)
+                } else {
+                    arg.clone()
+                };
+                redact_secrets(&url_scrubbed)
+            };
+            safe_args.push(Value::String(safe));
+        }
         root.insert("args".into(), Value::Array(safe_args));
     }
     if let Some(dir) = cwd {
@@ -663,6 +727,14 @@ fn parse_string_map(
         let val_str = v.as_str().ok_or_else(|| {
             format!("Field '{field}.{k}' on MCP server '{server}' must be a string")
         })?;
+        let bad_char = |s: &str| {
+            s.contains('\0') || (field == "headers" && (s.contains('\r') || s.contains('\n')))
+        };
+        if bad_char(k) || bad_char(val_str) {
+            return Err(format!(
+                "Field '{field}.{k}' on MCP server '{server}' contains invalid control character"
+            ));
+        }
         out.insert(k.clone(), val_str.to_string());
     }
     Ok(out)

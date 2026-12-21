@@ -322,7 +322,7 @@ fn scan_skill_root(
         }
     };
     if let Some(boundary) = workspace_boundary
-        && !canonical_root.starts_with(boundary)
+        && !pamu_provider_api::util::is_within_canonical_root(boundary, &canonical_root)
     {
         diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
@@ -378,6 +378,44 @@ fn scan_skill_root(
     }
 }
 
+/// Resolves and verifies `<folder>/SKILL.md` stays within `workspace_boundary` and is unseen.
+fn resolve_contained_skill_file(
+    skill_file: &Path,
+    display_rel: &str,
+    workspace_boundary: Option<&Path>,
+    seen_files: &mut HashSet<PathBuf>,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) -> Option<PathBuf> {
+    if fs::symlink_metadata(skill_file).is_err() {
+        return None;
+    }
+    let canonical_file = match dunce::canonicalize(skill_file) {
+        Ok(path) => path,
+        Err(err) => {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
+                code: "skill_unreadable".into(),
+                severity: "error".into(),
+                path: Some(display_rel.to_string()),
+                message: format!("Cannot access SKILL.md: {}", classify_io_err(&err)),
+            });
+            return None;
+        }
+    };
+    if let Some(boundary) = workspace_boundary
+        && !pamu_provider_api::util::is_within_canonical_root(boundary, &canonical_file)
+    {
+        diagnostics.push(ExtensionDiscoveryDiagnostic {
+            code: "symlink_escape".into(),
+            severity: "warning".into(),
+            path: Some(display_rel.to_string()),
+            message: "Blocked SKILL.md symlink/junction pointing outside workspace boundary".into(),
+        });
+        return None;
+    }
+    (canonical_file.is_file() && seen_files.insert(canonical_file.clone()))
+        .then_some(canonical_file)
+}
+
 /// Validates and parses `<folder>/SKILL.md`, enforcing workspace boundary containment and deduplication.
 fn load_skill_folder_entry(
     folder: &Path,
@@ -389,42 +427,19 @@ fn load_skill_folder_entry(
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<SkillEntry> {
     let skill_file = folder.join("SKILL.md");
-    if fs::symlink_metadata(&skill_file).is_err() {
-        return None;
-    }
     let folder_name = folder
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("skill")
         .to_string();
     let display_rel = format!("{}/{}/SKILL.md", spec.source_label, folder_name);
-
-    let canonical_file = match dunce::canonicalize(&skill_file) {
-        Ok(path) => path,
-        Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "skill_unreadable".into(),
-                severity: "error".into(),
-                path: Some(display_rel),
-                message: format!("Cannot access SKILL.md: {}", classify_io_err(&err)),
-            });
-            return None;
-        }
-    };
-    if let Some(boundary) = workspace_boundary
-        && !canonical_file.starts_with(boundary)
-    {
-        diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "symlink_escape".into(),
-            severity: "warning".into(),
-            path: Some(display_rel),
-            message: "Blocked SKILL.md symlink/junction pointing outside workspace boundary".into(),
-        });
-        return None;
-    }
-    if !canonical_file.is_file() || !seen_files.insert(canonical_file.clone()) {
-        return None;
-    }
+    let canonical_file = resolve_contained_skill_file(
+        &skill_file,
+        &display_rel,
+        workspace_boundary,
+        seen_files,
+        diagnostics,
+    )?;
 
     let content = match read_skill_file(&canonical_file) {
         Ok(text) => text,

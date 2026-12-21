@@ -245,7 +245,7 @@ fn scan_claude_rules_dir(
         });
         return;
     };
-    if !canonical_dir.starts_with(boundary_root) {
+    if !pamu_provider_api::util::is_within_canonical_root(boundary_root, &canonical_dir) {
         out.diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
             severity: "warning".into(),
@@ -367,7 +367,7 @@ fn record_workspace_rule(
     };
 
     // Enforce workspace/Git-root physical boundary to block symlink & NTFS junction escape.
-    if !canonical.starts_with(boundary_root) {
+    if !pamu_provider_api::util::is_within_canonical_root(boundary_root, &canonical) {
         out.diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
             severity: "warning".into(),

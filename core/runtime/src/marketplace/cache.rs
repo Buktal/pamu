@@ -2,8 +2,9 @@
 //! Falls back cleanly to the last valid disk cache when offline, timed out, or receiving invalid payloads.
 
 use std::{
-    fs,
+    fs::File,
     future::Future,
+    io::Read,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -70,8 +71,16 @@ impl AcpRegistryCache {
 
     /// Reads and validates the on-disk cache if present and within the 1 MiB safety limit.
     pub fn read_cached(&self) -> Option<CachedAcpRegistry> {
-        let meta = fs::metadata(&self.cache_path).ok()?;
-        if meta.len() as usize > ACP_REGISTRY_MAX_BYTES {
+        let file = File::open(&self.cache_path).ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        let limit = ACP_REGISTRY_MAX_BYTES as u64;
+        let mut bytes = Vec::new();
+        file.take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > limit {
             log::warn!(
                 target: diagnostics::LOG_TARGET,
                 stage = stage::PROVIDER;
@@ -79,7 +88,6 @@ impl AcpRegistryCache {
             );
             return None;
         }
-        let bytes = fs::read(&self.cache_path).ok()?;
         serde_json::from_slice::<CachedAcpRegistry>(&bytes).ok()
     }
 

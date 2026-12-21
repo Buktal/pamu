@@ -197,7 +197,7 @@ async fn read_endpoint_event<S>(
 where
     S: futures_util::Stream<Item = Result<Sse, sse_stream::Error>> + Unpin,
 {
-    let deadline = tokio::time::Instant::now() + remaining.max(Duration::from_millis(200));
+    let deadline = tokio::time::Instant::now() + remaining;
     for _ in 0..MAX_PRE_ENDPOINT_SSE_EVENTS {
         let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
         if rem.is_zero() {

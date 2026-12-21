@@ -241,22 +241,29 @@ mod live_pty {
         LivePty::new(1, pair.master, writer, Box::new(DummyKiller), Some(guard))
     }
 
-    /// Verifies natural shell exit (`stop_requested == false`) preserves the active process-tree guard
-    /// for later tab-close/restart/shutdown reclamation, whereas explicit stop terminates and reaps it.
+    /// Verifies natural shell exit (`stop_requested == false`) preserves the Windows Job Object
+    /// guard for session-level reclamation while reaping the numeric Unix PGID immediately, and
+    /// explicit stop terminates and reaps the guard immediately on every platform.
     #[test]
     fn natural_exit_retains_guard_until_explicit_reclamation_while_stop_reaps_immediately() {
         // Attach to a non-existent high PID so no live OS process is affected while exercising guard state.
         let natural_guard = ManagedProcessGuard::attach_pid(u32::MAX - 1).unwrap();
         let natural_live = dummy_live_pty(natural_guard);
-        let retained = natural_live
-            .release_guard_after_exit()
-            .expect("natural exit must return the active guard for session-level retention");
+        let retained = natural_live.release_guard_after_exit();
+        #[cfg(windows)]
+        {
+            let retained = retained.expect(
+                "Windows natural exit must return the active Job Object guard for session-level retention",
+            );
+            assert!(!retained.is_reaped());
+            retained.mark_reaped();
+            assert!(retained.is_reaped());
+        }
+        #[cfg(not(windows))]
         assert!(
-            !retained.is_reaped(),
-            "retained guard must remain unreaped so Unix PGID / Windows Job reclamation still runs on close/shutdown"
+            retained.is_none(),
+            "Unix natural exit must reap the numeric PGID guard immediately after child wait"
         );
-        retained.mark_reaped();
-        assert!(retained.is_reaped());
 
         let stopped_guard = ManagedProcessGuard::attach_pid(u32::MAX - 2).unwrap();
         let stopped_live = dummy_live_pty(stopped_guard);

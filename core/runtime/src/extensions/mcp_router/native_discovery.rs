@@ -5,7 +5,9 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    fmt, fs,
+    fmt,
+    fs::File,
+    io::Read,
     path::Path,
 };
 
@@ -434,6 +436,22 @@ fn parse_json_mcp_entry(
     })
 }
 
+/// Reads a bounded regular native provider config file without TOCTOU metadata races.
+fn read_bounded_native_config(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_NATIVE_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_NATIVE_CONFIG_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// Reads a JSON provider config file and extracts entries under `root_key` (`mcpServers` or `mcp`).
 fn scan_json_mcp_map(
     path: &Path,
@@ -442,13 +460,7 @@ fn scan_json_mcp_map(
     source_label: &str,
     out: &mut Vec<ProviderNativeMcpEntry>,
 ) {
-    let Ok(meta) = fs::metadata(path) else {
-        return;
-    };
-    if !meta.is_file() || meta.len() > MAX_NATIVE_CONFIG_BYTES {
-        return;
-    }
-    let Ok(raw) = fs::read_to_string(path) else {
+    let Some(raw) = read_bounded_native_config(path) else {
         return;
     };
     let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
@@ -600,13 +612,7 @@ fn parse_codex_toml_mcp_entry(
 
 /// Fault-tolerant read-only parser for `[mcp_servers.<name>]` sections in `~/.codex/config.toml`.
 fn scan_codex_toml_mcps(path: &Path, source_label: &str, out: &mut Vec<ProviderNativeMcpEntry>) {
-    let Ok(meta) = fs::metadata(path) else {
-        return;
-    };
-    if !meta.is_file() || meta.len() > MAX_NATIVE_CONFIG_BYTES {
-        return;
-    }
-    let Ok(raw) = fs::read_to_string(path) else {
+    let Some(raw) = read_bounded_native_config(path) else {
         return;
     };
     let Ok(parsed) = toml::from_str::<toml::Value>(&raw) else {

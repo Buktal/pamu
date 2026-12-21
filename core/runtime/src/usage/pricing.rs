@@ -4,7 +4,8 @@
 
 use std::{
     collections::HashMap,
-    fs,
+    fs::File,
+    io::Read,
     path::{Path, PathBuf},
     sync::RwLock,
     time::Duration,
@@ -103,7 +104,7 @@ impl PricingCatalogService {
             source_url: source_url.clone(),
             ..PricingSyncStatus::default()
         };
-        if let Some(cached) = load_cached_pricing(&cache_path) {
+        if let Some(cached) = load_cached_pricing(&cache_path, max_bytes) {
             status.synced_at_ms = Some(cached.synced_at_ms);
             status.model_count = cached.models.len() as u32;
             models = cached.models;
@@ -333,53 +334,74 @@ pub(super) fn usd_per_million_to_nanodollars_per_million(rate: f64) -> Option<i6
     Some(scaled as i64)
 }
 
-/// Loads a previously persisted atomic pricing cache from disk, returning `None` if absent or corrupt.
-fn load_cached_pricing(path: &Path) -> Option<CachedPricingFile> {
-    let bytes = fs::read(path).ok()?;
+/// Loads a previously persisted atomic pricing cache from disk within `max_bytes`.
+fn load_cached_pricing(path: &Path, max_bytes: usize) -> Option<CachedPricingFile> {
+    let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let limit = max_bytes as u64;
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > limit {
+        return None;
+    }
     let parsed: CachedPricingFile = serde_json::from_slice(&bytes).ok()?;
     (!parsed.models.is_empty()).then_some(parsed)
 }
 
-/// Streams the remote JSON catalog enforcing `max_bytes` (`16 MiB`) and `timeout` (`15s`).
+/// Streams the remote JSON catalog enforcing `max_bytes` (`16 MiB`) and total `timeout` (`15s`).
 async fn fetch_and_parse_catalog(
     url: &str,
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<HashMap<String, ModelPricingEntry>, String> {
-    let client = pamu_adapter_support::http::shared_http_client();
-    let mut response = client
-        .get(url)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch pricing catalog: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Pricing catalog returned HTTP {}",
-            response.status()
-        ));
-    }
-    if let Some(len) = response.content_length()
-        && (len as usize) > max_bytes
-    {
-        return Err(format!(
-            "Pricing catalog exceeds size cap ({len} > {max_bytes} bytes)"
-        ));
-    }
-
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("Failed reading pricing catalog stream: {e}"))?
-    {
-        if body.len().saturating_add(chunk.len()) > max_bytes {
+    let body = tokio::time::timeout(timeout, async {
+        let client = pamu_adapter_support::http::shared_http_client();
+        let mut response = client
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch pricing catalog: {e}"))?;
+        if !response.status().is_success() {
             return Err(format!(
-                "Pricing catalog stream exceeded size cap ({max_bytes} bytes)"
+                "Pricing catalog returned HTTP {}",
+                response.status()
             ));
         }
-        body.extend_from_slice(&chunk);
-    }
+        if let Some(len) = response.content_length()
+            && len > max_bytes as u64
+        {
+            return Err(format!(
+                "Pricing catalog exceeds size cap ({len} > {max_bytes} bytes)"
+            ));
+        }
+
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("Failed reading pricing catalog stream: {e}"))?
+        {
+            if body.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(format!(
+                    "Pricing catalog stream exceeded size cap ({max_bytes} bytes)"
+                ));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    })
+    .await
+    .map_err(|_| {
+        format!(
+            "Pricing catalog fetch timed out after {}s",
+            timeout.as_secs()
+        )
+    })??;
 
     parse_models_dev_pricing_json(&body)
 }

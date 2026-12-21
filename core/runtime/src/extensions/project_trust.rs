@@ -3,7 +3,7 @@
 
 use std::{
     fs::{self, File},
-    io::Read,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
@@ -45,10 +45,12 @@ pub(super) fn is_within_workspace_boundary(
     let Ok(canonical_target) = dunce::canonicalize(candidate) else {
         return false;
     };
-    canonical_target.starts_with(&canonical_root)
+    pamu_provider_api::util::is_within_canonical_root(&canonical_root, &canonical_target)
 }
 
 /// Computes a deterministic SHA-256 digest over native project config, hook, and extension files inside `execution_root`.
+/// Returns an empty string (fail-closed) if any present entry violates size/depth/count bounds, is a symlink/reparse point,
+/// is non-UTF-8, or cannot be read.
 pub fn compute_workspace_project_config_digest(execution_root: &Path) -> String {
     const CONFIG_PATHS: &[&str] = &[
         ".claude/settings.json",
@@ -63,89 +65,127 @@ pub fn compute_workspace_project_config_digest(execution_root: &Path) -> String 
     let mut payload = String::new();
     for rel in CONFIG_PATHS {
         let full = execution_root.join(rel);
-        if let Ok(meta) = fs::symlink_metadata(&full)
-            && is_within_workspace_boundary(execution_root, &full, meta.file_type().is_symlink())
-            && meta.is_file()
-            && meta.len() <= MAX_PROJECT_CONFIG_FILE_BYTES
-            && let Ok(bytes) = fs::read(&full)
-        {
-            payload.push_str(rel);
-            payload.push(':');
-            payload.push_str(&compute_declaration_digest(&bytes));
-            payload.push('\n');
+        match fs::symlink_metadata(&full) {
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return String::new(),
+            Ok(meta) => {
+                if !is_within_workspace_boundary(
+                    execution_root,
+                    &full,
+                    meta.file_type().is_symlink(),
+                ) || !meta.is_file()
+                {
+                    return String::new();
+                }
+                let Some(digest) = read_bounded_file_digest(&full, MAX_PROJECT_CONFIG_FILE_BYTES)
+                else {
+                    return String::new();
+                };
+                payload.push_str(rel);
+                payload.push(':');
+                payload.push_str(&digest);
+                payload.push('\n');
+            }
         }
     }
-    append_bounded_dir_file_digests(execution_root, ".claude/hooks", &mut payload);
-    append_bounded_dir_file_digests(execution_root, ".pi/extensions", &mut payload);
+    if !append_bounded_dir_file_digests(execution_root, ".claude/hooks", &mut payload)
+        || !append_bounded_dir_file_digests(execution_root, ".pi/extensions", &mut payload)
+    {
+        return String::new();
+    }
     compute_declaration_digest(payload.as_bytes())
 }
 
-/// Appends deterministic SHA-256 hashes of regular files under `rel_dir` within workspace boundary limits.
-fn append_bounded_dir_file_digests(execution_root: &Path, rel_dir: &str, payload: &mut String) {
+/// Appends deterministic SHA-256 hashes of regular files under `rel_dir`, returning `false` on any boundary or cap anomaly.
+fn append_bounded_dir_file_digests(
+    execution_root: &Path,
+    rel_dir: &str,
+    payload: &mut String,
+) -> bool {
     let dir_path = execution_root.join(rel_dir);
-    let Ok(dir_meta) = fs::symlink_metadata(&dir_path) else {
-        return;
+    let dir_meta = match fs::symlink_metadata(&dir_path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return true,
+        Err(_) => return false,
     };
-    if !dir_meta.is_dir() || !is_within_workspace_boundary(execution_root, &dir_path, false) {
-        return;
+    if !dir_meta.is_dir()
+        || !is_within_workspace_boundary(
+            execution_root,
+            &dir_path,
+            dir_meta.file_type().is_symlink(),
+        )
+    {
+        return false;
     }
     let mut stack = vec![(dir_path, rel_dir.to_string(), 0usize)];
     let mut file_count = 0usize;
     while let Some((curr_dir, curr_rel, depth)) = stack.pop() {
+        let Some(entries) = sorted_dir_entries(&curr_dir) else {
+            return false;
+        };
         let mut subdirs = Vec::new();
-        for (name, child_path) in sorted_dir_entries(&curr_dir) {
+        for (name, child_path) in entries {
             let Ok(meta) = fs::symlink_metadata(&child_path) else {
-                continue;
+                return false;
             };
-            if is_symlink_or_reparse_point(&meta) {
-                continue;
+            if is_symlink_or_reparse_point(&meta)
+                || !is_within_workspace_boundary(execution_root, &child_path, false)
+            {
+                return false;
             }
             let child_rel = format!("{curr_rel}/{name}");
             if meta.is_dir() {
-                if depth < MAX_HOOK_EXTENSION_DIR_DEPTH
-                    && is_within_workspace_boundary(execution_root, &child_path, false)
-                {
-                    subdirs.push((child_path, child_rel, depth + 1));
+                if depth >= MAX_HOOK_EXTENSION_DIR_DEPTH {
+                    return false;
                 }
-            } else if meta.is_file()
-                && is_within_workspace_boundary(execution_root, &child_path, false)
-            {
+                subdirs.push((child_path, child_rel, depth + 1));
+            } else if meta.is_file() {
                 if file_count >= MAX_HOOK_EXTENSION_FILES_PER_DIR {
-                    payload.push_str(&format!("{rel_dir}:truncated\n"));
-                    return;
+                    return false;
                 }
-                if let Some(digest) = read_bounded_file_digest(&child_path) {
-                    payload.push_str(&format!("{child_rel}:{digest}\n"));
-                    file_count += 1;
-                }
+                let Some(digest) =
+                    read_bounded_file_digest(&child_path, MAX_HOOK_EXTENSION_FILE_BYTES as u64)
+                else {
+                    return false;
+                };
+                payload.push_str(&format!("{child_rel}:{digest}\n"));
+                file_count += 1;
+            } else {
+                return false;
             }
         }
         for sub in subdirs.into_iter().rev() {
             stack.push(sub);
         }
     }
+    true
 }
 
-/// Lists valid UTF-8 directory entry names sorted lexicographically for deterministic hashing.
-fn sorted_dir_entries(dir: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(read_dir) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut entries: Vec<(String, PathBuf)> = read_dir
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().into_string().ok().map(|n| (n, e.path())))
-        .collect();
+/// Lists valid UTF-8 directory entries sorted lexicographically; returns `None` on I/O errors or non-UTF-8 names.
+fn sorted_dir_entries(dir: &Path) -> Option<Vec<(String, PathBuf)>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name().into_string().ok()?;
+        entries.push((name, entry.path()));
+    }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
-    entries
+    Some(entries)
 }
 
-/// Hashes up to `MAX_HOOK_EXTENSION_FILE_BYTES` bytes from a regular hook or extension file.
-fn read_bounded_file_digest(path: &Path) -> Option<String> {
+/// Hashes a regular file up to `max_bytes`; returns `None` if unreadable, non-file, or exceeding `max_bytes`.
+fn read_bounded_file_digest(path: &Path, max_bytes: u64) -> Option<String> {
     let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut buf = Vec::new();
-    file.take(MAX_HOOK_EXTENSION_FILE_BYTES as u64)
+    file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut buf)
         .ok()?;
+    if buf.len() as u64 > max_bytes {
+        return None;
+    }
     Some(compute_declaration_digest(&buf))
 }
 
