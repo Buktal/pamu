@@ -189,6 +189,40 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
     }
 }
 
+/// Masks values attached to common secret-bearing CLI flags (`--api-key`, `--token`, `--password`, `--secret`).
+fn redact_launch_arg_tokens(tokens: impl IntoIterator<Item = String>) -> Vec<String> {
+    const SECRET_FLAGS: &[&str] = &[
+        "--api-key",
+        "--api_key",
+        "--token",
+        "--access-token",
+        "--auth-token",
+        "--password",
+        "--secret",
+    ];
+    let mut out = Vec::new();
+    let mut redact_next = false;
+    for token in tokens {
+        if redact_next {
+            out.push("[REDACTED]".to_string());
+            redact_next = false;
+            continue;
+        }
+        let lower = token.to_ascii_lowercase();
+        if let Some((flag, _)) = lower.split_once('=')
+            && SECRET_FLAGS.contains(&flag)
+        {
+            out.push(format!("{}=[REDACTED]", &token[..flag.len()]));
+            continue;
+        }
+        if SECRET_FLAGS.contains(&lower.as_str()) {
+            redact_next = true;
+        }
+        out.push(token);
+    }
+    out
+}
+
 /// Projects one `ProviderInstanceConfig` into a secret-free `DiagnosticProviderSnapshot`.
 pub(crate) fn build_provider_snapshot(
     instance: &ProviderInstanceConfig,
@@ -230,13 +264,13 @@ pub(crate) fn build_provider_snapshot(
         ProviderDriverConfig::Pi(cfg) => {
             executable_path = cfg.binary_path.clone();
             if let Some(args) = &cfg.launch_args {
-                launch_args.push(args.clone());
+                launch_args = redact_launch_arg_tokens(args.split_whitespace().map(str::to_string));
             }
             custom_models = cfg.custom_models.clone();
         }
         ProviderDriverConfig::Acp(cfg) => {
             executable_path = cfg.command_path.clone();
-            launch_args = cfg.command_args.clone();
+            launch_args = redact_launch_arg_tokens(cfg.command_args.clone());
             auth_method = cfg.auth_method_id.clone();
             custom_models = cfg.custom_models.clone();
         }

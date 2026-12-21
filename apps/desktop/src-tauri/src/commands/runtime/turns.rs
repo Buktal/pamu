@@ -15,7 +15,10 @@ use tauri::{State, ipc::Channel};
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
-use super::{IpcSubscriptions, subscription_conflict, subscription_state_unavailable};
+use super::{
+    IpcSubscriptions, MAX_IPC_SUBSCRIPTIONS, subscription_conflict, subscription_limit_reached,
+    subscription_state_unavailable,
+};
 use crate::commands::{HostCommandError, HostResult, MainWindow};
 
 /// Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`.
@@ -160,6 +163,9 @@ pub async fn agent_subscribe(
             .cancellations
             .lock()
             .map_err(|_| subscription_state_unavailable("会话订阅状态不可用"))?;
+        if cancellations.len() >= MAX_IPC_SUBSCRIPTIONS {
+            return Err(subscription_limit_reached("会话订阅数量已达上限"));
+        }
         let Entry::Vacant(entry) = cancellations.entry(subscription_id) else {
             return Err(subscription_conflict());
         };

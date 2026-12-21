@@ -790,13 +790,7 @@ mod terminal_tests {
             )
             .unwrap();
 
-        detach_registered_terminal(
-            &terminals,
-            &subscriptions,
-            session.terminal_id,
-            client_subscription_id,
-        )
-        .unwrap();
+        detach_registered_terminal(&terminals, &subscriptions, client_subscription_id).unwrap();
 
         // Cancellation fires AND the underlying `SubscriberHub` queue is removed immediately.
         assert!(cancel_rx.try_recv().is_ok());

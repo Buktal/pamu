@@ -228,8 +228,14 @@ pub(in crate::commands) fn resolve_windows_batch_shim_target(shim_path: &Path) -
     }
 
     // 3. Parse a static `.exe` target referenced inside the batch shim (e.g. `"%~dp0\..\MyEditor.exe"`).
-    let content = std::fs::read(shim_path).ok()?;
-    let text = String::from_utf8_lossy(&content[..content.len().min(8 * 1024)]);
+    use std::io::Read;
+    let file = std::fs::File::open(shim_path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut content = Vec::new();
+    file.take(8 * 1024).read_to_end(&mut content).ok()?;
+    let text = String::from_utf8_lossy(&content);
     let shim_dir_with_sep = format!(
         "{}\\",
         shim_dir.to_string_lossy().trim_end_matches(['\\', '/'])

@@ -324,6 +324,30 @@ mod diagnostics_bundle_tests {
         assert!(!serialized.contains("sec_0123456789abcdef"));
         assert!(!serialized.contains("sec_fedcba9876543210"));
         assert!(serialized.contains("HTTP_PROXY"));
+
+        let pi_instance = ProviderInstanceConfig {
+            id: "pi-custom".to_string(),
+            driver: ProviderDriverKind::Pi,
+            display_name: "Pi".to_string(),
+            accent_color: None,
+            enabled: true,
+            builtin_default: false,
+            environment: vec![],
+            config: ProviderDriverConfig::Pi(pamu_provider_api::PiInstanceConfig {
+                binary_path: None,
+                launch_args: Some(
+                    "--api-key custom-secret-val --model=m --token=t-val".to_string(),
+                ),
+                custom_models: vec![],
+            }),
+            last_permission_mode: None,
+            last_model_id: None,
+            last_reasoning_effort: None,
+        };
+        let pi_snap = serde_json::to_string(&build_provider_snapshot(&pi_instance)).unwrap();
+        assert!(!pi_snap.contains("custom-secret-val"));
+        assert!(!pi_snap.contains("t-val"));
+        assert!(pi_snap.contains("[REDACTED]"));
     }
 
     /// Verifies `build_settings_snapshot` captures every non-sensitive `settings.json` v5 field

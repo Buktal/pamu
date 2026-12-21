@@ -21,6 +21,8 @@ use super::{
 };
 use crate::host_store::settings::SettingsStore;
 
+const MAX_TERMINAL_SUBSCRIPTIONS: usize = 128;
+
 /// Metadata linking one client terminal `subscription_id` to its cancel handle and `SubscriberHub` ID.
 struct TerminalStreamEntry {
     cancel: oneshot::Sender<()>,
@@ -47,6 +49,13 @@ impl TerminalSubscriptions {
             .entries
             .lock()
             .map_err(|_| subscription_state_unavailable("终端订阅状态不可用"))?;
+        if entries.len() >= MAX_TERMINAL_SUBSCRIPTIONS {
+            return Err(HostCommandError::host(
+                CommandFailureCode::HostCommandFailed,
+                stage::HOST,
+                "终端订阅数量已达上限",
+            ));
+        }
         let Entry::Vacant(slot) = entries.entry(subscription_id) else {
             return Err(subscription_conflict());
         };
@@ -174,7 +183,8 @@ pub fn agent_terminal_detach(
     terminal_id: Uuid,
     subscription_id: Uuid,
 ) -> HostResult<()> {
-    detach_registered_terminal(&terminals, &subscriptions, terminal_id, subscription_id)
+    let _ = terminal_id;
+    detach_registered_terminal(&terminals, &subscriptions, subscription_id)
 }
 
 /// Writes validated UTF-8 input (<= 64 KiB) to a running terminal session.
@@ -261,15 +271,12 @@ pub async fn agent_terminal_close(
 pub(super) fn detach_registered_terminal(
     terminals: &TerminalManager,
     subscriptions: &TerminalSubscriptions,
-    fallback_terminal_id: Uuid,
     subscription_id: Uuid,
 ) -> HostResult<()> {
     if let Some((registered_terminal_id, hub_subscription_id)) =
         subscriptions.remove(subscription_id)?
     {
         let _ = terminals.detach(registered_terminal_id, hub_subscription_id);
-    } else {
-        let _ = terminals.detach(fallback_terminal_id, subscription_id);
     }
     Ok(())
 }

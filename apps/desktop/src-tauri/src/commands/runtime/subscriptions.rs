@@ -11,6 +11,14 @@ use uuid::Uuid;
 
 use crate::commands::HostCommandError;
 
+/// Upper bound on concurrent active thread IPC stream subscriptions.
+pub(crate) const MAX_IPC_SUBSCRIPTIONS: usize = 128;
+
+/// Builds the host error reported when a stream subscription registry hits its upper bound.
+pub(crate) fn subscription_limit_reached(summary: &'static str) -> HostCommandError {
+    HostCommandError::host(CommandFailureCode::HostCommandFailed, stage::HOST, summary)
+}
+
 /// Builds the host error reported when a stream subscription registry lock is poisoned.
 pub(crate) fn subscription_state_unavailable(summary: &'static str) -> HostCommandError {
     HostCommandError::host(

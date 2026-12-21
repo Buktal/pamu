@@ -46,9 +46,25 @@ fn format_display_arg(arg: &str) -> String {
         return quoted.into_owned();
     }
     if arg.is_empty()
-        || arg
-            .chars()
-            .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\''))
+        || arg.chars().any(|ch| {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    '"' | '\''
+                        | '&'
+                        | '|'
+                        | '^'
+                        | '<'
+                        | '>'
+                        | ';'
+                        | '$'
+                        | '`'
+                        | '%'
+                        | '!'
+                        | '('
+                        | ')'
+                )
+        })
     {
         format!("\"{}\"", arg.replace('"', "\\\""))
     } else {
@@ -249,6 +265,16 @@ pub async fn acp_prepare_terminal_auth(
         .unwrap_or(fallback_exe);
 
     let args = matched.terminal_args.clone().unwrap_or_default();
+    if command.chars().any(char::is_control)
+        || args.iter().any(|arg| arg.chars().any(char::is_control))
+    {
+        return Err(HostCommandError::host_with_message(
+            CommandFailureCode::AcpAuthMethodUnsupported,
+            stage::PROVIDER,
+            "ACP 终端认证命令包含非法控制字符",
+            format!("实例 {trimmed_id} 的终端认证方式 {trimmed_method} 包含非法控制字符"),
+        ));
+    }
     let display_command = format_terminal_auth_display(&command, &args);
 
     Ok(AcpTerminalAuthCommand {

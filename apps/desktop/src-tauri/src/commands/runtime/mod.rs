@@ -14,4 +14,7 @@ pub mod workspaces;
 mod tests;
 
 pub use subscriptions::IpcSubscriptions;
-pub(crate) use subscriptions::{subscription_conflict, subscription_state_unavailable};
+pub(crate) use subscriptions::{
+    MAX_IPC_SUBSCRIPTIONS, subscription_conflict, subscription_limit_reached,
+    subscription_state_unavailable,
+};
