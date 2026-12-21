@@ -291,35 +291,11 @@ export type Placeholder = typeof pingRuntime;
     ).toBe(false);
   });
 
-  test("catches contract parity drift and hand-written capability or accent literals in UI and Rust", () => {
+  test("catches hand-written capability or accent literals in UI and Rust", () => {
     const root = makeTempRoot();
     scaffoldMinimalValidRepo(root);
 
-    // 1. Drift generated constants.ts accent color & capability value from Rust single source.
-    writeFixture(
-      root,
-      "packages/contracts/constants.ts",
-      `
-export const DEFAULT_DRIVER_ACCENT_COLOR = {
-  claude: "blue",
-  acp: "slate",
-};
-export const DEFAULT_DRIVER_CAPABILITIES = {
-  claude: {
-    textStreaming: false,
-    maxInlineAttachmentBytes: 10485760,
-    dynamicCapabilities: false,
-  },
-  acp: {
-    textStreaming: true,
-    maxInlineAttachmentBytes: null,
-    dynamicCapabilities: true,
-  },
-};
-`,
-    );
-
-    // 2. Add hand-written UI capability and accent maps (plus a metadata object that must NOT trip).
+    // 1. Add hand-written UI capability and accent maps (plus a metadata object that must NOT trip).
     writeFixture(
       root,
       "apps/desktop/ui/features/providers/drift.ts",
@@ -342,7 +318,7 @@ export const OK_META = {
 `,
     );
 
-    // 3. Add unauthorized Rust ProviderCapabilities literal & hardcoded ProviderAccentColor variant.
+    // 2. Add unauthorized Rust ProviderCapabilities literal & hardcoded ProviderAccentColor variant.
     writeFixture(
       root,
       "core/adapters/claude/src/lib.rs",
@@ -358,8 +334,6 @@ pub fn bad_accent() -> ProviderAccentColor {
 
     const { violations } = runContractsSymmetryCheck(root);
     const rules = violations.map((v) => v.rule);
-    expect(rules).toContain("single-source-accent-parity");
-    expect(rules).toContain("single-source-capability-parity");
     expect(rules).toContain("single-source-capabilities");
     expect(rules).toContain("single-source-accent-colors");
     expect(rules).toContain("single-source-rust-capabilities");

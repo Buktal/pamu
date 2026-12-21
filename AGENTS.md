@@ -5,7 +5,7 @@
 | 触发场景                                   | 必读文档                                                       |
 | ------------------------------------------ | -------------------------------------------------------------- |
 | 会话开工（文件存在时）                     | `AGENTS.local.md`（本地工作流、Git 授权、参考基准）            |
-| 改动 `apps/desktop/ui/`                    | `DESIGN.md`（视觉令牌、组件规范、`bun run check:design`）      |
+| 改动 `apps/desktop/ui/`                    | `DESIGN.md`（视觉令牌、组件规范与静态设计门禁）                |
 | 增改包、目录、模块门面、状态归属或跨层契约 | `docs/architecture/overview.md` 及其子文档                     |
 | 探索代码或命名领域概念                     | `docs/agents/domain.md`（`GLOSSARY.md`、`docs/adr/`）          |
 | 读写 GitHub Issue/Spec 或分诊标签          | `docs/agents/issue-tracker.md`、`docs/agents/triage-labels.md` |
@@ -35,7 +35,11 @@
 - 规模上限：
   - 单目录平铺生产文件：常规 ≤ 12，硬上限 15；超限按独立子职责垂直拆（至多两层），禁按 `types`/`hooks`/`utils` 水平切分。
   - 手写生产单文件（含 `impl`）：常规 300–500 行，硬上限 800 行。
-  - 函数与方法：常规 ≤ 50 行，硬上限 100 行。
+  - 函数与方法（经验分级硬上限）：
+    - 纯逻辑函数/方法（全部 Rust 生产代码及生产 `.ts`/`.js`/`.mjs`）：常规 ≤ 50 行，硬上限 100 行（Rust 由 Clippy 判定，不计空行与注释；TS/JS 由 Biome `skipBlankLines` 判定，含注释）。
+    - React 视图组件（`*.tsx`）：硬上限 200 行；禁止在 `*.tsx` 中声明顶层 `use*` Hook（Hook 须落入 `.ts` 受 100 行约束）。
+    - UI 入口门面（`index.ts`/`index.tsx`）：仅装配与导出，门面内单个函数硬上限 30 行（纯 `export` 重导出文件总行不受 30 行限制）。
+    - 测试目录与生成目录按路径放行函数行数上限。
 - 目录与文件按长期领域语义命名（工具链约定名仅限必需作用域）；语义变更时同步重命名并更新调用方。
 
 ### 契约与校验
@@ -54,7 +58,7 @@
 
 - 按领域语义命名并固定唯一落点：
   - TypeScript：测试与辅助统一置于包根 `test/`；生产源码零测试代码与测试钩子（`__test*`、`*TestOnly*`、`*ForTesting*`）。
-  - Rust：验收测试置于 crate 根 `tests/`（多文件套件收口为单一入口 `tests/integration/main.rs`）；模块单测集中置于 `tests.rs`（于 `mod.rs`/`lib.rs` 声明 `#[cfg(test)] mod tests;`），生产 `.rs` 文件严禁内联测试块或任何非 `mod <name>;` 的 `#[cfg(...test...)]` 辅助代码。
+  - Rust：验收测试置于 crate 根 `tests/`（多文件套件收口为单一入口 `tests/integration/main.rs`）；模块单测集中置于 `tests.rs`（于 `mod.rs`/`lib.rs` 声明 `#[cfg(test)] mod tests;`），生产 `.rs` 文件严禁内联测试块或任何非 `mod <name>;` 的 `#[cfg(...test...)]` 辅助代码。各 crate 禁用 `doctest`（`doctest = false`），文档注释禁止写代码示例围栏，可运行示例与验收统一写入 `tests/` 或 `tests.rs`。
 - 优先经公共门面与传输接缝测外部可观测行为，仅私有不变式用内部单测。
 
 ## 文档规范
@@ -64,6 +68,6 @@
 
 ## 门禁与提交
 
-- 开发迭代跑 `bun run check:fast`（Biome、设计令牌与零裸 `<button>`、结构门禁、双向契约门禁）与增量门禁 `bun run check:changed`；本地提交/推送经 `lefthook.yml` 自动拦截；推送或合入主分支前须通过 `bun run check:ci`。
-- 可静态判定的约束固化为 `scripts/` 门禁并纳入 `bun run check:ci`。
-- 提交信息：单行正式英文 Conventional Commits（`type: <summary>`）。
+- 工具链版本与多语言任务编排目标收敛至 `mise` + `moon`；过渡期开发迭代跑 `bun run check:fast` 与 `bun run check:changed`，推送或合入主分支前须通过 `bun run check:ci`（`moon` 落地后统一收敛为 `moon run` / `moon ci`）；本地 `pre-commit`、`commit-msg` 与 `pre-push` 经 `lefthook.yml` 自动拦截。
+- 可静态判定的约束优先固化到编译器（Rust/TS）、Biome 内置规则、`ast-grep`、`dependency-cruiser`、`knip`、`cargo-deny`/`cargo-shear` 等行业标准工具；仅确认生态无成熟标准件的极简元约束才以极薄脚本或 `xtask` 承载并纳入 CI 门禁。
+- 提交信息：单行正式英文 Conventional Commits（`type: <summary>`），经 `commit-msg` 钩子（`commitlint`）强制校验。

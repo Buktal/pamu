@@ -3,7 +3,7 @@
 ## 架构
 
 - [Pamu 系统架构](architecture/overview.md)：宿主启动、资源上限、系统会话结束与核心模块边界。
-- [架构决策记录（ADR 0001–0017）](adr/README.md)
+- [架构决策记录（ADR 0001–0018）](adr/README.md)
 - [Pamu 技术参考](reference/README.md)：快捷键、路径、配置项、环境变量、容量上界、事件通道与命令失败码查表。
 
 ## 协作

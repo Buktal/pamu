@@ -1,5 +1,7 @@
 //! Unit tests for host-side provider support (`instances`, `antigravity_auth`, and `codex_auth_watcher`).
 
+#![allow(clippy::too_many_lines)]
+
 use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},

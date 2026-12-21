@@ -1,7 +1,10 @@
 {
   "files": [],
   "references": [
+    { "path": "./packages/contracts" },
     { "path": "./apps/desktop" },
-    { "path": "./tsconfig.node.json" }
+    { "path": "./apps/desktop/tsconfig.test.json" },
+    { "path": "./tsconfig.node.json" },
+    { "path": "./scripts" }
   ]
 }

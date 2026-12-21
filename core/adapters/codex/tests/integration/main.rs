@@ -1,5 +1,7 @@
 //! Single integration test binary entry point for `codex`.
 
+#![allow(clippy::too_many_lines)]
+
 mod fork;
 mod probe;
 mod round_trip;

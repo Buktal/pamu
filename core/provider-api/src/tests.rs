@@ -1,6 +1,8 @@
 //! Unit tests for `pamu-provider-api` capability flags, subagent lifecycle invariants,
 //! inactive session adapter defaults, and interaction subagent origin metadata.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{
     path::PathBuf,
     task::{Context, Poll, Waker},

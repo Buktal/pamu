@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildRustTestSteps,
   hasCargoNextest,
-  RUST_CLIPPY_PROD_STEP,
+  RUST_CLIPPY_STEP,
   resolveCommand,
   runStepAsync,
   STAGE1_STATIC_STEPS,
@@ -17,17 +17,16 @@ import {
 } from "../check-ci.mjs";
 
 describe("check-ci.mjs", () => {
-  test("selects cargo-nextest plus doc tests when nextest is enabled and falls back to cargo test otherwise", () => {
+  test("selects single-pass Clippy and cargo-nextest (with cargo test fallback) without doc tests", () => {
     const nextestSteps = buildRustTestSteps(true);
-    expect(nextestSteps).toHaveLength(2);
-    expect(nextestSteps.every((s) => s.index === 15)).toBe(true);
+    expect(nextestSteps).toHaveLength(1);
+    expect(nextestSteps[0]?.index).toBe(12);
     expect(nextestSteps[0]?.command).toBe("cargo");
     expect(nextestSteps[0]?.args.slice(0, 2)).toEqual(["nextest", "run"]);
-    expect(nextestSteps[1]?.args).toContain("--doc");
 
     const fallbackSteps = buildRustTestSteps(false);
     expect(fallbackSteps).toHaveLength(1);
-    expect(fallbackSteps[0]?.index).toBe(15);
+    expect(fallbackSteps[0]?.index).toBe(12);
     expect(fallbackSteps[0]?.command).toBe("cargo");
     expect(fallbackSteps[0]?.args).toEqual([
       "test",
@@ -36,30 +35,29 @@ describe("check-ci.mjs", () => {
       "--no-fail-fast",
     ]);
 
-    expect(RUST_CLIPPY_PROD_STEP.index).toBe(14);
-    expect(RUST_CLIPPY_PROD_STEP.command).toBe("cargo");
-    expect(RUST_CLIPPY_PROD_STEP.args).toContain("--lib");
-    expect(RUST_CLIPPY_PROD_STEP.args).toContain("--bins");
-    expect(RUST_CLIPPY_PROD_STEP.args).toContain("--keep-going");
-    expect(RUST_CLIPPY_PROD_STEP.args).toContain("clippy::too_many_lines");
+    expect(RUST_CLIPPY_STEP.index).toBe(11);
+    expect(RUST_CLIPPY_STEP.command).toBe("cargo");
+    expect(RUST_CLIPPY_STEP.args).toContain("--all-targets");
+    expect(RUST_CLIPPY_STEP.args).toContain("--keep-going");
+    expect(RUST_CLIPPY_STEP.args).toContain("warnings");
   });
 
   test("respects PAMU_CI_NO_NEXTEST=1 opt-out", () => {
     expect(hasCargoNextest({ PAMU_CI_NO_NEXTEST: "1" })).toBe(false);
   });
 
-  test("exposes fast static gates, 3-way parallel type-checks, and separate TS test step", () => {
+  test("exposes fast static gates, unified project-reference type-check, and separate TS test step", () => {
     expect(STAGE1_STATIC_STEPS.slice(0, 4).map((s) => s.index)).toEqual([
       1, 2, 3, 4,
     ]);
     expect(STAGE1_STATIC_STEPS[3]?.args).toEqual(["run", "check:contracts"]);
-    expect(STAGE3_TYPECHECK_STEPS.map((s) => s.index)).toEqual([9, 10, 11]);
-    expect(
-      STAGE3_TYPECHECK_STEPS.some(
-        (s) => s.args.includes("build:claude") || s.args.includes("test"),
-      ),
-    ).toBe(false);
-    expect(STAGE3_TS_TEST_STEP.index).toBe(12);
+    expect(STAGE3_TYPECHECK_STEPS.map((s) => s.index)).toEqual([9]);
+    expect(STAGE3_TYPECHECK_STEPS[0]?.args).toEqual([
+      "--no-install",
+      "tsc",
+      "-b",
+    ]);
+    expect(STAGE3_TS_TEST_STEP.index).toBe(10);
     expect(STAGE3_TS_TEST_STEP.command).toBe("bun");
     expect(STAGE3_TS_TEST_STEP.args).toEqual(["test"]);
   });

@@ -1,8 +1,7 @@
 /**
  * Verifies single-source integrity for provider capability baselines and default driver accent colors
  * across Rust (`core/provider-api/src/instances/mod.rs` and `core/provider-api/src/adapter.rs`),
- * generated `@pamu/contracts` (`packages/contracts/constants.ts`), desktop UI production code,
- * and Rust adapter, runtime, and host crates.
+ * desktop UI production code, and Rust adapter, runtime, and host crates.
  *
  * Mirrored Rust sources:
  * - `ProviderCapabilities` field keys: `core/provider-api/src/adapter.rs`
@@ -14,14 +13,11 @@ import ts from "typescript";
 
 import {
   DRIVER_VARIANT_TO_KEY,
-  parseRustDriverBaselines,
-  RUST_INSTANCES_REL,
   stripRustCommentsAndStrings,
   toPosixRel,
   walkMatchingFiles,
 } from "./rust.mjs";
 
-export const CONTRACTS_CONSTANTS_REL = "packages/contracts/constants.ts";
 export const UI_PROVIDER_DRIVERS_REL = "apps/desktop/ui/lib/providerDrivers.ts";
 
 // Only generic ACP's initialize handshake dynamically builds a negotiated ProviderCapabilities struct.
@@ -86,69 +82,6 @@ function getPropertyKeyName(nameNode) {
     return nameNode.text;
   }
   return null;
-}
-
-// Evaluates a pure JSON-like TypeScript AST literal expression into a plain JS value.
-function evalTsLiteral(node) {
-  if (ts.isStringLiteralLike(node)) return node.text;
-  if (ts.isNumericLiteral(node)) return Number(node.text);
-  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
-  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
-  if (node.kind === ts.SyntaxKind.NullKeyword) return null;
-  if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) {
-    return evalTsLiteral(node.expression);
-  }
-  if (ts.isObjectLiteralExpression(node)) {
-    const obj = {};
-    for (const prop of node.properties) {
-      if (!ts.isPropertyAssignment(prop)) {
-        throw new Error(
-          "Expected plain property assignment in contracts constant",
-        );
-      }
-      const key = getPropertyKeyName(prop.name);
-      if (!key) {
-        throw new Error("Expected static property key in contracts constant");
-      }
-      obj[key] = evalTsLiteral(prop.initializer);
-    }
-    return obj;
-  }
-  throw new Error(
-    `Unsupported AST node in contracts constant: ${ts.SyntaxKind[node.kind]}`,
-  );
-}
-
-// Parses `DEFAULT_DRIVER_ACCENT_COLOR` and `DEFAULT_DRIVER_CAPABILITIES` from `packages/contracts/constants.ts`.
-export function parseTsContractDriverBaselines(source) {
-  const sf = ts.createSourceFile(
-    "constants.ts",
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
-  let accents = null;
-  let capabilities = null;
-
-  for (const stmt of sf.statements) {
-    if (!ts.isVariableStatement(stmt)) continue;
-    for (const decl of stmt.declarationList.declarations) {
-      if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
-      if (decl.name.text === "DEFAULT_DRIVER_ACCENT_COLOR") {
-        accents = evalTsLiteral(decl.initializer);
-      } else if (decl.name.text === "DEFAULT_DRIVER_CAPABILITIES") {
-        capabilities = evalTsLiteral(decl.initializer);
-      }
-    }
-  }
-
-  if (!accents || !capabilities) {
-    throw new Error(
-      `Missing DEFAULT_DRIVER_ACCENT_COLOR or DEFAULT_DRIVER_CAPABILITIES in ${CONTRACTS_CONSTANTS_REL}`,
-    );
-  }
-  return { accents, capabilities };
 }
 
 // Returns whether an AST node is a primitive capability value literal (boolean, number, or null).
@@ -224,79 +157,6 @@ function inspectUiObjectLiteral(node, sf, relPath, violations) {
       message:
         "Hand-written driver default accent color map in UI production code; import DEFAULT_DRIVER_ACCENT_COLOR from @pamu/contracts",
     });
-  }
-}
-
-// Verifies Rust <-> generated TS parity for accent colors and baseline capabilities.
-function checkRustToContractsParity(rootDir, violations) {
-  const rustPath = path.join(rootDir, RUST_INSTANCES_REL);
-  const tsPath = path.join(rootDir, CONTRACTS_CONSTANTS_REL);
-
-  if (!fs.existsSync(rustPath) || !fs.existsSync(tsPath)) {
-    violations.push({
-      rule: "single-source-contracts-missing",
-      file: !fs.existsSync(rustPath)
-        ? RUST_INSTANCES_REL
-        : CONTRACTS_CONSTANTS_REL,
-      line: 1,
-      message:
-        "Required Rust single-source or generated contracts file is missing",
-    });
-    return;
-  }
-
-  let rustBaselines;
-  let tsBaselines;
-  let parsingFile = RUST_INSTANCES_REL;
-  try {
-    rustBaselines = parseRustDriverBaselines(fs.readFileSync(rustPath, "utf8"));
-    parsingFile = CONTRACTS_CONSTANTS_REL;
-    tsBaselines = parseTsContractDriverBaselines(
-      fs.readFileSync(tsPath, "utf8"),
-    );
-  } catch (err) {
-    violations.push({
-      rule: "single-source-parse-error",
-      file: parsingFile,
-      line: 1,
-      message: err instanceof Error ? err.message : String(err),
-    });
-    return;
-  }
-
-  const allDrivers = [
-    ...new Set([
-      ...Object.keys(rustBaselines.accents),
-      ...Object.keys(tsBaselines.accents),
-      ...Object.keys(rustBaselines.capabilities),
-      ...Object.keys(tsBaselines.capabilities),
-    ]),
-  ].sort();
-
-  for (const driver of allDrivers) {
-    if (rustBaselines.accents[driver] !== tsBaselines.accents[driver]) {
-      violations.push({
-        rule: "single-source-accent-parity",
-        file: CONTRACTS_CONSTANTS_REL,
-        line: 1,
-        message: `DEFAULT_DRIVER_ACCENT_COLOR.${driver} (${String(tsBaselines.accents[driver])}) drifted from Rust single source (${String(rustBaselines.accents[driver])})`,
-      });
-    }
-    const rustCaps = rustBaselines.capabilities[driver];
-    const tsCaps = tsBaselines.capabilities[driver];
-    if (
-      !rustCaps ||
-      !tsCaps ||
-      JSON.stringify(Object.entries(rustCaps).sort()) !==
-        JSON.stringify(Object.entries(tsCaps).sort())
-    ) {
-      violations.push({
-        rule: "single-source-capability-parity",
-        file: CONTRACTS_CONSTANTS_REL,
-        line: 1,
-        message: `DEFAULT_DRIVER_CAPABILITIES.${driver} drifted from Rust baseline_capabilities(); run \`bun run build:contracts\``,
-      });
-    }
   }
 }
 
@@ -485,7 +345,6 @@ export function runSingleSourceCapabilityChecks(
   { allowedRustCapabilitiesLiterals = ALLOWED_RUST_CAPABILITIES_LITERALS } = {},
 ) {
   const violations = [];
-  checkRustToContractsParity(rootDir, violations);
   checkUiProviderDriversImports(rootDir, violations);
   checkUiNoHandwrittenDrift(rootDir, violations);
   checkRustNoHandwrittenCapabilities(

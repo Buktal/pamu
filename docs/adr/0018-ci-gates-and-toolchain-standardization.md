@@ -25,7 +25,7 @@
   - **模块边界、死代码与文档**：`dependency-cruiser`（`--cache`，仅在 `pre-push`/CI 执行）守住 UI 分层与兄弟 feature 域隔离；`knip --cache` 查全局未使用导出与依赖；`lychee --offline` + `remark` 校验文档链接与单父树。
   - **类型检查与跨端 IPC**：全仓项目引用图统一为单条 `tsc -b`（被引用项目配 `emitDeclarationOnly` + 缓存 `declarationDir`），脱钩 `typescript` JS API 后升级 TypeScript 7.x；跨端 IPC 先以最难 10 命令（覆盖自定义 `MainWindow` 提取器、`Channel`、`u64/i64`、`CommandFailureEnvelope`、带数据 enum、自定义 serde、事件及最多参数命令）在保留 `generate_handler![]` 下跑通端到端试点，通过后单分支按模块全量切换 `tauri-specta` v2 + `specta` 替换 `ts-rs`，并以 `bun test --coverage` 校验真实调用覆盖。
 - **CI 治理、打包与发布**：
-  - `ci.yml` 聚合门禁改用 `re-actors/alls-green`，容器镜像按 `@sha256:...` digest 固定并由 Renovate 维护，接入 `actionlint`、`zizmor`、`commitlint`（`commit-msg` 钩子）与 `~/.bun/install/cache` 缓存；个人仓库无法开启 Merge Queue 时，以分支保护 Required Status Checks（仅要求 `ci-gate`）+ `Require branches to be up to date before merging` + 管理员不可绕过 + AI 最小权限独立凭据保障 `main` 始终可构建。
+  - `ci.yml` 聚合门禁改用 `re-actors/alls-green`，容器镜像按 `@sha256:...` digest 固定并由 Renovate 维护，接入 `actionlint`、`zizmor`、`commitlint`（`commit-msg` 钩子）并在 `ci.yml` / `desktop-packages.yml` 缓存 `~/.bun/install/cache`（`release.yml` 保持无 JS 包缓存以收窄签名发布链路的缓存投毒面）；个人仓库无法开启 Merge Queue 时，以分支保护 Required Status Checks（仅要求 `ci-gate`）+ `Require branches to be up to date before merging` + 管理员不可绕过 + AI 最小权限独立凭据保障 `main` 始终可构建。
   - 保留原子三段式 `release.yml`（不切换为 `tauri-action` 以规避四端矩阵并发写 `latest.json` 竞态并保留多通道签名与无签名 preview 能力）；前置单次前端/桥构建，Ubuntu 复用 CI 镜像与预构建冒烟镜像，`macos-x64` 采用 Apple Silicon 交叉编译；变更日志改用 `git-cliff`，极薄 `xtask` 承载 `minisign-verify` Ed25519 真密码学验签与基于 runtime 真实初始化 API 的冒烟库生成。
 - **显式上界与延期优化触发条件**：
   - `moon` 本地缓存定期 `moon clean --lifetime 7 days`；GHA 缓存按 key 版本号管理并受 10 GB LRU 淘汰（PR 不回写主缓存）；容器镜像每周重建并按 digest 引用；打包与上传步骤分设 `timeout-minutes`。

@@ -1,5 +1,7 @@
 //! Unit tests for integrated terminal backpressure, live PTY handling, manager limits, scrollback, and shell resolution.
 
+#![allow(clippy::too_many_lines)]
+
 mod backpressure {
     use std::time::Duration;
 

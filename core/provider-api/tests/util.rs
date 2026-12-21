@@ -1,5 +1,7 @@
 //! Public API acceptance tests for `pamu_provider_api::util` cross-crate primitives.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{fs, path::Path};
 
 use pamu_provider_api::util::{

@@ -1,5 +1,7 @@
 //! Unit tests for the Codex adapter catalog, home isolation, and probe helpers.
 
+#![allow(clippy::too_many_lines)]
+
 mod catalog {
     use serde_json::json;
 

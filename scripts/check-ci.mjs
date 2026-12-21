@@ -4,8 +4,8 @@
  * symmetry, and rustfmt.
  * Stage 2 (sequential): Claude bridge build (required by `pamu` Tauri resources), TypeScript
  * contract generation, and clean-diff verification.
- * Stage 3 (parallel DAG): 3-way TypeScript type-checks, TypeScript tests, and
- * Rust Clippy + workspace/doc tests.
+ * Stage 3 (parallel DAG): unified TypeScript project-reference type-check, TypeScript tests,
+ * and single-pass Rust Clippy + workspace tests.
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -77,11 +77,11 @@ export function hasCargoNextest(env = process.env) {
   return !result.error && result.status === 0;
 }
 
-// Builds the Rust Clippy step pair (`--all-targets` + production 100-line cap) for `targetFlags`.
+// Builds the single-pass Rust Clippy step (`--all-targets`; production 100-line cap enforced via workspace lints).
 export function buildRustClippySteps(targetFlags = ["--workspace"]) {
   return [
     {
-      index: 13,
+      index: 11,
       name: "Check Rust lints",
       command: "cargo",
       args: [
@@ -95,55 +95,24 @@ export function buildRustClippySteps(targetFlags = ["--workspace"]) {
         "warnings",
       ],
     },
-    {
-      index: 14,
-      name: "Check Rust 100-line function limit",
-      command: "cargo",
-      args: [
-        "clippy",
-        "--locked",
-        ...targetFlags,
-        "--lib",
-        "--bins",
-        "--keep-going",
-        "--",
-        "-D",
-        "warnings",
-        "-D",
-        "clippy::too_many_lines",
-      ],
-    },
   ];
 }
 
-// Builds the Rust test step list for `targetFlags`, using `cargo nextest` + doctests when available.
-export function buildRustTestSteps(
-  useNextest,
-  targetFlags = ["--workspace"],
-  { includeDocTests = true } = {},
-) {
+// Builds the Rust test step list for `targetFlags` (crate doctests are disabled workspace-wide).
+export function buildRustTestSteps(useNextest, targetFlags = ["--workspace"]) {
   if (useNextest) {
-    const steps = [
+    return [
       {
-        index: 15,
+        index: 12,
         name: "Run Rust workspace tests (cargo-nextest)",
         command: "cargo",
         args: ["nextest", "run", "--locked", ...targetFlags, "--no-fail-fast"],
       },
     ];
-    if (includeDocTests) {
-      steps.push({
-        index: 15,
-        name: "Run Rust doc tests",
-        command: "cargo",
-        args: ["test", "--locked", ...targetFlags, "--doc"],
-      });
-    }
-    return steps;
   }
   return [
     {
-      index: 15,
+      index: 12,
       name: "Run Rust workspace tests",
       command: "cargo",
       args: ["test", "--locked", ...targetFlags, "--no-fail-fast"],
@@ -185,7 +154,7 @@ export const STAGE1_STATIC_STEPS = [
 ];
 
 const CONTRACTS_CLEAN_SCRIPT =
-  "import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\\n' + dirty); process.exit(1); }";
+  "import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts/*.ts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\\n' + dirty); process.exit(1); }";
 
 export const STAGE2_BRIDGE_STEP = {
   index: 6,
@@ -215,36 +184,24 @@ export const STAGE2_CONTRACT_STEPS = [
 export const STAGE3_TYPECHECK_STEPS = [
   {
     index: 9,
-    name: "Type-check the app",
+    name: "Type-check workspace projects",
     command: "bunx",
     args: ["--no-install", "tsc", "-b"],
-  },
-  {
-    index: 10,
-    name: "Type-check app tests",
-    command: "bunx",
-    args: ["--no-install", "tsc", "-p", "apps/desktop/tsconfig.test.json"],
-  },
-  {
-    index: 11,
-    name: "Type-check scripts and tests",
-    command: "bunx",
-    args: ["--no-install", "tsc", "-p", "scripts/tsconfig.json"],
   },
 ];
 
 export const STAGE3_TS_TEST_STEP = {
-  index: 12,
+  index: 10,
   name: "Run TypeScript tests",
   command: "bun",
   args: ["test"],
 };
 
-const [RUST_CLIPPY_STEP, RUST_CLIPPY_PROD_STEP] = buildRustClippySteps();
+const [RUST_CLIPPY_STEP] = buildRustClippySteps();
 
-export { RUST_CLIPPY_PROD_STEP };
+export { RUST_CLIPPY_STEP };
 
-const TOTAL_LOGICAL_STEPS = 15;
+const TOTAL_LOGICAL_STEPS = 12;
 
 // Runs a single CI step asynchronously, optionally buffering output when running in parallel with another track.
 export function runStepAsync(step, { bufferOutput = true } = {}) {
@@ -386,7 +343,7 @@ async function runCli() {
 
   const useNextest = hasCargoNextest();
   console.log(
-    `\nStage 3/3: Running 3-way type-checks, TS tests, and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
+    `\nStage 3/3: Running workspace type-check, TS tests, and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
   );
 
   const tsTestPromise = runStepAsync(STAGE3_TS_TEST_STEP, {
@@ -398,11 +355,7 @@ async function runCli() {
     ),
   );
   const rustOutcomePromise = runTrackSequential(
-    [
-      RUST_CLIPPY_STEP,
-      RUST_CLIPPY_PROD_STEP,
-      ...buildRustTestSteps(useNextest),
-    ],
+    [RUST_CLIPPY_STEP, ...buildRustTestSteps(useNextest)],
     { bufferOutput: false },
   );
 

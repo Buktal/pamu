@@ -5,6 +5,12 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
 [dependencies]
 agent-client-protocol = { workspace = true, features = ["unstable_session_fork", "unstable_end_turn_token_usage"] }
 pamu-adapter-support = { path = "../support" }

@@ -1,5 +1,7 @@
 //! Unit tests for shared adapter failure sanitization, process spawning, process trees, and tool helpers.
 
+#![allow(clippy::too_many_lines)]
+
 mod failure {
     use pamu_provider_api::FailureCategory;
 

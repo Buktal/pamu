@@ -1,6 +1,6 @@
 # Agent Runtime 架构
 
-宿主无关核心容器 `core/` 的包职责、Provider 适配契约、编排机制与同级子系统边界。决策依据见 ADR 0001–0017，精确常数见 `docs/reference/`。
+宿主无关核心容器 `core/` 的包职责、Provider 适配契约、编排机制与同级子系统边界。决策依据见 ADR 0001–0018，精确常数见 `docs/reference/`。
 
 ## 包边界
 

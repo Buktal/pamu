@@ -5,6 +5,12 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
 [dependencies]
 pamu-adapter-support = { path = "../adapters/support" }
 pamu-provider-api = { path = "../provider-api" }

@@ -2,6 +2,8 @@
 //! Calls `TS::export` per type into `packages/contracts/provider.ts` (never `export_all`)
 //! so cross-crate workspace test runs never truncate sibling contract files.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{
     collections::BTreeSet,
     fs,

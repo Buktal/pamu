@@ -3,6 +3,8 @@
 //! (never `export_all`) and generates `packages/contracts/constants.ts` from Rust single sources
 //! so cross-crate workspace test runs never truncate sibling contract files.
 
+#![allow(clippy::too_many_lines)]
+
 mod constants;
 
 use std::{

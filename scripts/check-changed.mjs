@@ -76,6 +76,7 @@ const FRONTEND_GLOBAL_FILES = new Set([
   "bun.lock",
   "bunfig.toml",
   "biome.json",
+  "commitlint.config.mjs",
   "tsconfig.json",
   "tsconfig.base.json",
   "tsconfig.node.json",
@@ -236,6 +237,10 @@ function applyChangedFile(scopes, file) {
       scopes.contractsSync = true;
       scopes.buildClaudeBridge = true;
       scopes.bridgeTests = true;
+      scopes.docsTests = true;
+    }
+    if (file === "apps/desktop/ui/lib/shortcuts.ts") {
+      scopes.docsTests = true;
     }
     if (file === "DESIGN.md") scopes.scriptsTests = true;
     return;
@@ -260,6 +265,9 @@ function applyChangedFile(scopes, file) {
     scopes.fastStatic = true;
     scopes.rustFmt = true;
     if (rustRule.contracts) scopes.contractsSync = true;
+    if (file === "core/runtime/src/host_contracts/settings.rs") {
+      scopes.docsTests = true;
+    }
     if (rustRule.packages === null) {
       scopes.rustFullWorkspace = true;
     } else {
@@ -268,6 +276,7 @@ function applyChangedFile(scopes, file) {
     return;
   }
   if (file.startsWith("docs/") || file.endsWith(".md")) {
+    scopes.fastStatic = true;
     scopes.docsTests = true;
   }
 }
@@ -303,7 +312,7 @@ function appendTypeScriptSteps(scopes, add) {
     add("Type-check scripts and tests", "bunx", [
       "--no-install",
       "tsc",
-      "-p",
+      "-b",
       "scripts/tsconfig.json",
     ]);
   }
@@ -323,11 +332,7 @@ function appendTypeScriptSteps(scopes, add) {
       ]);
     }
     if (!scopes.scriptsTests && scopes.docsTests) {
-      add("Verify docs and release invariants", "bun", [
-        "test",
-        "scripts/test/early-preview-docs.test.ts",
-        "scripts/test/release-scripts.test.ts",
-      ]);
+      add("Verify docs and release invariants", "bun", ["run", "test:docs"]);
     }
   }
 }
@@ -399,9 +404,7 @@ export function planChangedChecks(changedFiles, { useNextest = true } = {}) {
         clippyStep.args,
       );
     }
-    for (const testStep of buildRustTestSteps(useNextest, targetFlags, {
-      includeDocTests: scopes.rustFullWorkspace,
-    })) {
+    for (const testStep of buildRustTestSteps(useNextest, targetFlags)) {
       pushStep(cargoSteps, testStep.name, testStep.command, testStep.args);
     }
   }

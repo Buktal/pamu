@@ -1,0 +1,20 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "schedule": ["before 06:00 on monday"],
+  "packageRules": [
+    {
+      "description": "Group SHA-pinned GitHub Actions updates into a single weekly PR.",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "pinDigests": true
+    },
+    {
+      "description": "Automatically refresh the pinned GHCR CI container digest.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/buktal/pamu-ci"],
+      "pinDigests": true,
+      "automerge": false
+    }
+  ]
+}

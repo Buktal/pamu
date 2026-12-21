@@ -1,6 +1,7 @@
 //! Unit tests for remote URL parsing, credential redaction, compare URL generation,
 //! CI check deduplication/rollup/sorting, `gh` CLI JSON/text parsing, and bounded subprocess execution.
 #![allow(clippy::disallowed_methods)]
+#![allow(clippy::too_many_lines)]
 
 use std::{
     sync::{

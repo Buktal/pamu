@@ -1,5 +1,6 @@
 //! Unit tests for the Antigravity adapter auth, discovery, environment, profile, and version cache.
 #![allow(clippy::disallowed_methods)]
+#![allow(clippy::too_many_lines)]
 
 mod auth {
     use std::{process::Stdio, time::Duration};

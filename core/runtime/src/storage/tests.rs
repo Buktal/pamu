@@ -2,6 +2,8 @@
 //! `STRICT` / `WITHOUT ROWID`, composer draft bounds/LRU, startup reconciliation, worktree lookups,
 //! checkpoints, pull requests, and FTS5 triggers.
 
+#![allow(clippy::too_many_lines)]
+
 impl super::Store {
     /// Reads the current SQLite `PRAGMA auto_vacuum` mode value for storage tests.
     fn auto_vacuum_mode(&self) -> Result<i64, crate::RuntimeError> {

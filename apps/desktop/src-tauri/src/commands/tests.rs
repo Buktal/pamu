@@ -1,5 +1,7 @@
 //! Unit tests for desktop host IPC commands (`entry`, `shell`, `dialogs`, `terminal`, and `ipc_glue_and_state_injection_tests`).
 
+#![allow(clippy::too_many_lines)]
+
 mod entry_tests {
     use std::{
         io,

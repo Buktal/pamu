@@ -1,5 +1,5 @@
 /**
- * Shared filesystem helpers and Rust lexical/baseline parsers for bidirectional
+ * Shared filesystem helpers and Rust lexical helpers for bidirectional
  * contract and IPC symmetry checks.
  *
  * Mirrored Rust sources:
@@ -7,8 +7,6 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-
-export const RUST_INSTANCES_REL = "core/provider-api/src/instances/mod.rs";
 
 export const DRIVER_VARIANT_TO_KEY = {
   Claude: "claude",
@@ -42,11 +40,6 @@ export function walkMatchingFiles(dir, predicate, skipDirNames) {
     }
   }
   return results;
-}
-
-// Converts a Rust `snake_case` field identifier into its `camelCase` TypeScript contract key.
-function snakeToCamel(name) {
-  return name.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
 }
 
 // Returns a blanked replacement string that preserves every newline character in `slice`.
@@ -221,97 +214,4 @@ export function extractRegisteredRustCommands(libSource) {
   }
 
   return { commands, duplicates, missingMacro: false };
-}
-
-// Evaluates a simple Rust literal expression used in `ProviderCapabilities` constants.
-function parseRustCapabilityValue(rawExpr, mibValue) {
-  const expr = rawExpr.trim();
-  if (expr === "true") return true;
-  if (expr === "false") return false;
-  if (expr === "None") return null;
-
-  const someMatch = expr.match(/^Some\((.+)\)$/);
-  if (someMatch) {
-    const inner = someMatch[1].trim();
-    const multMatch = inner.match(/^(\d[\d_]*)\s*\*\s*MIB$/);
-    if (multMatch) {
-      return Number(multMatch[1].replaceAll("_", "")) * mibValue;
-    }
-    if (/^\d[\d_]*$/.test(inner)) {
-      return Number(inner.replaceAll("_", ""));
-    }
-  }
-  throw new Error(`Unsupported Rust capability value expression: ${rawExpr}`);
-}
-
-// Extracts Rust single-source driver accent colors and baseline capabilities from `instances/mod.rs`.
-export function parseRustDriverBaselines(source) {
-  const cleaned = stripRustCommentsAndStrings(source);
-  const mibValue = 1024 * 1024;
-
-  const accentBlock = cleaned.match(
-    /fn\s+default_accent_color\s*\(\s*self\s*\)\s*->\s*ProviderAccentColor\s*\{\s*match\s+self\s*\{([\s\S]*?)\}\s*\}/,
-  );
-  if (!accentBlock) {
-    throw new Error(
-      `Could not locate ProviderDriverKind::default_accent_color in ${RUST_INSTANCES_REL}`,
-    );
-  }
-
-  const accents = {};
-  for (const match of accentBlock[1].matchAll(
-    /Self::(\w+)\s*=>\s*ProviderAccentColor::(\w+)/g,
-  )) {
-    const driverKey = DRIVER_VARIANT_TO_KEY[match[1]];
-    if (!driverKey) {
-      throw new Error(
-        `Unknown ProviderDriverKind variant "${match[1]}" in default_accent_color`,
-      );
-    }
-    accents[driverKey] = match[2].toLowerCase();
-  }
-
-  const constCapsByName = new Map();
-  for (const match of cleaned.matchAll(
-    /const\s+([A-Z0-9_]+)\s*:\s*ProviderCapabilities\s*=\s*ProviderCapabilities\s*\{([\s\S]*?)\};/g,
-  )) {
-    const caps = {};
-    for (const field of match[2].matchAll(/([a-z0-9_]+)\s*:\s*([^,\n}]+)/g)) {
-      caps[snakeToCamel(field[1])] = parseRustCapabilityValue(
-        field[2],
-        mibValue,
-      );
-    }
-    constCapsByName.set(match[1], caps);
-  }
-
-  const baselineBlock = cleaned.match(
-    /fn\s+baseline_capabilities\s*\(\s*self\s*\)\s*->\s*ProviderCapabilities\s*\{\s*match\s+self\s*\{([\s\S]*?)\}\s*\}/,
-  );
-  if (!baselineBlock) {
-    throw new Error(
-      `Could not locate ProviderDriverKind::baseline_capabilities in ${RUST_INSTANCES_REL}`,
-    );
-  }
-
-  const capabilities = {};
-  for (const match of baselineBlock[1].matchAll(
-    /Self::(\w+)\s*=>\s*([A-Z0-9_]+)/g,
-  )) {
-    const driverKey = DRIVER_VARIANT_TO_KEY[match[1]];
-    if (!driverKey) {
-      throw new Error(
-        `Unknown ProviderDriverKind variant "${match[1]}" in baseline_capabilities`,
-      );
-    }
-    const parsedCaps = constCapsByName.get(match[2]);
-    if (!parsedCaps) {
-      throw new Error(
-        `Missing ProviderCapabilities constant "${match[2]}" referenced by Self::${match[1]}`,
-      );
-    }
-    capabilities[driverKey] = parsedCaps;
-  }
-
-  return { accents, capabilities };
 }

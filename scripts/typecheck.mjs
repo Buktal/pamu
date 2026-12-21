@@ -1,7 +1,6 @@
 /**
- * Runs all three workspace TypeScript type-check projects (app + Vite config via `tsc -b`,
- * desktop tests, and scripts/tests) in parallel, buffering per-project output so every
- * TypeScript error across the entire workspace is surfaced in a single pass.
+ * Runs the unified workspace TypeScript project-reference build (`tsc -b` covering contracts,
+ * desktop app, desktop tests, Vite config, and scripts/tests) in a single incremental pass.
  */
 import path from "node:path";
 import process from "node:process";

@@ -3,6 +3,8 @@
 //! terminates live PTY shells or subprocesses spawned concurrently by sibling integration modules
 //! when running under `cargo test --workspace`.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{fs, path::Path, time::Duration};
 
 use pamu_adapter_support::process::reclaim_all_managed_processes;

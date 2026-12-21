@@ -1,5 +1,7 @@
 //! Single integration test binary entry point for `runtime`.
 
+#![allow(clippy::too_many_lines)]
+
 mod attachments;
 mod capacity;
 mod catalog;

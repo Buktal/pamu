@@ -6,7 +6,7 @@ pre-commit:
   parallel: true
   commands:
     biome:
-      glob: "*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css}"
+      glob: "*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css,md}"
       run: ./node_modules/.bin/biome check --error-on-warnings --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
     design-tokens:
       glob:
@@ -45,7 +45,12 @@ pre-commit:
       run: node scripts/check-contracts-symmetry.mjs
     rustfmt:
       glob: "*.rs"
-      run: cargo fmt --all --check
+      run: rustfmt --edition 2024 --check {staged_files}
+
+commit-msg:
+  commands:
+    commitlint:
+      run: ./node_modules/.bin/commitlint --edit {1}
 
 pre-push:
   commands:

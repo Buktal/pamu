@@ -1,5 +1,7 @@
 //! Unit tests for the Claude adapter environment and probe helpers.
 
+#![allow(clippy::too_many_lines)]
+
 mod node_version {
     use crate::is_supported_node_version;
 

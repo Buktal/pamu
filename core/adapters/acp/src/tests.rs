@@ -1,5 +1,6 @@
 //! Unit tests for the generic ACP adapter catalog, flavor policy, and permission handling.
 #![allow(clippy::disallowed_methods)]
+#![allow(clippy::too_many_lines)]
 
 mod catalog {
     use pamu_provider_api::{AcpInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderSettings};

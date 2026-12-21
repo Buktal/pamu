@@ -1,5 +1,7 @@
 //! White-box runtime tests that assert internal SQLite write-transaction coalescing counts.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{path::Path, time::Duration};
 
 use tokio::time::timeout;

@@ -1,6 +1,8 @@
 //! Unit tests for workspace extension declaration digests, URL redaction, and `ExternalMcpResolver`
 //! host-independent memory hydration + global redaction integration.
 
+#![allow(clippy::too_many_lines)]
+
 use pamu_provider_api::{
     ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
     ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,

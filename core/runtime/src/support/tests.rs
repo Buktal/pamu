@@ -1,5 +1,7 @@
 //! Unit tests for foundational atomic rename retry and UTC timestamp utilities.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{
     io::{self, ErrorKind},
     path::Path,

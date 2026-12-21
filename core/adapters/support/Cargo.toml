@@ -5,6 +5,12 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
 [dependencies]
 dunce = { workspace = true }
 humantime = { workspace = true }

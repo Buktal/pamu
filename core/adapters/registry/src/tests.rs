@@ -1,5 +1,7 @@
 //! Unit tests for the built-in and generic provider adapter registry.
 
+#![allow(clippy::too_many_lines)]
+
 mod catalog {
     use std::path::PathBuf;
 

@@ -1,5 +1,7 @@
 //! Unit tests for desktop host lifecycle (`startup`, `window`, `exit`, and `local_logs`).
 
+#![allow(clippy::too_many_lines)]
+
 /// Enforces one prepared data action, immediate overflow rejection, and shutdown admission closure.
 #[test]
 fn data_actions_are_single_flight_and_stop_during_shutdown() {

@@ -1,7 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "incremental": true,
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declarationDir": "../../node_modules/.cache/tsc/dts/desktop-test",
     "tsBuildInfoFile": "../../node_modules/.cache/tsc/desktop-test.tsbuildinfo",
     "lib": ["ES2020", "DOM"],
     "types": ["@types/bun", "vite/client"],
@@ -11,5 +14,9 @@
     },
     "jsx": "react-jsx"
   },
+  "references": [
+    { "path": "../../packages/contracts" },
+    { "path": "./tsconfig.json" }
+  ],
   "include": ["test/**/*.ts", "test/**/*.tsx"]
 }

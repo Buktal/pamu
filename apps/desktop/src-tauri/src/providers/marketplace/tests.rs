@@ -1,6 +1,8 @@
 //! Unit tests for marketplace primary CLI discovery, official-channel command guidance,
 //! and conservative semver comparison (ADR 0001).
 
+#![allow(clippy::too_many_lines)]
+
 use std::{collections::BTreeMap, env, fs};
 
 use pamu_agent_runtime::host_contracts::{

@@ -4,6 +4,8 @@
  * CLI flag validation, and reverse-dependency Cargo crate mapping.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import {
   classifyChangedScopes,
@@ -13,17 +15,41 @@ import {
 } from "../check-changed.mjs";
 
 describe("check-changed.mjs", () => {
-  test("runs only fast docs tests when only documentation files change", () => {
+  test("runs fast static gates and docs invariant tests when only documentation files change", () => {
     const { scopes, steps } = planChangedChecks([
       "docs/README.md",
       "docs/architecture/overview.md",
     ]);
+    expect(scopes.fastStatic).toBe(true);
     expect(scopes.docsTests).toBe(true);
     expect(scopes.frontendTypecheck).toBe(false);
     expect(scopes.rustFmt).toBe(false);
     expect(steps.map((s) => s.name)).toEqual([
+      "Fast static gates",
       "Verify docs and release invariants",
     ]);
+    const docsStep = steps.find(
+      (s) => s.name === "Verify docs and release invariants",
+    );
+    expect(docsStep?.args).toEqual(["run", "test:docs"]);
+    const pkg = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dir, "..", "..", "package.json"),
+        "utf8",
+      ),
+    ) as { scripts?: Record<string, string> };
+    expect(pkg.scripts?.["test:docs"]).toContain(
+      "scripts/test/early-preview-docs.test.ts",
+    );
+    expect(pkg.scripts?.["test:docs"]).toContain(
+      "scripts/test/docs-reference-sync.test.ts",
+    );
+    expect(pkg.scripts?.["test:docs"]).toContain(
+      "scripts/test/release-notes-and-templates.test.ts",
+    );
+    expect(pkg.scripts?.["test:docs"]).toContain(
+      "scripts/test/release-scripts.test.ts",
+    );
   });
 
   test("skips Rust completely for frontend UI changes", () => {
@@ -116,9 +142,19 @@ describe("check-changed.mjs", () => {
     ).toThrow(/Invalid --base Git ref/);
   });
 
-  test("classifies bunfig.toml as global frontend/test config", () => {
-    const scopes = classifyChangedScopes(["bunfig.toml"]);
-    expect(scopes.frontendTests).toBe(true);
-    expect(scopes.scriptsTests).toBe(true);
+  test("classifies bunfig.toml and commitlint.config.mjs as global frontend/test config and triggers docsTests on reference single-source edits", () => {
+    for (const file of ["bunfig.toml", "commitlint.config.mjs"]) {
+      const scopes = classifyChangedScopes([file]);
+      expect(scopes.frontendTests).toBe(true);
+      expect(scopes.scriptsTests).toBe(true);
+    }
+    for (const sourceFile of [
+      "apps/desktop/ui/lib/shortcuts.ts",
+      "packages/contracts/constants.ts",
+      "core/runtime/src/host_contracts/settings.rs",
+    ]) {
+      const scopes = classifyChangedScopes([sourceFile]);
+      expect(scopes.docsTests).toBe(true);
+    }
   });
 });

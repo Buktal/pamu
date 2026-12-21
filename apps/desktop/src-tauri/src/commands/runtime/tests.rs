@@ -1,5 +1,7 @@
 //! Unit tests for runtime IPC wire message serialization and execution settings patches.
 
+#![allow(clippy::too_many_lines)]
+
 use std::path::PathBuf;
 
 use pamu_agent_runtime::model::{

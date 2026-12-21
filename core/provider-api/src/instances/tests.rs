@@ -1,5 +1,7 @@
 //! Unit tests for provider instance contracts, secret safety, validation bounds, and config fingerprinting.
 
+#![allow(clippy::too_many_lines)]
+
 use super::*;
 use crate::ProviderSettings;
 

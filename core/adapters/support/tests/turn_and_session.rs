@@ -1,6 +1,8 @@
 //! Public API acceptance tests for `pamu-adapter-support` turn tracking, NDJSON request-response
 //! correlation, session channel wiring, and inline prompt attachment preparation.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{collections::VecDeque, fs, future::Future, time::Duration};
 
 use pamu_adapter_support::{

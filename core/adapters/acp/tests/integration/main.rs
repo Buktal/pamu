@@ -1,5 +1,7 @@
 //! Single integration test binary entry point for `acp`.
 
+#![allow(clippy::too_many_lines)]
+
 mod compaction;
 mod elicitation_and_settings;
 mod fork;

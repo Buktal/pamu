@@ -1,5 +1,7 @@
 //! Unit tests for secret redaction and path normalization helpers.
 
+#![allow(clippy::too_many_lines)]
+
 mod secrets {
     use super::super::*;
 

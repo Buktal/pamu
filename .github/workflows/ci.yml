@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
-  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,12 +17,18 @@ jobs:
     name: Detect changed scopes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       frontend: ${{ steps.filter.outputs.frontend }}
       rust: ${{ steps.filter.outputs.rust }}
       docs: ${{ steps.filter.outputs.docs }}
+      workflows: ${{ steps.filter.outputs.workflows }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -45,6 +49,7 @@ jobs:
               - 'bun.lock'
               - 'bunfig.toml'
               - 'biome.json'
+              - 'commitlint.config.mjs'
               - 'tsconfig*.json'
               - 'DESIGN.md'
               - '.github/**'
@@ -67,6 +72,39 @@ jobs:
             docs:
               - 'docs/**'
               - '*.md'
+            workflows:
+              - '.github/**'
+
+  workflow-lint:
+    name: Workflow Syntax & Security
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run actionlint
+        run: |
+          set -euo pipefail
+          ACTIONLINT_VERSION="1.7.12"
+          ACTIONLINT_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+          archive="${RUNNER_TEMP}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "${RUNNER_TEMP}" actionlint
+          "${RUNNER_TEMP}/actionlint"
+      - name: Run zizmor workflow security audit
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          inputs: .github/workflows
+          advanced-security: false
+          annotations: true
+          online-audits: false
 
   docs:
     name: Docs & Release Invariants
@@ -87,10 +125,19 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
+      - name: Check Markdown formatting and lint
+        run: bunx --no-install biome ci --error-on-warnings --reporter=github
       - name: Verify docs and release invariants
-        run: bun test scripts/test/early-preview-docs.test.ts scripts/test/release-scripts.test.ts
+        run: bun run test:docs
 
   frontend:
     name: Frontend & Static Checks
@@ -111,16 +158,23 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
       - name: Restore TypeScript incremental build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/tsc
-          key: tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/contracts/**', 'scripts/**') }}
+          key: tsc-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
-            tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'scripts/tsconfig.json') }}-
-            tsc-${{ runner.os }}-
+            tsc-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
+            tsc-v1-${{ runner.os }}-
       - name: Check formatting and lint
         id: biome
         continue-on-error: true
@@ -141,7 +195,7 @@ jobs:
         id: bridge
         continue-on-error: true
         run: bun run build:claude
-      - name: Type-check the app, scripts, and tests in parallel
+      - name: Type-check workspace projects
         id: typecheck
         continue-on-error: true
         run: bun run typecheck
@@ -169,81 +223,71 @@ jobs:
           exit "$failed"
 
   rust-lint:
-    name: Rust Format, Clippy & Contracts
+    name: Rust Format & Clippy
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
     defaults:
       run:
         shell: bash
     container:
-      image: ghcr.io/buktal/pamu-ci:latest
+      image: ghcr.io/buktal/pamu-ci:latest@sha256:d5cfc44b73efc1af19010ba14bb9395912d872a92a48982d166572c7dab006af
       options: --init
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install JavaScript dependencies and build Claude bridge
-        run: |
-          bun install --frozen-lockfile
-          bun run build:claude
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-rust-lint-v2
+          key: ci-rust-lint-v3
           cache-bin: false
           cache-on-failure: true
+      - name: Prepare Tauri resource stubs for Clippy
+        run: |
+          mkdir -p core/adapters/claude/bridge/dist apps/desktop/dist
+          : > core/adapters/claude/bridge/dist/claude-bridge.mjs
       - name: Check Rust formatting
         id: fmt
         continue-on-error: true
         run: cargo fmt --all --check
-      - name: Verify generated TypeScript contracts
-        id: contracts
-        continue-on-error: true
-        run: |
-          bun run build:contracts
-          if [[ -n "$(git status --porcelain -- packages/contracts)" ]]; then
-            git status --short -- packages/contracts
-            git diff -- packages/contracts
-            exit 1
-          fi
-      - name: Check Rust lints
+      - name: Check Rust lints (all targets, workspace lints)
         id: clippy
         continue-on-error: true
         run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
-      - name: Check Rust 100-line function limit
-        id: clippy_lines
-        continue-on-error: true
-        run: cargo clippy --locked --workspace --lib --bins --keep-going -- -D warnings -D clippy::too_many_lines
       - name: Summarize Rust lint checks
         if: ${{ !cancelled() && steps.fmt.outcome != 'skipped' }}
         run: |
           failed=0
-          check() {
-            if [[ "$2" != "success" ]]; then
-              echo "::error::Step failed: $1 (outcome: $2)"
-              failed=1
-            fi
-          }
-          check "Rust formatting" "${{ steps.fmt.outcome }}"
-          check "Generated TypeScript contracts" "${{ steps.contracts.outcome }}"
-          check "Rust lints (all targets)" "${{ steps.clippy.outcome }}"
-          check "Rust 100-line function limit" "${{ steps.clippy_lines.outcome }}"
+          if [[ "${{ steps.fmt.outcome }}" != "success" ]]; then
+            echo "::error::Step failed: Rust formatting (outcome: ${{ steps.fmt.outcome }})"
+            failed=1
+          fi
+          if [[ "${{ steps.clippy.outcome }}" != "success" ]]; then
+            echo "::error::Step failed: Rust lints (outcome: ${{ steps.clippy.outcome }})"
+            failed=1
+          fi
           exit "$failed"
 
   rust-test:
-    name: Rust Workspace & Doc Tests
+    name: Rust Workspace Tests & Contracts
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
     defaults:
       run:
         shell: bash
     container:
-      image: ghcr.io/buktal/pamu-ci:latest
+      image: ghcr.io/buktal/pamu-ci:latest@sha256:d5cfc44b73efc1af19010ba14bb9395912d872a92a48982d166572c7dab006af
       options: --init
       credentials:
         username: ${{ github.actor }}
@@ -253,23 +297,36 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies and build Claude bridge
         run: |
           bun install --frozen-lockfile
           bun run build:claude
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-rust-test-v2
+          key: ci-rust-test-v3
           cache-bin: false
           cache-on-failure: true
       - name: Run Rust workspace tests
         id: nextest
         continue-on-error: true
         run: cargo nextest run --locked --workspace --no-fail-fast
-      - name: Run Rust doc tests
-        id: doctest
+      - name: Verify generated TypeScript contracts are clean
+        id: contracts
+        if: ${{ !cancelled() && steps.nextest.outcome == 'success' }}
         continue-on-error: true
-        run: cargo test --locked --workspace --doc
+        run: |
+          if [[ -n "$(git status --porcelain -- 'packages/contracts/*.ts')" ]]; then
+            git status --short -- 'packages/contracts/*.ts'
+            git diff -- 'packages/contracts/*.ts'
+            exit 1
+          fi
       - name: Summarize Rust test checks
         if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         run: |
@@ -278,8 +335,8 @@ jobs:
             echo "::error::Rust workspace tests failed"
             failed=1
           fi
-          if [[ "${{ steps.doctest.outcome }}" != "success" ]]; then
-            echo "::error::Rust doc tests failed"
+          if [[ "${{ steps.contracts.outcome }}" == "failure" ]]; then
+            echo "::error::Generated TypeScript contracts out of sync with Rust single source"
             failed=1
           fi
           exit "$failed"
@@ -289,7 +346,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -315,62 +372,32 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-clippy-${{ matrix.platform }}-v2
+          key: ci-clippy-${{ matrix.platform }}-v3
           cache-on-failure: true
       - name: Prepare Tauri resource stubs for Clippy
         shell: bash
         run: |
           mkdir -p core/adapters/claude/bridge/dist apps/desktop/dist
           : > core/adapters/claude/bridge/dist/claude-bridge.mjs
-      - name: Check Rust lints (all targets)
-        id: clippy
-        continue-on-error: true
+      - name: Check Rust lints (all targets, workspace lints)
         run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
-      - name: Check Rust 100-line function limit
-        id: clippy_lines
-        continue-on-error: true
-        run: cargo clippy --locked --workspace --lib --bins --keep-going -- -D warnings -D clippy::too_many_lines
-      - name: Summarize cross-platform Clippy
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
-        shell: bash
-        run: |
-          failed=0
-          if [[ "${{ steps.clippy.outcome }}" != "success" ]]; then
-            echo "::error::Clippy all-targets failed on ${{ matrix.platform }}"
-            failed=1
-          fi
-          if [[ "${{ steps.clippy_lines.outcome }}" != "success" ]]; then
-            echo "::error::Clippy 100-line limit failed on ${{ matrix.platform }}"
-            failed=1
-          fi
-          exit "$failed"
 
   ci-gate:
     name: CI Gate
-    needs: [changes, docs, frontend, rust-lint, rust-test, rust-cross-clippy]
+    needs:
+      - changes
+      - workflow-lint
+      - docs
+      - frontend
+      - rust-lint
+      - rust-test
+      - rust-cross-clippy
     if: always()
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        shell: bash
     timeout-minutes: 5
     steps:
       - name: Verify all required or executed jobs passed
-        run: |
-          failed=0
-          for result in \
-            "changes:${{ needs.changes.result }}" \
-            "docs:${{ needs.docs.result }}" \
-            "frontend:${{ needs.frontend.result }}" \
-            "rust-lint:${{ needs.rust-lint.result }}" \
-            "rust-test:${{ needs.rust-test.result }}" \
-            "rust-cross-clippy:${{ needs.rust-cross-clippy.result }}"; do
-            name="${result%%:*}"
-            status="${result#*:}"
-            echo "${name}: ${status}"
-            if [[ "$status" != "success" && "$status" != "skipped" ]]; then
-              echo "::error::CI job '${name}' finished with status '${status}'"
-              failed=1
-            fi
-          done
-          exit "$failed"
+        uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          allowed-skips: workflow-lint,docs,frontend,rust-lint,rust-test,rust-cross-clippy

@@ -1,0 +1,7 @@
+# zizmor static security audit configuration for GitHub Actions workflows.
+# `release.yml` triggers only on protected `v*.*.*` tags or manual `workflow_dispatch`;
+# GitHub Actions isolates tag/default-branch caches from fork pull requests.
+rules:
+  cache-poisoning:
+    ignore:
+      - release.yml

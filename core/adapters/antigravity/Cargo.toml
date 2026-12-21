@@ -5,6 +5,12 @@ edition = "2024"
 license.workspace = true
 publish = false
 
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
 [dependencies]
 agent-client-protocol = { workspace = true }
 pamu-adapter-acp = { path = "../acp" }

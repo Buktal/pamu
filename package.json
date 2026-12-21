@@ -13,9 +13,9 @@
     "tauri:dev": "bun run --cwd apps/desktop tauri dev",
     "tauri:build": "bun run --cwd apps/desktop tauri build",
     "tauri": "bun run --cwd apps/desktop tauri",
-    "build": "tsc -b && bun run --cwd apps/desktop build",
+    "build": "tsc -b apps/desktop tsconfig.node.json && bun run --cwd apps/desktop build",
     "build:claude": "node scripts/build-claude-bridge.mjs",
-    "build:contracts": "node scripts/build-claude-bridge.mjs && cargo test --locked --workspace --lib export_bindings",
+    "build:contracts": "cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings",
     "check:changed": "node scripts/check-changed.mjs",
     "check:ci": "node scripts/check-ci.mjs",
     "check:contracts": "node scripts/check-contracts-symmetry.mjs",
@@ -26,16 +26,27 @@
     "lint": "biome check",
     "lint:fix": "biome check --write",
     "test": "bun test",
+    "test:docs": "bun test scripts/test/early-preview-docs.test.ts scripts/test/docs-reference-sync.test.ts scripts/test/release-notes-and-templates.test.ts scripts/test/release-scripts.test.ts",
     "typecheck": "node scripts/typecheck.mjs"
   },
   "dependencies": {},
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/brace-expansion": "^1.1.2",
     "@types/bun": "^1.4.4",
+    "@types/mdast": "^4.0.4",
     "@types/semver": "^7.8.0",
+    "brace-expansion": "^5.1.6",
     "lefthook": "^2.3.3",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "oxc-parser": "^0.163.0",
     "semver": "^7.8.6",
     "smol-toml": "^1.9.1",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "unist-util-visit": "^5.2.0"
   }
 }

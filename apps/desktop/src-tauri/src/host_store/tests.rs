@@ -1,5 +1,7 @@
 //! Unit tests for desktop host persistent storage (`settings` and `secrets`).
 
+#![allow(clippy::too_many_lines)]
+
 use std::{
     path::Path,
     sync::{Arc, OnceLock},

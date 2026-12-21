@@ -3,6 +3,7 @@
 //! & `read-tree HEAD` fallback, `.gitignore` & uncommitted nested repo handling, direct `before -> after`
 //! diff summaries, bounded 8 MiB diff truncation, and atomic batch ref deletion.
 #![allow(clippy::disallowed_methods)]
+#![allow(clippy::too_many_lines)]
 
 use std::{
     fs,

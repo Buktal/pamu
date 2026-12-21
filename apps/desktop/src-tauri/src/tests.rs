@@ -1,5 +1,7 @@
 //! Top-level desktop host assembly tests (native command handler registry and diagnostic bundle service).
 
+#![allow(clippy::too_many_lines)]
+
 mod command_registry_tests {
     use std::{
         collections::HashSet,

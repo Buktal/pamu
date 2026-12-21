@@ -2,6 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declarationDir": "../../node_modules/.cache/tsc/dts/desktop",
     "tsBuildInfoFile": "../../node_modules/.cache/tsc/desktop.tsbuildinfo",
     "lib": ["ES2020", "DOM"],
     "types": ["vite/client"],
@@ -11,5 +14,6 @@
     },
     "jsx": "react-jsx"
   },
-  "include": ["ui", "../../packages/contracts/*.ts"]
+  "references": [{ "path": "../../packages/contracts" }],
+  "include": ["ui"]
 }

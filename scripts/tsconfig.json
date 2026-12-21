@@ -1,7 +1,10 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "incremental": true,
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declarationDir": "../node_modules/.cache/tsc/dts/scripts",
     "tsBuildInfoFile": "../node_modules/.cache/tsc/scripts.tsbuildinfo",
     "lib": ["ES2022"],
     "types": ["@types/bun"],
@@ -10,5 +13,9 @@
       "@pamu/contracts": ["../packages/contracts/index.ts"]
     }
   },
+  "references": [
+    { "path": "../packages/contracts" },
+    { "path": "../apps/desktop" }
+  ],
   "include": ["./**/*.ts", "./**/*.mjs"]
 }

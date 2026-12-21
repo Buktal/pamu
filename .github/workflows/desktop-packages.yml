@@ -140,6 +140,13 @@ jobs:
         with:
           key: package-${{ matrix.target }}-v2
           cache-on-failure: true
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'core/adapters/claude/bridge/bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - name: Build native package
         working-directory: apps/desktop

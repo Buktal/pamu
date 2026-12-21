@@ -2,6 +2,8 @@
 //! strict whitelist enforcement, three-layer redaction, explicit LLM token-count allowlist,
 //! exact 10 MiB limit retention, chronological trimming of older logs, and atomic file replacement.
 
+#![allow(clippy::too_many_lines)]
+
 use std::{
     collections::BTreeMap,
     fs,
