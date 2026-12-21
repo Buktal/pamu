@@ -308,6 +308,10 @@ pub(crate) fn parse_safe_relative_path(raw: &str) -> Option<PathBuf> {
         if segment == ".." || is_git_metadata_name(segment) {
             return None;
         }
+        #[cfg(windows)]
+        if segment.contains(':') {
+            return None;
+        }
         clean.push(segment);
     }
 
@@ -334,16 +338,26 @@ pub(crate) fn contains_git_metadata_relative(canonical_root: &Path, resolved: &P
     let Ok(relative) = resolved.strip_prefix(canonical_root) else {
         #[cfg(windows)]
         {
-            let root_str = canonical_root.to_string_lossy().to_lowercase();
-            let res_str = resolved.to_string_lossy().to_lowercase();
-            if let Some(tail) = res_str.strip_prefix(&root_str) {
+            let root_str = dunce::simplified(canonical_root)
+                .to_string_lossy()
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_lowercase();
+            let res_str = dunce::simplified(resolved)
+                .to_string_lossy()
+                .replace('/', "\\")
+                .to_lowercase();
+            if let Some(tail) = res_str.strip_prefix(&root_str)
+                && (tail.is_empty() || tail.starts_with('\\'))
+            {
                 return tail
-                    .split(['\\', '/'])
+                    .split('\\')
                     .filter(|s| !s.is_empty())
                     .any(is_git_metadata_name);
             }
         }
-        return false;
+        // Fail closed when `resolved` cannot be stripped against `canonical_root`.
+        return true;
     };
     relative
         .components()

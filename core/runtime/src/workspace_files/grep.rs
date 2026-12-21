@@ -74,49 +74,23 @@ pub(crate) fn grep_workspace_files(
         let Ok(entry) = result else {
             continue;
         };
-        if entry.depth() == 0 {
+        let Some((target_path, relative_path)) = resolve_grep_entry(&canonical_root, &entry) else {
+            continue;
+        };
+        let Ok(file) = fs::File::open(&target_path) else {
+            continue;
+        };
+        let Ok(meta) = file.metadata() else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > WORKSPACE_PREVIEW_MAX_BYTES {
             continue;
         }
-        let Some(file_type) = entry.file_type() else {
-            continue;
-        };
-
-        let target_path = if file_type.is_symlink() {
-            let Ok(resolved) = dunce::canonicalize(entry.path()) else {
-                continue;
-            };
-            if !resolved.is_file()
-                || !is_within_canonical_root(&canonical_root, &resolved)
-                || contains_git_metadata_relative(&canonical_root, &resolved)
-            {
-                continue;
-            }
-            resolved
-        } else if file_type.is_file() {
-            entry.path().to_path_buf()
-        } else {
-            continue;
-        };
-
-        let Ok(meta) = fs::metadata(&target_path) else {
-            continue;
-        };
-        if meta.len() > WORKSPACE_PREVIEW_MAX_BYTES {
-            continue;
-        }
-
         if files_scanned >= WORKSPACE_GREP_MAX_FILES_SCANNED {
             truncated = true;
             break;
         }
         files_scanned += 1;
-
-        let Ok(rel_path) = entry.path().strip_prefix(&canonical_root) else {
-            continue;
-        };
-        let Some(relative_path) = to_posix_relative_path(rel_path) else {
-            continue;
-        };
 
         let mut sink = BoundedMatchSink {
             relative_path: &relative_path,
@@ -124,7 +98,11 @@ pub(crate) fn grep_workspace_files(
             max_results,
             truncated: &mut truncated,
         };
-        let _ = searcher.search_path(&matcher, &target_path, &mut sink);
+        let _ = searcher.search_reader(
+            &matcher,
+            std::io::Read::take(file, WORKSPACE_PREVIEW_MAX_BYTES),
+            &mut sink,
+        );
         if truncated {
             break;
         }
@@ -136,6 +114,34 @@ pub(crate) fn grep_workspace_files(
         truncated,
         files_scanned,
     })
+}
+
+/// Validates one walked entry against `canonical_root` and returns `(target_path, relative_path)`.
+fn resolve_grep_entry(
+    canonical_root: &Path,
+    entry: &ignore::DirEntry,
+) -> Option<(std::path::PathBuf, String)> {
+    if entry.depth() == 0 {
+        return None;
+    }
+    let file_type = entry.file_type()?;
+    let target_path = if file_type.is_symlink() {
+        let resolved = dunce::canonicalize(entry.path()).ok()?;
+        if !resolved.is_file()
+            || !is_within_canonical_root(canonical_root, &resolved)
+            || contains_git_metadata_relative(canonical_root, &resolved)
+        {
+            return None;
+        }
+        resolved
+    } else if file_type.is_file() {
+        entry.path().to_path_buf()
+    } else {
+        return None;
+    };
+    let rel_path = entry.path().strip_prefix(canonical_root).ok()?;
+    let relative_path = to_posix_relative_path(rel_path)?;
+    Some((target_path, relative_path))
 }
 
 /// `grep-searcher` sink collecting bounded UTF-8 line previews until `max_results` is reached.

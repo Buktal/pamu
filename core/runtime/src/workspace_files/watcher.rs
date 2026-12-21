@@ -21,8 +21,10 @@ use crate::{
 };
 
 use super::{
-    WorkspaceDirectoriesChangedEvent,
-    validate::{is_git_metadata_name, resolve_workspace_directory_path},
+    WorkspaceDirectoriesChangedEvent, WorkspaceFileIndexCache,
+    validate::{
+        canonicalize_workspace_root, is_git_metadata_name, resolve_workspace_directory_path,
+    },
 };
 
 /// Maximum number of requested non-recursive directory watches.
@@ -99,6 +101,7 @@ impl ActiveWatchSession {
     fn new(
         root: ResolvedExecutionRoot,
         events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
+        index_cache: Arc<Mutex<WorkspaceFileIndexCache>>,
     ) -> Result<Self, RuntimeError> {
         let pending = Arc::new(Mutex::new(PendingDirectories::default()));
         let wake = Arc::new(Notify::new());
@@ -115,12 +118,13 @@ impl ActiveWatchSession {
         let batch_wake = wake.clone();
         let batch_events = events.clone();
         let batch_root = root.clone();
+        let batch_index = index_cache.clone();
         let debouncer = new_observed_debouncer(
             WORKSPACE_DIR_WATCH_DEBOUNCE,
             raw_observer,
             move |result: DebounceEventResult| match result {
                 Ok(_) => {
-                    publish_changes(&batch_root, &batch_pending, &batch_events);
+                    publish_changes(&batch_root, &batch_pending, &batch_events, &batch_index);
                     batch_wake.notify_one();
                 }
                 Err(_) => {
@@ -137,6 +141,7 @@ impl ActiveWatchSession {
             pending.clone(),
             wake.clone(),
             events,
+            index_cache,
         ));
         Ok(Self {
             _worker: AbortOnDropHandle::new(worker),
@@ -193,31 +198,72 @@ impl ActiveWatchSession {
 /// Manages a single active execution root's bounded directory subscriptions.
 pub(crate) struct WorkspaceDirectoryWatcher {
     events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
+    index_cache: Arc<Mutex<WorkspaceFileIndexCache>>,
     active: Option<ActiveWatchSession>,
+    generation: u64,
+    shutting_down: bool,
 }
 
 impl WorkspaceDirectoryWatcher {
-    /// Creates an idle directory watcher with a bounded event sender.
-    pub(crate) fn new(events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>) -> Self {
+    /// Creates an idle directory watcher with a bounded event sender and linked index cache.
+    pub(crate) fn new(
+        events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
+        index_cache: Arc<Mutex<WorkspaceFileIndexCache>>,
+    ) -> Self {
         Self {
             events,
+            index_cache,
             active: None,
+            generation: 0,
+            shutting_down: false,
         }
+    }
+
+    /// Reserves a monotonic watch-sync generation so stale async requests cannot overwrite newer state.
+    pub(crate) fn begin_sync(&mut self) -> Option<u64> {
+        if self.shutting_down {
+            return None;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        Some(self.generation)
     }
 
     /// Releases native watches and cancels the maximum-wait task.
     pub(crate) fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.active = None;
+    }
+
+    /// Releases native watches for `workspace_id` when that workspace is removed.
+    pub(crate) fn clear_for_workspace(&mut self, workspace_id: uuid::Uuid) {
+        self.generation = self.generation.wrapping_add(1);
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.root.workspace_id == workspace_id)
+        {
+            self.active = None;
+        }
+    }
+
+    /// Permanently stops accepting watch installs during runtime shutdown and drops active handles.
+    pub(crate) fn shutdown(&mut self) {
+        self.shutting_down = true;
+        self.clear();
     }
 
     /// Resolves at most 64 requested paths and reconciles the active execution root.
     pub(crate) fn sync_watches_for_root(
         &mut self,
+        expected_generation: u64,
         root: Option<ResolvedExecutionRoot>,
         relative_dirs: &[String],
     ) -> Result<usize, RuntimeError> {
+        if self.shutting_down || self.generation != expected_generation {
+            return Ok(0);
+        }
         let Some(root) = root else {
-            self.clear();
+            self.active = None;
             return Ok(0);
         };
         let desired = resolve_watch_paths(&root.execution_path, relative_dirs)?;
@@ -227,8 +273,12 @@ impl WorkspaceDirectoryWatcher {
                     && active.root.execution_root_key == root.execution_root_key
                     && active.root.execution_path == root.execution_path => {}
             _ => {
-                self.clear();
-                self.active = Some(ActiveWatchSession::new(root, self.events.clone())?);
+                self.active = None;
+                self.active = Some(ActiveWatchSession::new(
+                    root,
+                    self.events.clone(),
+                    self.index_cache.clone(),
+                )?);
             }
         }
         let result = self
@@ -237,7 +287,7 @@ impl WorkspaceDirectoryWatcher {
             .expect("active root initialized")
             .sync_paths(desired);
         if result.is_err() {
-            self.clear();
+            self.active = None;
         }
         result
     }
@@ -248,9 +298,10 @@ fn resolve_watch_paths(
     root: &Path,
     requested: &[String],
 ) -> Result<HashMap<PathBuf, String>, RuntimeError> {
+    let canonical_root = canonicalize_workspace_root(root)?;
     let mut paths = HashMap::new();
     for relative_dir in requested.iter().take(MAX_WATCHED_DIRS) {
-        match resolve_workspace_directory_path(root, Some(relative_dir)) {
+        match resolve_workspace_directory_path(&canonical_root, Some(relative_dir)) {
             Ok(resolved) => {
                 paths.insert(resolved.canonical_path, resolved.relative_path);
             }
@@ -289,14 +340,19 @@ fn watch_key(path: &Path) -> String {
     normalize_identity_key(&dunce::simplified(path).to_string_lossy())
 }
 
-/// Publishes pending refresh labels once, allowing subscriptions to be absent while idle.
+/// Publishes pending refresh labels once and invalidates the linked workspace search index cache.
 fn publish_changes(
     root: &ResolvedExecutionRoot,
     pending: &Mutex<PendingDirectories>,
     events: &broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
+    index_cache: &Mutex<WorkspaceFileIndexCache>,
 ) {
     let relative_dirs = pending.lock().expect("lock poisoned").take_changes();
     if !relative_dirs.is_empty() {
+        index_cache
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_root(&root.execution_path);
         let _ = events.send(WorkspaceDirectoriesChangedEvent {
             workspace_id: root.workspace_id,
             worktree_path: root.worktree_path.clone(),
@@ -312,6 +368,7 @@ async fn run_max_wait(
     pending: Arc<Mutex<PendingDirectories>>,
     wake: Arc<Notify>,
     events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
+    index_cache: Arc<Mutex<WorkspaceFileIndexCache>>,
 ) {
     loop {
         let deadline = pending
@@ -322,7 +379,9 @@ async fn run_max_wait(
         match deadline {
             Some(deadline) => tokio::select! {
                 _ = wake.notified() => {}
-                _ = tokio::time::sleep_until(deadline) => publish_changes(&root, &pending, &events),
+                _ = tokio::time::sleep_until(deadline) => {
+                    publish_changes(&root, &pending, &events, &index_cache)
+                }
             },
             None => wake.notified().await,
         }

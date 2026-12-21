@@ -132,6 +132,7 @@ impl AttachmentManager {
         for turn in turns.iter_mut() {
             for att in &mut turn.attachments {
                 if !is_safe_attachment_id(&att.id) {
+                    att.claimed_path = None;
                     continue;
                 }
                 if let Some(existing_dest) = cloned_paths.get(&att.id) {
@@ -140,6 +141,7 @@ impl AttachmentManager {
                 }
                 let src = source_dir.join(&att.id);
                 if !src.is_file() {
+                    att.claimed_path = None;
                     continue;
                 }
                 if !child_dir_created {
@@ -186,10 +188,13 @@ fn verify_staged_requests(
     requested: &[TurnAttachmentMeta],
 ) -> Result<Vec<VerifiedStaged>, RuntimeError> {
     let mut verified = Vec::with_capacity(requested.len());
+    let mut seen_ids = std::collections::HashSet::with_capacity(requested.len());
     let mut total_bytes = 0u64;
 
     for item in requested {
-        if !is_safe_attachment_id(&item.id) {
+        if !super::encoding::is_safe_staged_attachment_id(&item.id)
+            || !seen_ids.insert(item.id.as_str())
+        {
             return Err(RuntimeError::Attachment(
                 crate::error::AttachmentError::Invalid("无效的附件标识符".into()),
             ));
@@ -240,7 +245,18 @@ fn verify_staged_requests(
             .or_else(|| {
                 item.thumbnail_data_url
                     .as_ref()
-                    .filter(|url| url.len() <= (MAX_INLINE_THUMBNAIL_BYTES as usize * 2))
+                    .filter(|url| {
+                        url.len() <= (MAX_INLINE_THUMBNAIL_BYTES as usize * 2)
+                            && matches!(
+                                url.split_once(";base64,").map(|(prefix, _)| prefix),
+                                Some(
+                                    "data:image/png"
+                                        | "data:image/jpeg"
+                                        | "data:image/gif"
+                                        | "data:image/webp"
+                                )
+                            )
+                    })
                     .cloned()
             });
 

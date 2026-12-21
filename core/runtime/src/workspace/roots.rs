@@ -113,8 +113,8 @@ pub(crate) fn resolve_validated_execution_root(
         let execution_root_key = normalize_identity_key(&canonical_main.to_string_lossy());
         return Ok(ResolvedExecutionRoot {
             workspace_id,
-            workspace_path: workspace_main_path.clone(),
-            execution_path: workspace_main_path,
+            workspace_path: workspace_main_path,
+            execution_path: canonical_main,
             worktree_path: None,
             execution_root_key,
         });

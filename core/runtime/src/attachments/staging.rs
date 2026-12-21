@@ -150,7 +150,7 @@ fn normalize_staged_id(requested: Option<String>) -> Result<String, RuntimeError
         }
         _ => format!("pending-{}", Uuid::new_v4()),
     };
-    if !is_safe_attachment_id(&id) {
+    if !super::encoding::is_safe_staged_attachment_id(&id) {
         return Err(RuntimeError::Attachment(
             crate::error::AttachmentError::Invalid("无效的暂存附件标识符".into()),
         ));
@@ -236,7 +236,6 @@ fn stage_once(
     }
 
     // Replace any previous staged copy of the same ID atomically on rename with Windows lock retry.
-    remove_if_exists(&final_path);
     if let Err(err) = rename_with_retry(&part_path, &final_path) {
         remove_if_exists(&part_path);
         return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
@@ -251,7 +250,7 @@ fn stage_once(
         thumbnail_data_url: staged.thumbnail_data_url.clone(),
     };
     if let Ok(json) = serde_json::to_vec(&sidecar) {
-        let _ = fs::write(&sidecar_path, json);
+        let _ = crate::support::fs_atomic::write_bytes_atomic(&sidecar_path, &json);
     }
 
     if cancel.load(Ordering::Acquire) {
@@ -279,7 +278,7 @@ fn stage_local_file(
     part_path: &Path,
     cancel: &AtomicBool,
 ) -> Result<StagedPartMeta, RuntimeError> {
-    let meta = fs::metadata(source_path).map_err(|err| match err.kind() {
+    let mut reader = File::open(source_path).map_err(|err| match err.kind() {
         ErrorKind::NotFound => RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
             "所选文件不存在或已被移走".into(),
         )),
@@ -288,6 +287,7 @@ fn stage_local_file(
         ),
         _ => RuntimeError::Storage(crate::error::StorageError::Io(err)),
     })?;
+    let meta = reader.metadata()?;
     if !meta.is_file() {
         return Err(RuntimeError::Attachment(
             crate::error::AttachmentError::Invalid("仅支持添加常规文件作为附件".into()),
@@ -298,16 +298,6 @@ fn stage_local_file(
             crate::error::AttachmentError::SizeLimitExceeded,
         ));
     }
-
-    let mut reader = File::open(source_path).map_err(|err| match err.kind() {
-        ErrorKind::PermissionDenied => RuntimeError::Attachment(
-            crate::error::AttachmentError::Invalid("所选文件不可读".into()),
-        ),
-        ErrorKind::NotFound => RuntimeError::Attachment(crate::error::AttachmentError::Invalid(
-            "所选文件不存在或已被移走".into(),
-        )),
-        _ => RuntimeError::Storage(crate::error::StorageError::Io(err)),
-    })?;
     let mut writer = File::create(part_path)?;
     let mut buf = vec![0u8; COPY_CHUNK_BYTES];
     let mut head = Vec::with_capacity(64);
@@ -371,6 +361,21 @@ fn stage_inline_bytes(
     if cancel.load(Ordering::Acquire) {
         return Err(RuntimeError::Attachment(
             crate::error::AttachmentError::Cancelled,
+        ));
+    }
+    let raw_payload = data_base64
+        .trim()
+        .split_once(";base64,")
+        .map_or(data_base64.trim(), |(_, rest)| rest);
+    let max_b64_chars = (MAX_TURN_ATTACHMENTS_TOTAL_BYTES as usize).div_ceil(3) * 4;
+    if raw_payload
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .count()
+        > max_b64_chars
+    {
+        return Err(RuntimeError::Attachment(
+            crate::error::AttachmentError::SizeLimitExceeded,
         ));
     }
     let decoded = decode_base64(data_base64)

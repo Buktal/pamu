@@ -289,9 +289,12 @@ pub fn verify_linked_git_worktree(
     let main_common_key = normalize_identity_key(&main_common_dir.to_string_lossy());
 
     let (wt_toplevel, wt_git_dir) = find_git_toplevel_and_dir(&canonical_candidate)?;
-    // A linked worktree MUST have a `.git` file (never a `.git/` directory) and differ from main toplevel.
+    // A linked worktree MUST have a regular non-symlink `.git` file (never a symlink or `.git/` directory).
     let wt_dot_git = wt_toplevel.join(".git");
-    if !wt_dot_git.is_file() {
+    let wt_dot_git_meta = fs::symlink_metadata(&wt_dot_git).ok()?;
+    if crate::support::fs_atomic::is_symlink_or_reparse_point(&wt_dot_git_meta)
+        || !wt_dot_git_meta.file_type().is_file()
+    {
         return None;
     }
     if normalize_identity_key(&wt_toplevel.to_string_lossy())
@@ -322,9 +325,9 @@ pub fn verify_linked_git_worktree(
         wt_toplevel.clone()
     } else {
         let expected_subdir = wt_toplevel.join(workspace_subpath);
-        let canonical_expected = dunce::canonicalize(&expected_subdir)
-            .ok()
-            .filter(|path| path.is_dir())?;
+        let canonical_expected = dunce::canonicalize(&expected_subdir).ok().filter(|path| {
+            path.is_dir() && pamu_provider_api::util::is_within_canonical_root(&wt_toplevel, path)
+        })?;
         let candidate_key = normalize_identity_key(&canonical_candidate.to_string_lossy());
         let toplevel_key = normalize_identity_key(&wt_toplevel.to_string_lossy());
         let expected_key = normalize_identity_key(&canonical_expected.to_string_lossy());
@@ -380,6 +383,14 @@ fn resolve_git_common_dir(git_dir: &Path) -> Option<PathBuf> {
 /// Confirms `<wt_git_dir>/gitdir` exists and points back to `expected_dot_git`.
 fn verify_gitdir_backlink(wt_git_dir: &Path, expected_dot_git: &Path) -> bool {
     let backlink_file = wt_git_dir.join("gitdir");
+    let Ok(backlink_meta) = fs::symlink_metadata(&backlink_file) else {
+        return false;
+    };
+    if crate::support::fs_atomic::is_symlink_or_reparse_point(&backlink_meta)
+        || !backlink_meta.file_type().is_file()
+    {
+        return false;
+    }
     let Ok(raw) = fs::read_to_string(&backlink_file) else {
         return false;
     };

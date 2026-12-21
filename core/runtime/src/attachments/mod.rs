@@ -152,16 +152,33 @@ impl AttachmentManager {
             Some(tid) => self.thread_dir(tid).join(attachment_id),
             None => self.staged_dir().join(attachment_id),
         };
-        let meta = match fs::metadata(&path) {
-            Ok(meta) if meta.is_file() => meta,
-            Ok(_) => return Ok(None),
+        let sym_meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(RuntimeError::Storage(crate::error::StorageError::Io(err))),
         };
-        if meta.len() > MAX_ON_DEMAND_PREVIEW_BYTES {
+        if crate::support::fs_atomic::is_symlink_or_reparse_point(&sym_meta)
+            || !sym_meta.file_type().is_file()
+        {
             return Ok(None);
         }
-        let bytes = fs::read(&path)?;
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(RuntimeError::Storage(crate::error::StorageError::Io(err))),
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() > MAX_ON_DEMAND_PREVIEW_BYTES {
+            return Ok(None);
+        }
+        let mut bytes = Vec::with_capacity(meta.len().min(MAX_ON_DEMAND_PREVIEW_BYTES) as usize);
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(file, MAX_ON_DEMAND_PREVIEW_BYTES + 1),
+            &mut bytes,
+        )?;
+        if bytes.len() as u64 > MAX_ON_DEMAND_PREVIEW_BYTES {
+            return Ok(None);
+        }
         let mime = detect_mime_type(attachment_id, None, &bytes);
         if !is_native_inline_image(&mime) {
             return Ok(None);
@@ -192,6 +209,13 @@ impl AttachmentManager {
         let Ok(entries) = fs::read_dir(&staged_dir) else {
             return Ok(AttachmentSweepReport::default());
         };
+        let active_in_flight: std::collections::HashSet<String> = self
+            .in_flight
+            .lock()
+            .expect("lock poisoned")
+            .keys()
+            .cloned()
+            .collect();
         let now = SystemTime::now();
         let mut report = AttachmentSweepReport::default();
 
@@ -200,10 +224,9 @@ impl AttachmentManager {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if name.ends_with(META_SUFFIX) {
+            if let Some(stem) = name.strip_suffix(META_SUFFIX) {
                 // Remove orphaned sidecars whose backing staged file is already gone.
-                let stem = name.trim_end_matches(META_SUFFIX);
-                if !staged_dir.join(stem).exists() {
+                if !active_in_flight.contains(stem) && !staged_dir.join(stem).exists() {
                     remove_if_exists(&path);
                 }
                 continue;
@@ -216,13 +239,15 @@ impl AttachmentManager {
             }
             let modified = meta.modified().unwrap_or(now);
             let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
-            if name.ends_with(".part") {
-                if age >= part_ttl {
-                    remove_if_exists(&path);
+            if let Some(stem) = name.strip_suffix(".part") {
+                if !active_in_flight.contains(stem) && age >= part_ttl && remove_if_exists(&path) {
                     report.removed_parts += 1;
                 }
-            } else if name.starts_with("pending-") && age >= staged_ttl {
-                remove_if_exists(&path);
+            } else if name.starts_with("pending-")
+                && !active_in_flight.contains(name)
+                && age >= staged_ttl
+                && remove_if_exists(&path)
+            {
                 remove_if_exists(&staged_dir.join(format!("{name}{META_SUFFIX}")));
                 report.removed_staged += 1;
             }
@@ -239,7 +264,7 @@ fn prune_idle_semaphores_locked(map: &mut HashMap<String, Arc<Semaphore>>) {
     });
 }
 
-/// Removes a file path silently if it exists.
-pub(super) fn remove_if_exists(path: &Path) {
-    let _ = fs::remove_file(path);
+/// Removes a file path silently if it exists, returning `true` when deletion succeeded.
+pub(super) fn remove_if_exists(path: &Path) -> bool {
+    fs::remove_file(path).is_ok()
 }

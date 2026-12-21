@@ -121,12 +121,36 @@ pub(crate) fn safe_extension(file_name: &str, mime_type: &str) -> Option<String>
         .map(|ext| (*ext).to_string())
 }
 
-/// Validates that an attachment identifier contains only safe filename characters without traversal segments.
+/// Validates that an attachment identifier contains only safe filename characters without
+/// traversal segments, leading/trailing dots, or Windows reserved device names.
 pub(crate) fn is_safe_attachment_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && !id.contains("..")
-        && id
+    let bytes = id.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 128
+        || id.contains("..")
+        || !bytes[0].is_ascii_alphanumeric()
+        || !bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        || !id
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.')
+    {
+        return false;
+    }
+    sanitize_filename::sanitize_with_options(
+        id,
+        sanitize_filename::Options {
+            windows: true,
+            truncate: false,
+            replacement: "",
+        },
+    ) == id
+}
+
+/// Validates that a staged attachment identifier uses the `pending-` prefix and never collides
+/// with `.part` or `.meta.json` internal suffixes.
+pub(crate) fn is_safe_staged_attachment_id(id: &str) -> bool {
+    is_safe_attachment_id(id)
+        && id.starts_with("pending-")
+        && !id.ends_with(".part")
+        && !id.ends_with(super::META_SUFFIX)
 }

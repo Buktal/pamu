@@ -50,26 +50,51 @@ impl WorkspaceFilesService {
     /// Creates a `WorkspaceFilesService` resolving registered workspace IDs through `workspace_roots`.
     pub fn new(workspace_roots: WorkspaceRoots) -> Self {
         let (dir_events, _) = broadcast::channel(WORKSPACE_DIR_EVENT_CAPACITY);
+        let index = Arc::new(StdMutex::new(WorkspaceFileIndexCache::default()));
         let dir_watcher = Arc::new(StdMutex::new(WorkspaceDirectoryWatcher::new(
             dir_events.clone(),
+            index.clone(),
         )));
         Self {
             inner: Arc::new(WorkspaceFilesInner {
                 workspace_roots,
-                index: Arc::new(StdMutex::new(WorkspaceFileIndexCache::default())),
+                index,
                 dir_events,
                 dir_watcher,
             }),
         }
     }
 
-    /// Returns a weak shutdown callback clearing active OS directory watches without retaining a strong cycle.
+    /// Returns a weak shutdown callback stopping OS directory watches without retaining a strong cycle.
     pub(crate) fn weak_shutdown_callback(&self) -> impl Fn() + Send + Sync + 'static {
         let weak = Arc::downgrade(&self.inner);
         move || {
             if let Some(inner) = weak.upgrade() {
-                inner.dir_watcher.lock().expect("lock poisoned").clear();
+                inner.dir_watcher.lock().expect("lock poisoned").shutdown();
             }
+        }
+    }
+
+    /// Returns a weak workspace-removed callback releasing watches for the removed workspace and clearing stale search cache.
+    pub(crate) fn weak_workspace_removed_callback(
+        &self,
+    ) -> impl Fn(uuid::Uuid) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    + Send
+    + Sync
+    + 'static {
+        let weak = Arc::downgrade(&self.inner);
+        move |workspace_id| {
+            let weak = weak.clone();
+            Box::pin(async move {
+                if let Some(inner) = weak.upgrade() {
+                    inner
+                        .dir_watcher
+                        .lock()
+                        .expect("lock poisoned")
+                        .clear_for_workspace(workspace_id);
+                    inner.index.lock().expect("lock poisoned").clear();
+                }
+            })
         }
     }
 
@@ -227,6 +252,15 @@ impl WorkspaceFilesService {
         target: Option<ExecutionRoot>,
         relative_dirs: Vec<String>,
     ) -> Result<(), RuntimeError> {
+        let Some(generation) = self
+            .inner
+            .dir_watcher
+            .lock()
+            .expect("lock poisoned")
+            .begin_sync()
+        else {
+            return Ok(());
+        };
         let resolved = match target {
             Some(root) if !relative_dirs.is_empty() => Some(
                 self.inner
@@ -239,7 +273,7 @@ impl WorkspaceFilesService {
         let watcher = self.inner.dir_watcher.clone();
         tokio::task::spawn_blocking(move || {
             let mut guard = watcher.lock().expect("lock poisoned");
-            guard.sync_watches_for_root(resolved, &relative_dirs)?;
+            guard.sync_watches_for_root(generation, resolved, &relative_dirs)?;
             Ok(())
         })
         .await

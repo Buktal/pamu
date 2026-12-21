@@ -189,6 +189,9 @@ impl RuntimeServices {
         runtime.register_shutdown_hook(Arc::new(git.weak_shutdown_callback()));
         runtime.register_shutdown_hook(Arc::new(terminals.weak_shutdown_callback()));
         runtime.register_workspace_removed_hook(Arc::new(git.weak_workspace_removed_callback()));
+        runtime.register_workspace_removed_hook(Arc::new(
+            workspace_files.weak_workspace_removed_callback(),
+        ));
 
         Self {
             runtime,

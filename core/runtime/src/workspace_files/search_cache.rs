@@ -54,6 +54,19 @@ impl Default for WorkspaceFileIndexCache {
 }
 
 impl WorkspaceFileIndexCache {
+    /// Evicts any cached workspace file index for `root`.
+    pub(crate) fn invalidate_root(&mut self, root: &Path) {
+        self.indices.pop(root);
+        if let Ok(canonical) = canonicalize_workspace_root(root) {
+            self.indices.pop(&canonical);
+        }
+    }
+
+    /// Evicts all cached workspace file indexes (used on workspace removal or reset).
+    pub(crate) fn clear(&mut self) {
+        self.indices.clear();
+    }
+
     /// Searches one root, refreshing stale indexes and cached nonempty zero-hit queries.
     pub(crate) fn search(
         &mut self,

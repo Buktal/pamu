@@ -548,15 +548,6 @@ fn create_dir_link(target: &Path, link: &Path) -> bool {
         if std::os::windows::fs::symlink_dir(target, link).is_ok() {
             return true;
         }
-        std::process::Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                link.to_str().unwrap(),
-                target.to_str().unwrap(),
-            ])
-            .status()
-            .is_ok_and(|s| s.success())
+        junction::create(target, link).is_ok()
     }
 }

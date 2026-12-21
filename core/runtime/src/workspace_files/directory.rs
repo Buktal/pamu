@@ -61,7 +61,7 @@ pub(crate) fn list_workspace_directory_with_limit(
     let canonical_root = canonicalize_workspace_root(workspace_root)?;
     let target = resolve_workspace_directory_path(&canonical_root, relative_dir)?;
     let effective_limit = max_entries.max(1);
-    let gitignore = build_ancestor_gitignore(&canonical_root, &target.canonical_path);
+    let gitignores = build_ancestor_gitignores(&canonical_root, &target.canonical_path);
 
     let read_dir = fs::read_dir(&target.canonical_path).map_err(|_| {
         RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)
@@ -75,7 +75,7 @@ pub(crate) fn list_workspace_directory_with_limit(
         let Some(entry_item) = build_directory_entry(
             &canonical_root,
             &target.relative_path,
-            gitignore.as_ref(),
+            &gitignores,
             child_result,
         ) else {
             continue;
@@ -111,7 +111,7 @@ pub(crate) fn list_workspace_directory_with_limit(
 fn build_directory_entry(
     canonical_root: &Path,
     target_relative_path: &str,
-    gitignore: Option<&Gitignore>,
+    gitignores: &[Gitignore],
     child_result: std::io::Result<fs::DirEntry>,
 ) -> Option<WorkspaceDirectoryEntry> {
     let child = child_result.ok()?;
@@ -155,11 +155,7 @@ fn build_directory_entry(
     let is_dir = kind == WorkspaceReferenceKind::Directory;
     let hidden = name.starts_with('.');
     let ignored = is_common_ignored_entry(name, is_dir)
-        || gitignore.is_some_and(|matcher| {
-            matcher
-                .matched_path_or_any_parents(&child_path, is_dir)
-                .is_ignore()
-        });
+        || is_ignored_by_chain(gitignores, &child_path, is_dir);
 
     Some(WorkspaceDirectoryEntry {
         relative_path,
@@ -185,39 +181,70 @@ fn compare_directory_entries(
         .then_with(|| left.name.cmp(&right.name))
 }
 
-/// Loads `.git/info/exclude` and ancestor `.gitignore` files from `canonical_root` down to `target_dir`.
-fn build_ancestor_gitignore(canonical_root: &Path, target_dir: &Path) -> Option<Gitignore> {
-    let mut builder = GitignoreBuilder::new(canonical_root);
-    let mut loaded_any = false;
-
-    let info_exclude = canonical_root.join(".git").join("info").join("exclude");
-    if info_exclude.is_file() {
-        let _ = builder.add(&info_exclude);
-        loaded_any = true;
+/// Evaluates per-directory `.gitignore` matchers from deepest to shallowest using relative paths.
+fn is_ignored_by_chain(gitignores: &[Gitignore], child_path: &Path, is_dir: bool) -> bool {
+    for matcher in gitignores {
+        let Ok(relative) = child_path.strip_prefix(matcher.path()) else {
+            continue;
+        };
+        match matcher.matched_path_or_any_parents(relative, is_dir) {
+            ignore::Match::Ignore(_) => return true,
+            ignore::Match::Whitelist(_) => return false,
+            ignore::Match::None => {}
+        }
     }
+    false
+}
 
-    // Walk ancestor chain from root down to `target_dir` so nested `.gitignore` rules override parent rules.
-    let mut chain = Vec::new();
+/// Resolves `<git_common_dir>/info/exclude` for both regular repositories and linked worktrees.
+fn resolve_git_info_exclude(canonical_root: &Path) -> Option<std::path::PathBuf> {
+    let git_dir = crate::workspace::find_git_dir(canonical_root)?;
+    let commondir_file = git_dir.join("commondir");
+    let common_dir = if commondir_file.is_file() {
+        let raw = fs::read_to_string(&commondir_file).ok()?;
+        let trimmed = raw.trim();
+        let target = Path::new(trimmed);
+        let resolved = if target.is_absolute() {
+            target.to_path_buf()
+        } else {
+            git_dir.join(target)
+        };
+        dunce::canonicalize(&resolved).unwrap_or(resolved)
+    } else {
+        git_dir
+    };
+    let exclude = common_dir.join("info").join("exclude");
+    exclude.is_file().then_some(exclude)
+}
+
+/// Loads per-directory ancestor `.gitignore` files (anchored to their owning directory) and
+/// `<git_common_dir>/info/exclude`, ordered deepest-to-shallowest for proper override precedence.
+fn build_ancestor_gitignores(canonical_root: &Path, target_dir: &Path) -> Vec<Gitignore> {
+    let mut matchers = Vec::new();
     let mut current = Some(target_dir);
     while let Some(dir) = current {
-        chain.push(dir);
+        if !is_within_canonical_root(canonical_root, dir) {
+            break;
+        }
+        let gitignore_path = dir.join(".gitignore");
+        if gitignore_path.is_file() {
+            let mut builder = GitignoreBuilder::new(dir);
+            let _ = builder.add(&gitignore_path);
+            if let Ok(matcher) = builder.build() {
+                matchers.push(matcher);
+            }
+        }
         if dir == canonical_root {
             break;
         }
         current = dir.parent();
     }
-    chain.reverse();
-
-    for dir in chain {
-        let gitignore_path = dir.join(".gitignore");
-        if gitignore_path.is_file() {
-            let _ = builder.add(&gitignore_path);
-            loaded_any = true;
+    if let Some(info_exclude) = resolve_git_info_exclude(canonical_root) {
+        let mut builder = GitignoreBuilder::new(canonical_root);
+        let _ = builder.add(&info_exclude);
+        if let Ok(matcher) = builder.build() {
+            matchers.push(matcher);
         }
     }
-
-    if !loaded_any {
-        return None;
-    }
-    builder.build().ok()
+    matchers
 }

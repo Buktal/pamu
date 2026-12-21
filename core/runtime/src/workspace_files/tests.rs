@@ -246,25 +246,9 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
     if !link_created {
         #[cfg(windows)]
         {
-            let status = std::process::Command::new("cmd")
-                .args([
-                    "/C",
-                    "mklink",
-                    "/J",
-                    escape_dir_link.to_str().unwrap(),
-                    outside_dir.to_str().unwrap(),
-                ])
-                .status();
-            let cycle_status = std::process::Command::new("cmd")
-                .args([
-                    "/C",
-                    "mklink",
-                    "/J",
-                    cycle_link.to_str().unwrap(),
-                    workspace.to_str().unwrap(),
-                ])
-                .status();
-            if status.is_ok_and(|s| s.success()) && cycle_status.is_ok_and(|s| s.success()) {
+            let status = junction::create(&outside_dir, &escape_dir_link);
+            let cycle_status = junction::create(&workspace, &cycle_link);
+            if status.is_ok() && cycle_status.is_ok() {
                 let mut cache = WorkspaceFileIndexCache::default();
                 let found = cache.search(&workspace, "", false, None).unwrap();
                 assert!(
