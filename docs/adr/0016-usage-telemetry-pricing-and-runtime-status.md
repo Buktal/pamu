@@ -1,30 +1,20 @@
 # 应用内用量统计、动态模型定价与带内限流状态
 
-状态：已修订（收敛为纯 Pamu 实时事实源、远端流式动态定价与被动带内额度窗口）
+状态：已修订
 
-本地用量统计与运行状态闭环须围绕 Pamu 内真实执行记录提供精确账务汇总，采用不依赖客户端发版的远端动态模型定价与三态诚信成本估算，落地删线程不丢账的日用量滚存上界策略，并在界面明确区分缺记录/未知、额度耗尽与连接/认证故障，接通被动带内限流窗口与人工恢复入口。
+## 背景
 
-确立以下五项跨层架构决策：
+用量统计与运行状态需基于 Pamu 内真实执行记录提供精确账务汇总，以动态远端定价给出诚实成本估算，在删线程不丢账的前提下限制明细体积，并接通被动带内限流窗口与人工恢复入口。
 
-- **单一应用内事实表与零外部爬虫（`usage_records`）**：
-  - 彻底移除 15 分钟后台周期扫描器、4 家外部 CLI 私有日志解析器与游标表，消除非公开外部日志格式漂移、滚存重导翻倍及超长单行缓冲风险；
-  - 全部用量事实以 Pamu 内执行的真实线程轮次为唯一权威来源，统一落入 `agent.sqlite3` 的单一明细表 `usage_records`（增补 `workspace_id` 以支持按工作区聚合，1.0 单基线直接以 `turn_id` 为主键并删除冗余 `id`、`dedup_key`、`origin` 列）：6 家 Provider 适配器统一将上游用量归一化为五类非重叠 Token 分桶（`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_tokens`）、观测到的真实 `model_id`、可选实报费用 `reported_cost_nanodollars`（`INTEGER`）与耗时 `duration_ms`，在轮次终态幂等落库（同时持久化 `turns.model_id`）。
-- **两层动态模型定价目录（`models.dev` 缓存 + 三态诚信成本 + 每百万 Token 纳美元精度）**：
-  - 采用公开远端定价目录（`models.dev`）经强类型流式反序列化同步至 `<data_dir>/cache/model-pricing.json` 原子磁盘缓存（TTL **24 小时**、失败冷却 **60 秒**、单次超时 **15 秒**、复用全局共享唯一 `reqwest::Client` 并遵守全局出站代理）：**不随安装包维护静态兜底价表，1.0 阶段亦不引入用户手工价表覆盖表单**；
-  - 全部单条记录与聚合汇总严格遵守三态成本可信度（`CostConfidence`）：① **`known`（已知实报）**：优先采用 Provider 真实回报的非零有效费用；② **`estimated`（估算）**：无实报费用且命中定价目录时，按分项单价计算费用并单列缓存命中节省金额；③ **`unknown`（未知）**：首次纯离线未同步前、未收录模型或本地自定义模型时诚实标示为未知，**绝不伪装为 `$0`**；
-  - 明细表始终保留原始五类 Token 分桶与 `model_id`，远端定价更新同步后自动为待计算历史明细补算估算费用；**目录单价统一按「`i64` 纳美元 / 每 1M tokens」存储**（计算单条记录费用时经 `i128` 乘以对应 token 数后再整除 `1_000_000`），彻底杜绝低价模型按每 token 整数存储时的精度截断误差，账单聚合金额以整数纳美元（`i64`）累计。
-- **删线程保留统计、日用量滚存与索引化范围查询**：
-  - `usage_records.thread_id` 采用 `ON DELETE SET NULL`（同步留存 `thread_title_snapshot`），确保清理旧线程或删去历史对话时历史用量账单不蒸发；
-  - 明细表默认保留最近 **90 天**且受 **200,000 条**硬上限约束：超限时按本地自然日零点边界原子滚存至 `usage_daily_rollups`（按 `(date_local, workspace_id, provider, instance_id, model_id)` 聚合，金额存 `INTEGER` 纳美元并移除冗余 `origin`）并裁剪已滚存明细；
-  - 彻底拆分时间范围仪表盘查询与 365 天热力图查询，**禁止 SQL 对 `completed_at` 套 `date(...)` 函数绕过索引**，改为 Rust 侧用时间库算出本地时区起止毫秒区间 `[start_ms, end_ms)` 命中 `idx_usage_records_completed_at` B-Tree 范围索引，根除按日筛选全表扫描 20 万行缺陷。
-- **带内 `quota_windows` 接通、时区解析修复与禁止无人续跑**：
-  - **零轮询接通被动带内窗口**：实时捕获并持久化 Claude SDK `rate_limit_event` 与 Codex `account/rateLimits/updated` 返回的 `quota_windows` 剩余额度百分比与重置时间，经节流事件推送至前端；在「运行状态」页支持用户点击手动刷新时按需读取本地缓存（如 `.claude.json`）与执行 `agy usage --json`，严禁后台主动定时轮询与无人值守到点自动发消息续跑；
-  - **时间解析修复与故障分类恢复**：统一采用成熟时间库解析上游限流重置文本（修复本地时间误按 UTC 计算导致的非 UTC 时区倒计时偏差），界面严格区分缺记录/未知、额度耗尽（`rate_limit`）与连接/认证故障（`network` / `auth`），提供显式人工重试与切换实例入口。
-- **轻量可视化与显形容量上界**：
-  - 设置页「数据与统计 → 使用统计」通过 `React.lazy` 按需懒加载 shadcn 官方推荐图表库 `recharts` 渲染每日堆叠趋势图（不进入桌面冷启动主包），同时在输入框上下文环 Popover 下半区与会话内失败恢复条呈现相关摘要与恢复操作；
-  - 显形上界汇总：`usage_records` 保留 **90 天 / 200,000 条**；定价同步冷却 **60 秒**、缓存 TTL **24 小时**、请求超时 **15 秒**；按线程排行返回上限 Top **100**。
+## 决策
 
-## 权衡与后果
+- **单一应用内事实表（`usage_records`）**：不设 15 分钟后台扫描器、外部 CLI 私有日志解析器或游标表。全部事实仅源于 Pamu 内真实轮次，落入 `agent.sqlite3` 的 `usage_records`（含 `workspace_id`，以 `turn_id` 为主键，无冗余 `id`、`dedup_key`、`origin` 列）：6 家适配器统一归一化五类非重叠 Token 分桶（`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_tokens`）、真实 `model_id`、可选实报 `reported_cost_nanodollars`（`INTEGER`）与 `duration_ms`，轮次终态幂等落库（同步写入 `turns.model_id`）。
+- **动态模型定价与三态可信度**：从 `models.dev` 经流式反序列化同步至 `<data_dir>/cache/model-pricing.json` 原子缓存（TTL **24 小时**、失败冷却 **60 秒**、超时 **15 秒**、复用全局唯一 `reqwest::Client` 与出站代理）；无随包静态兜底价表，1.0 不设用户手工价表覆盖。三态 `CostConfidence`：`known`（非零有效实报）、`estimated`（命中目录分项估算并单列缓存节省金额）、`unknown`（首次离线未同步前、未收录或本地自定义模型，绝不伪装为 `$0`）。保留原始五类 Token 与 `model_id` 供定价更新后自动补算；单价按「`i64` 纳美元 / 每 1M tokens」存储，计算时经 `i128` 乘 token 数再整除 `1_000_000`，聚合金额以 `i64` 纳美元累计，消除低价模型截断误差。
+- **删线程保留、自然日滚存与索引化查询**：`usage_records.thread_id` 采用 `ON DELETE SET NULL`（保留 `thread_title_snapshot`），删线程不丢账单。明细保留最近 **90 天**且上限 **200,000 条**；超限按本地自然日零点原子滚存至 `usage_daily_rollups`（按 `(date_local, workspace_id, provider, instance_id, model_id)` 聚合，`INTEGER` 纳美元，无 `origin`）并裁剪已滚存明细。拆分时间范围仪表盘与 365 天热力图查询；禁止 SQL 对 `completed_at` 套 `date(...)` 绕过索引，改由 Rust 计算本地时区 `[start_ms, end_ms)` 命中 `idx_usage_records_completed_at` 范围索引。
+- **带内 `quota_windows` 与故障分类**：零轮询实时捕获并持久化 Claude SDK `rate_limit_event` 与 Codex `account/rateLimits/updated` 配额窗口并节流推送前端；「运行状态」页支持用户点击手动刷新时按需读取本地缓存（如 `.claude.json`）与执行 `agy usage --json`；禁止后台主动定时轮询与无人值守自动续跑。使用成熟时间库解析限流重置文本（修复非 UTC 时区倒计时偏差），界面严格区分缺记录/未知、`rate_limit`（额度耗尽）与 `network` / `auth`（连接/认证故障），提供显式人工重试与切换实例入口。
+- **可视化与上界**：设置页「数据与统计 → 使用统计」经 `React.lazy` 懒加载 `recharts` 每日堆叠趋势图（不进冷启动主包）；输入框上下文环 Popover 下半区与失败恢复条呈现摘要与恢复操作。上界：`usage_records` **90 天 / 200,000 条**；定价冷却 **60 秒** / TTL **24 小时** / 超时 **15 秒**；按线程排行 Top **100**。
 
-- 聚焦应用内真实执行的轮次事实源并移除外部 CLI 私有日志爬取后，彻底消除了跨四家非公开存储变动的脆弱解析、滚存翻倍缺陷与后台周期扫盘 I/O；代价是不统计用户在系统终端绕开 Pamu 单独执行 CLI 的用量。
-- 1.0 阶段不引入随包静态价表与用户手工单价覆盖表，降低了维护与配置复杂度；代价是首次纯离线前与未被 `models.dev` 收录的模型/本地免费模型暂显示 `unknown` 或按同名官方价估算，待联网同步自动补全（或在 1.1 按明确需求独立补充覆盖机制）。
+## 权衡
+
+- **收益**：消除外部私有日志格式漂移、滚存翻倍缺陷与后台周期扫盘 I/O；降低静态价表与覆盖表单维护成本。
+- **代价**：不统计用户在系统终端绕开 Pamu 单独执行 CLI 的用量；首次纯离线前与未收录/本地免费模型暂显示 `unknown` 或按同名官方价估算（待联网同步自动补全）。
