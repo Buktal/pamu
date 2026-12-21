@@ -183,6 +183,9 @@ impl ExternalLeaseReleaser for RuntimeGitWriteLeaseGate {
     fn release_async(&self, lease_id: Uuid) -> LeaseReleaseFuture<'_> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let _ = inner.tokio_handle.set(handle);
+            }
             let mut state = inner.state.lock().await;
             state.release_external_write_lease_and_promote(lease_id);
         })
@@ -195,13 +198,16 @@ impl ExternalLeaseReleaser for RuntimeGitWriteLeaseGate {
             return;
         }
         let inner = Arc::clone(&self.inner);
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if let Some(handle) = tokio::runtime::Handle::try_current()
+            .ok()
+            .or_else(|| self.inner.tokio_handle.get().cloned())
+        {
             handle.spawn(async move {
                 let mut state = inner.state.lock().await;
                 state.release_external_write_lease_and_promote(lease_id);
             });
         } else {
-            // Dropped on a non-Tokio thread while contended: block synchronously so the lease can never leak.
+            // Dropped on a non-Tokio thread while contended with no cached runtime: block synchronously so the lease can never leak.
             inner
                 .state
                 .blocking_lock()
@@ -239,6 +245,9 @@ impl GitWriteLeaseGate for RuntimeGitWriteLeaseGate {
     fn try_acquire(&self, scope_key: String) -> LeaseAcquireFuture<'_> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let _ = inner.tokio_handle.set(handle);
+            }
             let mut state = inner.state.lock().await;
             state.ensure_not_shutting_down()?;
             let lease_id = state

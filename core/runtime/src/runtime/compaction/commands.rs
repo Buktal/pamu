@@ -246,7 +246,15 @@ impl AgentRuntime {
         let prepared_mcps = self.prepare_session_mcp_servers(&record).await;
 
         let mut state = self.inner.state.lock().await;
-        let record = validate_compact_preconditions(&mut state, thread_id)?;
+        let fresh_record = validate_compact_preconditions(&mut state, thread_id)?;
+        if fresh_record.instance_id != record.instance_id
+            || fresh_record.worktree_path != record.worktree_path
+        {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::CommandConflict,
+            ));
+        }
+        let record = fresh_record;
         let effective_caps =
             self.effective_thread_capabilities(&state, thread_id, &runtime_settings, &*provider);
         if !effective_caps.compact {

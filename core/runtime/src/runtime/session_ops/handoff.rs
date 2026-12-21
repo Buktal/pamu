@@ -275,8 +275,24 @@ pub(crate) fn build_deterministic_handoff(
     let (carried_turn_count, omitted_turn_count, carried_text) = if selected.is_empty() {
         let fallback_idx = total - 1;
         let omitted = (total - 1) as u32;
-        let raw = format_transcript(&rendered, &BTreeSet::from([fallback_idx]), omitted);
-        (1, omitted, cap_utf8_bytes(&raw, effective_byte_cap))
+        let mut prefix = String::from(HANDOFF_OPEN_TAG);
+        if omitted > 0 {
+            prefix.push_str(&format!(
+                "[Note: {omitted} earlier/intermediate turn(s) omitted to fit context budget.]\n\n"
+            ));
+        }
+        let overhead = prefix.len().saturating_add(HANDOFF_CLOSE_TAG.len());
+        match effective_byte_cap.checked_sub(overhead) {
+            Some(body_cap) if body_cap > 0 => {
+                let capped_body = cap_utf8_bytes(&rendered[fallback_idx].rendered_block, body_cap);
+                (
+                    1,
+                    omitted,
+                    format!("{prefix}{capped_body}{HANDOFF_CLOSE_TAG}"),
+                )
+            }
+            _ => (0, total as u32, String::new()),
+        }
     } else {
         let carried = selected.len() as u32;
         let omitted = (total as u32).saturating_sub(carried);

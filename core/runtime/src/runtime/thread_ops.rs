@@ -2,7 +2,7 @@
 //! pin/unpin toggling, archive/restore lifecycle with read-only protection, delete impact previews,
 //! and safe single or batch hard deletion with active-turn teardown and page reclamation.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Weak};
 
 use uuid::Uuid;
 
@@ -17,7 +17,61 @@ use crate::{
     support::now_epoch_millis,
 };
 
-use super::{AgentRuntime, connection::teardown_provider_connection};
+use super::{AgentRuntime, connection::teardown_provider_connection, state::RuntimeInner};
+
+/// Cancellation-safe RAII guard ensuring `deleting_threads` entries and write leases are never
+/// leaked if a thread deletion future is dropped while awaiting off-lock provider teardown.
+struct DeletingThreadsGuard {
+    weak_inner: Weak<RuntimeInner>,
+    thread_ids: Vec<Uuid>,
+}
+
+impl DeletingThreadsGuard {
+    /// Arms cleanup for `thread_ids` until `disarm()` is called when deletion resumes under lock.
+    fn new(weak_inner: Weak<RuntimeInner>, thread_ids: Vec<Uuid>) -> Self {
+        Self {
+            weak_inner,
+            thread_ids,
+        }
+    }
+
+    /// Disarms the guard once the caller has re-acquired the runtime state mutex.
+    fn disarm(&mut self) {
+        self.thread_ids.clear();
+    }
+}
+
+impl Drop for DeletingThreadsGuard {
+    /// Cleans up `deleting_threads` and releases any held write leases on future cancellation.
+    fn drop(&mut self) {
+        if self.thread_ids.is_empty() {
+            return;
+        }
+        let Some(inner) = self.weak_inner.upgrade() else {
+            return;
+        };
+        let ids = std::mem::take(&mut self.thread_ids);
+        let cleanup = move |state: &mut super::state::State| {
+            for id in ids {
+                state.deleting_threads.remove(&id);
+                if state.write_leases.holds_lease(id) {
+                    state.release_write_lease_and_promote(id, None);
+                }
+            }
+        };
+        if let Ok(mut state) = inner.state.try_lock() {
+            cleanup(&mut state);
+        } else if let Some(handle) = tokio::runtime::Handle::try_current()
+            .ok()
+            .or_else(|| inner.tokio_handle.get().cloned())
+        {
+            handle.spawn(async move {
+                let mut state = inner.state.lock().await;
+                cleanup(&mut state);
+            });
+        }
+    }
+}
 
 /// Builds a `ThreadChange::ThreadMetadataUpdated` payload mirroring all live metadata fields of `thread`.
 fn metadata_update_change(thread: &Thread) -> ThreadChange {
@@ -96,36 +150,8 @@ impl AgentRuntime {
         thread_id: Uuid,
         permission_mode: PermissionMode,
     ) -> Result<Thread, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_thread_mutable(thread_id)?;
-        let existing = state
-            .store
-            .with_reader_sync(|store| store.thread(thread_id))?;
-        if existing.archived_at.is_some() {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
-            ));
-        }
-        let next_seq = state.current_seq(thread_id)? + 1;
-        let mut updated = state.store.with_writer_sync(|store| {
-            store.update_thread_execution_settings(
-                thread_id,
-                permission_mode,
-                existing.model_id.as_deref(),
-                existing.reasoning_effort.as_deref(),
-                next_seq,
-            )
-        })?;
-        if let Some(connection) = state.connections.get_mut(&thread_id)
-            && !connection.supports_hot_switch_permission
-            && connection.applied_permission_mode != permission_mode
-        {
-            connection.needs_restart = true;
-        }
-        state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
-        drop(state);
-        self.annotate_thread_instance_status(&mut updated);
-        Ok(updated)
+        self.set_thread_execution_settings(thread_id, Some(permission_mode), None, None)
+            .await
     }
 
     /// Updates a thread's persisted execution settings (permission mode, optional model and reasoning effort).
@@ -250,20 +276,23 @@ impl AgentRuntime {
                 || state.compactions.is_any_active(thread_id)
                 || state.compactions.has_queued(thread_id)
                 || state.compactions.has_post_compaction_turns(thread_id)
-                || state.compactions.is_promoting(thread_id);
+                || state.compactions.is_promoting(thread_id)
+                || state.has_active_subagents(thread_id);
             if has_live_work {
                 return Err(RuntimeError::Core(
                     crate::error::RuntimeCoreError::ActiveTurnCannotArchive,
                 ));
             }
 
+            let now_ms = now_epoch_millis();
             let next_seq = state.current_seq(thread_id)? + 1;
-            let updated = state.store.with_writer_sync(|store| {
-                store.archive_thread(thread_id, now_epoch_millis(), next_seq)
-            })?;
+            let updated = state
+                .store
+                .with_writer_sync(|store| store.archive_thread(thread_id, now_ms, next_seq))?;
             state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
 
             // Detach any idle provider connection so archived threads do not retain live child processes.
+            let _ = state.settle_connection_subagents(thread_id, now_ms);
             let idle = state
                 .connections
                 .remove(&thread_id)
@@ -424,12 +453,15 @@ impl AgentRuntime {
             (targets, skipped, connections)
         };
 
+        let mut delete_guard =
+            DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), target_ids.clone());
         for (active_turn, commands, closed) in detached_connections {
             teardown_provider_connection(active_turn, commands, closed).await;
         }
 
         let (reclaimed_pages, collected_refs) = {
             let mut state = self.inner.state.lock().await;
+            delete_guard.disarm();
             let mut refs = Vec::new();
             for &thread_id in &target_ids {
                 if let Ok(thread_refs) = state
@@ -569,6 +601,8 @@ impl AgentRuntime {
             }
         };
 
+        let mut delete_guard =
+            DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), vec![thread_id]);
         // Shut down the provider session outside the runtime mutex so its subprocess tree exits cleanly
         // before the write lease is handed off to the next FIFO waiter on the same workspace directory.
         if let Some((active_turn, commands, closed)) = active_connection {
@@ -577,6 +611,7 @@ impl AgentRuntime {
 
         let (reclaimed_pages, collected_refs) = {
             let mut state = self.inner.state.lock().await;
+            delete_guard.disarm();
             let refs = state
                 .store
                 .with_reader_sync(|store| store.collect_thread_checkpoint_refs(thread_id))

@@ -107,6 +107,7 @@ impl State {
         self.has_active_or_queued_turn(thread_id)
             || self.compactions.is_any_active(thread_id)
             || self.compactions.has_queued(thread_id)
+            || self.has_active_subagents(thread_id)
             || has_pending_interaction
     }
 }
@@ -363,6 +364,7 @@ impl AgentRuntime {
             .with_writer_sync(|store| store.apply_provider_switch(&switch_input, &handoff_input))?;
         updated_thread.instance_deleted = false;
 
+        let _ = state.settle_connection_subagents(request.thread_id, now_ms);
         if let Some(old_conn) = state.connections.remove(&request.thread_id) {
             tokio::spawn(teardown_provider_connection(
                 None,
@@ -390,7 +392,7 @@ impl State {
                 .with_reader_sync(|store| store.load_latest_pending_context_handoff(thread_id))
                 .ok()
                 .flatten()
-                .is_some()
+                .is_some_and(|record| !self.confirmed_handoff_ids.contains(&record.id))
     }
 
     /// Upserts one `TurnItem::Handoff` onto the active live turn, broadcasts `TurnItemUpserted`,
@@ -430,6 +432,7 @@ impl State {
                 .with_reader_sync(|store| store.load_latest_pending_context_handoff(thread_id))
                 .ok()
                 .flatten()
+                .filter(|record| !self.confirmed_handoff_ids.contains(&record.id))
                 .map(|record| PendingHandoff {
                     handoff_id: record.id,
                     from_instance_id: record.from_instance_id,
@@ -485,7 +488,7 @@ impl State {
             return;
         };
         let now_ms = now_epoch_millis();
-        let _ = self.store.with_writer_sync(|store| {
+        if let Err(err) = self.store.with_writer_sync(|store| {
             store.update_context_handoff_status(
                 thread_id,
                 pending.handoff_id,
@@ -493,7 +496,15 @@ impl State {
                 Some(turn_id),
                 Some(now_ms),
             )
-        });
+        }) {
+            log::warn!(
+                target: "pamu::runtime",
+                "Failed to persist delivered handoff {}: {}",
+                pending.handoff_id,
+                err.summary()
+            );
+            self.confirmed_handoff_ids.put(pending.handoff_id, ());
+        }
     }
 
     /// Settles an unconfirmed handoff on turn completion or re-stages it for retry if pre-start failed.
@@ -508,7 +519,7 @@ impl State {
         };
         if status == crate::model::TurnStatus::Completed {
             let now_ms = now_epoch_millis();
-            let _ = self.store.with_writer_sync(|store| {
+            if let Err(err) = self.store.with_writer_sync(|store| {
                 store.update_context_handoff_status(
                     thread_id,
                     pending.handoff_id,
@@ -516,7 +527,15 @@ impl State {
                     Some(turn_id),
                     Some(now_ms),
                 )
-            });
+            }) {
+                log::warn!(
+                    target: "pamu::runtime",
+                    "Failed to persist completed handoff {}: {}",
+                    pending.handoff_id,
+                    err.summary()
+                );
+                self.confirmed_handoff_ids.put(pending.handoff_id, ());
+            }
         } else {
             self.pending_handoffs.entry(thread_id).or_insert(pending);
         }

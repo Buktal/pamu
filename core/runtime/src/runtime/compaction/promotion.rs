@@ -181,7 +181,15 @@ pub(super) async fn finish_promoted_compaction_dispatch(
     let mut state = inner.state.lock().await;
     state.compactions.promoting.remove(&thread_id);
     promotion_guard.disarm();
-    if state.shutting_down || state.deleting_threads.contains(&thread_id) {
+    if state.deleting_threads.contains(&thread_id) {
+        return;
+    }
+    if state.shutting_down {
+        let _ = state.settle_queued_compaction_cancelled(
+            thread_id,
+            queued,
+            Some(crate::storage::INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
+        );
         return;
     }
     let Some(ValidatedCompactionDispatch {
@@ -263,11 +271,6 @@ async fn dispatch_promoted_post_compaction_turn(
             .workspace_binding(&prepared.runtime_settings)
             == WorkspaceBinding::Local
         && prepared.record.provider.server_url.is_none();
-    let prepared_mcps = crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(
-        &inner,
-        &prepared.record,
-    )
-    .await;
     let captured_before =
         if should_capture_before && let Some(hook) = prepared.checkpoint_hook.as_ref() {
             let workspace_id = prepared.record.workspace_id;
@@ -279,6 +282,11 @@ async fn dispatch_promoted_post_compaction_turn(
         } else {
             false
         };
+    let prepared_mcps = crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(
+        &inner,
+        &prepared.record,
+    )
+    .await;
     let mut state = inner.state.lock().await;
     let still_starting = !state.shutting_down
         && !state.deleting_threads.contains(&thread_id)
@@ -332,6 +340,47 @@ fn fail_promoted_post_compaction_turn(
     state.advance_compaction_or_post_queue(thread_id);
 }
 
+/// Validates thread liveness, shutdown state, and persisted `Queued` turn row before promotion.
+fn take_promotable_queued_turn(
+    state: &mut State,
+    thread_id: Uuid,
+    turn_id: Uuid,
+) -> Option<crate::model::Turn> {
+    if state.deleting_threads.contains(&thread_id) {
+        return None;
+    }
+    if state.shutting_down {
+        let _ = state.set_status(
+            thread_id,
+            turn_id,
+            TurnStatus::Interrupted,
+            None,
+            Some(crate::storage::INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
+            None,
+            Some(now_epoch_millis()),
+        );
+        return None;
+    }
+    if state
+        .connections
+        .get(&thread_id)
+        .is_some_and(|conn| conn.turn.is_some())
+        || state.live_turns.contains_key(&thread_id)
+    {
+        return None;
+    }
+    let persisted = state
+        .store
+        .with_reader_sync(|store| store.turn(thread_id, turn_id))
+        .ok()
+        .flatten()
+        .filter(|turn| turn.status == TurnStatus::Queued);
+    if persisted.is_none() {
+        state.advance_compaction_or_post_queue(thread_id);
+    }
+    persisted
+}
+
 /// Acquires any required write lease and transitions a queued post-compaction turn into `Starting`.
 async fn prepare_promoted_post_compaction_turn(
     inner: &Arc<RuntimeInner>,
@@ -345,29 +394,7 @@ async fn prepare_promoted_post_compaction_turn(
     let mut state = inner.state.lock().await;
     state.compactions.promoting.remove(&thread_id);
     promotion_guard.disarm();
-    if state.shutting_down
-        || state.deleting_threads.contains(&thread_id)
-        || state
-            .connections
-            .get(&thread_id)
-            .is_some_and(|conn| conn.turn.is_some())
-        || state.live_turns.contains_key(&thread_id)
-    {
-        return None;
-    }
-    let Some(persisted_turn) = state
-        .store
-        .with_reader_sync(|store| store.turn(thread_id, next.turn_id))
-        .ok()
-        .flatten()
-    else {
-        state.advance_compaction_or_post_queue(thread_id);
-        return None;
-    };
-    if persisted_turn.status != TurnStatus::Queued {
-        state.advance_compaction_or_post_queue(thread_id);
-        return None;
-    }
+    let persisted_turn = take_promotable_queued_turn(&mut state, thread_id, next.turn_id)?;
     let runtime_settings = match resolved {
         Ok(settings) => settings,
         Err(error) => {

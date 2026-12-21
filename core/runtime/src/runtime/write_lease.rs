@@ -12,11 +12,14 @@ use pamu_provider_api::{TurnInput, WorkspaceBinding};
 use uuid::Uuid;
 
 use crate::{
-    model::{Thread, TurnStatus},
+    model::{Thread, ThreadChange, TurnQueueBlocker, TurnQueueSummary, TurnStatus},
     workspace::identity_key_for_stored_path,
 };
 
-use super::{hooks::CheckpointLifecycleHook, state::RuntimeInner};
+use super::{
+    hooks::CheckpointLifecycleHook,
+    state::{RuntimeInner, State},
+};
 
 /// Identifies the active thread and turn currently holding a workspace's exclusive write lease.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -563,5 +566,133 @@ pub(super) async fn finish_promoted_turn_dispatch(
     );
     for notice in prepared_mcps.notices {
         let _ = state.receive_provider_notice(next.thread_id, Some(next.turn_id), notice);
+    }
+}
+
+impl State {
+    /// Builds a `TurnQueueSummary` enriched with the lease blocker identity and thread title when applicable.
+    pub(super) fn build_queue_summary(
+        &self,
+        position: usize,
+        blocker: LeaseBlocker,
+    ) -> TurnQueueSummary {
+        let blocker = match blocker {
+            LeaseBlocker::Thread(thread_id) => {
+                let thread_title = self
+                    .store
+                    .with_reader_sync(|store| store.thread(thread_id))
+                    .ok()
+                    .and_then(|thread| thread.title);
+                TurnQueueBlocker::Thread {
+                    thread_id,
+                    thread_title,
+                }
+            }
+            LeaseBlocker::LocalGit => TurnQueueBlocker::LocalGit,
+        };
+        TurnQueueSummary { position, blocker }
+    }
+
+    /// Broadcasts updated queue positions and blocker info to still-queued turns after a queue shift.
+    pub(super) fn publish_queue_updates(&mut self, updates: Vec<QueuePositionUpdate>) {
+        for update in updates {
+            let summary = self.build_queue_summary(update.position, update.blocker);
+            if let Some(live) = self.live_turns.get_mut(&update.thread_id)
+                && live.turn_id() == update.turn_id
+            {
+                live.set_queue(Some(summary.clone()));
+            }
+            let _ = self.broadcast_change(
+                update.thread_id,
+                ThreadChange::TurnState {
+                    turn_id: update.turn_id,
+                    status: TurnStatus::Queued,
+                    queue: Some(summary),
+                    error: None,
+                    failure: None,
+                    completed_at: None,
+                },
+            );
+        }
+    }
+
+    /// Releases any write lease held by `thread_id` (optionally matching `turn_id`) and promotes
+    /// the next valid FIFO queued turns in any unblocked overlapping workspace directory.
+    pub(super) fn release_write_lease_and_promote(
+        &mut self,
+        thread_id: Uuid,
+        expected_turn_id: Option<Uuid>,
+    ) {
+        let outcomes = self
+            .write_leases
+            .release_holder(thread_id, expected_turn_id);
+        self.apply_release_outcomes(outcomes);
+    }
+
+    /// Releases a transient external (local Git) write lease and promotes any newly unblocked FIFO waiters.
+    pub(super) fn release_external_write_lease_and_promote(&mut self, lease_id: Uuid) {
+        let outcomes = self.write_leases.release_external_lease(lease_id);
+        self.apply_release_outcomes(outcomes);
+    }
+
+    /// Publishes queue updates and transitions newly promoted queued turns cleanly, advancing
+    /// past non-runnable waiters without holding recursive state.
+    fn apply_release_outcomes(&mut self, outcomes: Vec<LeaseReleaseOutcome>) {
+        let mut pending = VecDeque::from(outcomes);
+        while let Some(outcome) = pending.pop_front() {
+            self.publish_queue_updates(outcome.queue_updates);
+            let Some(next) = outcome.promoted else {
+                continue;
+            };
+            let record = (!self.shutting_down && !self.deleting_threads.contains(&next.thread_id))
+                .then(|| {
+                    self.store
+                        .with_reader_sync(|store| store.thread(next.thread_id))
+                        .ok()
+                        .filter(|r| r.archived_at.is_none())
+                })
+                .flatten();
+            let Some(record) = record else {
+                pending.extend(
+                    self.write_leases
+                        .release_holder(next.thread_id, Some(next.turn_id)),
+                );
+                continue;
+            };
+            let Some(handle) = tokio::runtime::Handle::try_current().ok().or_else(|| {
+                self.weak_inner
+                    .upgrade()
+                    .and_then(|inner| inner.tokio_handle.get().cloned())
+            }) else {
+                pending.extend(
+                    self.write_leases
+                        .release_holder(next.thread_id, Some(next.turn_id)),
+                );
+                continue;
+            };
+            if self
+                .set_status(
+                    next.thread_id,
+                    next.turn_id,
+                    TurnStatus::Starting,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .is_err()
+            {
+                pending.extend(
+                    self.write_leases
+                        .release_holder(next.thread_id, Some(next.turn_id)),
+                );
+                continue;
+            }
+            handle.spawn(finish_promoted_turn_dispatch(
+                self.weak_inner.clone(),
+                next,
+                record,
+            ));
+        }
     }
 }

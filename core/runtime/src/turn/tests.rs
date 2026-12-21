@@ -518,4 +518,67 @@ mod subagent_trace_bounds_tests {
             panic!("expected SubagentSummary");
         }
     }
+
+    /// Verifies subagent lifecycle errors, delta errors, and failure text scrub bearer secrets.
+    #[test]
+    fn redacts_secrets_from_subagent_errors_and_failures() {
+        let turn_id = Uuid::new_v4();
+        let update = SubagentLifecycleUpdate {
+            native_subagent_id: "sub-sec".into(),
+            parent_tool_call_id: None,
+            name: "Worker".into(),
+            role: None,
+            task_title: None,
+            prompt_preview: None,
+            status: SubagentStatus::Failed,
+            can_cancel: false,
+            has_detailed_stream: true,
+            current_step_summary: None,
+            error: Some("401 Bearer sk-secret-token-1234567890".into()),
+        };
+        let item = merge_subagent_lifecycle_item(None, turn_id, &update, 1_000);
+        if let TurnItem::SubagentSummary { error, .. } = &item {
+            let err = error.as_deref().unwrap();
+            assert!(!err.contains("sk-secret-token-1234567890"));
+            assert!(err.contains("[REDACTED]"));
+        } else {
+            panic!("expected SubagentSummary");
+        }
+
+        let mut delta = make_delta(
+            "fail-1",
+            Some("Bearer ghp_0123456789abcdefghij0123456789abcd"),
+            None,
+        );
+        delta.kind = SubagentItemKind::Failure;
+        delta.error = Some("Authorization: Bearer top_secret_xyz987654".into());
+        let updated = merge_subagent_delta_item(Some(&item), turn_id, &delta, 1_100);
+        if let TurnItem::SubagentSummary {
+            error, trace_items, ..
+        } = &updated
+        {
+            assert!(!error.as_deref().unwrap().contains("top_secret_xyz987654"));
+            let entry = trace_items.last().unwrap();
+            assert!(
+                !entry
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("top_secret_xyz987654")
+            );
+            assert!(!entry.text.as_deref().unwrap().contains("ghp_0123456789"));
+        } else {
+            panic!("expected SubagentSummary");
+        }
+    }
+
+    /// Verifies newline-free huge chunks stay bounded in `TerminalNormalizer` without unbounded growth.
+    #[test]
+    fn bounds_newline_free_huge_chunk_to_max_bytes() {
+        let mut norm = super::super::terminal::TerminalNormalizer::new(64);
+        let delta = norm.push(&"a".repeat(10_000));
+        assert!(delta.truncated);
+        assert!(norm.is_truncated());
+        assert_eq!(norm.output().len(), 64);
+    }
 }

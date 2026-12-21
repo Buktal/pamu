@@ -103,14 +103,16 @@ fn validate_list_capability(adapter: &dyn ProviderAdapter) -> Result<(), Runtime
     ))
 }
 
-/// Maps adapter-level `NativeSessionOpError` onto `SessionOpsError` for top-level listing calls.
-fn map_list_op_error(error: NativeSessionOpError) -> RuntimeError {
+/// Maps adapter-level `NativeSessionOpError` onto `SessionOpsError` for top-level listing calls,
+/// redacting any secrets or paths leaked in raw adapter error detail strings.
+fn map_list_op_error(error: NativeSessionOpError, secret_values: &[String]) -> RuntimeError {
+    let scrub = |raw: &str| crate::redaction::redact_secrets_with_values(raw, secret_values);
     match error {
         NativeSessionOpError::Unsupported => {
             RuntimeError::SessionOps(SessionOpsError::NativeSessionListUnsupported)
         }
         NativeSessionOpError::Timeout(detail) => {
-            RuntimeError::SessionOps(SessionOpsError::NativeSessionScanTimeout(detail))
+            RuntimeError::SessionOps(SessionOpsError::NativeSessionScanTimeout(scrub(&detail)))
         }
         NativeSessionOpError::ExternalLockHeld { pid, process_name } => {
             RuntimeError::SessionOps(SessionOpsError::NativeSessionExternalLockHeld {
@@ -119,34 +121,40 @@ fn map_list_op_error(error: NativeSessionOpError) -> RuntimeError {
             })
         }
         NativeSessionOpError::NotFound(detail) => {
-            RuntimeError::SessionOps(SessionOpsError::NativeSessionNotFound(detail))
+            RuntimeError::SessionOps(SessionOpsError::NativeSessionNotFound(scrub(&detail)))
         }
         NativeSessionOpError::Protocol(detail) | NativeSessionOpError::Io(detail) => {
-            RuntimeError::SessionOps(SessionOpsError::NativeSessionImportFailed(detail))
+            RuntimeError::SessionOps(SessionOpsError::NativeSessionImportFailed(scrub(&detail)))
         }
     }
 }
 
-/// Maps adapter-level `NativeSessionOpError` onto `(CommandFailureCode, message)` for batch items.
-fn map_item_op_error(error: NativeSessionOpError) -> (CommandFailureCode, String) {
+/// Maps adapter-level `NativeSessionOpError` onto `(CommandFailureCode, message)` for batch items,
+/// redacting any secrets or paths leaked in raw adapter error detail strings.
+fn map_item_op_error(
+    error: NativeSessionOpError,
+    secret_values: &[String],
+) -> (CommandFailureCode, String) {
+    let scrub = |raw: &str| crate::redaction::redact_secrets_with_values(raw, secret_values);
     match error {
         NativeSessionOpError::Unsupported => (
             CommandFailureCode::NativeSessionListUnsupported,
             "当前 Provider 不支持读取该原生会话".into(),
         ),
         NativeSessionOpError::Timeout(detail) => {
-            (CommandFailureCode::NativeSessionScanTimeout, detail)
+            (CommandFailureCode::NativeSessionScanTimeout, scrub(&detail))
         }
         NativeSessionOpError::ExternalLockHeld { pid, process_name } => (
             CommandFailureCode::NativeSessionExternalLockHeld,
             format_external_lock_message(pid, process_name.as_deref()),
         ),
         NativeSessionOpError::NotFound(detail) => {
-            (CommandFailureCode::NativeSessionNotFound, detail)
+            (CommandFailureCode::NativeSessionNotFound, scrub(&detail))
         }
-        NativeSessionOpError::Protocol(detail) | NativeSessionOpError::Io(detail) => {
-            (CommandFailureCode::NativeSessionImportFailed, detail)
-        }
+        NativeSessionOpError::Protocol(detail) | NativeSessionOpError::Io(detail) => (
+            CommandFailureCode::NativeSessionImportFailed,
+            scrub(&detail),
+        ),
     }
 }
 
@@ -344,17 +352,17 @@ impl AgentRuntime {
             adapter.list_native_sessions(adapter_request, resolved.runtime_settings.clone());
         let mut page = match timeout(policy.scan_timeout, list_future).await {
             Ok(Ok(page)) => page,
-            Ok(Err(NativeSessionOpError::Timeout(detail))) => {
-                return Err(RuntimeError::SessionOps(
-                    SessionOpsError::NativeSessionScanTimeout(detail),
-                ));
-            }
             Err(_) => {
                 return Err(RuntimeError::SessionOps(
                     SessionOpsError::NativeSessionScanTimeout("扫描外部原生会话超时".into()),
                 ));
             }
-            Ok(Err(op_err)) => return Err(map_list_op_error(op_err)),
+            Ok(Err(op_err)) => {
+                return Err(map_list_op_error(
+                    op_err,
+                    &resolved.runtime_settings.runtime.secret_values,
+                ));
+            }
         };
 
         // Enforce both the 100-item per-page cap and the 500-item total budget even if an adapter over-returns.
@@ -412,6 +420,7 @@ impl AgentRuntime {
         let mut failed_count = 0u32;
 
         for item in request.items {
+            self.ensure_not_shutting_down().await?;
             let outcome = self
                 .import_single_native_session(&resolved, &adapter, item)
                 .await?;
@@ -469,14 +478,21 @@ impl AgentRuntime {
                 message: None,
             }));
         }
-        let lock_status = adapter
-            .check_native_session_external_lock(
-                native_session.to_string(),
-                item.workspace_path.clone(),
-                resolved.runtime_settings.clone(),
-            )
-            .await
-            .unwrap_or(ExternalSessionLockStatus::Free);
+        let lock_future = adapter.check_native_session_external_lock(
+            native_session.to_string(),
+            item.workspace_path.clone(),
+            resolved.runtime_settings.clone(),
+        );
+        let lock_status = match timeout(self.inner.import.scan_timeout, lock_future).await {
+            Ok(res) => res.unwrap_or(ExternalSessionLockStatus::Free),
+            Err(_) => {
+                return Ok(Some(failed_outcome(
+                    native_session.to_string(),
+                    CommandFailureCode::NativeSessionScanTimeout,
+                    "检查原生会话外部占用超时".into(),
+                )));
+            }
+        };
         if let ExternalSessionLockStatus::Held { pid, process_name } = lock_status {
             return Ok(Some(failed_outcome(
                 native_session.to_string(),
@@ -503,7 +519,8 @@ impl AgentRuntime {
         match timeout(self.inner.import.scan_timeout, future).await {
             Ok(Ok(history)) => Ok(history),
             Ok(Err(op_err)) => {
-                let (code, msg) = map_item_op_error(op_err);
+                let (code, msg) =
+                    map_item_op_error(op_err, &resolved.runtime_settings.runtime.secret_values);
                 Err(Box::new(failed_outcome(
                     native_session.to_string(),
                     code,
@@ -545,7 +562,8 @@ impl AgentRuntime {
         let cloned = match timeout(self.inner.fork.native_timeout, fork_future).await {
             Ok(Ok(res)) => res,
             Ok(Err(op_err)) => {
-                let (code, msg) = map_item_op_error(op_err);
+                let (code, msg) =
+                    map_item_op_error(op_err, &resolved.runtime_settings.runtime.secret_values);
                 return Err(Box::new(failed_outcome(
                     native_session.to_string(),
                     code,
@@ -613,7 +631,13 @@ impl AgentRuntime {
             .await
         {
             Ok(ws) => ws,
-            Err(err) => return Ok(failed_outcome(native_session, err.code(), err.to_string())),
+            Err(err) => {
+                return Ok(failed_outcome(
+                    native_session,
+                    err.code(),
+                    err.summary().to_string(),
+                ));
+            }
         };
 
         let (bound_native_session, forked_title) = match self

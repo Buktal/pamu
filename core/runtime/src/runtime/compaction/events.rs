@@ -104,6 +104,18 @@ impl State {
         usage: Option<ContextUsage>,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
+        if self.compactions.is_timed_out(thread_id, turn_id) {
+            return Ok(());
+        }
+        let secret_values = self
+            .connections
+            .get(&thread_id)
+            .map(|conn| conn.active_secret_values.as_slice())
+            .unwrap_or(&[]);
+        let summary = summary.map(|raw| {
+            let scrubbed = crate::redaction::redact_secrets_with_values(&raw, secret_values);
+            crate::turn::truncate_utf8_head_str(&scrubbed, crate::turn::MAX_FAILURE_SUMMARY_BYTES).0
+        });
         let default_trigger = self
             .compactions
             .active
@@ -167,15 +179,24 @@ impl State {
         message: String,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
-        let (default_trigger, timed_out, is_dedicated) = self
+        if self.compactions.is_timed_out(thread_id, turn.id) {
+            return Ok(());
+        }
+        let secret_values = self
+            .connections
+            .get(&thread_id)
+            .map(|conn| conn.active_secret_values.as_slice())
+            .unwrap_or(&[]);
+        let scrubbed = crate::redaction::redact_secrets_with_values(&message, secret_values);
+        let (message, _) =
+            crate::turn::truncate_utf8_head_str(&scrubbed, crate::turn::MAX_FAILURE_SUMMARY_BYTES);
+        let (default_trigger, is_dedicated) = self
             .compactions
             .active
             .get(&thread_id)
-            .map(|entry| (entry.trigger, entry.timed_out, entry.is_dedicated_turn))
-            .unwrap_or((CompactionTrigger::Manual, false, false));
-        let terminal = if timed_out {
-            CompactionStatus::Failed
-        } else if turn.status == TurnStatus::Stopping {
+            .map(|entry| (entry.trigger, entry.is_dedicated_turn))
+            .unwrap_or((CompactionTrigger::Manual, false));
+        let terminal = if turn.status == TurnStatus::Stopping {
             CompactionStatus::Cancelled
         } else {
             CompactionStatus::Failed

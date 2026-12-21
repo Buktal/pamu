@@ -152,8 +152,14 @@ fn validate_fork_capabilities(
     Ok(())
 }
 
-/// Maps provider-level `NativeSessionOpError` failures onto structured `SessionOpsError` variants.
-fn map_native_fork_error(error: NativeSessionOpError, is_earlier_turn: bool) -> RuntimeError {
+/// Maps provider-level `NativeSessionOpError` failures onto structured `SessionOpsError` variants,
+/// redacting any secrets or paths leaked in raw adapter detail strings.
+fn map_native_fork_error(
+    error: NativeSessionOpError,
+    is_earlier_turn: bool,
+    secret_values: &[String],
+) -> RuntimeError {
+    let scrub = |raw: &str| crate::redaction::redact_secrets_with_values(raw, secret_values);
     match error {
         NativeSessionOpError::Unsupported => RuntimeError::SessionOps(if is_earlier_turn {
             SessionOpsError::ForkAtTurnUnsupported
@@ -161,15 +167,15 @@ fn map_native_fork_error(error: NativeSessionOpError, is_earlier_turn: bool) -> 
             SessionOpsError::ForkUnsupported
         }),
         NativeSessionOpError::Timeout(detail) => {
-            RuntimeError::SessionOps(SessionOpsError::ForkTimeout(detail))
+            RuntimeError::SessionOps(SessionOpsError::ForkTimeout(scrub(&detail)))
         }
         NativeSessionOpError::ExternalLockHeld { .. } => {
-            RuntimeError::SessionOps(SessionOpsError::ForkFailed(error.to_string()))
+            RuntimeError::SessionOps(SessionOpsError::ForkFailed(scrub(&error.to_string())))
         }
         NativeSessionOpError::NotFound(detail)
         | NativeSessionOpError::Protocol(detail)
         | NativeSessionOpError::Io(detail) => {
-            RuntimeError::SessionOps(SessionOpsError::ForkFailed(detail))
+            RuntimeError::SessionOps(SessionOpsError::ForkFailed(scrub(&detail)))
         }
     }
 }
@@ -432,7 +438,13 @@ impl AgentRuntime {
         );
         let native_result = match timeout(self.inner.fork.native_timeout, fork_future).await {
             Ok(Ok(res)) => res,
-            Ok(Err(op_err)) => return Err(map_native_fork_error(op_err, plan.is_earlier_turn)),
+            Ok(Err(op_err)) => {
+                return Err(map_native_fork_error(
+                    op_err,
+                    plan.is_earlier_turn,
+                    &plan.target_instance.runtime_settings.runtime.secret_values,
+                ));
+            }
             Err(_) => {
                 return Err(RuntimeError::SessionOps(SessionOpsError::ForkTimeout(
                     format!(

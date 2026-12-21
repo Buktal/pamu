@@ -57,7 +57,9 @@ impl State {
             model_id,
             reasoning_effort,
         } = execution;
+        let mut inserted_new = false;
         let connection = self.connections.entry(thread_id).or_insert_with(|| {
+            inserted_new = true;
             let generation = Uuid::new_v4();
             let (commands, rx) = mpsc::channel(64);
             let (close_signal, closed) = watch::channel(());
@@ -109,10 +111,17 @@ impl State {
                 notices: Vec::new(),
             }
         });
-        connection.applied_permission_mode = permission_mode;
-        connection.applied_model_id = model_id;
-        connection.applied_reasoning_effort = reasoning_effort;
-        connection.needs_restart = false;
+        if inserted_new {
+            connection.needs_restart = false;
+        } else {
+            if connection.supports_hot_switch_permission {
+                connection.applied_permission_mode = permission_mode;
+            }
+            if connection.supports_hot_switch_model {
+                connection.applied_model_id = model_id;
+                connection.applied_reasoning_effort = reasoning_effort;
+            }
+        }
         connection.last_activity_at = std::time::Instant::now();
         connection
     }
@@ -127,10 +136,12 @@ impl State {
         external_mcp_servers: Vec<pamu_provider_api::ResolvedExternalMcpServer>,
         external_mcp_fingerprint: String,
     ) -> Uuid {
-        let mut workspace_trust =
-            self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
-        workspace_trust.external_mcp_servers = external_mcp_servers;
-        workspace_trust.external_mcp_fingerprint = external_mcp_fingerprint;
+        let workspace_trust = self.resolve_workspace_trust_policy_with_mcps(
+            record.workspace_id,
+            record.execution_root(),
+            external_mcp_servers,
+            external_mcp_fingerprint,
+        );
         let should_restart = !self.has_active_subagents(thread_id)
             && self.connections.get(&thread_id).is_some_and(|conn| {
                 let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
@@ -262,7 +273,9 @@ async fn compaction_timeout_watchdog(
         .get(&thread_id)
         .filter(|conn| conn.generation == generation)
         .and_then(|conn| conn.turn)
-        .is_some_and(|turn| turn.id == turn_id && !turn.status.is_terminal());
+        .is_some_and(|turn| {
+            turn.id == turn_id && turn.status != TurnStatus::Stopping && !turn.status.is_terminal()
+        });
     if !still_active {
         return;
     }

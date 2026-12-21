@@ -608,7 +608,6 @@ impl State {
         provider_failure: Option<ProviderFailure>,
     ) -> Result<(), RuntimeError> {
         let now_ms = now_epoch_millis();
-        self.flush_pending_deltas(thread_id)?;
 
         if status == TurnStatus::Interrupted && self.compactions.is_timed_out(thread_id, turn_id) {
             status = TurnStatus::Failed;
@@ -625,6 +624,7 @@ impl State {
         self.record_instance_finish_failure(thread_id, status, failure_detail.as_ref(), now_ms);
 
         let result = (|| {
+            self.flush_pending_deltas(thread_id)?;
             self.close_requests(thread_id)?;
             self.settle_turn_subagent_tracking(thread_id, turn_id, status);
             let settled_items = self

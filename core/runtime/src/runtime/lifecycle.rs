@@ -21,14 +21,26 @@ impl AgentRuntime {
     /// Returns the number of currently active turns and queued write-lease turns without touching SQLite.
     pub async fn active_turn_count(&self) -> usize {
         let state = self.inner.state.lock().await;
-        let running = state
+        let running_conn = state
             .connections
             .values()
             .filter(|connection| connection.turn.is_some())
             .count();
+        let running_unattached = state
+            .live_turns
+            .iter()
+            .filter(|&(thread_id, live)| {
+                !live.status().is_terminal()
+                    && live.status() != TurnStatus::Queued
+                    && !state
+                        .connections
+                        .get(thread_id)
+                        .is_some_and(|conn| conn.turn.is_some())
+            })
+            .count();
         let queued = state.write_leases.all_queued().len()
             + state.compactions.all_queued_post_compaction_turns().len();
-        running + queued
+        running_conn + running_unattached + queued
     }
 
     /// Collects active connection turns, queued write/post-compaction turns, and pending interactions.
@@ -85,6 +97,50 @@ impl AgentRuntime {
             }
         }
 
+        Self::collect_unattached_and_queued_turn_summaries(state, active_turns);
+    }
+
+    /// Appends pre-dispatch/promoted live turns (not yet bound to a connection) and queued turns.
+    fn collect_unattached_and_queued_turn_summaries(
+        state: &super::state::State,
+        active_turns: &mut Vec<ActiveTurnSummary>,
+    ) {
+        let mut unattached_ids: Vec<Uuid> = state
+            .live_turns
+            .iter()
+            .filter(|&(thread_id, live)| {
+                !live.status().is_terminal()
+                    && live.status() != TurnStatus::Queued
+                    && live.kind() != crate::session_ops::TurnKind::Compaction
+                    && !state
+                        .connections
+                        .get(thread_id)
+                        .is_some_and(|conn| conn.turn.is_some())
+            })
+            .map(|(&thread_id, _)| thread_id)
+            .collect();
+        unattached_ids.sort();
+        for thread_id in unattached_ids {
+            let Some(live) = state.live_turns.get(&thread_id) else {
+                continue;
+            };
+            let thread = state
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))
+                .ok();
+            active_turns.push(ActiveTurnSummary {
+                thread_id,
+                thread_title: thread.as_ref().and_then(|record| record.title.clone()),
+                provider: thread
+                    .as_ref()
+                    .map(|record| record.provider.provider.clone())
+                    .unwrap_or_default(),
+                turn_id: live.turn_id(),
+                status: live.status(),
+                pending_requests: 0,
+            });
+        }
+
         for (thread_id, turn_id) in state
             .write_leases
             .all_queued()
@@ -95,15 +151,13 @@ impl AgentRuntime {
                 .store
                 .with_reader_sync(|store| store.thread(thread_id))
                 .ok();
-            let thread_title = thread.as_ref().and_then(|record| record.title.clone());
-            let provider = thread
-                .as_ref()
-                .map(|record| record.provider.provider.clone())
-                .unwrap_or_default();
             active_turns.push(ActiveTurnSummary {
                 thread_id,
-                thread_title,
-                provider,
+                thread_title: thread.as_ref().and_then(|record| record.title.clone()),
+                provider: thread
+                    .as_ref()
+                    .map(|record| record.provider.provider.clone())
+                    .unwrap_or_default(),
                 turn_id,
                 status: TurnStatus::Queued,
                 pending_requests: 0,
@@ -283,6 +337,7 @@ impl AgentRuntime {
                 );
                 forced_turns += 1;
             }
+            let _ = state.settle_connection_subagents(thread_id, now_epoch_millis());
             state.connections.remove(&thread_id);
         }
         // Settle any pre-dispatch or promoted `Starting` turns that never attached to a Connection.

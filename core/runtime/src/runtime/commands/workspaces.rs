@@ -99,6 +99,9 @@ impl AgentRuntime {
             }
             result = probe_fut => result,
         };
+        if was_preempted {
+            return Ok(status);
+        }
         if matches!(status, ProviderStatus::Available { .. }) {
             let quota_fut = provider.refresh_quota_windows(settings_for_quota);
             let refreshed = tokio::select! {
@@ -119,17 +122,9 @@ impl AgentRuntime {
             *reason = diagnostics::numbered_message(scrubbed, id);
         }
         let mut probes = self.inner.instance_probes.write().expect("lock poisoned");
-        let existing = probes.get(&instance_key);
-        let (capabilities, config_fingerprint) = if was_preempted {
-            (
-                existing.and_then(|entry| entry.capabilities),
-                existing.and_then(|entry| entry.config_fingerprint.clone()),
-            )
-        } else {
-            match &status {
-                ProviderStatus::Available { capabilities, .. } => (*capabilities, fingerprint),
-                ProviderStatus::Unavailable { .. } => (None, fingerprint),
-            }
+        let (capabilities, config_fingerprint) = match &status {
+            ProviderStatus::Available { capabilities, .. } => (*capabilities, fingerprint),
+            ProviderStatus::Unavailable { .. } => (None, fingerprint),
         };
         let cached_probe = match &status {
             ProviderStatus::Available { .. } => super::super::state::CachedInstanceProbe {

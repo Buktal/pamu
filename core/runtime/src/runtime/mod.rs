@@ -154,6 +154,9 @@ fn build_initial_runtime_state(
         compactions: CompactionRegistry::default(),
         pending_handoffs: HashMap::new(),
         in_flight_handoffs: HashMap::new(),
+        confirmed_handoff_ids: lru::LruCache::new(
+            std::num::NonZeroUsize::new(128).expect("confirmed handoff cache cap must be non-zero"),
+        ),
         catalog_cache: ProviderCatalogCache::new(options.catalog),
         extensions_discovery_cache: lru::LruCache::new(
             std::num::NonZeroUsize::new(
@@ -301,7 +304,12 @@ impl AgentRuntime {
             crate::extensions::ExternalMcpRouter::new(Arc::clone(&default_external_mcp_resolver));
         let exit_provider: Arc<dyn crate::extensions::ExternalMcpExitSummaryProvider> =
             external_mcp_router.clone();
+        let tokio_handle = std::sync::OnceLock::new();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let _ = tokio_handle.set(handle);
+        }
         let inner = Arc::new_cyclic(|weak_inner| RuntimeInner {
+            tokio_handle,
             providers,
             instance_resolver,
             external_mcp_resolver: StdRwLock::new(default_external_mcp_resolver),

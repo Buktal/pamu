@@ -79,6 +79,10 @@ fn persist_turn_with_lease_rollback(
     input: &TurnInput,
 ) -> Result<TurnStatus, RuntimeError> {
     let now_ms = now_epoch_millis();
+    let next_ordinal = state
+        .store
+        .with_reader_sync(|store| store.next_turn_ordinal(thread_id))?;
+    let next_seq = state.current_seq(thread_id)? + 1;
     let lease_result = if input.permission_mode.requires_write_lease() {
         let identity_key = lease_key_for_thread(record);
         Some(
@@ -98,9 +102,6 @@ fn persist_turn_with_lease_rollback(
         _ => (TurnStatus::Starting, None),
     };
 
-    let next_ordinal = state
-        .store
-        .with_reader_sync(|store| store.next_turn_ordinal(thread_id))?;
     let turn = Turn {
         id: turn_id,
         kind: crate::session_ops::TurnKind::Standard,
@@ -122,7 +123,6 @@ fn persist_turn_with_lease_rollback(
         started_at: now_ms,
         completed_at: None,
     };
-    let next_seq = state.current_seq(thread_id)? + 1;
     if let Err(error) = state
         .store
         .with_writer_sync(|store| store.insert_turn(thread_id, &turn, next_seq, now_ms))
@@ -300,10 +300,19 @@ impl AgentRuntime {
         };
 
         let mut state = self.inner.state.lock().await;
-        let Some(record) = state.validate_send_turn_state(thread_id, turn_id, &input.prompt)?
+        let Some(fresh_record) =
+            state.validate_send_turn_state(thread_id, turn_id, &input.prompt)?
         else {
             return Ok(());
         };
+        if fresh_record.instance_id != record.instance_id
+            || fresh_record.worktree_path != record.worktree_path
+        {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::CommandConflict,
+            ));
+        }
+        let record = fresh_record;
         let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id)
             && !state.write_leases.has_queued_turn(thread_id);
         if state.has_active_or_queued_turn(thread_id) && !queue_behind_compaction {
@@ -380,6 +389,7 @@ impl AgentRuntime {
                 Some(now_ms),
             )?;
             state.publish_queue_updates(queue_updates);
+            state.advance_compaction_or_post_queue(thread_id);
             return Ok(());
         }
         let connection = match state.connections.get(&thread_id) {

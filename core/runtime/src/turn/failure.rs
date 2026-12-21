@@ -15,7 +15,7 @@ pub(crate) use crate::redaction::redact_secrets;
 pub(crate) const DEFAULT_TURN_FAILURE_SUMMARY: &str = "Provider 轮次失败";
 
 /// Maximum byte length for a compact failure summary line.
-pub(super) const MAX_FAILURE_SUMMARY_BYTES: usize = 1024;
+pub(crate) const MAX_FAILURE_SUMMARY_BYTES: usize = 1024;
 
 /// Classifies an unstructured provider error string into a `FailureCategory` and default retryability.
 pub fn classify_failure(raw_message: &str) -> (FailureCategory, bool) {

@@ -343,9 +343,8 @@ pub(super) async fn run_connection(task: ConnectionTask) {
         };
         let _ = state.finish(thread_id, turn.id, status, error, None);
         state.broadcast_turn_checkpoints(thread_id, checkpoint_updates);
-    } else {
-        let _ = state.settle_connection_subagents(thread_id, now_epoch_millis());
     }
+    let _ = state.settle_connection_subagents(thread_id, now_epoch_millis());
     state.connections.remove(&thread_id);
 }
 
@@ -462,6 +461,7 @@ pub(super) async fn stop_watchdog_after(
     }
     let _ = state.finish(thread_id, turn_id, TurnStatus::Interrupted, None, None);
     state.broadcast_turn_checkpoints(thread_id, checkpoint_updates);
+    let _ = state.settle_connection_subagents(thread_id, now_epoch_millis());
     state.connections.remove(&thread_id);
 }
 
@@ -670,6 +670,12 @@ impl State {
                 ));
             }
         }
+        self.subscriptions.retain(|_, tx| tx.receiver_count() > 0);
+        self.thread_seqs.retain(|id, _| {
+            self.connections.contains_key(id)
+                || self.live_turns.contains_key(id)
+                || self.subscriptions.contains_key(id)
+        });
         candidates
     }
 }

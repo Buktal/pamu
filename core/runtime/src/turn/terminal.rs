@@ -311,6 +311,11 @@ impl ScreenState {
 
     /// Writes one printable character at the active cursor position, overwriting existing cells if needed.
     fn write_char(&mut self, ch: char, mutated_existing: &mut bool) {
+        if self.max_bytes == 0 {
+            self.truncated = true;
+            *mutated_existing = true;
+            return;
+        }
         let cell = StyledCell {
             ch,
             sgr: self.current_sgr.clone(),
@@ -324,6 +329,17 @@ impl ScreenState {
             self.current_line.push(cell);
         }
         self.cursor += 1;
+        // Amortized O(1) bound on newline-free lines to prevent multi-MB StyledCell amplification.
+        let high_water = self.max_bytes.saturating_mul(2).max(1);
+        if self.current_line.len() >= high_water {
+            let drop_count = self.current_line.len() - self.max_bytes;
+            self.current_line.drain(..drop_count);
+            self.cursor = self.cursor.saturating_sub(drop_count);
+            self.committed_spans.clear();
+            self.committed_bytes = 0;
+            self.truncated = true;
+            *mutated_existing = true;
+        }
     }
 
     /// Commits `current_line` plus a newline into `committed_spans` and enforces `max_bytes`.
@@ -715,10 +731,7 @@ pub fn truncate_utf8_head(text: &str, max_bytes: usize) -> (String, bool) {
     if text.len() <= max_bytes {
         return (text.to_string(), false);
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(max_bytes);
     (text[..end].to_string(), true)
 }
 
@@ -755,10 +768,7 @@ pub fn truncate_spans_tail(spans: &[AnsiSpan], max_bytes: usize) -> (Vec<AnsiSpa
             to_drop -= span.text.len();
             continue;
         }
-        let mut cut = to_drop;
-        while cut < span.text.len() && !span.text.is_char_boundary(cut) {
-            cut += 1;
-        }
+        let cut = span.text.ceil_char_boundary(to_drop);
         to_drop = 0;
         if cut < span.text.len() {
             let mut trimmed = span.clone();

@@ -755,13 +755,17 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
 }
 
 impl super::super::state::State {
-    /// Resolves Fail-Closed workspace extension trust policy via the pooled SQLite reader.
-    pub(in crate::runtime) fn resolve_workspace_trust_policy(
+    /// Resolves Fail-Closed workspace extension trust policy via the pooled SQLite reader and
+    /// filters pre-prepared workspace MCP servers against fresh disabled/revoked names to close TOCTOU gaps.
+    pub(in crate::runtime) fn resolve_workspace_trust_policy_with_mcps(
         &self,
         workspace_id: Option<Uuid>,
         execution_root: &std::path::Path,
+        mut external_mcp_servers: Vec<ResolvedExternalMcpServer>,
+        external_mcp_fingerprint: String,
     ) -> pamu_provider_api::WorkspaceSessionTrustPolicy {
-        self.store
+        let mut policy = self
+            .store
             .with_reader_sync(|store| {
                 Ok(crate::extensions::resolve_store_workspace_trust_policy(
                     store,
@@ -775,6 +779,22 @@ impl super::super::state::State {
                     Err(()),
                     Err(()),
                 )
+            });
+        let orig_len = external_mcp_servers.len();
+        external_mcp_servers.retain(|server| {
+            server.id.strip_prefix("workspace:").is_none_or(|name| {
+                !policy
+                    .disabled_workspace_mcp_names
+                    .iter()
+                    .any(|disabled| disabled == name)
             })
+        });
+        policy.external_mcp_fingerprint = if external_mcp_servers.len() != orig_len {
+            compute_external_mcp_fingerprint(&external_mcp_servers)
+        } else {
+            external_mcp_fingerprint
+        };
+        policy.external_mcp_servers = external_mcp_servers;
+        policy
     }
 }

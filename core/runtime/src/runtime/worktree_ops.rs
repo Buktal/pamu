@@ -6,7 +6,12 @@ use std::{collections::HashSet, path::Path};
 
 use uuid::Uuid;
 
-use crate::{RuntimeError, model::Thread, workspace::normalize_identity_key};
+use crate::{
+    RuntimeError,
+    model::{Thread, TurnStatus},
+    support::now_epoch_millis,
+    workspace::normalize_identity_key,
+};
 
 use super::{AgentRuntime, connection, state::State};
 
@@ -52,7 +57,34 @@ fn collect_execution_root_thread_activity(
         }
     }
 
-    for (thread_id, _) in state.write_leases.all_queued() {
+    for (&thread_id, live) in &state.live_turns {
+        if exclude_thread_id == Some(thread_id)
+            || active_ids.contains(&thread_id)
+            || live.status().is_terminal()
+            || live.status() == TurnStatus::Queued
+        {
+            continue;
+        }
+        let Ok(thread) = state
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))
+        else {
+            continue;
+        };
+        if normalize_identity_key(&thread.execution_root().to_string_lossy()) != wanted_key {
+            continue;
+        }
+        active_ids.insert(thread_id);
+        out.active_turns
+            .push(thread.title.unwrap_or_else(|| thread.id.to_string()));
+    }
+
+    for (thread_id, _) in state
+        .write_leases
+        .all_queued()
+        .into_iter()
+        .chain(state.compactions.all_queued_post_compaction_turns())
+    {
         if exclude_thread_id == Some(thread_id) {
             continue;
         }
@@ -137,6 +169,8 @@ impl AgentRuntime {
                         next_seq,
                     )
                 })?;
+                state.thread_seqs.insert(id, next_seq);
+                let _ = state.settle_connection_subagents(id, now_epoch_millis());
                 if let Some(conn) = state.connections.remove(&id) {
                     stale.push((conn.turn, conn.commands, conn.closed));
                 }
@@ -169,7 +203,11 @@ impl AgentRuntime {
             let matching_ids: Vec<Uuid> = state
                 .connections
                 .iter()
-                .filter(|(_, conn)| conn.turn.is_none() && conn.requests.is_empty())
+                .filter(|(thread_id, conn)| {
+                    conn.turn.is_none()
+                        && conn.requests.is_empty()
+                        && !state.has_active_subagents(**thread_id)
+                })
                 .filter(|&(&thread_id, _)| {
                     state
                         .store
@@ -182,8 +220,10 @@ impl AgentRuntime {
                 })
                 .map(|(&thread_id, _)| thread_id)
                 .collect();
+            let now_ms = now_epoch_millis();
             let mut detached = Vec::with_capacity(matching_ids.len());
             for id in matching_ids {
+                let _ = state.settle_connection_subagents(id, now_ms);
                 if let Some(conn) = state.connections.remove(&id) {
                     detached.push((conn.turn, conn.commands, conn.closed));
                 }

@@ -27,7 +27,7 @@ use crate::{
     git::LocalGitWriteExitSummaryProvider,
     model::{
         FailureDetail, InteractionRequest, ReconciledTurn, Thread, ThreadChange, ThreadEvent,
-        ThreadSnapshot, TurnQueueBlocker, TurnQueueSummary, TurnStatus,
+        ThreadSnapshot, TurnQueueSummary, TurnStatus,
     },
     pull_requests::GitDeliveryExitSummaryProvider,
     storage::{HistoryPagePolicy, SearchPolicy, StoreHandle, TurnCheckpoint},
@@ -50,9 +50,7 @@ use super::{
     import::ImportPolicy,
     resolver::RuntimeInstanceResolver,
     session_ops::PendingHandoff,
-    write_lease::{
-        LeaseBlocker, QueuePositionUpdate, WriteLeaseRegistry, finish_promoted_turn_dispatch,
-    },
+    write_lease::WriteLeaseRegistry,
 };
 
 /// Cached readiness snapshot captured whenever `probe_instance` or `probe` runs.
@@ -68,6 +66,7 @@ pub(super) struct CachedInstanceProbe {
 
 /// Shared immutable and mutex-guarded state backing cloned `AgentRuntime` handles.
 pub(super) struct RuntimeInner {
+    pub tokio_handle: std::sync::OnceLock<tokio::runtime::Handle>,
     pub providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
     pub instance_resolver: Arc<dyn RuntimeInstanceResolver>,
     pub external_mcp_resolver: StdRwLock<Arc<dyn ExternalMcpResolver>>,
@@ -124,6 +123,7 @@ pub(super) struct State {
     pub compactions: CompactionRegistry,
     pub pending_handoffs: HashMap<Uuid, PendingHandoff>,
     pub in_flight_handoffs: HashMap<Uuid, (Uuid, PendingHandoff)>,
+    pub confirmed_handoff_ids: lru::LruCache<Uuid, ()>,
     pub catalog_cache: ProviderCatalogCache,
     pub extensions_discovery_cache:
         lru::LruCache<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>,
@@ -415,9 +415,11 @@ impl State {
         failure: Option<FailureDetail>,
         completed_at: Option<i64>,
     ) -> Result<(), RuntimeError> {
-        if let Some(live) = self.live_turns.get_mut(&thread_id)
-            && live.turn_id() == turn_id
-        {
+        let matches_live = self
+            .live_turns
+            .get(&thread_id)
+            .is_some_and(|live| live.turn_id() == turn_id);
+        if matches_live && let Some(live) = self.live_turns.get_mut(&thread_id) {
             live.apply_status(
                 status,
                 queue.clone(),
@@ -437,8 +439,8 @@ impl State {
                 completed_at,
             },
         )?;
-        if self.live_turns.contains_key(&thread_id) {
-            self.persist_live_turn(thread_id)?;
+        let persist_result = if matches_live {
+            self.persist_live_turn(thread_id)
         } else {
             let now_ms = now_epoch_millis();
             let checkpoint = TurnCheckpoint {
@@ -453,18 +455,23 @@ impl State {
             };
             self.store.with_writer_sync(|store| {
                 store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
-            })?;
-        }
-        if status.is_terminal() {
+            })
+        };
+        if status.is_terminal() && matches_live {
             self.live_turns.remove(&thread_id);
             self.abort_live_turn_timers(thread_id);
         }
         if let Some(connection) = self.connections.get_mut(&thread_id) {
-            connection.turn =
-                (!status.is_terminal() && status != TurnStatus::Queued).then_some(ActiveTurn {
+            if status.is_terminal() || status == TurnStatus::Queued {
+                if connection.turn.is_some_and(|turn| turn.id == turn_id) {
+                    connection.turn = None;
+                }
+            } else {
+                connection.turn = Some(ActiveTurn {
                     id: turn_id,
                     status,
                 });
+            }
         }
         let mapped_activity = super::activity::map_turn_status_to_activity(status);
         if status.is_terminal() {
@@ -483,7 +490,7 @@ impl State {
                 completed_at,
             );
         }
-        Ok(())
+        persist_result
     }
 
     /// Returns whether `thread_id` already has an executing, promoting, or queued turn.
@@ -494,52 +501,6 @@ impl State {
             || self.live_turns.contains_key(&thread_id)
             || self.write_leases.has_queued_turn(thread_id)
             || self.compactions.is_promoting(thread_id)
-    }
-
-    /// Builds a `TurnQueueSummary` enriched with the lease blocker identity and thread title when applicable.
-    pub(super) fn build_queue_summary(
-        &self,
-        position: usize,
-        blocker: LeaseBlocker,
-    ) -> TurnQueueSummary {
-        let blocker = match blocker {
-            LeaseBlocker::Thread(thread_id) => {
-                let thread_title = self
-                    .store
-                    .with_reader_sync(|store| store.thread(thread_id))
-                    .ok()
-                    .and_then(|thread| thread.title);
-                TurnQueueBlocker::Thread {
-                    thread_id,
-                    thread_title,
-                }
-            }
-            LeaseBlocker::LocalGit => TurnQueueBlocker::LocalGit,
-        };
-        TurnQueueSummary { position, blocker }
-    }
-
-    /// Broadcasts updated queue positions and blocker info to still-queued turns after a queue shift.
-    pub(super) fn publish_queue_updates(&mut self, updates: Vec<QueuePositionUpdate>) {
-        for update in updates {
-            let summary = self.build_queue_summary(update.position, update.blocker);
-            if let Some(live) = self.live_turns.get_mut(&update.thread_id)
-                && live.turn_id() == update.turn_id
-            {
-                live.set_queue(Some(summary.clone()));
-            }
-            let _ = self.broadcast_change(
-                update.thread_id,
-                ThreadChange::TurnState {
-                    turn_id: update.turn_id,
-                    status: TurnStatus::Queued,
-                    queue: Some(summary),
-                    error: None,
-                    failure: None,
-                    completed_at: None,
-                },
-            );
-        }
     }
 
     /// Returns `true` when an idle thread connection must be restarted before dispatching the next turn.
@@ -579,10 +540,12 @@ impl State {
         external_mcp_fingerprint: String,
     ) -> Result<bool, RuntimeError> {
         self.consume_pending_handoff_for_dispatch(thread_id, turn_id, &mut input);
-        let mut workspace_trust =
-            self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
-        workspace_trust.external_mcp_servers = external_mcp_servers;
-        workspace_trust.external_mcp_fingerprint = external_mcp_fingerprint;
+        let workspace_trust = self.resolve_workspace_trust_policy_with_mcps(
+            record.workspace_id,
+            record.execution_root(),
+            external_mcp_servers,
+            external_mcp_fingerprint,
+        );
         let should_restart = !self.has_active_subagents(thread_id)
             && self.connections.get(&thread_id).is_some_and(|conn| {
                 Self::should_restart_connection(conn, &runtime_settings, &workspace_trust, &input)
@@ -629,25 +592,6 @@ impl State {
         Ok(true)
     }
 
-    /// Releases any write lease held by `thread_id` (optionally matching `turn_id`) and promotes
-    /// the next valid FIFO queued turns in any unblocked overlapping workspace directory.
-    pub(super) fn release_write_lease_and_promote(
-        &mut self,
-        thread_id: Uuid,
-        expected_turn_id: Option<Uuid>,
-    ) {
-        let outcomes = self
-            .write_leases
-            .release_holder(thread_id, expected_turn_id);
-        self.apply_release_outcomes(outcomes);
-    }
-
-    /// Releases a transient external (local Git) write lease and promotes any newly unblocked FIFO waiters.
-    pub(super) fn release_external_write_lease_and_promote(&mut self, lease_id: Uuid) {
-        let outcomes = self.write_leases.release_external_lease(lease_id);
-        self.apply_release_outcomes(outcomes);
-    }
-
     /// Validates thread mutability, archive status, and turn-id idempotency.
     /// Returns `Ok(None)` when `turn_id` is an idempotent duplicate retry of the same prompt.
     pub(super) fn validate_send_turn_state(
@@ -676,56 +620,6 @@ impl State {
                 ));
         }
         Ok(Some(record))
-    }
-
-    /// Publishes queue updates and transitions newly promoted queued turns cleanly, advancing
-    /// past non-runnable waiters without holding recursive state.
-    fn apply_release_outcomes(&mut self, outcomes: Vec<super::write_lease::LeaseReleaseOutcome>) {
-        let mut pending = std::collections::VecDeque::from(outcomes);
-        while let Some(outcome) = pending.pop_front() {
-            self.publish_queue_updates(outcome.queue_updates);
-            let Some(next) = outcome.promoted else {
-                continue;
-            };
-            let record = (!self.shutting_down && !self.deleting_threads.contains(&next.thread_id))
-                .then(|| {
-                    self.store
-                        .with_reader_sync(|store| store.thread(next.thread_id))
-                        .ok()
-                        .filter(|r| r.archived_at.is_none())
-                })
-                .flatten();
-            let Some(record) = record else {
-                pending.extend(
-                    self.write_leases
-                        .release_holder(next.thread_id, Some(next.turn_id)),
-                );
-                continue;
-            };
-            if self
-                .set_status(
-                    next.thread_id,
-                    next.turn_id,
-                    TurnStatus::Starting,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-                .is_err()
-            {
-                pending.extend(
-                    self.write_leases
-                        .release_holder(next.thread_id, Some(next.turn_id)),
-                );
-                continue;
-            }
-            tokio::spawn(finish_promoted_turn_dispatch(
-                self.weak_inner.clone(),
-                next,
-                record,
-            ));
-        }
     }
 
     /// Closes one pending interaction request, broadcasts `InteractionClosed`, and persists `seq`.

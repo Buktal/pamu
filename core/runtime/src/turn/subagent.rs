@@ -138,14 +138,26 @@ fn upsert_trace_entry(
         entry.input_preview = Some(input_preview);
         entry.truncated |= cut;
     }
-    if let (Some(err), cut) = cap_field_utf8(delta.error.as_deref(), MAX_SUBAGENT_TRACE_ITEM_BYTES)
+    let scrubbed_error = delta.error.as_deref().map(crate::redaction::redact_secrets);
+    if let (Some(err), cut) =
+        cap_field_utf8(scrubbed_error.as_deref(), MAX_SUBAGENT_TRACE_ITEM_BYTES)
     {
         entry.error = Some(err);
         entry.truncated |= cut;
     }
+    let scrubbed_failure_text = (delta.kind == SubagentItemKind::Failure)
+        .then(|| {
+            delta
+                .text_delta
+                .as_deref()
+                .map(crate::redaction::redact_secrets)
+        })
+        .flatten();
     append_capped_utf8(
         &mut entry.text,
-        delta.text_delta.as_deref(),
+        scrubbed_failure_text
+            .as_deref()
+            .or(delta.text_delta.as_deref()),
         &mut entry.truncated,
     );
     append_capped_utf8(
@@ -269,7 +281,13 @@ pub(crate) fn merge_subagent_lifecycle_item(
         can_cancel: update.status.is_active() && update.can_cancel,
         has_detailed_stream: prev_has_stream || update.has_detailed_stream,
         summary: cap_optional_utf8(update.current_step_summary.as_deref(), 512).or(prev_summary),
-        error: cap_optional_utf8(update.error.as_deref(), MAX_PREVIEW_BYTES).or(prev_error),
+        error: update
+            .error
+            .as_deref()
+            .map(crate::redaction::redact_secrets)
+            .as_deref()
+            .and_then(|err| cap_optional_utf8(Some(err), MAX_PREVIEW_BYTES))
+            .or(prev_error),
         trace_items: prev_trace_items,
         trace_omitted_count: prev_omitted_count,
         started_at: prev_started,
@@ -302,7 +320,15 @@ fn apply_trace_delta_and_summarize(
             })?
         });
     let failure_text = (delta.kind == SubagentItemKind::Failure)
-        .then(|| cap_optional_utf8(delta.text_delta.as_deref(), 4096).or_else(|| step_text.clone()))
+        .then(|| {
+            delta
+                .text_delta
+                .as_deref()
+                .map(crate::redaction::redact_secrets)
+                .as_deref()
+                .and_then(|text| cap_optional_utf8(Some(text), 4096))
+                .or_else(|| step_text.clone())
+        })
         .flatten();
     enforce_trace_bounds(trace_items, omitted_count, updated_idx);
     (step_text, failure_text)
@@ -315,7 +341,8 @@ pub(crate) fn merge_subagent_delta_item(
     delta: &SubagentItemDelta,
     now_ms: i64,
 ) -> TurnItem {
-    let err_text = cap_optional_utf8(delta.error.as_deref(), 4096);
+    let scrubbed_err = delta.error.as_deref().map(crate::redaction::redact_secrets);
+    let err_text = cap_optional_utf8(scrubbed_err.as_deref(), 4096);
     if let Some(TurnItem::SubagentSummary {
         id,
         subagent_id,
