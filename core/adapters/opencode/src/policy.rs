@@ -106,16 +106,19 @@ fn all_resources_within_workspace(workspace: &Path, is_remote: bool, resources: 
     })
 }
 
-/// Checks whether a remote path stays inside `workspace` without lexical traversal (`..`) or wildcards.
-fn is_safe_remote_relative_path(workspace: &Path, candidate: &str) -> bool {
-    if candidate.contains('*') || candidate.contains('?') {
+/// Checks whether a remote path stays inside `workspace` without lexical traversal (`..`), control chars, or wildcards.
+pub(crate) fn is_safe_remote_relative_path(workspace: &Path, candidate: &str) -> bool {
+    if candidate.contains('*') || candidate.contains('?') || candidate.chars().any(char::is_control)
+    {
         return false;
     }
     let normalized_ws = workspace.to_string_lossy().replace('\\', "/");
     let ws_prefix = normalized_ws.trim_end_matches('/');
     let normalized = candidate.replace('\\', "/");
 
-    let relative = if let Some(rest) = normalized.strip_prefix(ws_prefix) {
+    let relative = if !ws_prefix.is_empty()
+        && let Some(rest) = normalized.strip_prefix(ws_prefix)
+    {
         if rest.is_empty() {
             return true;
         }

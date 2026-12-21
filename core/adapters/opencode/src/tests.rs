@@ -500,3 +500,54 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
         crate::session::mcp::MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT
     );
 }
+
+#[test]
+fn child_shell_tool_nonzero_exit_and_remote_path_safety() {
+    let mut tracker = OpenCodeSubagentTracker::default();
+    let turn_id = Uuid::new_v4();
+    let child_id = tracker
+        .resolve_child_session(
+            "parent-1",
+            "session.created",
+            &json!({ "id": "child-1", "parentID": "parent-1" }),
+        )
+        .unwrap();
+    let _ = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.tool.called",
+        &json!({
+            "sessionID": "child-1",
+            "id": "cmd-1",
+            "name": "bash",
+            "kind": "execute",
+            "input": { "command": "exit 2" }
+        }),
+    );
+    let done = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.tool.success",
+        &json!({ "sessionID": "child-1", "id": "cmd-1", "metadata": { "exit": 2 } }),
+    );
+    assert!(matches!(
+        done.first(),
+        Some(ProviderEvent::SubagentItemDelta { delta, .. })
+            if delta.status == Some(ToolCallStatus::Failed)
+    ));
+
+    let root_ws = std::path::Path::new("/");
+    let normal_ws = std::path::Path::new("/srv/repo");
+    assert!(!crate::policy::is_safe_remote_relative_path(
+        root_ws,
+        "/etc/passwd"
+    ));
+    assert!(!crate::policy::is_safe_remote_relative_path(
+        normal_ws,
+        "/srv/repo/a\0b.rs"
+    ));
+    assert!(crate::policy::is_safe_remote_relative_path(
+        normal_ws,
+        "/srv/repo/src/main.rs"
+    ));
+}

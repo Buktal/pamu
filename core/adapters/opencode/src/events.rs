@@ -9,7 +9,7 @@ use pamu_adapter_support::{
         classify_tool_kind_with_hint, compact_title, extract_command_from_input,
         format_json_payload,
     },
-    turn::{ToolCallCompletion, ToolCallStart, TrackedToolCall},
+    turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
     PlanStep, PlanStepStatus, ProviderFailure, ToolCallStatus, ToolKind, TurnUsageReport,
@@ -63,15 +63,11 @@ pub(crate) fn extract_tool_progress_chunk(data: &Value) -> Option<String> {
 }
 
 /// Builds a `ToolCallCompletion` from an OpenCode 2.x `session.tool.success` event.
-pub(crate) fn parse_tool_success(
-    data: &Value,
-    tracked: Option<&TrackedToolCall>,
-) -> Option<ToolCallCompletion> {
+pub(crate) fn parse_tool_success(data: &Value, kind: ToolKind) -> Option<ToolCallCompletion> {
     let call_id = data["id"].as_str()?.trim().to_string();
     if call_id.is_empty() {
         return None;
     }
-    let kind = tracked.map(|t| t.kind).unwrap_or(ToolKind::Other);
     let text = extract_tool_content_text(data);
     let metadata = &data["metadata"];
     let exit_code = metadata["exit"]

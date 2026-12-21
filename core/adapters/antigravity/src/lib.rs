@@ -39,6 +39,7 @@ pub use version_cache::invalidate_version_cache;
 
 /// Antigravity's one-file PyInstaller binary unpacks on cold start; allow bounded cold-miss budget.
 const ANTIGRAVITY_VERSION_TIMEOUT: Duration = Duration::from_secs(12);
+const ANTIGRAVITY_USAGE_MAX_BYTES: u64 = 256 * 1024;
 
 /// Baseline capabilities declared for the curated Google Antigravity built-in flavor.
 const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities =
@@ -227,22 +228,26 @@ async fn probe_usage_windows(
     let mut command = process::cli_command(&executable).ok()?;
     command
         .args(["usage", "--json", "--gemini-dir"])
-        .arg(&profile_dir)
-        .stdin(std::process::Stdio::null());
+        .arg(&profile_dir);
     for key in &env_remove {
         command.env_remove(key);
     }
     for (key, value) in &env_set {
         command.env(key, value);
     }
-    let output = tokio::time::timeout(ANTIGRAVITY_USAGE_TIMEOUT, command.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
+    let (stdout_bytes, _, status) = process::read_bounded_output_within(
+        command,
+        "Antigravity CLI",
+        ANTIGRAVITY_USAGE_TIMEOUT,
+        ANTIGRAVITY_USAGE_MAX_BYTES + 1,
+        false,
+    )
+    .await
+    .ok()?;
+    if !status.success() || stdout_bytes.len() as u64 > ANTIGRAVITY_USAGE_MAX_BYTES {
         return None;
     }
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let parsed: serde_json::Value = serde_json::from_slice(&stdout_bytes).ok()?;
     let windows = parse_antigravity_usage_json(&parsed);
     (!windows.is_empty()).then_some(windows)
 }

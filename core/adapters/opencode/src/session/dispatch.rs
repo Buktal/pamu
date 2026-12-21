@@ -322,12 +322,13 @@ impl Session {
                 }
             }
             "session.tool.success" => {
-                let tracked = self
+                let kind = self
                     .turn
                     .as_ref()
                     .and_then(|t| data["id"].as_str().and_then(|id| t.driver.tracked_tool(id)))
-                    .cloned();
-                if let Some(done) = events::parse_tool_success(data, tracked.as_ref()) {
+                    .map(|t| t.kind)
+                    .unwrap_or(pamu_provider_api::ToolKind::Other);
+                if let Some(done) = events::parse_tool_success(data, kind) {
                     self.on_tool_completed(done).await?;
                 }
             }

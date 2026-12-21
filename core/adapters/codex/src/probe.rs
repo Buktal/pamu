@@ -1,7 +1,7 @@
 //! Probes Codex CLI availability, version, and independent account authentication status.
 //! Prefers `codex app-server` `account/read` and falls back to `codex login status` with bounded timeouts.
 
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{path::Path, time::Duration};
 
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -20,6 +20,7 @@ use crate::{
 
 const APP_SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 const LOGIN_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
+const LOGIN_STATUS_MAX_BYTES: u64 = 64 * 1024;
 
 /// Probes Codex CLI launchability, version, and account authentication state separately
 /// under the instance's resolved `CODEX_HOME` (including optional `shadowHomePath`) and custom env.
@@ -118,14 +119,22 @@ async fn probe_auth_via_login_status(
     let Ok(mut command) = process::cli_command(executable_path) else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
-    command.args(["login", "status"]).stdin(Stdio::null());
+    command.args(["login", "status"]);
     home::apply_codex_env(&mut command, settings, resolved_home);
-    let Ok(Ok(output)) = timeout(LOGIN_STATUS_TIMEOUT, command.output()).await else {
+    let Ok((stdout_bytes, stderr_bytes, status)) = process::read_bounded_output_within(
+        command,
+        "Codex CLI",
+        LOGIN_STATUS_TIMEOUT,
+        LOGIN_STATUS_MAX_BYTES,
+        true,
+    )
+    .await
+    else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    parse_login_status_output(output.status.success(), &stdout, &stderr)
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
+    parse_login_status_output(status.success(), &stdout, &stderr)
 }
 
 /// Maps a Codex `account/read` JSON payload into an independent authentication status.

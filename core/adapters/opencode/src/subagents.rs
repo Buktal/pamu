@@ -10,10 +10,12 @@ use uuid::Uuid;
 use pamu_adapter_support::tools::compact_title;
 use pamu_provider_api::{
     ProviderEvent, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin,
-    SubagentStatus, ToolCallStatus,
+    SubagentStatus, ToolCallStatus, ToolKind,
 };
 
 use crate::events;
+
+const MAX_TRACKED_CHILD_TOOLS: usize = 256;
 
 /// Bookkeeping for one OpenCode 2.x child session spawned by the active parent session.
 struct TrackedChildSession {
@@ -25,6 +27,7 @@ struct TrackedChildSession {
     status: SubagentStatus,
     current_step_summary: Option<String>,
     error: Option<String>,
+    tool_kinds: HashMap<String, ToolKind>,
 }
 
 /// Tracks child OpenCode 2.x sessions linked via `parentID` during a live parent session.
@@ -90,6 +93,7 @@ impl OpenCodeSubagentTracker {
                     status: SubagentStatus::Running,
                     current_step_summary: None,
                     error: None,
+                    tool_kinds: HashMap::new(),
                 });
             if let Some(title) = title {
                 entry.task_title = Some(title);
@@ -302,6 +306,10 @@ fn push_opencode_child_tool_event(
             let Some(desc) = events::parse_tool_descriptor(data, None) else {
                 return;
             };
+            if entry.tool_kinds.len() >= MAX_TRACKED_CHILD_TOOLS {
+                entry.tool_kinds.clear();
+            }
+            entry.tool_kinds.insert(desc.call_id.clone(), desc.kind);
             let step = compact_title(&desc.title);
             if !step.is_empty() {
                 entry.current_step_summary = Some(step);
@@ -350,8 +358,18 @@ fn push_opencode_child_tool_event(
                 },
             });
         }
-        "session.tool.success" => {
-            if let Some(done) = events::parse_tool_success(data, None) {
+        "session.tool.success" | "session.tool.failed" => {
+            let tracked_kind = data["id"]
+                .as_str()
+                .map(str::trim)
+                .and_then(|id| entry.tool_kinds.remove(id))
+                .unwrap_or(ToolKind::Other);
+            let done = if kind == "session.tool.success" {
+                events::parse_tool_success(data, tracked_kind)
+            } else {
+                events::parse_tool_failed(data)
+            };
+            if let Some(done) = done {
                 out.push(ProviderEvent::SubagentItemDelta {
                     turn_id,
                     delta: SubagentItemDelta {
@@ -365,27 +383,6 @@ fn push_opencode_child_tool_event(
                         text_delta: None,
                         input_preview: None,
                         output_delta: done.output.or(done.result),
-                        error: done.error,
-                        completed: true,
-                    },
-                });
-            }
-        }
-        "session.tool.failed" => {
-            if let Some(done) = events::parse_tool_failed(data) {
-                out.push(ProviderEvent::SubagentItemDelta {
-                    turn_id,
-                    delta: SubagentItemDelta {
-                        native_subagent_id: entry.child_session_id.clone(),
-                        item_id: format!("tool:{}", done.call_id),
-                        kind: SubagentItemKind::ToolCall,
-                        title: None,
-                        tool_name: None,
-                        tool_kind: None,
-                        status: Some(done.status),
-                        text_delta: None,
-                        input_preview: None,
-                        output_delta: None,
                         error: done.error,
                         completed: true,
                     },

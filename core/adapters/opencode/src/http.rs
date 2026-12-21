@@ -19,6 +19,32 @@ use pamu_provider_api::{
 
 use crate::sse::Sse;
 
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
+const MAX_JSON_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+/// Reads an HTTP response body into memory while enforcing a hard byte cap.
+async fn read_bounded_body(
+    mut response: Response,
+    status: u16,
+    max_bytes: usize,
+) -> Result<Vec<u8>, HttpError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| HttpError {
+        status: None,
+        message: describe_transport_error(&error),
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(HttpError {
+                status: Some(status),
+                message: format!("OpenCode 响应体超过 {max_bytes} 字节上限"),
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 /// Diagnostic code emitted whenever a local CLI or remote server reports OpenCode 1.x.
 pub(crate) const LEGACY_V1_DIAGNOSTIC_CODE: &str = "opencode_v1_unsupported";
 
@@ -203,7 +229,10 @@ impl Endpoint {
             });
         }
         if !status.is_success() {
-            let body_text = response.text().await.unwrap_or_default();
+            let body_bytes = read_bounded_body(response, status.as_u16(), MAX_ERROR_BODY_BYTES)
+                .await
+                .unwrap_or_default();
+            let body_text = String::from_utf8_lossy(&body_bytes);
             let detail = extract_error_body_message(&body_text);
             let message = match detail {
                 Some(text) => format!("OpenCode 返回 HTTP {}：{text}", status.as_u16()),
@@ -217,10 +246,7 @@ impl Endpoint {
         if status == StatusCode::NO_CONTENT {
             return Ok(Value::Null);
         }
-        let bytes = response.bytes().await.map_err(|error| HttpError {
-            status: None,
-            message: describe_transport_error(&error),
-        })?;
+        let bytes = read_bounded_body(response, status.as_u16(), MAX_JSON_BODY_BYTES).await?;
         if bytes.is_empty() {
             return Ok(Value::Null);
         }
@@ -248,7 +274,9 @@ impl Endpoint {
         }
 
         if status.is_success() && is_json_content_type(&response) {
-            if let Ok(value) = response.json::<Value>().await
+            if let Ok(bytes) =
+                read_bounded_body(response, status.as_u16(), MAX_PROBE_BODY_BYTES).await
+                && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
                 && let Some(version) = extract_version_field(&value)
             {
                 return validate_v2_semver(version, self.is_external);
@@ -305,10 +333,14 @@ impl Endpoint {
             .send()
             .await
             .ok()?;
-        if !response.status().is_success() || !is_json_content_type(&response) {
+        let status = response.status();
+        if !status.is_success() || !is_json_content_type(&response) {
             return None;
         }
-        let value = response.json::<Value>().await.ok()?;
+        let bytes = read_bounded_body(response, status.as_u16(), MAX_PROBE_BODY_BYTES)
+            .await
+            .ok()?;
+        let value = serde_json::from_slice::<Value>(&bytes).ok()?;
         let version = extract_version_field(&value)?;
         let (major, _, _) = process::parse_semver_tuple(version)?;
         (major < 2).then(|| version.to_string())

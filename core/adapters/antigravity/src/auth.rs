@@ -3,23 +3,31 @@
 
 use std::{
     collections::HashMap,
-    fs,
+    fs::File,
+    io::Read,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use pamu_adapter_support::process::{self, ManagedChild};
+use pamu_adapter_support::{
+    process::{self, ManagedChild},
+    stdio::read_bounded_line,
+};
 use pamu_provider_api::{
     AntigravityAuthMethod, ProviderAuthStatus, ProviderDriverConfig, ProviderSettings,
+    redaction::redact_secrets_with_values,
 };
 use serde_json::Value;
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
+    io::BufReader,
     sync::{mpsc, oneshot},
     time::{Instant, sleep_until, timeout},
 };
+
+const MAX_OAUTH_CREDENTIAL_BYTES: u64 = 256 * 1024;
+const MAX_LOGIN_LINE_BYTES: usize = 64 * 1024;
 
 use crate::{
     discovery::locate_agy,
@@ -211,9 +219,21 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
 fn read_profile_oauth_account(profile_dir: &Path) -> Option<Option<String>> {
     for filename in ANTIGRAVITY_OAUTH_CREDENTIAL_FILES {
         let path = profile_dir.join(filename);
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Ok(file) = File::open(&path) else {
             continue;
         };
+        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let mut raw = String::new();
+        if file
+            .take(MAX_OAUTH_CREDENTIAL_BYTES + 1)
+            .read_to_string(&mut raw)
+            .is_err()
+            || raw.len() as u64 > MAX_OAUTH_CREDENTIAL_BYTES
+        {
+            continue;
+        }
         let Ok(value) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
@@ -431,8 +451,8 @@ where
     };
     let sender = tx.clone();
     tokio::spawn(async move {
-        let mut lines = BufReader::new(stream).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = BufReader::new(stream);
+        while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_LOGIN_LINE_BYTES).await {
             if sender.send(line).await.is_err() {
                 break;
             }
@@ -569,11 +589,19 @@ pub(crate) async fn run_login_task(
                                 url,
                             }).await;
                         } else if !line.trim().is_empty() {
-                            last_error_line = Some(line.trim().chars().take(200).collect());
+                            let scrubbed = redact_secrets_with_values(
+                                line.trim(),
+                                &settings.runtime.secret_values,
+                            );
+                            last_error_line = Some(scrubbed.chars().take(200).collect());
                         }
                     }
                     Some(line) if !line.trim().is_empty() => {
-                        last_error_line = Some(line.trim().chars().take(200).collect());
+                        let scrubbed = redact_secrets_with_values(
+                            line.trim(),
+                            &settings.runtime.secret_values,
+                        );
+                        last_error_line = Some(scrubbed.chars().take(200).collect());
                     }
                     Some(_) => {}
                     None => lines_open = false,

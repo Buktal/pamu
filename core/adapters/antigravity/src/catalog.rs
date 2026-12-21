@@ -103,6 +103,47 @@ fn persist_setup_modes(
     let _ = save_runtime_modes(profile_dir, auth_method, &mode_ids);
 }
 
+/// Switches through each advertised model (up to `MAX_PROBED_MODELS`) to capture model-specific `thought_level` options.
+async fn probe_per_model_efforts(
+    cx: &v1::ConnectionTo<agent_client_protocol::Agent>,
+    session_id: agent_client_protocol::v1::schema::SessionId,
+    parsed: AcpConfigCatalog,
+    supports_vision: bool,
+) -> Vec<ModelInfo> {
+    let Some(model_config_id) = parsed.model_config_id else {
+        return parsed.models;
+    };
+    let initial_model_id = parsed.current_model_id;
+    let mut refined_models = Vec::with_capacity(parsed.models.len());
+    for (idx, mut model) in parsed.models.into_iter().enumerate() {
+        if idx < MAX_PROBED_MODELS && initial_model_id.as_deref() != Some(model.id.as_str()) {
+            let req = SetSessionConfigOptionRequest::new(
+                session_id.clone(),
+                model_config_id.clone(),
+                SessionConfigOptionValue::value_id(model.id.clone()),
+            );
+            if let Ok(Ok(resp)) =
+                timeout(PER_MODEL_PROBE_TIMEOUT, cx.send_request(req).block_task()).await
+            {
+                let switched = extract_catalog_from_config_options(
+                    Some(&resp.config_options),
+                    supports_vision,
+                );
+                if let Some(found) = switched
+                    .models
+                    .into_iter()
+                    .find(|candidate| candidate.id == model.id)
+                {
+                    model.effort_levels = found.effort_levels;
+                    model.default_effort = found.default_effort;
+                }
+            }
+        }
+        refined_models.push(model);
+    }
+    refined_models
+}
+
 /// Runs an explicit Antigravity model catalog probe by opening one disposable isolated ACP session,
 /// switching through each advertised model to capture its individual `thought_level` options,
 /// persisting observed runtime modes and catalog cache inside the instance profile directory.
@@ -157,42 +198,13 @@ pub(crate) async fn probe_antigravity_catalog(
                 let slash_commands =
                     collect_settle_updates(&mut active, supports_vision, &mut parsed).await;
 
-                // Switch through each advertised model to probe its individual `thought_level` options.
-                let mut refined_models: Vec<ModelInfo> = Vec::with_capacity(parsed.models.len());
-                let initial_model_id = parsed.current_model_id.clone();
-                if let Some(model_config_id) = parsed.model_config_id.clone() {
-                    for (idx, mut model) in parsed.models.into_iter().enumerate() {
-                        if idx < MAX_PROBED_MODELS
-                            && initial_model_id.as_deref() != Some(model.id.as_str())
-                        {
-                            let req = SetSessionConfigOptionRequest::new(
-                                active.session_id().clone(),
-                                model_config_id.clone(),
-                                SessionConfigOptionValue::value_id(model.id.clone()),
-                            );
-                            if let Ok(Ok(resp)) =
-                                timeout(PER_MODEL_PROBE_TIMEOUT, cx.send_request(req).block_task())
-                                    .await
-                            {
-                                let switched = extract_catalog_from_config_options(
-                                    Some(&resp.config_options),
-                                    supports_vision,
-                                );
-                                if let Some(found) = switched
-                                    .models
-                                    .into_iter()
-                                    .find(|candidate| candidate.id == model.id)
-                                {
-                                    model.effort_levels = found.effort_levels;
-                                    model.default_effort = found.default_effort;
-                                }
-                            }
-                        }
-                        refined_models.push(model);
-                    }
-                } else {
-                    refined_models = parsed.models;
-                }
+                let mut refined_models = probe_per_model_efforts(
+                    &cx,
+                    active.session_id().clone(),
+                    parsed,
+                    supports_vision,
+                )
+                .await;
 
                 let discovered_catalog = ProviderCatalog {
                     models: refined_models.clone(),
@@ -200,11 +212,10 @@ pub(crate) async fn probe_antigravity_catalog(
                 };
                 let _ = save_model_catalog_cache(&profile_dir, auth_method, &discovered_catalog);
                 merge_custom_models(&mut refined_models, &custom_models);
-                let catalog = ProviderCatalog {
+                Ok::<ProviderCatalog, agent_client_protocol::Error>(ProviderCatalog {
                     models: refined_models,
                     slash_commands,
-                };
-                Ok::<ProviderCatalog, agent_client_protocol::Error>(catalog)
+                })
             })
             .await
     })
