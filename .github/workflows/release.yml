@@ -33,9 +33,11 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       draft: ${{ steps.resolve.outputs.draft }}
       pub_date: ${{ steps.resolve.outputs.pub_date }}
+      commit_sha: ${{ steps.resolve.outputs.commit_sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -43,19 +45,33 @@ jobs:
       - name: Resolve release tag and metadata
         id: resolve
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            tag="${{ inputs.tag }}"
-            draft="${{ inputs.draft }}"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+            draft="$INPUT_DRAFT"
           else
-            tag="${{ github.ref_name }}"
+            tag="$REF_NAME"
             draft="false"
           fi
 
           if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
             echo "Release tag must match v<semver>, received: $tag" >&2
             exit 1
+          fi
+
+          head_sha="$(git rev-parse HEAD)"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            tag_sha="$(git rev-list -n 1 "refs/tags/$tag")"
+            if [[ "$tag_sha" != "$head_sha" ]]; then
+              echo "Tag $tag already exists at $tag_sha, which differs from checked-out commit $head_sha" >&2
+              exit 1
+            fi
           fi
 
           version="${tag#v}"
@@ -66,9 +82,11 @@ jobs:
             echo "version=$version"
             echo "draft=$draft"
             echo "pub_date=$pub_date"
+            echo "commit_sha=$head_sha"
           } >> "$GITHUB_OUTPUT"
       - name: Validate release signing credentials and version alignment
         env:
+          EXPECTED_VERSION: ${{ steps.resolve.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           PAMU_ENABLE_WINDOWS_SIGN: ${{ vars.PAMU_ENABLE_WINDOWS_SIGN }}
@@ -94,7 +112,7 @@ jobs:
         run: |
           node scripts/release/check-release-signing.mjs \
             --mode release \
-            --expected-version "${{ steps.resolve.outputs.version }}"
+            --expected-version "$EXPECTED_VERSION"
 
   build:
     name: Build ${{ matrix.platform }}
@@ -128,6 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
       - name: Install Ubuntu build dependencies
         if: runner.os == 'Linux'
@@ -173,8 +192,9 @@ jobs:
           AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $signEnabled = $env:PAMU_ENABLE_WINDOWS_SIGN -eq '1'
+          $signEnabled = (($env:PAMU_ENABLE_WINDOWS_SIGN ?? '').Trim()) -eq '1'
           $pfxPath = $null
+          $importedThumbprint = $null
           $signConfigPath = $null
 
           try {
@@ -190,6 +210,7 @@ jobs:
                 [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
                 $securePassword = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
                 $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation 'Cert:\CurrentUser\My' -Password $securePassword
+                $importedThumbprint = $cert.Thumbprint
                 $windowsConfig.certificateThumbprint = $cert.Thumbprint
               } elseif ($env:WINDOWS_CERT_THUMBPRINT) {
                 $windowsConfig.certificateThumbprint = $env:WINDOWS_CERT_THUMBPRINT.Trim()
@@ -247,6 +268,9 @@ jobs:
             $hash = (Get-FileHash -LiteralPath (Join-Path $stageDir $setupFile.Name) -Algorithm SHA256).Hash.ToLowerInvariant()
             [IO.File]::WriteAllText((Join-Path $stageDir 'SHA256SUMS'), "$hash  $($setupFile.Name)`n", [Text.UTF8Encoding]::new($false))
           } finally {
+            if ($importedThumbprint) {
+              Remove-Item -LiteralPath "Cert:\CurrentUser\My\$importedThumbprint" -Force -ErrorAction SilentlyContinue
+            }
             if ($pfxPath -and (Test-Path -LiteralPath $pfxPath)) {
               Remove-Item -LiteralPath $pfxPath -Force
             }
@@ -259,6 +283,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           PAMU_ENABLE_MAC_SIGN: ${{ vars.PAMU_ENABLE_MAC_SIGN }}
@@ -273,10 +298,40 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          if [[ "${PAMU_ENABLE_MAC_SIGN:-}" != "1" ]]; then
+          shopt -s nullglob
+          mac_sign_enabled="$(printf '%s' "${PAMU_ENABLE_MAC_SIGN:-}" | tr -d '[:space:]')"
+          api_key_file=""
+          cleanup_mac_secrets() {
+            if [[ -n "$api_key_file" ]]; then
+              rm -f -- "$api_key_file"
+            fi
+          }
+          trap cleanup_mac_secrets EXIT
+
+          if [[ "$mac_sign_enabled" != "1" ]]; then
             unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
-            unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+            unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_API_KEY_PATH
             unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          else
+            # Strip empty secret env vars so tauri-bundler only sees the configured notarization provider.
+            for var_name in \
+              APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+              APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER \
+              APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+              if [[ -z "${!var_name:-}" ]]; then
+                unset "$var_name"
+              fi
+            done
+            # Map App Store Connect API secrets (PEM in APPLE_API_KEY + key ID in APPLE_API_KEY_ID)
+            # to Tauri v2 bundler's expected APPLE_API_KEY_PATH + APPLE_API_KEY (key ID).
+            if [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
+              api_key_file="$(mktemp "${RUNNER_TEMP}/pamu-asc-key.XXXXXX.p8")"
+              chmod 600 "$api_key_file"
+              printf '%s\n' "$APPLE_API_KEY" > "$api_key_file"
+              export APPLE_API_KEY_PATH="$api_key_file"
+              export APPLE_API_KEY="$APPLE_API_KEY_ID"
+              unset APPLE_API_KEY_ID APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            fi
           fi
 
           (cd apps/desktop && npm run tauri build -- --target "${{ matrix.target }}" -- --locked)
@@ -294,7 +349,7 @@ jobs:
 
           stage_dir="release-bundle/${{ matrix.updater_platform }}"
           mkdir -p "$stage_dir"
-          version="${{ needs.preflight.outputs.version }}"
+          version="$RELEASE_VERSION"
           arch_label="${{ matrix.arch_label }}"
           tarball_name="Pamu_${version}_${arch_label}.app.tar.gz"
           dmg_name="$(basename "${dmgs[0]}")"
@@ -315,6 +370,7 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
         run: |
           set -euo pipefail
+          shopt -s nullglob
           (cd apps/desktop && npm run tauri build -- --target "${{ matrix.target }}" -- --locked)
 
           bundle_root="target/${{ matrix.target }}/release/bundle"
@@ -355,6 +411,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.preflight.outputs.commit_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -368,9 +425,14 @@ jobs:
           mkdir -p release-artifacts
           gh run download "${{ github.run_id }}" --dir release-artifacts
       - name: Verify per-platform checksums and generate latest.json
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          RELEASE_PUB_DATE: ${{ needs.preflight.outputs.pub_date }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="${{ needs.preflight.outputs.tag }}"
+          tag="$RELEASE_TAG"
           for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
             (cd "release-artifacts/$platform" && sha256sum -c SHA256SUMS)
           done
@@ -381,7 +443,7 @@ jobs:
           else
             : > release-tag-notes.txt
           fi
-          prev_tag="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)"
+          prev_tag="$(git tag --list 'v*' --merged HEAD --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)"
           if [[ -n "$prev_tag" ]]; then
             git log "${prev_tag}..HEAD" --no-merges --pretty=format:'%s%x09%h' > release-commits.txt || true
           else
@@ -391,10 +453,10 @@ jobs:
           release_notes_args=(
             scripts/release/build-release-notes.mjs
             --tag "$tag"
-            --version "${{ needs.preflight.outputs.version }}"
+            --version "$RELEASE_VERSION"
             --tag-notes-file release-tag-notes.txt
             --commits-file release-commits.txt
-            --repo-url "https://github.com/${{ github.repository }}"
+            --repo-url "https://github.com/${GITHUB_REPOSITORY}"
             --output release-notes.md
           )
           if [[ -n "$prev_tag" ]]; then
@@ -404,9 +466,9 @@ jobs:
 
           mkdir -p release-publish
           node scripts/release/build-update-manifest.mjs \
-            --version "${{ needs.preflight.outputs.version }}" \
-            --pub-date "${{ needs.preflight.outputs.pub_date }}" \
-            --base-url "https://github.com/${{ github.repository }}/releases/download/${tag}" \
+            --version "$RELEASE_VERSION" \
+            --pub-date "$RELEASE_PUB_DATE" \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}" \
             --artifacts-dir release-artifacts \
             --output release-publish/latest.json \
             --notes-file release-notes.md
@@ -430,20 +492,25 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          RELEASE_DRAFT: ${{ needs.preflight.outputs.draft }}
+          RELEASE_COMMIT_SHA: ${{ needs.preflight.outputs.commit_sha }}
         run: |
           set -euo pipefail
-          tag="${{ needs.preflight.outputs.tag }}"
-          version="${{ needs.preflight.outputs.version }}"
+          tag="$RELEASE_TAG"
+          version="$RELEASE_VERSION"
           args=(
             release create "$tag"
             release-publish/*
+            --target "$RELEASE_COMMIT_SHA"
             --title "Pamu $tag"
             --notes-file release-notes.md
           )
-          if [[ "${{ needs.preflight.outputs.draft }}" == "true" ]]; then
+          if [[ "$RELEASE_DRAFT" == "true" ]]; then
             args+=(--draft)
           fi
-          if [[ "$version" == *-* ]]; then
+          if [[ "${version%%+*}" == *-* ]]; then
             args+=(--prerelease)
           fi
           gh "${args[@]}"

@@ -45,7 +45,7 @@ body:
     attributes:
       label: Pamu Error ID (Pamu 错误编号)
       description: Optional diagnostic ID copied from the Turn Failure Card, Updater Error Banner, startup error dialog, or local logs.
-      placeholder: PAMU-20261128-XXXX
+      placeholder: 550e8400-e29b-41d4-a716-446655440000
     validations:
       required: false
 

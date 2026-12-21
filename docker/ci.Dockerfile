@@ -17,6 +17,8 @@ ENV RUSTUP_HOME=/usr/local/rustup \
 COPY scripts/release/install-ubuntu-build-dependencies.sh /tmp/install-ubuntu-build-dependencies.sh
 COPY rust-toolchain.toml /tmp/rust-toolchain.toml
 
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl git pkg-config unzip xz-utils zstd \
@@ -42,6 +44,7 @@ RUN apt-get update \
     && chown -R 1001:1001 /usr/local/cargo /usr/local/rustup \
     && cargo --version && cargo nextest --version \
     && bun --version && node --version && mold --version \
+    && node -e "process.exit(Number(process.versions.node.split('.')[0]) === ${NODE_MAJOR} ? 0 : 1)" \
     && rm -rf /tmp/bun.zip /tmp/bun-extract /tmp/install-ubuntu-build-dependencies.sh /tmp/rust-toolchain.toml /var/lib/apt/lists/*
 
 USER runner

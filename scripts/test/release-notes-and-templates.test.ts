@@ -174,7 +174,9 @@ describe("GitHub Issue Templates", () => {
     expect(errorId?.type).toBe("input");
     expect(errorId?.validations?.required).not.toBe(true);
     expect(errorId?.attributes?.label).toContain("Pamu 错误编号");
-    expect(errorId?.attributes?.placeholder).toMatch(/^PAMU-/);
+    expect(errorId?.attributes?.placeholder).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
 
     for (const requiredTextareaId of ["steps", "expected", "actual"]) {
       const field = byId.get(requiredTextareaId);
@@ -480,9 +482,18 @@ describe("build-release-notes.mjs", () => {
       "scripts/release/build-release-notes.mjs",
     );
     expect(releaseWorkflow).toContain('git cat-file -t "refs/tags/$tag"');
+    expect(releaseWorkflow).toContain('--target "$RELEASE_COMMIT_SHA"');
     expect(releaseWorkflow).toContain('--title "Pamu $tag"');
     expect(releaseWorkflow).toContain("--notes-file release-notes.md");
-    expect(releaseWorkflow).toContain('if [[ "$version" == *-* ]]; then');
+    expect(releaseWorkflow).toMatch(
+      /if \[\[ "\$\{version%%\+\*\}" == \*-\* \]\]; then/,
+    );
     expect(releaseWorkflow).toContain("args+=(--prerelease)");
+    expect(releaseWorkflow).toContain("--merged HEAD");
+    expect(releaseWorkflow).toContain("APPLE_API_KEY_PATH");
+    expect(releaseWorkflow).not.toMatch(/tag="\$\{\{\s*inputs\.tag\s*\}\}"/);
+    expect(releaseWorkflow).not.toMatch(
+      /tag="\$\{\{\s*github\.ref_name\s*\}\}"/,
+    );
   });
 });

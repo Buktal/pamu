@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -32,6 +32,8 @@ jobs:
             frontend:
               - 'apps/desktop/ui/**'
               - 'apps/desktop/test/**'
+              - 'apps/desktop/public/**'
+              - 'apps/desktop/components.json'
               - 'apps/desktop/package.json'
               - 'apps/desktop/index.html'
               - 'apps/desktop/tsconfig*.json'
@@ -45,7 +47,7 @@ jobs:
               - 'biome.json'
               - 'tsconfig*.json'
               - 'DESIGN.md'
-              - '.github/workflows/**'
+              - '.github/**'
             rust:
               - 'core/**'
               - 'apps/desktop/src-tauri/**'

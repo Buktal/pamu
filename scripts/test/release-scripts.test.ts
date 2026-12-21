@@ -1141,6 +1141,9 @@ describe("workflows, packaging config, and release docs invariants", () => {
       "utf8",
     );
     expect(ciDockerfile).toMatch(/^USER\s+runner$/m);
+    expect(ciDockerfile).toContain(
+      'SHELL ["/bin/bash", "-euo", "pipefail", "-c"]',
+    );
   });
 
   test("doctor-macos-release.sh enforces codesign, spctl, and stapler validate", () => {
