@@ -72,10 +72,16 @@ fn has_non_empty_json_value(value: &Value) -> bool {
 /// Returns `None` if the file cannot be read or is not a JSON object, or `Some(providers)` when parsed.
 pub fn read_auth_json_providers(path: &Path) -> Option<Vec<String>> {
     let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut raw = String::new();
-    file.take(MAX_AUTH_JSON_BYTES)
+    file.take(MAX_AUTH_JSON_BYTES + 1)
         .read_to_string(&mut raw)
         .ok()?;
+    if raw.len() as u64 > MAX_AUTH_JSON_BYTES {
+        return None;
+    }
     let parsed: Value = serde_json::from_str(&raw).ok()?;
     let object = parsed.as_object()?;
     let mut providers: Vec<String> = object

@@ -2,7 +2,7 @@
 //! Formats appended local file path notes without breaking leading native `/command` prefixes,
 //! and reads/base64-encodes natively inlineable raster images within provider byte caps.
 
-use std::{collections::HashSet, fs};
+use std::{collections::HashSet, fs::File, io::Read};
 
 use pamu_provider_api::{
     TurnAttachmentMeta,
@@ -75,13 +75,21 @@ fn read_inline_image_base64(
     if !is_native_inline_image(&attachment.mime_type) {
         return None;
     }
-    if attachment.size_bytes > max_single_bytes || attachment.size_bytes > *remaining_total_bytes {
+    let limit = max_single_bytes.min(*remaining_total_bytes);
+    if attachment.size_bytes > limit {
         return None;
     }
     let path = attachment.claimed_path.as_deref()?;
-    let bytes = fs::read(path).ok()?;
+    let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
     let actual_len = bytes.len() as u64;
-    if actual_len == 0 || actual_len > max_single_bytes || actual_len > *remaining_total_bytes {
+    if actual_len == 0 || actual_len > limit {
         return None;
     }
     *remaining_total_bytes = remaining_total_bytes.saturating_sub(actual_len);
