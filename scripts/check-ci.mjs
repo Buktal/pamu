@@ -20,9 +20,12 @@ function findExecutableOnPath(
   fileName,
   env = process.env,
   exists = fs.existsSync,
+  isWindows = IS_WINDOWS,
 ) {
-  const pathValue = env.PATH ?? env.Path ?? "";
-  for (const dir of pathValue.split(path.delimiter)) {
+  const pathValue = env.PATH || env.Path || "";
+  const delimiter = isWindows ? ";" : ":";
+  for (const rawDir of pathValue.split(delimiter)) {
+    const dir = rawDir.trim().replace(/^"(.*)"$/, "$1");
     if (!dir) continue;
     const candidate = path.join(dir, fileName);
     if (exists(candidate)) {
@@ -44,12 +47,17 @@ export function resolveCommand(
   }
 
   // Prefer native `bun.exe`/`bunx.exe` directly when installed, falling back to `bun.exe x` for `bunx`.
-  const directExe = findExecutableOnPath(`${command}.exe`, env, exists);
+  const directExe = findExecutableOnPath(
+    `${command}.exe`,
+    env,
+    exists,
+    isWindows,
+  );
   if (directExe) {
     return { executable: directExe, spawnArgs: args };
   }
   if (command === "bunx") {
-    const bunExe = findExecutableOnPath("bun.exe", env, exists);
+    const bunExe = findExecutableOnPath("bun.exe", env, exists, isWindows);
     if (bunExe) {
       return { executable: bunExe, spawnArgs: ["x", ...args] };
     }
@@ -189,7 +197,7 @@ export const STAGE2_BRIDGE_STEP = {
 export const CONTRACTS_CLEAN_STEP = {
   index: 8,
   name: "Verify generated TypeScript contracts are clean",
-  command: "bun",
+  command: "node",
   args: ["-e", CONTRACTS_CLEAN_SCRIPT],
 };
 
@@ -351,47 +359,6 @@ export async function runParallelStepsCli(steps, { label }) {
   console.log(`\nAll ${steps.length} ${label} passed in ${totalSec}s.`);
 }
 
-// Runs Rust Clippy (`--all-targets` + 100-line production limit) followed by workspace/doc tests.
-async function runRustTrack(useNextest) {
-  const clippyResult = await runStepAsync(RUST_CLIPPY_STEP, {
-    bufferOutput: false,
-  });
-  if (clippyResult.ok) {
-    console.log(
-      `Passed [${clippyResult.step.index}/${TOTAL_LOGICAL_STEPS}] ${clippyResult.step.name} (${clippyResult.elapsedSec}s)`,
-    );
-  } else {
-    return { ok: false, results: [clippyResult], failed: clippyResult };
-  }
-
-  const clippyProdResult = await runStepAsync(RUST_CLIPPY_PROD_STEP, {
-    bufferOutput: false,
-  });
-  if (clippyProdResult.ok) {
-    console.log(
-      `Passed [${clippyProdResult.step.index}/${TOTAL_LOGICAL_STEPS}] ${clippyProdResult.step.name} (${clippyProdResult.elapsedSec}s)`,
-    );
-  } else {
-    return {
-      ok: false,
-      results: [clippyResult, clippyProdResult],
-      failed: clippyProdResult,
-    };
-  }
-
-  const testsOutcome = await runTrackSequential(
-    buildRustTestSteps(useNextest),
-    {
-      bufferOutput: false,
-    },
-  );
-  return {
-    ok: testsOutcome.ok,
-    results: [clippyResult, clippyProdResult, ...testsOutcome.results],
-    failed: testsOutcome.failed,
-  };
-}
-
 // Runs the three-stage CI pipeline and exits non-zero on the first failing stage.
 async function runCli() {
   const suiteStartMs = Date.now();
@@ -430,7 +397,14 @@ async function runCli() {
       runStepAsync(step, { bufferOutput: true }),
     ),
   );
-  const rustOutcomePromise = runRustTrack(useNextest);
+  const rustOutcomePromise = runTrackSequential(
+    [
+      RUST_CLIPPY_STEP,
+      RUST_CLIPPY_PROD_STEP,
+      ...buildRustTestSteps(useNextest),
+    ],
+    { bufferOutput: false },
+  );
 
   const [typecheckResults, tsTestResult, rustOutcome] = await Promise.all([
     typecheckResultsPromise,

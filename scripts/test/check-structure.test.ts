@@ -212,10 +212,20 @@ describe("check-structure.mjs", () => {
       "core/runtime/src/inner_attr/lib.rs",
       "#![cfg(test)]\npub fn inner_gated() {}\n",
     );
+    writeFixture(
+      failRoot,
+      "core/runtime/src/bare_test_attr.rs",
+      "#[tokio::test]\nasync fn bare_prod_test() {}\n",
+    );
 
     const failResult = validateStructure(failRoot);
     expect(failResult.ok).toBe(false);
-    expect(failResult.violations).toHaveLength(12);
+    expect(failResult.violations).toHaveLength(14);
+    expect(
+      failResult.violations.some((v) =>
+        v.includes("core/runtime/src/bare_test_attr.rs:1"),
+      ),
+    ).toBe(true);
     for (const violation of failResult.violations) {
       expect(violation).toContain("[test-isolation]");
     }

@@ -21,10 +21,7 @@ const INSTALL_STAMP_FILE = ".pamu-install.sha256";
 const BUNDLE_REL_PATH = path.join("dist", "claude-bridge.mjs");
 
 // Computes a deterministic hash of bridge dependency manifests (failing closed if required files are missing).
-export function computeBridgeManifestHash(
-  bridgeDir,
-  repoRoot = path.resolve(bridgeDir, "..", "..", "..", ".."),
-) {
+export function computeBridgeManifestHash(bridgeDir) {
   const hash = createHash("sha256");
   for (const rel of ["package.json", "bun.lock"]) {
     const full = path.join(bridgeDir, rel);
@@ -35,7 +32,7 @@ export function computeBridgeManifestHash(
     hash.update("\0");
     hash.update(fs.readFileSync(full));
   }
-  const bunfigPath = path.join(repoRoot, "bunfig.toml");
+  const bunfigPath = path.join(bridgeDir, "bunfig.toml");
   if (fs.existsSync(bunfigPath)) {
     hash.update("bunfig.toml\0");
     hash.update(fs.readFileSync(bunfigPath));
@@ -70,8 +67,10 @@ export function isBridgeBundleFresh(
   const inputPaths = [
     path.join(bridgeDir, "package.json"),
     path.join(bridgeDir, "bun.lock"),
+    path.join(bridgeDir, "bunfig.toml"),
     path.join(bridgeDir, "tsconfig.json"),
     path.join(bridgeDir, "src"),
+    path.join(repoRoot, "tsconfig.base.json"),
     path.join(repoRoot, CONTRACTS_REL_DIR),
   ];
   for (const inputPath of inputPaths) {
@@ -106,7 +105,7 @@ function runCli() {
   const bridgeDir = path.join(DEFAULT_REPO_ROOT, BRIDGE_REL_DIR);
   const nodeModulesDir = path.join(bridgeDir, "node_modules");
   const stampPath = path.join(nodeModulesDir, INSTALL_STAMP_FILE);
-  const manifestHash = computeBridgeManifestHash(bridgeDir, DEFAULT_REPO_ROOT);
+  const manifestHash = computeBridgeManifestHash(bridgeDir);
 
   const installCurrent =
     !force &&

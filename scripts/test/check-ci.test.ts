@@ -104,7 +104,7 @@ describe("check-ci.mjs", () => {
     expect(STAGE2_CONTRACT_STEPS[0]?.args).toEqual(["run", "build:claude"]);
     const verifyStep = STAGE2_CONTRACT_STEPS.find((s) => s.index === 8);
     expect(verifyStep).toBeDefined();
-    expect(verifyStep?.command).toBe("bun");
+    expect(verifyStep?.command).toBe("node");
     expect(verifyStep?.args[0]).toBe("-e");
     expect(verifyStep?.args[1]).toContain("status");
     expect(verifyStep?.args[1]).toContain("--porcelain");

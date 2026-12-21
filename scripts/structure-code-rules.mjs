@@ -34,39 +34,55 @@ function isExemptOuterFunction(fileName, name) {
 
 // Extracts the declared identifier name and body node when `node` defines a named function or method.
 function extractNamedFunction(sf, node) {
-  if (ts.isFunctionDeclaration(node) && node.body && node.name) {
-    return { name: node.name.getText(sf), spanNode: node };
-  }
-  if (ts.isMethodDeclaration(node) && node.body && node.name) {
-    return { name: node.name.getText(sf), spanNode: node };
+  if (ts.isFunctionDeclaration(node) && node.body) {
+    return {
+      name: node.name ? node.name.getText(sf) : "<default>",
+      spanNode: node,
+    };
   }
   if (
-    ts.isPropertyAssignment(node) &&
+    (ts.isMethodDeclaration(node) ||
+      ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node)) &&
+    node.body &&
+    node.name
+  ) {
+    return { name: node.name.getText(sf), spanNode: node };
+  }
+  if (ts.isConstructorDeclaration(node) && node.body) {
+    return { name: "constructor", spanNode: node };
+  }
+  if (
+    (ts.isPropertyAssignment(node) ||
+      ts.isPropertyDeclaration(node) ||
+      ts.isVariableDeclaration(node)) &&
     node.name &&
-    (ts.isArrowFunction(node.initializer) ||
-      ts.isFunctionExpression(node.initializer))
+    node.initializer
   ) {
-    return { name: node.name.getText(sf), spanNode: node };
-  }
-  if (
-    ts.isVariableDeclaration(node) &&
-    ts.isIdentifier(node.name) &&
-    node.initializer &&
-    (ts.isArrowFunction(node.initializer) ||
-      ts.isFunctionExpression(node.initializer))
-  ) {
-    return { name: node.name.getText(sf), spanNode: node };
+    const init = unwrapFunctionInitializer(node.initializer);
+    if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
+      return { name: node.name.getText(sf), spanNode: node };
+    }
   }
   return null;
 }
 
-// Extracts an identifier name from a declaration node when checking for forbidden test-only hooks.
+// Extracts an identifier name from a declaration or re-export alias when checking for forbidden test-only hooks.
 function extractDeclaredName(sf, node) {
+  if (ts.isExportSpecifier(node)) {
+    return node.name.getText(sf);
+  }
   if (
     (ts.isFunctionDeclaration(node) ||
       ts.isMethodDeclaration(node) ||
+      ts.isMethodSignature(node) ||
+      ts.isPropertyDeclaration(node) ||
       ts.isPropertySignature(node) ||
       ts.isPropertyAssignment(node) ||
+      ts.isClassDeclaration(node) ||
+      ts.isInterfaceDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node) ||
+      ts.isEnumDeclaration(node) ||
       ts.isParameter(node) ||
       ts.isVariableDeclaration(node)) &&
     node.name &&
@@ -117,6 +133,18 @@ function checkUiIndexAssembly(relPosixFile, sf, violations) {
         violations.push(
           `${relPosixFile}:${line} [assembly-only-entry] function "${name}" has ${span} lines in UI index facade (hard cap ${MAX_UI_INDEX_FN_LINES}); move logic into sibling modules`,
         );
+      }
+      continue;
+    }
+    if (ts.isExportAssignment(stmt)) {
+      const expr = unwrapFunctionInitializer(stmt.expression);
+      if (expr && (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr))) {
+        const span = lineOf(sf, stmt.getEnd()) - line + 1;
+        if (span > MAX_UI_INDEX_FN_LINES) {
+          violations.push(
+            `${relPosixFile}:${line} [assembly-only-entry] function "<default>" has ${span} lines in UI index facade (hard cap ${MAX_UI_INDEX_FN_LINES}); move logic into sibling modules`,
+          );
+        }
       }
       continue;
     }

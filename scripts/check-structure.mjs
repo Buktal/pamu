@@ -14,7 +14,10 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import ts from "typescript";
 
-import { stripRustCommentsAndStrings } from "./contracts-symmetry/rust.mjs";
+import {
+  stripRustCommentsAndStrings,
+  toPosixRel,
+} from "./contracts-symmetry/rust.mjs";
 import {
   inspectTsCodeRules,
   MAX_FN_LINES,
@@ -48,21 +51,22 @@ const RUST_CFG_ATTR_HEADER =
 const RUST_EXACT_CFG_TEST_BODY = /^\s*cfg\s*\(\s*test\s*\)\s*$/;
 const RUST_CFG_MACRO_PATTERN = /(?:^|[^A-Za-z0-9_])cfg!\s*([([{])/g;
 const RUST_TEST_IDENT = /\btest\b/;
+const RUST_TEST_ATTR = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*test\s*(?:\(|$)/;
 const OUT_OF_LINE_RUST_MOD =
   /^(?:pub(?:\([^)]*\))?\s+)?mod\s+[a-zA-Z_][a-zA-Z0-9_]*\s*;/;
 const RUST_ENTRY_FILES = new Set(["mod.rs", "lib.rs"]);
 
-// Converts an absolute path to a POSIX-style path relative to `rootDir`.
-function toPosixRel(rootDir, fullPath) {
-  return path.relative(rootDir, fullPath).split(path.sep).join("/");
-}
-
 // Returns whether a directory path is an allowed crate-root Rust integration `tests/` directory.
-function isRustCrateTestsDir(relPosixDir) {
-  return (
-    relPosixDir === "apps/desktop/src-tauri/tests" ||
-    (relPosixDir.startsWith("core/") && !isRustSrcPath(relPosixDir))
+function isRustCrateTestsDir(rootDir, relPosixDir) {
+  if (!relPosixDir.startsWith("core/") || isRustSrcPath(relPosixDir)) {
+    return false;
+  }
+  const parentJsManifest = path.resolve(
+    rootDir,
+    path.posix.dirname(relPosixDir),
+    "package.json",
   );
+  return !fs.existsSync(parentJsManifest);
 }
 
 // Returns whether a filename is a test or test-helper file forbidden inside production trees.
@@ -182,7 +186,10 @@ export function findDisallowedRustCfgTestLines(fileName, content) {
     const closeBracket = findClosingDelimiter(cleaned, openBracket);
     if (closeBracket === -1) continue;
     const body = cleaned.slice(openBracket + 1, closeBracket);
-    if (RUST_CFG_ATTR_HEADER.test(body) && RUST_TEST_IDENT.test(body)) {
+    if (RUST_TEST_ATTR.test(body)) {
+      violationLines.add(lineNumberAt(cleaned, i));
+      i = closeBracket;
+    } else if (RUST_CFG_ATTR_HEADER.test(body) && RUST_TEST_IDENT.test(body)) {
       const allowed =
         !isInner &&
         isEntryFile &&
@@ -212,13 +219,17 @@ export function findDisallowedRustCfgTestLines(fileName, content) {
 }
 
 // Extracts module import/export specifiers with 1-based line numbers using the TypeScript compiler AST.
-export function extractTsImports(content) {
+export function extractTsImports(content, fileName = "module.tsx") {
+  const scriptKind =
+    fileName.endsWith(".tsx") || fileName.endsWith(".jsx")
+      ? ts.ScriptKind.TSX
+      : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(
-    "module.tsx",
+    fileName,
     content,
     ts.ScriptTarget.Latest,
     true,
-    ts.ScriptKind.TSX,
+    scriptKind,
   );
   const imports = [];
   const visit = (node) => {
@@ -229,6 +240,12 @@ export function extractTsImports(content) {
       ts.isStringLiteralLike(node.moduleSpecifier)
     ) {
       specifierNode = node.moduleSpecifier;
+    } else if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteralLike(node.argument.literal)
+    ) {
+      specifierNode = node.argument.literal;
     } else if (
       ts.isImportEqualsDeclaration(node) &&
       ts.isExternalModuleReference(node.moduleReference) &&
@@ -262,7 +279,7 @@ export function extractTsImports(content) {
 // Resolves a TS specifier to a path relative to `apps/desktop/ui` when it targets the UI alias or a relative path.
 function resolveUiRelativeTarget(relPosixFile, specifier) {
   if (specifier.startsWith("@/")) {
-    return specifier.slice(2);
+    return path.posix.normalize(specifier.slice(2));
   }
   if (specifier.startsWith(".")) {
     const fileRelToUi = relPosixFile.slice("apps/desktop/ui/".length);
@@ -290,7 +307,7 @@ function checkUiLayerImports(relPosixFile, content, violations) {
   const isState = relPosixFile.startsWith("apps/desktop/ui/state/");
   if (!isLib && !isState) return;
 
-  for (const { specifier, line } of extractTsImports(content)) {
+  for (const { specifier, line } of extractTsImports(content, relPosixFile)) {
     const uiTarget = resolveUiRelativeTarget(relPosixFile, specifier);
     if (!uiTarget || !targetsForbiddenUiLayer(uiTarget)) continue;
 
@@ -317,7 +334,7 @@ function checkFeatureDomainImports(relPosixFile, content, violations) {
   );
   if (!sourceDomain || sourceDomain === "shell") return;
 
-  for (const { specifier, line } of extractTsImports(content)) {
+  for (const { specifier, line } of extractTsImports(content, relPosixFile)) {
     const uiTarget = resolveUiRelativeTarget(relPosixFile, specifier);
     if (!uiTarget) continue;
     const targetDomain = extractFeatureDomain(uiTarget);
@@ -398,7 +415,9 @@ function inspectProductionFile(
 ) {
   const content = fs.readFileSync(fullPath, "utf8");
   const isRust = fileName.endsWith(".rs");
-  if (isRust && isRustSrcPath(relDir)) {
+  const isRustTestExporter =
+    fileName === "contracts_export.rs" || relDir.endsWith("/contracts_export");
+  if (isRust && isRustSrcPath(relDir) && !isRustTestExporter) {
     for (const line of findDisallowedRustCfgTestLines(fileName, content)) {
       violations.push(
         `${relPath}:${line} [test-isolation] #[cfg(...test...)] is forbidden in production Rust source (only out-of-line #[cfg(test)] mod <name>; in mod.rs/lib.rs is allowed)`,
@@ -429,6 +448,7 @@ function scanDirectory(rootDir, currentDir, violations, stats) {
   stats.scannedDirs += 1;
 
   const prodFiles = [];
+  let hasSubdirs = false;
   for (const entry of entries) {
     const fullPath = path.join(currentDir, entry.name);
     const relPath = toPosixRel(rootDir, fullPath);
@@ -442,7 +462,7 @@ function scanDirectory(rootDir, currentDir, violations, stats) {
           );
           continue;
         }
-        if (isRustCrateTestsDir(relPath)) continue;
+        if (isRustCrateTestsDir(rootDir, relPath)) continue;
       }
       if (entry.name === "__tests__") {
         violations.push(
@@ -450,6 +470,7 @@ function scanDirectory(rootDir, currentDir, violations, stats) {
         );
         continue;
       }
+      hasSubdirs = true;
       scanDirectory(rootDir, fullPath, violations, stats);
       continue;
     }
@@ -471,7 +492,7 @@ function scanDirectory(rootDir, currentDir, violations, stats) {
     prodFiles.push({ fullPath, relPath, fileName: entry.name });
   }
 
-  const hasSiblingProdFiles = prodFiles.length > 1;
+  const hasSiblingProdFiles = prodFiles.length > 1 || hasSubdirs;
   for (const file of prodFiles) {
     stats.scannedFiles += 1;
     inspectProductionFile(

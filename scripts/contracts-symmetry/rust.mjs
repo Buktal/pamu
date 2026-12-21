@@ -92,14 +92,16 @@ function matchRustCharLiteralEnd(content, index) {
   if (!next || next === "\n" || next === "'") return -1;
 
   if (next === "\\") {
-    let scan = cursor + 2;
-    while (scan < content.length && content[scan] !== "\n") {
+    let scan = cursor + 3;
+    const limit = Math.min(content.length, cursor + 14);
+    while (scan < limit && content[scan] !== "\n") {
       if (content[scan] === "'") return scan + 1;
       scan += 1;
     }
     return -1;
   }
-  return content[cursor + 2] === "'" ? cursor + 3 : -1;
+  const charLen = (content.codePointAt(cursor + 1) ?? 0) > 0xffff ? 2 : 1;
+  return content[cursor + 1 + charLen] === "'" ? cursor + 2 + charLen : -1;
 }
 
 // Consumes a nested Rust block comment starting at `index` and returns the end index.
@@ -153,6 +155,14 @@ export function stripRustCommentsAndStrings(content) {
     } else {
       end = matchRustRawStringEnd(content, i);
       if (end === -1) end = matchRustCharLiteralEnd(content, i);
+      if (
+        end === -1 &&
+        (ch === "b" || ch === "c") &&
+        next === '"' &&
+        (i === 0 || !/[A-Za-z0-9_]/.test(content[i - 1]))
+      ) {
+        end = matchRustQuotedStringEnd(content, i + 1);
+      }
       if (end === -1 && ch === '"') end = matchRustQuotedStringEnd(content, i);
     }
 
@@ -171,18 +181,35 @@ export function stripRustCommentsAndStrings(content) {
 // Extracts ordered Tauri IPC command names and duplicate diagnostics from `src-tauri/src/lib.rs`.
 export function extractRegisteredRustCommands(libSource) {
   const cleaned = stripRustCommentsAndStrings(libSource);
-  const macroMatch = cleaned.match(/tauri::generate_handler!\s*\[([\s\S]*?)\]/);
-  if (!macroMatch) {
+  const macroMatch = cleaned.match(/tauri::generate_handler!\s*\[/);
+  if (!macroMatch || macroMatch.index === undefined) {
+    return { commands: new Set(), duplicates: [], missingMacro: true };
+  }
+
+  const bodyStart = macroMatch.index + macroMatch[0].length;
+  let depth = 1;
+  let bodyEnd = -1;
+  for (let i = bodyStart; i < cleaned.length; i += 1) {
+    if (cleaned[i] === "[") depth += 1;
+    else if (cleaned[i] === "]") {
+      depth -= 1;
+      if (depth === 0) {
+        bodyEnd = i;
+        break;
+      }
+    }
+  }
+  if (bodyEnd === -1) {
     return { commands: new Set(), duplicates: [], missingMacro: true };
   }
 
   const commands = new Set();
   const duplicates = [];
-  const bodyStart = macroMatch.index + macroMatch[0].indexOf("[") + 1;
+  const body = cleaned
+    .slice(bodyStart, bodyEnd)
+    .replace(/#\[[^\]]*\]/g, (m) => maskPreservingNewlines(m));
 
-  for (const match of macroMatch[1].matchAll(
-    /([A-Za-z_][A-Za-z0-9_:]*)(\s*,|\s*$)/g,
-  )) {
+  for (const match of body.matchAll(/([A-Za-z_][A-Za-z0-9_:]*)(\s*,|\s*$)/g)) {
     const segments = match[1].split("::").filter(Boolean);
     const cmdName = segments[segments.length - 1];
     if (!cmdName) continue;
@@ -220,10 +247,7 @@ function parseRustCapabilityValue(rawExpr, mibValue) {
 // Extracts Rust single-source driver accent colors and baseline capabilities from `instances/mod.rs`.
 export function parseRustDriverBaselines(source) {
   const cleaned = stripRustCommentsAndStrings(source);
-  const mibMatch = cleaned.match(
-    /const\s+MIB\s*:\s*u64\s*=\s*1024\s*\*\s*1024\s*;/,
-  );
-  const mibValue = mibMatch ? 1024 * 1024 : 1048576;
+  const mibValue = 1024 * 1024;
 
   const accentBlock = cleaned.match(
     /fn\s+default_accent_color\s*\(\s*self\s*\)\s*->\s*ProviderAccentColor\s*\{\s*match\s+self\s*\{([\s\S]*?)\}\s*\}/,
@@ -239,7 +263,12 @@ export function parseRustDriverBaselines(source) {
     /Self::(\w+)\s*=>\s*ProviderAccentColor::(\w+)/g,
   )) {
     const driverKey = DRIVER_VARIANT_TO_KEY[match[1]];
-    if (driverKey) accents[driverKey] = match[2].toLowerCase();
+    if (!driverKey) {
+      throw new Error(
+        `Unknown ProviderDriverKind variant "${match[1]}" in default_accent_color`,
+      );
+    }
+    accents[driverKey] = match[2].toLowerCase();
   }
 
   const constCapsByName = new Map();
@@ -270,8 +299,18 @@ export function parseRustDriverBaselines(source) {
     /Self::(\w+)\s*=>\s*([A-Z0-9_]+)/g,
   )) {
     const driverKey = DRIVER_VARIANT_TO_KEY[match[1]];
+    if (!driverKey) {
+      throw new Error(
+        `Unknown ProviderDriverKind variant "${match[1]}" in baseline_capabilities`,
+      );
+    }
     const parsedCaps = constCapsByName.get(match[2]);
-    if (driverKey && parsedCaps) capabilities[driverKey] = parsedCaps;
+    if (!parsedCaps) {
+      throw new Error(
+        `Missing ProviderCapabilities constant "${match[2]}" referenced by Self::${match[1]}`,
+      );
+    }
+    capabilities[driverKey] = parsedCaps;
   }
 
   return { accents, capabilities };

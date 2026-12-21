@@ -129,6 +129,35 @@ function collectBridgeFileSymbols(sf, relPath, isBridgeFile, violations) {
         symbols,
         fileLevelCommands,
       );
+    } else if (ts.isClassDeclaration(stmt) && stmt.name) {
+      recordTopLevelSymbol(
+        stmt.name.text,
+        stmt,
+        stmt,
+        hasExportModifier(stmt),
+        ctx,
+        symbols,
+        fileLevelCommands,
+      );
+    } else if (ts.isExportAssignment(stmt)) {
+      recordTopLevelSymbol(
+        "default",
+        stmt.expression,
+        stmt,
+        true,
+        ctx,
+        symbols,
+        fileLevelCommands,
+      );
+    } else if (ts.isExpressionStatement(stmt)) {
+      const { invokedCommands } = collectCallsInSubtree(
+        stmt,
+        ctx.sf,
+        ctx.relPath,
+        ctx.isBridgeFile,
+        ctx.violations,
+      );
+      fileLevelCommands.push(...invokedCommands);
     } else if (
       ts.isExportDeclaration(stmt) &&
       !stmt.moduleSpecifier &&
@@ -233,6 +262,9 @@ export function extractBridgeExportsAndCommands(rootDir, violations) {
       true,
       ts.ScriptKind.TS,
     );
+    if (entry.name !== "bridge.ts") {
+      checkDirectTauriCoreReferences(sf, relPath, violations);
+    }
     const { symbols, fileLevelCommands } = collectBridgeFileSymbols(
       sf,
       relPath,
@@ -243,6 +275,15 @@ export function extractBridgeExportsAndCommands(rootDir, violations) {
       resolveExportedBridgeCommands(symbols, relPath);
 
     for (const [exportName, meta] of fileExports.entries()) {
+      const existing = exportsByName.get(exportName);
+      if (existing) {
+        violations.push({
+          rule: "ipc-duplicate-bridge-export",
+          file: meta.file,
+          line: meta.line,
+          message: `Duplicate bridge export "${exportName}" already defined in ${existing.file}:${existing.line}`,
+        });
+      }
       exportsByName.set(exportName, meta);
     }
     for (const call of fileLevelCommands) {
@@ -275,11 +316,49 @@ function isAgentBridgeSpecifier(specifier, importerFullPath, rootDir) {
   return false;
 }
 
+// Flags static or dynamic `@tauri-apps/api/core` imports/re-exports outside `ui/agent/bridge.ts`.
+function checkDirectTauriCoreReferences(sf, relPath, violations) {
+  const pushViolation = (node) => {
+    const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+    violations.push({
+      rule: "ipc-stray-invocation",
+      file: relPath,
+      line,
+      message:
+        'Direct "@tauri-apps/api/core" import outside ui/agent/bridge.ts bypasses the typed IPC facade',
+    });
+  };
+  const visit = (node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteralLike(node.moduleSpecifier) &&
+      node.moduleSpecifier.text === "@tauri-apps/api/core"
+    ) {
+      pushViolation(node);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length >= 1 &&
+      ts.isStringLiteralLike(node.arguments[0]) &&
+      node.arguments[0].text === "@tauri-apps/api/core"
+    ) {
+      pushViolation(node);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+}
+
 // Collects non-type agent bridge imports and stray Tauri core imports from a single TypeScript file.
 function collectAgentImports(sf, fullPath, rootDir, relPath, violations) {
   const localToOriginal = new Map();
   const namespaceIds = new Set();
   const importNodes = new Set();
+
+  if (violations) {
+    checkDirectTauriCoreReferences(sf, relPath, violations);
+  }
 
   for (const stmt of sf.statements) {
     if (
@@ -289,16 +368,6 @@ function collectAgentImports(sf, fullPath, rootDir, relPath, violations) {
       continue;
     }
     const spec = stmt.moduleSpecifier.text;
-    if (violations && spec === "@tauri-apps/api/core") {
-      const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1;
-      violations.push({
-        rule: "ipc-stray-invocation",
-        file: relPath,
-        line,
-        message:
-          'Direct "@tauri-apps/api/core" import outside ui/agent/bridge.ts bypasses the typed IPC facade',
-      });
-    }
     if (
       stmt.importClause?.isTypeOnly ||
       !isAgentBridgeSpecifier(spec, fullPath, rootDir)
@@ -356,21 +425,36 @@ function collectUiConsumedAgentExports(rootDir, violations) {
     );
 
     const visit = (node) => {
-      if (importNodes.has(node) || ts.isExportDeclaration(node)) return;
       if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "invokeCommand"
+        importNodes.has(node) ||
+        ts.isExportDeclaration(node) ||
+        ts.isTypeNode(node) ||
+        ts.isTypeAliasDeclaration(node) ||
+        ts.isInterfaceDeclaration(node)
       ) {
-        const line =
-          sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
-        violations.push({
-          rule: "ipc-stray-invocation",
-          file: relPath,
-          line,
-          message:
-            "invokeCommand() must only be called inside top-level apps/desktop/ui/agent/*.ts bridge modules",
-        });
+        return;
+      }
+      if (ts.isCallExpression(node)) {
+        const isStrayDirect =
+          ts.isIdentifier(node.expression) &&
+          (node.expression.text === "invokeCommand" ||
+            localToOriginal.get(node.expression.text) === "invokeCommand");
+        const isStrayNamespace =
+          ts.isPropertyAccessExpression(node.expression) &&
+          ts.isIdentifier(node.expression.expression) &&
+          namespaceIds.has(node.expression.expression.text) &&
+          node.expression.name.text === "invokeCommand";
+        if (isStrayDirect || isStrayNamespace) {
+          const line =
+            sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          violations.push({
+            rule: "ipc-stray-invocation",
+            file: relPath,
+            line,
+            message:
+              "invokeCommand() must only be called inside top-level apps/desktop/ui/agent/*.ts bridge modules",
+          });
+        }
       }
       if (
         ts.isPropertyAccessExpression(node) &&

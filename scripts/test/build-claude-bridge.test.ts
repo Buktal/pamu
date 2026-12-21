@@ -53,19 +53,28 @@ describe("build-claude-bridge.mjs", () => {
     const root = makeTempRepo();
     const bridgeDir = join(root, "core", "adapters", "claude", "bridge");
 
-    expect(() => computeBridgeManifestHash(bridgeDir, root)).toThrow(
+    expect(() => computeBridgeManifestHash(bridgeDir)).toThrow(
       /Missing required Claude bridge manifest/,
     );
 
     writeTimedFile(root, "core/adapters/claude/bridge/package.json", "{}", 100);
     writeTimedFile(root, "core/adapters/claude/bridge/bun.lock", "v1", 100);
-    const hashA = computeBridgeManifestHash(bridgeDir, root);
-    const hashB = computeBridgeManifestHash(bridgeDir, root);
+    const hashA = computeBridgeManifestHash(bridgeDir);
+    const hashB = computeBridgeManifestHash(bridgeDir);
     expect(hashA).toBe(hashB);
 
+    // Root bunfig.toml only holds test preloads and must not invalidate bridge installs.
     writeTimedFile(root, "bunfig.toml", "[test]\n", 100);
-    const hashWithBunfig = computeBridgeManifestHash(bridgeDir, root);
-    expect(hashWithBunfig).not.toBe(hashA);
+    expect(computeBridgeManifestHash(bridgeDir)).toBe(hashA);
+
+    writeTimedFile(
+      root,
+      "core/adapters/claude/bridge/bunfig.toml",
+      "[install]\noptional = false\n",
+      100,
+    );
+    const hashWithBridgeBunfig = computeBridgeManifestHash(bridgeDir);
+    expect(hashWithBridgeBunfig).not.toBe(hashA);
   });
 
   test("rejects missing, 0-byte, equal-mtime, and contract-stale bundles while accepting strictly newer non-empty bundles", () => {

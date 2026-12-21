@@ -222,6 +222,10 @@ function applyChangedFile(scopes, file) {
     scopes.frontendTests = true;
     scopes.scriptsTypecheck = true;
     scopes.scriptsTests = true;
+    if (file === "tsconfig.base.json") {
+      scopes.buildClaudeBridge = true;
+      scopes.bridgeTests = true;
+    }
     return;
   }
   if (isFrontendPath(file)) {
@@ -229,16 +233,24 @@ function applyChangedFile(scopes, file) {
     scopes.frontendTypecheck = true;
     scopes.frontendTests = true;
     if (file.startsWith("packages/contracts/")) {
+      scopes.contractsSync = true;
       scopes.buildClaudeBridge = true;
       scopes.bridgeTests = true;
     }
     if (file === "DESIGN.md") scopes.scriptsTests = true;
     return;
   }
-  if (file.startsWith("scripts/") || file.startsWith(".github/")) {
+  if (
+    file.startsWith("scripts/") ||
+    file.startsWith(".github/") ||
+    file === "docker/ci.Dockerfile"
+  ) {
     scopes.fastStatic = true;
     scopes.scriptsTypecheck = true;
     scopes.scriptsTests = true;
+    if (file === "scripts/build-claude-bridge.mjs") {
+      scopes.buildClaudeBridge = true;
+    }
     return;
   }
   const rustRule = RUST_CRATE_RULES.find((rule) =>
@@ -310,12 +322,7 @@ function appendTypeScriptSteps(scopes, add) {
         "core/adapters/claude/bridge/test",
       ]);
     }
-    if (
-      !scopes.frontendTests &&
-      !scopes.scriptsTests &&
-      !scopes.bridgeTests &&
-      scopes.docsTests
-    ) {
+    if (!scopes.scriptsTests && scopes.docsTests) {
       add("Verify docs and release invariants", "bun", [
         "test",
         "scripts/test/early-preview-docs.test.ts",

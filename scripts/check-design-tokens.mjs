@@ -10,15 +10,23 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-const DISALLOWED_TEXT_SIZE =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:[4-9]xl|\[[^\]]+\]|ui-[a-z-]+)(?:\/[^\s"'`]+)?(?=[\s"'`]|$)/g;
-const RAW_PALETTE_CLASS =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*(?:bg|text|border(?:-[tblrxyse])?|ring(?:-offset)?|outline|divide|fill|stroke|from|via|to|shadow|accent|caret|decoration)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+|white|black)(?:\/\d+)?(?=[\s"'`]|$)/g;
-const DISALLOWED_PRESS_SHIFT =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*active:(?:[a-z0-9-[\]]+:)*-?translate-y-(?:px|0?\.[0-9]+|[1-9][0-9.]*|\[[^\]]+\])(?=[\s"'`]|$)/g;
+const VARIANT_PREFIX =
+  "(?:(?:[a-z0-9-]+(?:\\/[a-z0-9-]+)?|\\[[^\\s\"'`]+\\]|(?:[a-z0-9-]+-)?\\[[^\\s\"'`]+\\]):)*";
+const DISALLOWED_TEXT_SIZE = new RegExp(
+  `(?:^|[\\s"'\`])${VARIANT_PREFIX}!?text-(?:[4-9]xl|\\[[^\\]]+\\]|ui-[a-z-]+)(?:\\/[^\\s"'\`]+)?!?(?=[\\s"'\`]|$)`,
+  "g",
+);
+const RAW_PALETTE_CLASS = new RegExp(
+  `(?:^|[\\s"'\`])${VARIANT_PREFIX}!?(?:bg|text|border(?:-[tblrxyse])?|ring(?:-offset)?|inset-ring|inset-shadow|outline|divide|fill|stroke|from|via|to|shadow|accent|caret|decoration|placeholder)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\\d+|white|black)(?:\\/(?:\\d+(?:\\.\\d+)?|\\[[^\\]]+\\]))?!?(?=[\\s"'\`]|$)`,
+  "g",
+);
+const DISALLOWED_PRESS_SHIFT = new RegExp(
+  `(?:^|[\\s"'\`])${VARIANT_PREFIX}active:${VARIANT_PREFIX}!?-?translate-y-(?:px|0?\\.[0-9]+|[1-9][0-9.]*|\\[[^\\]]+\\])!?(?=[\\s"'\`]|$)`,
+  "g",
+);
 const RAW_COLOR_LITERAL =
   /#[0-9a-fA-F]{3,8}\b|\b(?:oklch|rgb|rgba|hsl|hsla)\(/g;
-const CSS_TOKEN_DECL = /^\s*(--[a-z0-9-]+)\s*:/gm;
+const CSS_TOKEN_DECL = /(?:^|[{;])\s*(--[A-Za-z0-9_-]+)\s*:/gm;
 
 const SCRIPT_RULES = [
   ["text-scale-only", DISALLOWED_TEXT_SIZE],
@@ -78,6 +86,7 @@ function stripCommentsFromSourceFile(sf, content) {
   while (stack.length > 0) {
     const node = stack.pop();
     if (!node) continue;
+    if (node.kind === ts.SyntaxKind.JsxText) continue;
     const children = node.getChildren(sf);
     if (children.length === 0) {
       for (const range of ts.getLeadingCommentRanges(content, node.pos) ?? []) {
@@ -211,7 +220,8 @@ function checkCssFile(rootDir, file, tokenSource, violations) {
   if (file === tokenSource) return;
   const stripped = stripCssComments(fs.readFileSync(file, "utf8"));
   for (const match of stripped.matchAll(CSS_TOKEN_DECL)) {
-    const lineNo = stripped.slice(0, match.index).split(/\r?\n/).length;
+    const tokenOffset = match.index + match[0].indexOf(match[1]);
+    const lineNo = stripped.slice(0, tokenOffset).split(/\r?\n/).length;
     violations.push(
       formatViolation(rootDir, file, lineNo, "single-token-source", match[1]),
     );

@@ -167,6 +167,21 @@ function isCapabilityValueLiteral(node) {
   return false;
 }
 
+// Unwraps parentheses and TypeScript type assertions around an expression.
+function unwrapExpression(node) {
+  let current = node;
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isTypeAssertionExpression(current))
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
 // Checks whether an object literal is a hand-written ProviderCapabilities or driver accent map.
 function inspectUiObjectLiteral(node, sf, relPath, violations) {
   let capPrimitiveCount = 0;
@@ -176,17 +191,16 @@ function inspectUiObjectLiteral(node, sf, relPath, violations) {
     if (!ts.isPropertyAssignment(prop)) continue;
     const key = getPropertyKeyName(prop.name);
     if (!key) continue;
+    const value = unwrapExpression(prop.initializer);
 
-    if (
-      CAPABILITY_KEYS.has(key) &&
-      isCapabilityValueLiteral(prop.initializer)
-    ) {
+    if (CAPABILITY_KEYS.has(key) && isCapabilityValueLiteral(value)) {
       capPrimitiveCount += 1;
     }
     if (
       DRIVER_KEYS.has(key) &&
-      ts.isStringLiteralLike(prop.initializer) &&
-      ACCENT_COLOR_VALUES.has(prop.initializer.text)
+      value &&
+      ts.isStringLiteralLike(value) &&
+      ACCENT_COLOR_VALUES.has(value.text)
     ) {
       driverAccentCount += 1;
     }
@@ -233,15 +247,17 @@ function checkRustToContractsParity(rootDir, violations) {
 
   let rustBaselines;
   let tsBaselines;
+  let parsingFile = RUST_INSTANCES_REL;
   try {
     rustBaselines = parseRustDriverBaselines(fs.readFileSync(rustPath, "utf8"));
+    parsingFile = CONTRACTS_CONSTANTS_REL;
     tsBaselines = parseTsContractDriverBaselines(
       fs.readFileSync(tsPath, "utf8"),
     );
   } catch (err) {
     violations.push({
       rule: "single-source-parse-error",
-      file: CONTRACTS_CONSTANTS_REL,
+      file: parsingFile,
       line: 1,
       message: err instanceof Error ? err.message : String(err),
     });
@@ -376,8 +392,16 @@ function inspectRustSourceFile(
   const literalRe = /\bProviderCapabilities\s*\{/g;
   let match = literalRe.exec(cleaned);
   while (match !== null) {
-    const before = cleaned.slice(Math.max(0, match.index - 16), match.index);
-    if (!/->\s*$/.test(before)) {
+    const stmtBoundary = Math.max(
+      cleaned.lastIndexOf(";", match.index),
+      cleaned.lastIndexOf("{", match.index),
+      cleaned.lastIndexOf("}", match.index),
+    );
+    const prefix = cleaned.slice(stmtBoundary + 1, match.index);
+    const isHeaderType =
+      /->\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*$/.test(prefix) ||
+      /\b(?:impl|trait|struct)\b/.test(prefix);
+    if (!isHeaderType) {
       if (allowedLiterals.has(relPath)) {
         matchedAllowlist.add(relPath);
       } else {
