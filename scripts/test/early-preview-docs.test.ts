@@ -269,14 +269,28 @@ describe("Early Preview documentation alignment", () => {
         readFileSync(join(docsRoot, "adr", "README.md"), "utf8"),
       ),
     );
+    indexChildren.set(
+      "reference/README.md",
+      extractIndexBulletTargets(
+        docsRoot,
+        "reference/README.md",
+        readFileSync(join(docsRoot, "reference", "README.md"), "utf8"),
+      ),
+    );
 
     // Root index must delegate to direct sub-indexes and never flatten child docs.
     const rootChildren = indexChildren.get("README.md") ?? [];
     expect(rootChildren).toContain("architecture/overview.md");
     expect(rootChildren).toContain("adr/README.md");
+    expect(rootChildren).toContain("reference/README.md");
     expect(rootChildren).not.toContain("architecture/agent-runtime.md");
     expect(rootChildren).not.toContain("architecture/ui-layer.md");
     expect(rootChildren.some((c) => c.startsWith("adr/0"))).toBe(false);
+    expect(
+      rootChildren.some(
+        (c) => c.startsWith("reference/") && c !== "reference/README.md",
+      ),
+    ).toBe(false);
 
     // Traverse tree from `README.md` and assert every doc is reachable with a unique parent index.
     const parents = new Map<string, string[]>();

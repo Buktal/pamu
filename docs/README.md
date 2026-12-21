@@ -4,6 +4,7 @@
 
 - [Pamu 系统架构](architecture/overview.md)：宿主启动、资源上限、系统会话结束与核心模块边界。
 - [架构决策记录（ADR 0001–0017）](adr/README.md)
+- [Pamu 技术参考手册](reference/README.md)：全仓工程脚本、契约、Runtime 子系统、适配器、桌面宿主与前端模块索引。
 
 ## 协作
 
