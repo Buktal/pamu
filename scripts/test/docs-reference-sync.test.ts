@@ -10,96 +10,20 @@ import { join, resolve } from "node:path";
 
 import * as contracts from "@pamu/contracts";
 import expand from "brace-expansion";
-import type { Content, Heading, InlineCode, Root, Table } from "mdast";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
 import { parseSync } from "oxc-parser";
-import { visit } from "unist-util-visit";
 import { APP_SHORTCUTS } from "../../apps/desktop/ui/lib/shortcuts";
+import {
+  collectInlineCodeSpans,
+  collectTableInlineCodeSpans,
+  extractH2SectionNodes,
+  parseMarkdown,
+} from "./markdown-ast";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
 // Reads a repository file as UTF-8 regardless of host shell defaults.
 function readRepoUtf8(...segments: string[]): string {
   return readFileSync(join(REPO_ROOT, ...segments), "utf8");
-}
-
-// Parses a GitHub Flavored Markdown document into an mdast syntax tree.
-function parseMarkdown(markdown: string): Root {
-  return fromMarkdown(markdown, {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
-  });
-}
-
-// Extracts concatenated plain text from any mdast subtree (headings, cells, etc.).
-function extractNodeText(node: Content | Root): string {
-  const parts: string[] = [];
-  visit(node, (child) => {
-    if (
-      (child.type === "text" || child.type === "inlineCode") &&
-      typeof child.value === "string"
-    ) {
-      parts.push(child.value);
-    }
-  });
-  return parts.join("");
-}
-
-// Collects all inline code spans from an mdast node or slice of top-level nodes.
-function collectInlineCodeSpans(nodes: readonly (Content | Root)[]): string[] {
-  const spans: string[] = [];
-  for (const node of nodes) {
-    visit(node, "inlineCode", (code: InlineCode) => {
-      spans.push(code.value.trim());
-    });
-  }
-  return spans;
-}
-
-// Returns the top-level mdast nodes belonging to the first level-2 section whose heading contains `headingFragment`.
-function extractH2SectionNodes(tree: Root, headingFragment: string): Content[] {
-  const startIdx = tree.children.findIndex(
-    (node): node is Heading =>
-      node.type === "heading" &&
-      node.depth === 2 &&
-      extractNodeText(node).includes(headingFragment),
-  );
-  if (startIdx === -1) {
-    throw new Error(`Missing level-2 heading matching "${headingFragment}"`);
-  }
-  const section: Content[] = [];
-  for (let i = startIdx + 1; i < tree.children.length; i += 1) {
-    const child = tree.children[i];
-    if (child.type === "heading" && child.depth <= 2) {
-      break;
-    }
-    section.push(child);
-  }
-  return section;
-}
-
-// Collects inline code spans from data rows of tables in `nodes` (optionally restricted to one column index).
-function collectTableInlineCodeSpans(
-  nodes: readonly Content[],
-  columnIndex?: number,
-): string[] {
-  const spans: string[] = [];
-  for (const node of nodes) {
-    if (node.type !== "table") continue;
-    const table = node as Table;
-    for (const row of table.children.slice(1)) {
-      const cells =
-        columnIndex === undefined
-          ? row.children
-          : row.children.slice(columnIndex, columnIndex + 1);
-      for (const cell of cells) {
-        spans.push(...collectInlineCodeSpans([cell]));
-      }
-    }
-  }
-  return spans;
 }
 
 // Extracts top-level property names from an exported TypeScript object type alias via `oxc-parser`.

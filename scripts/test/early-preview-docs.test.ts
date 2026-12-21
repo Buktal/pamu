@@ -6,50 +6,24 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
+import {
+  extractH2SectionNodes,
+  extractListItemRelativeLinks,
+  extractRelativeLinksFromNodes,
+  parseMarkdown,
+} from "./markdown-ast";
+
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
-// Strips fenced code blocks and inline code spans before scanning Markdown links.
-function stripCodeContent(markdown: string): string {
-  return markdown.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
-}
-
-// Extracts local relative Markdown link targets (inline, reference definitions, and optional hrefs).
+// Extracts local relative Markdown link targets via GFM mdast (ignoring code blocks and inline code).
 function extractRelativeMarkdownLinks(
   markdown: string,
   includeHtmlHref = false,
 ): string[] {
-  const plain = stripCodeContent(markdown);
-  const targets: string[] = [];
-
-  // Extracts path portion of a non-external, non-anchor link target.
-  const pushTarget = (raw: string): void => {
-    const trimmed = raw.trim().replace(/^<|>$/g, "");
-    if (
-      !trimmed ||
-      trimmed.startsWith("#") ||
-      /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
-    ) {
-      return;
-    }
-    const withoutTitle = trimmed.split(/\s+/)[0];
-    const withoutFragment = withoutTitle.split("#")[0];
-    if (withoutFragment) {
-      targets.push(withoutFragment);
-    }
-  };
-
-  for (const match of plain.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-    pushTarget(match[1]);
-  }
-  for (const match of plain.matchAll(/^[ \t]{0,3}\[[^\]]+\]:[ \t]*(\S+)/gm)) {
-    pushTarget(match[1]);
-  }
-  if (includeHtmlHref) {
-    for (const match of plain.matchAll(/href\s*=\s*["']([^"']+)["']/g)) {
-      pushTarget(match[1]);
-    }
-  }
-  return targets;
+  return extractRelativeLinksFromNodes(
+    [parseMarkdown(markdown)],
+    includeHtmlHref,
+  );
 }
 
 // Recursively collects POSIX-normalized relative paths of all `.md` files under `dir`.
@@ -66,18 +40,19 @@ function collectMarkdownFiles(rootDir: string, dir: string): string[] {
   return results.sort();
 }
 
-// Extracts direct child doc paths listed in bullet items (`- [...]`) of an index markdown snippet.
+// Extracts direct child doc paths listed in bullet items of an index document (or H2 section).
 function extractIndexBulletTargets(
   docsRoot: string,
   indexRelPath: string,
-  markdownSection: string,
+  markdown: string,
+  h2HeadingFragment?: string,
 ): string[] {
   const indexDir = dirname(join(docsRoot, indexRelPath));
-  const bulletLines = markdownSection
-    .split(/\r?\n/)
-    .filter((line) => /^\s*-\s+/.test(line))
-    .join("\n");
-  const targets = extractRelativeMarkdownLinks(bulletLines)
+  const tree = parseMarkdown(markdown);
+  const nodes = h2HeadingFragment
+    ? extractH2SectionNodes(tree, h2HeadingFragment)
+    : [tree];
+  const targets = extractListItemRelativeLinks(nodes)
     .map((target) =>
       relative(docsRoot, resolve(indexDir, target)).split("\\").join("/"),
     )
@@ -252,13 +227,13 @@ describe("Early Preview documentation alignment", () => {
       join(docsRoot, "architecture", "overview.md"),
       "utf8",
     );
-    const overviewChildSection = overviewMd.split("## 模块文档")[1] ?? "";
     indexChildren.set(
       "architecture/overview.md",
       extractIndexBulletTargets(
         docsRoot,
         "architecture/overview.md",
-        overviewChildSection,
+        overviewMd,
+        "模块文档",
       ),
     );
     indexChildren.set(
@@ -377,5 +352,19 @@ describe("Early Preview documentation alignment", () => {
         expect(withoutUrls).not.toMatch(stale);
       }
     }
+
+    // Mechanically verify that parent ADR range references stay synced with the highest numbered ADR file.
+    const adrNumbers = readdirSync(join(docsRoot, "adr"))
+      .map((name) => /^(\d{4})-.*\.md$/.exec(name)?.[1])
+      .filter((num): num is string => Boolean(num))
+      .sort();
+    expect(adrNumbers.length).toBeGreaterThanOrEqual(1);
+    const expectedAdrRange = `ADR ${adrNumbers[0]}–${adrNumbers[adrNumbers.length - 1]}`;
+    expect(readFileSync(join(docsRoot, "README.md"), "utf8")).toContain(
+      expectedAdrRange,
+    );
+    expect(
+      readFileSync(join(docsRoot, "architecture", "agent-runtime.md"), "utf8"),
+    ).toContain(expectedAdrRange);
   });
 });
