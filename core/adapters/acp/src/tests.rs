@@ -678,7 +678,7 @@ mod elicitation {
                 (
                     "tags".into(),
                     QuestionAnswer::Choices {
-                        option_ids: vec!["safe".into(), "safe".into(), "fast".into()],
+                        option_ids: vec!["safe".into(), "fast".into()],
                     },
                 ),
                 (
@@ -722,6 +722,42 @@ mod elicitation {
         assert_eq!(
             content.get("notes"),
             Some(&ElicitationContentValue::String("ship it".into()))
+        );
+        // Verify direct serializer deduplication even if given duplicate option IDs.
+        let dedup_response = build_elicitation_response(
+            &spec,
+            InteractionReply::Answer {
+                answers: BTreeMap::from([
+                    (
+                        "env".into(),
+                        QuestionAnswer::Choices {
+                            option_ids: vec!["prod".into()],
+                        },
+                    ),
+                    (
+                        "notes".into(),
+                        QuestionAnswer::Text {
+                            text: "ship it".into(),
+                        },
+                    ),
+                    (
+                        "tags".into(),
+                        QuestionAnswer::Choices {
+                            option_ids: vec!["safe".into(), "safe".into(), "fast".into()],
+                        },
+                    ),
+                ]),
+            },
+        );
+        let ElicitationAction::Accept(dedup_accepted) = dedup_response.action else {
+            panic!("expected Accept elicitation response");
+        };
+        assert_eq!(
+            dedup_accepted.content.unwrap().get("tags"),
+            Some(&ElicitationContentValue::StringArray(vec![
+                "safe".into(),
+                "fast".into()
+            ]))
         );
         assert_eq!(
             content.get("count"),
