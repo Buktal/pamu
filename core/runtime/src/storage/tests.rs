@@ -2514,3 +2514,73 @@ fn search_assistant_bodies_isolated_by_thread_id() {
         assert!(!hit_b.snippet.contains("exclusive-alpha-payload"));
     }
 }
+
+/// Verifies storage boundary guards: partial unique index plan for native session lookup,
+/// NUL stripping in search normalization, non-empty `bind_session`, non-blank trust revoke key,
+/// and zero-parameter `reclaim_freed_pages`.
+#[test]
+fn enforces_storage_index_plan_and_input_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("agent.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/bounds"),
+        path_str: "/virtual/bounds".into(),
+        identity_key: "/virtual/bounds".into(),
+        name: "bounds".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+    let workspace_id = thread.workspace_id.unwrap();
+
+    // Partial unique index must be selected for native session ownership lookups.
+    let plan: String = store
+        .connection
+        .query_row(
+            "EXPLAIN QUERY PLAN
+             SELECT id, archived_at FROM threads
+             WHERE instance_id = ? AND native_session = ? AND native_session != '' LIMIT 1",
+            rusqlite::params!["codex", "sess-1"],
+            |row| row.get::<_, String>(3),
+        )
+        .unwrap();
+    assert!(
+        plan.contains("idx_threads_active_native_session"),
+        "expected partial unique index in query plan, got: {plan}"
+    );
+    assert!(
+        store
+            .find_native_session_owner("codex", "")
+            .unwrap()
+            .is_none()
+    );
+
+    // Blank native_session must be rejected on bind.
+    assert!(store.bind_session(thread.id, "   ").is_err());
+
+    // Some(whitespace) item_key must fail instead of widening to wildcard revocation.
+    assert!(
+        store
+            .revoke_workspace_extension_trust(workspace_id, None, Some("   "))
+            .is_err()
+    );
+
+    // Zero batch/page vacuum args return Ok(0) immediately without error.
+    assert_eq!(store.reclaim_freed_pages(0, 4).unwrap(), 0);
+    assert_eq!(store.reclaim_freed_pages(512, 0).unwrap(), 0);
+
+    // NUL bytes in search queries are stripped before FTS5 execution.
+    assert_eq!(search_query::normalize_search_query("abc\0def"), "abcdef");
+    let _ = store
+        .search_threads_with_policy(
+            &ThreadSearchQuery {
+                query: "abc\0def".into(),
+                workspace_id: None,
+                limit: None,
+                include_archived: false,
+            },
+            SearchPolicy::default(),
+        )
+        .unwrap();
+}

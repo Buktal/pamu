@@ -31,11 +31,7 @@ fn truncate_utf8_to_bytes(raw: &str, max_bytes: usize) -> (&str, bool) {
     if raw.len() <= max_bytes {
         return (raw, false);
     }
-    let mut end = max_bytes.min(raw.len());
-    while end > 0 && !raw.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&raw[..end], true)
+    (&raw[..raw.floor_char_boundary(max_bytes)], true)
 }
 
 /// Enforces `COMPOSER_DRAFT_MAX_BYTES` across plain text, optional Lexical JSON, and references JSON.

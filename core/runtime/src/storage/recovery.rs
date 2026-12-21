@@ -10,7 +10,10 @@ use std::{
 use rusqlite::{Connection, OpenFlags};
 use uuid::Uuid;
 
-use crate::{error::StorageError, support::now_epoch_millis};
+use crate::{
+    error::StorageError,
+    support::{fs_atomic::rename_with_retry, now_epoch_millis},
+};
 
 use super::{
     backup::{
@@ -204,33 +207,15 @@ pub fn quarantine_database_files(db_path: &Path) -> Result<Option<PathBuf>, Stor
         return Ok(None);
     }
     for (index, (src, dst)) in entries.iter().enumerate() {
-        if let Err(error) = fs::rename(src, dst) {
+        if let Err(error) = rename_with_retry(src, dst) {
             // Compensate in reverse order; failed compensation retains evidence at its quarantine path.
             for (original, quarantined) in entries[..index].iter().rev() {
-                let _ = fs::rename(quarantined, original);
+                let _ = rename_with_retry(quarantined, original);
             }
             return Err(StorageError::Io(error));
         }
     }
     Ok(Some(quarantined_base))
-}
-
-/// Exports a cold (not runtime-opened) SQLite database at `db_path` via the SQLite Online Backup API,
-/// preserving `-wal` frames, running `PRAGMA integrity_check`, and atomically publishing to `target_path`.
-pub fn export_database_snapshot_from_path(
-    db_path: &Path,
-    target_path: &Path,
-) -> Result<u64, StorageError> {
-    if !db_path.is_file() {
-        return Err(StorageError::InvalidBackup(
-            "未找到可导出的会话数据库文件".to_string(),
-        ));
-    }
-    validate_restore_snapshot(db_path)?;
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn =
-        Connection::open_with_flags(db_path, flags).map_err(|_| StorageError::CorruptDatabase)?;
-    create_database_snapshot_from_conn(&conn, target_path)
 }
 
 /// Checks the first 16 bytes of `path` against the SQLite 3 database magic header.
@@ -336,13 +321,13 @@ fn precheck_pre_restore_backup_retention(db_path: &Path) -> Result<(), StorageEr
 /// Best-effort restores previously quarantined database files if final publish fails.
 fn restore_quarantined_files(quarantined: &Path, db_path: &Path) {
     if quarantined.exists() && !db_path.exists() {
-        let _ = fs::rename(quarantined, db_path);
+        let _ = rename_with_retry(quarantined, db_path);
     }
     for sidecar in SQLITE_SIDECAR_SUFFIXES {
         let src = sidecar_path(quarantined, sidecar);
         let dst = sidecar_path(db_path, sidecar);
         if src.exists() && !dst.exists() {
-            let _ = fs::rename(src, dst);
+            let _ = rename_with_retry(&src, &dst);
         }
     }
 }

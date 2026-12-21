@@ -67,7 +67,8 @@ fn turn_utf8_bytes(turn: &ImportedTurnRecord) -> usize {
 
 /// Sanitizes an `ImportedToolSummary` so no imported tool record retains oversized raw payloads.
 fn compact_tool_summary(tool: ImportedToolSummary) -> ImportedToolSummary {
-    let tool_name = tool.tool_name.trim().to_string();
+    let (tool_name, _) =
+        truncate_utf8_head_str(tool.tool_name.trim(), MAX_IMPORTED_TOOL_SUMMARY_BYTES);
     let raw_title = if tool.title.trim().is_empty() {
         tool_name.clone()
     } else {

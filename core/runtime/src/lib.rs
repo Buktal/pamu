@@ -127,8 +127,8 @@ pub use storage::{
     SearchPolicy, StorageFailureKind, StorageOpenFailure, ThreadSearchHit, ThreadSearchMatchKind,
     ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse, UsageRollupOutcome,
     ValidatedSnapshotInfo, backups_dir_for_data_dir, create_database_snapshot_from_conn,
-    export_database_snapshot_from_path, prepare_database_restore, prune_backups,
-    quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
+    prepare_database_restore, prune_backups, quarantine_database_files, sweep_orphan_backup_temps,
+    validate_restore_snapshot,
 };
 pub use storage::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
 pub use support::fs_atomic;

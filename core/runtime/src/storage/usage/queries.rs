@@ -18,11 +18,6 @@ use super::dashboard_accumulator::{
     DashboardAccumulator, RawUsageRow, UniformFact, read_raw_usage_row,
 };
 
-/// Formats `date` as `YYYY-MM-DD`.
-fn format_civil_date(date: jiff::civil::Date) -> String {
-    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
-}
-
 impl Store {
     /// Queries reconciled dashboard usage combining `usage_records` and `usage_daily_rollups`,
     /// using `jiff`-computed `[start_ms, end_ms)` integer bounds on `idx_usage_records_completed_at`.
@@ -35,8 +30,9 @@ impl Store {
         pricing_status: PricingSyncStatus,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
         let today = local_civil_date(now_ms);
+        let today_str = today.to_string();
         let heatmap_start_date = today.checked_sub(Span::new().days(364)).unwrap_or(today);
-        let heatmap_start_str = format_civil_date(heatmap_start_date);
+        let heatmap_start_str = heatmap_start_date.to_string();
         let heatmap_start_ms = local_day_start_epoch_ms(heatmap_start_date);
 
         let range_start_date = query.date_range.window_days().map(|days| {
@@ -44,9 +40,10 @@ impl Store {
                 .checked_sub(Span::new().days(days - 1))
                 .unwrap_or(today)
         });
-        let range_start_str = range_start_date.map(format_civil_date);
+        let range_start_str = range_start_date.map(|d| d.to_string());
         let range_start_ms = range_start_date.map(local_day_start_epoch_ms);
         let range_end_ms = local_day_start_epoch_ms(today.tomorrow().unwrap_or(today));
+        let range_end_str = range_start_str.as_ref().map(|_| today_str.as_str());
 
         let effective_thread_limit = query
             .thread_limit
@@ -61,7 +58,9 @@ impl Store {
             range_start_ms,
             range_start_ms.map(|_| range_end_ms),
             &heatmap_start_str,
+            &today_str,
             range_start_str.as_deref(),
+            range_end_str,
             pricing,
         )?;
         // Populate annual heatmap days between `heatmap_start_ms` and `range_start_ms` without double-counting.
@@ -74,6 +73,7 @@ impl Store {
                 heatmap_start_ms,
                 start_ms,
                 &heatmap_start_str,
+                &today_str,
                 pricing,
             )?;
         }
@@ -86,7 +86,9 @@ impl Store {
             workspace_rollup_filter.as_deref(),
             rollup_min_date,
             &heatmap_start_str,
+            &today_str,
             range_start_str.as_deref(),
+            range_end_str,
         )?;
         let (raw_record_count, rollup_row_count) = self.usage_table_counts()?;
         Ok(acc.into_snapshot(
@@ -108,7 +110,9 @@ impl Store {
         start_ms: Option<i64>,
         end_ms: Option<i64>,
         heatmap_start: &str,
+        heatmap_end: &str,
         range_start: Option<&str>,
+        range_end: Option<&str>,
         pricing: &dyn PricingResolver,
     ) -> Result<(), RuntimeError> {
         const SELECT_COLS: &str =
@@ -178,13 +182,14 @@ impl Store {
                 cost,
                 duration_ms_sum: row.duration_ms,
             };
-            acc.ingest(&fact, heatmap_start, range_start);
+            acc.ingest(&fact, heatmap_start, heatmap_end, range_start, range_end);
             acc.ingest_thread_row(row, resolved);
         }
         Ok(())
     }
 
     /// Reads raw `usage_records` in `[heatmap_start_ms, range_start_ms)` solely for annual heatmap tiles.
+    #[allow(clippy::too_many_arguments)]
     fn ingest_raw_heatmap_tail(
         &self,
         acc: &mut DashboardAccumulator,
@@ -192,6 +197,7 @@ impl Store {
         heatmap_start_ms: i64,
         range_start_ms: i64,
         heatmap_start: &str,
+        heatmap_end: &str,
         pricing: &dyn PricingResolver,
     ) -> Result<(), RuntimeError> {
         type HeatmapTailRow = (String, Option<String>, i64, UsageTokenBuckets, Option<i64>);
@@ -251,7 +257,7 @@ impl Store {
                 cost,
                 duration_ms_sum: 0,
             };
-            acc.ingest_heatmap_only(&fact, heatmap_start);
+            acc.ingest_heatmap_only(&fact, heatmap_start, heatmap_end);
         }
         Ok(())
     }
@@ -312,33 +318,50 @@ fn map_rollup_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RollupRow> {
 
 impl Store {
     /// Reads rolled-up `usage_daily_rollups` rows into the same accumulator using indexed predicates.
+    #[allow(clippy::too_many_arguments)]
     fn ingest_rollup_rows(
         &self,
         acc: &mut DashboardAccumulator,
         workspace_filter: Option<&str>,
         min_date: Option<&str>,
         heatmap_start: &str,
+        heatmap_end: &str,
         range_start: Option<&str>,
+        range_end: Option<&str>,
     ) -> Result<(), RuntimeError> {
-        let rows: Vec<RollupRow> = match (workspace_filter, min_date) {
-            (Some(ws), Some(date)) => self
+        let rows: Vec<RollupRow> = match (workspace_filter, min_date, range_end) {
+            (Some(ws), Some(date), Some(max_date)) => self
+                .connection
+                .prepare_cached(&format!(
+                    "{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1 AND date_local >= ?2 AND date_local <= ?3"
+                ))?
+                .query_map(params![ws, date, max_date], map_rollup_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+            (Some(ws), Some(date), None) => self
                 .connection
                 .prepare_cached(&format!(
                     "{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1 AND date_local >= ?2"
                 ))?
                 .query_map(params![ws, date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
-            (Some(ws), None) => self
+            (Some(ws), None, _) => self
                 .connection
                 .prepare_cached(&format!("{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1"))?
                 .query_map(params![ws], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
-            (None, Some(date)) => self
+            (None, Some(date), Some(max_date)) => self
+                .connection
+                .prepare_cached(&format!(
+                    "{SELECT_ROLLUP_COLS} WHERE date_local >= ?1 AND date_local <= ?2"
+                ))?
+                .query_map(params![date, max_date], map_rollup_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+            (None, Some(date), None) => self
                 .connection
                 .prepare_cached(&format!("{SELECT_ROLLUP_COLS} WHERE date_local >= ?1"))?
                 .query_map(params![date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
-            (None, None) => self
+            (None, None, _) => self
                 .connection
                 .prepare_cached(SELECT_ROLLUP_COLS)?
                 .query_map([], map_rollup_row)?
@@ -380,7 +403,7 @@ impl Store {
                 cost,
                 duration_ms_sum,
             };
-            acc.ingest(&fact, heatmap_start, range_start);
+            acc.ingest(&fact, heatmap_start, heatmap_end, range_start, range_end);
         }
         Ok(())
     }

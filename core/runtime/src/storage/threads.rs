@@ -333,10 +333,13 @@ impl Store {
 
     /// Runs bounded `PRAGMA incremental_vacuum` batches and returns total pages returned to the OS.
     pub fn reclaim_freed_pages(
-        &self,
+        &mut self,
         pages_per_batch: usize,
         max_batches: usize,
     ) -> Result<u64, RuntimeError> {
+        if pages_per_batch == 0 || max_batches == 0 {
+            return Ok(0);
+        }
         let mut total_reclaimed = 0_u64;
         for _ in 0..max_batches {
             let freelist: i64 =

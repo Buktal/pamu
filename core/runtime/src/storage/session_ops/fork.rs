@@ -3,7 +3,6 @@
 //! subagents, queue state, and checkpoints), appends the terminal `TurnItem::ForkNotice` item, and
 //! updates the FTS5 search index inside a single transaction.
 
-use pamu_provider_api::SubagentStatus;
 use rusqlite::params;
 use uuid::Uuid;
 
@@ -35,10 +34,7 @@ pub(crate) struct PersistForkedThreadInput {
 /// Strips non-terminal active subagent runtime state while preserving completed/terminal items.
 fn is_fork_copyable_item(item: &TurnItem) -> bool {
     match item {
-        TurnItem::SubagentSummary { status, .. } => matches!(
-            status,
-            SubagentStatus::Completed | SubagentStatus::Failed | SubagentStatus::Cancelled
-        ),
+        TurnItem::SubagentSummary { status, .. } => status.is_terminal(),
         _ => true,
     }
 }

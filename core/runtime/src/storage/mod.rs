@@ -46,8 +46,8 @@ pub(crate) use self::history::LiveTurnOverlay;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::recovery::{
     MAX_RESTORE_SNAPSHOT_BYTES, PreparedDatabaseRestore, ReplaceDatabaseOutcome,
-    ValidatedSnapshotInfo, export_database_snapshot_from_path, prepare_database_restore,
-    quarantine_database_files, validate_restore_snapshot,
+    ValidatedSnapshotInfo, prepare_database_restore, quarantine_database_files,
+    validate_restore_snapshot,
 };
 pub use self::schema::{
     CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,

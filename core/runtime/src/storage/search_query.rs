@@ -83,9 +83,13 @@ struct ActiveTitleRow {
     thread_updated_at: i64,
 }
 
-/// Trims outer whitespace and caps the query to `SEARCH_MAX_QUERY_CHARS` Unicode scalar chars.
+/// Trims outer whitespace, strips NUL characters, and caps to `SEARCH_MAX_QUERY_CHARS` scalar chars.
 pub(super) fn normalize_search_query(raw: &str) -> String {
-    raw.trim().chars().take(SEARCH_MAX_QUERY_CHARS).collect()
+    raw.trim()
+        .chars()
+        .filter(|&ch| ch != '\0')
+        .take(SEARCH_MAX_QUERY_CHARS)
+        .collect()
 }
 
 /// Quotes one literal phrase safely for FTS5 `MATCH` so operators and punctuation never fail parsing.

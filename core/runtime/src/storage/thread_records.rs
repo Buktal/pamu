@@ -52,7 +52,7 @@ fn normalize_worktree_sql_key(path: &Path) -> String {
     let raw = path.to_string_lossy();
     let unified = raw.trim().replace('\\', "/");
     let stripped = unified.trim_end_matches('/');
-    stripped.to_lowercase()
+    stripped.to_ascii_lowercase()
 }
 
 /// Checks whether a stored `worktree_path` matches `target` using platform-aware canonical normalization.
@@ -308,6 +308,11 @@ impl Store {
         thread_id: Uuid,
         native_session: &str,
     ) -> Result<(), RuntimeError> {
+        if native_session.trim().is_empty() {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::UnexpectedSession,
+            ));
+        }
         let tx = self.write_tx()?;
         let row: Option<(Option<String>, String)> = tx
             .query_row(

@@ -44,21 +44,25 @@ pub(crate) struct ApplyProviderSwitchInput<'a> {
     pub seq: i64,
 }
 
-/// Checks global ownership of `(instance_id, native_session)` inside an open transaction.
-pub(crate) fn find_owner_in_tx(
-    tx: &Transaction<'_>,
+/// Checks global ownership of `(instance_id, native_session)` via `idx_threads_active_native_session`.
+fn find_owner_on_conn(
+    conn: &rusqlite::Connection,
     instance_id: &str,
     native_session: &str,
 ) -> Result<Option<NativeSessionOwnershipMatch>, rusqlite::Error> {
-    let from_threads: Option<(Uuid, Option<i64>)> = tx
-        .query_row(
+    if native_session.is_empty() {
+        return Ok(None);
+    }
+    let from_threads: Option<(Uuid, Option<i64>)> = conn
+        .prepare_cached(
             "SELECT id, archived_at
              FROM threads
-             WHERE COALESCE(instance_id, provider) = ? AND native_session = ?
+             WHERE instance_id = ? AND native_session = ? AND native_session != ''
              LIMIT 1",
-            params![instance_id, native_session],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        )?
+        .query_row(params![instance_id, native_session], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
         .optional()?;
     Ok(
         from_threads.map(|(thread_id, archived_at)| NativeSessionOwnershipMatch {
@@ -68,6 +72,15 @@ pub(crate) fn find_owner_in_tx(
     )
 }
 
+/// Checks global ownership of `(instance_id, native_session)` inside an open transaction.
+pub(crate) fn find_owner_in_tx(
+    tx: &Transaction<'_>,
+    instance_id: &str,
+    native_session: &str,
+) -> Result<Option<NativeSessionOwnershipMatch>, rusqlite::Error> {
+    find_owner_on_conn(tx, instance_id, native_session)
+}
+
 impl Store {
     /// Checks whether `(instance_id, native_session)` is currently bound to any thread.
     pub(crate) fn find_native_session_owner(
@@ -75,23 +88,11 @@ impl Store {
         instance_id: &str,
         native_session: &str,
     ) -> Result<Option<NativeSessionOwnershipMatch>, RuntimeError> {
-        let from_threads: Option<(Uuid, Option<i64>)> = self
-            .connection
-            .query_row(
-                "SELECT id, archived_at
-                 FROM threads
-                 WHERE COALESCE(instance_id, provider) = ? AND native_session = ?
-                 LIMIT 1",
-                params![instance_id, native_session],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        Ok(
-            from_threads.map(|(thread_id, archived_at)| NativeSessionOwnershipMatch {
-                thread_id,
-                archived: archived_at.is_some(),
-            }),
-        )
+        Ok(find_owner_on_conn(
+            &self.connection,
+            instance_id,
+            native_session,
+        )?)
     }
 
     /// Atomically updates thread provider binding, supersedes pending handoffs, and records the new handoff.
@@ -122,6 +123,16 @@ impl Store {
             ContextHandoffStrategy::SameIdentityResume => input.source_native_session,
             ContextHandoffStrategy::FullSummary | ContextHandoffStrategy::FreshStart => None,
         };
+        if let Some(session) = next_native_session
+            && let Some(owner) = find_owner_in_tx(&tx, input.target_instance_id, session)?
+            && owner.thread_id != input.thread_id
+        {
+            return Err(RuntimeError::SessionOps(
+                crate::error::SessionOpsError::NativeSessionAlreadyBound {
+                    thread_id: owner.thread_id,
+                },
+            ));
+        }
 
         let updated = tx
             .prepare_cached(

@@ -129,12 +129,21 @@ impl Store {
         extension_kind: Option<WorkspaceExtensionKind>,
         item_key: Option<&str>,
     ) -> Result<usize, RuntimeError> {
+        let normalized_key = match item_key {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(RuntimeError::Extensions(ExtensionsError::InvalidConfig(
+                        "Extension trust item_key must be non-empty".into(),
+                    )));
+                }
+                Some(trimmed)
+            }
+            None => None,
+        };
         let tx = self.write_tx()?;
         ensure_workspace_exists(&tx, workspace_id)?;
-        let deleted = match (
-            extension_kind,
-            item_key.map(str::trim).filter(|k| !k.is_empty()),
-        ) {
+        let deleted = match (extension_kind, normalized_key) {
             (Some(kind), Some(key)) => tx.execute(
                 "DELETE FROM workspace_extension_trust
                  WHERE workspace_id = ? AND extension_kind = ? AND item_key = ?",

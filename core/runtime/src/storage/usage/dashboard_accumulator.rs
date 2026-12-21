@@ -137,9 +137,14 @@ pub(super) fn read_raw_usage_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ra
 }
 
 impl DashboardAccumulator {
-    /// Records one fact strictly into the 365-day annual heatmap.
-    pub(super) fn ingest_heatmap_only(&mut self, fact: &UniformFact<'_>, heatmap_start: &str) {
-        if fact.date_local >= heatmap_start {
+    /// Records one fact strictly into the 365-day annual heatmap (`heatmap_start <= date <= heatmap_end`).
+    pub(super) fn ingest_heatmap_only(
+        &mut self,
+        fact: &UniformFact<'_>,
+        heatmap_start: &str,
+        heatmap_end: &str,
+    ) {
+        if fact.date_local >= heatmap_start && fact.date_local <= heatmap_end {
             let hm = self.heatmap.entry(fact.date_local.to_string()).or_default();
             hm.turns = hm.turns.saturating_add(fact.turns);
             hm.tokens.add_assign(&fact.tokens);
@@ -152,11 +157,18 @@ impl DashboardAccumulator {
         &mut self,
         fact: &UniformFact<'_>,
         heatmap_start: &str,
+        heatmap_end: &str,
         range_start: Option<&str>,
+        range_end: Option<&str>,
     ) {
-        self.ingest_heatmap_only(fact, heatmap_start);
+        self.ingest_heatmap_only(fact, heatmap_start, heatmap_end);
         if let Some(start) = range_start
             && fact.date_local < start
+        {
+            return;
+        }
+        if let Some(end) = range_end
+            && fact.date_local > end
         {
             return;
         }
