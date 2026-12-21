@@ -9,10 +9,6 @@ const host = process.env.TAURI_DEV_HOST;
 const VIRTUAL_HIGHLIGHTS_THEMES_ID = "\0pamu:highlights-themes";
 const VIRTUAL_PIERRE_THEMING_THEMES_ID = "\0pamu:pierre-theming-themes";
 const VIRTUAL_WORKER_EMPTY_LANGS_ID = "\0pamu:worker-empty-shiki-langs";
-const VIRTUAL_WORKER_EMPTY_HIGHLIGHTS_THEMES_ID =
-  "\0pamu:worker-empty-highlights-themes";
-const VIRTUAL_WORKER_EMPTY_PIERRE_THEMES_ID =
-  "\0pamu:worker-empty-pierre-theming-themes";
 
 const SHIKI_SUBSET_PATH = normalizePath(
   fileURLToPath(
@@ -33,18 +29,11 @@ function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
         // `@pierre/diffs` resolves languages exclusively on the main thread; stub its dead worker branch.
         return isWorker ? VIRTUAL_WORKER_EMPTY_LANGS_ID : SHIKI_SUBSET_PATH;
       }
-      if (source === "shiki/themes") {
-        return SHIKI_SUBSET_PATH;
-      }
       if (source === "@pierre/highlights/themes/loader") {
-        return isWorker
-          ? VIRTUAL_WORKER_EMPTY_HIGHLIGHTS_THEMES_ID
-          : VIRTUAL_HIGHLIGHTS_THEMES_ID;
+        return VIRTUAL_HIGHLIGHTS_THEMES_ID;
       }
       if (source === "@pierre/theming/themes") {
-        return isWorker
-          ? VIRTUAL_WORKER_EMPTY_PIERRE_THEMES_ID
-          : VIRTUAL_PIERRE_THEMING_THEMES_ID;
+        return VIRTUAL_PIERRE_THEMING_THEMES_ID;
       }
       if (
         importer === VIRTUAL_HIGHLIGHTS_THEMES_ID &&
@@ -60,12 +49,6 @@ function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
     load(id) {
       if (id === VIRTUAL_WORKER_EMPTY_LANGS_ID) {
         return "export const bundledLanguages = {};";
-      }
-      if (id === VIRTUAL_WORKER_EMPTY_HIGHLIGHTS_THEMES_ID) {
-        return "export const themes = {};";
-      }
-      if (id === VIRTUAL_WORKER_EMPTY_PIERRE_THEMES_ID) {
-        return "export const themes = { getTheme() { return undefined; } };";
       }
       if (id === VIRTUAL_HIGHLIGHTS_THEMES_ID) {
         return [

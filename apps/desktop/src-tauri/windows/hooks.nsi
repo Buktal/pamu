@@ -18,70 +18,11 @@
 
 Var PamuShouldCleanData
 
-; Recursively removes a directory while NEVER traversing NTFS junctions or directory symlinks.
-; Reparse points are unlinked in-place without touching their target directory or files.
-Function un.PamuRemoveDirSafe
-  Exch $R0 ; target directory path
-  Push $R1 ; masked attribute bits
-  Push $R2 ; FindFirst handle
-  Push $R3 ; entry name
-  Push $R4 ; child full path
-  Push $R5 ; raw Win32 file attributes
-
-  System::Call 'kernel32::GetFileAttributesW(w R0) i .R5'
-  ${If} $R5 = -1
-    Goto pamu_rmdir_done
-  ${EndIf}
-
-  ; FILE_ATTRIBUTE_REPARSE_POINT (0x0400): unlink the junction/symlink itself without descending.
-  IntOp $R1 $R5 & 0x0400
-  ${If} $R1 <> 0
-    RMDir "$R0"
-    Goto pamu_rmdir_done
-  ${EndIf}
-
-  FindFirst $R2 $R3 "$R0\*"
-  ${DoWhile} $R3 != ""
-    ${If} $R3 != "."
-    ${AndIf} $R3 != ".."
-      StrCpy $R4 "$R0\$R3"
-      System::Call 'kernel32::GetFileAttributesW(w R4) i .R5'
-      ${If} $R5 <> -1
-        IntOp $R1 $R5 & 0x0400
-        ${If} $R1 <> 0
-          ; Never follow reparse points; remove junction/dir symlink or file symlink entry only.
-          RMDir "$R4"
-          Delete "$R4"
-        ${Else}
-          IntOp $R1 $R5 & 0x0010 ; FILE_ATTRIBUTE_DIRECTORY
-          ${If} $R1 <> 0
-            Push "$R4"
-            Call un.PamuRemoveDirSafe
-          ${Else}
-            SetFileAttributes "$R4" NORMAL
-            Delete "$R4"
-          ${EndIf}
-        ${EndIf}
-      ${EndIf}
-    ${EndIf}
-    FindNext $R2 $R3
-  ${Loop}
-  FindClose $R2
-
-  RMDir "$R0"
-
-pamu_rmdir_done:
-  Pop $R5
-  Pop $R4
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Pop $R0
-FunctionEnd
-
+; Removes a directory via Windows native `rd /s /q` (which unlinks NTFS junctions/symlinks without
+; traversing targets) inside `nsExec::Exec` so no console window flashes during uninstall.
 !macro PAMU_REMOVE_DIR_SAFE DIR_PATH
-  Push "${DIR_PATH}"
-  Call un.PamuRemoveDirSafe
+  nsExec::Exec '"$SYSDIR\cmd.exe" /d /c if exist "${DIR_PATH}" rd /s /q "${DIR_PATH}"'
+  Pop $R0
 !macroend
 
 !macro PAMU_REJECT_DIR_OVERLAP INST_NORM DATA_DIR
