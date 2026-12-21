@@ -5,9 +5,7 @@
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
-use crate::{RuntimeError, error::RuntimeCoreError};
-
-use super::super::Store;
+use crate::{RuntimeError, error::RuntimeCoreError, storage::Store};
 
 /// Maximum UTF-8 byte footprint allowed for one persisted composer draft (`256 KiB`).
 pub const COMPOSER_DRAFT_MAX_BYTES: usize = 256 * 1024;

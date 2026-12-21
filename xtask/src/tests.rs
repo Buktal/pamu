@@ -140,8 +140,7 @@ fn verify_sig_rejects_wrong_public_key_including_repo_tauri_pubkey() {
     fs::write(&artifact_path, TEST_PAYLOAD).unwrap();
     fs::write(&sig_path, to_tauri_base64(TEST_PREHASHED_SIG_BOX)).unwrap();
 
-    let repo_tauri_conf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
+    let repo_tauri_conf = PathBuf::from(env!("PAMU_WORKSPACE_ROOT"))
         .join("apps")
         .join("desktop")
         .join("src-tauri")

@@ -12,8 +12,8 @@ doctest = false
 workspace = true
 
 [dependencies]
-pamu-adapter-support = { path = "../support" }
-pamu-provider-api = { path = "../../provider-api" }
+pamu-adapter-support = { workspace = true }
+pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 futures-util = { workspace = true }
 log = { workspace = true }
@@ -24,8 +24,8 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-pamu-agent-runtime = { path = "../../runtime" }
-pamu-runtime-testing = { path = "../../testing" }
+pamu-agent-runtime = { workspace = true }
+pamu-runtime-testing = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread"] }
 

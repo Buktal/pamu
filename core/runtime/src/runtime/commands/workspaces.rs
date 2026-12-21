@@ -16,7 +16,7 @@ use crate::{
     workspace::{canonicalize_local_workspace, inspect_workspace},
 };
 
-use super::super::{
+use crate::runtime::{
     AgentRuntime, catalog::effective_config_fingerprint, state::RuntimeInner, state::State,
 };
 
@@ -127,7 +127,7 @@ impl AgentRuntime {
             ProviderStatus::Unavailable { .. } => (None, fingerprint),
         };
         let cached_probe = match &status {
-            ProviderStatus::Available { .. } => super::super::state::CachedInstanceProbe {
+            ProviderStatus::Available { .. } => crate::runtime::state::CachedInstanceProbe {
                 available: true,
                 unavailable_kind: None,
                 status_message: None,
@@ -136,7 +136,7 @@ impl AgentRuntime {
                 probed_at_ms: now_epoch_millis(),
             },
             ProviderStatus::Unavailable { kind, reason, .. } => {
-                super::super::state::CachedInstanceProbe {
+                crate::runtime::state::CachedInstanceProbe {
                     available: false,
                     unavailable_kind: Some(*kind),
                     status_message: Some(reason.clone()),
@@ -277,9 +277,9 @@ impl AgentRuntime {
 
 /// Inserts or updates a bounded entry in `probes`, evicting the oldest record at `MAX_PROVIDER_INSTANCES`.
 fn insert_bounded_instance_probe(
-    probes: &mut std::collections::HashMap<String, super::super::state::CachedInstanceProbe>,
+    probes: &mut std::collections::HashMap<String, crate::runtime::state::CachedInstanceProbe>,
     instance_key: String,
-    entry: super::super::state::CachedInstanceProbe,
+    entry: crate::runtime::state::CachedInstanceProbe,
 ) {
     if !probes.contains_key(&instance_key)
         && probes.len() >= MAX_PROVIDER_INSTANCES
@@ -312,7 +312,7 @@ impl RuntimeInner {
         insert_bounded_instance_probe(
             &mut probes,
             instance_key,
-            super::super::state::CachedInstanceProbe {
+            crate::runtime::state::CachedInstanceProbe {
                 available: true,
                 unavailable_kind: None,
                 status_message: None,

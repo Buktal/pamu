@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-use super::super::AgentRuntime;
+use crate::runtime::AgentRuntime;
 
 impl AgentRuntime {
     /// Lists all persisted cross-provider context handoff audit records for a thread, newest first.

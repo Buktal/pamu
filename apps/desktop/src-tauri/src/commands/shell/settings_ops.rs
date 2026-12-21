@@ -15,8 +15,8 @@ use pamu_agent_runtime::{
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
-use super::super::{HostCommandError, HostResult, MainWindow};
 use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
     host_store::settings::{
         DesktopSettings, SettingsError, SettingsStore, apply_worktrees_directory_update,
     },

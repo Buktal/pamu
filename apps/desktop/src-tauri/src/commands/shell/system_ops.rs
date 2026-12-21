@@ -9,12 +9,14 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use super::super::{HostCommandError, HostResult, MainWindow};
 use super::external_editor::{
     build_external_editor_args, build_external_editor_command,
     resolve_allowlisted_user_extension_path, resolve_external_editor,
 };
-use crate::host_store::settings::SettingsStore;
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
+    host_store::settings::SettingsStore,
+};
 
 /// Reveals a workspace file or directory inside a validated execution root in the OS file manager.
 #[tauri::command]

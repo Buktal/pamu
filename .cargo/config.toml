@@ -2,6 +2,7 @@
 xtask = "run --package xtask --"
 
 [env]
+PAMU_WORKSPACE_ROOT = { value = ".", relative = true }
 TS_RS_EXPORT_DIR = { value = "packages/contracts", relative = true }
 
 # Use bundled rust-lld on Windows MSVC for fast incremental and test linking.

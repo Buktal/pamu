@@ -27,7 +27,7 @@ use crate::{
     worktrees::RemovalOperationGuard,
 };
 
-use super::super::{
+use crate::runtime::{
     AgentRuntime, SUBSCRIPTION_BUFFER_CAPACITY, ThreadSubscription,
     resolver::ResolvedThreadInstance,
 };

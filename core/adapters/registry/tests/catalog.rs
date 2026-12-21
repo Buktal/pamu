@@ -196,10 +196,7 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
     }
 
     // Cross-end check against generated `packages/contracts/constants.ts`.
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap();
+    let repo_root = Path::new(env!("PAMU_WORKSPACE_ROOT"));
     let constants_ts =
         fs::read_to_string(repo_root.join("packages/contracts/constants.ts")).unwrap();
     let ts_accents: BTreeMap<ProviderDriverKind, ProviderAccentColor> = serde_json::from_value(
@@ -249,6 +246,7 @@ async fn generic_acp_driver_serves_runtime_and_completes_protocol_round_trip() {
 
     // Probing, two-stage interactions, interrupt, and restart recovery complete under generic `acp`.
     let acp: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../acp/tests/fixtures/acp.js");
+    let fixture =
+        Path::new(env!("PAMU_WORKSPACE_ROOT")).join("core/adapters/acp/tests/fixtures/acp.js");
     protocol_round_trip(acp, &fixture).await;
 }

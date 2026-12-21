@@ -12,15 +12,15 @@ doctest = false
 workspace = true
 
 [dependencies]
-pamu-adapter-support = { path = "../support" }
-pamu-provider-api = { path = "../../provider-api" }
+pamu-adapter-support = { workspace = true }
+pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
-pamu-agent-runtime = { path = "../../runtime" }
-pamu-runtime-testing = { path = "../../testing" }
+pamu-agent-runtime = { workspace = true }
+pamu-runtime-testing = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
 uuid = { workspace = true }

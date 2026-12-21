@@ -20,7 +20,7 @@ use crate::{
     },
 };
 
-use super::super::{
+use crate::runtime::{
     AgentRuntime,
     connection::{stop_watchdog, stop_watchdog_after},
     write_lease::{LeaseAcquisition, PreDispatchTurnGuard, lease_key_for_thread},

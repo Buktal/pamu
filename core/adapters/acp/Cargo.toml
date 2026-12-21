@@ -13,8 +13,8 @@ workspace = true
 
 [dependencies]
 agent-client-protocol = { workspace = true, features = ["unstable_session_fork", "unstable_end_turn_token_usage"] }
-pamu-adapter-support = { path = "../support" }
-pamu-provider-api = { path = "../../provider-api" }
+pamu-adapter-support = { workspace = true }
+pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 futures = "0.3"
 log = { workspace = true }
@@ -23,8 +23,8 @@ tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "s
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-pamu-agent-runtime = { path = "../../runtime" }
-pamu-runtime-testing = { path = "../../testing" }
+pamu-agent-runtime = { workspace = true }
+pamu-runtime-testing = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 uuid = { workspace = true }

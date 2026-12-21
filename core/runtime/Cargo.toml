@@ -12,8 +12,8 @@ doctest = false
 workspace = true
 
 [dependencies]
-pamu-adapter-support = { path = "../adapters/support" }
-pamu-provider-api = { path = "../provider-api" }
+pamu-adapter-support = { workspace = true }
+pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 file-id = { workspace = true }
 futures-util = { workspace = true }

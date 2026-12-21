@@ -16,7 +16,7 @@ dunce = { workspace = true }
 humantime = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
-pamu-provider-api = { path = "../../provider-api" }
+pamu-provider-api = { workspace = true }
 process-wrap = { workspace = true }
 reqwest = { workspace = true }
 semver = { workspace = true }

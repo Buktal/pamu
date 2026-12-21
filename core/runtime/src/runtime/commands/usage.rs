@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::super::AgentRuntime;
+use crate::runtime::AgentRuntime;
 
 impl AgentRuntime {
     /// Installs a custom pricing resolver supplying dynamic per-model nanodollar cost estimates.
@@ -271,7 +271,7 @@ impl AgentRuntime {
     }
 }
 
-impl super::super::state::State {
+impl crate::runtime::state::State {
     /// Resolves the observed model ID for a live turn from usage report, live turn state, or thread defaults.
     fn resolve_live_turn_model_id(
         &self,
@@ -423,7 +423,7 @@ impl super::super::state::State {
                 .is_ok()
             {
                 tokio::spawn(async move {
-                    struct RollupFlightGuard(Arc<super::super::state::RuntimeInner>);
+                    struct RollupFlightGuard(Arc<crate::runtime::state::RuntimeInner>);
                     impl Drop for RollupFlightGuard {
                         fn drop(&mut self) {
                             self.0
@@ -532,7 +532,7 @@ pub(in crate::runtime) fn merge_instance_quota_windows(
     }
 }
 
-impl super::super::state::RuntimeInner {
+impl crate::runtime::state::RuntimeInner {
     /// Merges observed quota windows for `instance_id`, persists the latest snapshot atomically
     /// off-thread when changed, and emits a coalesced trailing-edge `RuntimeQuotaUpdatedEvent`.
     pub(in crate::runtime) fn record_instance_quota_windows(
@@ -703,7 +703,7 @@ impl super::super::state::RuntimeInner {
                     let next_gen = existing.map_or(1, |entry| entry.generation.wrapping_add(1));
                     throttle.insert(
                         instance_id.to_string(),
-                        super::super::state::QuotaPushThrottle {
+                        crate::runtime::state::QuotaPushThrottle {
                             last_sent: now,
                             trailing_scheduled: false,
                             generation: next_gen,

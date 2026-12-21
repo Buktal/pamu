@@ -30,7 +30,7 @@ use crate::{
     support::now_epoch_millis,
 };
 
-use super::super::AgentRuntime;
+use crate::runtime::AgentRuntime;
 
 /// Maximum cached `(provider_instance_id, execution_root)` rule/skill discovery snapshots retained.
 pub(crate) const MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES: usize = 32;
@@ -599,7 +599,7 @@ pub(in crate::runtime) struct PreparedSessionMcps {
 
 /// Hydrates and env-expands one external MCP server for session injection, isolating failures per server.
 async fn resolve_single_session_mcp(
-    inner: &super::super::state::RuntimeInner,
+    inner: &crate::runtime::state::RuntimeInner,
     resolver: &dyn ExternalMcpResolver,
     scope: SessionMcpScope<'_>,
     target: SessionMcpTarget<'_>,
@@ -646,7 +646,7 @@ async fn resolve_single_session_mcp(
 
 /// Resolves enabled/trusted external MCP servers, deterministic SHA-256 fingerprint, and exclusion notices.
 pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
-    inner: &super::super::state::RuntimeInner,
+    inner: &crate::runtime::state::RuntimeInner,
     record: &Thread,
 ) -> PreparedSessionMcps {
     let resolver = inner
@@ -754,7 +754,7 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
     }
 }
 
-impl super::super::state::State {
+impl crate::runtime::state::State {
     /// Resolves Fail-Closed workspace extension trust policy via the pooled SQLite reader and
     /// filters pre-prepared workspace MCP servers against fresh disabled/revoked names to close TOCTOU gaps.
     pub(in crate::runtime) fn resolve_workspace_trust_policy_with_mcps(

@@ -379,7 +379,7 @@ fn computes_and_throttles_download_progress() {
 // Verifies `tauri.conf.json` configures updater artifacts, HTTPS endpoint, passive NSIS mode, and a valid minisign Ed25519 public key.
 #[test]
 fn tauri_conf_contains_valid_updater_config_and_minisign_pubkey() {
-    let raw = include_str!("../../tauri.conf.json");
+    let raw = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json"));
     let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
 
     assert_eq!(parsed["bundle"]["createUpdaterArtifacts"], true);

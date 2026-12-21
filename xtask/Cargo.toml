@@ -25,8 +25,8 @@ seed-smoke-db = [
 base64 = { workspace = true }
 clap = { workspace = true }
 minisign-verify = { workspace = true }
-pamu-agent-runtime = { path = "../core/runtime", optional = true }
-pamu-provider-api = { path = "../core/provider-api", optional = true }
+pamu-agent-runtime = { workspace = true, optional = true }
+pamu-provider-api = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
