@@ -1,34 +1,110 @@
-//! Command-line dispatcher for `cargo xtask <subcommand>`.
+//! Command-line parser and subcommand dispatcher for `cargo xtask` backed by `clap`.
 
-use crate::verify_sig;
+use std::{ffi::OsString, path::PathBuf};
 
-/// Dispatches `cargo xtask <subcommand> [args...]` and returns a concise error on failure.
-pub fn run_cli(args: &[String]) -> Result<(), String> {
-    let Some((command, rest)) = args.split_first() else {
-        return Err("Usage: cargo xtask <verify-sig|seed-smoke-db> [args...]\n\
-             Subcommands:\n\
-               verify-sig     Verify a release artifact against a minisign Ed25519 signature\n\
-               seed-smoke-db  Generate a startup smoke SQLite fixture using pamu-agent-runtime"
-            .to_string());
-    };
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 
-    match command.as_str() {
-        "verify-sig" => verify_sig::run_cli(rest),
-        "seed-smoke-db" => run_seed_smoke_db(rest),
-        other => Err(format!(
-            "Unknown xtask subcommand \"{other}\". Expected \"verify-sig\" or \"seed-smoke-db\"."
-        )),
+use crate::verify_sig::{self, PubkeySource, VerifySigArgs};
+
+/// Supported smoke database fixture categories selectable on the CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SmokeDbKind {
+    Current,
+    HigherVersion,
+    Corrupt,
+}
+
+/// Top-level `cargo xtask` CLI specification.
+#[derive(Debug, Parser)]
+#[command(
+    name = "xtask",
+    about = "Repository automation CLI for release verification and runtime smoke fixtures"
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// Supported `cargo xtask` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Verify a release artifact against a prehashed minisign Ed25519 signature.
+    VerifySig(VerifySigCliArgs),
+    /// Generate a startup smoke SQLite fixture via `pamu-agent-runtime` public APIs.
+    SeedSmokeDb(SeedSmokeDbCliArgs),
+}
+
+/// CLI flags for `cargo xtask verify-sig`.
+#[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("pubkey_source")
+        .required(true)
+        .multiple(false)
+        .args(["pubkey", "tauri_config"])
+))]
+pub struct VerifySigCliArgs {
+    /// Base64 or plaintext minisign public key string.
+    #[arg(long, value_name = "BASE64")]
+    pub pubkey: Option<String>,
+    /// Path to a Tauri config JSON containing `plugins.updater.pubkey`.
+    #[arg(long = "tauri-config", value_name = "PATH")]
+    pub tauri_config: Option<PathBuf>,
+    /// Path to the release artifact file to verify.
+    #[arg(long, value_name = "PATH")]
+    pub artifact: PathBuf,
+    /// Path to the minisign `.sig` signature file.
+    #[arg(long, value_name = "PATH")]
+    pub sig: PathBuf,
+}
+
+/// CLI arguments for `cargo xtask seed-smoke-db`.
+#[derive(Debug, Args)]
+pub struct SeedSmokeDbCliArgs {
+    /// Destination path for the generated SQLite fixture file.
+    #[arg(value_name = "OUTPUT_PATH")]
+    pub output_path: PathBuf,
+    /// Fixture variant to generate.
+    #[arg(value_enum, default_value_t = SmokeDbKind::Current)]
+    pub kind: SmokeDbKind,
+}
+
+/// Parses and dispatches `cargo xtask` arguments, returning a concise error message on failure.
+pub fn run_cli<I, T>(args: I) -> Result<(), String>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let cli = Cli::try_parse_from(args).map_err(|err| err.to_string())?;
+    match cli.command {
+        Command::VerifySig(flags) => {
+            let pubkey_source = match (flags.pubkey, flags.tauri_config) {
+                (Some(raw), None) => PubkeySource::Inline(raw),
+                (None, Some(path)) => PubkeySource::TauriConfig(path),
+                _ => unreachable!("clap ArgGroup enforces exactly one pubkey source"),
+            };
+            verify_sig::run(&VerifySigArgs {
+                pubkey_source,
+                artifact: flags.artifact,
+                sig: flags.sig,
+            })
+        }
+        Command::SeedSmokeDb(flags) => run_seed_smoke_db(flags),
     }
 }
 
 /// Dispatches `seed-smoke-db` when compiled with the default `seed-smoke-db` feature.
 #[cfg(feature = "seed-smoke-db")]
-fn run_seed_smoke_db(args: &[String]) -> Result<(), String> {
-    crate::seed_smoke_db::run_cli(args)
+fn run_seed_smoke_db(flags: SeedSmokeDbCliArgs) -> Result<(), String> {
+    crate::seed_smoke_db::seed_smoke_db(&flags.output_path, flags.kind)?;
+    println!(
+        "Seeded Pamu smoke database at {}",
+        flags.output_path.display()
+    );
+    Ok(())
 }
 
 /// Reports a clear error if `seed-smoke-db` is invoked on a verify-only build of `xtask`.
 #[cfg(not(feature = "seed-smoke-db"))]
-fn run_seed_smoke_db(_args: &[String]) -> Result<(), String> {
+fn run_seed_smoke_db(_flags: SeedSmokeDbCliArgs) -> Result<(), String> {
     Err("xtask was built without the default \"seed-smoke-db\" feature".to_string())
 }

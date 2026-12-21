@@ -280,6 +280,12 @@ function applyChangedFile(scopes, file) {
     }
     return;
   }
+  if (file === "cliff.toml") {
+    scopes.fastStatic = true;
+    scopes.docsTests = true;
+    scopes.scriptsTests = true;
+    return;
+  }
   if (file.startsWith("docs/") || file.endsWith(".md")) {
     scopes.fastStatic = true;
     scopes.docsTests = true;

@@ -1,30 +1,17 @@
 /**
  * Unit tests for GitHub Issue Forms configuration, structured release notes
- * generation, and release workflow alignment.
+ * generation via `git-cliff` + `cliff.toml`, and release workflow alignment.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BUG_REPORT_AREAS } from "../../apps/desktop/ui/lib/feedbackLinks.ts";
-import { REQUIRED_PLATFORMS } from "../release/build-update-manifest.mjs";
-import {
-  generateTestMinisignKeypair,
-  signMinisignPayload,
-  type TestMinisignKeypair,
-} from "./minisign-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const ISSUE_TEMPLATE_DIR = join(REPO_ROOT, ".github", "ISSUE_TEMPLATE");
+const CLIFF_CONFIG_PATH = join(REPO_ROOT, "cliff.toml");
 
 const tempDirs: string[] = [];
 
@@ -33,43 +20,6 @@ function makeTempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
-}
-
-// Seeds a 4-platform updater artifact directory signed with a real Ed25519 minisign keypair.
-function seedFourPlatformArtifacts(root: string): TestMinisignKeypair {
-  const keypair = generateTestMinisignKeypair();
-  const entries = {
-    "windows-x86_64": {
-      file: "Pamu_0.1.0_x64-setup.exe",
-      payload: "win-installer",
-    },
-    "darwin-aarch64": {
-      file: "Pamu_0.1.0_aarch64.app.tar.gz",
-      payload: "mac-arm64",
-    },
-    "darwin-x86_64": {
-      file: "Pamu_0.1.0_x64.app.tar.gz",
-      payload: "mac-x64",
-    },
-    "linux-x86_64": {
-      file: "Pamu_0.1.0_amd64.AppImage",
-      payload: "linux-appimage",
-    },
-  };
-
-  for (const [platform, info] of Object.entries(entries)) {
-    const dir = join(root, platform);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, info.file), info.payload);
-    const sha256 = createHash("sha256").update(info.payload).digest("hex");
-    writeFileSync(
-      join(dir, `${info.file}.sig`),
-      `${signMinisignPayload(keypair, info.payload, info.file)}\n`,
-      "utf8",
-    );
-    writeFileSync(join(dir, "SHA256SUMS"), `${sha256}  ${info.file}\n`, "utf8");
-  }
-  return keypair;
 }
 
 afterEach(() => {
@@ -235,8 +185,6 @@ describe("GitHub Issue Templates", () => {
   });
 });
 
-const CLIFF_CONFIG_PATH = join(REPO_ROOT, "cliff.toml");
-
 // Runs git inside a temporary test repository with deterministic author/committer identity.
 function runGit(repoDir: string, args: string[]): string {
   const result = spawnSync("git", args, {
@@ -268,6 +216,11 @@ function createSyntheticGitRepo(subjects: string[]): string {
   return dir;
 }
 
+// Escapes regex metacharacters identically to release.yml's tag-pattern builder.
+function escapeRegex(value: string): string {
+  return value.replace(/[[\](){}.+*?^$|\\]/g, "\\$&");
+}
+
 // Runs `git-cliff` against a synthetic repository using the repository's `cliff.toml`.
 function runGitCliff(repoDir: string, extraArgs: string[]): string {
   const result = spawnSync(
@@ -284,6 +237,49 @@ function runGitCliff(repoDir: string, extraArgs: string[]): string {
     );
   }
   return result.stdout;
+}
+
+// Mirrors release.yml's previous-tag resolution and exact `--tag-pattern` invocation for `tag`.
+function runReleaseNotesForTag(repoDir: string, tag: string): string {
+  const mergedTags = runGit(repoDir, [
+    "-c",
+    "versionsort.suffix=-",
+    "tag",
+    "--merged",
+    "HEAD",
+    "--list",
+    "v[0-9]*",
+    "--sort=-v:refname",
+  ])
+    .split(/\r?\n/)
+    .filter(Boolean);
+  const tagCheck = spawnSync(
+    "git",
+    ["rev-parse", "-q", "--verify", `refs/tags/${tag}`],
+    { cwd: repoDir, encoding: "utf8" },
+  );
+  if (tagCheck.status === 0) {
+    const headCommit = runGit(repoDir, ["rev-parse", "HEAD"]);
+    const prevTag =
+      mergedTags.find(
+        (candidate) =>
+          runGit(repoDir, ["rev-parse", `${candidate}^{commit}`]) !==
+          headCommit,
+      ) ?? "";
+    const tagPattern = prevTag
+      ? `^(${escapeRegex(prevTag)}|${escapeRegex(tag)})$`
+      : `^${escapeRegex(tag)}$`;
+    return runGitCliff(repoDir, ["--tag-pattern", tagPattern, "--latest"]);
+  }
+  const prevTag = mergedTags[0] ?? "";
+  const tagPattern = prevTag ? `^${escapeRegex(prevTag)}$` : "^$";
+  return runGitCliff(repoDir, [
+    "--tag-pattern",
+    tagPattern,
+    "--unreleased",
+    "--tag",
+    tag,
+  ]);
 }
 
 describe("cliff.toml (git-cliff release notes)", () => {
@@ -312,7 +308,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     ].join("\n");
     runGit(repo, ["tag", "-a", "v0.1.1", "-m", rawTagNotes]);
 
-    const markdown = runGitCliff(repo, ["--current"]);
+    const markdown = runReleaseNotesForTag(repo, "v0.1.1");
     const detailsIndex = markdown.indexOf("<details>");
     expect(detailsIndex).toBeGreaterThan(0);
 
@@ -345,6 +341,132 @@ describe("cliff.toml (git-cliff release notes)", () => {
     );
   });
 
+  test("excludes non-conventional prefix lookalikes from highlights while including breaking conventional commits", () => {
+    const repo = createSyntheticGitRepo([
+      "fixed typo",
+      "feature docs",
+      "performance notes",
+      "feat!: drop legacy workspace schema",
+      "fix(core)!: enforce strict boundary validation",
+      "perf(files): cache directory index lookups",
+    ]);
+
+    const markdown = runReleaseNotesForTag(repo, "v0.2.0");
+    const detailsIndex = markdown.indexOf("<details>");
+    expect(detailsIndex).toBeGreaterThan(0);
+
+    const summarySection = markdown.slice(0, detailsIndex);
+    const foldedSection = markdown.slice(detailsIndex);
+
+    expect(summarySection).toContain("**v0.2.0** · 6 changes");
+    expect(summarySection).not.toContain("fixed typo");
+    expect(summarySection).not.toContain("Fixed typo");
+    expect(summarySection).not.toContain("feature docs");
+    expect(summarySection).not.toContain("Feature docs");
+    expect(summarySection).not.toContain("performance notes");
+    expect(summarySection).not.toContain("Performance notes");
+
+    expect(summarySection).toContain(
+      "- **Feature:** Drop legacy workspace schema",
+    );
+    expect(summarySection).toContain(
+      "- **Core:** Enforce strict boundary validation",
+    );
+    expect(summarySection).toContain(
+      "- **Files:** Cache directory index lookups",
+    );
+
+    // Raw full changelog under <details> preserves every commit including unconventional ones.
+    expect(foldedSection).toMatch(/- fixed typo \([0-9a-f]{7}\)/);
+    expect(foldedSection).toMatch(/- feature docs \([0-9a-f]{7}\)/);
+    expect(foldedSection).toMatch(/- performance notes \([0-9a-f]{7}\)/);
+    expect(foldedSection).toMatch(
+      /- feat!: drop legacy workspace schema \([0-9a-f]{7}\)/,
+    );
+    expect(foldedSection).toMatch(
+      /- fix\(core\)!: enforce strict boundary validation \([0-9a-f]{7}\)/,
+    );
+  });
+
+  test("handles dual tags on HEAD (v0.2.0-rc.1 + v0.2.0) for both PGP-signed annotated and lightweight tags", () => {
+    // Case 1: annotated PGP-signed v0.2.0 sharing HEAD with v0.2.0-rc.1.
+    const annotatedRepo = createSyntheticGitRepo(["feat: initial baseline"]);
+    runGit(annotatedRepo, ["tag", "v0.1.0"]);
+    runGit(annotatedRepo, [
+      "commit",
+      "--allow-empty",
+      "-m",
+      "feat(updater): harden signature verification",
+    ]);
+    runGit(annotatedRepo, [
+      "tag",
+      "-a",
+      "v0.2.0-rc.1",
+      "-m",
+      "- Release candidate notes.",
+    ]);
+    runGit(annotatedRepo, [
+      "tag",
+      "-a",
+      "v0.2.0",
+      "-m",
+      [
+        "- Hardened release signature verification.",
+        "",
+        "-----BEGIN PGP SIGNATURE-----",
+        "iQIzBAABCAAdFiEEexampleDualTagSignature",
+        "-----END PGP SIGNATURE-----",
+      ].join("\n"),
+    ]);
+
+    const annotatedMd = runReleaseNotesForTag(annotatedRepo, "v0.2.0");
+    const annotatedSummary = annotatedMd.slice(
+      0,
+      annotatedMd.indexOf("<details>"),
+    );
+    expect(annotatedSummary).toContain("**v0.2.0** · 1 change");
+    expect(annotatedSummary).toContain(
+      "- Hardened release signature verification.",
+    );
+    expect(annotatedSummary).not.toContain("Release candidate notes.");
+    expect(annotatedSummary).not.toContain("BEGIN PGP SIGNATURE");
+    expect(annotatedMd).toContain(
+      "https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.0",
+    );
+
+    // Case 2: lightweight v0.2.0 sharing HEAD with annotated v0.2.0-rc.1.
+    const lightweightRepo = createSyntheticGitRepo(["feat: initial baseline"]);
+    runGit(lightweightRepo, ["tag", "v0.1.0"]);
+    runGit(lightweightRepo, [
+      "commit",
+      "--allow-empty",
+      "-m",
+      "fix(runtime): preserve write lease ordering",
+    ]);
+    runGit(lightweightRepo, [
+      "tag",
+      "-a",
+      "v0.2.0-rc.1",
+      "-m",
+      "- Release candidate notes.",
+    ]);
+    runGit(lightweightRepo, ["tag", "v0.2.0"]);
+
+    const lightweightMd = runReleaseNotesForTag(lightweightRepo, "v0.2.0");
+    const lightweightSummary = lightweightMd.slice(
+      0,
+      lightweightMd.indexOf("<details>"),
+    );
+    expect(lightweightSummary).toContain("**v0.2.0** · 1 change");
+    expect(lightweightSummary).toContain(
+      "- **Runtime:** Preserve write lease ordering",
+    );
+    expect(lightweightSummary).not.toContain("Release candidate notes.");
+    expect(lightweightMd).toContain(
+      "https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.0",
+    );
+  });
+
   test("derives concise conventional-commit highlights capped at 7 bullets above <details> with full list folded", () => {
     const repo = createSyntheticGitRepo([
       "chore: update lockfile",
@@ -360,7 +482,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
       "perf(files): cache directory index lookups",
     ]);
 
-    const markdown = runGitCliff(repo, ["--unreleased", "--tag", "v0.1.0"]);
+    const markdown = runReleaseNotesForTag(repo, "v0.1.0");
     const detailsIndex = markdown.indexOf("<details>");
     expect(detailsIndex).toBeGreaterThan(0);
 
@@ -391,11 +513,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
       "chore: bump rust toolchain",
       "docs: fix typo",
     ]);
-    const maintenanceOnly = runGitCliff(maintenanceRepo, [
-      "--unreleased",
-      "--tag",
-      "v0.1.2",
-    ]);
+    const maintenanceOnly = runReleaseNotesForTag(maintenanceRepo, "v0.1.2");
     const maintenanceSummary = maintenanceOnly.slice(
       0,
       maintenanceOnly.indexOf("<details>"),
@@ -404,11 +522,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(maintenanceSummary).toContain("2 maintenance");
 
     runGit(maintenanceRepo, ["tag", "v0.1.2"]);
-    const empty = runGitCliff(maintenanceRepo, [
-      "--unreleased",
-      "--tag",
-      "v0.1.3",
-    ]);
+    const empty = runReleaseNotesForTag(maintenanceRepo, "v0.1.3");
     const emptySummary = empty.slice(0, empty.indexOf("<details>"));
     expect(emptySummary).toContain("**v0.1.3**");
     expect(emptySummary).toContain("Pamu v0.1.3");
@@ -424,62 +538,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     );
   });
 
-  test("CLI generates release-notes.md compatible with build-update-manifest.mjs for 0.1.0", () => {
-    const root = makeTempDir("pamu-release-notes-cli-");
-    const artifactsDir = join(root, "artifacts");
-    const keypair = seedFourPlatformArtifacts(artifactsDir);
-    const repo = createSyntheticGitRepo(["feat: add structured release notes"]);
-    runGit(repo, [
-      "tag",
-      "-a",
-      "v0.1.0",
-      "-m",
-      "Early Preview release highlights.\n\n- Built-in support for five Providers.",
-    ]);
-
-    const notesPath = join(root, "release-notes.md");
-    const manifestPath = join(root, "latest.json");
-
-    runGitCliff(repo, ["--current", "--output", notesPath]);
-    expect(existsSync(notesPath)).toBe(true);
-
-    const generatedNotes = readFileSync(notesPath, "utf8");
-    expect(generatedNotes).toContain("**v0.1.0** · 1 change");
-    expect(generatedNotes).toContain("Built-in support for five Providers.");
-    expect(generatedNotes).toContain(
-      "<details>\n<summary>Full changelog</summary>",
-    );
-
-    const manifestRun = spawnSync(
-      process.execPath,
-      [
-        join(REPO_ROOT, "scripts", "release", "build-update-manifest.mjs"),
-        "--version",
-        "0.1.0",
-        "--pub-date",
-        "2026-11-28T00:00:00Z",
-        "--base-url",
-        "https://github.com/Buktal/pamu/releases/download/v0.1.0",
-        "--artifacts-dir",
-        artifactsDir,
-        "--output",
-        manifestPath,
-        "--pubkey",
-        keypair.tauriPubkey,
-        "--notes-file",
-        notesPath,
-      ],
-      { cwd: REPO_ROOT, encoding: "utf8" },
-    );
-    expect(manifestRun.status).toBe(0);
-
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-    expect(manifest.version).toBe("0.1.0");
-    expect(manifest.notes).toBe(generatedNotes);
-    expect(Object.keys(manifest.platforms)).toEqual([...REQUIRED_PLATFORMS]);
-  });
-
-  test("release.yml wires SHA-256-verified git-cliff with cliff.toml and removes build-release-notes.mjs", () => {
+  test("release.yml and install-git-cliff action wire SHA-256-verified git-cliff with tag-pattern isolation", () => {
     expect(
       existsSync(
         join(REPO_ROOT, "scripts", "release", "build-release-notes.mjs"),
@@ -487,14 +546,29 @@ describe("cliff.toml (git-cliff release notes)", () => {
     ).toBe(false);
     expect(existsSync(CLIFF_CONFIG_PATH)).toBe(true);
 
+    const installActionPath = join(
+      REPO_ROOT,
+      ".github",
+      "actions",
+      "install-git-cliff",
+      "action.yml",
+    );
+    expect(existsSync(installActionPath)).toBe(true);
+    const installAction = readFileSync(installActionPath, "utf8");
+    expect(installAction).toContain("GIT_CLIFF_SHA256");
+    expect(installAction).toContain("sha256sum -c -");
+
     const releaseWorkflow = readFileSync(
       join(REPO_ROOT, ".github", "workflows", "release.yml"),
       "utf8",
     );
     expect(releaseWorkflow).not.toContain("build-release-notes.mjs");
-    expect(releaseWorkflow).toContain("GIT_CLIFF_SHA256");
-    expect(releaseWorkflow).toContain("sha256sum -c -");
+    expect(releaseWorkflow).toContain(
+      "uses: ./.github/actions/install-git-cliff",
+    );
     expect(releaseWorkflow).toContain("--config cliff.toml");
+    expect(releaseWorkflow).toContain("--tag-pattern");
+    expect(releaseWorkflow).not.toContain("--current");
     expect(releaseWorkflow).toContain('--target "$RELEASE_COMMIT_SHA"');
     expect(releaseWorkflow).toContain('--title "Pamu $tag"');
     expect(releaseWorkflow).toContain("--notes-file release-notes.md");

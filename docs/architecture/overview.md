@@ -23,7 +23,7 @@ flowchart LR
 
 ## 目录结构
 
-顶层按 `apps/`、`packages/`、`core/`、`scripts/` 平级组织，生产源码与测试物理隔离（由 `scripts/check-structure.mjs` 静态守护）。
+顶层按 `apps/`、`packages/`、`core/`、`xtask/`、`scripts/` 平级组织，生产源码与测试物理隔离（由 `scripts/check-structure.mjs` 静态守护）。
 
 ```text
 Pamu/
@@ -37,6 +37,7 @@ Pamu/
 │  ├─ runtime/             # 编排核心、SQLite 存储与全部同级子系统（tests/ 为黑盒集成套件）
 │  ├─ adapters/            # registry/、claude/（含 bridge/）、codex/、antigravity/、opencode/、pi/、acp/、support/
 │  └─ testing/             # 真实 Runtime 协议回放基座
+├─ xtask/                  # 独立 Rust 自动化工具箱（Ed25519 验签与真实 Runtime 冒烟库生成，不进入发行包）
 ├─ scripts/                # 构建、静态门禁（design/structure/contracts）、CI 与发布脚本
 ├─ docker/                 # Linux CI 容器镜像
 └─ docs/                   # 唯一父索引树形文档目录

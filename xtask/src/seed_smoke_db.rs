@@ -1,44 +1,111 @@
-//! Smoke-test SQLite fixture generator backed by `pamu-agent-runtime`'s real schema initializer.
+//! Smoke-test SQLite fixture generator driven exclusively through `pamu-agent-runtime` public APIs.
 //!
 //! Produces disposable `current`, `higher-version`, and `corrupt` fixtures for packaged desktop
-//! startup verification without scraping DDL from Rust source files.
+//! startup verification while preserving `AgentRuntime`'s exclusive ownership of `agent.sqlite3`.
 
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
-use pamu_agent_runtime::{CURRENT_SCHEMA_VERSION, initialize_baseline_schema};
-use rusqlite::{Connection, params};
+use pamu_agent_runtime::{
+    AgentRuntime, CURRENT_SCHEMA_VERSION,
+    model::{CreateThread, ProviderSettings, ThreadChange, TurnStatus, UpsertComposerDraftInput},
+};
+use pamu_provider_api::{
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    SessionContext,
+};
+use rusqlite::Connection;
+use tokio::sync::mpsc;
 use uuid::Uuid;
+
+use crate::SmokeDbKind;
 
 /// Deterministic non-SQLite payload written for `corrupt` startup-failure smoke tests.
 pub const CORRUPT_FIXTURE_BYTES: &[u8] = b"Pamu smoke fixture: invalid SQLite database\n";
 
-/// Deterministic fixture UUIDs matching packaged startup smoke test expectations.
-const SMOKE_WORKSPACE_ID: Uuid = Uuid::from_u128(0x0001_0203_0405_0607_0809_0a0b_0c0d_0e0f);
-const SMOKE_THREAD_ID: Uuid = Uuid::from_u128(0x1011_1213_1415_1617_1819_1a1b_1c1d_1e1f);
-const SMOKE_TURN_ID: Uuid = Uuid::from_u128(0x2021_2223_2425_2627_2829_2a2b_2c2d_2e2f);
+/// Prompt persisted into the seeded turn through `AgentRuntime::send`.
+pub const SMOKE_TURN_PROMPT: &str = "Smoke check: current baseline";
 
-/// Supported smoke database fixture categories.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SmokeDbKind {
-    Current,
-    HigherVersion,
-    Corrupt,
-}
+/// Assistant text emitted by `SmokeSeedAdapter` so `turn_items` and FTS5 indexing execute end-to-end.
+pub const SMOKE_ASSISTANT_REPLY: &str = "Smoke check response verified.";
 
-impl SmokeDbKind {
-    /// Parses a CLI kind identifier into `SmokeDbKind`.
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        match raw {
-            "current" => Ok(Self::Current),
-            "higher-version" => Ok(Self::HigherVersion),
-            "corrupt" => Ok(Self::Corrupt),
-            other => Err(format!(
-                "Unknown smoke fixture kind \"{other}\". Expected current, higher-version, or corrupt."
-            )),
+/// Composer draft text persisted through `AgentRuntime::upsert_composer_draft`.
+pub const SMOKE_COMPOSER_DRAFT: &str = "Smoke draft";
+
+/// Upper bound waited for the deterministic in-process smoke turn to finish.
+const SMOKE_TURN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Minimal deterministic provider adapter used solely to complete one real turn through `AgentRuntime`.
+struct SmokeSeedAdapter;
+
+impl ProviderAdapter for SmokeSeedAdapter {
+    /// Returns static metadata matching a built-in provider identifier.
+    fn description(&self) -> ProviderDescription {
+        ProviderDescription {
+            id: "claude",
+            name: "Smoke Seed Provider",
+            supports_server_url: false,
+            capabilities: ProviderCapabilities {
+                text_streaming: true,
+                ..ProviderCapabilities::default()
+            },
         }
+    }
+
+    /// Reports the smoke seed adapter as immediately available.
+    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        Box::pin(async {
+            ProviderStatus::available(
+                "1.0.0",
+                None,
+                ProviderAuthStatus::Authenticated {
+                    label: Some("Smoke".into()),
+                    account: None,
+                },
+            )
+        })
+    }
+
+    /// Completes each started turn immediately with deterministic assistant text and exits on shutdown.
+    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+        Box::pin(async move {
+            let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
+            let (evt_tx, evt_rx) = mpsc::channel(16);
+            tokio::spawn(async move {
+                while let Some(command) = cmd_rx.recv().await {
+                    match command {
+                        ProviderCommand::Start { turn_id, .. } => {
+                            let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                            let _ = evt_tx
+                                .send(ProviderEvent::TextDelta {
+                                    turn_id,
+                                    text: SMOKE_ASSISTANT_REPLY.to_string(),
+                                })
+                                .await;
+                            let _ = evt_tx
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: TurnStatus::Completed,
+                                    error: None,
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        ProviderCommand::Shutdown => break,
+                        _ => {}
+                    }
+                }
+            });
+            Ok(ProviderSession {
+                commands: cmd_tx,
+                events: evt_rx,
+            })
+        })
     }
 }
 
@@ -63,39 +130,107 @@ fn remove_database_and_sidecars(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Inserts deterministic workspace, thread, turn, and composer draft smoke rows.
-fn seed_baseline_rows(connection: &mut Connection, workspace_dir: &Path) -> Result<(), String> {
-    let workspace_str = workspace_dir.to_string_lossy().into_owned();
-    let tx = connection
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|err| format!("Failed to begin seed transaction: {err}"))?;
-    tx.execute(
-        "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at)
-         VALUES (?1, ?2, ?3, 'Smoke workspace', 0)",
-        params![SMOKE_WORKSPACE_ID, &workspace_str, &workspace_str],
-    )
-    .map_err(|err| format!("Failed to insert smoke workspace: {err}"))?;
-    tx.execute(
-        "INSERT INTO threads (id, workspace_id, workspace, provider, instance_id, seq, title)
-         VALUES (?1, ?2, ?3, 'claude', 'smoke-instance', 1, 'Smoke thread')",
-        params![SMOKE_THREAD_ID, SMOKE_WORKSPACE_ID, &workspace_str],
-    )
-    .map_err(|err| format!("Failed to insert smoke thread: {err}"))?;
-    tx.execute(
-        "INSERT INTO turns (thread_id, id, ordinal, prompt, status)
-         VALUES (?1, ?2, 1, 'Smoke check: current baseline', 'completed')",
-        params![SMOKE_THREAD_ID, SMOKE_TURN_ID],
-    )
-    .map_err(|err| format!("Failed to insert smoke turn: {err}"))?;
-    tx.execute(
-        "INSERT INTO composer_drafts (thread_id, text, updated_at)
-         VALUES (?1, 'Smoke draft', 0)",
-        params![SMOKE_THREAD_ID],
-    )
-    .map_err(|err| format!("Failed to insert smoke composer draft: {err}"))?;
-    tx.commit()
-        .map_err(|err| format!("Failed to commit smoke seed transaction: {err}"))?;
-    Ok(())
+/// Populates a fresh runtime database through public `AgentRuntime` APIs and shuts it down cleanly.
+async fn populate_via_agent_runtime(
+    output_path: &Path,
+    workspace_dir: &Path,
+) -> Result<(), String> {
+    let adapters: Vec<Arc<dyn ProviderAdapter>> = vec![Arc::new(SmokeSeedAdapter)];
+    let runtime = AgentRuntime::open(output_path, adapters)
+        .map_err(|err| format!("Failed to open AgentRuntime for smoke seeding: {err}"))?;
+
+    let seed_result = async {
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: workspace_dir.to_path_buf(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderSettings::new("claude"),
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .map_err(|err| format!("Failed to create smoke thread: {err}"))?;
+
+        let mut subscription = runtime
+            .subscribe(thread.id)
+            .await
+            .map_err(|err| format!("Failed to subscribe to smoke thread: {err}"))?;
+
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send(thread.id, turn_id, SMOKE_TURN_PROMPT.to_string())
+            .await
+            .map_err(|err| format!("Failed to send smoke turn: {err}"))?;
+
+        let terminal_status = tokio::time::timeout(SMOKE_TURN_TIMEOUT, async {
+            loop {
+                let event = subscription
+                    .events
+                    .recv()
+                    .await
+                    .map_err(|err| format!("Smoke thread event stream interrupted: {err}"))?;
+                if let ThreadChange::TurnState {
+                    turn_id: changed_id,
+                    status,
+                    ..
+                } = event.change
+                    && changed_id == turn_id
+                    && status.is_terminal()
+                {
+                    return Ok::<TurnStatus, String>(status);
+                }
+            }
+        })
+        .await
+        .map_err(|_| "Timed out waiting for smoke turn to finish".to_string())??;
+
+        if terminal_status != TurnStatus::Completed {
+            return Err(format!(
+                "Expected smoke turn to complete, observed {terminal_status:?}"
+            ));
+        }
+
+        runtime
+            .upsert_composer_draft(UpsertComposerDraftInput {
+                thread_id: thread.id,
+                text: SMOKE_COMPOSER_DRAFT.to_string(),
+                rich_doc_json: None,
+                references_json: None,
+            })
+            .await
+            .map_err(|err| format!("Failed to upsert smoke composer draft: {err}"))?;
+
+        drop(subscription);
+        Ok(())
+    }
+    .await;
+
+    let _ = runtime.shutdown().await;
+    drop(runtime);
+    seed_result
+}
+
+/// Switches journal mode to DELETE and bumps `user_version` on an already-closed database file.
+fn bump_closed_db_schema_version(output_path: &Path) -> Result<(), String> {
+    let connection = Connection::open(output_path).map_err(|err| {
+        format!(
+            "Failed to reopen closed smoke fixture {}: {err}",
+            output_path.display()
+        )
+    })?;
+    connection
+        .pragma_update(None, "journal_mode", "DELETE")
+        .map_err(|err| format!("Failed to switch smoke fixture journal_mode to DELETE: {err}"))?;
+    connection
+        .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
+        .map_err(|err| format!("Failed to bump smoke fixture user_version: {err}"))?;
+    connection
+        .close()
+        .map_err(|(_, err)| format!("Failed to close higher-version smoke fixture cleanly: {err}"))
 }
 
 /// Generates a `current`, `higher-version`, or `corrupt` smoke database at `output_path`.
@@ -126,42 +261,15 @@ pub fn seed_smoke_db(output_path: &Path, kind: SmokeDbKind) -> Result<(), String
         )
     })?;
 
-    let mut connection = Connection::open(output_path).map_err(|err| {
-        format!(
-            "Failed to open SQLite fixture {}: {err}",
-            output_path.display()
-        )
-    })?;
-    initialize_baseline_schema(&mut connection)
-        .map_err(|err| format!("Failed to initialize runtime baseline schema: {err}"))?;
-    seed_baseline_rows(&mut connection, &workspace_dir)?;
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| format!("Failed to initialize Tokio runtime for smoke seeding: {err}"))?;
+    tokio_rt.block_on(populate_via_agent_runtime(output_path, &workspace_dir))?;
+    drop(tokio_rt);
 
     if kind == SmokeDbKind::HigherVersion {
-        connection
-            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
-            .map_err(|err| format!("Failed to bump smoke fixture user_version: {err}"))?;
+        bump_closed_db_schema_version(output_path)?;
     }
-
-    connection
-        .close()
-        .map_err(|(_, err)| format!("Failed to close SQLite fixture cleanly: {err}"))?;
-    Ok(())
-}
-
-/// Parses CLI arguments and executes `cargo xtask seed-smoke-db <output-path> [kind]`.
-pub fn run_cli(args: &[String]) -> Result<(), String> {
-    if args.is_empty() || args.len() > 2 {
-        return Err(
-            "Usage: cargo xtask seed-smoke-db <output-path> [current|higher-version|corrupt]"
-                .to_string(),
-        );
-    }
-    let output_path = PathBuf::from(&args[0]);
-    let kind = match args.get(1) {
-        Some(raw) => SmokeDbKind::parse(raw)?,
-        None => SmokeDbKind::Current,
-    };
-    seed_smoke_db(&output_path, kind)?;
-    println!("Seeded Pamu smoke database at {}", output_path.display());
     Ok(())
 }

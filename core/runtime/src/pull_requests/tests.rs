@@ -672,75 +672,41 @@ mod service_and_cache_tests {
         }
     }
 
-    /// Recursively copies `src` into `dst` for fast local Git template fixture cloning.
-    fn copy_dir_recursive(src: &Path, dst: &Path) {
-        fs::create_dir_all(dst).unwrap();
-        for entry in fs::read_dir(src).unwrap() {
-            let entry = entry.unwrap();
-            let src_path = entry.path();
-            let dst_path = dst.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy_dir_recursive(&src_path, &dst_path);
-            } else {
-                fs::copy(&src_path, &dst_path).unwrap();
-            }
-        }
-    }
-
     /// Initializes a local Git repository from a cross-process shared template pointing `origin` at `remote_url`.
     fn setup_github_repo(remote_url: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         const PLACEHOLDER_URL: &str = "https://placeholder.pamu.local/org/repo.git";
-        let cache_root = std::env::temp_dir().join("pamu-nextest-git-templates-v1");
-        fs::create_dir_all(&cache_root).unwrap();
-        let target = cache_root.join("unit-pr-github-v1");
-        let sentinel = target.join(".ready");
-        let tpl_dir = if sentinel.is_file() {
-            target
-        } else {
-            let staging = cache_root.join(format!(
-                ".tmp-unit-pr-github-{}-{}",
-                std::process::id(),
-                uuid::Uuid::new_v4()
-            ));
-            let work = staging.join("repo");
-            fs::create_dir_all(&work).unwrap();
-            run_git(&work, &["init", "-b", "main"]);
-            run_git(&work, &["config", "user.name", "Pamu Tester"]);
-            run_git(&work, &["config", "user.email", "tester@pamu.local"]);
-            fs::write(work.join("README.md"), "base\n").unwrap();
-            run_git(&work, &["add", "."]);
-            run_git(&work, &["commit", "-m", "initial"]);
-            run_git(&work, &["remote", "add", "origin", PLACEHOLDER_URL]);
-            run_git(&work, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-            run_git(
-                &work,
-                &[
-                    "symbolic-ref",
-                    "refs/remotes/origin/HEAD",
-                    "refs/remotes/origin/main",
-                ],
-            );
-            let _ = fs::remove_dir_all(work.join(".git").join("hooks"));
-            fs::write(staging.join(".ready"), b"ok").unwrap();
-            if fs::rename(&staging, &target).is_ok() {
-                target
-            } else {
-                let mut resolved = None;
-                for _ in 0..50 {
-                    if sentinel.is_file() {
-                        let _ = fs::remove_dir_all(&staging);
-                        resolved = Some(target.clone());
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                resolved.unwrap_or(staging)
-            }
-        };
-
         let root = tempfile::tempdir().unwrap();
         let work = root.path().join("repo");
-        copy_dir_recursive(&tpl_dir.join("repo"), &work);
+        crate::tests::git_template::with_shared_git_template(
+            "unit-pr-github-v1",
+            |staging| {
+                let tpl_work = staging.join("repo");
+                fs::create_dir_all(&tpl_work).unwrap();
+                run_git(&tpl_work, &["init", "-b", "main"]);
+                run_git(&tpl_work, &["config", "user.name", "Pamu Tester"]);
+                run_git(&tpl_work, &["config", "user.email", "tester@pamu.local"]);
+                fs::write(tpl_work.join("README.md"), "base\n").unwrap();
+                run_git(&tpl_work, &["add", "."]);
+                run_git(&tpl_work, &["commit", "-m", "initial"]);
+                run_git(&tpl_work, &["remote", "add", "origin", PLACEHOLDER_URL]);
+                run_git(
+                    &tpl_work,
+                    &["update-ref", "refs/remotes/origin/main", "HEAD"],
+                );
+                run_git(
+                    &tpl_work,
+                    &[
+                        "symbolic-ref",
+                        "refs/remotes/origin/HEAD",
+                        "refs/remotes/origin/main",
+                    ],
+                );
+                let _ = fs::remove_dir_all(tpl_work.join(".git").join("hooks"));
+            },
+            |tpl_dir| {
+                crate::tests::git_template::copy_dir_recursive(&tpl_dir.join("repo"), &work);
+            },
+        );
         let cfg_path = work.join(".git").join("config");
         let cfg = fs::read_to_string(&cfg_path).unwrap();
         fs::write(&cfg_path, cfg.replace(PLACEHOLDER_URL, remote_url)).unwrap();

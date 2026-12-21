@@ -13,4 +13,4 @@ pub mod verify_sig;
 #[cfg(test)]
 mod tests;
 
-pub use cli::run_cli;
+pub use cli::{SmokeDbKind, run_cli};

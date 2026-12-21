@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -34,8 +35,9 @@ import {
 import { isValidSemVer } from "../release/release-utils.mjs";
 import {
   generateTestMinisignKeypair,
+  seedFourPlatformArtifacts,
   signMinisignPayload,
-  type TestMinisignKeypair,
+  signMinisignPayloadBox,
 } from "./minisign-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
@@ -625,50 +627,6 @@ describe("check-release-signing.mjs", () => {
   });
 });
 
-// Populates a 4-platform release artifacts directory signed with a real Ed25519 minisign keypair.
-function seedFourPlatformArtifacts(
-  root: string,
-  keypair: TestMinisignKeypair = generateTestMinisignKeypair(),
-): {
-  keypair: TestMinisignKeypair;
-  artifacts: Record<string, { file: string; sha256: string; sig: string }>;
-} {
-  const entries = {
-    "windows-x86_64": {
-      file: "Pamu_0.2.0_x64-setup.exe",
-      payload: "win-installer-bytes",
-    },
-    "darwin-aarch64": {
-      file: "Pamu_0.2.0_aarch64.app.tar.gz",
-      payload: "mac-arm64-bytes",
-    },
-    "darwin-x86_64": {
-      file: "Pamu_0.2.0_x64.app.tar.gz",
-      payload: "mac-x64-bytes",
-    },
-    "linux-x86_64": {
-      file: "Pamu_0.2.0_amd64.AppImage",
-      payload: "linux-appimage-bytes",
-    },
-  };
-  const artifacts: Record<
-    string,
-    { file: string; sha256: string; sig: string }
-  > = {};
-
-  for (const [platform, info] of Object.entries(entries)) {
-    const dir = join(root, platform);
-    mkdirSync(dir, { recursive: true });
-    const sha256 = writeFixture(join(dir, info.file), info.payload);
-    const sig = signMinisignPayload(keypair, info.payload, info.file);
-    writeFileSync(join(dir, `${info.file}.sig`), `${sig}\n`, "utf8");
-    writeFileSync(join(dir, "SHA256SUMS"), `${sha256}  ${info.file}\n`, "utf8");
-    artifacts[platform] = { file: info.file, sha256, sig };
-  }
-
-  return { keypair, artifacts };
-}
-
 describe("build-update-manifest.mjs", () => {
   const baseUrl = "https://github.com/Buktal/pamu/releases/download/v0.2.0";
   const pubDate = "2026-11-28T00:00:00Z";
@@ -1067,6 +1025,147 @@ describe("build-update-manifest.mjs", () => {
         pubkey: validKey.tauriPubkey,
       }),
     ).toThrow(/Invalid minisign signature/);
+
+    // Plaintext 4-line minisign .sig (without Tauri's base64 wrapper) must fail closed in manifest builder.
+    const plaintextSigDir = makeTempDir("pamu-manifest-plaintext-sig-");
+    const { keypair: plaintextKey, artifacts: seededPlaintext } =
+      seedFourPlatformArtifacts(plaintextSigDir);
+    const plaintextBox = signMinisignPayloadBox(
+      plaintextKey,
+      "linux-appimage-bytes",
+      seededPlaintext["linux-x86_64"].file,
+    );
+    writeFileSync(
+      join(
+        plaintextSigDir,
+        "linux-x86_64",
+        `${seededPlaintext["linux-x86_64"].file}.sig`,
+      ),
+      `${plaintextBox}\n`,
+      "utf8",
+    );
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: plaintextSigDir,
+        pubkey: plaintextKey.tauriPubkey,
+      }),
+    ).rejects.toThrow(/plaintext minisign \.sig is not accepted/i);
+
+    // Explicit PAMU_XTASK_BIN pointing to a nonexistent binary must fail closed immediately.
+    const missingBinRun = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, "scripts", "release", "build-update-manifest.mjs"),
+        "--version",
+        "0.2.0",
+        "--pub-date",
+        pubDate,
+        "--base-url",
+        baseUrl,
+        "--artifacts-dir",
+        validDir,
+        "--output",
+        join(validDir, "never-written.json"),
+        "--pubkey",
+        validKey.tauriPubkey,
+      ],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PAMU_XTASK_BIN: join(validDir, "nonexistent-xtask-bin"),
+        },
+      },
+    );
+    expect(missingBinRun.status).not.toBe(0);
+    expect(missingBinRun.stderr).toContain("PAMU_XTASK_BIN");
+  });
+
+  test("CLI generates latest.json consuming git-cliff release-notes.md for 0.1.0", () => {
+    const root = makeTempDir("pamu-release-notes-manifest-");
+    const artifactsDir = join(root, "artifacts");
+    const { keypair } = seedFourPlatformArtifacts(artifactsDir, {
+      version: "0.1.0",
+    });
+    const repo = join(root, "repo");
+    mkdirSync(repo, { recursive: true });
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Pamu Test",
+      GIT_AUTHOR_EMAIL: "test@pamu.local",
+      GIT_COMMITTER_NAME: "Pamu Test",
+      GIT_COMMITTER_EMAIL: "test@pamu.local",
+    };
+    const runGit = (args: string[]) => {
+      const res = spawnSync("git", args, {
+        cwd: repo,
+        encoding: "utf8",
+        env: gitEnv,
+      });
+      expect(res.status).toBe(0);
+    };
+    runGit(["init", "-b", "main"]);
+    runGit(["commit", "--allow-empty", "-m", "feat: add structured notes"]);
+    runGit([
+      "tag",
+      "-a",
+      "v0.1.0",
+      "-m",
+      "Early Preview release highlights.\n\n- Built-in support for five Providers.",
+    ]);
+
+    const notesPath = join(root, "release-notes.md");
+    const manifestPath = join(root, "latest.json");
+    const cliffRun = spawnSync(
+      "git-cliff",
+      [
+        "--config",
+        join(REPO_ROOT, "cliff.toml"),
+        "--repository",
+        repo,
+        "--tag-pattern",
+        "^v0\\.1\\.0$",
+        "--latest",
+        "--output",
+        notesPath,
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    expect(cliffRun.status).toBe(0);
+
+    const generatedNotes = readFileSync(notesPath, "utf8");
+    const manifestRun = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, "scripts", "release", "build-update-manifest.mjs"),
+        "--version",
+        "0.1.0",
+        "--pub-date",
+        "2026-11-28T00:00:00Z",
+        "--base-url",
+        "https://github.com/Buktal/pamu/releases/download/v0.1.0",
+        "--artifacts-dir",
+        artifactsDir,
+        "--output",
+        manifestPath,
+        "--pubkey",
+        keypair.tauriPubkey,
+        "--notes-file",
+        notesPath,
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    expect(manifestRun.status).toBe(0);
+
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    expect(manifest.version).toBe("0.1.0");
+    expect(manifest.notes).toBe(generatedNotes);
+    expect(Object.keys(manifest.platforms)).toEqual([...REQUIRED_PLATFORMS]);
   });
 
   test("CLI entrypoint writes validated latest.json and SHA256SUMS", () => {
@@ -1162,10 +1261,25 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(macosConf.bundle.targets).toEqual(["app", "dmg"]);
   });
 
-  test("release.yml and desktop-packages.yml pin all Actions by commit SHA and reference existing scripts", () => {
+  test("release.yml, workflows, and local composite actions pin all external Actions by commit SHA and reference existing scripts", () => {
     const pinnedActionPattern =
       /^\s*-?\s*uses:\s*([^@\s]+)@([0-9a-f]{40})(?:\s+#.*)?$/;
+    const localActionPattern =
+      /^\s*-?\s*uses:\s*(\.\/\.github\/actions\/[A-Za-z0-9._-]+)(?:\s+#.*)?$/;
     const scriptRefPattern = /scripts\/release\/[A-Za-z0-9._-]+/g;
+
+    const assertUsesLineValid = (line: string) => {
+      const localMatch = line.match(localActionPattern);
+      if (localMatch) {
+        const actionDir = join(REPO_ROOT, localMatch[1]);
+        expect(
+          existsSync(join(actionDir, "action.yml")) ||
+            existsSync(join(actionDir, "action.yaml")),
+        ).toBe(true);
+        return;
+      }
+      expect(pinnedActionPattern.test(line)).toBe(true);
+    };
 
     for (const workflowName of [
       "ci.yml",
@@ -1193,7 +1307,7 @@ describe("workflows, packaging config, and release docs invariants", () => {
       expect(usesLines.length).toBeGreaterThan(0);
 
       for (const line of usesLines) {
-        expect(pinnedActionPattern.test(line)).toBe(true);
+        assertUsesLineValid(line);
       }
 
       expect(content).not.toContain(".github/scripts/");
@@ -1211,6 +1325,26 @@ describe("workflows, packaging config, and release docs invariants", () => {
             expect(step.with?.["cache-on-failure"]).toBe(false);
           }
         }
+      }
+    }
+
+    // Validate every local composite action under `.github/actions/*/action.yml`.
+    const actionsRoot = join(REPO_ROOT, ".github", "actions");
+    expect(existsSync(actionsRoot)).toBe(true);
+    const actionDirs = readdirSync(actionsRoot, { withFileTypes: true }).filter(
+      (entry) => entry.isDirectory(),
+    );
+    expect(actionDirs.length).toBeGreaterThan(0);
+    for (const dirEntry of actionDirs) {
+      const actionPath = join(actionsRoot, dirEntry.name, "action.yml");
+      expect(existsSync(actionPath)).toBe(true);
+      const actionContent = readFileSync(actionPath, "utf8");
+      expect(actionContent).not.toContain("cache-on-failure: true");
+      const actionUsesLines = actionContent
+        .split(/\r?\n/)
+        .filter((line) => /^\s*-?\s*uses:\s*/.test(line));
+      for (const line of actionUsesLines) {
+        assertUsesLineValid(line);
       }
     }
 
@@ -1256,6 +1390,17 @@ describe("workflows, packaging config, and release docs invariants", () => {
         ),
       ).toBe(true);
     }
+    // Privileged release publish job must not restore Swatinem/rust-cache.
+    expect(
+      parsedRelease.jobs.publish?.steps?.some((step) =>
+        (step as { uses?: string }).uses?.startsWith("Swatinem/rust-cache@"),
+      ),
+    ).toBe(false);
+    expect(
+      parsedRelease.jobs.publish?.steps?.some((step) =>
+        step.run?.includes("PAMU_XTASK_BIN="),
+      ),
+    ).toBe(true);
 
     const ciWorkflow = Bun.YAML.parse(
       readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8"),
@@ -1280,6 +1425,20 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(
       ciWorkflow.jobs.changes?.outputs?.rust_platform_tests,
     ).toBeUndefined();
+    // Docs-only CI job must remain lightweight without Rust toolchain, rust-cache, or xtask build.
+    expect(
+      ciWorkflow.jobs.docs?.steps?.some(
+        (step) =>
+          step.uses?.startsWith("dtolnay/rust-toolchain@") ||
+          step.uses?.startsWith("Swatinem/rust-cache@") ||
+          step.run?.includes("cargo build"),
+      ),
+    ).toBe(false);
+    expect(
+      ciWorkflow.jobs.frontend?.steps?.some((step) =>
+        step.run?.includes("PAMU_XTASK_BIN="),
+      ),
+    ).toBe(true);
     for (const jobId of ["rust-lint", "rust-test"]) {
       const job = ciWorkflow.jobs[jobId];
       expect(job?.defaults?.run?.shell).toBe("bash");

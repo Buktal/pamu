@@ -1,4 +1,5 @@
-//! Unit tests for `xtask` cryptographic minisign verification and runtime-backed smoke fixtures.
+//! Unit tests for `xtask` cryptographic minisign verification, `clap` CLI validation,
+//! and runtime-backed smoke fixtures.
 
 #![allow(clippy::too_many_lines)]
 
@@ -8,19 +9,24 @@ use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 #[cfg(feature = "seed-smoke-db")]
 use pamu_agent_runtime::{
     AgentRuntime, CURRENT_SCHEMA_VERSION, RuntimeError, StorageError, StorageFailureKind,
+    ThreadSearchMode, ThreadSearchQuery,
+    model::{TurnItem, TurnStatus},
 };
-#[cfg(feature = "seed-smoke-db")]
-use rusqlite::Connection;
 use tempfile::tempdir;
 
 #[cfg(feature = "seed-smoke-db")]
-use crate::seed_smoke_db::{CORRUPT_FIXTURE_BYTES, SmokeDbKind, seed_smoke_db};
+use crate::SmokeDbKind;
+#[cfg(feature = "seed-smoke-db")]
+use crate::seed_smoke_db::{
+    CORRUPT_FIXTURE_BYTES, SMOKE_ASSISTANT_REPLY, SMOKE_COMPOSER_DRAFT, SMOKE_TURN_PROMPT,
+    seed_smoke_db,
+};
 use crate::{
     run_cli,
     verify_sig::{load_pubkey_from_tauri_config, parse_public_key, verify_artifact_signature},
 };
 
-/// Official minisign prehashed Ed25519 test vector (matches `minisign-verify` test suite).
+/// Official minisign Ed25519 test vectors (prehashed and legacy).
 const TEST_PUBKEY_RAW: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
 const TEST_PUBKEY_BOX: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n";
 const TEST_PREHASHED_SIG_BOX: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1556193335\tfile:test\ny/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==\n";
@@ -33,7 +39,7 @@ fn to_tauri_base64(text: &str) -> String {
 }
 
 #[test]
-fn verify_sig_accepts_valid_prehashed_and_legacy_signatures() {
+fn verify_sig_accepts_prehashed_and_rejects_legacy_signatures() {
     let dir = tempdir().unwrap();
     let artifact_path = dir.path().join("artifact.bin");
     let prehashed_sig_path = dir.path().join("artifact.bin.sig");
@@ -46,9 +52,16 @@ fn verify_sig_accepts_valid_prehashed_and_legacy_signatures() {
     let pubkey_raw = parse_public_key(TEST_PUBKEY_RAW).unwrap();
 
     verify_artifact_signature(&pubkey_wrapped, &artifact_path, &prehashed_sig_path).unwrap();
-    verify_artifact_signature(&pubkey_raw, &artifact_path, &legacy_sig_path).unwrap();
 
-    // Verify CLI path with --tauri-config reading plugins.updater.pubkey.
+    // Legacy non-prehashed signatures must be rejected fail-closed without loading artifacts into memory.
+    let legacy_err =
+        verify_artifact_signature(&pubkey_raw, &artifact_path, &legacy_sig_path).unwrap_err();
+    assert!(
+        legacy_err.contains("legacy non-prehashed"),
+        "expected fail-closed legacy rejection, got: {legacy_err}"
+    );
+
+    // Verify clap CLI path with --tauri-config reading plugins.updater.pubkey.
     let tauri_conf = dir.path().join("tauri.conf.json");
     fs::write(
         &tauri_conf,
@@ -62,16 +75,45 @@ fn verify_sig_accepts_valid_prehashed_and_legacy_signatures() {
         .to_string(),
     )
     .unwrap();
-    let cli_args = vec![
-        "verify-sig".to_string(),
-        "--tauri-config".to_string(),
-        tauri_conf.to_string_lossy().into_owned(),
-        "--artifact".to_string(),
-        artifact_path.to_string_lossy().into_owned(),
-        "--sig".to_string(),
-        prehashed_sig_path.to_string_lossy().into_owned(),
-    ];
-    run_cli(&cli_args).unwrap();
+    run_cli([
+        "xtask",
+        "verify-sig",
+        "--tauri-config",
+        &tauri_conf.to_string_lossy(),
+        "--artifact",
+        &artifact_path.to_string_lossy(),
+        "--sig",
+        &prehashed_sig_path.to_string_lossy(),
+    ])
+    .unwrap();
+
+    // Clap ArgGroup enforces mutual exclusion and requiredness between --pubkey and --tauri-config.
+    assert!(
+        run_cli([
+            "xtask",
+            "verify-sig",
+            "--pubkey",
+            TEST_PUBKEY_RAW,
+            "--tauri-config",
+            &tauri_conf.to_string_lossy(),
+            "--artifact",
+            &artifact_path.to_string_lossy(),
+            "--sig",
+            &prehashed_sig_path.to_string_lossy(),
+        ])
+        .is_err()
+    );
+    assert!(
+        run_cli([
+            "xtask",
+            "verify-sig",
+            "--artifact",
+            &artifact_path.to_string_lossy(),
+            "--sig",
+            &prehashed_sig_path.to_string_lossy(),
+        ])
+        .is_err()
+    );
 }
 
 #[test]
@@ -151,68 +193,65 @@ fn verify_sig_rejects_malformed_signature_files() {
 
 #[cfg(feature = "seed-smoke-db")]
 #[test]
-fn seed_smoke_db_current_opens_cleanly_in_real_agent_runtime() {
+fn seed_smoke_db_current_roundtrips_through_real_agent_runtime_public_apis() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("agent.sqlite3");
-    seed_smoke_db(&db_path, SmokeDbKind::Current).unwrap();
+    run_cli(["xtask", "seed-smoke-db", &db_path.to_string_lossy()]).unwrap();
 
-    // Verify independent SQLite schema and seeded rows before runtime open.
-    let conn = Connection::open(&db_path).unwrap();
-    let version: i64 = conn
-        .pragma_query_value(None, "user_version", |row| row.get(0))
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
         .unwrap();
-    let integrity: String = conn
-        .pragma_query_value(None, "integrity_check", |row| row.get(0))
-        .unwrap();
-    let thread_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM threads", [], |row| row.get(0))
-        .unwrap();
-    let turn_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))
-        .unwrap();
-    let mut stmt = conn
-        .prepare(
-            "SELECT name FROM sqlite_schema
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'thread_search_fts_*'
-             ORDER BY name",
-        )
-        .unwrap();
-    let tables: Vec<String> = stmt
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    drop(stmt);
-    conn.close().unwrap();
+    tokio_rt.block_on(async {
+        let runtime = AgentRuntime::open(&db_path, []).unwrap();
 
-    assert_eq!(version, CURRENT_SCHEMA_VERSION);
-    assert_eq!(integrity, "ok");
-    assert_eq!(thread_count, 1);
-    assert_eq!(turn_count, 1);
-    assert_eq!(
-        tables,
-        vec![
-            "composer_drafts",
-            "thread_context_handoffs",
-            "thread_plans",
-            "thread_pull_requests",
-            "thread_search_docs",
-            "thread_search_fts",
-            "threads",
-            "turn_checkpoints",
-            "turn_items",
-            "turns",
-            "usage_daily_rollups",
-            "usage_records",
-            "workspace_extension_overrides",
-            "workspace_extension_trust",
-            "workspaces",
-        ]
-    );
+        let workspaces = runtime.workspaces().await.unwrap();
+        assert_eq!(workspaces.len(), 1);
 
-    // Real pamu-agent-runtime must open the seeded fixture cleanly.
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
-    drop(runtime);
+        let threads = runtime.threads().await.unwrap();
+        assert_eq!(threads.len(), 1);
+        let thread = &threads[0];
+        assert_eq!(thread.provider.provider, "claude");
+
+        let snapshot = runtime.snapshot(thread.id).await.unwrap();
+        assert_eq!(snapshot.turns.len(), 1);
+        let turn = &snapshot.turns[0];
+        assert_eq!(turn.prompt, SMOKE_TURN_PROMPT);
+        assert_eq!(turn.status, TurnStatus::Completed);
+        assert!(
+            turn.items.iter().any(|item| matches!(
+                item,
+                TurnItem::AssistantText { text, .. } if text == SMOKE_ASSISTANT_REPLY
+            )),
+            "expected seeded assistant turn_items, got: {:?}",
+            turn.items
+        );
+
+        let draft = runtime
+            .get_composer_draft(thread.id)
+            .await
+            .unwrap()
+            .expect("expected persisted smoke composer draft");
+        assert_eq!(draft.text, SMOKE_COMPOSER_DRAFT);
+
+        let search = runtime
+            .search_threads(ThreadSearchQuery {
+                query: "baseline".to_string(),
+                workspace_id: None,
+                include_archived: false,
+                limit: Some(10),
+            })
+            .await
+            .unwrap();
+        assert_eq!(search.mode, ThreadSearchMode::FtsTrigram);
+        assert!(
+            search.hits.iter().any(|hit| hit.thread_id == thread.id),
+            "expected FTS5 search hit for seeded turn, got: {:?}",
+            search.hits
+        );
+
+        let _ = runtime.shutdown().await;
+    });
 }
 
 #[cfg(feature = "seed-smoke-db")]

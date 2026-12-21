@@ -246,71 +246,104 @@ fn strip_git_hooks(git_dir: &Path) {
     }
 }
 
-/// Ensures a cross-process read-only Git template directory exists under the OS temp dir,
-/// publishing atomically via rename so parallel `cargo nextest` processes share one seed.
-fn ensure_shared_git_template(name: &str, seed: impl FnOnce(&Path)) -> PathBuf {
-    let cache_root = std::env::temp_dir().join("pamu-nextest-git-templates-v1");
+/// Resolves `<target>/tmp/pamu-git-templates-v1` from the running test binary path so template
+/// caches remain isolated inside the Cargo target directory and are cleaned by `cargo clean`.
+fn resolve_template_cache_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1) {
+            if ancestor.file_name().is_some_and(|name| name == "target") {
+                return ancestor.join("tmp").join("pamu-git-templates-v1");
+            }
+        }
+        if let Some(deps_parent) = exe.parent().and_then(Path::parent).and_then(Path::parent) {
+            return deps_parent.join("tmp").join("pamu-git-templates-v1");
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("target")
+        .join("tmp")
+        .join("pamu-git-templates-v1")
+}
+
+/// Invokes `use_template` with a cross-process read-only Git template directory under
+/// `<target>/tmp/pamu-git-templates-v1/<name>`, publishing atomically via rename and keeping any
+/// temporary staging directory under RAII `tempfile::TempDir` cleanup so nothing leaks.
+fn with_shared_git_template<R>(
+    name: &str,
+    seed: impl FnOnce(&Path),
+    use_template: impl FnOnce(&Path) -> R,
+) -> R {
+    let cache_root = resolve_template_cache_root();
     fs::create_dir_all(&cache_root).unwrap();
     let target = cache_root.join(name);
     let sentinel = target.join(".ready");
     if sentinel.is_file() {
-        return target;
+        return use_template(&target);
     }
 
-    let staging = cache_root.join(format!(
-        ".tmp-{name}-{}-{}",
-        std::process::id(),
-        Uuid::new_v4()
-    ));
-    fs::create_dir_all(&staging).unwrap();
-    seed(&staging);
-    fs::write(staging.join(".ready"), b"ok").unwrap();
+    let staging = tempfile::Builder::new()
+        .prefix(&format!(".tmp-{name}-"))
+        .tempdir_in(&cache_root)
+        .unwrap();
+    seed(staging.path());
+    fs::write(staging.path().join(".ready"), b"ok").unwrap();
 
-    if fs::rename(&staging, &target).is_ok() {
-        return target;
+    if fs::rename(staging.path(), &target).is_ok() {
+        let _ = staging.keep();
+        return use_template(&target);
     }
 
-    // Another test process published the template concurrently; wait briefly for its sentinel
-    // before falling back to our own already-seeded staging copy.
-    for _ in 0..50 {
-        if sentinel.is_file() {
-            let _ = fs::remove_dir_all(&staging);
-            return target;
-        }
-        std::thread::sleep(Duration::from_millis(10));
+    if sentinel.is_file() {
+        drop(staging);
+        return use_template(&target);
     }
-    staging
+
+    // Another process is still renaming or holding a handle on Windows; use our RAII staging
+    // directory directly and let `TempDir::drop` remove it cleanly when `use_template` finishes.
+    use_template(staging.path())
 }
 
 /// Clones a cross-process cached read-only empty Git repository (`main`, zero commits) into `dest`.
 pub fn clone_empty_template_git_repo(dest: &Path) {
-    let template = ensure_shared_git_template("empty-main-v1", |root| {
-        let repo = root.join("repo");
-        fs::create_dir_all(&repo).unwrap();
-        run_template_git(&repo, &["init", "-b", "main"]);
-        run_template_git(&repo, &["config", "user.name", "Pamu Test"]);
-        run_template_git(&repo, &["config", "user.email", "test@pamu.local"]);
-        run_template_git(&repo, &["config", "core.autocrlf", "false"]);
-        strip_git_hooks(&repo.join(".git"));
-    });
-    copy_dir_recursive(&template.join("repo"), dest);
+    with_shared_git_template(
+        "empty-main-v1",
+        |root| {
+            let repo = root.join("repo");
+            fs::create_dir_all(&repo).unwrap();
+            run_template_git(&repo, &["init", "-b", "main"]);
+            run_template_git(&repo, &["config", "user.name", "Pamu Test"]);
+            run_template_git(&repo, &["config", "user.email", "test@pamu.local"]);
+            run_template_git(&repo, &["config", "core.autocrlf", "false"]);
+            strip_git_hooks(&repo.join(".git"));
+        },
+        |template| {
+            copy_dir_recursive(&template.join("repo"), dest);
+        },
+    );
 }
 
 /// Clones a cross-process cached read-only single-commit Git repository (`main` + `README.md`) into `dest`.
 pub fn clone_template_git_repo(dest: &Path) {
-    let template = ensure_shared_git_template("single-commit-main-v1", |root| {
-        let repo = root.join("repo");
-        fs::create_dir_all(&repo).unwrap();
-        run_template_git(&repo, &["init", "-b", "main"]);
-        run_template_git(&repo, &["config", "user.name", "Pamu Test"]);
-        run_template_git(&repo, &["config", "user.email", "test@pamu.local"]);
-        run_template_git(&repo, &["config", "core.autocrlf", "false"]);
-        fs::write(repo.join("README.md"), "base readme\n").unwrap();
-        run_template_git(&repo, &["add", "README.md"]);
-        run_template_git(&repo, &["commit", "-m", "initial commit"]);
-        strip_git_hooks(&repo.join(".git"));
-    });
-    copy_dir_recursive(&template.join("repo"), dest);
+    with_shared_git_template(
+        "single-commit-main-v1",
+        |root| {
+            let repo = root.join("repo");
+            fs::create_dir_all(&repo).unwrap();
+            run_template_git(&repo, &["init", "-b", "main"]);
+            run_template_git(&repo, &["config", "user.name", "Pamu Test"]);
+            run_template_git(&repo, &["config", "user.email", "test@pamu.local"]);
+            run_template_git(&repo, &["config", "core.autocrlf", "false"]);
+            fs::write(repo.join("README.md"), "base readme\n").unwrap();
+            run_template_git(&repo, &["add", "README.md"]);
+            run_template_git(&repo, &["commit", "-m", "initial commit"]);
+            strip_git_hooks(&repo.join(".git"));
+        },
+        |template| {
+            copy_dir_recursive(&template.join("repo"), dest);
+        },
+    );
 }
 
 /// Clones a cross-process cached bare remote + working repository pair into `root/{remote.git,work}`
@@ -320,34 +353,41 @@ pub fn clone_template_repo_with_bare_remote(
     display_fetch_url: Option<&str>,
 ) -> (PathBuf, PathBuf) {
     const BARE_URL_PLACEHOLDER: &str = "__PAMU_BARE_REMOTE_URL__";
-    let template = ensure_shared_git_template("bare-and-work-main-v1", |tpl_root| {
-        let bare = tpl_root.join("remote.git");
-        let work = tpl_root.join("work");
-        fs::create_dir_all(&bare).unwrap();
-        fs::create_dir_all(&work).unwrap();
-        run_template_git(&bare, &["init", "--bare", "-b", "main"]);
-        run_template_git(&work, &["init", "-b", "main"]);
-        run_template_git(&work, &["config", "user.name", "Pamu Acceptance"]);
-        run_template_git(&work, &["config", "user.email", "acceptance@pamu.local"]);
-        run_template_git(&work, &["config", "core.autocrlf", "false"]);
-        fs::write(work.join("README.md"), "# Pamu Delivery\n").unwrap();
-        run_template_git(&work, &["add", "README.md"]);
-        run_template_git(&work, &["commit", "-m", "chore: initial commit"]);
-        let bare_url = bare.to_string_lossy().replace('\\', "/");
-        run_template_git(&work, &["remote", "add", "origin", &bare_url]);
-        run_template_git(&work, &["push", "--set-upstream", "origin", "main"]);
-        run_template_git(&work, &["remote", "set-head", "origin", "main"]);
-        let cfg_path = work.join(".git").join("config");
-        let cfg = fs::read_to_string(&cfg_path).unwrap();
-        fs::write(&cfg_path, cfg.replace(&bare_url, BARE_URL_PLACEHOLDER)).unwrap();
-        strip_git_hooks(&bare);
-        strip_git_hooks(&work.join(".git"));
-    });
-
     let bare = root.join("remote.git");
     let work = root.join("work");
-    copy_dir_recursive(&template.join("remote.git"), &bare);
-    copy_dir_recursive(&template.join("work"), &work);
+    with_shared_git_template(
+        "bare-and-work-main-v1",
+        |tpl_root| {
+            let tpl_bare = tpl_root.join("remote.git");
+            let tpl_work = tpl_root.join("work");
+            fs::create_dir_all(&tpl_bare).unwrap();
+            fs::create_dir_all(&tpl_work).unwrap();
+            run_template_git(&tpl_bare, &["init", "--bare", "-b", "main"]);
+            run_template_git(&tpl_work, &["init", "-b", "main"]);
+            run_template_git(&tpl_work, &["config", "user.name", "Pamu Acceptance"]);
+            run_template_git(
+                &tpl_work,
+                &["config", "user.email", "acceptance@pamu.local"],
+            );
+            run_template_git(&tpl_work, &["config", "core.autocrlf", "false"]);
+            fs::write(tpl_work.join("README.md"), "# Pamu Delivery\n").unwrap();
+            run_template_git(&tpl_work, &["add", "README.md"]);
+            run_template_git(&tpl_work, &["commit", "-m", "chore: initial commit"]);
+            let bare_url = tpl_bare.to_string_lossy().replace('\\', "/");
+            run_template_git(&tpl_work, &["remote", "add", "origin", &bare_url]);
+            run_template_git(&tpl_work, &["push", "--set-upstream", "origin", "main"]);
+            run_template_git(&tpl_work, &["remote", "set-head", "origin", "main"]);
+            let cfg_path = tpl_work.join(".git").join("config");
+            let cfg = fs::read_to_string(&cfg_path).unwrap();
+            fs::write(&cfg_path, cfg.replace(&bare_url, BARE_URL_PLACEHOLDER)).unwrap();
+            strip_git_hooks(&tpl_bare);
+            strip_git_hooks(&tpl_work.join(".git"));
+        },
+        |template| {
+            copy_dir_recursive(&template.join("remote.git"), &bare);
+            copy_dir_recursive(&template.join("work"), &work);
+        },
+    );
 
     let new_bare_url = bare.to_string_lossy().replace('\\', "/");
     let config_path = work.join(".git").join("config");

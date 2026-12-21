@@ -6,11 +6,10 @@ use std::process::ExitCode;
 
 /// Runs the selected `xtask` subcommand and exits non-zero on any failure.
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match xtask::run_cli(&args) {
+    match xtask::run_cli(std::env::args_os()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("xtask error: {message}");
+            eprintln!("{message}");
             ExitCode::FAILURE
         }
     }

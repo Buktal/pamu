@@ -15,9 +15,10 @@ body = """
 {%- elif total == 0 -%}
 Maintenance and stability updates for Pamu {{ release_tag }}.
 {%- else -%}
-{%- set feat_commits = commits | filter(attribute="group", value="<!-- 0 -->Feature") -%}
-{%- set fix_commits = commits | filter(attribute="group", value="<!-- 1 -->Fix") -%}
-{%- set perf_commits = commits | filter(attribute="group", value="<!-- 2 -->Performance") -%}
+{%- set conventional_commits = commits | filter(attribute="conventional", value=true) -%}
+{%- set feat_commits = conventional_commits | filter(attribute="group", value="<!-- 0 -->Feature") -%}
+{%- set fix_commits = conventional_commits | filter(attribute="group", value="<!-- 1 -->Fix") -%}
+{%- set perf_commits = conventional_commits | filter(attribute="group", value="<!-- 2 -->Performance") -%}
 {%- set highlights = feat_commits | concat(with=fix_commits) | concat(with=perf_commits) -%}
 {%- if highlights | length == 0 -%}
 Includes {{ total }} maintenance {% if total == 1 %}update{% else %}updates{% endif %} and internal improvements.
@@ -78,9 +79,9 @@ conventional_commits = true
 filter_unconventional = false
 split_commits = false
 commit_parsers = [
-  { message = "^feat", group = "<!-- 0 -->Feature" },
-  { message = "^fix", group = "<!-- 1 -->Fix" },
-  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = '^feat(\([^)]+\))?!?: ', group = "<!-- 0 -->Feature" },
+  { message = '^fix(\([^)]+\))?!?: ', group = "<!-- 1 -->Fix" },
+  { message = '^perf(\([^)]+\))?!?: ', group = "<!-- 2 -->Performance" },
   { message = ".*", group = "<!-- 9 -->Other" },
 ]
 protect_breaking_commits = false

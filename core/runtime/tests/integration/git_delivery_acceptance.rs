@@ -2086,23 +2086,35 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
         .await
         .unwrap();
 
-    // Create 20 local+remote-tracked branches directly via ref files so `branch_pushed == true` without 40 git spawns.
+    // Create 20 local+remote-tracked branches in one `git update-ref --stdin` transaction so
+    // `branch_pushed == true` across all ref backends (files and reftable) with a single spawn.
     let head_oid = run_git(&work, &["rev-parse", "HEAD"]);
-    let local_refs_dir = work.join(".git").join("refs").join("heads").join("feat");
-    let remote_refs_dir = work
-        .join(".git")
-        .join("refs")
-        .join("remotes")
-        .join("origin")
-        .join("feat");
-    fs::create_dir_all(&local_refs_dir).unwrap();
-    fs::create_dir_all(&remote_refs_dir).unwrap();
-    let git_head_file = work.join(".git").join("HEAD");
+    let mut ref_batch = String::new();
     for i in 1..=20 {
-        let leaf = format!("link-{i:02}");
-        fs::write(local_refs_dir.join(&leaf), format!("{head_oid}\n")).unwrap();
-        fs::write(remote_refs_dir.join(&leaf), format!("{head_oid}\n")).unwrap();
+        ref_batch.push_str(&format!("update refs/heads/feat/link-{i:02} {head_oid}\n"));
+        ref_batch.push_str(&format!(
+            "update refs/remotes/origin/feat/link-{i:02} {head_oid}\n"
+        ));
     }
+    let mut update_ref = Command::new("git")
+        .current_dir(&work)
+        .args(["update-ref", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        let mut stdin = update_ref.stdin.take().unwrap();
+        stdin.write_all(ref_batch.as_bytes()).unwrap();
+    }
+    let update_out = update_ref.wait_with_output().unwrap();
+    assert!(
+        update_out.status.success(),
+        "git update-ref --stdin failed: {}",
+        String::from_utf8_lossy(&update_out.stderr)
+    );
 
     // Link 17 open/draft/closed/merged PRs via branch inspection + create 3 more without 16-item cap.
     for i in 1..=17_usize {
@@ -2115,7 +2127,10 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
         };
         provider.set_branch_pr(&branch, make_snapshot(i as u64, &branch, "main", state));
         clock_ms.fetch_add(1_000, Ordering::SeqCst);
-        fs::write(&git_head_file, format!("ref: refs/heads/{branch}\n")).unwrap();
+        run_git(
+            &work,
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        );
         let res = pr_service
             .get_branch_pull_request(BranchPullRequestStatusRequest {
                 workspace_id: ws.id,
@@ -2130,11 +2145,14 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
 
     for i in 18..=20 {
         clock_ms.fetch_add(1_000, Ordering::SeqCst);
-        fs::write(
-            &git_head_file,
-            format!("ref: refs/heads/feat/link-{i:02}\n"),
-        )
-        .unwrap();
+        run_git(
+            &work,
+            &[
+                "symbolic-ref",
+                "HEAD",
+                &format!("refs/heads/feat/link-{i:02}"),
+            ],
+        );
         let created = pr_service
             .create_pull_request(CreatePullRequestRequest {
                 workspace_id: ws.id,

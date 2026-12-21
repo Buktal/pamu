@@ -700,86 +700,49 @@ mod remote_push_tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
-    /// Recursively copies `src` into `dst` for fast local Git template fixture cloning.
-    fn copy_dir_recursive(src: &Path, dst: &Path) {
-        fs::create_dir_all(dst).unwrap();
-        for entry in fs::read_dir(src).unwrap() {
-            let entry = entry.unwrap();
-            let src_path = entry.path();
-            let dst_path = dst.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy_dir_recursive(&src_path, &dst_path);
-            } else {
-                fs::copy(&src_path, &dst_path).unwrap();
-            }
-        }
-    }
-
     /// Initializes a temporary bare remote + working repository from a cross-process shared template.
     fn setup_repo_with_bare_remote() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf)
     {
         const BARE_URL_PLACEHOLDER: &str = "__PAMU_GIT_TEST_BARE_URL__";
-        let cache_root = std::env::temp_dir().join("pamu-nextest-git-templates-v1");
-        fs::create_dir_all(&cache_root).unwrap();
-        let target = cache_root.join("unit-git-bare-v1");
-        let sentinel = target.join(".ready");
-        let tpl_dir = if sentinel.is_file() {
-            target
-        } else {
-            let staging = cache_root.join(format!(
-                ".tmp-unit-git-bare-{}-{}",
-                std::process::id(),
-                Uuid::new_v4()
-            ));
-            let bare = staging.join("origin.git");
-            let work = staging.join("work");
-            fs::create_dir_all(&bare).unwrap();
-            fs::create_dir_all(&work).unwrap();
-            run_git(&bare, &["init", "--bare", "-b", "main"]);
-            run_git(&work, &["init", "-b", "main"]);
-            run_git(&work, &["config", "user.name", "Pamu Tester"]);
-            run_git(&work, &["config", "user.email", "tester@pamu.local"]);
-            fs::write(work.join("README.md"), "init\n").unwrap();
-            run_git(&work, &["add", "."]);
-            run_git(&work, &["commit", "-m", "initial commit"]);
-            let bare_url = bare.to_string_lossy().replace('\\', "/");
-            run_git(&work, &["remote", "add", "origin", &bare_url]);
-            run_git(&work, &["push", "-u", "origin", "main"]);
-            run_git(
-                &work,
-                &[
-                    "symbolic-ref",
-                    "refs/remotes/origin/HEAD",
-                    "refs/remotes/origin/main",
-                ],
-            );
-            let cfg_path = work.join(".git").join("config");
-            let cfg = fs::read_to_string(&cfg_path).unwrap();
-            fs::write(&cfg_path, cfg.replace(&bare_url, BARE_URL_PLACEHOLDER)).unwrap();
-            let _ = fs::remove_dir_all(bare.join("hooks"));
-            let _ = fs::remove_dir_all(work.join(".git").join("hooks"));
-            fs::write(staging.join(".ready"), b"ok").unwrap();
-            if fs::rename(&staging, &target).is_ok() {
-                target
-            } else {
-                let mut resolved = None;
-                for _ in 0..50 {
-                    if sentinel.is_file() {
-                        let _ = fs::remove_dir_all(&staging);
-                        resolved = Some(target.clone());
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                resolved.unwrap_or(staging)
-            }
-        };
-
         let root = tempfile::tempdir().unwrap();
         let bare = root.path().join("origin.git");
         let work = root.path().join("work");
-        copy_dir_recursive(&tpl_dir.join("origin.git"), &bare);
-        copy_dir_recursive(&tpl_dir.join("work"), &work);
+        crate::tests::git_template::with_shared_git_template(
+            "unit-git-bare-v1",
+            |staging| {
+                let tpl_bare = staging.join("origin.git");
+                let tpl_work = staging.join("work");
+                fs::create_dir_all(&tpl_bare).unwrap();
+                fs::create_dir_all(&tpl_work).unwrap();
+                run_git(&tpl_bare, &["init", "--bare", "-b", "main"]);
+                run_git(&tpl_work, &["init", "-b", "main"]);
+                run_git(&tpl_work, &["config", "user.name", "Pamu Tester"]);
+                run_git(&tpl_work, &["config", "user.email", "tester@pamu.local"]);
+                fs::write(tpl_work.join("README.md"), "init\n").unwrap();
+                run_git(&tpl_work, &["add", "."]);
+                run_git(&tpl_work, &["commit", "-m", "initial commit"]);
+                let bare_url = tpl_bare.to_string_lossy().replace('\\', "/");
+                run_git(&tpl_work, &["remote", "add", "origin", &bare_url]);
+                run_git(&tpl_work, &["push", "-u", "origin", "main"]);
+                run_git(
+                    &tpl_work,
+                    &[
+                        "symbolic-ref",
+                        "refs/remotes/origin/HEAD",
+                        "refs/remotes/origin/main",
+                    ],
+                );
+                let cfg_path = tpl_work.join(".git").join("config");
+                let cfg = fs::read_to_string(&cfg_path).unwrap();
+                fs::write(&cfg_path, cfg.replace(&bare_url, BARE_URL_PLACEHOLDER)).unwrap();
+                let _ = fs::remove_dir_all(tpl_bare.join("hooks"));
+                let _ = fs::remove_dir_all(tpl_work.join(".git").join("hooks"));
+            },
+            |tpl_dir| {
+                crate::tests::git_template::copy_dir_recursive(&tpl_dir.join("origin.git"), &bare);
+                crate::tests::git_template::copy_dir_recursive(&tpl_dir.join("work"), &work);
+            },
+        );
         let new_bare_url = bare.to_string_lossy().replace('\\', "/");
         let cfg_path = work.join(".git").join("config");
         let cfg = fs::read_to_string(&cfg_path).unwrap();

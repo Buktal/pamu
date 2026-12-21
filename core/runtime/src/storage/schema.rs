@@ -382,18 +382,6 @@ fn initialize_schema(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
     Ok(())
 }
 
-/// Initializes a fresh SQLite connection with the current runtime baseline schema inside one transaction.
-pub fn initialize_baseline_schema(connection: &mut Connection) -> Result<(), StorageError> {
-    connection.execute_batch(
-        "PRAGMA foreign_keys = ON;
-         PRAGMA auto_vacuum = INCREMENTAL;",
-    )?;
-    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    initialize_schema(&tx)?;
-    tx.commit()?;
-    Ok(())
-}
-
 /// Verifies required application tables without writing to the candidate database.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
     for table in REQUIRED_BASELINE_TABLES {

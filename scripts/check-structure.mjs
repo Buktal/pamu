@@ -32,6 +32,7 @@ export const SCAN_ROOTS = [
   "packages",
   "core",
   "apps/desktop/src-tauri/src",
+  "xtask/src",
   "scripts",
 ];
 
@@ -93,7 +94,9 @@ export function isProductionSourceFile(fileName) {
 function isRustSrcPath(relPosixPath) {
   if (
     relPosixPath === "apps/desktop/src-tauri/src" ||
-    relPosixPath.startsWith("apps/desktop/src-tauri/src/")
+    relPosixPath.startsWith("apps/desktop/src-tauri/src/") ||
+    relPosixPath === "xtask/src" ||
+    relPosixPath.startsWith("xtask/src/")
   ) {
     return true;
   }

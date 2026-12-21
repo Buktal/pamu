@@ -67,7 +67,7 @@ shlex = { workspace = true }
 zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
-minisign-verify = "0.3"
+minisign-verify = { workspace = true }
 specta-typescript = { workspace = true }
 tauri-specta = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }

@@ -38,10 +38,16 @@ export const REQUIRED_PLATFORMS = Object.freeze([
 
 let cachedXtaskBinPath = null;
 
-// Resolves or builds the workspace `xtask` binary once per process for fast repeated verification.
+// Resolves `PAMU_XTASK_BIN` (failing closed if missing) or builds `xtask` once per process via Cargo fingerprinting.
 function resolveXtaskBinary() {
-  if (process.env.PAMU_XTASK_BIN && existsSync(process.env.PAMU_XTASK_BIN)) {
-    return process.env.PAMU_XTASK_BIN;
+  const configuredBin = process.env.PAMU_XTASK_BIN?.trim();
+  if (configuredBin) {
+    if (!existsSync(configuredBin)) {
+      throw new Error(
+        `PAMU_XTASK_BIN points to a missing xtask binary: ${configuredBin}`,
+      );
+    }
+    return configuredBin;
   }
   if (cachedXtaskBinPath && existsSync(cachedXtaskBinPath)) {
     return cachedXtaskBinPath;
@@ -51,23 +57,24 @@ function resolveXtaskBinary() {
     ? resolve(process.env.CARGO_TARGET_DIR)
     : join(REPO_ROOT, "target");
   const candidate = join(targetDir, "debug", binaryName);
+  execFileSync(
+    "cargo",
+    [
+      "build",
+      "--locked",
+      "--quiet",
+      "--package",
+      "xtask",
+      "--no-default-features",
+    ],
+    {
+      cwd: REPO_ROOT,
+      stdio: "pipe",
+      encoding: "utf8",
+    },
+  );
   if (!existsSync(candidate)) {
-    execFileSync(
-      "cargo",
-      [
-        "build",
-        "--locked",
-        "--quiet",
-        "--package",
-        "xtask",
-        "--no-default-features",
-      ],
-      {
-        cwd: REPO_ROOT,
-        stdio: "pipe",
-        encoding: "utf8",
-      },
-    );
+    throw new Error(`Expected built xtask binary at ${candidate}`);
   }
   cachedXtaskBinPath = candidate;
   return candidate;
@@ -213,8 +220,13 @@ async function collectPlatformEntry(
   }
 
   const sigPath = join(platformDir, sigName);
-  verifyMinisignArtifact({ artifactPath, sigPath, pubkey, tauriConfigPath });
   const rawSig = await readFile(sigPath, "utf8");
+  if (rawSig.trimStart().startsWith("untrusted comment:")) {
+    throw new Error(
+      `Invalid minisign signature for "${platform}": plaintext minisign .sig is not accepted in Tauri updater manifests; expected base64-wrapped Tauri signature`,
+    );
+  }
+  verifyMinisignArtifact({ artifactPath, sigPath, pubkey, tauriConfigPath });
   const normalizedSig = rawSig.replace(/\s+/g, "");
 
   const sha256 = await computeFileSha256(artifactPath);

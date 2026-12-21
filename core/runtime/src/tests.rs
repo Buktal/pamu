@@ -364,3 +364,85 @@ fn export_filename_rejects_windows_reserved_device_stems() {
         "CON-notes.json"
     );
 }
+
+/// Shared workspace-local Git template cache for unit tests across `core/runtime/src/**/tests.rs`.
+/// Stores read-only templates under `<cargo-target>/tmp/pamu-git-templates-v1` (never OS global
+/// temp dir) and wraps every staging directory in a RAII `tempfile::TempDir` so no `.tmp-*` leaks.
+pub(crate) mod git_template {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+
+    /// Resolves `<target>/tmp/pamu-git-templates-v1` from the running test binary path.
+    fn resolve_template_cache_root() -> PathBuf {
+        if let Ok(exe) = std::env::current_exe() {
+            for ancestor in exe.ancestors().skip(1) {
+                if ancestor.file_name().is_some_and(|name| name == "target") {
+                    return ancestor.join("tmp").join("pamu-git-templates-v1");
+                }
+            }
+            if let Some(deps_parent) = exe.parent().and_then(Path::parent).and_then(Path::parent) {
+                return deps_parent.join("tmp").join("pamu-git-templates-v1");
+            }
+        }
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("target")
+            .join("tmp")
+            .join("pamu-git-templates-v1")
+    }
+
+    /// Recursively copies `src` into `dst` (creating `dst` if missing).
+    pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let src_path = entry.path();
+            let dst_path = dst.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir_recursive(&src_path, &dst_path);
+            } else {
+                fs::copy(&src_path, &dst_path).unwrap();
+            }
+        }
+    }
+
+    /// Invokes `use_template` with a ready read-only template directory, publishing atomically once
+    /// into `<target>/tmp/pamu-git-templates-v1/<name>` and cleaning up any RAII staging directory.
+    pub(crate) fn with_shared_git_template<R>(
+        name: &str,
+        seed: impl FnOnce(&Path),
+        use_template: impl FnOnce(&Path) -> R,
+    ) -> R {
+        let cache_root = resolve_template_cache_root();
+        fs::create_dir_all(&cache_root).unwrap();
+        let target = cache_root.join(name);
+        let sentinel = target.join(".ready");
+        if sentinel.is_file() {
+            return use_template(&target);
+        }
+
+        let staging = tempfile::Builder::new()
+            .prefix(&format!(".tmp-{name}-"))
+            .tempdir_in(&cache_root)
+            .unwrap();
+        seed(staging.path());
+        fs::write(staging.path().join(".ready"), b"ok").unwrap();
+
+        if fs::rename(staging.path(), &target).is_ok() {
+            let _ = staging.keep();
+            return use_template(&target);
+        }
+
+        if sentinel.is_file() {
+            drop(staging);
+            return use_template(&target);
+        }
+
+        // Another process is still renaming or holding a handle on Windows; use our RAII staging
+        // directory directly and let `TempDir::drop` remove it cleanly as soon as `use_template` ends.
+        use_template(staging.path())
+    }
+}

@@ -13,14 +13,24 @@ workspace = true
 
 [features]
 default = ["seed-smoke-db"]
-seed-smoke-db = ["dep:pamu-agent-runtime", "dep:rusqlite", "dep:uuid"]
+seed-smoke-db = [
+    "dep:pamu-agent-runtime",
+    "dep:pamu-provider-api",
+    "dep:rusqlite",
+    "dep:tokio",
+    "dep:uuid",
+]
 
 [dependencies]
-base64 = "0.23"
-minisign-verify = "0.3"
+base64 = { workspace = true }
+clap = { workspace = true }
+minisign-verify = { workspace = true }
 pamu-agent-runtime = { path = "../core/runtime", optional = true }
-rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"], optional = true }
+pamu-provider-api = { path = "../core/provider-api", optional = true }
+rusqlite = { workspace = true, optional = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]

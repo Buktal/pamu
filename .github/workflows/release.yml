@@ -465,12 +465,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: release-publish-xtask-v1
-          cache-on-failure: false
       - name: Build xtask signature verifier
-        run: cargo build --locked --package xtask --no-default-features
+        run: |
+          cargo build --locked --package xtask --no-default-features
+          echo "PAMU_XTASK_BIN=${PWD}/target/debug/xtask" >> "$GITHUB_ENV"
+      - name: Install git-cliff for release notes
+        uses: ./.github/actions/install-git-cliff
       - name: Download platform release bundles
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -492,17 +492,37 @@ jobs:
           done
 
           # Build structured Markdown release notes shared between `latest.json` and the GitHub Release body.
-          GIT_CLIFF_VERSION="2.14.2"
-          GIT_CLIFF_SHA256="24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"
-          cliff_archive="${RUNNER_TEMP}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
-          curl -fsSL "https://github.com/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-gnu.tar.gz" -o "$cliff_archive"
-          echo "${GIT_CLIFF_SHA256}  ${cliff_archive}" | sha256sum -c -
-          tar -xzf "$cliff_archive" -C "${RUNNER_TEMP}" --strip-components=1 "git-cliff-${GIT_CLIFF_VERSION}/git-cliff"
+          escape_regex() {
+            printf '%s' "$1" | sed -e 's/[][(){}.+*?^$|\\]/\\&/g'
+          }
 
+          escaped_tag="$(escape_regex "$tag")"
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            "${RUNNER_TEMP}/git-cliff" --config cliff.toml --current --output release-notes.md
+            head_commit="$(git rev-parse HEAD)"
+            prev_tag=""
+            while IFS= read -r candidate; do
+              [[ -z "$candidate" ]] && continue
+              if [[ "$(git rev-parse "${candidate}^{commit}")" != "$head_commit" ]]; then
+                prev_tag="$candidate"
+                break
+              fi
+            done < <(git -c versionsort.suffix=- tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname)
+            if [[ -n "$prev_tag" ]]; then
+              escaped_prev="$(escape_regex "$prev_tag")"
+              tag_pattern="^(${escaped_prev}|${escaped_tag})$"
+            else
+              tag_pattern="^${escaped_tag}$"
+            fi
+            git-cliff --config cliff.toml --tag-pattern "$tag_pattern" --latest --output release-notes.md
           else
-            "${RUNNER_TEMP}/git-cliff" --config cliff.toml --unreleased --tag "$tag" --output release-notes.md
+            prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -n 1 || true)"
+            if [[ -n "$prev_tag" ]]; then
+              escaped_prev="$(escape_regex "$prev_tag")"
+              tag_pattern="^${escaped_prev}$"
+            else
+              tag_pattern='^$'
+            fi
+            git-cliff --config cliff.toml --tag-pattern "$tag_pattern" --unreleased --tag "$tag" --output release-notes.md
           fi
 
           mkdir -p release-publish

@@ -12,7 +12,7 @@ doctest = false
 workspace = true
 
 [dependencies]
-base64 = "0.23"
+base64 = { workspace = true }
 dunce = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }

@@ -47,9 +47,18 @@ describe("check-changed.mjs", () => {
     expect(pkg.scripts?.["test:docs"]).toContain(
       "scripts/test/release-notes-and-templates.test.ts",
     );
-    expect(pkg.scripts?.["test:docs"]).toContain(
+    expect(pkg.scripts?.["test:docs"]).not.toContain(
       "scripts/test/release-scripts.test.ts",
     );
+  });
+
+  test("classifies cliff.toml changes into fastStatic, docsTests, and scriptsTests", () => {
+    const scopes = classifyChangedScopes(["cliff.toml"]);
+    expect(scopes.fastStatic).toBe(true);
+    expect(scopes.docsTests).toBe(true);
+    expect(scopes.scriptsTests).toBe(true);
+    expect(scopes.rustFmt).toBe(false);
+    expect(scopes.rustFullWorkspace).toBe(false);
   });
 
   test("skips Rust completely for frontend UI changes", () => {
