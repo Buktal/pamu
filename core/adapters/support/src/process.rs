@@ -469,16 +469,16 @@ async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
     Ok(buf)
 }
 
-/// Runs `--version` under `ManagedChild` tree ownership with 64 KiB bounded stream capture.
-async fn run_bounded_version_probe(
+/// Runs `command` under `ManagedChild` tree ownership with bounded stdout/stderr capture and timeout,
+/// returning the raw exit status so callers (such as auth probes) can inspect non-zero output.
+pub async fn read_bounded_output_within(
     mut command: Command,
     name: &str,
     deadline: Duration,
+    max_bytes: u64,
     capture_stderr: bool,
-) -> Result<(Vec<u8>, Vec<u8>), CliProbeError> {
-    const MAX_VERSION_STREAM_BYTES: u64 = 64 * 1024;
+) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), CliProbeError> {
     command
-        .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -499,10 +499,10 @@ async fn run_bounded_version_probe(
         .ok_or_else(|| CliProbeError::other(format!("{name} 缺少 stderr")))?;
 
     let wait_outcome = timeout(deadline, async {
-        let read_stdout = read_bounded_stream(stdout_pipe, MAX_VERSION_STREAM_BYTES);
+        let read_stdout = read_bounded_stream(stdout_pipe, max_bytes);
         let read_stderr = async {
             if capture_stderr {
-                read_bounded_stream(&mut stderr_pipe, MAX_VERSION_STREAM_BYTES).await
+                read_bounded_stream(&mut stderr_pipe, max_bytes).await
             } else {
                 let _ = tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await?;
                 Ok(Vec::new())
@@ -512,20 +512,43 @@ async fn run_bounded_version_probe(
     })
     .await;
 
-    let (stdout_bytes, stderr_bytes, status) = match wait_outcome {
-        Ok(Ok(parts)) => parts,
+    match wait_outcome {
+        Ok(Ok(parts)) => Ok(parts),
         Ok(Err(error)) => {
             let _ = child.kill_tree().await;
-            return Err(CliProbeError::other(format!(
-                "{name} 版本探测失败：{error}"
-            )));
+            Err(CliProbeError::other(format!("{name} 执行失败：{error}")))
         }
         Err(_) => {
             let _ = child.kill_tree().await;
-            return Err(CliProbeError::other(format!("{name} 版本探测超时")));
+            Err(CliProbeError::other(format!("{name} 执行超时")))
         }
-    };
+    }
+}
 
+/// Runs `--version` under `ManagedChild` tree ownership with 64 KiB bounded stream capture.
+async fn run_bounded_version_probe(
+    mut command: Command,
+    name: &str,
+    deadline: Duration,
+    capture_stderr: bool,
+) -> Result<(Vec<u8>, Vec<u8>), CliProbeError> {
+    const MAX_VERSION_STREAM_BYTES: u64 = 64 * 1024;
+    command.arg("--version");
+    let (stdout_bytes, stderr_bytes, status) = read_bounded_output_within(
+        command,
+        name,
+        deadline,
+        MAX_VERSION_STREAM_BYTES,
+        capture_stderr,
+    )
+    .await
+    .map_err(|err| CliProbeError {
+        kind: err.kind,
+        message: err
+            .message
+            .replace("执行失败", "版本探测失败")
+            .replace("执行超时", "版本探测超时"),
+    })?;
     if !status.success() {
         return Err(CliProbeError::other(format!(
             "{name} 版本探测失败（{status}）"

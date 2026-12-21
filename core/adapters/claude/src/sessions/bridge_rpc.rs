@@ -149,15 +149,20 @@ pub(super) async fn query_bridge_read_history(
 /// with a custom timeout and parses its final stdout JSON object.
 pub(crate) async fn run_bridge_json_command_with_timeout(
     command: tokio::process::Command,
-    payload: &Value,
+    payload: Option<&Value>,
     op_timeout: Duration,
     timeout_message: &str,
 ) -> Result<Value, NativeSessionOpError> {
-    let payload_bytes = serde_json::to_vec(payload)
+    let payload_bytes = payload
+        .map(serde_json::to_vec)
+        .transpose()
         .map_err(|err| NativeSessionOpError::Protocol(err.to_string()))?;
     let (mut child, mut stdin, stdout, stderr) =
         process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
-    let write_res = stdin.write_all(&payload_bytes).await;
+    let write_res = match payload_bytes {
+        Some(bytes) => stdin.write_all(&bytes).await,
+        None => Ok(()),
+    };
     let _ = stdin.shutdown().await;
     drop(stdin);
     if let Err(err) = write_res {
@@ -247,7 +252,7 @@ async fn run_bridge_json_command(
 ) -> Result<Value, NativeSessionOpError> {
     run_bridge_json_command_with_timeout(
         command,
-        payload,
+        Some(payload),
         CLAUDE_BRIDGE_SESSION_TIMEOUT,
         "Claude 原生会话查询超时",
     )

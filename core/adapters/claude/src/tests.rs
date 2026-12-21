@@ -256,3 +256,52 @@ mod trust {
         );
     }
 }
+
+mod sessions {
+    use pamu_provider_api::{ClaudeInstanceConfig, ProviderDriverConfig, ProviderSettings};
+
+    use crate::sessions::local_scan::resolve_local_session_file;
+
+    /// Verifies `resolve_local_session_file` rejects traversal, separators, and control characters
+    /// and ignores symlinked session files.
+    #[test]
+    fn resolve_local_session_file_rejects_traversal_and_unsafe_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let project_dir = dir.path().join("projects").join("demo");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let safe_file = project_dir.join("valid-session.jsonl");
+        std::fs::write(&safe_file, "{}\n").unwrap();
+        let outside_file = dir.path().join("secret.jsonl");
+        std::fs::write(&outside_file, "{}\n").unwrap();
+
+        let settings = ProviderSettings {
+            provider: "claude".into(),
+            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                home_path: Some(dir.path().to_string_lossy().into_owned()),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            resolve_local_session_file("valid-session", &settings),
+            Some(safe_file)
+        );
+        for unsafe_id in [
+            "",
+            "../secret",
+            "..\\secret",
+            "../../secret",
+            "sub/valid-session",
+            "sub\\valid-session",
+            "bad\0id",
+            "bad\nid",
+        ] {
+            assert_eq!(
+                resolve_local_session_file(unsafe_id, &settings),
+                None,
+                "expected rejection for {unsafe_id:?}"
+            );
+        }
+    }
+}

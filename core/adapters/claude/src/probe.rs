@@ -4,12 +4,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
 use serde_json::Value;
-use tokio::time::timeout;
 
 use pamu_adapter_support::process::{self, CliProbeError};
 use pamu_provider_api::{
@@ -20,6 +18,7 @@ use pamu_provider_api::{
 use crate::{check_bridge_file, env, resolve_claude_binary, resolve_node_runtime};
 
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(6);
+const AUTH_STATUS_MAX_BYTES: u64 = 64 * 1024;
 
 /// Probes system Node.js, bundled SDK bridge, Claude CLI binary, and isolated account auth status independently.
 pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> ProviderStatus {
@@ -160,14 +159,22 @@ async fn probe_auth(
     let Ok(mut command) = build_claude_command(claude, node_path) else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
-    command.args(["auth", "status"]).stdin(Stdio::null());
+    command.args(["auth", "status"]);
     env::apply_claude_env(&mut command, settings);
-    let Ok(Ok(output)) = timeout(AUTH_STATUS_TIMEOUT, command.output()).await else {
+    let Ok((stdout_bytes, stderr_bytes, status)) = process::read_bounded_output_within(
+        command,
+        "Claude CLI",
+        AUTH_STATUS_TIMEOUT,
+        AUTH_STATUS_MAX_BYTES,
+        true,
+    )
+    .await
+    else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    parse_auth_status_output(output.status.success(), &stdout, &stderr)
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
+    parse_auth_status_output(status.success(), &stdout, &stderr)
 }
 
 /// Parses `claude auth status` JSON or text output into a secret-free authentication status.

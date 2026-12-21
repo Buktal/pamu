@@ -4,8 +4,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs,
-    io::BufRead,
+    fs::{self, File},
+    io::{BufRead, Read},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -56,6 +56,8 @@ pub(super) fn resolve_claude_config_dir(settings: &ProviderSettings) -> Option<P
     Some(PathBuf::from(home).join(".claude"))
 }
 
+const MAX_LOCK_FILE_BYTES: u64 = 64 * 1024;
+
 /// Scans `<config_dir>/sessions/*.json` for live non-Pamu Claude CLI processes holding native sessions.
 pub(super) fn scan_active_external_locks(
     config_dir: &Path,
@@ -70,9 +72,21 @@ pub(super) fn scan_active_external_locks(
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Ok(file) = File::open(&path) else {
             continue;
         };
+        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let mut raw = String::new();
+        if file
+            .take(MAX_LOCK_FILE_BYTES + 1)
+            .read_to_string(&mut raw)
+            .is_err()
+            || raw.len() as u64 > MAX_LOCK_FILE_BYTES
+        {
+            continue;
+        }
         let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
             continue;
         };
@@ -398,11 +412,23 @@ fn pre_read_claude_jsonl_meta(path: &Path) -> Option<LocalClaudeMeta> {
     })
 }
 
+/// Returns whether `native_session` is a safe single filename stem with no traversal or control chars.
+fn is_safe_native_session_id(native_session: &str) -> bool {
+    !native_session.is_empty()
+        && !native_session.contains("..")
+        && !native_session
+            .chars()
+            .any(|ch| matches!(ch, '/' | '\\') || ch.is_control())
+}
+
 /// Locates `<config_dir>/projects/*/<native_session>.jsonl` on disk if present.
-pub(super) fn resolve_local_session_file(
+pub(crate) fn resolve_local_session_file(
     native_session: &str,
     settings: &ProviderSettings,
 ) -> Option<PathBuf> {
+    if !is_safe_native_session_id(native_session) {
+        return None;
+    }
     let config_dir = resolve_claude_config_dir(settings)?;
     let projects_dir = config_dir.join("projects");
     let entries = fs::read_dir(&projects_dir).ok()?;
@@ -413,7 +439,7 @@ pub(super) fn resolve_local_session_file(
             continue;
         }
         let candidate = dir.join(&target_name);
-        if candidate.is_file() {
+        if fs::symlink_metadata(&candidate).is_ok_and(|meta| meta.file_type().is_file()) {
             return Some(candidate);
         }
     }

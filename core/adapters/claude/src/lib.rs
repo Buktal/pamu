@@ -13,14 +13,12 @@ mod tests;
 use std::{
     fs::File,
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
-use serde_json::Value;
 use tokio::{
     sync::mpsc,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep_until},
 };
 
 use pamu_adapter_support::{
@@ -194,17 +192,12 @@ async fn run_catalog_probe(
     workspace: PathBuf,
     settings: ProviderSettings,
 ) -> Result<ProviderCatalog, String> {
-    let paths = locate(bridge, &settings).await?;
     let untrusted_policy = WorkspaceSessionTrustPolicy::default();
     let trust_guard = trust::materialize_restricted_settings_file(&untrusted_policy)?;
-    let mut command = process::command(&paths.node);
-    command
-        .arg(bridge)
-        .arg(&paths.claude)
-        .arg("--catalog")
-        .current_dir(workspace)
-        .stdin(Stdio::null());
-    env::apply_claude_env(&mut command, &settings);
+    let mut command =
+        sessions::build_bridge_command(bridge, "--catalog", Some(&workspace), &settings)
+            .await
+            .map_err(|err| err.to_string())?;
     command.env(
         trust::CLAUDE_SETTING_SOURCES_ENV,
         trust::setting_sources_env_value(&untrusted_policy),
@@ -212,26 +205,14 @@ async fn run_catalog_probe(
     if let Some(ref guard) = trust_guard {
         command.env(trust::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV, guard.path());
     }
-    let output = timeout(Duration::from_secs(15), command.output())
-        .await
-        .map_err(|_| "Claude 模型目录查询超时".to_string())?
-        .map_err(|error| format!("无法启动 Claude 目录查询：{error}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let last_line = stdout
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .ok_or_else(|| "Claude 目录查询未返回有效结果".to_string())?;
-    let parsed: Value = serde_json::from_str(last_line)
-        .map_err(|_| "Claude 目录查询返回了无法解析的响应".to_string())?;
-    if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
-        return Err(parsed
-            .get("error")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| "Claude 目录查询失败".to_string()));
-    }
+    let parsed = sessions::run_bridge_json_command_with_timeout(
+        command,
+        None,
+        Duration::from_secs(15),
+        "Claude 模型目录查询超时",
+    )
+    .await
+    .map_err(|err| err.to_string())?;
     let mut catalog = match parsed.get("catalog") {
         Some(catalog_value) if !catalog_value.is_null() => {
             serde_json::from_value::<ProviderCatalog>(catalog_value.clone())

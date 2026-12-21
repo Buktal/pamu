@@ -39,7 +39,7 @@ pub(crate) async fn run_fork_native_session(
 
     let parsed = sessions::run_bridge_json_command_with_timeout(
         command,
-        &payload,
+        Some(&payload),
         CLAUDE_FORK_TIMEOUT,
         "Claude 原生会话分叉超时",
     )
@@ -47,24 +47,11 @@ pub(crate) async fn run_fork_native_session(
     parse_claude_fork_value(&parsed, &settings)
 }
 
-/// Decodes a parsed `--fork-session` JSON envelope into `ForkNativeSessionResult`.
+/// Decodes a verified `ok: true` `--fork-session` JSON envelope into `ForkNativeSessionResult`.
 fn parse_claude_fork_value(
     parsed: &Value,
     settings: &ProviderSettings,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
-    if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
-        let message = parsed
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("Claude 会话分叉失败")
-            .to_string();
-        return match parsed.get("kind").and_then(Value::as_str) {
-            Some("not_found") => Err(NativeSessionOpError::NotFound(message)),
-            Some("unsupported") => Err(NativeSessionOpError::Unsupported),
-            _ => Err(NativeSessionOpError::Protocol(message)),
-        };
-    }
-
     let result = parsed
         .get("result")
         .ok_or_else(|| NativeSessionOpError::Protocol("Claude 会话分叉缺少结果对象".into()))?;

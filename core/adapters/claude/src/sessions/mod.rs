@@ -3,7 +3,7 @@
 
 mod bridge_rpc;
 mod discovery;
-mod local_scan;
+pub(crate) mod local_scan;
 
 pub(crate) use self::{
     bridge_rpc::{build_bridge_command, run_bridge_json_command_with_timeout},
