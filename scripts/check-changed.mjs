@@ -62,6 +62,11 @@ const RUST_CRATE_RULES = [
     packages: ["pamu"],
     contracts: false,
   },
+  {
+    prefix: "xtask/",
+    packages: ["xtask"],
+    contracts: false,
+  },
 ];
 
 const RUST_GLOBAL_FILES = new Set([

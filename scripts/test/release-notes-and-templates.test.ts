@@ -21,6 +21,11 @@ import {
   stripPgpSignature,
 } from "../release/build-release-notes.mjs";
 import { REQUIRED_PLATFORMS } from "../release/build-update-manifest.mjs";
+import {
+  generateTestMinisignKeypair,
+  signMinisignPayload,
+  type TestMinisignKeypair,
+} from "./minisign-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const ISSUE_TEMPLATE_DIR = join(REPO_ROOT, ".github", "ISSUE_TEMPLATE");
@@ -34,43 +39,25 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-// Synthesizes a structurally valid Tauri v2 base64-encoded minisign signature payload.
-function makeMinisignSignature(filename: string, fillByte = 0xab): string {
-  const sigBytes = Buffer.alloc(74, fillByte);
-  sigBytes[0] = 0x45;
-  sigBytes[1] = 0x44;
-  const globalSigBytes = Buffer.alloc(64, fillByte ^ 0x11);
-  const box = [
-    "untrusted comment: signature from tauri secret key",
-    sigBytes.toString("base64"),
-    `trusted comment: timestamp:1700000000\tfile:${filename}`,
-    globalSigBytes.toString("base64"),
-  ].join("\n");
-  return Buffer.from(`${box}\n`, "utf8").toString("base64");
-}
-
-// Seeds a 4-platform updater artifact directory for v0.1.0 manifest compatibility checks.
-function seedFourPlatformArtifacts(root: string): void {
+// Seeds a 4-platform updater artifact directory signed with a real Ed25519 minisign keypair.
+function seedFourPlatformArtifacts(root: string): TestMinisignKeypair {
+  const keypair = generateTestMinisignKeypair();
   const entries = {
     "windows-x86_64": {
       file: "Pamu_0.1.0_x64-setup.exe",
       payload: "win-installer",
-      byte: 0x11,
     },
     "darwin-aarch64": {
       file: "Pamu_0.1.0_aarch64.app.tar.gz",
       payload: "mac-arm64",
-      byte: 0x22,
     },
     "darwin-x86_64": {
       file: "Pamu_0.1.0_x64.app.tar.gz",
       payload: "mac-x64",
-      byte: 0x33,
     },
     "linux-x86_64": {
       file: "Pamu_0.1.0_amd64.AppImage",
       payload: "linux-appimage",
-      byte: 0x44,
     },
   };
 
@@ -81,11 +68,12 @@ function seedFourPlatformArtifacts(root: string): void {
     const sha256 = createHash("sha256").update(info.payload).digest("hex");
     writeFileSync(
       join(dir, `${info.file}.sig`),
-      `${makeMinisignSignature(info.file, info.byte)}\n`,
+      `${signMinisignPayload(keypair, info.payload, info.file)}\n`,
       "utf8",
     );
     writeFileSync(join(dir, "SHA256SUMS"), `${sha256}  ${info.file}\n`, "utf8");
   }
+  return keypair;
 }
 
 afterEach(() => {
@@ -384,7 +372,7 @@ describe("build-release-notes.mjs", () => {
   test("CLI generates release-notes.md compatible with build-update-manifest.mjs for 0.1.0", () => {
     const root = makeTempDir("pamu-release-notes-cli-");
     const artifactsDir = join(root, "artifacts");
-    seedFourPlatformArtifacts(artifactsDir);
+    const keypair = seedFourPlatformArtifacts(artifactsDir);
 
     const tagNotesFile = join(root, "tag-notes.txt");
     const commitsFile = join(root, "commits.txt");
@@ -444,6 +432,8 @@ describe("build-release-notes.mjs", () => {
         artifactsDir,
         "--output",
         manifestPath,
+        "--pubkey",
+        keypair.tauriPubkey,
         "--notes-file",
         notesPath,
       ],

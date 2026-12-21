@@ -116,7 +116,7 @@ echo "Pamu opened its local database and confirmed UI readiness through Launch S
 stop_application
 
 for fixture in current higher-version corrupt; do
-  node "$workspace/scripts/release/seed-smoke-db.mjs" "$database" "$fixture"
+  cargo run --manifest-path "$workspace/Cargo.toml" --locked --quiet --package xtask -- seed-smoke-db "$database" "$fixture"
   before=$(shasum -a 256 "$database")
   expected=ready
   if [[ "$fixture" != current ]]; then expected=failure; fi

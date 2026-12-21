@@ -455,6 +455,22 @@ jobs:
           bun-version: "1.4.4"
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-publish-xtask-v1
+          cache-on-failure: false
+      - name: Build xtask signature verifier
+        run: cargo build --locked --package xtask --no-default-features
       - name: Download platform release bundles
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

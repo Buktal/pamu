@@ -1,0 +1,27 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["seed-smoke-db"]
+seed-smoke-db = ["dep:pamu-agent-runtime", "dep:rusqlite", "dep:uuid"]
+
+[dependencies]
+base64 = "0.23"
+minisign-verify = "0.3"
+pamu-agent-runtime = { path = "../core/runtime", optional = true }
+rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"], optional = true }
+serde_json = { workspace = true }
+uuid = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

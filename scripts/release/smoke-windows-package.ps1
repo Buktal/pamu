@@ -181,7 +181,7 @@ try {
 
     # Exercise the supported baseline and both original-file protection paths.
     foreach ($fixture in @('current', 'higher-version', 'corrupt')) {
-        & node 'scripts/release/seed-smoke-db.mjs' $database $fixture
+        & cargo run --locked --quiet --package xtask -- seed-smoke-db $database $fixture
         if ($LASTEXITCODE -ne 0) {
             throw "Failed to seed $fixture smoke database (exit $LASTEXITCODE)."
         }

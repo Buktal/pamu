@@ -23,6 +23,7 @@ on:
       - "apps/desktop/src-tauri/windows/**"
       - "scripts/build-claude-bridge.mjs"
       - "scripts/release/**"
+      - "xtask/**"
       - ".github/workflows/desktop-packages.yml"
   pull_request:
     paths:
@@ -45,6 +46,7 @@ on:
       - "apps/desktop/src-tauri/windows/**"
       - "scripts/build-claude-bridge.mjs"
       - "scripts/release/**"
+      - "xtask/**"
       - ".github/workflows/desktop-packages.yml"
   schedule:
     # Nightly full four-platform packaging smoke build at 20:00 UTC (04:00 UTC+8).
@@ -173,7 +175,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/startup-fixtures"
           for fixture in current higher-version corrupt; do
-            node scripts/release/seed-smoke-db.mjs "$RUNNER_TEMP/startup-fixtures/$fixture.sqlite3" "$fixture"
+            cargo run --locked --quiet --package xtask -- seed-smoke-db "$RUNNER_TEMP/startup-fixtures/$fixture.sqlite3" "$fixture"
           done
           for release in 24.04 26.04; do
             docker run --rm \

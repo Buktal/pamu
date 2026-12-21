@@ -18,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import {
   buildUpdateManifest,
   REQUIRED_PLATFORMS,
-  validateMinisignSignature,
+  verifyMinisignArtifact,
   writeUpdateManifest,
 } from "../release/build-update-manifest.mjs";
 import {
@@ -32,6 +32,11 @@ import {
   parseBundleFormats,
 } from "../release/collect-desktop-package.mjs";
 import { isValidSemVer } from "../release/release-utils.mjs";
+import {
+  generateTestMinisignKeypair,
+  signMinisignPayload,
+  type TestMinisignKeypair,
+} from "./minisign-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const REPO_TAURI_CONFIG_PATH = join(
@@ -620,61 +625,48 @@ describe("check-release-signing.mjs", () => {
   });
 });
 
-// Synthesizes a structurally valid Tauri v2 base64-encoded minisign signature payload.
-function makeMinisignSignature(filename: string, fillByte = 0xab): string {
-  const sigBytes = Buffer.alloc(74, fillByte);
-  sigBytes[0] = 0x45; // 'E'
-  sigBytes[1] = 0x44; // 'D' (prehashed Ed25519)
-  const globalSigBytes = Buffer.alloc(64, fillByte ^ 0x11);
-  const box = [
-    "untrusted comment: signature from tauri secret key",
-    sigBytes.toString("base64"),
-    `trusted comment: timestamp:1700000000\tfile:${filename}`,
-    globalSigBytes.toString("base64"),
-  ].join("\n");
-  return Buffer.from(`${box}\n`, "utf8").toString("base64");
-}
-
-// Populates a 4-platform release artifacts directory for manifest builder tests.
+// Populates a 4-platform release artifacts directory signed with a real Ed25519 minisign keypair.
 function seedFourPlatformArtifacts(
   root: string,
-): Record<string, { file: string; sha256: string; sig: string }> {
+  keypair: TestMinisignKeypair = generateTestMinisignKeypair(),
+): {
+  keypair: TestMinisignKeypair;
+  artifacts: Record<string, { file: string; sha256: string; sig: string }>;
+} {
   const entries = {
     "windows-x86_64": {
       file: "Pamu_0.2.0_x64-setup.exe",
       payload: "win-installer-bytes",
-      byte: 0x11,
     },
     "darwin-aarch64": {
       file: "Pamu_0.2.0_aarch64.app.tar.gz",
       payload: "mac-arm64-bytes",
-      byte: 0x22,
     },
     "darwin-x86_64": {
       file: "Pamu_0.2.0_x64.app.tar.gz",
       payload: "mac-x64-bytes",
-      byte: 0x33,
     },
     "linux-x86_64": {
       file: "Pamu_0.2.0_amd64.AppImage",
       payload: "linux-appimage-bytes",
-      byte: 0x44,
     },
   };
-  const seeded: Record<string, { file: string; sha256: string; sig: string }> =
-    {};
+  const artifacts: Record<
+    string,
+    { file: string; sha256: string; sig: string }
+  > = {};
 
   for (const [platform, info] of Object.entries(entries)) {
     const dir = join(root, platform);
     mkdirSync(dir, { recursive: true });
     const sha256 = writeFixture(join(dir, info.file), info.payload);
-    const sig = makeMinisignSignature(info.file, info.byte);
+    const sig = signMinisignPayload(keypair, info.payload, info.file);
     writeFileSync(join(dir, `${info.file}.sig`), `${sig}\n`, "utf8");
     writeFileSync(join(dir, "SHA256SUMS"), `${sha256}  ${info.file}\n`, "utf8");
-    seeded[platform] = { file: info.file, sha256, sig };
+    artifacts[platform] = { file: info.file, sha256, sig };
   }
 
-  return seeded;
+  return { keypair, artifacts };
 }
 
 describe("build-update-manifest.mjs", () => {
@@ -683,7 +675,7 @@ describe("build-update-manifest.mjs", () => {
 
   test("generates deterministic Tauri v2 latest.json for all four required platforms", async () => {
     const root = makeTempDir("pamu-manifest-ok-");
-    const seeded = seedFourPlatformArtifacts(root);
+    const { keypair, artifacts: seeded } = seedFourPlatformArtifacts(root);
 
     const first = await buildUpdateManifest({
       version: "0.2.0",
@@ -691,6 +683,7 @@ describe("build-update-manifest.mjs", () => {
       pubDate,
       baseUrl: `${baseUrl}/`,
       artifactsDir: root,
+      pubkey: keypair.tauriPubkey,
     });
     const second = await buildUpdateManifest({
       version: "0.2.0",
@@ -698,6 +691,7 @@ describe("build-update-manifest.mjs", () => {
       pubDate,
       baseUrl,
       artifactsDir: root,
+      pubkey: keypair.tauriPubkey,
     });
 
     expect(first.json).toBe(second.json);
@@ -724,6 +718,7 @@ describe("build-update-manifest.mjs", () => {
       artifactsDir: root,
       outputPath: outPath,
       checksumsOutputPath: sumsPath,
+      pubkey: keypair.tauriPubkey,
     });
 
     const parsed = JSON.parse(readFileSync(outPath, "utf8"));
@@ -737,9 +732,10 @@ describe("build-update-manifest.mjs", () => {
     }
   });
 
-  test("fails closed on missing platform, missing or invalid .sig, duplicate artifact, or checksum mismatch", async () => {
+  test("fails closed on missing platform, missing or forged .sig, wrong pubkey, tampering, duplicate artifact, or checksum mismatch", async () => {
     const missingPlatformDir = makeTempDir("pamu-manifest-missing-platform-");
-    seedFourPlatformArtifacts(missingPlatformDir);
+    const { keypair: missingPlatformKey } =
+      seedFourPlatformArtifacts(missingPlatformDir);
     rmSync(join(missingPlatformDir, "linux-x86_64"), {
       recursive: true,
       force: true,
@@ -752,11 +748,13 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: missingPlatformDir,
+        pubkey: missingPlatformKey.tauriPubkey,
       }),
     ).rejects.toThrow(/linux-x86_64/);
 
     const missingSigDir = makeTempDir("pamu-manifest-missing-sig-");
-    const seededSig = seedFourPlatformArtifacts(missingSigDir);
+    const { keypair: missingSigKey, artifacts: seededSig } =
+      seedFourPlatformArtifacts(missingSigDir);
     rmSync(
       join(
         missingSigDir,
@@ -772,11 +770,13 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: missingSigDir,
+        pubkey: missingSigKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Missing signature file/);
 
     const emptySigDir = makeTempDir("pamu-manifest-empty-sig-");
-    const seededEmpty = seedFourPlatformArtifacts(emptySigDir);
+    const { keypair: emptySigKey, artifacts: seededEmpty } =
+      seedFourPlatformArtifacts(emptySigDir);
     writeFileSync(
       join(
         emptySigDir,
@@ -793,11 +793,87 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: emptySigDir,
+        pubkey: emptySigKey.tauriPubkey,
+      }),
+    ).rejects.toThrow(/Invalid minisign signature/);
+
+    // Forged 74-byte header signature must fail cryptographic Ed25519 verification.
+    const forgedDir = makeTempDir("pamu-manifest-forged-sig-");
+    const { keypair: forgedKey, artifacts: seededForged } =
+      seedFourPlatformArtifacts(forgedDir);
+    const fakeHeader = Buffer.alloc(74, 0xab);
+    fakeHeader[0] = 0x45;
+    fakeHeader[1] = 0x44;
+    const forgedBox = Buffer.from(
+      [
+        "untrusted comment: forged",
+        fakeHeader.toString("base64"),
+        "trusted comment: forged",
+        Buffer.alloc(64, 0xcd).toString("base64"),
+      ].join("\n"),
+      "utf8",
+    ).toString("base64");
+    writeFileSync(
+      join(
+        forgedDir,
+        "linux-x86_64",
+        `${seededForged["linux-x86_64"].file}.sig`,
+      ),
+      `${forgedBox}\n`,
+    );
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: forgedDir,
+        pubkey: forgedKey.tauriPubkey,
+      }),
+    ).rejects.toThrow(/Invalid minisign signature/);
+
+    // Tampering with 1 byte of the artifact must fail verification even if SHA256SUMS is updated.
+    const tamperedDir = makeTempDir("pamu-manifest-tampered-");
+    const { keypair: tamperedKey, artifacts: seededTampered } =
+      seedFourPlatformArtifacts(tamperedDir);
+    const tamperedFile = join(
+      tamperedDir,
+      "windows-x86_64",
+      seededTampered["windows-x86_64"].file,
+    );
+    const tamperedHash = writeFixture(tamperedFile, "win-installer-byteS");
+    writeFileSync(
+      join(tamperedDir, "windows-x86_64", "SHA256SUMS"),
+      `${tamperedHash}  ${seededTampered["windows-x86_64"].file}\n`,
+    );
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: tamperedDir,
+        pubkey: tamperedKey.tauriPubkey,
+      }),
+    ).rejects.toThrow(/Invalid minisign signature/);
+
+    // Wrong public key must fail cryptographic verification.
+    const wrongKeyDir = makeTempDir("pamu-manifest-wrong-key-");
+    seedFourPlatformArtifacts(wrongKeyDir);
+    const otherKey = generateTestMinisignKeypair("9999999999999999");
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: wrongKeyDir,
+        pubkey: otherKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Invalid minisign signature/);
 
     const duplicateDir = makeTempDir("pamu-manifest-dup-");
-    seedFourPlatformArtifacts(duplicateDir);
+    const { keypair: dupKey } = seedFourPlatformArtifacts(duplicateDir);
     writeFixture(
       join(duplicateDir, "linux-x86_64", "Pamu_0.2.1_amd64.AppImage"),
       "dup",
@@ -810,11 +886,13 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: duplicateDir,
+        pubkey: dupKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Expected exactly one .*AppImage.*found 2/);
 
     const badChecksumDir = makeTempDir("pamu-manifest-bad-sha-");
-    const seededBadSha = seedFourPlatformArtifacts(badChecksumDir);
+    const { keypair: badShaKey, artifacts: seededBadSha } =
+      seedFourPlatformArtifacts(badChecksumDir);
     writeFileSync(
       join(badChecksumDir, "windows-x86_64", "SHA256SUMS"),
       `${"0".repeat(64)}  ${seededBadSha["windows-x86_64"].file}\n`,
@@ -827,22 +905,24 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: badChecksumDir,
+        pubkey: badShaKey.tauriPubkey,
       }),
     ).rejects.toThrow(/SHA-256 mismatch/);
   });
 
   test("fails closed on colliding asset filenames, invalid SemVer, invalid pub_date, or non-HTTPS URLs", async () => {
     const collidingDir = makeTempDir("pamu-manifest-collide-");
-    seedFourPlatformArtifacts(collidingDir);
+    const { keypair: collideKey } = seedFourPlatformArtifacts(collidingDir);
     // Overwrite both macOS platform dirs with identical tarball name to simulate un-suffixed collision.
     for (const platform of ["darwin-aarch64", "darwin-x86_64"]) {
       const dir = join(collidingDir, platform);
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
-      writeFixture(join(dir, "Pamu.app.tar.gz"), `${platform}-bytes`);
+      const payload = `${platform}-bytes`;
+      writeFixture(join(dir, "Pamu.app.tar.gz"), payload);
       writeFileSync(
         join(dir, "Pamu.app.tar.gz.sig"),
-        makeMinisignSignature("Pamu.app.tar.gz"),
+        `${signMinisignPayload(collideKey, payload, "Pamu.app.tar.gz")}\n`,
       );
     }
 
@@ -853,11 +933,12 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: collidingDir,
+        pubkey: collideKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Duplicate release asset filename/);
 
     const validDir = makeTempDir("pamu-manifest-meta-");
-    seedFourPlatformArtifacts(validDir);
+    const { keypair: validKey } = seedFourPlatformArtifacts(validDir);
 
     await expect(
       buildUpdateManifest({
@@ -866,6 +947,7 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: validDir,
+        pubkey: validKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Invalid SemVer/);
 
@@ -876,6 +958,7 @@ describe("build-update-manifest.mjs", () => {
         pubDate: "2026-11-28",
         baseUrl,
         artifactsDir: validDir,
+        pubkey: validKey.tauriPubkey,
       }),
     ).rejects.toThrow(/ISO-8601/);
 
@@ -886,6 +969,7 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl: "http://github.com/Buktal/pamu/releases/download/v0.2.0",
         artifactsDir: validDir,
+        pubkey: validKey.tauriPubkey,
       }),
     ).rejects.toThrow(/HTTPS/);
 
@@ -897,6 +981,7 @@ describe("build-update-manifest.mjs", () => {
         baseUrl:
           "https://user:pass@github.com/Buktal/pamu/releases/download/v0.2.0",
         artifactsDir: validDir,
+        pubkey: validKey.tauriPubkey,
       }),
     ).rejects.toThrow(/embedded credentials/);
 
@@ -907,13 +992,15 @@ describe("build-update-manifest.mjs", () => {
       pubDate: "2026-11-28T00:00:00.000Z",
       baseUrl,
       artifactsDir: validDir,
+      pubkey: validKey.tauriPubkey,
     });
     expect(prerelease.manifest.version).toBe("0.2.0-preview.1");
     expect(prerelease.manifest.pub_date).toBe("2026-11-28T00:00:00.000Z");
 
     // Zero-byte (truncated/interrupted) artifact fails closed.
     const zeroByteDir = makeTempDir("pamu-manifest-zero-byte-");
-    const seededZero = seedFourPlatformArtifacts(zeroByteDir);
+    const { keypair: zeroKey, artifacts: seededZero } =
+      seedFourPlatformArtifacts(zeroByteDir);
     writeFileSync(
       join(zeroByteDir, "linux-x86_64", seededZero["linux-x86_64"].file),
       "",
@@ -925,12 +1012,13 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: zeroByteDir,
+        pubkey: zeroKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Updater artifact is empty/);
 
     // Malformed SHA256SUMS line fails closed.
     const badSumsDir = makeTempDir("pamu-manifest-bad-sums-");
-    seedFourPlatformArtifacts(badSumsDir);
+    const { keypair: badSumsKey } = seedFourPlatformArtifacts(badSumsDir);
     writeFileSync(
       join(badSumsDir, "windows-x86_64", "SHA256SUMS"),
       "not-a-valid-sha256-line\n",
@@ -942,12 +1030,14 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: badSumsDir,
+        pubkey: badSumsKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Malformed SHA256SUMS/);
 
     // SHA256SUMS omitting the platform updater artifact must fail closed.
     const missingEntryDir = makeTempDir("pamu-manifest-missing-sum-");
-    const seededMissingSum = seedFourPlatformArtifacts(missingEntryDir);
+    const { keypair: missingEntryKey, artifacts: seededMissingSum } =
+      seedFourPlatformArtifacts(missingEntryDir);
     writeFileSync(
       join(missingEntryDir, "windows-x86_64", "SHA256SUMS"),
       `${"a".repeat(64)}  Pamu_0.2.0_x64-other.exe\n`,
@@ -960,15 +1050,28 @@ describe("build-update-manifest.mjs", () => {
         pubDate,
         baseUrl,
         artifactsDir: missingEntryDir,
+        pubkey: missingEntryKey.tauriPubkey,
       }),
     ).rejects.toThrow(/Missing SHA256SUMS entry/);
 
-    expect(validateMinisignSignature("not-a-signature").valid).toBe(false);
+    const badSigPath = join(validDir, "invalid.sig");
+    writeFileSync(badSigPath, "not-a-signature\n");
+    expect(() =>
+      verifyMinisignArtifact({
+        artifactPath: join(
+          validDir,
+          "linux-x86_64",
+          "Pamu_0.2.0_amd64.AppImage",
+        ),
+        sigPath: badSigPath,
+        pubkey: validKey.tauriPubkey,
+      }),
+    ).toThrow(/Invalid minisign signature/);
   });
 
   test("CLI entrypoint writes validated latest.json and SHA256SUMS", () => {
     const root = makeTempDir("pamu-manifest-cli-");
-    seedFourPlatformArtifacts(root);
+    const { keypair } = seedFourPlatformArtifacts(root);
     const outPath = join(root, "dist", "latest.json");
     const sumsPath = join(root, "dist", "SHA256SUMS");
 
@@ -988,6 +1091,8 @@ describe("build-update-manifest.mjs", () => {
         outPath,
         "--checksums-output",
         sumsPath,
+        "--pubkey",
+        keypair.tauriPubkey,
         "--notes",
         "CLI test release",
       ],
@@ -1249,95 +1354,37 @@ describe("workflows, packaging config, and release docs invariants", () => {
     }
   });
 
-  test("smoke fixture creates the complete current database baseline", () => {
-    const dir = makeTempDir("pamu-baseline-smoke-");
-    const dbPath = join(dir, "agent.sqlite3");
-    const seedScript = join(
-      REPO_ROOT,
-      "scripts",
-      "release",
-      "seed-smoke-db.mjs",
-    );
-    const seeded = spawnSync("node", [seedScript, dbPath], {
-      encoding: "utf8",
-    });
-    expect(seeded.status).toBe(0);
-    expect(existsSync(dbPath)).toBe(true);
+  test("smoke fixture generation uses xtask instead of regex-scraping schema.rs", () => {
+    expect(
+      existsSync(join(REPO_ROOT, "scripts", "release", "seed-smoke-db.mjs")),
+    ).toBe(false);
 
-    // Inspect the public fixture file with an independent SQLite client.
-    const inspect = spawnSync(
-      "node",
-      [
-        "-e",
-        `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(process.argv[1]); const v = db.prepare("PRAGMA user_version").get().user_version; const integrity = db.prepare("PRAGMA integrity_check").get().integrity_check; const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'thread_search_fts_*' ORDER BY name").all().map(row => row.name); const t = db.prepare("SELECT COUNT(*) AS c FROM threads").get().c; const u = db.prepare("SELECT COUNT(*) AS c FROM turns").get().c; db.close(); console.log(JSON.stringify({ v, integrity, tables, t, u }));`,
-        dbPath,
-      ],
-      { encoding: "utf8" },
+    const desktopPackagesWorkflow = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "desktop-packages.yml"),
+      "utf8",
     );
-    expect(inspect.status).toBe(0);
-    expect(JSON.parse(inspect.stdout.trim())).toEqual({
-      v: 1,
-      integrity: "ok",
-      tables: [
-        "composer_drafts",
-        "thread_context_handoffs",
-        "thread_plans",
-        "thread_pull_requests",
-        "thread_search_docs",
-        "thread_search_fts",
-        "threads",
-        "turn_checkpoints",
-        "turn_items",
-        "turns",
-        "usage_daily_rollups",
-        "usage_records",
-        "workspace_extension_overrides",
-        "workspace_extension_trust",
-        "workspaces",
-      ],
-      t: 1,
-      u: 1,
-    });
-  });
+    expect(desktopPackagesWorkflow).toContain("seed-smoke-db");
+    expect(desktopPackagesWorkflow).not.toContain("seed-smoke-db.mjs");
 
-  test("higher-version smoke fixture retains a valid database with a rejected version", () => {
-    const dbPath = join(makeTempDir("pamu-version-smoke-"), "agent.sqlite3");
-    const seeded = spawnSync(
-      "node",
-      [
-        join(REPO_ROOT, "scripts/release/seed-smoke-db.mjs"),
-        dbPath,
-        "higher-version",
-      ],
-      { encoding: "utf8" },
+    const macSmoke = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "smoke-macos-package.sh"),
+      "utf8",
     );
-    expect(seeded.status).toBe(0);
-    const inspect = spawnSync(
-      "node",
-      [
-        "-e",
-        `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(process.argv[1]); console.log(JSON.stringify({version: db.prepare("PRAGMA user_version").get().user_version, integrity: db.prepare("PRAGMA integrity_check").get().integrity_check})); db.close();`,
-        dbPath,
-      ],
-      { encoding: "utf8" },
-    );
-    expect(inspect.status).toBe(0);
-    expect(JSON.parse(inspect.stdout.trim())).toEqual({
-      version: 2,
-      integrity: "ok",
-    });
-  });
+    expect(macSmoke).toContain("--package xtask -- seed-smoke-db");
+    expect(macSmoke).not.toContain("seed-smoke-db.mjs");
 
-  test("corrupt smoke fixture contains deterministic non-SQLite original bytes", () => {
-    const dbPath = join(makeTempDir("pamu-corrupt-smoke-"), "agent.sqlite3");
-    const seeded = spawnSync(
-      "node",
-      [join(REPO_ROOT, "scripts/release/seed-smoke-db.mjs"), dbPath, "corrupt"],
-      { encoding: "utf8" },
+    const winSmoke = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "smoke-windows-package.ps1"),
+      "utf8",
     );
-    expect(seeded.status).toBe(0);
-    expect(readFileSync(dbPath, "utf8")).toBe(
-      "Pamu smoke fixture: invalid SQLite database\n",
+    expect(winSmoke).toContain("--package xtask -- seed-smoke-db");
+    expect(winSmoke).not.toContain("seed-smoke-db.mjs");
+
+    const manifestBuilder = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "build-update-manifest.mjs"),
+      "utf8",
     );
+    expect(manifestBuilder).toContain("verify-sig");
+    expect(manifestBuilder).not.toContain("sigBytes.length === 74");
   });
 });

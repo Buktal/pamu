@@ -12,6 +12,7 @@ members = [
     "core/provider-api",
     "core/testing",
     "apps/desktop/src-tauri",
+    "xtask",
 ]
 resolver = "3"
 

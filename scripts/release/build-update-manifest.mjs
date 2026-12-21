@@ -1,17 +1,25 @@
 /**
  * Builds and validates a deterministic Tauri v2 static updater manifest (`latest.json`)
- * across all four supported desktop release targets, failing closed on any missing
- * platform artifact, invalid minisign Ed25519 signature, checksum mismatch, or collision.
+ * across all four supported desktop release targets, delegating Ed25519 cryptographic
+ * signature verification to `cargo xtask verify-sig` (`minisign-verify`) and failing closed
+ * on any missing platform artifact, forged signature, checksum mismatch, or filename collision.
  */
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import {
-  BASE64_PATTERN,
-  computeFileSha256,
-  isValidSemVer,
-} from "./release-utils.mjs";
+import { computeFileSha256, isValidSemVer } from "./release-utils.mjs";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const DEFAULT_TAURI_CONFIG_PATH = join(
+  REPO_ROOT,
+  "apps",
+  "desktop",
+  "src-tauri",
+  "tauri.conf.json",
+);
 
 const ISO8601_UTC_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
@@ -27,6 +35,79 @@ const PLATFORM_ARTIFACT_SUFFIXES = new Map([
 export const REQUIRED_PLATFORMS = Object.freeze([
   ...PLATFORM_ARTIFACT_SUFFIXES.keys(),
 ]);
+
+let cachedXtaskBinPath = null;
+
+// Resolves or builds the workspace `xtask` binary once per process for fast repeated verification.
+function resolveXtaskBinary() {
+  if (process.env.PAMU_XTASK_BIN && existsSync(process.env.PAMU_XTASK_BIN)) {
+    return process.env.PAMU_XTASK_BIN;
+  }
+  if (cachedXtaskBinPath && existsSync(cachedXtaskBinPath)) {
+    return cachedXtaskBinPath;
+  }
+  const binaryName = process.platform === "win32" ? "xtask.exe" : "xtask";
+  const targetDir = process.env.CARGO_TARGET_DIR
+    ? resolve(process.env.CARGO_TARGET_DIR)
+    : join(REPO_ROOT, "target");
+  const candidate = join(targetDir, "debug", binaryName);
+  if (!existsSync(candidate)) {
+    execFileSync(
+      "cargo",
+      [
+        "build",
+        "--locked",
+        "--quiet",
+        "--package",
+        "xtask",
+        "--no-default-features",
+      ],
+      {
+        cwd: REPO_ROOT,
+        stdio: "pipe",
+        encoding: "utf8",
+      },
+    );
+  }
+  cachedXtaskBinPath = candidate;
+  return candidate;
+}
+
+/**
+ * Cryptographically verifies an artifact and `.sig` file via `xtask verify-sig`.
+ * @param {{
+ *   artifactPath: string;
+ *   sigPath: string;
+ *   pubkey?: string | null;
+ *   tauriConfigPath?: string;
+ * }} options
+ */
+export function verifyMinisignArtifact({
+  artifactPath,
+  sigPath,
+  pubkey = null,
+  tauriConfigPath = DEFAULT_TAURI_CONFIG_PATH,
+}) {
+  const xtaskBin = resolveXtaskBinary();
+  const args = ["verify-sig"];
+  if (pubkey) {
+    args.push("--pubkey", pubkey);
+  } else {
+    args.push("--tauri-config", tauriConfigPath);
+  }
+  args.push("--artifact", artifactPath, "--sig", sigPath);
+  try {
+    execFileSync(xtaskBin, args, {
+      cwd: REPO_ROOT,
+      stdio: "pipe",
+      encoding: "utf8",
+    });
+  } catch (error) {
+    const stderr = typeof error?.stderr === "string" ? error.stderr.trim() : "";
+    const detail = stderr || error?.message || "unknown verification failure";
+    throw new Error(`Invalid minisign signature: ${detail}`);
+  }
+}
 
 // Validates an ISO-8601 UTC timestamp string suitable for Tauri `pub_date`.
 export function isValidIso8601Utc(pubDate) {
@@ -71,94 +152,6 @@ export function validateHttpsBaseUrl(rawBaseUrl) {
   return parsed.toString().replace(/\/+$/, "");
 }
 
-// Validates a base64-encoded minisign Ed25519 signature box produced by Tauri CLI.
-export function validateMinisignSignature(rawSignature) {
-  if (typeof rawSignature !== "string") {
-    return {
-      valid: false,
-      normalized: null,
-      reason: "Signature must be a string",
-    };
-  }
-  const normalized = rawSignature.replace(/\s+/g, "");
-  if (
-    normalized.length === 0 ||
-    normalized.length % 4 !== 0 ||
-    !BASE64_PATTERN.test(normalized)
-  ) {
-    return {
-      valid: false,
-      normalized: null,
-      reason:
-        "Invalid minisign signature: payload is empty or not valid base64",
-    };
-  }
-
-  const decoded = Buffer.from(normalized, "base64").toString("utf8").trim();
-  const lines = decoded.split(/\r?\n/).map((line) => line.trim());
-  if (lines.length < 4) {
-    return {
-      valid: false,
-      normalized: null,
-      reason:
-        "Invalid minisign signature: expected a 4-line minisign signature box",
-    };
-  }
-  if (!lines[0].startsWith("untrusted comment:")) {
-    return {
-      valid: false,
-      normalized: null,
-      reason: "Invalid minisign signature: missing untrusted comment header",
-    };
-  }
-  if (!lines[2].startsWith("trusted comment:")) {
-    return {
-      valid: false,
-      normalized: null,
-      reason: "Invalid minisign signature: missing trusted comment header",
-    };
-  }
-
-  if (
-    lines[1].length % 4 !== 0 ||
-    !BASE64_PATTERN.test(lines[1]) ||
-    lines[3].length % 4 !== 0 ||
-    !BASE64_PATTERN.test(lines[3])
-  ) {
-    return {
-      valid: false,
-      normalized: null,
-      reason:
-        "Invalid minisign signature: signature lines are not valid base64",
-    };
-  }
-
-  const sigBytes = Buffer.from(lines[1], "base64");
-  const isValidAlgorithm =
-    sigBytes.length === 74 &&
-    sigBytes[0] === 0x45 &&
-    (sigBytes[1] === 0x44 || sigBytes[1] === 0x64);
-  if (!isValidAlgorithm) {
-    return {
-      valid: false,
-      normalized: null,
-      reason:
-        "Invalid minisign signature: expected a 74-byte Ed25519 minisign signature",
-    };
-  }
-
-  const globalSigBytes = Buffer.from(lines[3], "base64");
-  if (globalSigBytes.length !== 64) {
-    return {
-      valid: false,
-      normalized: null,
-      reason: "Invalid minisign signature: expected a 64-byte global signature",
-    };
-  }
-
-  return { valid: true, normalized, reason: null };
-}
-
 // Parses a SHA256SUMS file into a Map<filename, lowercaseHexDigest>.
 function parseSha256Sums(content) {
   const map = new Map();
@@ -177,7 +170,12 @@ function parseSha256Sums(content) {
 }
 
 // Validates a single platform directory and returns its manifest entry and checksum record.
-async function collectPlatformEntry(platform, platformDir, normalizedBaseUrl) {
+async function collectPlatformEntry(
+  platform,
+  platformDir,
+  normalizedBaseUrl,
+  { pubkey, tauriConfigPath },
+) {
   const suffix = PLATFORM_ARTIFACT_SUFFIXES.get(platform);
   let entries;
   try {
@@ -214,13 +212,10 @@ async function collectPlatformEntry(platform, platformDir, normalizedBaseUrl) {
     );
   }
 
-  const rawSig = await readFile(join(platformDir, sigName), "utf8");
-  const sigCheck = validateMinisignSignature(rawSig);
-  if (!sigCheck.valid) {
-    throw new Error(
-      `${sigCheck.reason} (platform "${platform}", file "${sigName}")`,
-    );
-  }
+  const sigPath = join(platformDir, sigName);
+  verifyMinisignArtifact({ artifactPath, sigPath, pubkey, tauriConfigPath });
+  const rawSig = await readFile(sigPath, "utf8");
+  const normalizedSig = rawSig.replace(/\s+/g, "");
 
   const sha256 = await computeFileSha256(artifactPath);
   if (fileNames.includes("SHA256SUMS")) {
@@ -247,19 +242,32 @@ async function collectPlatformEntry(platform, platformDir, normalizedBaseUrl) {
     bytes: artifactStat.size,
     sha256,
     entry: {
-      signature: sigCheck.normalized,
+      signature: normalizedSig,
       url: downloadUrl,
     },
   };
 }
 
-// Aggregates all four desktop platforms into a deterministic Tauri v2 update manifest.
+/**
+ * Aggregates all four desktop platforms into a deterministic Tauri v2 update manifest.
+ * @param {{
+ *   version: string;
+ *   notes?: string;
+ *   pubDate: string;
+ *   baseUrl: string;
+ *   artifactsDir: string;
+ *   pubkey?: string | null;
+ *   tauriConfigPath?: string;
+ * }} options
+ */
 export async function buildUpdateManifest({
   version,
   notes = "",
   pubDate,
   baseUrl,
   artifactsDir,
+  pubkey = null,
+  tauriConfigPath = DEFAULT_TAURI_CONFIG_PATH,
 }) {
   if (!isValidSemVer(version)) {
     throw new Error(
@@ -286,6 +294,7 @@ export async function buildUpdateManifest({
       platform,
       join(artifactsDir, platform),
       normalizedBaseUrl,
+      { pubkey, tauriConfigPath },
     );
     if (seenAssetNames.has(collected.artifact)) {
       throw new Error(
@@ -331,6 +340,8 @@ export async function buildUpdateManifest({
  *   artifactsDir: string;
  *   outputPath: string;
  *   checksumsOutputPath?: string | null;
+ *   pubkey?: string | null;
+ *   tauriConfigPath?: string;
  * }} options
  */
 export async function writeUpdateManifest({
@@ -341,6 +352,8 @@ export async function writeUpdateManifest({
   artifactsDir,
   outputPath,
   checksumsOutputPath = null,
+  pubkey = null,
+  tauriConfigPath = DEFAULT_TAURI_CONFIG_PATH,
 }) {
   const result = await buildUpdateManifest({
     version,
@@ -348,6 +361,8 @@ export async function writeUpdateManifest({
     pubDate,
     baseUrl,
     artifactsDir,
+    pubkey,
+    tauriConfigPath,
   });
 
   await mkdir(dirname(outputPath), { recursive: true });
@@ -382,6 +397,8 @@ function parseCliArgs(argv) {
       "artifacts-dir": { type: "string", default: "" },
       output: { type: "string", default: "" },
       "checksums-output": { type: "string" },
+      pubkey: { type: "string" },
+      "tauri-config": { type: "string" },
     },
   });
   return {
@@ -393,6 +410,8 @@ function parseCliArgs(argv) {
     artifactsDir: values["artifacts-dir"],
     outputPath: values.output,
     checksumsOutputPath: values["checksums-output"] ?? null,
+    pubkey: values.pubkey ?? null,
+    tauriConfigPath: values["tauri-config"] ?? DEFAULT_TAURI_CONFIG_PATH,
   };
 }
 
@@ -414,6 +433,8 @@ async function runCli() {
     artifactsDir: options.artifactsDir,
     outputPath: options.outputPath,
     checksumsOutputPath: options.checksumsOutputPath,
+    pubkey: options.pubkey,
+    tauriConfigPath: options.tauriConfigPath,
   });
 
   console.log(
