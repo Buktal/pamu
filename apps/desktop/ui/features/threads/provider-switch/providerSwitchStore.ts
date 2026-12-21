@@ -8,9 +8,11 @@ import type {
   CommitProviderSwitchResult,
   ProviderSwitchPreview,
 } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { create } from "zustand";
 import { commitProviderSwitch, previewProviderSwitch } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
+import { MAX_CACHED_THREADS } from "@/lib/utils";
 
 export interface SwitchTargetOption {
   instanceId: string;
@@ -54,7 +56,9 @@ interface ProviderSwitchStoreState {
 }
 
 // Monotonic per-thread request counter guarding against stale preview responses.
-const previewSeqByThread = new Map<string, number>();
+const previewSeqByThread = new LRUCache<string, number>({
+  max: MAX_CACHED_THREADS,
+});
 
 // Fetches and stores a fresh `ProviderSwitchPreview` for the active pending draft on `threadId`.
 async function refreshDraftPreview(
@@ -136,25 +140,34 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
     async startSwitch(threadId, target, options) {
       const carryContext = options?.carryContext ?? true;
       const isRepairMode = options?.isRepairMode ?? false;
-      set((state) => ({
-        draftsByThread: {
-          ...state.draftsByThread,
-          [threadId]: {
-            targetInstanceId: target.instanceId,
-            targetDisplayName: target.displayName,
-            targetProvider: target.provider,
-            targetModelId: target.defaultModelId ?? null,
-            targetReasoningEffort: null,
-            carryContext,
-            isRepairMode,
-            preview: null,
-            loadingPreview: true,
-            previewError: null,
-            committing: false,
-            commitError: null,
+      set((state) => {
+        const nextDrafts = { ...state.draftsByThread };
+        delete nextDrafts[threadId];
+        const keys = Object.keys(nextDrafts);
+        while (keys.length >= MAX_CACHED_THREADS) {
+          const oldest = keys.shift();
+          if (oldest !== undefined) delete nextDrafts[oldest];
+        }
+        return {
+          draftsByThread: {
+            ...nextDrafts,
+            [threadId]: {
+              targetInstanceId: target.instanceId,
+              targetDisplayName: target.displayName,
+              targetProvider: target.provider,
+              targetModelId: target.defaultModelId ?? null,
+              targetReasoningEffort: null,
+              carryContext,
+              isRepairMode,
+              preview: null,
+              loadingPreview: true,
+              previewError: null,
+              committing: false,
+              commitError: null,
+            },
           },
-        },
-      }));
+        };
+      });
       await refreshDraftPreview(threadId, set, get);
     },
 

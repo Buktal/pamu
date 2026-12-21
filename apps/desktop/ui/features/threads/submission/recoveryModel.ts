@@ -1,6 +1,6 @@
 /**
  * Pure recovery-state helpers for post-restart interrupted turns and safe explicit continuation prompts.
- * Mirrored interruption reasons originate from core/src/storage/mod.rs as the single source of truth.
+ * Mirrored interruption reasons originate from core/runtime/src/storage/mod.rs as the single source of truth.
  */
 import {
   INTERRUPTED_BY_EXIT_REASON,
@@ -21,7 +21,7 @@ export {
   INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
 };
 
-/** Safe continuation prompt modeled on T3 Code's RestartContinuation.ts::CONTINUE_PROMPT. */
+/** Safe continuation prompt emitted when resuming an interrupted turn after exit or restart. */
 export const RESTART_CONTINUATION_PROMPT =
   "Continue where you left off. Your last turn was cut short when Pamu exited or restarted, so a command or other action it started may have finished or may still be running. Before repeating anything that changes state, verify whether it already took effect; if you cannot tell, say so instead of repeating it.";
 
@@ -96,8 +96,8 @@ export function findPendingThreadRecovery(params: {
     isUnstartedInterruption(latestTurn.error);
   const previousStatus: TurnStatus =
     reconciled?.previousStatus ?? (unstarted ? "starting" : "running");
-  // Like T3 Code's rewindUnacceptedRuns, a turn stuck in `starting` without output never confirmed
-  // provider receipt (even on turn 2+ of an existing session), so resending the original prompt is safer.
+  // A turn stuck in `starting` without output never confirmed provider receipt (even on turn 2+
+  // of an existing session), so resending the original prompt is safer.
   const wasNeverStarted = unstarted && latestTurn.response.length === 0;
   const resumePrompt = wasNeverStarted
     ? latestTurn.prompt
