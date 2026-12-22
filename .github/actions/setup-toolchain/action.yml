@@ -1,0 +1,51 @@
+name: Setup locked toolchain
+description: Installs locked mise tools and/or the pinned Rust toolchain without configuring Rust or Bun caches.
+inputs:
+  mise-tools:
+    description: Space-separated mise tool names to install from mise.toml/mise.lock (empty skips mise).
+    required: false
+    default: ""
+  mise-cache:
+    description: Whether to cache mise downloads (disable for privileged release jobs).
+    required: false
+    default: "true"
+  rust:
+    description: Whether to install the Rust toolchain declared in rust-toolchain.toml.
+    required: false
+    default: "false"
+  rust-components:
+    description: Optional comma-separated rustup components.
+    required: false
+    default: ""
+  rust-targets:
+    description: Optional comma-separated rustup target triples.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Setup locked mise tools
+      if: inputs.mise-tools != ''
+      uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      env:
+        MISE_LOCKED: "1"
+      with:
+        version: "2026.12.15"
+        install_args: ${{ inputs.mise-tools }}
+        cache: ${{ inputs.mise-cache == 'true' }}
+    - name: Read locked Rust toolchain channel
+      id: rust-toolchain
+      if: inputs.rust == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        channel="$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' | head -n 1)"
+        test -n "$channel"
+        echo "channel=$channel" >> "$GITHUB_OUTPUT"
+    - name: Install locked Rust toolchain
+      if: inputs.rust == 'true'
+      uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+      with:
+        toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+        components: ${{ inputs.rust-components }}
+        targets: ${{ inputs.rust-targets }}

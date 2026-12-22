@@ -1,5 +1,5 @@
 /**
- * Unit and synthetic fixture tests for `scripts/check-repo-invariants.mjs` covering all 7
+ * Unit and synthetic fixture tests for `scripts/check-repo-invariants.ts` covering all 7
  * repository-level meta-invariants (positive and negative cases) plus self-cap enforcement.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -8,10 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import {
   checkCargoGraph,
+  loadWorkspaceCargoPackages,
   MAX_DIR_FILES,
   MAX_PROD_LINES,
   runRepoInvariantsCheck,
-} from "#scripts/check-repo-invariants.mjs";
+} from "#scripts/check-repo-invariants.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const tempDirs: string[] = [];
@@ -38,16 +39,20 @@ function writeFixture(
 // Builds a valid baseline Cargo workspace package list matching Pamu's architecture.
 function validCargoPackages() {
   return [
+    { name: "pamu-platform", dependencies: [] },
     { name: "pamu-provider-api", dependencies: [] },
     {
       name: "pamu-adapter-support",
-      dependencies: [{ name: "pamu-provider-api", kind: null }],
+      dependencies: [
+        { name: "pamu-platform", kind: null },
+        { name: "pamu-provider-api", kind: null },
+      ],
     },
     {
       name: "pamu-agent-runtime",
       dependencies: [
+        { name: "pamu-platform", kind: null },
         { name: "pamu-provider-api", kind: null },
-        { name: "pamu-adapter-support", kind: null },
       ],
     },
     {
@@ -92,6 +97,7 @@ function validCargoPackages() {
     {
       name: "pamu",
       dependencies: [
+        { name: "pamu-platform", kind: null },
         { name: "pamu-agent-runtime", kind: null },
         { name: "pamu-adapters", kind: null },
       ],
@@ -110,17 +116,19 @@ afterEach(() => {
   }
 });
 
-describe("check-repo-invariants.mjs", () => {
+describe("check-repo-invariants.ts", () => {
   test("passes on the real repository and honors self-cap and zero-typescript constraints", () => {
     const scriptPath = path.join(
       REPO_ROOT,
       "scripts",
-      "check-repo-invariants.mjs",
+      "check-repo-invariants.ts",
     );
     const source = fs.readFileSync(scriptPath, "utf8");
     const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
-    expect(lineCount).toBeLessThanOrEqual(240);
+    expect(lineCount).toBeLessThanOrEqual(350);
     expect(source).not.toMatch(/from\s+["']typescript["']/);
+    expect(source).not.toMatch(/execFileSync\(\s*["']cargo["']/);
+    expect(source).not.toContain("cargo metadata");
 
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);
     expect(violations).toEqual([]);
@@ -222,30 +230,64 @@ describe("check-repo-invariants.mjs", () => {
     expect(cleanOut).toEqual([]);
 
     const broken = validCargoPackages();
-    // 1. provider-api cannot depend on any workspace crate.
-    broken[0]?.dependencies.push({ name: "pamu-adapter-support", kind: null });
-    // 2. adapter-support can only depend on provider-api.
-    broken[1]?.dependencies.push({ name: "pamu-agent-runtime", kind: null });
-    // 3. runtime cannot transitively depend on an adapter via an intermediate helper crate.
+    const pkgByName = (name: string) => {
+      const pkg = broken.find((entry) => entry.name === name);
+      if (!pkg) throw new Error(`Missing fixture package: ${name}`);
+      return pkg;
+    };
+    // 1. platform and provider-api cannot depend on any workspace crate.
+    pkgByName("pamu-platform").dependencies.push({
+      name: "pamu-provider-api",
+      kind: null,
+    });
+    pkgByName("pamu-provider-api").dependencies.push({
+      name: "pamu-adapter-support",
+      kind: null,
+    });
+    // 2. adapter-support can only depend on provider-api and platform.
+    pkgByName("pamu-adapter-support").dependencies.push({
+      name: "pamu-agent-runtime",
+      kind: null,
+    });
+    // 3. runtime cannot depend on adapter-support or transitively on a concrete adapter.
+    pkgByName("pamu-agent-runtime").dependencies.push({
+      name: "pamu-adapter-support",
+      kind: null,
+    });
     broken.push({
       name: "pamu-helper",
       dependencies: [{ name: "pamu-adapter-claude", kind: null }],
     });
-    broken[2]?.dependencies.push({ name: "pamu-helper", kind: null });
+    pkgByName("pamu-agent-runtime").dependencies.push({
+      name: "pamu-helper",
+      kind: null,
+    });
     // 4. sibling adapters cannot depend on each other (except antigravity -> acp).
-    broken[6]?.dependencies.push({ name: "pamu-adapter-acp", kind: null });
+    pkgByName("pamu-adapter-claude").dependencies.push({
+      name: "pamu-adapter-acp",
+      kind: null,
+    });
     // 5. pamu-runtime-testing is dev-only.
-    broken[8]?.dependencies.push({ name: "pamu-runtime-testing", kind: null });
+    pkgByName("pamu").dependencies.push({
+      name: "pamu-runtime-testing",
+      kind: null,
+    });
     // 6. xtask cannot be depended on by any crate.
-    broken[8]?.dependencies.push({ name: "xtask", kind: null });
+    pkgByName("pamu").dependencies.push({ name: "xtask", kind: null });
 
     const out: string[] = [];
     checkCargoGraph(broken, out);
+    expect(
+      out.some((v) => v.includes("pamu-platform -> pamu-provider-api")),
+    ).toBe(true);
     expect(
       out.some((v) => v.includes("pamu-provider-api -> pamu-adapter-support")),
     ).toBe(true);
     expect(
       out.some((v) => v.includes("pamu-adapter-support -> pamu-agent-runtime")),
+    ).toBe(true);
+    expect(
+      out.some((v) => v.includes("pamu-agent-runtime -> pamu-adapter-support")),
     ).toBe(true);
     expect(
       out.some((v) => v.includes("pamu-agent-runtime -> pamu-adapter-claude")),
@@ -330,6 +372,8 @@ describe("check-repo-invariants.mjs", () => {
         root,
         "core/adapters/bad/Cargo.toml",
         [
+          "[lints]",
+          "workspace = true",
           "[dependencies]",
           'pamu-provider-api = { path = ".." }',
           '[target."cfg(windows)".dependencies]',
@@ -380,5 +424,108 @@ describe("check-repo-invariants.mjs", () => {
     expect(
       violations.filter((v) => v.includes("apps/desktop/tsconfig.json")),
     ).toHaveLength(2);
+  });
+
+  test("enforces Cargo [lints] workspace = true, [lib] doctest = false, and pi extension TS_PROD_PREFIX", () => {
+    const root = makeTempRoot();
+    const files = [
+      writeFixture(
+        root,
+        "core/sample/Cargo.toml",
+        ['[package]\nname = "sample"\n'].join("\n"),
+      ),
+      writeFixture(root, "core/sample/src/lib.rs", "pub fn ok() {}\n"),
+      writeFixture(
+        root,
+        "core/good/Cargo.toml",
+        "[lib]\ndoctest = false\n[lints]\nworkspace = true\n",
+      ),
+      writeFixture(root, "core/good/src/lib.rs", "pub fn ok() {}\n"),
+      writeFixture(
+        root,
+        "core/adapters/pi/src/extension.test.ts",
+        "export {};\n",
+      ),
+    ];
+
+    const { violations } = runRepoInvariantsCheck(root, {
+      files,
+      cargoPackages: validCargoPackages(),
+    });
+    expect(
+      violations.some(
+        (v) =>
+          v.includes("core/sample/Cargo.toml") && v.includes("[cargo-lints]"),
+      ),
+    ).toBe(true);
+    expect(
+      violations.some(
+        (v) =>
+          v.includes("core/sample/Cargo.toml") && v.includes("[cargo-doctest]"),
+      ),
+    ).toBe(true);
+    expect(violations.some((v) => v.includes("core/good/Cargo.toml"))).toBe(
+      false,
+    );
+    expect(
+      violations.some(
+        (v) =>
+          v.includes("core/adapters/pi/src/extension.test.ts") &&
+          v.includes("[test-isolation]"),
+      ),
+    ).toBe(true);
+  });
+
+  test("loadWorkspaceCargoPackages parses workspace members, renamed deps, and target dev-dependencies without cargo", () => {
+    const root = makeTempRoot();
+    writeFixture(
+      root,
+      "Cargo.toml",
+      '[workspace]\nmembers = ["core/platform", "core/provider-api", "core/app"]\n',
+    );
+    writeFixture(
+      root,
+      "core/platform/Cargo.toml",
+      '[package]\nname = "pamu-platform"\n[target.\'cfg(windows)\'.dev-dependencies]\nrenamed_api = { package = "pamu-provider-api", workspace = true }\n',
+    );
+    writeFixture(
+      root,
+      "core/provider-api/Cargo.toml",
+      '[package]\nname = "pamu-provider-api"\n',
+    );
+    writeFixture(
+      root,
+      "core/app/Cargo.toml",
+      '[package]\nname = "pamu"\n[dependencies]\nplat = { package = "pamu-platform", workspace = true }\n',
+    );
+    const pkgs = loadWorkspaceCargoPackages(root);
+    expect(pkgs.map((p) => p.name).sort()).toEqual([
+      "pamu",
+      "pamu-platform",
+      "pamu-provider-api",
+    ]);
+    const violations: string[] = [];
+    checkCargoGraph(pkgs, violations);
+    expect(
+      violations.some((v) => v.includes("pamu-platform -> pamu-provider-api")),
+    ).toBe(true);
+  });
+
+  test("supports --no-cargo --files CLI mode for staged pre-commit checks", () => {
+    const proc = Bun.spawnSync(
+      [
+        "bun",
+        "scripts/check-repo-invariants.ts",
+        "--no-cargo",
+        "--files",
+        "README.md",
+        "package.json",
+      ],
+      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(proc.exitCode).toBe(0);
+    expect(new TextDecoder().decode(proc.stdout)).toContain(
+      "Repo invariants ok (2 files,",
+    );
   });
 });

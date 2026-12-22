@@ -9,6 +9,7 @@ fileGroups:
     - "moon.yml"
     - ".moon/**/*"
     - "mise.toml"
+    - "mise.lock"
     - ".config/lefthook.yml"
     - "commitlint.config.mjs"
     - "sgconfig.yml"
@@ -26,6 +27,7 @@ fileGroups:
     - "package.json"
     - "bun.lock"
     - "packages/tsconfig/**/*"
+    - "packages/contracts/package.json"
     - "packages/contracts/tsconfig.json"
     - "apps/desktop/package.json"
     - "apps/desktop/tsconfig*.json"
@@ -66,6 +68,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       runFromWorkspaceRoot: true
@@ -87,10 +90,10 @@ tasks:
     inputs:
       - "sgconfig.yml"
       - ".config/ast-grep/rules/**/*"
-      - "DESIGN.md"
       - "apps/desktop/ui/**/*.{ts,tsx,css}"
       - "packages/*/src/**/*.{ts,tsx}"
-      - "scripts/**/*.{ts,js,mjs}"
+      - "core/adapters/pi/src/extension.js"
+      - "scripts/**/*.ts"
       - "!scripts/test/**/*"
       - "core/**/*.rs"
       - "apps/desktop/src-tauri/**/*.rs"
@@ -134,6 +137,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       runFromWorkspaceRoot: true
@@ -141,7 +145,7 @@ tasks:
 
   docs-links:
     description: "Validate offline relative Markdown links and heading anchors via remark."
-    command: "bunx --no-install remark --frail --no-stdout . --ignore-path .gitignore"
+    command: "bunx --no-install remark --frail --no-stdout README.md README.zh-CN.md AGENTS.md CLAUDE.md DESIGN.md GLOSSARY.md docs"
     inputs:
       - ".remarkrc.mjs"
       - "@group(docs)"
@@ -149,11 +153,25 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
+  js-audit:
+    description: "Audit npm/Bun dependencies for high or critical security advisories."
+    command: "bun audit --audit-level=high"
+    inputs:
+      - "package.json"
+      - "apps/desktop/package.json"
+      - "packages/claude-bridge/package.json"
+      - "packages/contracts/package.json"
+      - "packages/tsconfig/package.json"
+      - "bun.lock"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   repo-invariants:
     description: "Run repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
-    command: "bun scripts/check-repo-invariants.mjs"
+    command: "bun scripts/check-repo-invariants.ts"
     inputs:
-      - "scripts/check-repo-invariants.mjs"
+      - "scripts/check-repo-invariants.ts"
       - "@group(repoConfigs)"
       - "@group(tsConfigs)"
       - "@group(rustSources)"
@@ -162,6 +180,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
       - ".github/**/*"
     options:
@@ -170,9 +189,9 @@ tasks:
 
   repo-invariants-docs:
     description: "Run repository meta-invariant checks without Cargo for docs-only CI fast path."
-    command: "bun scripts/check-repo-invariants.mjs --no-cargo"
+    command: "bun scripts/check-repo-invariants.ts --no-cargo"
     inputs:
-      - "scripts/check-repo-invariants.mjs"
+      - "scripts/check-repo-invariants.ts"
       - "@group(docs)"
     options:
       runFromWorkspaceRoot: true
@@ -224,11 +243,11 @@ tasks:
 
   check-ipc-coverage:
     description: "Verify runtime lcov coverage for every generated IPC command wrapper and host event listener."
-    command: "bun scripts/check-ipc-coverage.mjs --lcov apps/desktop/.cache/coverage/lcov.info"
+    command: "bun scripts/check-ipc-coverage.ts --lcov apps/desktop/.cache/coverage/lcov.info --base apps/desktop"
     deps:
       - "desktop:test"
     inputs:
-      - "scripts/check-ipc-coverage.mjs"
+      - "scripts/check-ipc-coverage.ts"
       - "packages/contracts/bindings.ts"
       - "apps/desktop/ui/agent/bridge.ts"
       - "apps/desktop/.cache/coverage/lcov.info"
@@ -259,6 +278,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       mutex: "tsc"
@@ -276,15 +296,28 @@ tasks:
       - "apps/desktop/ui/lib/shortcuts.ts"
       - "apps/desktop/ui/lib/feedbackLinks.ts"
       - "core/runtime/src/host_contracts/settings.rs"
-      - "scripts/release/generate-release-notes.mjs"
+      - "core/runtime/src/diagnostics.rs"
+      - "core/provider-api/src/usage.rs"
+      - "core/runtime/src/git/cli.rs"
+      - "core/runtime/src/pull_requests/github_cli.rs"
+      - "core/runtime/src/terminal/model.rs"
+      - "apps/desktop/src-tauri/src/updater/service.rs"
+      - "packages/claude-bridge/src/policy.ts"
+      - ".cargo/config.toml"
+      - "xtask/src/release_signing.rs"
+      - "scripts/release/build-windows-release.ps1"
+      - "scripts/release/build-macos-release.sh"
+      - "scripts/packaging/smoke-ubuntu-package.sh"
+      - "scripts/packaging/smoke-macos-package.sh"
+      - "scripts/packaging/smoke-windows-package.ps1"
+      - "xtask/src/release_notes.rs"
+      - "scripts/release/publish-release.sh"
       - "scripts/test/markdown-ast.ts"
-      - "scripts/test/early-preview-docs.test.ts"
+      - "scripts/test/docs-invariants.test.ts"
       - "scripts/test/docs-reference-sync.test.ts"
       - "scripts/test/release-notes-and-templates.test.ts"
       - ".github/ISSUE_TEMPLATE/**/*"
-      - ".github/pull_request_template.md"
       - ".github/workflows/release.yml"
-      - ".github/actions/install-git-cliff/action.yml"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
@@ -295,6 +328,7 @@ tasks:
     inputs:
       - ".github/**/*"
       - "mise.toml"
+      - "mise.lock"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true
@@ -302,33 +336,22 @@ tasks:
 
   zizmor:
     description: "Run offline GitHub Actions security audit via zizmor."
-    command: "zizmor --offline .github/workflows"
+    command: "zizmor --offline .github"
     inputs:
       - ".github/**/*"
       - "mise.toml"
+      - "mise.lock"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  workflow-lint:
-    description: "Run actionlint and offline zizmor security audit against GitHub workflows."
-    command: "noop"
-    deps:
-      - "actionlint"
-      - "zizmor"
-    inputs: []
-    options:
-      cache: false
-      runFromWorkspaceRoot: true
-      inferInputs: false
-
   shellcheck:
     description: "Lint shell scripts under scripts/ via shellcheck."
-    command: "bun scripts/lint-shell.mjs"
+    command: "bun scripts/lint-shell.ts"
     inputs:
       - "scripts/**/*.sh"
-      - "scripts/lint-shell.mjs"
+      - "scripts/lint-shell.ts"
       - "mise.toml"
       - "moon.yml"
     options:
@@ -345,12 +368,30 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  script-lint:
-    description: "Run shellcheck and PSScriptAnalyzer across shell and PowerShell scripts."
+  automation-lint-test:
+    description: "Verify shell and PowerShell linter runners (including PS5.1 syntax compatibility)."
+    command: "bun test scripts/test/automation-linters.test.ts"
+    inputs:
+      - "scripts/test/automation-linters.test.ts"
+      - "scripts/lint-shell.ts"
+      - "scripts/lint-powershell.ps1"
+      - "scripts/**/*.sh"
+      - "scripts/**/*.ps1"
+      - "mise.toml"
+      - "moon.yml"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  automation-lint:
+    description: "Run actionlint, offline zizmor, shellcheck, PSScriptAnalyzer, and linter tests across workflows and scripts."
     command: "noop"
     deps:
+      - "actionlint"
+      - "zizmor"
       - "shellcheck"
       - "pwsh-lint"
+      - "automation-lint-test"
     inputs: []
     options:
       cache: false
@@ -370,7 +411,7 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  rust-clippy-prep:
+  tauri-resource-stubs:
     description: "Create Tauri staging resource stubs required before running workspace Clippy."
     command: 'node -e "import fs from ''node:fs''; fs.mkdirSync(''apps/desktop/.stage/providers'', { recursive: true }); fs.mkdirSync(''apps/desktop/dist'', { recursive: true }); if (!fs.existsSync(''apps/desktop/.stage/providers/claude-bridge.mjs'')) fs.writeFileSync(''apps/desktop/.stage/providers/claude-bridge.mjs'', '''');"'
     inputs: []
@@ -383,7 +424,7 @@ tasks:
     description: "Verify production Rust library and binary targets compile without dev-dependency feature unification."
     command: "cargo check --locked --workspace --lib --bins --keep-going"
     deps:
-      - "rust-clippy-prep"
+      - "tauri-resource-stubs"
     inputs:
       - "@group(rustSources)"
       - "moon.yml"
@@ -400,7 +441,7 @@ tasks:
     description: "Run single-pass workspace Clippy across all targets with warnings denied."
     command: "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings"
     deps:
-      - "rust-clippy-prep"
+      - "tauri-resource-stubs"
     inputs:
       - "@group(rustSources)"
       - "moon.yml"
@@ -420,6 +461,7 @@ tasks:
       - "claude-bridge:build"
     inputs:
       - "@group(rustSources)"
+      - ".config/cliff.toml"
       - "moon.yml"
       - ".moon/**/*"
       - "docker/ci.Dockerfile"
@@ -436,7 +478,7 @@ tasks:
     description: "Regenerate TypeScript bindings in `packages/contracts` from Rust single source via tauri-specta v2."
     command: "cargo test --locked -p pamu --lib export_contracts"
     deps:
-      - "rust-clippy-prep"
+      - "tauri-resource-stubs"
     inputs:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -469,8 +511,31 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  ci:
-    description: "Run the full workspace verification pipeline (static, contracts, TS, and Rust)."
+  scripts-test:
+    description: "Run repository automation, release, structure, and path-anchoring tests."
+    command: 'bun test --path-ignore-patterns "**/automation-linters.test.ts" scripts/test'
+    deps:
+      - "claude-bridge:build"
+    inputs:
+      - "scripts/**/*"
+      - "@group(repoConfigs)"
+      - "@group(tsConfigs)"
+      - "@group(rustSources)"
+      - "@group(docs)"
+      - "@group(contracts)"
+      - "biome.json"
+      - ".config/cliff.toml"
+      - ".github/**/*"
+      - "apps/desktop/components.json"
+      - "apps/desktop/src-tauri/tauri*.conf.json"
+      - "apps/desktop/ui/lib/shortcuts.ts"
+      - "apps/desktop/ui/lib/feedbackLinks.ts"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  check-all:
+    description: "Run the full workspace verification pipeline (static, automation, contracts, TS, and Rust)."
     command: "noop"
     deps:
       - "lint"
@@ -478,16 +543,17 @@ tasks:
       - "depcruise"
       - "knip"
       - "docs-links"
+      - "js-audit"
       - "repo-invariants"
       - "check-ipc-coverage"
-      - "script-lint"
+      - "automation-lint"
       - "rust-fmt"
       - "rust-deps"
       - "contracts-check"
       - "typecheck"
       - "claude-bridge:test"
       - "desktop:test"
-      - "scripts:test"
+      - "scripts-test"
       - "rust-check-prod"
       - "rust-clippy"
       - "rust-test"

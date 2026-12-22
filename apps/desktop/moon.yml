@@ -61,9 +61,10 @@ tasks:
 
   test:
     description: "Run desktop frontend TypeScript unit and UI tests and emit lcov coverage for IPC checks."
-    command: "bun test --coverage --coverage-reporter=lcov --coverage-dir=apps/desktop/.cache/coverage apps/desktop/test"
+    command: "bun test --coverage --coverage-reporter=lcov --coverage-dir=.cache/coverage test"
     inputs:
       - "package.json"
+      - "bunfig.toml"
       - "tsconfig.json"
       - "tsconfig.test.json"
       - "ui/**/*"
@@ -74,5 +75,5 @@ tasks:
     outputs:
       - ".cache/coverage/lcov.info"
     options:
-      runFromWorkspaceRoot: true
+      runFromWorkspaceRoot: false
       inferInputs: false

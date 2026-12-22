@@ -5,6 +5,8 @@
 //! (`failure`), reasoning effort normalization (`reasoning`), attachment encoding (`attachments`),
 //! auth-file scanning (`auth`), and tool payload presentation (`tools`).
 
+#![forbid(unsafe_code)]
+
 pub mod attachments;
 pub mod auth;
 pub mod failure;

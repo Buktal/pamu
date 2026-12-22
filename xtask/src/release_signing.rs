@@ -1,0 +1,415 @@
+//! Fail-closed preflight validator for release signing credentials, explicit OS signing toggles,
+//! Tauri updater public key validity, and workspace release version alignment.
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
+use minisign_verify::PublicKey;
+use serde_json::Value as JsonValue;
+use toml::Value as TomlValue;
+
+use crate::cli::{CheckReleaseSigningCliArgs, ReleaseSigningMode};
+
+const WINDOWS_PFX_KEYS: [&str; 2] = ["WINDOWS_CERTIFICATE", "WINDOWS_CERTIFICATE_PASSWORD"];
+const WINDOWS_THUMBPRINT_KEYS: [&str; 1] = ["WINDOWS_CERT_THUMBPRINT"];
+const WINDOWS_AZURE_KEYS: [&str; 6] = [
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_TRUSTED_SIGNING_ENDPOINT",
+    "AZURE_TRUSTED_SIGNING_ACCOUNT_NAME",
+    "AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME",
+];
+
+const MAC_SIGN_KEYS: [&str; 3] = [
+    "APPLE_CERTIFICATE",
+    "APPLE_CERTIFICATE_PASSWORD",
+    "APPLE_SIGNING_IDENTITY",
+];
+const MAC_ASC_API_KEYS: [&str; 3] = ["APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"];
+const MAC_APPLE_ID_KEYS: [&str; 3] = ["APPLE_ID", "APPLE_PASSWORD", "APPLE_TEAM_ID"];
+
+/// Validated updater signing summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdaterSigningSummary {
+    pub enabled: bool,
+    pub has_private_key: bool,
+    pub has_password: bool,
+    pub pubkey_valid: bool,
+}
+
+/// Validated Windows Authenticode signing summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowsSigningSummary {
+    pub enabled: bool,
+    pub mode: &'static str,
+    pub provider: Option<&'static str>,
+}
+
+/// Validated macOS Developer ID signing and notarization summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacosSigningSummary {
+    pub enabled: bool,
+    pub mode: &'static str,
+    pub notarization_provider: Option<&'static str>,
+}
+
+/// Aggregated signing preflight summary across updater, Windows, and macOS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseSigningSummary {
+    pub updater: UpdaterSigningSummary,
+    pub windows: WindowsSigningSummary,
+    pub macos: MacosSigningSummary,
+}
+
+/// Manifest versions checked against the expected release SemVer string.
+#[derive(Clone, Debug)]
+pub struct VersionAlignmentInput<'a> {
+    pub expected_version: &'a str,
+    pub root_package_version: Option<&'a str>,
+    pub desktop_package_version: Option<&'a str>,
+    pub tauri_config_version: Option<&'a str>,
+    pub cargo_toml_text: &'a str,
+}
+
+/// Validates a SemVer 2.0.0 string without a leading `v`/`=` prefix or surrounding whitespace.
+pub(crate) fn is_valid_semver(version: &str) -> bool {
+    if version.is_empty() || version != version.trim() || version.starts_with(['v', 'V', '=']) {
+        return false;
+    }
+    semver::Version::parse(version).is_ok()
+}
+
+/// Returns true when `key` is present in `env` and non-blank after trimming.
+fn has_env_value(env: &HashMap<String, String>, key: &str) -> bool {
+    env.get(key).is_some_and(|value| !value.trim().is_empty())
+}
+
+/// Lists missing keys from a required credential group.
+fn list_missing_keys<'a>(env: &HashMap<String, String>, keys: &[&'a str]) -> Vec<&'a str> {
+    keys.iter()
+        .copied()
+        .filter(|key| !has_env_value(env, key))
+        .collect()
+}
+
+/// Parses an explicit release toggle accepting only unset, `""`, `"0"`, or `"1"`.
+pub fn parse_explicit_boolean_flag(
+    env: &HashMap<String, String>,
+    name: &str,
+) -> Result<bool, String> {
+    let Some(raw) = env.get(name) else {
+        return Ok(false);
+    };
+    match raw.trim() {
+        "" | "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!(
+            "Invalid value \"{raw}\" for {name}. Expected unset, \"\", \"0\", or \"1\"."
+        )),
+    }
+}
+
+/// Validates a base64-wrapped minisign Ed25519 public key configured for Tauri v2 updater.
+pub fn validate_tauri_pubkey(raw_pubkey: &str) -> Result<(), String> {
+    if raw_pubkey.trim().is_empty() {
+        return Err("tauri.conf.json plugins.updater.pubkey is missing or empty".to_string());
+    }
+    let normalized: String = raw_pubkey
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    let decoded_bytes = BASE64_STANDARD
+        .decode(&normalized)
+        .map_err(|_| "tauri.conf.json plugins.updater.pubkey is not valid base64".to_string())?;
+    let decoded = String::from_utf8(decoded_bytes).map_err(|_| {
+        "tauri.conf.json plugins.updater.pubkey must decode to a minisign public key block"
+            .to_string()
+    })?;
+    PublicKey::decode(decoded.trim())
+        .map(|_| ())
+        .map_err(|err| format!("tauri.conf.json plugins.updater.pubkey is invalid: {err}"))
+}
+
+/// Extracts `[package].version` from a `Cargo.toml` string.
+fn extract_cargo_package_version(cargo_toml_text: &str) -> Option<String> {
+    let parsed: TomlValue = toml::from_str(cargo_toml_text).ok()?;
+    let version = parsed.get("package")?.get("version")?.as_str()?;
+    Some(version.trim().to_string())
+}
+
+/// Verifies that `expected_version` matches all workspace and desktop release manifests.
+pub fn validate_release_version_alignment(input: &VersionAlignmentInput<'_>) -> Vec<String> {
+    if !is_valid_semver(input.expected_version) {
+        return vec![format!(
+            "Expected release version \"{}\" is not a valid SemVer string (without leading \"v\")",
+            input.expected_version
+        )];
+    }
+    let cargo_version = extract_cargo_package_version(input.cargo_toml_text);
+    let checks = [
+        ("package.json", input.root_package_version),
+        ("apps/desktop/package.json", input.desktop_package_version),
+        (
+            "apps/desktop/src-tauri/tauri.conf.json",
+            input.tauri_config_version,
+        ),
+        (
+            "apps/desktop/src-tauri/Cargo.toml",
+            cargo_version.as_deref(),
+        ),
+    ];
+    checks
+        .into_iter()
+        .filter_map(|(label, actual)| {
+            if actual == Some(input.expected_version) {
+                None
+            } else {
+                Some(format!(
+                    "Version mismatch in {label}: expected \"{}\", found \"{}\"",
+                    input.expected_version,
+                    actual.unwrap_or("<missing>")
+                ))
+            }
+        })
+        .collect()
+}
+
+/// Resolves optional Windows Authenticode signing credentials when enabled.
+fn validate_windows_section(
+    env: &HashMap<String, String>,
+    enabled: bool,
+    errors: &mut Vec<String>,
+) -> WindowsSigningSummary {
+    if !enabled {
+        return WindowsSigningSummary {
+            enabled: false,
+            mode: "unsigned-preview",
+            provider: None,
+        };
+    }
+    let profiles: [(&'static str, &[&str]); 3] = [
+        ("pfx", &WINDOWS_PFX_KEYS),
+        ("thumbprint", &WINDOWS_THUMBPRINT_KEYS),
+        ("azure-trusted-signing", &WINDOWS_AZURE_KEYS),
+    ];
+    for (name, keys) in profiles {
+        if list_missing_keys(env, keys).is_empty() {
+            return WindowsSigningSummary {
+                enabled: true,
+                mode: "signed",
+                provider: Some(name),
+            };
+        }
+    }
+    let detail = profiles
+        .iter()
+        .map(|(name, keys)| {
+            format!(
+                "{name} (missing: {})",
+                list_missing_keys(env, keys).join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    errors.push(format!(
+        "PAMU_ENABLE_WINDOWS_SIGN=1 requires a complete Windows Authenticode credential set: {detail}"
+    ));
+    WindowsSigningSummary {
+        enabled: false,
+        mode: "unsigned-preview",
+        provider: None,
+    }
+}
+
+/// Resolves optional macOS signing and notarization credentials when enabled.
+fn validate_mac_section(
+    env: &HashMap<String, String>,
+    enabled: bool,
+    errors: &mut Vec<String>,
+) -> MacosSigningSummary {
+    if !enabled {
+        return MacosSigningSummary {
+            enabled: false,
+            mode: "unsigned-preview",
+            notarization_provider: None,
+        };
+    }
+    let missing_sign = list_missing_keys(env, &MAC_SIGN_KEYS);
+    if !missing_sign.is_empty() {
+        errors.push(format!(
+            "PAMU_ENABLE_MAC_SIGN=1 requires macOS signing credentials (missing: {})",
+            missing_sign.join(", ")
+        ));
+    }
+    let missing_asc = list_missing_keys(env, &MAC_ASC_API_KEYS);
+    let missing_apple_id = list_missing_keys(env, &MAC_APPLE_ID_KEYS);
+    let notarization_provider = if missing_asc.is_empty() {
+        Some("app-store-connect-api")
+    } else if missing_apple_id.is_empty() {
+        Some("apple-id")
+    } else {
+        errors.push(format!(
+            "PAMU_ENABLE_MAC_SIGN=1 requires complete Apple notarization credentials: app-store-connect-api (missing: {}) or apple-id (missing: {})",
+            missing_asc.join(", "),
+            missing_apple_id.join(", ")
+        ));
+        None
+    };
+    if missing_sign.is_empty() && notarization_provider.is_some() {
+        MacosSigningSummary {
+            enabled: true,
+            mode: "signed-and-notarized",
+            notarization_provider,
+        }
+    } else {
+        MacosSigningSummary {
+            enabled: false,
+            mode: "unsigned-preview",
+            notarization_provider: None,
+        }
+    }
+}
+
+/// Validates release signing flags, credentials, and Tauri updater public key configuration.
+pub fn validate_release_signing(
+    mode: ReleaseSigningMode,
+    env: &HashMap<String, String>,
+    tauri_config: &JsonValue,
+) -> (Vec<String>, ReleaseSigningSummary) {
+    let mut errors = Vec::new();
+    let windows_enabled = parse_explicit_boolean_flag(env, "PAMU_ENABLE_WINDOWS_SIGN")
+        .unwrap_or_else(|err| {
+            errors.push(err);
+            false
+        });
+    let mac_enabled =
+        parse_explicit_boolean_flag(env, "PAMU_ENABLE_MAC_SIGN").unwrap_or_else(|err| {
+            errors.push(err);
+            false
+        });
+    let raw_pubkey = tauri_config
+        .pointer("/plugins/updater/pubkey")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let pubkey_check = validate_tauri_pubkey(raw_pubkey);
+    let has_private_key = has_env_value(env, "TAURI_SIGNING_PRIVATE_KEY");
+    let updater = UpdaterSigningSummary {
+        enabled: mode == ReleaseSigningMode::Release || has_private_key,
+        has_private_key,
+        has_password: has_env_value(env, "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"),
+        pubkey_valid: pubkey_check.is_ok(),
+    };
+    if mode == ReleaseSigningMode::Release {
+        if !has_private_key {
+            errors.push(
+                "TAURI_SIGNING_PRIVATE_KEY is required in release mode to generate Ed25519 updater signatures."
+                    .to_string(),
+            );
+        }
+        if let Err(reason) = pubkey_check {
+            errors.push(reason);
+        }
+    }
+    let windows = validate_windows_section(env, windows_enabled, &mut errors);
+    let macos = validate_mac_section(env, mac_enabled, &mut errors);
+    (
+        errors,
+        ReleaseSigningSummary {
+            updater,
+            windows,
+            macos,
+        },
+    )
+}
+
+/// Reads and parses a JSON file with contextual error reporting.
+fn read_json_file(path: &Path) -> Result<JsonValue, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+    serde_json::from_str(&raw).map_err(|err| format!("Failed to parse {}: {err}", path.display()))
+}
+
+/// Resolves manifest paths anchored to `tauri_config` when nested under `apps/desktop/src-tauri/`.
+fn resolve_manifest_paths(tauri_config: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    if let Some(src_tauri_dir) = tauri_config.parent()
+        && src_tauri_dir.file_name().is_some_and(|n| n == "src-tauri")
+        && let Some(desktop_dir) = src_tauri_dir.parent()
+        && desktop_dir.file_name().is_some_and(|n| n == "desktop")
+        && let Some(apps_dir) = desktop_dir.parent()
+        && apps_dir.file_name().is_some_and(|n| n == "apps")
+        && let Some(repo_root) = apps_dir.parent()
+    {
+        return (
+            repo_root.join("package.json"),
+            desktop_dir.join("package.json"),
+            src_tauri_dir.join("Cargo.toml"),
+        );
+    }
+    (
+        PathBuf::from("package.json"),
+        PathBuf::from("apps/desktop/package.json"),
+        PathBuf::from("apps/desktop/src-tauri/Cargo.toml"),
+    )
+}
+
+/// Runs the `check-release-signing` CLI subcommand fail-closed.
+pub fn run_check_release_signing(flags: &CheckReleaseSigningCliArgs) -> Result<(), String> {
+    let tauri_config = read_json_file(&flags.tauri_config)?;
+    let env: HashMap<String, String> = std::env::vars().collect();
+    let (mut errors, summary) = validate_release_signing(flags.mode, &env, &tauri_config);
+
+    if let Some(expected_version) = flags.expected_version.as_deref() {
+        let (root_pkg_path, desktop_pkg_path, cargo_toml_path) =
+            resolve_manifest_paths(&flags.tauri_config);
+        let root_pkg = read_json_file(&root_pkg_path)?;
+        let desktop_pkg = read_json_file(&desktop_pkg_path)?;
+        let cargo_toml_text = fs::read_to_string(&cargo_toml_path)
+            .map_err(|err| format!("Failed to read {}: {err}", cargo_toml_path.display()))?;
+        let version_errors = validate_release_version_alignment(&VersionAlignmentInput {
+            expected_version,
+            root_package_version: root_pkg.get("version").and_then(JsonValue::as_str),
+            desktop_package_version: desktop_pkg.get("version").and_then(JsonValue::as_str),
+            tauri_config_version: tauri_config.get("version").and_then(JsonValue::as_str),
+            cargo_toml_text: &cargo_toml_text,
+        });
+        errors.extend(version_errors);
+    }
+
+    if !errors.is_empty() {
+        let formatted = errors
+            .iter()
+            .map(|error| format!("  - {error}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(format!("Release signing preflight failed:\n{formatted}"));
+    }
+
+    println!(
+        "Release signing preflight passed (mode={}):\n  - Tauri Ed25519 updater signing: {} (pubkey valid={})\n  - Windows Authenticode signing: {}{}\n  - macOS Developer ID signing & notarization: {}{}",
+        flags.mode.as_str(),
+        if summary.updater.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        summary.updater.pubkey_valid,
+        summary.windows.mode,
+        summary
+            .windows
+            .provider
+            .map(|p| format!(" ({p})"))
+            .unwrap_or_default(),
+        summary.macos.mode,
+        summary
+            .macos
+            .notarization_provider
+            .map(|p| format!(" ({p})"))
+            .unwrap_or_default(),
+    );
+    Ok(())
+}

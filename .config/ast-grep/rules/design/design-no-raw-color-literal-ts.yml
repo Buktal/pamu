@@ -1,0 +1,18 @@
+id: design-no-raw-color-literal-ts
+language: typescript
+severity: error
+message: "Raw color literal (#hex, oklch, oklab, lab, lch, hwb, color, rgb/rgba, hsl/hsla) is forbidden in cn()/cva() calls (DESIGN.md); use semantic CSS tokens."
+files:
+  - "apps/desktop/ui/**/*.ts"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+rule:
+  all:
+    - kind: string_fragment
+    - inside:
+        stopBy: end
+        kind: call_expression
+        has:
+          field: function
+          regex: "^(cn|cva)$"
+    - regex: "(?:^|[\\s(,:_\\[])(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:$|[\\s),;_\\]/!])|(?:oklch|oklab|lab|lch|hwb|color|rgb|rgba|hsl|hsla)\\s*\\()"

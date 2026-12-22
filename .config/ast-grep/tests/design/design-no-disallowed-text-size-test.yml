@@ -1,0 +1,21 @@
+id: design-no-disallowed-text-size
+valid:
+  - |
+    const View = () => <h1 className="text-xs text-sm/5 text-base/tight text-lg text-xl text-2xl text-3xl" />;
+  - |
+    const View = () => <span className={cn("text-muted-foreground text-sm")} />;
+  - |
+    const doc = "Avoid text-4xl and text-[13px] in UI";
+invalid:
+  - |
+    const View = () => <h1 className="text-4xl font-semibold" />;
+  - |
+    const View = () => <h1 className="text-4xl/tight font-semibold" />;
+  - |
+    const View = () => <span className="hover:text-[13px]/5" />;
+  - |
+    const View = () => <span className="text-[11px]!" />;
+  - |
+    const View = () => <span className={cn("text-ui-body/4")} />;
+  - |
+    const View = ({ extra }: { extra: string }) => <div contentClassName={`text-4xl ${extra}`} />;

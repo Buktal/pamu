@@ -1,0 +1,10 @@
+id: ui-index-no-class-or-enum-ts
+valid:
+  - |
+    export { buildState } from "./state";
+    export type { PanelProps } from "./Panel";
+invalid:
+  - |
+    export class FeatureController {}
+  - |
+    export enum FeatureMode { Idle = "idle" }

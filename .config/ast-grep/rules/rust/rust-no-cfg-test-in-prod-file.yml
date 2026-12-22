@@ -1,0 +1,27 @@
+id: rust-no-cfg-test-in-prod-file
+language: rust
+severity: error
+message: "Production Rust files must not contain #[cfg(...test...)], #[cfg_attr(...test...)], or cfg!(...test...); place unit tests in a sibling tests.rs declared from mod.rs or lib.rs."
+files:
+  - "core/*/src/**/*.rs"
+  - "core/*/*/src/**/*.rs"
+  - "apps/desktop/src-tauri/src/**/*.rs"
+  - "xtask/src/**/*.rs"
+ignores:
+  - "**/mod.rs"
+  - "**/lib.rs"
+  - "**/tests.rs"
+rule:
+  any:
+    - kind: attribute_item
+      regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+    - kind: inner_attribute_item
+      regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+    - kind: macro_invocation
+      all:
+        - has:
+            field: macro
+            regex: "^cfg$"
+        - has:
+            kind: token_tree
+            regex: "\\btest\\b"

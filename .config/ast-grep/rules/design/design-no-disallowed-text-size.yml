@@ -1,0 +1,28 @@
+id: design-no-disallowed-text-size
+language: tsx
+severity: error
+message: "Disallowed text size utility in hand-written UI (DESIGN.md); use controlled scale text-{xs..3xl} only."
+files:
+  - "apps/desktop/ui/**/*.tsx"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+utils:
+  in-class-context:
+    any:
+      - inside:
+          stopBy: end
+          kind: jsx_attribute
+          has:
+            kind: property_identifier
+            regex: "^(?:className|[a-z][A-Za-z0-9]*ClassName)$"
+      - inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: "^(cn|cva)$"
+rule:
+  all:
+    - kind: string_fragment
+    - matches: in-class-context
+    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*!?(?:text-[4-9]xl|text-\\[[^\\]]+\\]|text-ui-[a-z0-9-]+)(?:/[a-z0-9\\[\\].-]+)?!?(?:\\s|$)"

@@ -2,8 +2,7 @@
   "extends": "@pamu/tsconfig/base.json",
   "compilerOptions": {
     "lib": ["ES2022"],
-    "types": ["@types/bun"],
-    "allowJs": true
+    "types": ["@types/bun"]
   },
   "references": [
     {
@@ -13,5 +12,5 @@
       "path": "../apps/desktop"
     }
   ],
-  "include": ["./**/*.ts", "./**/*.mjs"]
+  "include": ["./**/*.ts"]
 }

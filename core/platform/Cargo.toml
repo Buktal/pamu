@@ -20,7 +20,6 @@ semver = { workspace = true }
 serde = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
-url = { workspace = true }
 which = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

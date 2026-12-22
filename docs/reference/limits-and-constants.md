@@ -6,7 +6,10 @@
 
 | 域                    | 常量 / 项                                                                                                                                                                        | 值                                                 |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| **实例与设置**        | `MAX_PROVIDER_INSTANCES`                                                                                                                                                         | `64`                                               |
+| **实例与设置**        | `CURRENT_SETTINGS_VERSION` / `MAX_PROVIDER_INSTANCES`                                                                                                                            | `5` / `64`                                         |
+|                       | `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT`                                                                                                        | `100` / `80` / `150` %                             |
+|                       | `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`                                                                                                                 | `14` / `12` / `20` px                              |
+|                       | `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`                                                                                                           | `13` / `12` / `20` px                              |
 |                       | `MAX_DISABLED_USER_SKILLS` / `MAX_EXTERNAL_EDITOR_CHARS`                                                                                                                         | `256` / `512` 字符                                 |
 |                       | `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`                                                                                                                      | `1024` / `1024` 字符                               |
 |                       | `MAX_CONNECTION_NOTICES`                                                                                                                                                         | `16`                                               |
@@ -20,7 +23,7 @@
 | **工作区与 Worktree** | `WORKSPACE_DIR_MAX_ENTRIES` / `WORKSPACE_PREVIEW_MAX_BYTES` / `MAX_WATCHED_DIRS`                                                                                                 | `2,000` / `8 MiB` / `64`                           |
 |                       | `WORKTREE_CREATE_TIMEOUT_SECS` / `MAX_PREVIOUS_WORKTREE_DIRS`                                                                                                                    | `120 s` / `16`                                     |
 | **检查点**            | `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                                                                                                                | `5 s` / `30 s`                                     |
-|                       | `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY` / `CHECKPOINT_DIFF_MAX_BYTES`                                                                                      | `64` / `500` / `8 MiB`                             |
+|                       | `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY` / `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                                                 | `64` / `500` / `8 MiB` / `"\n\n[truncated]"`       |
 | **Git 推送与 PR**     | `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS`                                                                                             | `300 s` / `2 MiB` / `50`                           |
 |                       | `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                                                                                                                   | `30 s` / `4`                                       |
 |                       | `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                                                                                                                       | `128` / `60 s`                                     |
@@ -53,11 +56,12 @@
 
 ## 默认远端端点
 
-| 用途         | URL                                                                    |
-| ------------ | ---------------------------------------------------------------------- |
-| ACP Registry | `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json` |
-| 模型定价目录 | `https://models.dev/api.json`                                          |
-| 发布下载页   | `https://github.com/Buktal/pamu/releases/latest`                       |
+| 用途         | 常量 / URL                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| ACP Registry | `ACP_REGISTRY_URL`：`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json` |
+| ACP 图标前缀 | `ACP_REGISTRY_ICON_PREFIX`：`https://cdn.agentclientprotocol.com/`                         |
+| 模型定价目录 | `DEFAULT_PRICING_CATALOG_URL`：`https://models.dev/api.json`                               |
+| 发布下载页   | `DEFAULT_RELEASES_PAGE_URL`：`https://github.com/Buktal/pamu/releases/latest`              |
 
 ## Provider 默认强调色与静态能力基线
 

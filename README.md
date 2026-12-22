@@ -77,7 +77,7 @@ bun run tauri dev
 
 ```sh
 # Run the full local CI verification suite (lint, design tokens, structure rules, contracts, TS/Rust tests)
-bun run check:ci
+bun run check:all
 
 # Or run individual verification commands:
 bun run build:claude

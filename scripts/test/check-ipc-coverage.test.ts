@@ -1,5 +1,5 @@
 /**
- * Unit tests for the runtime IPC wrapper & event coverage gate (`scripts/check-ipc-coverage.mjs`).
+ * Unit tests for the runtime IPC wrapper & event coverage gate (`scripts/check-ipc-coverage.ts`).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -9,7 +9,7 @@ import {
   extractGeneratedCommands,
   extractGeneratedEvents,
   parseFileLineHits,
-} from "#scripts/check-ipc-coverage.mjs";
+} from "#scripts/check-ipc-coverage.ts";
 
 const SAMPLE_BINDINGS = [
   "// Auto-generated",
@@ -133,5 +133,24 @@ describe("check-ipc-coverage", () => {
         SAMPLE_BRIDGE,
       ).violations[0]?.rule,
     ).toBe("ipc-coverage-missing-lcov-record");
+  });
+
+  test("resolves project-relative lcov SF entries against lcovBaseDir", () => {
+    const projectRelativeLcov = SAMPLE_LCOV.replace(
+      "SF:packages\\contracts\\bindings.ts",
+      "SF:..\\..\\packages\\contracts\\bindings.ts",
+    ).replace(
+      "SF:apps\\desktop\\ui\\agent\\bridge.ts",
+      "SF:ui\\agent\\bridge.ts",
+    );
+    const result = checkIpcWrapperCoverage(
+      SAMPLE_BINDINGS,
+      projectRelativeLcov,
+      SAMPLE_BRIDGE,
+      "apps/desktop",
+    );
+    expect(result.violations).toEqual([]);
+    expect(result.covered).toBe(2);
+    expect(result.coveredEvents).toBe(2);
   });
 });

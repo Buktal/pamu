@@ -1,0 +1,13 @@
+id: ts-no-unchecked-json-parse
+valid:
+  - |
+    const parsed: unknown = JSON.parse(raw);
+  - |
+    const parsed = JSON.parse(raw) as unknown;
+  - |
+    const parsed = validatePayload(JSON.parse(raw));
+invalid:
+  - |
+    const cmd = JSON.parse(line) as BridgeCommand;
+  - |
+    const input = (raw ? JSON.parse(raw) : {}) as ListInput;

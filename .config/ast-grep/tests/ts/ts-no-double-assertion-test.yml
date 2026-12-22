@@ -1,0 +1,12 @@
+id: ts-no-double-assertion
+valid:
+  - |
+    const value: unknown = input;
+    const label = String(value);
+  - |
+    const mode = raw as PermissionMode;
+invalid:
+  - |
+    const hacked = globalThis as unknown as CustomGlobal;
+  - |
+    const hacked = payload as any as TargetType;

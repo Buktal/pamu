@@ -4,7 +4,10 @@ use std::{ffi::OsString, path::PathBuf};
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 
-use crate::verify_sig;
+use crate::{collect_package, release_notes, release_signing, update_manifest, verify_sig};
+
+const DEFAULT_TAURI_CONFIG_PATH: &str = "apps/desktop/src-tauri/tauri.conf.json";
+const DEFAULT_CLIFF_CONFIG_PATH: &str = ".config/cliff.toml";
 
 /// Supported smoke database fixture categories selectable on the CLI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -14,12 +17,29 @@ pub enum SmokeDbKind {
     Corrupt,
 }
 
+/// Supported release signing preflight modes selectable on the CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ReleaseSigningMode {
+    Release,
+    Preview,
+}
+
+impl ReleaseSigningMode {
+    /// Returns the lowercase CLI label for this signing preflight mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Preview => "preview",
+        }
+    }
+}
+
 /// Top-level `cargo xtask` CLI specification.
 #[derive(Debug, Parser)]
 #[command(
     name = "xtask",
     version,
-    about = "Repository automation CLI for release verification and runtime smoke fixtures"
+    about = "Repository automation CLI for release tooling and runtime smoke fixtures"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -31,6 +51,14 @@ pub struct Cli {
 pub enum Command {
     /// Verify a release artifact against a prehashed minisign Ed25519 signature.
     VerifySig(VerifySigCliArgs),
+    /// Validate release signing flags, credentials, updater pubkey, and version alignment.
+    CheckReleaseSigning(CheckReleaseSigningCliArgs),
+    /// Collect native installers for a target and emit `SHA256SUMS` and `build.json`.
+    CollectDesktopPackage(CollectDesktopPackageCliArgs),
+    /// Build and verify a deterministic Tauri v2 `latest.json` updater manifest.
+    BuildUpdateManifest(BuildUpdateManifestCliArgs),
+    /// Generate Markdown release notes for a tag via `git-cliff`.
+    GenerateReleaseNotes(GenerateReleaseNotesCliArgs),
     /// Generate a startup smoke SQLite fixture via `pamu-agent-runtime` public APIs.
     SeedSmokeDb(SeedSmokeDbCliArgs),
 }
@@ -56,6 +84,95 @@ pub struct VerifySigCliArgs {
     /// Path to the minisign `.sig` signature file.
     #[arg(long, value_name = "PATH")]
     pub sig: PathBuf,
+}
+
+/// CLI flags for `cargo xtask check-release-signing`.
+#[derive(Debug, Args)]
+pub struct CheckReleaseSigningCliArgs {
+    /// Preflight check mode (`release` or `preview`).
+    #[arg(long, value_enum, default_value_t = ReleaseSigningMode::Release)]
+    pub mode: ReleaseSigningMode,
+    /// Path to `tauri.conf.json`.
+    #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
+    pub tauri_config: PathBuf,
+    /// Expected SemVer release version (without leading `v`) aligned across manifests.
+    #[arg(long = "expected-version", value_name = "SEMVER")]
+    pub expected_version: Option<String>,
+}
+
+/// CLI arguments for `cargo xtask collect-desktop-package`.
+#[derive(Debug, Args)]
+pub struct CollectDesktopPackageCliArgs {
+    /// Rust target triple whose bundle directory contains the built installer(s).
+    #[arg(value_name = "TARGET")]
+    pub target: String,
+    /// Comma-separated bundle formats to collect (`appimage`, `deb`, `dmg`, `nsis`).
+    #[arg(value_name = "FORMATS")]
+    pub formats: String,
+    /// Optional commit revision override (defaults to `GITHUB_SHA`).
+    #[arg(long, value_name = "SHA")]
+    pub revision: Option<String>,
+    /// Optional Cargo target directory override (defaults to `CARGO_TARGET_DIR` or `target`).
+    #[arg(long = "cargo-target-dir", value_name = "PATH")]
+    pub cargo_target_dir: Option<PathBuf>,
+    /// Path to `tauri.conf.json`.
+    #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
+    pub tauri_config: PathBuf,
+    /// Destination directory for copied installers, `SHA256SUMS`, and `build.json`.
+    #[arg(long, default_value = "desktop-package", value_name = "PATH")]
+    pub destination: PathBuf,
+}
+
+/// CLI flags for `cargo xtask build-update-manifest`.
+#[derive(Debug, Args)]
+pub struct BuildUpdateManifestCliArgs {
+    /// Release SemVer string without leading `v`.
+    #[arg(long, value_name = "SEMVER")]
+    pub version: String,
+    /// Inline release notes string (used when `--notes-file` is omitted).
+    #[arg(long, default_value = "", value_name = "TEXT")]
+    pub notes: String,
+    /// Path to Markdown release notes file.
+    #[arg(long = "notes-file", value_name = "PATH")]
+    pub notes_file: Option<PathBuf>,
+    /// ISO-8601 UTC publication timestamp (defaults to current UTC time).
+    #[arg(long = "pub-date", value_name = "RFC3339")]
+    pub pub_date: Option<String>,
+    /// HTTPS base URL hosting uploaded release assets.
+    #[arg(long = "base-url", value_name = "URL")]
+    pub base_url: String,
+    /// Directory containing per-platform subdirectories of artifacts and `.sig` files.
+    #[arg(long = "artifacts-dir", value_name = "PATH")]
+    pub artifacts_dir: PathBuf,
+    /// Destination path for `latest.json`.
+    #[arg(long, value_name = "PATH")]
+    pub output: PathBuf,
+    /// Optional destination path for combined `SHA256SUMS`.
+    #[arg(long = "checksums-output", value_name = "PATH")]
+    pub checksums_output: Option<PathBuf>,
+    /// Optional minisign public key overriding `tauri.conf.json`.
+    #[arg(long, value_name = "BASE64")]
+    pub pubkey: Option<String>,
+    /// Path to `tauri.conf.json` supplying `plugins.updater.pubkey`.
+    #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
+    pub tauri_config: PathBuf,
+}
+
+/// CLI flags for `cargo xtask generate-release-notes`.
+#[derive(Debug, Args)]
+pub struct GenerateReleaseNotesCliArgs {
+    /// Target release tag (for example `v0.1.0`).
+    #[arg(long, value_name = "TAG")]
+    pub tag: String,
+    /// Optional output file path (prints to stdout when omitted).
+    #[arg(long, value_name = "PATH")]
+    pub output: Option<PathBuf>,
+    /// Git repository root passed to `git-cliff`.
+    #[arg(long, default_value = ".", value_name = "PATH")]
+    pub repo: PathBuf,
+    /// Path to `cliff.toml`.
+    #[arg(long, default_value = DEFAULT_CLIFF_CONFIG_PATH, value_name = "PATH")]
+    pub config: PathBuf,
 }
 
 /// CLI arguments for `cargo xtask seed-smoke-db`.
@@ -100,6 +217,12 @@ where
             };
             verify_sig::verify_artifact_signature(&public_key, &flags.artifact, &flags.sig)
         }
+        Command::CheckReleaseSigning(flags) => release_signing::run_check_release_signing(&flags),
+        Command::CollectDesktopPackage(flags) => {
+            collect_package::run_collect_desktop_package(&flags)
+        }
+        Command::BuildUpdateManifest(flags) => update_manifest::run_build_update_manifest(&flags),
+        Command::GenerateReleaseNotes(flags) => release_notes::run_generate_release_notes(&flags),
         Command::SeedSmokeDb(flags) => run_seed_smoke_db(flags),
     }
 }

@@ -5,6 +5,7 @@
  * the legacy `typescript` JS compiler API.
  */
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -90,6 +91,75 @@ function resolveArchitecturePath(candidate: string): string | null {
     return join(REPO_ROOT, "core/runtime/src", trimmed);
   }
   return null;
+}
+
+// Scans tracked and untracked non-ignored production/automation files for PAMU_* env vars.
+function collectWorkspacePamuEnvVars(): string[] {
+  const internalVars = new Set([
+    "PAMU_CLAUDE_SETTING_SOURCES",
+    "PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE",
+    "PAMU_CLAUDE_MCP_SERVERS_JSON",
+    "PAMU_PI_WORKSPACE",
+    "PAMU_PI_PERMISSION_MODE",
+    "PAMU_IMPORT_ARG_SECRET",
+  ]);
+  const rootPrefixes = [
+    "core/",
+    "apps/",
+    "packages/",
+    "scripts/",
+    ".github/workflows/",
+    "xtask/",
+    ".cargo/config.toml",
+  ];
+  const files = execFileSync(
+    "git",
+    ["ls-files", "-co", "--exclude-standard", "-z"],
+    { cwd: REPO_ROOT, encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(Boolean);
+  const found = new Set<string>();
+  const addMatches = (text: string, re: RegExp) => {
+    for (const match of text.matchAll(re)) {
+      const name = match[1];
+      if (name && !internalVars.has(name)) found.add(name);
+    }
+  };
+  for (const raw of files) {
+    const rel = raw.replaceAll("\\", "/");
+    if (
+      !rootPrefixes.some((prefix) => rel === prefix || rel.startsWith(prefix))
+    ) {
+      continue;
+    }
+    if (
+      /(?:^|\/)(?:test|tests|fixtures)\//.test(rel) ||
+      /tests\.rs$/.test(rel) ||
+      /\.(?:test|spec)\./.test(rel)
+    ) {
+      continue;
+    }
+    if (
+      rel !== ".cargo/config.toml" &&
+      !/\.(?:rs|ts|tsx|js|sh|ps1|yml|yaml)$/.test(rel)
+    ) {
+      continue;
+    }
+    const content = readRepoUtf8(...rel.split("/"));
+    if (rel === ".cargo/config.toml") {
+      addMatches(content, /^(PAMU_[A-Z0-9_]+)\s*=/gm);
+    } else if (/\.(?:rs|ts|tsx|js)$/.test(rel)) {
+      addMatches(content, /"(PAMU_[A-Z0-9_]+)"/g);
+      addMatches(content, /process\.env\.(PAMU_[A-Z0-9_]+)/g);
+    } else {
+      addMatches(content, /\$env:(PAMU_[A-Z0-9_]+)/g);
+      addMatches(content, /\$\{(PAMU_[A-Z0-9_]+)/g);
+      addMatches(content, /\bvars\.(PAMU_[A-Z0-9_]+)/g);
+      addMatches(content, /\b(PAMU_[A-Z0-9_]+)=/g);
+    }
+  }
+  return [...found].sort();
 }
 
 describe("docs/reference and docs/architecture single-source sync", () => {
@@ -205,5 +275,84 @@ describe("docs/reference and docs/architecture single-source sync", () => {
     }
 
     expect(broken).toEqual([]);
+  });
+
+  test("packaging smoke scripts only match diagnostic stage tokens defined in core/runtime/src/diagnostics.rs", () => {
+    const diagnosticsRs = readRepoUtf8(
+      "core",
+      "runtime",
+      "src",
+      "diagnostics.rs",
+    );
+    const stageModMatch = /pub mod stage \{([\s\S]*?)\n\}/.exec(diagnosticsRs);
+    expect(stageModMatch?.[1]).toBeDefined();
+    const validStages = new Set(
+      [
+        ...(stageModMatch?.[1] ?? "").matchAll(
+          /pub const [A-Z_]+: &str = "([^"]+)";/g,
+        ),
+      ].map((m) => m[1]),
+    );
+    expect(validStages.size).toBeGreaterThanOrEqual(10);
+
+    const smokeFiles = [
+      "scripts/packaging/smoke-ubuntu-package.sh",
+      "scripts/packaging/smoke-macos-package.sh",
+      "scripts/packaging/smoke-windows-package.ps1",
+    ];
+    let checkedTokens = 0;
+    const unknown: string[] = [];
+    for (const relPath of smokeFiles) {
+      const content = readRepoUtf8(...relPath.split("/"));
+      for (const match of content.matchAll(
+        /(?:\\"stage\\":\\"|"stage":")([a-z_]+)(?:\\"|")/g,
+      )) {
+        checkedTokens += 1;
+        const token = match[1];
+        if (!token || !validStages.has(token)) {
+          unknown.push(`${relPath}: unknown stage "${token}"`);
+        }
+      }
+    }
+    expect(checkedTokens).toBeGreaterThanOrEqual(5);
+    expect(unknown).toEqual([]);
+  });
+
+  test("docs/reference/limits-and-constants.md covers all scalar exports from @pamu/contracts constants.ts", () => {
+    const tree = parseMarkdown(
+      readRepoUtf8("docs", "reference", "limits-and-constants.md"),
+    );
+    const spans = new Set(collectInlineCodeSpans([tree]));
+    const scalarExports = Object.entries(contracts)
+      .filter(([key, value]) => {
+        if (!/^[A-Z0-9_]+$/.test(key)) return false;
+        if (typeof value !== "number" && typeof value !== "string")
+          return false;
+        if (
+          key.endsWith("_EVENT") ||
+          key.startsWith("INTERRUPTED_") ||
+          key === "COMMAND_FAILURE_CODES" ||
+          key.startsWith("DEFAULT_DRIVER_")
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map(([key]) => key)
+      .sort();
+    expect(scalarExports.length).toBeGreaterThanOrEqual(70);
+    const missing = scalarExports.filter((key) => !spans.has(key));
+    expect(missing).toEqual([]);
+  });
+
+  test("docs/reference/configuration-and-env.md documents all user/CI PAMU_* environment variables", () => {
+    const tree = parseMarkdown(
+      readRepoUtf8("docs", "reference", "configuration-and-env.md"),
+    );
+    const spans = new Set(collectInlineCodeSpans([tree]));
+    const discoveredVars = collectWorkspacePamuEnvVars();
+    expect(discoveredVars.length).toBeGreaterThanOrEqual(13);
+    const missing = discoveredVars.filter((name) => !spans.has(name));
+    expect(missing).toEqual([]);
   });
 });

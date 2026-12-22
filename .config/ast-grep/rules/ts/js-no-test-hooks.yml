@@ -1,0 +1,16 @@
+id: js-no-test-hooks
+language: javascript
+severity: error
+message: "Production JS/MJS files must not declare or expose test-only hooks (__test*, *TestOnly*, *ForTesting*, __reset*ForTest)."
+files:
+  - "scripts/**/*.js"
+  - "scripts/**/*.mjs"
+  - "core/adapters/pi/src/**/*.js"
+ignores:
+  - "scripts/test/**"
+rule:
+  all:
+    - any:
+        - kind: identifier
+        - kind: property_identifier
+    - regex: "(?i)(?:^__test|testOnly|forTesting|^__reset.*ForTest)"

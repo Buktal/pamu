@@ -1,0 +1,23 @@
+id: design-no-raw-color-literal
+valid:
+  - |
+    const View = () => <div className="bg-surface text-foreground" style={{ color: "var(--foreground)" }} />;
+  - |
+    const url = "https://example.com/#ffffff";
+  - |
+    const hash = "#123456";
+  - |
+    const View = () => <div style={{ color: "color-mix(in srgb, var(--foreground) 50%, transparent)" }} />;
+invalid:
+  - |
+    const View = () => <div className="bg-[#ff00aa]" />;
+  - |
+    const View = () => <div style={{ color: "#112233" }} />;
+  - |
+    const View = () => <svg><path fill="rgb(255, 0, 0)" /></svg>;
+  - |
+    const View = () => <div className={cn("shadow-[0_0_8px_oklch(0.5_0.1_200)]")} />;
+  - |
+    const View = ({ extra }: { extra: string }) => <div ringClassName={`text-[color(display-p3_1_0_0)] ${extra}`} />;
+  - |
+    const View = () => <div style={{ color: "oklab(0.6 0.1 0.1)" }} />;
