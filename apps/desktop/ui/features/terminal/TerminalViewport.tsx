@@ -291,6 +291,102 @@ function TerminalContextMenuItems({
   );
 }
 
+// Mounts xterm, addons, controller, keyboard policy, theme observer, and ResizeObserver on a host element.
+function mountTerminalViewport(
+  host: HTMLDivElement,
+  params: {
+    executionRootRef: { current: ExecutionRootContext | null };
+    platformRef: { current: HostPlatform };
+    isResizingRef: { current: boolean };
+    callbacksRef: {
+      current: {
+        onSessionChange: (session: TerminalSessionInfo) => void;
+        onConnectionStateChange: (
+          state: TerminalConnectionState,
+          detail?: { droppedBytes?: number; errorMessage?: string },
+        ) => void;
+        onClosed: (terminalId: string) => void;
+        onWriteError?: (error: unknown) => void;
+        onSelectionStateChange?: (hasSelection: boolean) => void;
+      };
+    };
+    searchCallbacksRef: {
+      current: {
+        openSearchBar: () => void;
+        refreshThemeDecorations: () => void;
+        handleResultsChange: (resultIndex: number, resultCount: number) => void;
+      };
+    };
+    onHoverPathLinkChange: (hovering: boolean) => void;
+  },
+): {
+  term: Terminal;
+  searchAddon: SearchAddon;
+  controller: TerminalViewportController;
+  dispose: () => void;
+} {
+  const {
+    executionRootRef,
+    platformRef,
+    isResizingRef,
+    callbacksRef,
+    searchCallbacksRef,
+    onHoverPathLinkChange,
+  } = params;
+  const { term, fitAddon, searchAddon, disposeAddons } = createXtermInstance(
+    host,
+    {
+      getExecutionRoot: () => executionRootRef.current,
+      onSearchResultsChange: (index, count) =>
+        searchCallbacksRef.current.handleResultsChange(index, count),
+      onHoverPathLinkChange,
+    },
+  );
+  const controller = new TerminalViewportController({
+    term,
+    transport: { attachTerminal, writeTerminal, resizeTerminal },
+    fit: () => fitTerminalToHost(host, term, fitAddon),
+    onSessionChange: (updated) => callbacksRef.current.onSessionChange(updated),
+    onConnectionStateChange: (state, detail) =>
+      callbacksRef.current.onConnectionStateChange(state, detail),
+    onClosed: (closedId) => callbacksRef.current.onClosed(closedId),
+    onWriteError: (error) => callbacksRef.current.onWriteError?.(error),
+  });
+
+  attachKeyboardPolicy(term, controller, platformRef, () =>
+    searchCallbacksRef.current.openSearchBar(),
+  );
+  const selectionDisposable = term.onSelectionChange(() => {
+    callbacksRef.current.onSelectionStateChange?.(term.hasSelection());
+  });
+  const disposeThemeObserver = observeTerminalTheme((nextTheme) => {
+    term.options.theme = nextTheme;
+    searchCallbacksRef.current.refreshThemeDecorations();
+  });
+
+  let resizeObserver: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(() => {
+      controller.requestFit({ dragging: isResizingRef.current });
+    });
+    resizeObserver.observe(host);
+  }
+
+  return {
+    term,
+    searchAddon,
+    controller,
+    dispose: () => {
+      resizeObserver?.disconnect();
+      disposeThemeObserver();
+      selectionDisposable.dispose();
+      disposeAddons();
+      controller.dispose();
+      term.dispose();
+    },
+  };
+}
+
 // Single xterm.js canvas mounted for one terminal pane with search, Unicode 11, path links, and quoting.
 export function TerminalViewport({
   terminalId,
@@ -392,59 +488,20 @@ export function TerminalViewport({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-
-    const { term, fitAddon, searchAddon, disposeAddons } = createXtermInstance(
-      host,
-      {
-        getExecutionRoot: () => executionRootRef.current,
-        onSearchResultsChange: (index, count) =>
-          searchCallbacksRef.current.handleResultsChange(index, count),
-        onHoverPathLinkChange: setHoveringPathLink,
-      },
-    );
-    const controller = new TerminalViewportController({
-      term,
-      transport: { attachTerminal, writeTerminal, resizeTerminal },
-      fit: () => fitTerminalToHost(host, term, fitAddon),
-      onSessionChange: (updated) =>
-        callbacksRef.current.onSessionChange(updated),
-      onConnectionStateChange: (state, detail) =>
-        callbacksRef.current.onConnectionStateChange(state, detail),
-      onClosed: (closedId) => callbacksRef.current.onClosed(closedId),
-      onWriteError: (error) => callbacksRef.current.onWriteError?.(error),
+    const mounted = mountTerminalViewport(host, {
+      executionRootRef,
+      platformRef,
+      isResizingRef,
+      callbacksRef,
+      searchCallbacksRef,
+      onHoverPathLinkChange: setHoveringPathLink,
     });
-
-    attachKeyboardPolicy(term, controller, platformRef, () =>
-      searchCallbacksRef.current.openSearchBar(),
-    );
-    const selectionDisposable = term.onSelectionChange(() => {
-      callbacksRef.current.onSelectionStateChange?.(term.hasSelection());
-    });
-
-    termRef.current = term;
-    searchAddonRef.current = searchAddon;
-    controllerRef.current = controller;
-
-    const disposeThemeObserver = observeTerminalTheme((nextTheme) => {
-      term.options.theme = nextTheme;
-      searchCallbacksRef.current.refreshThemeDecorations();
-    });
-
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => {
-        controller.requestFit({ dragging: isResizingRef.current });
-      });
-      resizeObserver.observe(host);
-    }
+    termRef.current = mounted.term;
+    searchAddonRef.current = mounted.searchAddon;
+    controllerRef.current = mounted.controller;
 
     return () => {
-      resizeObserver?.disconnect();
-      disposeThemeObserver();
-      selectionDisposable.dispose();
-      disposeAddons();
-      controller.dispose();
-      term.dispose();
+      mounted.dispose();
       termRef.current = null;
       searchAddonRef.current = null;
       controllerRef.current = null;

@@ -8,8 +8,10 @@ import type {
   ImportNativeMcpServerRequest,
   McpServerState,
   UpdateExternalMcpServerInput,
+  WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -33,6 +35,159 @@ import { ExternalMcpSectionBody } from "./ExternalMcpSectionBody";
 import { runMcpBusyMutation } from "./mcpHelpers";
 import { NativeMcpImportDialog } from "./NativeMcpImportDialog";
 import { WorkspaceTrustReviewDialog } from "./WorkspaceTrustReviewDialog";
+
+// Resolves the workspace override/trust item key for a workspace-declared MCP server.
+function resolveWorkspaceMcpItemKey(server: McpServerState): string {
+  return server.id.startsWith("workspace:")
+    ? server.id.slice("workspace:".length)
+    : server.name;
+}
+
+// Emits the localized completion toast matching the outcome of a native MCP import.
+function notifyMcpImportOutcome(
+  result: Awaited<ReturnType<typeof importNativeMcpServer>>,
+  t: TFunction,
+): void {
+  if (result.redactedFieldsRemaining.length > 0) {
+    appToast.info(
+      t("extensions.mcp.importRedactedReminderNotice", {
+        name: result.server.name,
+      }),
+    );
+  } else if (result.overwrittenExisting) {
+    appToast.success(
+      t("extensions.mcp.importOverwrittenNotice", {
+        name: result.server.name,
+      }),
+    );
+  } else {
+    appToast.success(
+      t("extensions.mcp.importSuccessNotice", {
+        name: result.server.name,
+      }),
+    );
+  }
+}
+
+interface ExternalMcpDialogsProps {
+  formOpen: boolean;
+  editingConfig: ExternalMcpServerConfig | null;
+  importingServer: McpServerState | null;
+  reviewServers: McpServerState[] | null;
+  deletingServer: McpServerState | null;
+  userServers: readonly ExternalMcpServerConfig[];
+  snapshot: WorkspaceExtensionsSnapshot;
+  busy: boolean;
+  onSubmitCreate: (input: CreateExternalMcpServerInput) => Promise<void>;
+  onSubmitUpdate: (input: UpdateExternalMcpServerInput) => Promise<void>;
+  onCloseForm: () => void;
+  onSubmitImport: (request: ImportNativeMcpServerRequest) => Promise<void>;
+  onCloseImport: () => void;
+  onApproveServers: (servers: readonly McpServerState[]) => void;
+  onRevokeServer: (server: McpServerState) => void;
+  onRevokeAll: () => void;
+  onCloseReview: () => void;
+  onConfirmDelete: () => void;
+  onCloseDelete: () => void;
+}
+
+// Renders the modal dialog suite (create/edit, native import, trust review, and delete confirmation).
+function ExternalMcpDialogs({
+  formOpen,
+  editingConfig,
+  importingServer,
+  reviewServers,
+  deletingServer,
+  userServers,
+  snapshot,
+  busy,
+  onSubmitCreate,
+  onSubmitUpdate,
+  onCloseForm,
+  onSubmitImport,
+  onCloseImport,
+  onApproveServers,
+  onRevokeServer,
+  onRevokeAll,
+  onCloseReview,
+  onConfirmDelete,
+  onCloseDelete,
+}: ExternalMcpDialogsProps) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <ExternalMcpFormDialog
+        open={formOpen}
+        editingConfig={editingConfig}
+        submitting={busy}
+        onSubmitCreate={onSubmitCreate}
+        onSubmitUpdate={onSubmitUpdate}
+        onClose={onCloseForm}
+      />
+
+      <NativeMcpImportDialog
+        open={Boolean(importingServer?.nativeImportPreview)}
+        preview={importingServer?.nativeImportPreview ?? null}
+        existingUserServers={userServers}
+        workspaceServers={snapshot.mcpServers.filter(
+          (srv) => srv.source === "workspace_declaration",
+        )}
+        submitting={busy}
+        onSubmitImport={onSubmitImport}
+        onClose={onCloseImport}
+      />
+
+      <WorkspaceTrustReviewDialog
+        open={Boolean(reviewServers && reviewServers.length > 0)}
+        servers={reviewServers ?? []}
+        isManagedWorktree={snapshot.isManagedWorktree}
+        nativeConfigNotices={snapshot.nativeConfigNotices}
+        submitting={busy}
+        onApproveServer={(srv) => onApproveServers([srv])}
+        onApproveAll={onApproveServers}
+        onRevokeServer={onRevokeServer}
+        onRevokeAll={onRevokeAll}
+        onClose={onCloseReview}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deletingServer)}
+        tone="destructive"
+        busy={busy}
+        title={t("extensions.mcp.deleteConfirmTitle")}
+        description={t("extensions.mcp.deleteConfirmDescription", {
+          name: deletingServer?.name ?? "",
+        })}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) onCloseDelete();
+        }}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={onCloseDelete}
+            >
+              {t("extensions.mcp.form.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={busy}
+              onClick={onConfirmDelete}
+            >
+              {t("extensions.mcp.deleteServer")}
+            </Button>
+          </div>
+        }
+      />
+    </>
+  );
+}
 
 // Stateful container wiring IPC CRUD, native import, probing, redacted trust review, and live refresh.
 export function ExternalMcpSection() {
@@ -132,25 +287,7 @@ export function ExternalMcpSection() {
       const result = await importNativeMcpServer(request);
       setImportingServer(null);
       await invalidateAll();
-      if (result.redactedFieldsRemaining.length > 0) {
-        appToast.info(
-          t("extensions.mcp.importRedactedReminderNotice", {
-            name: result.server.name,
-          }),
-        );
-      } else if (result.overwrittenExisting) {
-        appToast.success(
-          t("extensions.mcp.importOverwrittenNotice", {
-            name: result.server.name,
-          }),
-        );
-      } else {
-        appToast.success(
-          t("extensions.mcp.importSuccessNotice", {
-            name: result.server.name,
-          }),
-        );
-      }
+      notifyMcpImportOutcome(result, t);
     });
 
   const handleToggle = (server: McpServerState, nextEnabled: boolean) =>
@@ -164,13 +301,10 @@ export function ExternalMcpSection() {
         server.source === "workspace_declaration" &&
         validWorkspaceId
       ) {
-        const itemKey = server.id.startsWith("workspace:")
-          ? server.id.slice("workspace:".length)
-          : server.name;
         await setWorkspaceExtensionOverride({
           workspaceId: validWorkspaceId,
           extensionKind: "mcp_server",
-          itemKey,
+          itemKey: resolveWorkspaceMcpItemKey(server),
           enabled: nextEnabled,
         });
       }
@@ -203,9 +337,7 @@ export function ExternalMcpSection() {
       .filter((srv) => Boolean(srv.declarationDigest))
       .map((srv) => ({
         extensionKind: "mcp_server" as const,
-        itemKey: srv.id.startsWith("workspace:")
-          ? srv.id.slice("workspace:".length)
-          : srv.name,
+        itemKey: resolveWorkspaceMcpItemKey(srv),
         declarationDigest: srv.declarationDigest as string,
       }));
     if (items.length === 0) return;
@@ -221,14 +353,11 @@ export function ExternalMcpSection() {
 
   const handleRevokeServer = async (server: McpServerState) => {
     if (!validWorkspaceId) return;
-    const itemKey = server.id.startsWith("workspace:")
-      ? server.id.slice("workspace:".length)
-      : server.name;
     await runBusyMutation(async () => {
       await revokeWorkspaceExtensionTrust({
         workspaceId: validWorkspaceId,
         extensionKind: "mcp_server",
-        itemKey,
+        itemKey: resolveWorkspaceMcpItemKey(server),
       });
       setReviewServers(null);
       await refresh();
@@ -282,76 +411,29 @@ export function ExternalMcpSection() {
         onImportNativeServer={setImportingServer}
       />
 
-      <ExternalMcpFormDialog
-        open={formOpen}
+      <ExternalMcpDialogs
+        formOpen={formOpen}
         editingConfig={editingConfig}
-        submitting={busy}
+        importingServer={importingServer}
+        reviewServers={reviewServers}
+        deletingServer={deletingServer}
+        userServers={userConfigsQuery.data ?? []}
+        snapshot={snapshot}
+        busy={busy}
         onSubmitCreate={handleCreate}
         onSubmitUpdate={handleUpdate}
-        onClose={() => {
+        onCloseForm={() => {
           setFormOpen(false);
           setEditingConfig(null);
         }}
-      />
-
-      <NativeMcpImportDialog
-        open={Boolean(importingServer?.nativeImportPreview)}
-        preview={importingServer?.nativeImportPreview ?? null}
-        existingUserServers={userConfigsQuery.data ?? []}
-        workspaceServers={snapshot.mcpServers.filter(
-          (srv) => srv.source === "workspace_declaration",
-        )}
-        submitting={busy}
         onSubmitImport={handleConfirmImport}
-        onClose={() => setImportingServer(null)}
-      />
-
-      <WorkspaceTrustReviewDialog
-        open={Boolean(reviewServers && reviewServers.length > 0)}
-        servers={reviewServers ?? []}
-        isManagedWorktree={snapshot.isManagedWorktree}
-        nativeConfigNotices={snapshot.nativeConfigNotices}
-        submitting={busy}
-        onApproveServer={(srv) => void handleApproveServers([srv])}
-        onApproveAll={(list) => void handleApproveServers(list)}
+        onCloseImport={() => setImportingServer(null)}
+        onApproveServers={(list) => void handleApproveServers(list)}
         onRevokeServer={(srv) => void handleRevokeServer(srv)}
         onRevokeAll={() => void handleRevokeAll()}
-        onClose={() => setReviewServers(null)}
-      />
-
-      <ConfirmDialog
-        open={Boolean(deletingServer)}
-        tone="destructive"
-        busy={busy}
-        title={t("extensions.mcp.deleteConfirmTitle")}
-        description={t("extensions.mcp.deleteConfirmDescription", {
-          name: deletingServer?.name ?? "",
-        })}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setDeletingServer(null);
-        }}
-        footer={
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => setDeletingServer(null)}
-            >
-              {t("extensions.mcp.form.cancel")}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              disabled={busy}
-              onClick={() => void handleConfirmDelete()}
-            >
-              {t("extensions.mcp.deleteServer")}
-            </Button>
-          </div>
-        }
+        onCloseReview={() => setReviewServers(null)}
+        onConfirmDelete={() => void handleConfirmDelete()}
+        onCloseDelete={() => setDeletingServer(null)}
       />
     </>
   );

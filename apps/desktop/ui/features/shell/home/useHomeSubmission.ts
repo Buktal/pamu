@@ -8,6 +8,7 @@ import type {
   ThreadWorktreeStrategy,
   Workspace,
 } from "@pamu/contracts";
+import type { TFunction } from "i18next";
 import { type MutableRefObject, type RefObject, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -179,91 +180,89 @@ export async function executeHomeNewWorktreeSubmission(
   }
 }
 
-// Returns the async submit handler supporting workspace root, existing Worktree reuse, and new Worktree creation.
-export function useHomeSubmission(params: UseHomeSubmissionParams) {
-  const { t } = useTranslation();
+type HomeSubmissionTranslator = TFunction;
 
-  return useCallback(async () => {
-    const {
-      busy,
-      canSubmitAttachments,
-      activeWorkspace,
-      hostActionsAvailable,
-      needsSetup,
-      hasDraft,
-      draft,
-      richDraft,
+// Resolves existing-worktree strategy and target execution path, surfacing validation errors when unset.
+function resolveExistingWorktreeStrategy(
+  worktreeSelection: HomeWorktreeSelection,
+  setComposerError: (error: string | null) => void,
+  t: HomeSubmissionTranslator,
+):
+  | {
+      ok: true;
+      worktreeStrategy: ThreadWorktreeStrategy | null;
+      targetWorktreePath: string | null;
+    }
+  | { ok: false } {
+  if (!worktreeSelection.enabled || worktreeSelection.mode !== "existing") {
+    return { ok: true, worktreeStrategy: null, targetWorktreePath: null };
+  }
+  if (!worktreeSelection.worktreePath) {
+    setComposerError(t("worktreeFlow.existingRequiredError"));
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    targetWorktreePath: worktreeSelection.worktreePath,
+    worktreeStrategy: {
+      mode: "existing_worktree",
+      worktreePath: worktreeSelection.worktreePath,
+    },
+  };
+}
+
+// Dispatches a first-turn Home draft onto the shared composer submission pipeline.
+async function submitHomeDraftTurn(
+  params: UseHomeSubmissionParams,
+  activeWorkspace: Workspace,
+  targetWorktreePath: string | null,
+  worktreeStrategy: ThreadWorktreeStrategy | null,
+  t: HomeSubmissionTranslator,
+): Promise<void> {
+  const {
+    draft,
+    richDraft,
+    instanceId,
+    permissionMode,
+    modelId,
+    reasoningEffort,
+    submitGuardRef,
+    composerEditorRef,
+    clearSubmittedAttachments,
+    setDraft,
+    setRichDraft,
+    setComposerError,
+    setNoticeVisible,
+    setIsSubmitting,
+  } = params;
+
+  setComposerError(null);
+  await submitComposerTurn({
+    canSubmit: true,
+    guard: submitGuardRef.current,
+    workspacePath: targetWorktreePath ?? activeWorkspace.path,
+    workspaceId: activeWorkspace.id,
+    worktreePath: targetWorktreePath,
+    execution: {
       instanceId,
       permissionMode,
       modelId,
       reasoningEffort,
-      worktreeSelection,
-      submitGuardRef,
-      composerEditorRef,
-      clearSubmittedAttachments,
-      onStartNewWorktreeCreation,
-      setDraft,
-      setRichDraft,
-      setComposerError,
-      setNoticeVisible,
-      setIsSubmitting,
-    } = params;
-
-    if (busy || !canSubmitAttachments) return;
-    if (!activeWorkspace) {
-      setNoticeVisible(true);
-      if (hostActionsAvailable) {
-        await openWorkspaceWithPicker();
-      }
-      return;
-    }
-    if (!activeWorkspace.available || (needsSetup && hasDraft)) {
-      setNoticeVisible(true);
-      return;
-    }
-
-    if (worktreeSelection.enabled && worktreeSelection.mode === "new") {
-      await executeHomeNewWorktreeSubmission({
-        activeWorkspace,
-        hasDraft,
-        draft,
-        richDraft,
-        instanceId,
-        permissionMode,
-        modelId,
-        reasoningEffort,
-        worktreeSelection,
-        guard: submitGuardRef.current,
+    },
+    readSnapshot: () =>
+      readComposerSubmissionSnapshot({
         editorHandle: composerEditorRef.current,
-        onStartNewWorktreeCreation,
-        setComposerError,
-        setIsSubmitting,
-        messages: {
-          customBranchReserved: t("worktreeFlow.customBranchReserved"),
-          customBranchTooLong: t("worktreeFlow.customBranchTooLong"),
-          customBranchInvalidChars: t("worktreeFlow.customBranchInvalidChars"),
-          invalidReferencesBlocked: (count) =>
-            t("composer.invalidReferencesBlocked", { count }),
-        },
-      });
-      return;
-    }
-
-    let worktreeStrategy: ThreadWorktreeStrategy | null = null;
-    let targetWorktreePath: string | null = null;
-    if (worktreeSelection.enabled && worktreeSelection.mode === "existing") {
-      if (!worktreeSelection.worktreePath) {
-        setComposerError(t("worktreeFlow.existingRequiredError"));
-        return;
-      }
-      targetWorktreePath = worktreeSelection.worktreePath;
-      worktreeStrategy = {
-        mode: "existing_worktree",
-        worktreePath: targetWorktreePath,
-      };
-    }
-
-    if (!hasDraft) {
+        fallbackText: draft,
+        fallbackRichDraft: richDraft,
+      }),
+    readReadyAttachments: () =>
+      toTurnAttachmentMetas(
+        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ??
+          [],
+      ),
+    applyReferenceValidations: (validations) =>
+      composerEditorRef.current?.applyReferenceValidations(validations) ?? 0,
+    resolveTargetThreadId: async () => {
       const created = await createWorkspaceThread({
         workspace: activeWorkspace,
         instanceId,
@@ -272,85 +271,148 @@ export function useHomeSubmission(params: UseHomeSubmissionParams) {
         reasoningEffort,
         worktreeStrategy,
       });
-      if (created) setNoticeVisible(false);
-      return;
-    }
-
-    setComposerError(null);
-    await submitComposerTurn({
-      canSubmit: true,
-      guard: submitGuardRef.current,
-      workspacePath: targetWorktreePath ?? activeWorkspace.path,
-      workspaceId: activeWorkspace.id,
-      worktreePath: targetWorktreePath,
-      execution: {
-        instanceId,
-        permissionMode,
-        modelId,
-        reasoningEffort,
-      },
-      readSnapshot: () =>
-        readComposerSubmissionSnapshot({
-          editorHandle: composerEditorRef.current,
-          fallbackText: draft,
-          fallbackRichDraft: richDraft,
-        }),
-      readReadyAttachments: () =>
-        toTurnAttachmentMetas(
-          useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ??
-            [],
-        ),
-      applyReferenceValidations: (validations) =>
-        composerEditorRef.current?.applyReferenceValidations(validations) ?? 0,
-      resolveTargetThreadId: async () => {
-        const created = await createWorkspaceThread({
-          workspace: activeWorkspace,
-          instanceId,
-          permissionMode,
-          modelId,
-          reasoningEffort,
-          worktreeStrategy,
+      return created?.id ?? null;
+    },
+    onSubmittingChange: setIsSubmitting,
+    onBeforeSend: (threadId) => {
+      // Creating the thread already navigates out of HomeView; clear Home's local draft immediately so returning
+      // to Home while the first turn is in flight never shows a stale prompt (failures hand off to ThreadView).
+      setDraft("");
+      setRichDraft(null);
+      setComposerError(null);
+      composerEditorRef.current?.clear();
+      setNoticeVisible(false);
+      useDraftStore.getState().setThreadSendError(threadId, null);
+    },
+    onSuccess: (_threadId, hasAttachments) => {
+      if (hasAttachments) {
+        clearSubmittedAttachments();
+      }
+    },
+    onInvalidReferences: (invalidCount) => {
+      setComposerError(
+        t("composer.invalidReferencesBlocked", { count: invalidCount }),
+      );
+    },
+    onFailure: (message, ctx) => {
+      if (ctx.threadId && ctx.submission) {
+        handoffFailedHomeSubmission({
+          threadId: ctx.threadId,
+          submission: ctx.submission,
+          richDraft: ctx.richDraft,
+          hasAttachments: ctx.hasAttachments,
+          errorMessage: message,
         });
-        return created?.id ?? null;
+      } else {
+        setComposerError(message);
+      }
+    },
+    onAfterSuccess: async () => {
+      await refreshWorkspaces();
+    },
+    fallbackError: t("errors.sendTurnFailed"),
+  });
+}
+
+// Routes a Home submission across picker prompts, new worktree creation, empty thread creation, and draft sends.
+async function executeHomeSubmission(
+  params: UseHomeSubmissionParams,
+  t: HomeSubmissionTranslator,
+): Promise<void> {
+  const {
+    busy,
+    canSubmitAttachments,
+    activeWorkspace,
+    hostActionsAvailable,
+    needsSetup,
+    hasDraft,
+    draft,
+    richDraft,
+    instanceId,
+    permissionMode,
+    modelId,
+    reasoningEffort,
+    worktreeSelection,
+    submitGuardRef,
+    composerEditorRef,
+    onStartNewWorktreeCreation,
+    setComposerError,
+    setNoticeVisible,
+    setIsSubmitting,
+  } = params;
+
+  if (busy || !canSubmitAttachments) return;
+  if (!activeWorkspace) {
+    setNoticeVisible(true);
+    if (hostActionsAvailable) {
+      await openWorkspaceWithPicker();
+    }
+    return;
+  }
+  if (!activeWorkspace.available || (needsSetup && hasDraft)) {
+    setNoticeVisible(true);
+    return;
+  }
+
+  if (worktreeSelection.enabled && worktreeSelection.mode === "new") {
+    await executeHomeNewWorktreeSubmission({
+      activeWorkspace,
+      hasDraft,
+      draft,
+      richDraft,
+      instanceId,
+      permissionMode,
+      modelId,
+      reasoningEffort,
+      worktreeSelection,
+      guard: submitGuardRef.current,
+      editorHandle: composerEditorRef.current,
+      onStartNewWorktreeCreation,
+      setComposerError,
+      setIsSubmitting,
+      messages: {
+        customBranchReserved: t("worktreeFlow.customBranchReserved"),
+        customBranchTooLong: t("worktreeFlow.customBranchTooLong"),
+        customBranchInvalidChars: t("worktreeFlow.customBranchInvalidChars"),
+        invalidReferencesBlocked: (count) =>
+          t("composer.invalidReferencesBlocked", { count }),
       },
-      onSubmittingChange: setIsSubmitting,
-      onBeforeSend: (threadId) => {
-        // Creating the thread already navigates out of HomeView; clear Home's local draft immediately so returning
-        // to Home while the first turn is in flight never shows a stale prompt (failures hand off to ThreadView).
-        setDraft("");
-        setRichDraft(null);
-        setComposerError(null);
-        composerEditorRef.current?.clear();
-        setNoticeVisible(false);
-        useDraftStore.getState().setThreadSendError(threadId, null);
-      },
-      onSuccess: (_threadId, hasAttachments) => {
-        if (hasAttachments) {
-          clearSubmittedAttachments();
-        }
-      },
-      onInvalidReferences: (invalidCount) => {
-        setComposerError(
-          t("composer.invalidReferencesBlocked", { count: invalidCount }),
-        );
-      },
-      onFailure: (message, ctx) => {
-        if (ctx.threadId && ctx.submission) {
-          handoffFailedHomeSubmission({
-            threadId: ctx.threadId,
-            submission: ctx.submission,
-            richDraft: ctx.richDraft,
-            hasAttachments: ctx.hasAttachments,
-            errorMessage: message,
-          });
-        } else {
-          setComposerError(message);
-        }
-      },
-      onAfterSuccess: async () => {
-        await refreshWorkspaces();
-      },
-      fallbackError: t("errors.sendTurnFailed"),
     });
-  }, [params, t]);
+    return;
+  }
+
+  const resolved = resolveExistingWorktreeStrategy(
+    worktreeSelection,
+    setComposerError,
+    t,
+  );
+  if (!resolved.ok) return;
+
+  if (!hasDraft) {
+    const created = await createWorkspaceThread({
+      workspace: activeWorkspace,
+      instanceId,
+      permissionMode,
+      modelId,
+      reasoningEffort,
+      worktreeStrategy: resolved.worktreeStrategy,
+    });
+    if (created) setNoticeVisible(false);
+    return;
+  }
+
+  await submitHomeDraftTurn(
+    params,
+    activeWorkspace,
+    resolved.targetWorktreePath,
+    resolved.worktreeStrategy,
+    t,
+  );
+}
+
+// Returns the async submit handler supporting workspace root, existing Worktree reuse, and new Worktree creation.
+export function useHomeSubmission(params: UseHomeSubmissionParams) {
+  const { t } = useTranslation();
+
+  return useCallback(() => executeHomeSubmission(params, t), [params, t]);
 }

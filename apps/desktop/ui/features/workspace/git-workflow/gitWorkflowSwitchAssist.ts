@@ -76,8 +76,86 @@ function buildPostCommitRetryContext(params: {
   };
 }
 
-// Builds the switch-assist state transitions and async commit/retry actions bound to `gitWorkflowStore`.
-export function createSwitchAssistActions(deps: SwitchAssistSliceDeps) {
+// Executes a branch switch attempt during switch-assist (after commit or direct retry) and settles state.
+async function executeSwitchAssistRetry(
+  deps: SwitchAssistSliceDeps,
+  root: { workspaceId: string; worktreePath: string | null },
+  context: GitSwitchAssistContext,
+  expectedWsGen: number,
+): Promise<boolean> {
+  const { set, transport, gitStore, getWorkspaceGen, getCallbacks } = deps;
+  try {
+    const retryResult = await transport.switchGitBranch({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      branchName: context.targetBranch,
+    });
+    if (getWorkspaceGen() !== expectedWsGen) return false;
+
+    if (!retryResult.ok) {
+      if (retryResult.kind === "write_lease_busy") {
+        gitStore.getState().markWriteLeaseBlocked(true);
+      }
+      const next = buildPostCommitRetryContext({
+        previous: context,
+        result: retryResult,
+        gitStore,
+      });
+      set({
+        mutationPending: false,
+        branchesResult: null,
+        switchAssistStep: next.step,
+        switchAssistContext: next.context,
+        switchAssistCommitDraft: "",
+        switchAssistErrorKey: resolveBranchMutationErrorKey(retryResult.kind),
+        switchAssistError: retryResult.detail ?? retryResult.message,
+      });
+      return false;
+    }
+
+    set({
+      mutationPending: false,
+      branchesResult: null,
+      ...EMPTY_SWITCH_ASSIST_STATE,
+    });
+    await gitStore
+      .getState()
+      .refreshStatus({ silent: true, invalidateDiffs: true });
+    const callbacks = getCallbacks();
+    callbacks.onMutationSettled?.();
+    callbacks.onSuccessNotice?.("git.switchBranchSuccess", {
+      branch: retryResult.branchName ?? context.targetBranch,
+    });
+    return true;
+  } catch (error) {
+    if (getWorkspaceGen() !== expectedWsGen) return false;
+    const writeLeaseBlocked = isWriteLeaseBusyError(error);
+    if (writeLeaseBlocked) {
+      gitStore.getState().markWriteLeaseBlocked(true);
+    }
+    const next = buildPostCommitRetryContext({
+      previous: context,
+      gitStore,
+    });
+    set({
+      mutationPending: false,
+      branchesResult: null,
+      switchAssistStep: next.step,
+      switchAssistContext: next.context,
+      switchAssistCommitDraft: "",
+      switchAssistErrorKey: writeLeaseBlocked
+        ? "git.errorWriteLeaseBusy"
+        : null,
+      switchAssistError: extractErrorMessage(error),
+    });
+    return false;
+  }
+}
+
+// Commits current changes (`includeUnstaged: true`) and automatically retries switching to the target branch.
+async function executeSwitchAssistCommit(
+  deps: SwitchAssistSliceDeps,
+): Promise<boolean> {
   const {
     set,
     get,
@@ -87,80 +165,102 @@ export function createSwitchAssistActions(deps: SwitchAssistSliceDeps) {
     getWorkspaceGen,
     getCallbacks,
   } = deps;
+  const root = activeExecutionRoot();
+  const state = get();
+  const context = state.switchAssistContext;
+  if (!root || !context) return false;
 
-  // Executes a branch switch attempt during switch-assist (after commit or direct retry) and settles state.
-  async function executeSwitchAssistRetry(
-    root: { workspaceId: string; worktreePath: string | null },
-    context: GitSwitchAssistContext,
-    expectedWsGen: number,
-  ): Promise<boolean> {
-    try {
-      const retryResult = await transport.switchGitBranch({
-        workspaceId: root.workspaceId,
-        worktreePath: root.worktreePath,
-        branchName: context.targetBranch,
-      });
-      if (getWorkspaceGen() !== expectedWsGen) return false;
-
-      if (!retryResult.ok) {
-        if (retryResult.kind === "write_lease_busy") {
-          gitStore.getState().markWriteLeaseBlocked(true);
-        }
-        const next = buildPostCommitRetryContext({
-          previous: context,
-          result: retryResult,
-          gitStore,
-        });
-        set({
-          mutationPending: false,
-          branchesResult: null,
-          switchAssistStep: next.step,
-          switchAssistContext: next.context,
-          switchAssistCommitDraft: "",
-          switchAssistErrorKey: resolveBranchMutationErrorKey(retryResult.kind),
-          switchAssistError: retryResult.detail ?? retryResult.message,
-        });
-        return false;
-      }
-
-      set({
-        mutationPending: false,
-        branchesResult: null,
-        ...EMPTY_SWITCH_ASSIST_STATE,
-      });
-      await gitStore
-        .getState()
-        .refreshStatus({ silent: true, invalidateDiffs: true });
-      const callbacks = getCallbacks();
-      callbacks.onMutationSettled?.();
-      callbacks.onSuccessNotice?.("git.switchBranchSuccess", {
-        branch: retryResult.branchName ?? context.targetBranch,
-      });
-      return true;
-    } catch (error) {
-      if (getWorkspaceGen() !== expectedWsGen) return false;
-      const writeLeaseBlocked = isWriteLeaseBusyError(error);
-      if (writeLeaseBlocked) {
-        gitStore.getState().markWriteLeaseBlocked(true);
-      }
-      const next = buildPostCommitRetryContext({
-        previous: context,
-        gitStore,
-      });
-      set({
-        mutationPending: false,
-        branchesResult: null,
-        switchAssistStep: next.step,
-        switchAssistContext: next.context,
-        switchAssistCommitDraft: "",
-        switchAssistErrorKey: writeLeaseBlocked
-          ? "git.errorWriteLeaseBusy"
-          : null,
-        switchAssistError: extractErrorMessage(error),
-      });
-      return false;
+  const gitState = gitStore.getState();
+  const guard = evaluateCommitSubmitGuard({
+    status: gitState.status,
+    includeUnstaged: true,
+    message: state.switchAssistCommitDraft,
+    writeLeaseBusy: gitState.isWriteLeaseBusy(),
+    pending: state.mutationPending,
+  });
+  if (!guard.canSubmit) {
+    const errorKey = commitBlockReasonToErrorKey(guard.blockReason);
+    if (errorKey) {
+      set({ switchAssistErrorKey: errorKey, switchAssistError: null });
     }
+    return false;
   }
+
+  const expectedWsGen = getWorkspaceGen();
+  set({
+    mutationPending: true,
+    switchAssistErrorKey: null,
+    switchAssistError: null,
+  });
+
+  try {
+    await transport.commitGitChanges({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      message: state.switchAssistCommitDraft,
+      includeUnstaged: true,
+      paths: null,
+    });
+    if (getWorkspaceGen() !== expectedWsGen) return false;
+  } catch (error) {
+    if (getWorkspaceGen() !== expectedWsGen) return false;
+    const writeLeaseBlocked = isWriteLeaseBusyError(error);
+    if (writeLeaseBlocked) {
+      gitStore.getState().markWriteLeaseBlocked(true);
+    }
+    // Preserve typed commit draft on commit failure so the user can fix hook/lock issues without retyping.
+    set({
+      mutationPending: false,
+      switchAssistErrorKey: writeLeaseBlocked
+        ? "git.errorWriteLeaseBusy"
+        : null,
+      switchAssistError: extractErrorMessage(error),
+    });
+    return false;
+  }
+
+  // Commit succeeded: immediately clear draft and refresh status before retrying the branch switch.
+  set({ switchAssistCommitDraft: "", branchesResult: null });
+  await gitStore
+    .getState()
+    .refreshStatus({ silent: true, invalidateDiffs: true });
+  if (getWorkspaceGen() !== expectedWsGen) return false;
+  getCallbacks().onMutationSettled?.();
+
+  return executeSwitchAssistRetry(deps, root, context, expectedWsGen);
+}
+
+// Directly retries switching to the target branch after a switch-assist commit already succeeded.
+async function executeDirectSwitchAssistRetry(
+  deps: SwitchAssistSliceDeps,
+): Promise<boolean> {
+  const { set, get, gitStore, activeExecutionRoot, getWorkspaceGen } = deps;
+  const root = activeExecutionRoot();
+  const state = get();
+  const context = state.switchAssistContext;
+  if (!root || !context || state.mutationPending) return false;
+
+  if (gitStore.getState().isWriteLeaseBusy()) {
+    set({
+      switchAssistErrorKey: "git.errorWriteLeaseBusy",
+      switchAssistError: null,
+    });
+    return false;
+  }
+
+  const expectedWsGen = getWorkspaceGen();
+  set({
+    mutationPending: true,
+    switchAssistErrorKey: null,
+    switchAssistError: null,
+  });
+
+  return executeSwitchAssistRetry(deps, root, context, expectedWsGen);
+}
+
+// Builds the switch-assist state transitions and async commit/retry actions bound to `gitWorkflowStore`.
+export function createSwitchAssistActions(deps: SwitchAssistSliceDeps) {
+  const { set } = deps;
 
   return {
     // Advances the switch-assist dialog from Step 1 (blocked overview) to Step 2 (manual commit + retry).
@@ -199,95 +299,9 @@ export function createSwitchAssistActions(deps: SwitchAssistSliceDeps) {
       }),
 
     // Commits current changes (`includeUnstaged: true`) and automatically retries switching to the target branch.
-    submitSwitchAssistCommit: async (): Promise<boolean> => {
-      const root = activeExecutionRoot();
-      const state = get();
-      const context = state.switchAssistContext;
-      if (!root || !context) return false;
-
-      const gitState = gitStore.getState();
-      const guard = evaluateCommitSubmitGuard({
-        status: gitState.status,
-        includeUnstaged: true,
-        message: state.switchAssistCommitDraft,
-        writeLeaseBusy: gitState.isWriteLeaseBusy(),
-        pending: state.mutationPending,
-      });
-      if (!guard.canSubmit) {
-        const errorKey = commitBlockReasonToErrorKey(guard.blockReason);
-        if (errorKey) {
-          set({ switchAssistErrorKey: errorKey, switchAssistError: null });
-        }
-        return false;
-      }
-
-      const expectedWsGen = getWorkspaceGen();
-      set({
-        mutationPending: true,
-        switchAssistErrorKey: null,
-        switchAssistError: null,
-      });
-
-      try {
-        await transport.commitGitChanges({
-          workspaceId: root.workspaceId,
-          worktreePath: root.worktreePath,
-          message: state.switchAssistCommitDraft,
-          includeUnstaged: true,
-          paths: null,
-        });
-        if (getWorkspaceGen() !== expectedWsGen) return false;
-      } catch (error) {
-        if (getWorkspaceGen() !== expectedWsGen) return false;
-        const writeLeaseBlocked = isWriteLeaseBusyError(error);
-        if (writeLeaseBlocked) {
-          gitStore.getState().markWriteLeaseBlocked(true);
-        }
-        // Preserve typed commit draft on commit failure so the user can fix hook/lock issues without retyping.
-        set({
-          mutationPending: false,
-          switchAssistErrorKey: writeLeaseBlocked
-            ? "git.errorWriteLeaseBusy"
-            : null,
-          switchAssistError: extractErrorMessage(error),
-        });
-        return false;
-      }
-
-      // Commit succeeded: immediately clear draft and refresh status before retrying the branch switch.
-      set({ switchAssistCommitDraft: "", branchesResult: null });
-      await gitStore
-        .getState()
-        .refreshStatus({ silent: true, invalidateDiffs: true });
-      if (getWorkspaceGen() !== expectedWsGen) return false;
-      getCallbacks().onMutationSettled?.();
-
-      return executeSwitchAssistRetry(root, context, expectedWsGen);
-    },
+    submitSwitchAssistCommit: () => executeSwitchAssistCommit(deps),
 
     // Directly retries switching to the target branch after a switch-assist commit already succeeded.
-    retrySwitchAssistBranch: async (): Promise<boolean> => {
-      const root = activeExecutionRoot();
-      const state = get();
-      const context = state.switchAssistContext;
-      if (!root || !context || state.mutationPending) return false;
-
-      if (gitStore.getState().isWriteLeaseBusy()) {
-        set({
-          switchAssistErrorKey: "git.errorWriteLeaseBusy",
-          switchAssistError: null,
-        });
-        return false;
-      }
-
-      const expectedWsGen = getWorkspaceGen();
-      set({
-        mutationPending: true,
-        switchAssistErrorKey: null,
-        switchAssistError: null,
-      });
-
-      return executeSwitchAssistRetry(root, context, expectedWsGen);
-    },
+    retrySwitchAssistBranch: () => executeDirectSwitchAssistRetry(deps),
   };
 }

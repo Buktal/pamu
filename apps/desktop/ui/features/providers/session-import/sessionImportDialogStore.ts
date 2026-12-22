@@ -262,18 +262,26 @@ async function runImportItems(params: {
   }
 }
 
-// Creates an isolated Native Session Import dialog store with injectable transport and cache seams.
-export function createSessionImportDialogStore(
-  deps: SessionImportDialogDeps = defaultDeps,
-): UseBoundStore<StoreApi<SessionImportDialogState>> {
-  let scanSeq = 0;
+interface SessionImportStoreContext {
+  deps: SessionImportDialogDeps;
+  get: () => SessionImportDialogState;
+  set: StoreApi<SessionImportDialogState>["setState"];
+  nextScanSeq: () => number;
+  getLatestSeq: () => number;
+}
 
-  return create<SessionImportDialogState>((set, get) => ({
-    ...createIdleSlice(),
-
+// Builds dialog open/close, instance/scope switching, and test reset actions.
+function buildDialogLifecycleActions(
+  ctx: SessionImportStoreContext,
+): Pick<
+  SessionImportDialogState,
+  "openDialog" | "closeDialog" | "selectInstance" | "setScope" | "reset"
+> {
+  const { deps, get, set, nextScanSeq, getLatestSeq } = ctx;
+  return {
     // Opens the wizard, pre-scoping to the requested workspace when launched from a workspace menu.
     openDialog: (options = {}) => {
-      scanSeq += 1;
+      nextScanSeq();
       const workspaceId = options.workspaceId ?? null;
       const workspacePath = options.workspacePath ?? null;
       const hasWorkspace = Boolean(workspacePath);
@@ -296,14 +304,14 @@ export function createSessionImportDialogStore(
     // Closes the wizard unless a batch import request is actively executing.
     closeDialog: () => {
       if (get().importing) return;
-      scanSeq += 1;
+      nextScanSeq();
       set(createIdleSlice());
     },
 
     // Selects a Provider instance from the left rail and immediately scans its native sessions.
     selectInstance: async (instanceId) => {
       if (get().importing) return;
-      const seq = ++scanSeq;
+      const seq = nextScanSeq();
       set({
         selectedInstanceId: instanceId,
         report: null,
@@ -315,7 +323,7 @@ export function createSessionImportDialogStore(
         get,
         set,
         seq,
-        getLatestSeq: () => scanSeq,
+        getLatestSeq,
         cursor: null,
         append: false,
       });
@@ -327,19 +335,40 @@ export function createSessionImportDialogStore(
       if (state.importing) return;
       if (scope === "current" && !state.scopedWorkspacePath) return;
       if (state.scope === scope) return;
-      const seq = ++scanSeq;
+      const seq = nextScanSeq();
       set({ scope, report: null, importError: null, selectedIds: [] });
       await runScanRequest({
         deps,
         get,
         set,
         seq,
-        getLatestSeq: () => scanSeq,
+        getLatestSeq,
         cursor: null,
         append: false,
       });
     },
 
+    // Resets all dialog state for deterministic unit test isolation.
+    reset: () => {
+      nextScanSeq();
+      set(createIdleSlice());
+    },
+  };
+}
+
+// Builds client-side filtering and multi-select candidate actions.
+function buildSelectionAndFilterActions(
+  ctx: SessionImportStoreContext,
+): Pick<
+  SessionImportDialogState,
+  | "setTimeRange"
+  | "setKeyword"
+  | "toggleSelectCandidate"
+  | "selectAllCandidates"
+  | "clearSelection"
+> {
+  const { get, set } = ctx;
+  return {
     // Updates the client-side relative time window filter.
     setTimeRange: (timeRange) => set({ timeRange }),
 
@@ -375,17 +404,32 @@ export function createSessionImportDialogStore(
 
     // Clears all selected candidates.
     clearSelection: () => set({ selectedIds: [] }),
+  };
+}
 
+// Builds pagination, batch import, copy import, and post-report rescan actions.
+function buildScanAndImportActions(
+  ctx: SessionImportStoreContext,
+): Pick<
+  SessionImportDialogState,
+  | "reload"
+  | "loadMore"
+  | "importSelected"
+  | "importCandidateAsCopy"
+  | "returnToList"
+> {
+  const { deps, get, set, nextScanSeq, getLatestSeq } = ctx;
+  return {
     // Re-runs the first page scan for the active Provider instance and workspace scope.
     reload: async () => {
       if (get().importing || !get().selectedInstanceId) return;
-      const seq = ++scanSeq;
+      const seq = nextScanSeq();
       await runScanRequest({
         deps,
         get,
         set,
         seq,
-        getLatestSeq: () => scanSeq,
+        getLatestSeq,
         cursor: null,
         append: false,
       });
@@ -403,13 +447,13 @@ export function createSessionImportDialogStore(
       ) {
         return;
       }
-      const seq = ++scanSeq;
+      const seq = nextScanSeq();
       await runScanRequest({
         deps,
         get,
         set,
         seq,
-        getLatestSeq: () => scanSeq,
+        getLatestSeq,
         cursor: state.nextCursor,
         append: true,
       });
@@ -463,13 +507,33 @@ export function createSessionImportDialogStore(
       set({ report: null, importError: null });
       await get().reload();
     },
+  };
+}
 
-    // Resets all dialog state for deterministic unit test isolation.
-    reset: () => {
-      scanSeq += 1;
-      set(createIdleSlice());
-    },
-  }));
+// Creates an isolated Native Session Import dialog store with injectable transport and cache seams.
+export function createSessionImportDialogStore(
+  deps: SessionImportDialogDeps = defaultDeps,
+): UseBoundStore<StoreApi<SessionImportDialogState>> {
+  let scanSeq = 0;
+
+  return create<SessionImportDialogState>((set, get) => {
+    const ctx: SessionImportStoreContext = {
+      deps,
+      get,
+      set,
+      nextScanSeq: () => {
+        scanSeq += 1;
+        return scanSeq;
+      },
+      getLatestSeq: () => scanSeq,
+    };
+    return {
+      ...createIdleSlice(),
+      ...buildDialogLifecycleActions(ctx),
+      ...buildSelectionAndFilterActions(ctx),
+      ...buildScanAndImportActions(ctx),
+    };
+  });
 }
 
 /** Application singleton store backing `<NativeSessionImportDialog />`. */

@@ -340,6 +340,218 @@ function pumpScopeQueue(scopeKey: string): void {
   releaseScopeIfIdle(scopeKey);
 }
 
+// Validates count and total-byte caps before appending a single inline/text attachment.
+function checkSingleAttachmentLimit(
+  existing: readonly ComposerAttachmentItem[],
+  additionalBytes: number,
+): TranslationKey | null {
+  if (existing.length >= MAX_TURN_ATTACHMENTS) {
+    return "attachments.countLimitExceeded";
+  }
+  const existingBytes = existing.reduce((sum, item) => sum + item.sizeBytes, 0);
+  if (existingBytes + additionalBytes > MAX_TURN_ATTACHMENTS_TOTAL_BYTES) {
+    return "attachments.sizeLimitExceeded";
+  }
+  return null;
+}
+
+// Appends local file paths from native file picker or OS drag-drop and starts bounded staging.
+function enqueueLocalPathsAction(
+  scopeKey: string,
+  paths: readonly string[],
+  source: TurnAttachmentSource,
+): void {
+  const cleaned = paths.map((p) => p.trim()).filter(Boolean);
+  if (cleaned.length === 0) return;
+
+  const existing = useComposerAttachmentStore.getState().scopes[scopeKey] ?? [];
+  const remainingSlots = MAX_TURN_ATTACHMENTS - existing.length;
+  if (remainingSlots <= 0) {
+    useComposerAttachmentStore
+      .getState()
+      .setScopeError(scopeKey, "attachments.countLimitExceeded");
+    return;
+  }
+
+  const accepted = cleaned.slice(0, remainingSlots);
+  const overflowed = cleaned.length > remainingSlots;
+  const added: ComposerAttachmentItem[] = accepted.map((filePath) => {
+    const id = crypto.randomUUID();
+    const fileName = basenameFromPath(filePath);
+    return {
+      id,
+      stagedId: `pending-${id}`,
+      fileName,
+      mimeType: inferTentativeMime(fileName),
+      sizeBytes: 0,
+      source,
+      status: "queued",
+      error: null,
+      thumbnailDataUrl: null,
+      retryInput: { kind: "localFile", path: filePath, source },
+      order: nextAttachmentOrder++,
+    };
+  });
+
+  commitScopeWrite((state) => ({
+    scopeKey,
+    items: [...(state.scopes[scopeKey] ?? []), ...added],
+    nextError: overflowed ? "attachments.countLimitExceeded" : null,
+  }));
+  pumpScopeQueue(scopeKey);
+}
+
+// Appends a single pre-validated attachment item to `scopeKey` and kicks its staging queue.
+function enqueueSingleAttachmentAction(
+  scopeKey: string,
+  sizeBytes: number,
+  buildItem: () => ComposerAttachmentItem,
+): void {
+  const existing = useComposerAttachmentStore.getState().scopes[scopeKey] ?? [];
+  const limitError = checkSingleAttachmentLimit(existing, sizeBytes);
+  if (limitError) {
+    useComposerAttachmentStore.getState().setScopeError(scopeKey, limitError);
+    return;
+  }
+  const item = buildItem();
+  commitScopeWrite((state) => ({
+    scopeKey,
+    items: [...(state.scopes[scopeKey] ?? []), item],
+    nextError: null,
+  }));
+  pumpScopeQueue(scopeKey);
+}
+
+// Immediately removes an attachment from the composer, aborts in-flight staging, and deletes staged disk files.
+function removeAttachmentAction(scopeKey: string, id: string): void {
+  const existing = useComposerAttachmentStore.getState().scopes[scopeKey] ?? [];
+  const target = existing.find((item) => item.id === id);
+  if (!target) return;
+
+  const freedSlot = retireItemTracking(
+    id,
+    scopeKey,
+    target.status === "staging",
+  );
+  const isProtected =
+    protectedStagedIdsByScope.get(scopeKey)?.has(target.stagedId) ?? false;
+  if (!isProtected) {
+    void cancelStagedAttachment(target.stagedId).catch(() => {});
+  }
+
+  commitScopeWrite((state) => {
+    const remaining = (state.scopes[scopeKey] ?? []).filter(
+      (item) => item.id !== id,
+    );
+    const totalBytes = remaining.reduce((sum, item) => sum + item.sizeBytes, 0);
+    const currentError = state.scopeErrors[scopeKey];
+    const clearLimitError =
+      (currentError === "attachments.countLimitExceeded" &&
+        remaining.length < MAX_TURN_ATTACHMENTS) ||
+      (currentError === "attachments.sizeLimitExceeded" &&
+        totalBytes <= MAX_TURN_ATTACHMENTS_TOTAL_BYTES);
+    return {
+      scopeKey,
+      items: remaining,
+      ...(clearLimitError ? { nextError: null } : {}),
+    };
+  });
+  if (freedSlot) {
+    pumpScopeQueue(scopeKey);
+  }
+}
+
+// Swaps staged attachment entries for a scope in memory without deleting staged files on disk.
+function replaceScopeItemsAction(
+  scopeKey: string,
+  items: readonly ComposerAttachmentItem[],
+  options?: { protectExistingStagedIds?: boolean },
+): void {
+  const existing = useComposerAttachmentStore.getState().scopes[scopeKey] ?? [];
+  const cloned = items.map((item) => ({ ...item }));
+  if (options?.protectExistingStagedIds) {
+    protectedStagedIdsByScope.set(
+      scopeKey,
+      new Set(cloned.map((item) => item.stagedId)),
+    );
+  } else {
+    protectedStagedIdsByScope.delete(scopeKey);
+  }
+  const preservedIds = new Set(cloned.map((item) => item.id));
+  for (const item of existing) {
+    if (preservedIds.has(item.id)) continue;
+    retireItemTracking(item.id, scopeKey, item.status === "staging");
+  }
+  for (const item of cloned) {
+    if (item.status === "staging" || item.status === "queued") {
+      itemScopeMap.set(item.id, scopeKey);
+    }
+  }
+  commitScopeWrite((state) => ({
+    scopeKey,
+    items: cloned,
+    nextError: state.scopeErrors[scopeKey] ?? null,
+  }));
+  pumpScopeQueue(scopeKey);
+}
+
+// Transfers staged attachments cleanly from one scope to another, rebinding in-flight callbacks and pumping queues.
+function handoffScopeAction(fromScope: string, toScope: string): void {
+  if (fromScope === toScope) return;
+  const sourceItems = useComposerAttachmentStore.getState().scopes[fromScope];
+  if (!sourceItems || sourceItems.length === 0) return;
+
+  const fromProtected = protectedStagedIdsByScope.get(fromScope);
+  if (fromProtected) {
+    protectedStagedIdsByScope.delete(fromScope);
+    const existingProtected = protectedStagedIdsByScope.get(toScope);
+    if (existingProtected) {
+      for (const stagedId of fromProtected) existingProtected.add(stagedId);
+    } else {
+      protectedStagedIdsByScope.set(toScope, new Set(fromProtected));
+    }
+  }
+  const fromActive = activeStagingByScope.get(fromScope);
+  const toActive = activeSetForScope(toScope);
+  for (const item of sourceItems) {
+    itemScopeMap.set(item.id, toScope);
+    if (fromActive?.delete(item.id)) toActive.add(item.id);
+  }
+  releaseScopeIfIdle(fromScope);
+  releaseScopeIfIdle(toScope);
+
+  const evicted: EvictedScopeItem[] = [];
+  useComposerAttachmentStore.setState((state) => {
+    const existingTarget = state.scopes[toScope] ?? [];
+    const movedIds = new Set(existingTarget.map((item) => item.id));
+    const mergedTarget = [
+      ...existingTarget,
+      ...sourceItems.filter((item) => !movedIds.has(item.id)),
+    ];
+    const cleared = writeScopeItems(state, fromScope, []);
+    const clearedErrors = { ...cleared.scopeErrors };
+    delete clearedErrors[fromScope];
+    const merged = writeScopeItems(
+      {
+        ...state,
+        scopes: cleared.scopes,
+        scopeOrder: cleared.scopeOrder,
+        scopeErrors: clearedErrors,
+      },
+      toScope,
+      mergedTarget,
+    );
+    evicted.push(...merged.evictedItems);
+    return {
+      scopes: merged.scopes,
+      scopeOrder: merged.scopeOrder,
+      scopeErrors: merged.scopeErrors,
+    };
+  });
+  cleanupEvictedItems(evicted);
+  pumpScopeQueue(toScope);
+}
+
 /** Shared pure in-memory store holding staged composer attachments across Home and open threads. */
 export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
   (set, get) => ({
@@ -347,230 +559,76 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
     scopeOrder: [],
     scopeErrors: {},
 
-    // Appends local file paths from native file picker or OS drag-drop and starts bounded staging.
-    enqueueLocalPaths: (scopeKey, paths, source) => {
-      const cleaned = paths.map((p) => p.trim()).filter(Boolean);
-      if (cleaned.length === 0) return;
+    enqueueLocalPaths: enqueueLocalPathsAction,
 
-      const existing = get().scopes[scopeKey] ?? [];
-      const remainingSlots = MAX_TURN_ATTACHMENTS - existing.length;
-      if (remainingSlots <= 0) {
-        set((state) => ({
-          scopeErrors: withBoundedScopeError(
-            state.scopeErrors,
-            scopeKey,
-            "attachments.countLimitExceeded",
-          ),
-        }));
-        return;
-      }
-
-      const accepted = cleaned.slice(0, remainingSlots);
-      const overflowed = cleaned.length > remainingSlots;
-      const added: ComposerAttachmentItem[] = accepted.map((filePath) => {
+    enqueueInlineFile: (scopeKey, payload) =>
+      enqueueSingleAttachmentAction(scopeKey, payload.sizeBytes, () => {
         const id = crypto.randomUUID();
-        const fileName = basenameFromPath(filePath);
+        return {
+          id,
+          stagedId: `pending-${id}`,
+          fileName: payload.fileName,
+          mimeType: payload.mimeType || inferTentativeMime(payload.fileName),
+          sizeBytes: payload.sizeBytes,
+          source: payload.source,
+          status: "queued",
+          error: null,
+          thumbnailDataUrl: payload.previewUrl ?? null,
+          retryInput: {
+            kind: "inlineBytes",
+            fileName: payload.fileName,
+            mimeType: payload.mimeType || null,
+            dataBase64: payload.dataBase64,
+            source: payload.source,
+          },
+          order: nextAttachmentOrder++,
+        };
+      }),
+
+    enqueueOversizedText: (scopeKey, text) => {
+      const sizeBytes = utf8ByteLength(text);
+      enqueueSingleAttachmentAction(scopeKey, sizeBytes, () => {
+        const id = crypto.randomUUID();
+        const fileName = createPastedTextFilename();
         return {
           id,
           stagedId: `pending-${id}`,
           fileName,
-          mimeType: inferTentativeMime(fileName),
-          sizeBytes: 0,
-          source,
+          mimeType: "text/plain",
+          sizeBytes,
+          source: "oversized_text",
           status: "queued",
           error: null,
           thumbnailDataUrl: null,
-          retryInput: { kind: "localFile", path: filePath, source },
+          retryInput: {
+            kind: "text",
+            fileName,
+            text,
+            source: "oversized_text",
+          },
           order: nextAttachmentOrder++,
         };
       });
-
-      commitScopeWrite((state) => ({
-        scopeKey,
-        items: [...(state.scopes[scopeKey] ?? []), ...added],
-        nextError: overflowed ? "attachments.countLimitExceeded" : null,
-      }));
-      pumpScopeQueue(scopeKey);
     },
 
-    // Appends an inline clipboard/dropped file payload (e.g. screenshot PNG) and stages it in Rust.
-    enqueueInlineFile: (scopeKey, payload) => {
-      const existing = get().scopes[scopeKey] ?? [];
-      if (existing.length >= MAX_TURN_ATTACHMENTS) {
-        set((state) => ({
-          scopeErrors: withBoundedScopeError(
-            state.scopeErrors,
-            scopeKey,
-            "attachments.countLimitExceeded",
-          ),
-        }));
-        return;
-      }
-      const existingBytes = existing.reduce(
-        (sum, item) => sum + item.sizeBytes,
-        0,
-      );
-      if (
-        existingBytes + payload.sizeBytes >
-        MAX_TURN_ATTACHMENTS_TOTAL_BYTES
-      ) {
-        set((state) => ({
-          scopeErrors: withBoundedScopeError(
-            state.scopeErrors,
-            scopeKey,
-            "attachments.sizeLimitExceeded",
-          ),
-        }));
-        return;
-      }
+    removeAttachment: removeAttachmentAction,
 
-      const id = crypto.randomUUID();
-      const item: ComposerAttachmentItem = {
-        id,
-        stagedId: `pending-${id}`,
-        fileName: payload.fileName,
-        mimeType: payload.mimeType || inferTentativeMime(payload.fileName),
-        sizeBytes: payload.sizeBytes,
-        source: payload.source,
-        status: "queued",
-        error: null,
-        thumbnailDataUrl: payload.previewUrl ?? null,
-        retryInput: {
-          kind: "inlineBytes",
-          fileName: payload.fileName,
-          mimeType: payload.mimeType || null,
-          dataBase64: payload.dataBase64,
-          source: payload.source,
-        },
-        order: nextAttachmentOrder++,
-      };
-
-      commitScopeWrite((state) => ({
-        scopeKey,
-        items: [...(state.scopes[scopeKey] ?? []), item],
-        nextError: null,
-      }));
-      pumpScopeQueue(scopeKey);
-    },
-
-    // Converts oversized (>= 15 KiB) pasted plain text into a `.txt` attachment item and stages it.
-    enqueueOversizedText: (scopeKey, text) => {
-      const existing = get().scopes[scopeKey] ?? [];
-      if (existing.length >= MAX_TURN_ATTACHMENTS) {
-        set((state) => ({
-          scopeErrors: withBoundedScopeError(
-            state.scopeErrors,
-            scopeKey,
-            "attachments.countLimitExceeded",
-          ),
-        }));
-        return;
-      }
-      const sizeBytes = utf8ByteLength(text);
-      const existingBytes = existing.reduce(
-        (sum, item) => sum + item.sizeBytes,
-        0,
-      );
-      if (existingBytes + sizeBytes > MAX_TURN_ATTACHMENTS_TOTAL_BYTES) {
-        set((state) => ({
-          scopeErrors: withBoundedScopeError(
-            state.scopeErrors,
-            scopeKey,
-            "attachments.sizeLimitExceeded",
-          ),
-        }));
-        return;
-      }
-
-      const id = crypto.randomUUID();
-      const fileName = createPastedTextFilename();
-      const item: ComposerAttachmentItem = {
-        id,
-        stagedId: `pending-${id}`,
-        fileName,
-        mimeType: "text/plain",
-        sizeBytes,
-        source: "oversized_text",
-        status: "queued",
-        error: null,
-        thumbnailDataUrl: null,
-        retryInput: {
-          kind: "text",
-          fileName,
-          text,
-          source: "oversized_text",
-        },
-        order: nextAttachmentOrder++,
-      };
-
-      commitScopeWrite((state) => ({
-        scopeKey,
-        items: [...(state.scopes[scopeKey] ?? []), item],
-        nextError: null,
-      }));
-      pumpScopeQueue(scopeKey);
-    },
-
-    // Immediately removes an attachment from the composer, aborts in-flight staging, and deletes staged disk files.
-    removeAttachment: (scopeKey, id) => {
-      const existing = get().scopes[scopeKey] ?? [];
-      const target = existing.find((item) => item.id === id);
-      if (!target) return;
-
-      const freedSlot = retireItemTracking(
-        id,
-        scopeKey,
-        target.status === "staging",
-      );
-      const isProtected =
-        protectedStagedIdsByScope.get(scopeKey)?.has(target.stagedId) ?? false;
-      if (!isProtected) {
-        void cancelStagedAttachment(target.stagedId).catch(() => {});
-      }
-
-      commitScopeWrite((state) => {
-        const remaining = (state.scopes[scopeKey] ?? []).filter(
-          (item) => item.id !== id,
-        );
-        const totalBytes = remaining.reduce(
-          (sum, item) => sum + item.sizeBytes,
-          0,
-        );
-        const currentError = state.scopeErrors[scopeKey];
-        const clearLimitError =
-          (currentError === "attachments.countLimitExceeded" &&
-            remaining.length < MAX_TURN_ATTACHMENTS) ||
-          (currentError === "attachments.sizeLimitExceeded" &&
-            totalBytes <= MAX_TURN_ATTACHMENTS_TOTAL_BYTES);
-        return {
-          scopeKey,
-          items: remaining,
-          ...(clearLimitError ? { nextError: null } : {}),
-        };
-      });
-      if (freedSlot) {
-        pumpScopeQueue(scopeKey);
-      }
-    },
-
-    // Resets a failed attachment back to queued and restarts its staging job in place.
     retryAttachment: (scopeKey, id) => {
-      const existing = get().scopes[scopeKey] ?? [];
-      if (!existing.some((item) => item.id === id)) return;
+      if (!(get().scopes[scopeKey] ?? []).some((item) => item.id === id)) {
+        return;
+      }
       cancelledItemIds.delete(id);
-      commitScopeWrite((state) => {
-        const list = state.scopes[scopeKey] ?? [];
-        const updated = list.map((item) =>
+      commitScopeWrite((state) => ({
+        scopeKey,
+        items: (state.scopes[scopeKey] ?? []).map((item) =>
           item.id === id
             ? { ...item, status: "queued" as const, error: null }
             : item,
-        );
-        return { scopeKey, items: updated };
-      });
+        ),
+      }));
       pumpScopeQueue(scopeKey);
     },
 
-    // Clears one scope's attachments (optionally deleting unsubmitted staged files on disk).
     clearScope: (scopeKey, options) => {
       const existing = get().scopes[scopeKey] ?? [];
       protectedStagedIdsByScope.delete(scopeKey);
@@ -592,103 +650,15 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
       });
     },
 
-    // Swaps staged attachment entries for a scope in memory without deleting staged files on disk.
-    replaceScopeItems: (scopeKey, items, options) => {
-      const existing = get().scopes[scopeKey] ?? [];
-      const cloned = items.map((item) => ({ ...item }));
-      if (options?.protectExistingStagedIds) {
-        protectedStagedIdsByScope.set(
-          scopeKey,
-          new Set(cloned.map((item) => item.stagedId)),
-        );
-      } else {
-        protectedStagedIdsByScope.delete(scopeKey);
-      }
-      const preservedIds = new Set(cloned.map((item) => item.id));
-      for (const item of existing) {
-        if (preservedIds.has(item.id)) continue;
-        retireItemTracking(item.id, scopeKey, item.status === "staging");
-      }
-      for (const item of cloned) {
-        if (item.status === "staging" || item.status === "queued") {
-          itemScopeMap.set(item.id, scopeKey);
-        }
-      }
-      commitScopeWrite((state) => ({
-        scopeKey,
-        items: cloned,
-        nextError: state.scopeErrors[scopeKey] ?? null,
-      }));
-      pumpScopeQueue(scopeKey);
-    },
+    replaceScopeItems: replaceScopeItemsAction,
+    handoffScope: handoffScopeAction,
 
-    // Transfers staged attachments cleanly from one scope to another, rebinding in-flight callbacks and pumping queues.
-    handoffScope: (fromScope, toScope) => {
-      if (fromScope === toScope) return;
-      const sourceItems = get().scopes[fromScope];
-      if (!sourceItems || sourceItems.length === 0) return;
-      const fromProtected = protectedStagedIdsByScope.get(fromScope);
-      if (fromProtected) {
-        protectedStagedIdsByScope.delete(fromScope);
-        const existingProtected = protectedStagedIdsByScope.get(toScope);
-        if (existingProtected) {
-          for (const stagedId of fromProtected) {
-            existingProtected.add(stagedId);
-          }
-        } else {
-          protectedStagedIdsByScope.set(toScope, new Set(fromProtected));
-        }
-      }
-      const fromActive = activeStagingByScope.get(fromScope);
-      const toActive = activeSetForScope(toScope);
-      for (const item of sourceItems) {
-        itemScopeMap.set(item.id, toScope);
-        if (fromActive?.delete(item.id)) {
-          toActive.add(item.id);
-        }
-      }
-      releaseScopeIfIdle(fromScope);
-      releaseScopeIfIdle(toScope);
-      const evicted: EvictedScopeItem[] = [];
-      set((state) => {
-        const existingTarget = state.scopes[toScope] ?? [];
-        const movedIds = new Set(existingTarget.map((item) => item.id));
-        const mergedTarget = [
-          ...existingTarget,
-          ...sourceItems.filter((item) => !movedIds.has(item.id)),
-        ];
-        const cleared = writeScopeItems(state, fromScope, []);
-        const clearedErrors = { ...cleared.scopeErrors };
-        delete clearedErrors[fromScope];
-        const merged = writeScopeItems(
-          {
-            ...state,
-            scopes: cleared.scopes,
-            scopeOrder: cleared.scopeOrder,
-            scopeErrors: clearedErrors,
-          },
-          toScope,
-          mergedTarget,
-        );
-        evicted.push(...merged.evictedItems);
-        return {
-          scopes: merged.scopes,
-          scopeOrder: merged.scopeOrder,
-          scopeErrors: merged.scopeErrors,
-        };
-      });
-      cleanupEvictedItems(evicted);
-      pumpScopeQueue(toScope);
-    },
-
-    // Sets or clears a scope-level validation/staging error banner while keeping scopeErrors bounded.
     setScopeError: (scopeKey, error) => {
       set((state) => ({
         scopeErrors: withBoundedScopeError(state.scopeErrors, scopeKey, error),
       }));
     },
 
-    // Resets all scopes and active queues for unit test isolation.
     resetAll: () => {
       activeStagingByScope.clear();
       itemScopeMap.clear();

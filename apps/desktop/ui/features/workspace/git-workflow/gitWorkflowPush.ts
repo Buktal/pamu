@@ -41,6 +41,23 @@ export interface PushActionBuilderDeps {
   getCallbacks: () => GitWorkflowCallbacks;
 }
 
+interface PushRuntimeContext extends PushActionBuilderDeps {
+  previewPushRpc: NonNullable<GitWorkflowTransport["previewGitPush"]>;
+  pushBranchRpc: NonNullable<GitWorkflowTransport["pushGitBranch"]>;
+  cancelPushRpc: NonNullable<GitWorkflowTransport["cancelGitPush"]>;
+  bumpPreviewGen: () => number;
+  getPreviewGen: () => number;
+}
+
+interface PostCommitPushParams {
+  root: { workspaceId: string; worktreePath: string | null };
+  commitOid: string;
+  shortOid: string;
+  committedBranch: string | null;
+  expectedWsGen: number;
+  isRetry: boolean;
+}
+
 // Generates a unique client operation ID for controlled push cancellation before the RPC settles.
 function createPushOperationId(): string {
   if (
@@ -77,282 +94,466 @@ function failureFromUnknownError(error: unknown): GitPushFailureState {
   };
 }
 
-// Builds the push dialog and "Commit & Push" actions bound to `gitWorkflowStore`.
-export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
-  const {
-    set,
-    get,
-    transport,
-    gitStore,
-    activeExecutionRoot,
-    getWorkspaceGen,
-    getCallbacks,
-  } = deps;
-
-  let pushPreviewGen = 0;
-
-  const previewPushRpc = transport.previewGitPush ?? defaultPreviewGitPush;
-  const pushBranchRpc = transport.pushGitBranch ?? defaultPushGitBranch;
-  const cancelPushRpc = transport.cancelGitPush ?? defaultCancelGitPush;
-
-  // Loads a fresh push preview with workspace and request generation guards.
-  async function fetchPushPreview(
-    remoteOverride?: string | null,
-  ): Promise<GitPushPreview | null> {
-    const root = activeExecutionRoot();
-    if (!root) {
-      set({ pushPreviewLoading: false, pushPreview: null });
-      return null;
-    }
-
-    const expectedWsGen = getWorkspaceGen();
-    pushPreviewGen += 1;
-    const expectedPreviewGen = pushPreviewGen;
-    set({
-      pushPreviewLoading: true,
-      pushPreviewError: null,
-      pushPreviewErrorId: null,
-    });
-
-    try {
-      const preview = await previewPushRpc({
-        workspaceId: root.workspaceId,
-        worktreePath: root.worktreePath,
-        remoteOverride: remoteOverride ?? null,
-      });
-      if (
-        getWorkspaceGen() !== expectedWsGen ||
-        pushPreviewGen !== expectedPreviewGen
-      ) {
-        return null;
-      }
-      set({
-        pushPreview: preview,
-        pushPreviewLoading: false,
-        pushPreviewError: null,
-        pushPreviewErrorId: null,
-        selectedRemote: preview.remoteName ?? remoteOverride ?? null,
-        confirmDefaultBranch: false,
-      });
-      return preview;
-    } catch (error) {
-      if (
-        getWorkspaceGen() !== expectedWsGen ||
-        pushPreviewGen !== expectedPreviewGen
-      ) {
-        return null;
-      }
-      if (isWriteLeaseBusyError(error)) {
-        gitStore.getState().markWriteLeaseBlocked(true);
-      }
-      const parts = formatCommandFailureParts(error);
-      set({
-        pushPreviewLoading: false,
-        pushPreviewError: parts.message,
-        pushPreviewErrorId: parts.errorId,
-      });
-      return null;
-    }
-  }
-
-  // Fetches push preview after a local commit and either redirects default branches or returns a pushable preview.
-  async function resolvePostCommitPreview(params: {
-    root: { workspaceId: string; worktreePath: string | null };
-    commitOid: string;
-    shortOid: string;
-    committedBranch: string | null;
-    expectedWsGen: number;
-    isRetry: boolean;
-  }): Promise<
-    | { outcome: "ready"; preview: GitPushPreview }
-    | { outcome: "redirected_default" }
-    | { outcome: "failed" }
-  > {
-    const {
-      root,
-      commitOid,
-      shortOid,
-      committedBranch,
-      expectedWsGen,
-      isRetry,
-    } = params;
-
-    let preview: GitPushPreview;
-    try {
-      preview = await previewPushRpc({
-        workspaceId: root.workspaceId,
-        worktreePath: root.worktreePath,
-        remoteOverride: null,
-      });
-    } catch (error) {
-      if (getWorkspaceGen() !== expectedWsGen) return { outcome: "failed" };
-      if (isWriteLeaseBusyError(error)) {
-        gitStore.getState().markWriteLeaseBlocked(true);
-      }
-      set({
-        mutationPending: false,
-        pushing: false,
-        commitPushPartial: {
-          commitOid,
-          shortOid,
-          branchName: committedBranch,
-          failure: failureFromUnknownError(error),
-        },
-      });
-      return { outcome: "failed" };
-    }
-
-    if (getWorkspaceGen() !== expectedWsGen) return { outcome: "failed" };
-
-    // Never bypass default-branch protection: hand off directly to GitPushDialog for explicit confirmation.
-    if (preview.available && preview.isDefaultBranch) {
-      set({
-        mutationPending: false,
-        commitDialogOpen: false,
-        commitPushPartial: null,
-        ...EMPTY_PUSH_STATE,
-        pushDialogOpen: true,
-        pushPreview: preview,
-        selectedRemote: preview.remoteName,
-        confirmDefaultBranch: false,
-      });
-      if (!isRetry) {
-        getCallbacks().onSuccessNotice?.("git.commitSuccess", { shortOid });
-      }
-      return { outcome: "redirected_default" };
-    }
-
-    if (!preview.available || !preview.localBranch || !preview.remoteName) {
-      set({
-        mutationPending: false,
-        pushing: false,
-        commitPushPartial: {
-          commitOid,
-          shortOid,
-          branchName: committedBranch ?? preview.localBranch,
-          failure: {
-            kind: preview.failureKind ?? "unknown",
-            message: preview.message,
-            outputExcerpt: null,
-            outputTruncated: false,
-            errorId: null,
-          },
-        },
-      });
-      return { outcome: "failed" };
-    }
-
-    return { outcome: "ready", preview };
-  }
-
-  // Clears active push state and records a preserved partial-success commit+push failure.
-  function recordCommitPushPartialFailure(params: {
+// Clears active push state and records a preserved partial-success commit+push failure.
+function recordCommitPushPartialFailure(
+  set: StoreApi<GitWorkflowStoreState>["setState"],
+  params: {
     commitOid: string;
     shortOid: string;
     branchName: string | null;
     failure: GitPushFailureState;
-  }) {
-    set({
+  },
+): void {
+  set({
+    mutationPending: false,
+    pushing: false,
+    cancellingPush: false,
+    activePushOperationId: null,
+    commitPushPartial: params,
+  });
+}
+
+// Loads a fresh push preview with workspace and request generation guards.
+async function fetchPushPreview(
+  ctx: PushRuntimeContext,
+  remoteOverride?: string | null,
+): Promise<GitPushPreview | null> {
+  const root = ctx.activeExecutionRoot();
+  if (!root) {
+    ctx.set({ pushPreviewLoading: false, pushPreview: null });
+    return null;
+  }
+
+  const expectedWsGen = ctx.getWorkspaceGen();
+  const expectedPreviewGen = ctx.bumpPreviewGen();
+  ctx.set({
+    pushPreviewLoading: true,
+    pushPreviewError: null,
+    pushPreviewErrorId: null,
+  });
+
+  try {
+    const preview = await ctx.previewPushRpc({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      remoteOverride: remoteOverride ?? null,
+    });
+    if (
+      ctx.getWorkspaceGen() !== expectedWsGen ||
+      ctx.getPreviewGen() !== expectedPreviewGen
+    ) {
+      return null;
+    }
+    ctx.set({
+      pushPreview: preview,
+      pushPreviewLoading: false,
+      pushPreviewError: null,
+      pushPreviewErrorId: null,
+      selectedRemote: preview.remoteName ?? remoteOverride ?? null,
+      confirmDefaultBranch: false,
+    });
+    return preview;
+  } catch (error) {
+    if (
+      ctx.getWorkspaceGen() !== expectedWsGen ||
+      ctx.getPreviewGen() !== expectedPreviewGen
+    ) {
+      return null;
+    }
+    if (isWriteLeaseBusyError(error)) {
+      ctx.gitStore.getState().markWriteLeaseBlocked(true);
+    }
+    const parts = formatCommandFailureParts(error);
+    ctx.set({
+      pushPreviewLoading: false,
+      pushPreviewError: parts.message,
+      pushPreviewErrorId: parts.errorId,
+    });
+    return null;
+  }
+}
+
+// Fetches push preview after a local commit and either redirects default branches or returns a pushable preview.
+async function resolvePostCommitPreview(
+  ctx: PushRuntimeContext,
+  params: PostCommitPushParams,
+): Promise<
+  | { outcome: "ready"; preview: GitPushPreview }
+  | { outcome: "redirected_default" }
+  | { outcome: "failed" }
+> {
+  const { root, commitOid, shortOid, committedBranch, expectedWsGen, isRetry } =
+    params;
+
+  let preview: GitPushPreview;
+  try {
+    preview = await ctx.previewPushRpc({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      remoteOverride: null,
+    });
+  } catch (error) {
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return { outcome: "failed" };
+    if (isWriteLeaseBusyError(error)) {
+      ctx.gitStore.getState().markWriteLeaseBlocked(true);
+    }
+    ctx.set({
+      mutationPending: false,
+      pushing: false,
+      commitPushPartial: {
+        commitOid,
+        shortOid,
+        branchName: committedBranch,
+        failure: failureFromUnknownError(error),
+      },
+    });
+    return { outcome: "failed" };
+  }
+
+  if (ctx.getWorkspaceGen() !== expectedWsGen) return { outcome: "failed" };
+
+  // Never bypass default-branch protection: hand off directly to GitPushDialog for explicit confirmation.
+  if (preview.available && preview.isDefaultBranch) {
+    ctx.set({
+      mutationPending: false,
+      commitDialogOpen: false,
+      commitPushPartial: null,
+      ...EMPTY_PUSH_STATE,
+      pushDialogOpen: true,
+      pushPreview: preview,
+      selectedRemote: preview.remoteName,
+      confirmDefaultBranch: false,
+    });
+    if (!isRetry) {
+      ctx.getCallbacks().onSuccessNotice?.("git.commitSuccess", { shortOid });
+    }
+    return { outcome: "redirected_default" };
+  }
+
+  if (!preview.available || !preview.localBranch || !preview.remoteName) {
+    ctx.set({
+      mutationPending: false,
+      pushing: false,
+      commitPushPartial: {
+        commitOid,
+        shortOid,
+        branchName: committedBranch ?? preview.localBranch,
+        failure: {
+          kind: preview.failureKind ?? "unknown",
+          message: preview.message,
+          outputExcerpt: null,
+          outputTruncated: false,
+          errorId: null,
+        },
+      },
+    });
+    return { outcome: "failed" };
+  }
+
+  return { outcome: "ready", preview };
+}
+
+// Runs the controlled push after a local commit, preserving partial-success state if remote delivery fails.
+async function executePostCommitPush(
+  ctx: PushRuntimeContext,
+  params: PostCommitPushParams,
+): Promise<boolean> {
+  const resolved = await resolvePostCommitPreview(ctx, params);
+  if (resolved.outcome === "redirected_default") return true;
+  if (resolved.outcome === "failed") return false;
+
+  const { root, commitOid, shortOid, committedBranch, expectedWsGen, isRetry } =
+    params;
+  const { preview } = resolved;
+  const localBranch = preview.localBranch as string;
+  const remoteName = preview.remoteName as string;
+  const operationId = createPushOperationId();
+
+  ctx.set({
+    pushing: true,
+    cancellingPush: false,
+    activePushOperationId: operationId,
+  });
+
+  try {
+    const pushResult = await ctx.pushBranchRpc({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      operationId,
+      expectedBranch: localBranch,
+      remoteName,
+      setUpstream: preview.setUpstream,
+      confirmDefaultBranch: false,
+    });
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+
+    await ctx.gitStore
+      .getState()
+      .refreshStatus({ silent: true, invalidateDiffs: false });
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+
+    if (!pushResult.ok) {
+      recordCommitPushPartialFailure(ctx.set, {
+        commitOid,
+        shortOid,
+        branchName: committedBranch ?? localBranch,
+        failure: failureFromPushResult(pushResult),
+      });
+      return false;
+    }
+
+    ctx.set({
       mutationPending: false,
       pushing: false,
       cancellingPush: false,
       activePushOperationId: null,
-      commitPushPartial: params,
+      commitDialogOpen: false,
+      commitPushPartial: null,
     });
-  }
-
-  // Runs the controlled push after a local commit, preserving partial-success state if remote delivery fails.
-  async function executePostCommitPush(params: {
-    root: { workspaceId: string; worktreePath: string | null };
-    commitOid: string;
-    shortOid: string;
-    committedBranch: string | null;
-    expectedWsGen: number;
-    isRetry: boolean;
-  }): Promise<boolean> {
-    const resolved = await resolvePostCommitPreview(params);
-    if (resolved.outcome === "redirected_default") return true;
-    if (resolved.outcome === "failed") return false;
-
-    const {
-      root,
+    const callbacks = ctx.getCallbacks();
+    callbacks.onMutationSettled?.();
+    callbacks.onSuccessNotice?.(
+      isRetry ? "git.pushSuccessNotice" : "git.commitAndPushSuccess",
+      {
+        shortOid,
+        branch: pushResult.localBranch ?? localBranch,
+        remote: pushResult.remoteName ?? remoteName,
+      },
+    );
+    return true;
+  } catch (error) {
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+    if (isWriteLeaseBusyError(error)) {
+      ctx.gitStore.getState().markWriteLeaseBlocked(true);
+    }
+    recordCommitPushPartialFailure(ctx.set, {
       commitOid,
       shortOid,
-      committedBranch,
-      expectedWsGen,
-      isRetry,
-    } = params;
-    const { preview } = resolved;
-    const localBranch = preview.localBranch as string;
-    const remoteName = preview.remoteName as string;
-    const operationId = createPushOperationId();
-
-    set({
-      pushing: true,
-      cancellingPush: false,
-      activePushOperationId: operationId,
+      branchName: committedBranch ?? localBranch,
+      failure: failureFromUnknownError(error),
     });
+    return false;
+  }
+}
 
-    try {
-      const pushResult = await pushBranchRpc({
-        workspaceId: root.workspaceId,
-        worktreePath: root.worktreePath,
-        operationId,
-        expectedBranch: localBranch,
-        remoteName,
-        setUpstream: preview.setUpstream,
-        confirmDefaultBranch: false,
-      });
-      if (getWorkspaceGen() !== expectedWsGen) return false;
+// Executes a controlled non-force `pushGitBranch` operation with cancellation support and structured failure capture.
+async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
+  const root = ctx.activeExecutionRoot();
+  if (!root) return false;
 
-      await gitStore
-        .getState()
-        .refreshStatus({ silent: true, invalidateDiffs: false });
-      if (getWorkspaceGen() !== expectedWsGen) return false;
+  const state = ctx.get();
+  const guard = evaluatePushSubmitGuard({
+    preview: state.pushPreview,
+    confirmDefaultBranch: state.confirmDefaultBranch,
+    writeLeaseBusy: ctx.gitStore.getState().isWriteLeaseBusy(),
+    pushing: state.pushing,
+    previewLoading: state.pushPreviewLoading,
+  });
+  const preview = state.pushPreview;
+  const localBranch = preview?.localBranch ?? null;
+  if (!guard.canSubmit || !preview || !localBranch) {
+    return false;
+  }
 
-      if (!pushResult.ok) {
-        recordCommitPushPartialFailure({
-          commitOid,
-          shortOid,
-          branchName: committedBranch ?? localBranch,
-          failure: failureFromPushResult(pushResult),
-        });
-        return false;
-      }
+  const targetRemote = state.selectedRemote ?? preview.remoteName;
+  const operationId = createPushOperationId();
+  const expectedWsGen = ctx.getWorkspaceGen();
 
-      set({
-        mutationPending: false,
+  ctx.set({
+    pushing: true,
+    cancellingPush: false,
+    activePushOperationId: operationId,
+    pushResult: null,
+    pushFailure: null,
+  });
+
+  try {
+    const result = await ctx.pushBranchRpc({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      operationId,
+      expectedBranch: localBranch,
+      remoteName: targetRemote,
+      setUpstream: preview.setUpstream,
+      confirmDefaultBranch: preview.isDefaultBranch
+        ? state.confirmDefaultBranch
+        : false,
+    });
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+
+    await ctx.gitStore
+      .getState()
+      .refreshStatus({ silent: true, invalidateDiffs: false });
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+
+    if (!result.ok) {
+      ctx.set({
         pushing: false,
         cancellingPush: false,
         activePushOperationId: null,
-        commitDialogOpen: false,
-        commitPushPartial: null,
-      });
-      const callbacks = getCallbacks();
-      callbacks.onMutationSettled?.();
-      callbacks.onSuccessNotice?.(
-        isRetry ? "git.pushSuccessNotice" : "git.commitAndPushSuccess",
-        {
-          shortOid,
-          branch: pushResult.localBranch ?? localBranch,
-          remote: pushResult.remoteName ?? remoteName,
-        },
-      );
-      return true;
-    } catch (error) {
-      if (getWorkspaceGen() !== expectedWsGen) return false;
-      if (isWriteLeaseBusyError(error)) {
-        gitStore.getState().markWriteLeaseBlocked(true);
-      }
-      recordCommitPushPartialFailure({
-        commitOid,
-        shortOid,
-        branchName: committedBranch ?? localBranch,
-        failure: failureFromUnknownError(error),
+        pushResult: null,
+        pushFailure: failureFromPushResult(result),
       });
       return false;
     }
+
+    ctx.set({
+      pushing: false,
+      cancellingPush: false,
+      activePushOperationId: null,
+      pushResult: result,
+      pushFailure: null,
+    });
+    const callbacks = ctx.getCallbacks();
+    callbacks.onMutationSettled?.();
+    callbacks.onSuccessNotice?.("git.pushSuccessNotice", {
+      branch: result.localBranch ?? localBranch,
+      remote: result.remoteName ?? targetRemote ?? "",
+    });
+    return true;
+  } catch (error) {
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+    if (isWriteLeaseBusyError(error)) {
+      ctx.gitStore.getState().markWriteLeaseBlocked(true);
+    }
+    ctx.set({
+      pushing: false,
+      cancellingPush: false,
+      activePushOperationId: null,
+      pushResult: null,
+      pushFailure: failureFromUnknownError(error),
+    });
+    return false;
   }
+}
+
+// Commits local changes and immediately pushes (or hands off to GitPushDialog on default branch).
+async function executeSubmitCommitAndPush(
+  ctx: PushRuntimeContext,
+): Promise<boolean> {
+  const root = ctx.activeExecutionRoot();
+  if (!root) return false;
+
+  const state = ctx.get();
+  const gitState = ctx.gitStore.getState();
+  const guard = evaluateCommitSubmitGuard({
+    status: gitState.status,
+    includeUnstaged: state.commitIncludeUnstaged,
+    message: state.commitMessageDraft,
+    writeLeaseBusy: gitState.isWriteLeaseBusy(),
+    pending: state.mutationPending || state.pushing,
+  });
+  if (!guard.canSubmit) {
+    const errorKey = commitBlockReasonToErrorKey(guard.blockReason);
+    if (errorKey) {
+      ctx.set({ commitErrorKey: errorKey, commitError: null });
+    }
+    return false;
+  }
+  if (!canCommitAndPush(gitState.status?.summary ?? null)) {
+    return false;
+  }
+
+  const expectedWsGen = ctx.getWorkspaceGen();
+  ctx.set({
+    mutationPending: true,
+    commitErrorKey: null,
+    commitError: null,
+    commitPushPartial: null,
+  });
+
+  let commitOid: string;
+  let committedBranch: string | null;
+  try {
+    const commitResult = await ctx.transport.commitGitChanges({
+      workspaceId: root.workspaceId,
+      worktreePath: root.worktreePath,
+      message: state.commitMessageDraft,
+      includeUnstaged: state.commitIncludeUnstaged,
+      paths: null,
+    });
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+    commitOid = commitResult.commitOid;
+    committedBranch = commitResult.branch;
+  } catch (error) {
+    if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+    const writeLeaseBlocked = isWriteLeaseBusyError(error);
+    if (writeLeaseBlocked) {
+      ctx.gitStore.getState().markWriteLeaseBlocked(true);
+    }
+    ctx.set({
+      mutationPending: false,
+      commitErrorKey: writeLeaseBlocked ? "git.errorWriteLeaseBusy" : null,
+      commitError: extractErrorMessage(error),
+    });
+    return false;
+  }
+
+  ctx.set({
+    commitMessageDraft: "",
+    commitErrorKey: null,
+    commitError: null,
+    branchesResult: null,
+  });
+  await ctx.gitStore
+    .getState()
+    .refreshStatus({ silent: true, invalidateDiffs: true });
+  if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
+  ctx.getCallbacks().onMutationSettled?.();
+
+  return await executePostCommitPush(ctx, {
+    root,
+    commitOid,
+    shortOid: commitOid.slice(0, 7),
+    committedBranch,
+    expectedWsGen,
+    isRetry: false,
+  });
+}
+
+// Retries the remote push after a partial-success Commit & Push without creating a duplicate commit.
+async function executeRetryCommitPush(
+  ctx: PushRuntimeContext,
+): Promise<boolean> {
+  const root = ctx.activeExecutionRoot();
+  const partial = ctx.get().commitPushPartial;
+  if (!root || !partial || ctx.get().mutationPending || ctx.get().pushing) {
+    return false;
+  }
+  if (ctx.gitStore.getState().isWriteLeaseBusy()) {
+    ctx.set({
+      commitErrorKey: "git.errorWriteLeaseBusy",
+      commitError: null,
+    });
+    return false;
+  }
+  const expectedWsGen = ctx.getWorkspaceGen();
+  ctx.set({ mutationPending: true, commitErrorKey: null, commitError: null });
+  return await executePostCommitPush(ctx, {
+    root,
+    commitOid: partial.commitOid,
+    shortOid: partial.shortOid,
+    committedBranch: partial.branchName,
+    expectedWsGen,
+    isRetry: true,
+  });
+}
+
+// Builds the push dialog and "Commit & Push" actions bound to `gitWorkflowStore`.
+export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
+  let pushPreviewGen = 0;
+
+  const ctx: PushRuntimeContext = {
+    ...deps,
+    previewPushRpc: deps.transport.previewGitPush ?? defaultPreviewGitPush,
+    pushBranchRpc: deps.transport.pushGitBranch ?? defaultPushGitBranch,
+    cancelPushRpc: deps.transport.cancelGitPush ?? defaultCancelGitPush,
+    bumpPreviewGen: () => {
+      pushPreviewGen += 1;
+      return pushPreviewGen;
+    },
+    getPreviewGen: () => pushPreviewGen,
+  };
 
   return {
     // Opens the host-mounted Push dialog and fetches a fresh pre-push verification preview.
@@ -360,8 +561,8 @@ export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
       remoteOverride?: string | null;
       preserveFailure?: GitPushFailureState | null;
     }) => {
-      if (get().pushing) return;
-      set({
+      if (ctx.get().pushing) return;
+      ctx.set({
         commitDialogOpen: false,
         createBranchOpen: false,
         commitPushPartial: null,
@@ -370,45 +571,47 @@ export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
         selectedRemote: options?.remoteOverride ?? null,
         pushFailure: options?.preserveFailure ?? null,
       });
-      await fetchPushPreview(options?.remoteOverride ?? null);
+      await fetchPushPreview(ctx, options?.remoteOverride ?? null);
     },
 
     // Closes the Push dialog unless a controlled push operation is currently in flight.
     closePushDialog: () => {
-      if (get().pushing) return;
-      pushPreviewGen += 1;
-      set({ ...EMPTY_PUSH_STATE });
+      if (ctx.get().pushing) return;
+      ctx.bumpPreviewGen();
+      ctx.set({ ...EMPTY_PUSH_STATE });
     },
 
     // Refreshes the push verification preview for the selected or overridden remote.
     refreshPushPreview: async (remoteOverride?: string | null) => {
-      if (get().pushing) return;
+      if (ctx.get().pushing) return;
       const targetRemote =
-        remoteOverride !== undefined ? remoteOverride : get().selectedRemote;
-      await fetchPushPreview(targetRemote);
+        remoteOverride !== undefined
+          ? remoteOverride
+          : ctx.get().selectedRemote;
+      await fetchPushPreview(ctx, targetRemote);
     },
 
     // Switches target remote in the Push dialog and refetches the preview immediately.
     selectPushRemote: async (remoteName: string) => {
-      if (get().pushing) return;
-      set({
+      if (ctx.get().pushing) return;
+      ctx.set({
         selectedRemote: remoteName,
         confirmDefaultBranch: false,
         pushResult: null,
         pushFailure: null,
       });
-      await fetchPushPreview(remoteName);
+      await fetchPushPreview(ctx, remoteName);
     },
 
     // Updates the mandatory confirmation checkbox state when pushing to the default branch.
     setConfirmDefaultBranch: (confirmed: boolean) =>
-      set({ confirmDefaultBranch: confirmed }),
+      ctx.set({ confirmDefaultBranch: confirmed }),
 
     // Safely switches from the default-branch push warning directly to Create Branch.
     switchFromPushToCreateBranch: () => {
-      if (get().pushing) return;
-      pushPreviewGen += 1;
-      set({
+      if (ctx.get().pushing) return;
+      ctx.bumpPreviewGen();
+      ctx.set({
         ...EMPTY_PUSH_STATE,
         createBranchOpen: true,
         createBranchErrorKey: null,
@@ -417,99 +620,11 @@ export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
     },
 
     // Executes a controlled non-force `pushGitBranch` operation with cancellation support and structured failure capture.
-    submitPush: async () => {
-      const root = activeExecutionRoot();
-      if (!root) return false;
-
-      const state = get();
-      const guard = evaluatePushSubmitGuard({
-        preview: state.pushPreview,
-        confirmDefaultBranch: state.confirmDefaultBranch,
-        writeLeaseBusy: gitStore.getState().isWriteLeaseBusy(),
-        pushing: state.pushing,
-        previewLoading: state.pushPreviewLoading,
-      });
-      const preview = state.pushPreview;
-      const localBranch = preview?.localBranch ?? null;
-      if (!guard.canSubmit || !preview || !localBranch) {
-        return false;
-      }
-
-      const targetRemote = state.selectedRemote ?? preview.remoteName;
-      const operationId = createPushOperationId();
-      const expectedWsGen = getWorkspaceGen();
-
-      set({
-        pushing: true,
-        cancellingPush: false,
-        activePushOperationId: operationId,
-        pushResult: null,
-        pushFailure: null,
-      });
-
-      try {
-        const result = await pushBranchRpc({
-          workspaceId: root.workspaceId,
-          worktreePath: root.worktreePath,
-          operationId,
-          expectedBranch: localBranch,
-          remoteName: targetRemote,
-          setUpstream: preview.setUpstream,
-          confirmDefaultBranch: preview.isDefaultBranch
-            ? state.confirmDefaultBranch
-            : false,
-        });
-        if (getWorkspaceGen() !== expectedWsGen) return false;
-
-        await gitStore
-          .getState()
-          .refreshStatus({ silent: true, invalidateDiffs: false });
-        if (getWorkspaceGen() !== expectedWsGen) return false;
-
-        if (!result.ok) {
-          set({
-            pushing: false,
-            cancellingPush: false,
-            activePushOperationId: null,
-            pushResult: null,
-            pushFailure: failureFromPushResult(result),
-          });
-          return false;
-        }
-
-        set({
-          pushing: false,
-          cancellingPush: false,
-          activePushOperationId: null,
-          pushResult: result,
-          pushFailure: null,
-        });
-        const callbacks = getCallbacks();
-        callbacks.onMutationSettled?.();
-        callbacks.onSuccessNotice?.("git.pushSuccessNotice", {
-          branch: result.localBranch ?? localBranch,
-          remote: result.remoteName ?? targetRemote ?? "",
-        });
-        return true;
-      } catch (error) {
-        if (getWorkspaceGen() !== expectedWsGen) return false;
-        if (isWriteLeaseBusyError(error)) {
-          gitStore.getState().markWriteLeaseBlocked(true);
-        }
-        set({
-          pushing: false,
-          cancellingPush: false,
-          activePushOperationId: null,
-          pushResult: null,
-          pushFailure: failureFromUnknownError(error),
-        });
-        return false;
-      }
-    },
+    submitPush: () => executeSubmitPush(ctx),
 
     // Requests cancellation of the currently in-flight remote push via its active operationId.
     cancelActivePush: async () => {
-      const state = get();
+      const state = ctx.get();
       if (
         !state.pushing ||
         !state.activePushOperationId ||
@@ -517,128 +632,26 @@ export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
       ) {
         return false;
       }
-      set({ cancellingPush: true });
+      ctx.set({ cancellingPush: true });
       try {
-        return await cancelPushRpc(state.activePushOperationId);
+        return await ctx.cancelPushRpc(state.activePushOperationId);
       } catch {
-        set({ cancellingPush: false });
+        ctx.set({ cancellingPush: false });
         return false;
       }
     },
 
     // Commits local changes and immediately pushes (or hands off to GitPushDialog on default branch).
-    submitCommitAndPush: async () => {
-      const root = activeExecutionRoot();
-      if (!root) return false;
-
-      const state = get();
-      const gitState = gitStore.getState();
-      const guard = evaluateCommitSubmitGuard({
-        status: gitState.status,
-        includeUnstaged: state.commitIncludeUnstaged,
-        message: state.commitMessageDraft,
-        writeLeaseBusy: gitState.isWriteLeaseBusy(),
-        pending: state.mutationPending || state.pushing,
-      });
-      if (!guard.canSubmit) {
-        const errorKey = commitBlockReasonToErrorKey(guard.blockReason);
-        if (errorKey) {
-          set({ commitErrorKey: errorKey, commitError: null });
-        }
-        return false;
-      }
-      if (!canCommitAndPush(gitState.status?.summary ?? null)) {
-        return false;
-      }
-
-      const expectedWsGen = getWorkspaceGen();
-      set({
-        mutationPending: true,
-        commitErrorKey: null,
-        commitError: null,
-        commitPushPartial: null,
-      });
-
-      let commitOid: string;
-      let committedBranch: string | null;
-      try {
-        const commitResult = await transport.commitGitChanges({
-          workspaceId: root.workspaceId,
-          worktreePath: root.worktreePath,
-          message: state.commitMessageDraft,
-          includeUnstaged: state.commitIncludeUnstaged,
-          paths: null,
-        });
-        if (getWorkspaceGen() !== expectedWsGen) return false;
-        commitOid = commitResult.commitOid;
-        committedBranch = commitResult.branch;
-      } catch (error) {
-        if (getWorkspaceGen() !== expectedWsGen) return false;
-        const writeLeaseBlocked = isWriteLeaseBusyError(error);
-        if (writeLeaseBlocked) {
-          gitStore.getState().markWriteLeaseBlocked(true);
-        }
-        set({
-          mutationPending: false,
-          commitErrorKey: writeLeaseBlocked ? "git.errorWriteLeaseBusy" : null,
-          commitError: extractErrorMessage(error),
-        });
-        return false;
-      }
-
-      set({
-        commitMessageDraft: "",
-        commitErrorKey: null,
-        commitError: null,
-        branchesResult: null,
-      });
-      await gitStore
-        .getState()
-        .refreshStatus({ silent: true, invalidateDiffs: true });
-      if (getWorkspaceGen() !== expectedWsGen) return false;
-      getCallbacks().onMutationSettled?.();
-
-      return await executePostCommitPush({
-        root,
-        commitOid,
-        shortOid: commitOid.slice(0, 7),
-        committedBranch,
-        expectedWsGen,
-        isRetry: false,
-      });
-    },
+    submitCommitAndPush: () => executeSubmitCommitAndPush(ctx),
 
     // Retries the remote push after a partial-success Commit & Push without creating a duplicate commit.
-    retryCommitPush: async () => {
-      const root = activeExecutionRoot();
-      const partial = get().commitPushPartial;
-      if (!root || !partial || get().mutationPending || get().pushing) {
-        return false;
-      }
-      if (gitStore.getState().isWriteLeaseBusy()) {
-        set({
-          commitErrorKey: "git.errorWriteLeaseBusy",
-          commitError: null,
-        });
-        return false;
-      }
-      const expectedWsGen = getWorkspaceGen();
-      set({ mutationPending: true, commitErrorKey: null, commitError: null });
-      return await executePostCommitPush({
-        root,
-        commitOid: partial.commitOid,
-        shortOid: partial.shortOid,
-        committedBranch: partial.branchName,
-        expectedWsGen,
-        isRetry: true,
-      });
-    },
+    retryCommitPush: () => executeRetryCommitPush(ctx),
 
     // Transitions from a partial-success Commit & Push banner into the full Push Review dialog.
     openPushDialogFromCommitPartial: async () => {
-      const partial = get().commitPushPartial;
-      if (get().pushing) return;
-      await get().openPushDialog({
+      const partial = ctx.get().commitPushPartial;
+      if (ctx.get().pushing) return;
+      await ctx.get().openPushDialog({
         preserveFailure: partial?.failure ?? null,
       });
     },

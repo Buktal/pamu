@@ -1,0 +1,27 @@
+id: tsx-no-top-level-hook
+valid:
+  - |
+    export { useFeatureState } from "./useFeatureState";
+    export function FeaturePanel() {
+      return <div />;
+    }
+  - |
+    const Panel = () => {
+      const value = useMemo(() => 1, []);
+      return <span>{value}</span>;
+    };
+invalid:
+  - |
+    export function useFeatureState() {
+      return 1;
+    }
+  - |
+    function useInternalPanelHook() {
+      return true;
+    }
+  - |
+    const useArrowHook = () => 42;
+  - |
+    export const useExportedArrowHook = function () {
+      return null;
+    };

@@ -46,82 +46,111 @@ export interface UseComposerAttachmentsOptions {
   allowWorkspaceDrops?: boolean;
 }
 
-// Coordinates composer attachment inputs (picker, unified drag-drop, paste) and submission readiness.
-export function useComposerAttachments({
-  scopeKey,
-  providerId,
-  capabilities: explicitCapabilities = null,
-  workspacePath = null,
-  workspaceId = null,
-  worktreePath = null,
-  editorRef,
-  disabled = false,
-  allowWorkspaceDrops,
-}: UseComposerAttachmentsOptions) {
-  const rawItems = useComposerAttachmentStore(
-    (state) => state.scopes[scopeKey] ?? EMPTY_ATTACHMENTS,
-  );
-  const scopeError = useComposerAttachmentStore(
-    (state) => state.scopeErrors[scopeKey] ?? null,
-  );
-  const enqueueLocalPaths = useComposerAttachmentStore(
-    (state) => state.enqueueLocalPaths,
-  );
-  const enqueueInlineFile = useComposerAttachmentStore(
-    (state) => state.enqueueInlineFile,
-  );
+// Stages browser File objects (from clipboard paste or HTML5 drag-drop) via base64 inline staging.
+async function stageBrowserFilesToScope(
+  scopeKey: string,
+  files: readonly File[],
+  source: "paste" | "drop",
+): Promise<void> {
+  const { enqueueInlineFile, setScopeError } =
+    useComposerAttachmentStore.getState();
+  for (const file of files) {
+    try {
+      const dataBase64 = await readFileAsBase64(file);
+      const mimeType = file.type || "application/octet-stream";
+      const fallbackName = isImageAttachmentMime(mimeType)
+        ? `clipboard-image-${Date.now()}.${mimeType.split("/")[1] ?? "png"}`
+        : `clipboard-file-${Date.now()}`;
+      const previewUrl =
+        isImageAttachmentMime(mimeType) && file.size <= 2 * 1024 * 1024
+          ? `data:${mimeType};base64,${dataBase64}`
+          : null;
+      enqueueInlineFile(scopeKey, {
+        fileName: file.name || fallbackName,
+        mimeType,
+        dataBase64,
+        sizeBytes: file.size,
+        source,
+        previewUrl,
+      });
+    } catch {
+      setScopeError(scopeKey, "attachments.pasteReadFailed");
+    }
+  }
+}
+
+// Wires React and native clipboard paste handlers that stage files or convert oversized pasted text.
+function useComposerClipboardPaste(scopeKey: string, disabled: boolean) {
   const enqueueOversizedText = useComposerAttachmentStore(
     (state) => state.enqueueOversizedText,
   );
-  const removeAttachment = useComposerAttachmentStore(
-    (state) => state.removeAttachment,
-  );
-  const retryAttachment = useComposerAttachmentStore(
-    (state) => state.retryAttachment,
-  );
-  const clearScope = useComposerAttachmentStore((state) => state.clearScope);
-  const setScopeError = useComposerAttachmentStore(
-    (state) => state.setScopeError,
+
+  const processClipboardData = useCallback(
+    (clipboard: DataTransfer | null): boolean => {
+      if (disabled || !clipboard) return false;
+      const files = extractClipboardFiles(clipboard);
+      if (files.length > 0) {
+        void stageBrowserFilesToScope(scopeKey, files, "paste");
+        return true;
+      }
+      const plainText = clipboard.getData("text/plain");
+      if (plainText && shouldConvertPastedTextToAttachment(plainText)) {
+        enqueueOversizedText(scopeKey, plainText);
+        return true;
+      }
+      return false;
+    },
+    [disabled, enqueueOversizedText, scopeKey],
   );
 
-  const capabilitiesMap = useProviderCapabilitiesMap();
-  const [isDragOver, setIsDragOver] = useState(false);
-  const dropZoneRef = useRef<HTMLDivElement | null>(null);
-
-  // Stages browser File objects (from clipboard paste or HTML5 drag-drop) via base64 inline staging.
-  const stageBrowserFiles = useCallback(
-    async (files: readonly File[], source: "paste" | "drop") => {
-      for (const file of files) {
-        try {
-          const dataBase64 = await readFileAsBase64(file);
-          const mimeType = file.type || "application/octet-stream";
-          const fallbackName = isImageAttachmentMime(mimeType)
-            ? `clipboard-image-${Date.now()}.${mimeType.split("/")[1] ?? "png"}`
-            : `clipboard-file-${Date.now()}`;
-          const previewUrl =
-            isImageAttachmentMime(mimeType) && file.size <= 2 * 1024 * 1024
-              ? `data:${mimeType};base64,${dataBase64}`
-              : null;
-          enqueueInlineFile(scopeKey, {
-            fileName: file.name || fallbackName,
-            mimeType,
-            dataBase64,
-            sizeBytes: file.size,
-            source,
-            previewUrl,
-          });
-        } catch {
-          setScopeError(scopeKey, "attachments.pasteReadFailed");
-        }
+  const handlePaste = useCallback(
+    (event: React.ClipboardEvent<HTMLElement>) => {
+      if (processClipboardData(event.clipboardData)) {
+        event.preventDefault();
       }
     },
-    [enqueueInlineFile, scopeKey, setScopeError],
+    [processClipboardData],
   );
 
+  const handleNativePaste = useCallback(
+    (event: ClipboardEvent) => {
+      if (processClipboardData(event.clipboardData)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    },
+    [processClipboardData],
+  );
+
+  return { handlePaste, handleNativePaste };
+}
+
+// Connects native OS and HTML5 drag-drop listeners to the shared composer drop router.
+function useComposerAttachmentDropZone({
+  scopeKey,
+  workspacePath,
+  workspaceId,
+  worktreePath,
+  editorRef,
+  disabled,
+  allowWorkspaceDrops,
+}: {
+  scopeKey: string;
+  workspacePath: string | null;
+  workspaceId: string | null;
+  worktreePath: string | null;
+  editorRef?: RefObject<ComposerEditorHandle | null>;
+  disabled: boolean;
+  allowWorkspaceDrops?: boolean;
+}) {
+  const enqueueLocalPaths = useComposerAttachmentStore(
+    (state) => state.enqueueLocalPaths,
+  );
+  const [isDragOver, setIsDragOver] = useState(false);
+  const dropZoneRef = useRef<HTMLDivElement | null>(null);
   const effectiveWorkspaceDrops = allowWorkspaceDrops ?? !disabled;
   const dropListenersDisabled = disabled && !effectiveWorkspaceDrops;
 
-  // Routes both Tauri native drops and HTML5 DOM drops through the single validation + staging policy.
   const handleDropPayload = useCallback(
     (payload: ComposerDropPayload) => {
       void routeComposerDrop(payload, {
@@ -140,7 +169,8 @@ export function useComposerAttachments({
           : undefined,
         enqueueLocalPaths: (paths) =>
           enqueueLocalPaths(scopeKey, paths, "drop"),
-        stageBrowserFiles: (files) => stageBrowserFiles(files, "drop"),
+        stageBrowserFiles: (files) =>
+          stageBrowserFilesToScope(scopeKey, files, "drop"),
       });
     },
     [
@@ -149,7 +179,6 @@ export function useComposerAttachments({
       effectiveWorkspaceDrops,
       enqueueLocalPaths,
       scopeKey,
-      stageBrowserFiles,
       workspaceId,
       workspacePath,
       worktreePath,
@@ -171,7 +200,52 @@ export function useComposerAttachments({
     onDropPayload: handleDropPayload,
   });
 
-  // Opens the native multi-file picker dialog and stages every selected local file.
+  return { dropZoneRef, isDragOver };
+}
+
+// Coordinates composer attachment inputs (picker, unified drag-drop, paste) and submission readiness.
+export function useComposerAttachments({
+  scopeKey,
+  providerId,
+  capabilities: explicitCapabilities = null,
+  workspacePath = null,
+  workspaceId = null,
+  worktreePath = null,
+  editorRef,
+  disabled = false,
+  allowWorkspaceDrops,
+}: UseComposerAttachmentsOptions) {
+  const rawItems = useComposerAttachmentStore(
+    (state) => state.scopes[scopeKey] ?? EMPTY_ATTACHMENTS,
+  );
+  const scopeError = useComposerAttachmentStore(
+    (state) => state.scopeErrors[scopeKey] ?? null,
+  );
+  const enqueueLocalPaths = useComposerAttachmentStore(
+    (state) => state.enqueueLocalPaths,
+  );
+  const removeAttachment = useComposerAttachmentStore(
+    (state) => state.removeAttachment,
+  );
+  const retryAttachment = useComposerAttachmentStore(
+    (state) => state.retryAttachment,
+  );
+  const clearScope = useComposerAttachmentStore((state) => state.clearScope);
+  const setScopeError = useComposerAttachmentStore(
+    (state) => state.setScopeError,
+  );
+
+  const capabilitiesMap = useProviderCapabilitiesMap();
+  const { dropZoneRef, isDragOver } = useComposerAttachmentDropZone({
+    scopeKey,
+    workspacePath,
+    workspaceId,
+    worktreePath,
+    editorRef,
+    disabled,
+    allowWorkspaceDrops,
+  });
+
   const handlePickAttachments = useCallback(async () => {
     if (disabled) return;
     try {
@@ -184,23 +258,9 @@ export function useComposerAttachments({
     }
   }, [disabled, enqueueLocalPaths, scopeKey, setScopeError]);
 
-  // Extracts clipboard files/images or >= 15 KiB plain text from either React or native ClipboardEvent payloads.
-  const processClipboardData = useCallback(
-    (clipboard: DataTransfer | null): boolean => {
-      if (disabled || !clipboard) return false;
-      const files = extractClipboardFiles(clipboard);
-      if (files.length > 0) {
-        void stageBrowserFiles(files, "paste");
-        return true;
-      }
-      const plainText = clipboard.getData("text/plain");
-      if (plainText && shouldConvertPastedTextToAttachment(plainText)) {
-        enqueueOversizedText(scopeKey, plainText);
-        return true;
-      }
-      return false;
-    },
-    [disabled, enqueueOversizedText, scopeKey, stageBrowserFiles],
+  const { handlePaste, handleNativePaste } = useComposerClipboardPaste(
+    scopeKey,
+    disabled,
   );
 
   const sortedItems = useMemo(
@@ -234,23 +294,8 @@ export function useComposerAttachments({
     isDragOver,
     readyMetas,
     handlePickAttachments,
-    handlePaste: useCallback(
-      (event: React.ClipboardEvent<HTMLElement>) => {
-        if (processClipboardData(event.clipboardData)) {
-          event.preventDefault();
-        }
-      },
-      [processClipboardData],
-    ),
-    handleNativePaste: useCallback(
-      (event: ClipboardEvent) => {
-        if (processClipboardData(event.clipboardData)) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        }
-      },
-      [processClipboardData],
-    ),
+    handlePaste,
+    handleNativePaste,
     removeAttachment: useCallback(
       (id: string) => removeAttachment(scopeKey, id),
       [removeAttachment, scopeKey],

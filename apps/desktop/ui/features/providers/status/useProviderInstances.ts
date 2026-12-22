@@ -85,39 +85,92 @@ function computeInstanceProbeFingerprint(
   }
 }
 
-// Coordinates probing, grouping, capabilities, and CRUD across all configured Provider Instances.
-export function useProviderInstances() {
-  const queryClient = useSafeQueryClient();
-  const hydrated = useSettingsStore((state) => state.hydrated);
-  const providerInstancesRecord = useSettingsStore(
-    (state) => state.settings.providerInstances,
-  );
-  const defaultProviderInstanceId = useSettingsStore(
-    (state) => state.settings.defaultProviderInstanceId,
-  );
-  const setDefaultProviderInstance = useSettingsStore(
-    (state) => state.setDefaultProviderInstance,
-  );
-  const createProviderInstance = useSettingsStore(
-    (state) => state.createProviderInstance,
-  );
-  const updateProviderInstance = useSettingsStore(
-    (state) => state.updateProviderInstance,
-  );
-  const deleteProviderInstance = useSettingsStore(
-    (state) => state.deleteProviderInstance,
-  );
+// Derives one UI-ready provider instance snapshot from its config, probe result, and driver baseline.
+function buildProviderInstanceState(params: {
+  instance: ProviderInstanceConfig;
+  query:
+    | {
+        data?: Awaited<ReturnType<typeof probeProviderInstance>>;
+        error?: unknown;
+        isFetching?: boolean;
+      }
+    | undefined;
+  driverBaselines: Record<string, ProviderCapabilities>;
+  defaultProviderInstanceId: string | null;
+}): ProviderInstanceState {
+  const { instance, query, driverBaselines, defaultProviderInstanceId } =
+    params;
+  const configuredPath = getInstanceExecutablePath(instance);
+  const probeError =
+    query?.error instanceof Error
+      ? query.error.message
+      : query?.error
+        ? String(query.error)
+        : null;
+  const readiness = instance.enabled
+    ? deriveProviderReadiness({
+        status: query?.data,
+        isFetching: Boolean(query?.isFetching),
+        configuredPath,
+        probeError,
+      })
+    : {
+        ...CHECKING_READINESS,
+        kind: "cli-unavailable" as const,
+        errorReason: null,
+      };
+  const resolvedCaps = resolveEffectiveCapabilities({
+    driver: instance.driver,
+    negotiated: readiness.negotiatedCapabilities,
+    driverBaseline: driverBaselines[instance.driver] ?? null,
+  });
+  return {
+    instance,
+    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
+    configuredPath,
+    readiness,
+    capabilities: resolvedCaps.capabilities,
+    capabilitiesNegotiated: resolvedCaps.isNegotiated,
+    isProbing: Boolean(query?.isFetching),
+    isDefault: defaultProviderInstanceId === instance.id,
+  };
+}
 
-  const groupedConfigs = useMemo(
-    () => groupProviderInstances(Object.values(providerInstancesRecord)),
-    [providerInstancesRecord],
-  );
+// Opens the native executable file picker and surfaces a toast on host failure.
+async function browseProviderExecutable(): Promise<string | null> {
+  try {
+    return await pickProviderExecutable();
+  } catch {
+    appToast.errorKey("errors.pickExecutableFailed");
+    return null;
+  }
+}
 
-  const orderedConfigs = useMemo(
-    () => [...groupedConfigs.builtin, ...groupedConfigs.acp],
-    [groupedConfigs],
-  );
+// Opens the native directory picker and surfaces a toast on host failure.
+async function browseProviderDirectory(): Promise<string | null> {
+  try {
+    return await pickWorkspaceDirectory();
+  } catch {
+    appToast.errorKey("errors.pickWorkspaceFailed");
+    return null;
+  }
+}
 
+// Opens documentation for a provider driver and surfaces a toast on host failure.
+async function openProviderDocsWithToast(driverId: string): Promise<void> {
+  try {
+    await openProviderDocs(driverId);
+  } catch {
+    appToast.errorKey("errors.openDocsFailed");
+  }
+}
+
+// Coordinates provider description baselines, per-instance probes, auth-change invalidation, and recheck helpers.
+function useProviderProbeSync(
+  orderedConfigs: ProviderInstanceConfig[],
+  hydrated: boolean,
+  queryClient: ReturnType<typeof useSafeQueryClient>,
+) {
   const descriptionsQuery = useQuery(
     {
       queryKey: ["agent-provider-descriptions"] as const,
@@ -152,90 +205,6 @@ export function useProviderInstances() {
       }),
     },
     queryClient,
-  );
-
-  const instances: ProviderInstanceState[] = useMemo(() => {
-    return orderedConfigs.map((instance, index) => {
-      const query = probeQueries[index];
-      const configuredPath = getInstanceExecutablePath(instance);
-      const probeError =
-        query?.error instanceof Error
-          ? query.error.message
-          : query?.error
-            ? String(query.error)
-            : null;
-      const readiness = instance.enabled
-        ? deriveProviderReadiness({
-            status: query?.data,
-            isFetching: Boolean(query?.isFetching),
-            configuredPath,
-            probeError,
-          })
-        : {
-            ...CHECKING_READINESS,
-            kind: "cli-unavailable" as const,
-            errorReason: null,
-          };
-      const resolvedCaps = resolveEffectiveCapabilities({
-        driver: instance.driver,
-        negotiated: readiness.negotiatedCapabilities,
-        driverBaseline: driverBaselines[instance.driver] ?? null,
-      });
-      return {
-        instance,
-        meta: PROVIDER_DRIVER_CATALOG[instance.driver],
-        configuredPath,
-        readiness,
-        capabilities: resolvedCaps.capabilities,
-        capabilitiesNegotiated: resolvedCaps.isNegotiated,
-        isProbing: Boolean(query?.isFetching),
-        isDefault: defaultProviderInstanceId === instance.id,
-      };
-    });
-  }, [
-    defaultProviderInstanceId,
-    driverBaselines,
-    orderedConfigs,
-    probeQueries,
-  ]);
-
-  const readinessMap: InstanceReadinessMap = useMemo(() => {
-    const map: InstanceReadinessMap = {};
-    for (const entry of instances) {
-      map[entry.instance.id] = entry.readiness;
-    }
-    return map;
-  }, [instances]);
-
-  const enabledInstances = useMemo(
-    () => instances.filter((entry) => entry.instance.enabled),
-    [instances],
-  );
-
-  const grouped = useMemo(
-    () => ({
-      builtin: instances.filter((entry) => entry.instance.driver !== "acp"),
-      acp: instances.filter((entry) => entry.instance.driver === "acp"),
-    }),
-    [instances],
-  );
-
-  const activeInstanceId = useMemo(
-    () =>
-      resolveActiveInstanceId(
-        defaultProviderInstanceId,
-        orderedConfigs,
-        readinessMap,
-      ),
-    [defaultProviderInstanceId, orderedConfigs, readinessMap],
-  );
-
-  const activeInstance = useMemo(
-    () =>
-      instances.find((entry) => entry.instance.id === activeInstanceId) ??
-      enabledInstances[0] ??
-      instances[0],
-    [activeInstanceId, enabledInstances, instances],
   );
 
   useEffect(() => {
@@ -279,13 +248,110 @@ export function useProviderInstances() {
     );
   }, [orderedConfigs, probeQueries]);
 
+  return { driverBaselines, probeQueries, recheckInstance, recheckAll };
+}
+
+// Derives grouped views, readiness lookup, active selection, and aggregate flags from instance states.
+function deriveProviderCollectionView(
+  instances: ProviderInstanceState[],
+  orderedConfigs: ProviderInstanceConfig[],
+  defaultProviderInstanceId: string | null,
+) {
+  const readinessMap: InstanceReadinessMap = {};
+  for (const entry of instances) {
+    readinessMap[entry.instance.id] = entry.readiness;
+  }
+  const enabledInstances = instances.filter((entry) => entry.instance.enabled);
+  const grouped = {
+    builtin: instances.filter((entry) => entry.instance.driver !== "acp"),
+    acp: instances.filter((entry) => entry.instance.driver === "acp"),
+  };
+  const activeInstanceId = resolveActiveInstanceId(
+    defaultProviderInstanceId,
+    orderedConfigs,
+    readinessMap,
+  );
+  const activeInstance =
+    instances.find((entry) => entry.instance.id === activeInstanceId) ??
+    enabledInstances[0] ??
+    instances[0];
+  return {
+    readinessMap,
+    enabledInstances,
+    grouped,
+    activeInstanceId,
+    activeInstance,
+    anyProbing: instances.some((entry) => entry.isProbing),
+    anyCanEnterWorkbench: hasAnyWorkbenchReadyInstance(
+      orderedConfigs,
+      readinessMap,
+    ),
+  };
+}
+
+// Coordinates probing, grouping, capabilities, and CRUD across all configured Provider Instances.
+export function useProviderInstances() {
+  const queryClient = useSafeQueryClient();
+  const hydrated = useSettingsStore((state) => state.hydrated);
+  const providerInstancesRecord = useSettingsStore(
+    (state) => state.settings.providerInstances,
+  );
+  const defaultProviderInstanceId = useSettingsStore(
+    (state) => state.settings.defaultProviderInstanceId,
+  );
+  const setDefaultProviderInstance = useSettingsStore(
+    (state) => state.setDefaultProviderInstance,
+  );
+  const createProviderInstance = useSettingsStore(
+    (state) => state.createProviderInstance,
+  );
+  const updateProviderInstance = useSettingsStore(
+    (state) => state.updateProviderInstance,
+  );
+  const deleteProviderInstance = useSettingsStore(
+    (state) => state.deleteProviderInstance,
+  );
+
+  const groupedConfigs = useMemo(
+    () => groupProviderInstances(Object.values(providerInstancesRecord)),
+    [providerInstancesRecord],
+  );
+  const orderedConfigs = useMemo(
+    () => [...groupedConfigs.builtin, ...groupedConfigs.acp],
+    [groupedConfigs],
+  );
+  const { driverBaselines, probeQueries, recheckInstance, recheckAll } =
+    useProviderProbeSync(orderedConfigs, hydrated, queryClient);
+
+  const instances: ProviderInstanceState[] = useMemo(
+    () =>
+      orderedConfigs.map((instance, index) =>
+        buildProviderInstanceState({
+          instance,
+          query: probeQueries[index],
+          driverBaselines,
+          defaultProviderInstanceId,
+        }),
+      ),
+    [defaultProviderInstanceId, driverBaselines, orderedConfigs, probeQueries],
+  );
+
+  const collectionView = useMemo(
+    () =>
+      deriveProviderCollectionView(
+        instances,
+        orderedConfigs,
+        defaultProviderInstanceId,
+      ),
+    [defaultProviderInstanceId, instances, orderedConfigs],
+  );
+
   const selectDefaultInstance = useCallback(
     async (instanceId: string) => {
       await setDefaultProviderInstance(instanceId);
     },
     [setDefaultProviderInstance],
   );
-
   const toggleInstanceEnabled = useCallback(
     async (instanceId: string, enabled: boolean) => {
       return updateProviderInstance({ id: instanceId, enabled });
@@ -293,47 +359,12 @@ export function useProviderInstances() {
     [updateProviderInstance],
   );
 
-  const browseExecutable = useCallback(async (): Promise<string | null> => {
-    try {
-      return await pickProviderExecutable();
-    } catch {
-      appToast.errorKey("errors.pickExecutableFailed");
-      return null;
-    }
-  }, []);
-
-  const browseDirectory = useCallback(async (): Promise<string | null> => {
-    try {
-      return await pickWorkspaceDirectory();
-    } catch {
-      appToast.errorKey("errors.pickWorkspaceFailed");
-      return null;
-    }
-  }, []);
-
-  const openDocs = useCallback(async (driverId: string) => {
-    try {
-      await openProviderDocs(driverId);
-    } catch {
-      appToast.errorKey("errors.openDocsFailed");
-    }
-  }, []);
-
   return {
     instances,
-    enabledInstances,
-    grouped,
+    ...collectionView,
     orderedConfigs,
-    readinessMap,
-    activeInstanceId,
-    activeInstance,
     instanceCount: orderedConfigs.length,
     atInstanceLimit: orderedConfigs.length >= MAX_PROVIDER_INSTANCES,
-    anyProbing: instances.some((entry) => entry.isProbing),
-    anyCanEnterWorkbench: hasAnyWorkbenchReadyInstance(
-      orderedConfigs,
-      readinessMap,
-    ),
     hostActionsAvailable: isDesktopHost(),
     selectDefaultInstance,
     recheckInstance,
@@ -342,9 +373,9 @@ export function useProviderInstances() {
     updateInstance: updateProviderInstance,
     deleteInstance: deleteProviderInstance,
     toggleInstanceEnabled,
-    browseExecutable,
-    browseDirectory,
-    openDocs,
+    browseExecutable: browseProviderExecutable,
+    browseDirectory: browseProviderDirectory,
+    openDocs: openProviderDocsWithToast,
   };
 }
 

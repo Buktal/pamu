@@ -4,7 +4,7 @@
  * focus/search/quote/close controls for the active `ExecutionRoot`.
  */
 
-import type { TerminalSessionInfo } from "@pamu/contracts";
+import type { HostPlatform, TerminalSessionInfo } from "@pamu/contracts";
 import { cn } from "cn";
 import { MessageSquareQuote, Search, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
@@ -31,6 +31,7 @@ import {
   getExecutionRootTerminalState,
   getVisibleTerminalPanes,
   reconcileSplitLayout,
+  type TerminalSplitLayout,
   type TerminalSplitOrientation,
   type TerminalStoreState,
   useTerminalStore,
@@ -164,6 +165,293 @@ function TerminalSplitPaneHeader({
   );
 }
 
+interface TerminalDrawerPaneProps {
+  pane: TerminalSessionInfo;
+  isSplit: boolean;
+  isFocused: boolean;
+  paneState: PaneTransientState;
+  executionRoot: ExecutionRootContext | null;
+  rootKey: string | null;
+  platform: HostPlatform;
+  isResizing: boolean;
+  onSelectTab: (rootKey: string, terminalId: string) => void;
+  onFocusAndSelectTab: (terminalId: string) => void;
+  onTriggerSearch: (terminalId: string) => void;
+  onTriggerQuote: (terminalId: string) => void;
+  onSelectionChange: (terminalId: string, hasSelection: boolean) => void;
+  onConnectionChange: (
+    terminalId: string,
+    nextState: TerminalConnectionState,
+    detail?: { droppedBytes?: number; errorMessage?: string },
+  ) => void;
+  onSessionChange: (session: TerminalSessionInfo) => void;
+  onClosed: (terminalId: string) => void;
+  onWriteError: (error: unknown) => void;
+  onClearSession: (rootKey: string, terminalId: string) => Promise<void>;
+  onStopSession: (
+    rootKey: string,
+    terminalId: string,
+  ) => Promise<TerminalSessionInfo | null>;
+  onRestartSession: (
+    rootKey: string,
+    terminalId: string,
+  ) => Promise<TerminalSessionInfo | null>;
+  onCloseTab: (rootKey: string, terminalId: string) => Promise<void>;
+}
+
+// Renders one terminal pane (with optional split header) bound to its live session controls.
+function TerminalDrawerPane({
+  pane,
+  isSplit,
+  isFocused,
+  paneState,
+  executionRoot,
+  rootKey,
+  platform,
+  isResizing,
+  onSelectTab,
+  onFocusAndSelectTab,
+  onTriggerSearch,
+  onTriggerQuote,
+  onSelectionChange,
+  onConnectionChange,
+  onSessionChange,
+  onClosed,
+  onWriteError,
+  onClearSession,
+  onStopSession,
+  onRestartSession,
+  onCloseTab,
+}: TerminalDrawerPaneProps) {
+  const paneError =
+    pane.status === "error" ? (pane.error ?? paneState.error) : paneState.error;
+
+  return (
+    <div
+      data-testid={
+        isSplit ? `terminal-split-pane-${pane.terminalId}` : undefined
+      }
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
+      {isSplit && (
+        <TerminalSplitPaneHeader
+          session={pane}
+          focused={isFocused}
+          isReconnecting={paneState.connectionState === "reconnecting"}
+          hasSelection={paneState.hasSelection}
+          onFocus={() => onFocusAndSelectTab(pane.terminalId)}
+          onSearch={() => {
+            if (rootKey && !isFocused) onSelectTab(rootKey, pane.terminalId);
+            onTriggerSearch(pane.terminalId);
+          }}
+          onQuoteSelection={() => onTriggerQuote(pane.terminalId)}
+          onClose={() => {
+            if (rootKey) void onCloseTab(rootKey, pane.terminalId);
+          }}
+        />
+      )}
+      <TerminalViewport
+        terminalId={pane.terminalId}
+        session={pane}
+        executionRoot={executionRoot}
+        platform={platform}
+        isResizing={isResizing}
+        autoFocus={isFocused}
+        focusRequestNonce={paneState.focusNonce}
+        searchRequestNonce={paneState.searchNonce}
+        quoteRequestNonce={paneState.quoteNonce}
+        onFocusPane={() => {
+          if (rootKey && !isFocused) onSelectTab(rootKey, pane.terminalId);
+        }}
+        onSelectionStateChange={(hasSelection) =>
+          onSelectionChange(pane.terminalId, hasSelection)
+        }
+        onSessionChange={onSessionChange}
+        onConnectionStateChange={(nextState, detail) =>
+          onConnectionChange(pane.terminalId, nextState, detail)
+        }
+        onClosed={onClosed}
+        onWriteError={onWriteError}
+        onClear={() => {
+          if (rootKey) void onClearSession(rootKey, pane.terminalId);
+        }}
+        onStop={() => {
+          if (rootKey) void onStopSession(rootKey, pane.terminalId);
+        }}
+        onRestart={() => {
+          if (rootKey) void onRestartSession(rootKey, pane.terminalId);
+        }}
+      />
+      <TerminalSessionFooter
+        session={pane}
+        sessionError={paneError}
+        onRestart={() => {
+          if (rootKey) void onRestartSession(rootKey, pane.terminalId);
+        }}
+        onClear={() => {
+          if (rootKey) void onClearSession(rootKey, pane.terminalId);
+        }}
+        onClose={() => {
+          if (rootKey) void onCloseTab(rootKey, pane.terminalId);
+        }}
+      />
+    </div>
+  );
+}
+
+interface TerminalDrawerBodyProps {
+  executionRoot: ExecutionRootContext | null;
+  rootKey: string | null;
+  tabsCount: number;
+  creating: boolean;
+  creationError: string | null;
+  splitLayout: TerminalSplitLayout | null;
+  visiblePanes: TerminalSessionInfo[];
+  activeSession: TerminalSessionInfo | null;
+  activeTerminalId: string | null;
+  paneStateById: Record<string, PaneTransientState>;
+  platform: HostPlatform;
+  combinedResizing: boolean;
+  onCreateTab: () => void;
+  onStartSplitResize: () => void;
+  paneCallbacks: Omit<
+    TerminalDrawerPaneProps,
+    | "pane"
+    | "isSplit"
+    | "isFocused"
+    | "paneState"
+    | "executionRoot"
+    | "rootKey"
+    | "platform"
+    | "isResizing"
+  >;
+}
+
+// Renders either the empty onboarding body, a split panel group, or the single active terminal pane.
+function TerminalDrawerBody({
+  executionRoot,
+  rootKey,
+  tabsCount,
+  creating,
+  creationError,
+  splitLayout,
+  visiblePanes,
+  activeSession,
+  activeTerminalId,
+  paneStateById,
+  platform,
+  combinedResizing,
+  onCreateTab,
+  onStartSplitResize,
+  paneCallbacks,
+}: TerminalDrawerBodyProps) {
+  if (!executionRoot || tabsCount === 0 || visiblePanes.length === 0) {
+    return (
+      <TerminalEmptyBody
+        hasWorkspace={executionRoot !== null}
+        creating={creating}
+        creationError={creationError}
+        onCreateTab={onCreateTab}
+      />
+    );
+  }
+
+  if (splitLayout && visiblePanes.length >= 2) {
+    return (
+      <ResizablePanelGroup
+        key={`${rootKey ?? ""}:${splitLayout.orientation}`}
+        orientation={splitLayout.orientation}
+        data-testid={`terminal-split-group-${splitLayout.orientation}`}
+        className="min-h-0 min-w-0 flex-1"
+      >
+        {visiblePanes.map((pane, idx) => (
+          <Fragment key={pane.terminalId}>
+            {idx > 0 && (
+              <ResizableHandle
+                onPointerDown={onStartSplitResize}
+                className="bg-border-subtle transition-colors hover:bg-border-hover data-[separator=active]:bg-ring"
+              />
+            )}
+            <ResizablePanel
+              id={`terminal-pane-${pane.terminalId}`}
+              minSize="15%"
+              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+            >
+              <TerminalDrawerPane
+                key={pane.terminalId}
+                pane={pane}
+                isSplit
+                isFocused={pane.terminalId === activeTerminalId}
+                paneState={paneStateById[pane.terminalId] ?? DEFAULT_PANE_STATE}
+                executionRoot={executionRoot}
+                rootKey={rootKey}
+                platform={platform}
+                isResizing={combinedResizing}
+                {...paneCallbacks}
+              />
+            </ResizablePanel>
+          </Fragment>
+        ))}
+      </ResizablePanelGroup>
+    );
+  }
+
+  if (!activeSession) return null;
+  return (
+    <TerminalDrawerPane
+      key={activeSession.terminalId}
+      pane={activeSession}
+      isSplit={false}
+      isFocused={activeSession.terminalId === activeTerminalId}
+      paneState={paneStateById[activeSession.terminalId] ?? DEFAULT_PANE_STATE}
+      executionRoot={executionRoot}
+      rootKey={rootKey}
+      platform={platform}
+      isResizing={combinedResizing}
+      {...paneCallbacks}
+    />
+  );
+}
+
+// Applies a pure transition to one pane entry in the transient state map while preserving reference equality on no-ops.
+function patchPaneStateRecord(
+  prev: Record<string, PaneTransientState>,
+  terminalId: string,
+  updater: (current: PaneTransientState) => PaneTransientState,
+): Record<string, PaneTransientState> {
+  const current = prev[terminalId] ?? DEFAULT_PANE_STATE;
+  const next = updater(current);
+  return next === current ? prev : { ...prev, [terminalId]: next };
+}
+
+// Updates transient connection and error state for one mounted pane.
+function patchPaneConnectionState(
+  prev: Record<string, PaneTransientState>,
+  terminalId: string,
+  nextState: TerminalConnectionState,
+  detail?: { droppedBytes?: number; errorMessage?: string },
+): Record<string, PaneTransientState> {
+  const nextError =
+    nextState === "error" ? (detail?.errorMessage ?? null) : null;
+  return patchPaneStateRecord(prev, terminalId, (current) =>
+    current.connectionState === nextState && current.error === nextError
+      ? current
+      : { ...current, connectionState: nextState, error: nextError },
+  );
+}
+
+// Increments one transient action nonce (`searchNonce`, `quoteNonce`, or `focusNonce`) on a mounted pane.
+function bumpPaneNonce(
+  prev: Record<string, PaneTransientState>,
+  terminalId: string,
+  field: "searchNonce" | "quoteNonce" | "focusNonce",
+): Record<string, PaneTransientState> {
+  return patchPaneStateRecord(prev, terminalId, (current) => ({
+    ...current,
+    [field]: current[field] + 1,
+  }));
+}
+
 // Bottom integrated terminal drawer scoped to the active execution root without overlapping the right side pane.
 export function TerminalDrawer({
   executionRoot,
@@ -238,86 +526,48 @@ export function TerminalDrawer({
     };
   }, [isSplitResizing]);
 
-  // Updates one mounted pane's consolidated transient UI state record.
-  const updatePaneState = useCallback(
-    (
-      terminalId: string,
-      updater: (current: PaneTransientState) => PaneTransientState,
-    ) => {
-      setPaneStateById((prev) => {
-        const current = prev[terminalId] ?? DEFAULT_PANE_STATE;
-        const next = updater(current);
-        return next === current ? prev : { ...prev, [terminalId]: next };
-      });
-    },
-    [],
-  );
-
-  // Updates transient connection and error state for one mounted pane.
   const handlePaneConnectionChange = useCallback(
     (
       terminalId: string,
       nextState: TerminalConnectionState,
       detail?: { droppedBytes?: number; errorMessage?: string },
     ) => {
-      const nextError =
-        nextState === "error" ? (detail?.errorMessage ?? null) : null;
-      updatePaneState(terminalId, (current) =>
-        current.connectionState === nextState && current.error === nextError
-          ? current
-          : { ...current, connectionState: nextState, error: nextError },
+      setPaneStateById((prev) =>
+        patchPaneConnectionState(prev, terminalId, nextState, detail),
       );
     },
-    [updatePaneState],
+    [],
   );
 
-  // Records whether one mounted terminal pane currently holds a text selection.
   const handlePaneSelectionChange = useCallback(
     (terminalId: string, hasSelection: boolean) => {
-      updatePaneState(terminalId, (current) =>
-        current.hasSelection === hasSelection
-          ? current
-          : { ...current, hasSelection },
+      setPaneStateById((prev) =>
+        patchPaneStateRecord(prev, terminalId, (current) =>
+          current.hasSelection === hasSelection
+            ? current
+            : { ...current, hasSelection },
+        ),
       );
     },
-    [updatePaneState],
+    [],
   );
 
-  // Signals one mounted terminal pane to open and focus its search bar.
-  const triggerPaneSearch = useCallback(
-    (terminalId: string) => {
-      updatePaneState(terminalId, (current) => ({
-        ...current,
-        searchNonce: current.searchNonce + 1,
-      }));
-    },
-    [updatePaneState],
-  );
+  const triggerPaneSearch = useCallback((terminalId: string) => {
+    setPaneStateById((prev) => bumpPaneNonce(prev, terminalId, "searchNonce"));
+  }, []);
 
-  // Signals one mounted terminal pane to quote its current selection into the composer.
-  const triggerPaneQuote = useCallback(
-    (terminalId: string) => {
-      updatePaneState(terminalId, (current) => ({
-        ...current,
-        quoteNonce: current.quoteNonce + 1,
-      }));
-    },
-    [updatePaneState],
-  );
+  const triggerPaneQuote = useCallback((terminalId: string) => {
+    setPaneStateById((prev) => bumpPaneNonce(prev, terminalId, "quoteNonce"));
+  }, []);
 
-  // Selects a tab and transfers keyboard focus directly into that pane's xterm instance.
   const focusAndSelectTab = useCallback(
     (terminalId: string) => {
       if (rootKey) selectTab(rootKey, terminalId);
-      updatePaneState(terminalId, (current) => ({
-        ...current,
-        focusNonce: current.focusNonce + 1,
-      }));
+      setPaneStateById((prev) => bumpPaneNonce(prev, terminalId, "focusNonce"));
     },
-    [rootKey, selectTab, updatePaneState],
+    [rootKey, selectTab],
   );
 
-  // Removes a backend-closed terminal session from the store.
   const handleClosed = useCallback(
     (closedTerminalId: string) => {
       if (rootKey) handleSessionClosed(rootKey, closedTerminalId);
@@ -325,7 +575,6 @@ export function TerminalDrawer({
     [handleSessionClosed, rootKey],
   );
 
-  // Surfaces viewport write rejections (such as > 64 KiB paste) in the inline notice bar.
   const handleWriteError = useCallback(
     (error: unknown) => {
       if (rootKey) reportWriteError(rootKey, error);
@@ -333,12 +582,10 @@ export function TerminalDrawer({
     [reportWriteError, rootKey],
   );
 
-  // Spawns a new terminal tab for the active execution root.
   const handleCreateTab = useCallback(() => {
     if (executionRoot) void createTab(executionRoot);
   }, [createTab, executionRoot]);
 
-  // Spawns a new split pane in the requested orientation under existing concurrency quotas.
   const handleSplit = useCallback(
     (orientation: TerminalSplitOrientation) => {
       if (executionRoot) void splitPane(executionRoot, orientation);
@@ -346,21 +593,18 @@ export function TerminalDrawer({
     [executionRoot, splitPane],
   );
 
-  // Clears scrollback for the currently focused terminal session.
   const handleClearActive = useCallback(() => {
     if (rootKey && activeSession) {
       void clearSession(rootKey, activeSession.terminalId);
     }
   }, [activeSession, clearSession, rootKey]);
 
-  // Stops the running process in the currently focused terminal session.
   const handleStopActive = useCallback(() => {
     if (rootKey && activeSession) {
       void stopSession(rootKey, activeSession.terminalId);
     }
   }, [activeSession, rootKey, stopSession]);
 
-  // Restarts the process in the currently focused terminal session.
   const handleRestartActive = useCallback(() => {
     if (rootKey && activeSession) {
       void restartSession(rootKey, activeSession.terminalId);
@@ -374,91 +618,7 @@ export function TerminalDrawer({
     (pane) =>
       paneStateById[pane.terminalId]?.connectionState === "reconnecting",
   );
-  const focusedHasSelection = activePaneState.hasSelection;
   const combinedResizing = isResizing || isSplitResizing;
-
-  // Renders one terminal pane (with optional split header) bound to its live session controls.
-  const renderPane = (pane: TerminalSessionInfo, isSplit: boolean) => {
-    const paneState = paneStateById[pane.terminalId] ?? DEFAULT_PANE_STATE;
-    const paneError =
-      pane.status === "error"
-        ? (pane.error ?? paneState.error)
-        : paneState.error;
-    const isFocused = pane.terminalId === activeTerminalId;
-
-    return (
-      <div
-        key={pane.terminalId}
-        data-testid={
-          isSplit ? `terminal-split-pane-${pane.terminalId}` : undefined
-        }
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-      >
-        {isSplit && (
-          <TerminalSplitPaneHeader
-            session={pane}
-            focused={isFocused}
-            isReconnecting={paneState.connectionState === "reconnecting"}
-            hasSelection={paneState.hasSelection}
-            onFocus={() => focusAndSelectTab(pane.terminalId)}
-            onSearch={() => {
-              if (rootKey && !isFocused) selectTab(rootKey, pane.terminalId);
-              triggerPaneSearch(pane.terminalId);
-            }}
-            onQuoteSelection={() => triggerPaneQuote(pane.terminalId)}
-            onClose={() => {
-              if (rootKey) void closeTab(rootKey, pane.terminalId);
-            }}
-          />
-        )}
-        <TerminalViewport
-          terminalId={pane.terminalId}
-          session={pane}
-          executionRoot={executionRoot}
-          platform={platform}
-          isResizing={combinedResizing}
-          autoFocus={isFocused}
-          focusRequestNonce={paneState.focusNonce}
-          searchRequestNonce={paneState.searchNonce}
-          quoteRequestNonce={paneState.quoteNonce}
-          onFocusPane={() => {
-            if (rootKey && !isFocused) selectTab(rootKey, pane.terminalId);
-          }}
-          onSelectionStateChange={(hasSelection) =>
-            handlePaneSelectionChange(pane.terminalId, hasSelection)
-          }
-          onSessionChange={applySessionUpdate}
-          onConnectionStateChange={(nextState, detail) =>
-            handlePaneConnectionChange(pane.terminalId, nextState, detail)
-          }
-          onClosed={handleClosed}
-          onWriteError={handleWriteError}
-          onClear={() => {
-            if (rootKey) void clearSession(rootKey, pane.terminalId);
-          }}
-          onStop={() => {
-            if (rootKey) void stopSession(rootKey, pane.terminalId);
-          }}
-          onRestart={() => {
-            if (rootKey) void restartSession(rootKey, pane.terminalId);
-          }}
-        />
-        <TerminalSessionFooter
-          session={pane}
-          sessionError={paneError}
-          onRestart={() => {
-            if (rootKey) void restartSession(rootKey, pane.terminalId);
-          }}
-          onClear={() => {
-            if (rootKey) void clearSession(rootKey, pane.terminalId);
-          }}
-          onClose={() => {
-            if (rootKey) void closeTab(rootKey, pane.terminalId);
-          }}
-        />
-      </div>
-    );
-  };
 
   return (
     <section
@@ -472,7 +632,7 @@ export function TerminalDrawer({
         activeSession={activeSession}
         creating={slice.creating}
         connectionState={activePaneState.connectionState}
-        focusedHasSelection={focusedHasSelection}
+        focusedHasSelection={activePaneState.hasSelection}
         splitOrientation={splitLayout?.orientation ?? null}
         onSelectTab={focusAndSelectTab}
         onCloseTab={(id) => {
@@ -507,43 +667,37 @@ export function TerminalDrawer({
       {anyReconnecting && <TerminalReconnectingBanner />}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {!executionRoot ||
-        slice.tabs.length === 0 ||
-        visiblePanes.length === 0 ? (
-          <TerminalEmptyBody
-            hasWorkspace={executionRoot !== null}
-            creating={slice.creating}
-            creationError={slice.creationError}
-            onCreateTab={handleCreateTab}
-          />
-        ) : splitLayout && visiblePanes.length >= 2 ? (
-          <ResizablePanelGroup
-            key={`${rootKey ?? ""}:${splitLayout.orientation}`}
-            orientation={splitLayout.orientation}
-            data-testid={`terminal-split-group-${splitLayout.orientation}`}
-            className="min-h-0 min-w-0 flex-1"
-          >
-            {visiblePanes.map((pane, idx) => (
-              <Fragment key={pane.terminalId}>
-                {idx > 0 && (
-                  <ResizableHandle
-                    onPointerDown={() => setIsSplitResizing(true)}
-                    className="bg-border-subtle transition-colors hover:bg-border-hover data-[separator=active]:bg-ring"
-                  />
-                )}
-                <ResizablePanel
-                  id={`terminal-pane-${pane.terminalId}`}
-                  minSize="15%"
-                  className="flex min-h-0 min-w-0 flex-col overflow-hidden"
-                >
-                  {renderPane(pane, true)}
-                </ResizablePanel>
-              </Fragment>
-            ))}
-          </ResizablePanelGroup>
-        ) : activeSession ? (
-          renderPane(activeSession, false)
-        ) : null}
+        <TerminalDrawerBody
+          executionRoot={executionRoot}
+          rootKey={rootKey}
+          tabsCount={slice.tabs.length}
+          creating={slice.creating}
+          creationError={slice.creationError}
+          splitLayout={splitLayout}
+          visiblePanes={visiblePanes}
+          activeSession={activeSession}
+          activeTerminalId={activeTerminalId}
+          paneStateById={paneStateById}
+          platform={platform}
+          combinedResizing={combinedResizing}
+          onCreateTab={handleCreateTab}
+          onStartSplitResize={() => setIsSplitResizing(true)}
+          paneCallbacks={{
+            onSelectTab: selectTab,
+            onFocusAndSelectTab: focusAndSelectTab,
+            onTriggerSearch: triggerPaneSearch,
+            onTriggerQuote: triggerPaneQuote,
+            onSelectionChange: handlePaneSelectionChange,
+            onConnectionChange: handlePaneConnectionChange,
+            onSessionChange: applySessionUpdate,
+            onClosed: handleClosed,
+            onWriteError: handleWriteError,
+            onClearSession: clearSession,
+            onStopSession: stopSession,
+            onRestartSession: restartSession,
+            onCloseTab: closeTab,
+          }}
+        />
       </div>
     </section>
   );

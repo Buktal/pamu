@@ -15,6 +15,7 @@ import {
   findTimelineMatches,
   stepSearchMatchIndex,
   type TimelineRow,
+  type TimelineSearchMatch,
 } from "./timeline/timelineModel";
 import { shouldEscapeTriggerStop } from "./useThreadActions";
 
@@ -24,6 +25,81 @@ interface UseThreadSearchParams {
   hasPendingInteraction: boolean;
   activeTurnInterruptible: boolean;
   onInterrupt: () => Promise<void>;
+}
+
+// Resolves the best matching index for a primed workspace-search jump inside the loaded rows.
+function findPrimedSearchMatchIndex(
+  rows: readonly TimelineRow[],
+  matches: readonly TimelineSearchMatch[],
+  primedSearch: PrimedThreadSearch,
+): number {
+  const preferredIdx = primedSearch.matchKind
+    ? matches.findIndex(
+        (match) =>
+          rows[match.rowIndex]?.turnId === primedSearch.turnId &&
+          (primedSearch.matchKind === "user"
+            ? match.targetKind === "user_prompt"
+            : match.targetKind !== "user_prompt"),
+      )
+    : -1;
+  if (preferredIdx >= 0) return preferredIdx;
+  return matches.findIndex(
+    (match) => rows[match.rowIndex]?.turnId === primedSearch.turnId,
+  );
+}
+
+// Registers scoped Mod+F search open and Escape close-or-stop shortcuts for the active thread.
+function useThreadSearchShortcuts({
+  searchOpen,
+  openSearch,
+  closeSearch,
+  hasPendingInteraction,
+  activeTurnInterruptible,
+  onInterrupt,
+}: {
+  searchOpen: boolean;
+  openSearch: () => void;
+  closeSearch: () => void;
+  hasPendingInteraction: boolean;
+  activeTurnInterruptible: boolean;
+  onInterrupt: () => Promise<void>;
+}) {
+  useShortcut(
+    "find-in-thread",
+    () => {
+      openSearch();
+      return true;
+    },
+    { scope: "thread", allowWhenModalOpen: false },
+  );
+
+  useShortcut(
+    "close-view",
+    (event) => {
+      const blockingModalOpen = isBlockingModalOpen();
+      if (searchOpen && !blockingModalOpen) {
+        closeSearch();
+        return true;
+      }
+
+      if (
+        shouldEscapeTriggerStop({
+          defaultPrevented: event.defaultPrevented,
+          isComposing: isImeComposing(event),
+          blockingModalOpen,
+          searchOpen,
+          hasPendingInteraction,
+          hasInterruptibleTurn: activeTurnInterruptible,
+          composedPath: event.composedPath(),
+        })
+      ) {
+        void onInterrupt();
+        return true;
+      }
+      return false;
+    },
+    { scope: "thread", allowWhenModalOpen: false },
+  );
 }
 
 // Manages in-thread Mod+F search query, match navigation, primed workspace-search jump alignment, and scoped shortcuts.
@@ -59,15 +135,8 @@ export function useThreadSearch({
         ? activeMatchIndex
         : 0;
 
-  // Opens the active thread's in-thread search bar.
-  const openSearch = useCallback(() => {
-    setSearchOpen(true);
-  }, [setSearchOpen]);
-
-  // Closes the active thread's in-thread search bar and clears primed jump state.
-  const closeSearch = useCallback(() => {
-    setSearchOpen(false);
-  }, [setSearchOpen]);
+  const openSearch = useCallback(() => setSearchOpen(true), [setSearchOpen]);
+  const closeSearch = useCallback(() => setSearchOpen(false), [setSearchOpen]);
 
   // Clears query and match selection whenever search closes from any trigger (TitleBar, X, Esc, or thread switch).
   useEffect(() => {
@@ -91,26 +160,11 @@ export function useThreadSearch({
   const appliedMatchJumpKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!primedSearch || !searchOpen) return;
-    const targetLoaded = rows.some((row) => row.turnId === primedSearch.turnId);
-    if (!targetLoaded) return;
+    if (!rows.some((row) => row.turnId === primedSearch.turnId)) return;
     const jumpKey = `${primedSearch.nonce}:${anchorNonce}`;
     if (appliedMatchJumpKeyRef.current === jumpKey) return;
 
-    const preferredIdx = primedSearch.matchKind
-      ? matches.findIndex(
-          (match) =>
-            rows[match.rowIndex]?.turnId === primedSearch.turnId &&
-            (primedSearch.matchKind === "user"
-              ? match.targetKind === "user_prompt"
-              : match.targetKind !== "user_prompt"),
-        )
-      : -1;
-    const matchIdx =
-      preferredIdx >= 0
-        ? preferredIdx
-        : matches.findIndex(
-            (match) => rows[match.rowIndex]?.turnId === primedSearch.turnId,
-          );
+    const matchIdx = findPrimedSearchMatchIndex(rows, matches, primedSearch);
     if (matchIdx >= 0) {
       appliedMatchJumpKeyRef.current = jumpKey;
       setActiveMatchIndex(matchIdx);
@@ -118,7 +172,6 @@ export function useThreadSearch({
     }
   }, [anchorNonce, matches, primedSearch, rows, searchOpen]);
 
-  // Steps to the next or previous search hit and drives virtualizer scrolling.
   const stepSearch = useCallback(
     (direction: 1 | -1) => {
       if (matches.length === 0) return;
@@ -131,7 +184,6 @@ export function useThreadSearch({
     [matches.length],
   );
 
-  // Updates search query and jumps to the first match when non-empty.
   const handleSearchQueryChange = useCallback((nextQuery: string) => {
     setSearchQuery(nextQuery);
     setActiveMatchIndex(0);
@@ -140,44 +192,14 @@ export function useThreadSearch({
     }
   }, []);
 
-  // Registers the scoped Mod+F shortcut for thread search.
-  useShortcut(
-    "find-in-thread",
-    () => {
-      openSearch();
-      return true;
-    },
-    { scope: "thread", allowWhenModalOpen: false },
-  );
-
-  // Registers scoped Escape handling: closes in-thread search first, otherwise stops an active interruptible turn.
-  useShortcut(
-    "close-view",
-    (event) => {
-      const blockingModalOpen = isBlockingModalOpen();
-      if (searchOpen && !blockingModalOpen) {
-        closeSearch();
-        return true;
-      }
-
-      if (
-        shouldEscapeTriggerStop({
-          defaultPrevented: event.defaultPrevented,
-          isComposing: isImeComposing(event),
-          blockingModalOpen,
-          searchOpen,
-          hasPendingInteraction,
-          hasInterruptibleTurn: activeTurnInterruptible,
-          composedPath: event.composedPath(),
-        })
-      ) {
-        void onInterrupt();
-        return true;
-      }
-      return false;
-    },
-    { scope: "thread", allowWhenModalOpen: false },
-  );
+  useThreadSearchShortcuts({
+    searchOpen,
+    openSearch,
+    closeSearch,
+    hasPendingInteraction,
+    activeTurnInterruptible,
+    onInterrupt,
+  });
 
   return {
     searchOpen,

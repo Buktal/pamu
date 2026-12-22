@@ -30,6 +30,122 @@ export interface UseAntigravityAuthParams {
   onAuthChanged?: (instanceId: string) => void;
 }
 
+interface AntigravityEventHandlers {
+  setPhase: (phase: AntigravityLoginPhase) => void;
+  setAuthUrl: (url: string | null) => void;
+  setHint: (hint: string | null) => void;
+  setError: (error: string | null) => void;
+  onCompleted: () => void;
+}
+
+// Applies one live Antigravity OAuth backend event to hook state and completion callbacks.
+function applyAntigravityAuthEvent(
+  event: AntigravityAuthEvent,
+  handlers: AntigravityEventHandlers,
+): void {
+  switch (event.type) {
+    case "started":
+      handlers.setPhase("starting");
+      handlers.setError(null);
+      break;
+    case "authUrl":
+      handlers.setPhase("awaiting_browser");
+      handlers.setAuthUrl(event.url);
+      break;
+    case "hint":
+      handlers.setHint(event.message);
+      break;
+    case "completed":
+      handlers.setPhase("completed");
+      handlers.setAuthUrl(null);
+      handlers.setError(null);
+      handlers.onCompleted();
+      break;
+    case "cancelled":
+      handlers.setPhase("cancelled");
+      handlers.setAuthUrl(null);
+      break;
+    case "failed":
+      handlers.setPhase("failed");
+      handlers.setAuthUrl(null);
+      handlers.setError(event.reason);
+      break;
+  }
+}
+
+// Resets per-instance OAuth UI state and subscribes to host Antigravity auth events while enabled.
+function useAntigravityAuthSubscription(params: {
+  enabled: boolean;
+  instanceId: string;
+  queryClient: ReturnType<typeof useSafeQueryClient>;
+  onAuthChangedRef: { current: ((instanceId: string) => void) | undefined };
+  setPhase: (phase: AntigravityLoginPhase) => void;
+  setAuthUrl: (url: string | null) => void;
+  setHint: (hint: string | null) => void;
+  setError: (error: string | null) => void;
+  setRefreshedModelCount: (count: number | null) => void;
+}): void {
+  const {
+    enabled,
+    instanceId,
+    queryClient,
+    onAuthChangedRef,
+    setPhase,
+    setAuthUrl,
+    setHint,
+    setError,
+    setRefreshedModelCount,
+  } = params;
+
+  useEffect(() => {
+    setPhase("idle");
+    setAuthUrl(null);
+    setHint(null);
+    setError(null);
+    setRefreshedModelCount(null);
+    if (!enabled) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
+    void subscribeAntigravityAuthEvents((event: AntigravityAuthEvent) => {
+      if (!active || event.instanceId !== instanceId) return;
+      applyAntigravityAuthEvent(event, {
+        setPhase,
+        setAuthUrl,
+        setHint,
+        setError,
+        onCompleted: () => {
+          void queryClient.invalidateQueries({
+            queryKey: ["provider-catalog"],
+          });
+          onAuthChangedRef.current?.(instanceId);
+        },
+      });
+    }).then((dispose) => {
+      if (active) {
+        unlisten = dispose;
+      } else {
+        dispose();
+      }
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [
+    enabled,
+    instanceId,
+    onAuthChangedRef,
+    queryClient,
+    setAuthUrl,
+    setError,
+    setHint,
+    setPhase,
+    setRefreshedModelCount,
+  ]);
+}
+
 // Manages live Antigravity OAuth login events, logout, and explicit model refresh for one instance.
 export function useAntigravityAuth({
   instanceId,
@@ -50,62 +166,17 @@ export function useAntigravityAuth({
   const onAuthChangedRef = useRef(onAuthChanged);
   onAuthChangedRef.current = onAuthChanged;
 
-  useEffect(() => {
-    setPhase("idle");
-    setAuthUrl(null);
-    setHint(null);
-    setError(null);
-    setRefreshedModelCount(null);
-    if (!enabled) return;
-    let active = true;
-    let unlisten: (() => void) | null = null;
-
-    void subscribeAntigravityAuthEvents((event: AntigravityAuthEvent) => {
-      if (!active || event.instanceId !== instanceId) return;
-      switch (event.type) {
-        case "started":
-          setPhase("starting");
-          setError(null);
-          break;
-        case "authUrl":
-          setPhase("awaiting_browser");
-          setAuthUrl(event.url);
-          break;
-        case "hint":
-          setHint(event.message);
-          break;
-        case "completed":
-          setPhase("completed");
-          setAuthUrl(null);
-          setError(null);
-          void queryClient.invalidateQueries({
-            queryKey: ["provider-catalog"],
-          });
-          onAuthChangedRef.current?.(instanceId);
-          break;
-        case "cancelled":
-          setPhase("cancelled");
-          setAuthUrl(null);
-          break;
-        case "failed":
-          setPhase("failed");
-          setAuthUrl(null);
-          setError(event.reason);
-          break;
-      }
-    }).then((dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
-      }
-    });
-
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [enabled, instanceId, queryClient]);
+  useAntigravityAuthSubscription({
+    enabled,
+    instanceId,
+    queryClient,
+    onAuthChangedRef,
+    setPhase,
+    setAuthUrl,
+    setHint,
+    setError,
+    setRefreshedModelCount,
+  });
 
   const startLogin = useCallback(async () => {
     if (!enabled) return;

@@ -4,10 +4,13 @@
  * expanded-directory watching, and persistent per-execution-root multi-tab preview & read-only preview.
  */
 
-import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
+import type {
+  WorkspaceDirectoryEntry,
+  WorkspaceFileEntry,
+} from "@pamu/contracts";
 import { cn } from "cn";
 import { FolderOpen, RefreshCw, Search } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
@@ -43,6 +46,151 @@ export interface WorkspaceFilesPaneProps {
   executionRoot: ExecutionRootContext | null;
   previewStore?: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
   gitStatusByPath?: ReadonlyMap<string, GitFileStatusKind>;
+}
+
+// Renders the file search bar alongside grep-panel toggle and manual refresh controls.
+function FilesTreeHeader({
+  executionRoot,
+  grepOpen,
+  isRefreshing,
+  onRevealMatch,
+  onToggleGrep,
+  onRefresh,
+}: {
+  executionRoot: ExecutionRootContext;
+  grepOpen: boolean;
+  isRefreshing: boolean;
+  onRevealMatch: (entry: WorkspaceFileEntry) => Promise<void>;
+  onToggleGrep: () => void;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle px-2.5 py-2">
+      <WorkspaceFileSearchBar
+        executionRoot={executionRoot}
+        onRevealMatch={onRevealMatch}
+      />
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="workspace-files-grep-toggle"
+              aria-label={t("files.grepToggleLabel")}
+              aria-pressed={grepOpen}
+              onClick={onToggleGrep}
+              className={cn(
+                "shrink-0 text-muted-foreground",
+                grepOpen && "bg-selected text-foreground",
+              )}
+            />
+          }
+        >
+          <Search />
+        </TooltipTrigger>
+        <AppTooltipContent side="bottom">
+          <span className="text-sm">{t("files.grepToggleLabel")}</span>
+        </AppTooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="workspace-files-refresh"
+              aria-label={t("files.refresh")}
+              disabled={isRefreshing}
+              onClick={onRefresh}
+              className="shrink-0 text-muted-foreground"
+            />
+          }
+        >
+          <RefreshCw className={cn(isRefreshing && "animate-spin")} />
+        </TooltipTrigger>
+        <AppTooltipContent side="bottom">
+          <span className="text-sm">{t("files.refresh")}</span>
+        </AppTooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
+// Renders collapsed preview, horizontal split, vertical stack, or tree-only layout.
+function FilesSplitLayout({
+  fileTreeCollapsed,
+  isWideLayout,
+  hasOpenTabs,
+  treeSection,
+  previewSection,
+}: {
+  fileTreeCollapsed: boolean;
+  isWideLayout: boolean;
+  hasOpenTabs: boolean;
+  treeSection: ReactNode;
+  previewSection: ReactNode;
+}) {
+  if (fileTreeCollapsed) return previewSection;
+  if (isWideLayout) {
+    return (
+      <ResizablePanelGroup
+        key="files-horizontal"
+        orientation="horizontal"
+        className="min-h-0 min-w-0 flex-1"
+      >
+        <ResizablePanel
+          id="files-tree"
+          defaultSize="38%"
+          minSize={180}
+          maxSize="60%"
+          className="flex min-h-0 min-w-0"
+        >
+          {treeSection}
+        </ResizablePanel>
+        <ResizableHandle className="w-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
+        <ResizablePanel
+          id="files-preview"
+          defaultSize="62%"
+          minSize={240}
+          className="flex min-h-0 min-w-0"
+        >
+          {previewSection}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    );
+  }
+  if (hasOpenTabs) {
+    return (
+      <ResizablePanelGroup
+        key="files-vertical"
+        orientation="vertical"
+        className="min-h-0 min-w-0 flex-1"
+      >
+        <ResizablePanel
+          id="files-tree-stack"
+          defaultSize="42%"
+          minSize={120}
+          className="flex min-h-0 min-w-0"
+        >
+          {treeSection}
+        </ResizablePanel>
+        <ResizableHandle className="h-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
+        <ResizablePanel
+          id="files-preview-stack"
+          defaultSize="58%"
+          minSize={160}
+          className="flex min-h-0 min-w-0"
+        >
+          {previewSection}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    );
+  }
+  return treeSection;
 }
 
 // Mounts the execution-root file explorer + multi-tab preview split inside the right sibling sheet.
@@ -190,57 +338,14 @@ export function WorkspaceFilesPane({
 
   const treeSection = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle px-2.5 py-2">
-        <WorkspaceFileSearchBar
-          executionRoot={executionRoot}
-          onRevealMatch={tree.revealMatch}
-        />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-testid="workspace-files-grep-toggle"
-                aria-label={t("files.grepToggleLabel")}
-                aria-pressed={grepOpen}
-                onClick={() => setGrepOpen((open) => !open)}
-                className={cn(
-                  "shrink-0 text-muted-foreground",
-                  grepOpen && "bg-selected text-foreground",
-                )}
-              />
-            }
-          >
-            <Search />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("files.grepToggleLabel")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-testid="workspace-files-refresh"
-                aria-label={t("files.refresh")}
-                disabled={tree.isRefreshing}
-                onClick={() => void tree.refreshAll()}
-                className="shrink-0 text-muted-foreground"
-              />
-            }
-          >
-            <RefreshCw className={cn(tree.isRefreshing && "animate-spin")} />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("files.refresh")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-      </div>
+      <FilesTreeHeader
+        executionRoot={executionRoot}
+        grepOpen={grepOpen}
+        isRefreshing={tree.isRefreshing}
+        onRevealMatch={tree.revealMatch}
+        onToggleGrep={() => setGrepOpen((open) => !open)}
+        onRefresh={() => void tree.refreshAll()}
+      />
 
       {grepOpen ? (
         <WorkspaceGrepPanel
@@ -292,60 +397,13 @@ export function WorkspaceFilesPane({
       data-tree-collapsed={fileTreeCollapsed ? "true" : "false"}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      {fileTreeCollapsed ? (
-        previewSection
-      ) : isWideLayout ? (
-        <ResizablePanelGroup
-          key="files-horizontal"
-          orientation="horizontal"
-          className="min-h-0 min-w-0 flex-1"
-        >
-          <ResizablePanel
-            id="files-tree"
-            defaultSize="38%"
-            minSize={180}
-            maxSize="60%"
-            className="flex min-h-0 min-w-0"
-          >
-            {treeSection}
-          </ResizablePanel>
-          <ResizableHandle className="w-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
-          <ResizablePanel
-            id="files-preview"
-            defaultSize="62%"
-            minSize={240}
-            className="flex min-h-0 min-w-0"
-          >
-            {previewSection}
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      ) : hasOpenTabs ? (
-        <ResizablePanelGroup
-          key="files-vertical"
-          orientation="vertical"
-          className="min-h-0 min-w-0 flex-1"
-        >
-          <ResizablePanel
-            id="files-tree-stack"
-            defaultSize="42%"
-            minSize={120}
-            className="flex min-h-0 min-w-0"
-          >
-            {treeSection}
-          </ResizablePanel>
-          <ResizableHandle className="h-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
-          <ResizablePanel
-            id="files-preview-stack"
-            defaultSize="58%"
-            minSize={160}
-            className="flex min-h-0 min-w-0"
-          >
-            {previewSection}
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      ) : (
-        treeSection
-      )}
+      <FilesSplitLayout
+        fileTreeCollapsed={fileTreeCollapsed}
+        isWideLayout={isWideLayout}
+        hasOpenTabs={hasOpenTabs}
+        treeSection={treeSection}
+        previewSection={previewSection}
+      />
     </div>
   );
 }

@@ -114,6 +114,58 @@ export function buildActiveMarkdownFindTarget(
   };
 }
 
+// Checks whether a Markdown root element belongs to the active search match row and target segment.
+function isMatchingMarkdownRoot(
+  root: Element,
+  activeTarget: TimelineActiveMarkdownFindTarget,
+): boolean {
+  const rowHost = root.closest(`[${TIMELINE_ROW_KEY_ATTR}]`);
+  if (rowHost?.getAttribute(TIMELINE_ROW_KEY_ATTR) !== activeTarget.rowKey) {
+    return false;
+  }
+  if (activeTarget.targetId === null) return true;
+  const targetHost = root.closest(`[${TIMELINE_SEARCH_TARGET_ATTR}]`);
+  return (
+    targetHost?.getAttribute(TIMELINE_SEARCH_TARGET_ATTR) ===
+    activeTarget.targetId
+  );
+}
+
+// Re-applies CSS Custom Highlights when async Shiki highlighting or expanded work folds mutate mounted DOM during active search.
+function useMarkdownMutationRehighlight(
+  hasSearchQuery: boolean,
+  scrollContainerRef: RefObject<HTMLDivElement | null>,
+  syncHighlightsNow: () => void,
+) {
+  const mutationFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const node = scrollContainerRef.current;
+    if (!hasSearchQuery || !node || typeof MutationObserver === "undefined") {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      if (mutationFrameRef.current !== null) return;
+      mutationFrameRef.current = requestAnimationFrame(() => {
+        mutationFrameRef.current = null;
+        syncHighlightsNow();
+      });
+    });
+    observer.observe(node, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      if (mutationFrameRef.current !== null) {
+        cancelAnimationFrame(mutationFrameRef.current);
+        mutationFrameRef.current = null;
+      }
+    };
+  }, [hasSearchQuery, scrollContainerRef, syncHighlightsNow]);
+}
+
 // Drives Mod+F highlight painting on mounted Markdown DOM and forwards search jumps to the headless controller.
 export function useTimelineSearchSync({
   scrollContainerRef,
@@ -132,7 +184,6 @@ export function useTimelineSearchSync({
 } {
   const [showMarkdownFallbackRing, setShowMarkdownFallbackRing] =
     useState(false);
-  const mutationFrameRef = useRef<number | null>(null);
 
   const latestRef = useRef({
     rows,
@@ -170,21 +221,7 @@ export function useTimelineSearchSync({
       trimmed,
       activeTarget,
       activeTarget
-        ? (root) => {
-            const rowHost = root.closest(`[${TIMELINE_ROW_KEY_ATTR}]`);
-            if (
-              rowHost?.getAttribute(TIMELINE_ROW_KEY_ATTR) !==
-              activeTarget.rowKey
-            ) {
-              return false;
-            }
-            if (activeTarget.targetId === null) return true;
-            const targetHost = root.closest(`[${TIMELINE_SEARCH_TARGET_ATTR}]`);
-            return (
-              targetHost?.getAttribute(TIMELINE_SEARCH_TARGET_ATTR) ===
-              activeTarget.targetId
-            );
-          }
+        ? (root) => isMatchingMarkdownRoot(root, activeTarget)
         : undefined,
     );
     const needsFallback =
@@ -192,16 +229,8 @@ export function useTimelineSearchSync({
     setShowMarkdownFallbackRing(needsFallback);
   }, [scrollContainerRef]);
 
-  // Cancels pending mutation highlight frame and clears document CSS highlights on unmount.
-  useEffect(() => {
-    return () => {
-      if (mutationFrameRef.current !== null) {
-        cancelAnimationFrame(mutationFrameRef.current);
-        mutationFrameRef.current = null;
-      }
-      clearMarkdownFindHighlights();
-    };
-  }, []);
+  // Clears document CSS highlights on unmount.
+  useEffect(() => clearMarkdownFindHighlights, []);
 
   // Delegates Mod+F jump choreography (disclosure expand, frozen/live-tail scroll, target centering) to the controller.
   useEffect(() => {
@@ -236,33 +265,11 @@ export function useTimelineSearchSync({
     virtualWindowKey,
   ]);
 
-  // Re-applies CSS Custom Highlights when async Shiki highlighting or expanded work folds mutate mounted DOM during active search.
-  const hasSearchQuery = searchQuery.trim().length > 0;
-  useEffect(() => {
-    const node = scrollContainerRef.current;
-    if (!hasSearchQuery || !node || typeof MutationObserver === "undefined") {
-      return;
-    }
-    const observer = new MutationObserver(() => {
-      if (mutationFrameRef.current !== null) return;
-      mutationFrameRef.current = requestAnimationFrame(() => {
-        mutationFrameRef.current = null;
-        syncHighlightsNow();
-      });
-    });
-    observer.observe(node, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-    return () => {
-      observer.disconnect();
-      if (mutationFrameRef.current !== null) {
-        cancelAnimationFrame(mutationFrameRef.current);
-        mutationFrameRef.current = null;
-      }
-    };
-  }, [hasSearchQuery, scrollContainerRef, syncHighlightsNow]);
+  useMarkdownMutationRehighlight(
+    searchQuery.trim().length > 0,
+    scrollContainerRef,
+    syncHighlightsNow,
+  );
 
   return { showMarkdownFallbackRing, syncHighlightsNow };
 }

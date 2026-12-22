@@ -73,6 +73,231 @@ function ThemeIcon({ theme }: { theme: ThemePreference }) {
   return <Monitor />;
 }
 
+// Renders the primary New Task and Native Session Import action row at the top of the sidebar.
+function SidebarPrimaryActions({
+  newTaskShortcut,
+  onStartNewTask,
+  onImportNativeSessions,
+}: {
+  newTaskShortcut: string;
+  onStartNewTask: () => void;
+  onImportNativeSessions: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-1 px-2 py-3">
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={onStartNewTask}
+          className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <PlusCircle className="size-4 shrink-0 text-sidebar-foreground" />
+            <span className="truncate">{t("sidebar.newTask")}</span>
+          </span>
+          <span className="font-sans text-xs font-normal text-subtle-foreground">
+            {newTaskShortcut}
+          </span>
+        </Button>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="sidebar-import-native-sessions"
+                aria-label={t("sessionImport.entryActionShort")}
+                onClick={onImportNativeSessions}
+                className="shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+              />
+            }
+          >
+            <Download className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">{t("sessionImport.entryAction")}</span>
+          </AppTooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
+// Renders the thread section heading with workspace picker and command palette search triggers.
+function SidebarThreadListHeader({
+  hostActionsAvailable,
+  searchDialogOpen,
+  searchShortcut,
+  onOpenWorkspace,
+  onOpenSearch,
+}: {
+  hostActionsAvailable: boolean;
+  searchDialogOpen: boolean;
+  searchShortcut: string;
+  onOpenWorkspace: () => void;
+  onOpenSearch: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-2">
+      <span className="min-w-0 flex-1 truncate px-2.5 text-base font-medium text-muted-foreground">
+        {t("sidebar.threadListHeading")}
+      </span>
+      <div className="flex items-center gap-0.5">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={!hostActionsAvailable}
+                aria-label={t("sidebar.openWorkspace")}
+                onClick={onOpenWorkspace}
+                className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+              />
+            }
+          >
+            <FolderPlus className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">{t("sidebar.openWorkspace")}</span>
+          </AppTooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="sidebar-search-trigger"
+                aria-label={t("sidebar.searchToggle")}
+                aria-expanded={searchDialogOpen}
+                onClick={onOpenSearch}
+                className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+              />
+            }
+          >
+            <Search className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">
+              {t("sidebar.searchToggle")} ({searchShortcut})
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
+// Renders the empty workspace onboarding state inside the sidebar scroll viewport.
+function SidebarEmptyWorkspaces({
+  hostActionsAvailable,
+  onOpenWorkspace,
+}: {
+  hostActionsAvailable: boolean;
+  onOpenWorkspace: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-2 px-4 py-2">
+      <div className="flex items-center gap-2 text-base text-muted-foreground">
+        <FolderOpen className="size-4 text-subtle-foreground" />
+        <span>{t("sidebar.emptyTitle")}</span>
+      </div>
+      <p className="pl-6 text-sm text-subtle-foreground">
+        {t("sidebar.emptyDescription")}
+      </p>
+      {hostActionsAvailable && (
+        <div className="pl-6 pt-1">
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={onOpenWorkspace}
+            className="gap-1.5 bg-surface"
+          >
+            <FolderPlus />
+            <span>{t("sidebar.openWorkspace")}</span>
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Renders the compact sidebar footer with brand badge, theme switcher, and settings button.
+function SidebarFooter({
+  theme,
+  onCycleTheme,
+  onOpenSettings,
+}: {
+  theme: ThemePreference;
+  onCycleTheme: () => void;
+  onOpenSettings: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-4 pr-3">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <BrandBadge className="size-6" />
+        <span className="truncate text-base font-medium text-sidebar-foreground">
+          {t("sidebar.localLabel")}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
+                aria-label={t("sidebar.quickTheme")}
+                onClick={onCycleTheme}
+                className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+              />
+            }
+          >
+            <ThemeIcon theme={theme} />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">{t("sidebar.quickTheme")}</span>
+          </AppTooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-lg"
+                aria-label={t("sidebar.settings")}
+                onClick={onOpenSettings}
+                className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+              />
+            }
+          >
+            <Settings />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">{t("sidebar.settings")}</span>
+          </AppTooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
+
 // Left navigation rail shown in workspace mode across light and dark themes.
 export function Sidebar() {
   const { t, i18n } = useTranslation();
@@ -111,18 +336,19 @@ export function Sidebar() {
   );
 
   const isMac = platform === "macos";
+  const joiner = isMac ? "" : "+";
   const sidebarToggleShortcut = formatShortcutKeys(
     getShortcutSpec("toggle-sidebar"),
     platform,
-  ).join(isMac ? "" : "+");
+  ).join(joiner);
   const newTaskShortcut = formatShortcutKeys(
     getShortcutSpec("new-task"),
     platform,
-  ).join(isMac ? "" : "+");
+  ).join(joiner);
   const searchShortcut = formatShortcutKeys(
     getShortcutSpec("search-threads"),
     platform,
-  ).join(isMac ? "" : "+");
+  ).join(joiner);
 
   const grouped = useMemo(
     () => groupThreadsByWorkspace(workspaces, threads, ""),
@@ -230,107 +456,28 @@ export function Sidebar() {
         />
       </div>
 
-      <div className="flex flex-col gap-1 px-2 py-3">
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => startNewTask()}
-            className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <PlusCircle className="size-4 shrink-0 text-sidebar-foreground" />
-              <span className="truncate">{t("sidebar.newTask")}</span>
-            </span>
-            <span className="font-sans text-xs font-normal text-subtle-foreground">
-              {newTaskShortcut}
-            </span>
-          </Button>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  data-testid="sidebar-import-native-sessions"
-                  aria-label={t("sessionImport.entryActionShort")}
-                  onClick={() => {
-                    const activeWorkspace =
-                      workspaces.find((ws) => ws.id === activeWorkspaceId) ??
-                      null;
-                    openNativeSessionImportDialog({
-                      workspaceId: activeWorkspace?.id ?? null,
-                      workspacePath: activeWorkspace?.path ?? null,
-                      defaultScope: "all",
-                    });
-                  }}
-                  className="shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                />
-              }
-            >
-              <Download className="size-3.5" />
-            </TooltipTrigger>
-            <AppTooltipContent side="bottom">
-              <span className="text-sm">{t("sessionImport.entryAction")}</span>
-            </AppTooltipContent>
-          </Tooltip>
-        </div>
-      </div>
+      <SidebarPrimaryActions
+        newTaskShortcut={newTaskShortcut}
+        onStartNewTask={() => startNewTask()}
+        onImportNativeSessions={() => {
+          const activeWorkspace =
+            workspaces.find((ws) => ws.id === activeWorkspaceId) ?? null;
+          openNativeSessionImportDialog({
+            workspaceId: activeWorkspace?.id ?? null,
+            workspacePath: activeWorkspace?.path ?? null,
+            defaultScope: "all",
+          });
+        }}
+      />
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3">
-        <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-2">
-          <span className="min-w-0 flex-1 truncate px-2.5 text-base font-medium text-muted-foreground">
-            {t("sidebar.threadListHeading")}
-          </span>
-          <div className="flex items-center gap-0.5">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={!hostActionsAvailable}
-                    aria-label={t("sidebar.openWorkspace")}
-                    onClick={() => void openWorkspaceWithPicker()}
-                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                  />
-                }
-              >
-                <FolderPlus className="size-3.5" />
-              </TooltipTrigger>
-              <AppTooltipContent side="bottom">
-                <span className="text-sm">{t("sidebar.openWorkspace")}</span>
-              </AppTooltipContent>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    data-testid="sidebar-search-trigger"
-                    aria-label={t("sidebar.searchToggle")}
-                    aria-expanded={searchDialogOpen}
-                    onClick={() => setSearchDialogOpen(true)}
-                    className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-                  />
-                }
-              >
-                <Search className="size-3.5" />
-              </TooltipTrigger>
-              <AppTooltipContent side="bottom">
-                <span className="text-sm">
-                  {t("sidebar.searchToggle")} ({searchShortcut})
-                </span>
-              </AppTooltipContent>
-            </Tooltip>
-          </div>
-        </div>
+        <SidebarThreadListHeader
+          hostActionsAvailable={hostActionsAvailable}
+          searchDialogOpen={searchDialogOpen}
+          searchShortcut={searchShortcut}
+          onOpenWorkspace={() => void openWorkspaceWithPicker()}
+          onOpenSearch={() => setSearchDialogOpen(true)}
+        />
 
         <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col">
           <div className="ml-2 mr-1 flex h-7 shrink-0 items-center px-2.5 text-base font-medium text-subtle-foreground">
@@ -338,29 +485,10 @@ export function Sidebar() {
           </div>
 
           {grouped.groups.length === 0 ? (
-            <div className="flex flex-col gap-2 px-4 py-2">
-              <div className="flex items-center gap-2 text-base text-muted-foreground">
-                <FolderOpen className="size-4 text-subtle-foreground" />
-                <span>{t("sidebar.emptyTitle")}</span>
-              </div>
-              <p className="pl-6 text-sm text-subtle-foreground">
-                {t("sidebar.emptyDescription")}
-              </p>
-              {hostActionsAvailable && (
-                <div className="pl-6 pt-1">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={() => void openWorkspaceWithPicker()}
-                    className="gap-1.5 bg-surface"
-                  >
-                    <FolderPlus />
-                    <span>{t("sidebar.openWorkspace")}</span>
-                  </Button>
-                </div>
-              )}
-            </div>
+            <SidebarEmptyWorkspaces
+              hostActionsAvailable={hostActionsAvailable}
+              onOpenWorkspace={() => void openWorkspaceWithPicker()}
+            />
           ) : (
             <div className="flex flex-col gap-1.5 pb-2">
               {grouped.groups.map(({ workspace, threads: ownedThreads }) => {
@@ -423,56 +551,11 @@ export function Sidebar() {
         </ScrollFadeViewport>
       </div>
 
-      <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-4 pr-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <BrandBadge className="size-6" />
-          <span className="truncate text-base font-medium text-sidebar-foreground">
-            {t("sidebar.localLabel")}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-lg"
-                  aria-label={t("sidebar.quickTheme")}
-                  onClick={() => void cycleTheme()}
-                  className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                />
-              }
-            >
-              <ThemeIcon theme={theme} />
-            </TooltipTrigger>
-            <AppTooltipContent side="top">
-              <span className="text-sm">{t("sidebar.quickTheme")}</span>
-            </AppTooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-lg"
-                  aria-label={t("sidebar.settings")}
-                  onClick={() => setActiveView("settings")}
-                  className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                />
-              }
-            >
-              <Settings />
-            </TooltipTrigger>
-            <AppTooltipContent side="top">
-              <span className="text-sm">{t("sidebar.settings")}</span>
-            </AppTooltipContent>
-          </Tooltip>
-        </div>
-      </div>
+      <SidebarFooter
+        theme={theme}
+        onCycleTheme={() => void cycleTheme()}
+        onOpenSettings={() => setActiveView("settings")}
+      />
 
       <ThreadDeleteDialog
         thread={pendingDeleteThread}

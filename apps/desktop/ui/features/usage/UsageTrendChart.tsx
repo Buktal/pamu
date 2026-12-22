@@ -4,7 +4,7 @@
  * imported strictly via `React.lazy` from `UsageTrendChartSlot.tsx` to stay out of cold start.
  */
 import type { UsageDailyPoint } from "@pamu/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Bar,
@@ -24,6 +24,7 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart";
 import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
+import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 
 export interface UsageTrendChartProps {
   points: readonly UsageDailyPoint[];
@@ -131,35 +132,6 @@ export function buildUsageTrendChartData(
       confidence: point.cost.confidence,
     };
   });
-}
-
-// Subscribes to the OS/browser reduced-motion preference so Recharts JS animations disable when requested.
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      : false,
-  );
-
-  useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return;
-    }
-    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReduced(mediaQuery.matches);
-    const handleChange = (event: MediaQueryListEvent) => {
-      setReduced(event.matches);
-    };
-    mediaQuery.addEventListener("change", handleChange);
-    return () => {
-      mediaQuery.removeEventListener("change", handleChange);
-    };
-  }, []);
-
-  return reduced;
 }
 
 // Renders a Recharts Rectangle with rounded top corners strictly for the topmost non-zero stacked segment.

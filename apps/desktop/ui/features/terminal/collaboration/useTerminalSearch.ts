@@ -44,6 +44,53 @@ function buildSearchOptions(
   };
 }
 
+// Executes a forward or backward search on `SearchAddon` with semantic theme decorations.
+function executeTerminalSearch(params: {
+  addon: SearchAddon | null;
+  direction: "next" | "prev";
+  query: string;
+  caseSensitive: boolean;
+  regex: boolean;
+  incremental: boolean;
+  onResetResult: () => void;
+}): void {
+  const {
+    addon,
+    direction,
+    query,
+    caseSensitive,
+    regex,
+    incremental,
+    onResetResult,
+  } = params;
+  if (!addon) return;
+  if (!query || !isValidTerminalSearchRegex(query, regex)) {
+    addon.clearDecorations();
+    onResetResult();
+    return;
+  }
+  const opts = buildSearchOptions(caseSensitive, regex, incremental);
+  if (direction === "prev") {
+    addon.findPrevious(query, opts);
+  } else {
+    addon.findNext(query, opts);
+  }
+}
+
+// Extracts a short single-line selection from xterm to seed the search input on open.
+function extractSeedSearchQuery(term: Terminal | null): string | null {
+  if (!term?.hasSelection()) return null;
+  const selected = term.getSelection().trim();
+  if (
+    selected.length === 0 ||
+    selected.includes("\n") ||
+    selected.length > 120
+  ) {
+    return null;
+  }
+  return selected;
+}
+
 // Coordinates in-pane search bar visibility, options, xterm SearchAddon calls, and scoped Mod+F / Escape shortcuts.
 export function useTerminalSearch(params: {
   searchRequestNonce: number;
@@ -74,23 +121,15 @@ export function useTerminalSearch(params: {
       nextRegex: boolean,
       incremental = false,
     ) => {
-      const addon = searchAddonRef.current;
-      if (!addon) return;
-      if (!nextQuery || !isValidTerminalSearchRegex(nextQuery, nextRegex)) {
-        addon.clearDecorations();
-        setResult({ index: -1, count: 0 });
-        return;
-      }
-      const opts = buildSearchOptions(
-        nextCaseSensitive,
-        nextRegex,
+      executeTerminalSearch({
+        addon: searchAddonRef.current,
+        direction,
+        query: nextQuery,
+        caseSensitive: nextCaseSensitive,
+        regex: nextRegex,
         incremental,
-      );
-      if (direction === "prev") {
-        addon.findPrevious(nextQuery, opts);
-      } else {
-        addon.findNext(nextQuery, opts);
-      }
+        onResetResult: () => setResult({ index: -1, count: 0 }),
+      });
     },
     [searchAddonRef],
   );
@@ -110,16 +149,9 @@ export function useTerminalSearch(params: {
 
   // Opens and focuses the pane's search bar, seeding a single-line terminal selection when closed.
   const openSearchBar = useCallback(() => {
-    const term = termRef.current;
-    if (!stateRef.current.open && term?.hasSelection()) {
-      const selected = term.getSelection().trim();
-      if (
-        selected.length > 0 &&
-        !selected.includes("\n") &&
-        selected.length <= 120
-      ) {
-        setQuery(selected);
-      }
+    if (!stateRef.current.open) {
+      const seed = extractSeedSearchQuery(termRef.current);
+      if (seed !== null) setQuery(seed);
     }
     setOpen(true);
     setFocusNonce((n) => n + 1);
@@ -149,9 +181,7 @@ export function useTerminalSearch(params: {
   useShortcut(
     "find-in-thread",
     (event) => {
-      if (!isEventInsideTerminalPane(event, containerRef.current)) {
-        return false;
-      }
+      if (!isEventInsideTerminalPane(event, containerRef.current)) return false;
       openSearchBar();
       return true;
     },

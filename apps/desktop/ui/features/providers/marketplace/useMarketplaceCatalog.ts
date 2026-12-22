@@ -35,6 +35,103 @@ export type AddAgentToPamuOutcome =
   | { status: "limit_reached"; maxInstances: number }
   | { status: "failed" };
 
+// Returns a new busy-agent set with one agent ID added or removed.
+function toggleBusyAgentId(
+  prev: ReadonlySet<string>,
+  agentId: string,
+  busy: boolean,
+): ReadonlySet<string> {
+  const next = new Set(prev);
+  if (busy) {
+    next.add(agentId);
+  } else {
+    next.delete(agentId);
+  }
+  return next;
+}
+
+// Replaces one refreshed agent entry inside the cached marketplace snapshot.
+function replaceMarketplaceEntry(
+  prev: MarketplaceCatalogSnapshot | undefined,
+  updated: MarketplaceAgentEntry,
+): MarketplaceCatalogSnapshot | undefined {
+  if (!prev) return prev;
+  return {
+    ...prev,
+    entries: prev.entries.map((item) =>
+      item.id === updated.id ? updated : item,
+    ),
+  };
+}
+
+// Appends a newly created instance ID to its matching agent entry in the cached snapshot.
+function appendConfiguredInstanceId(
+  prev: MarketplaceCatalogSnapshot | undefined,
+  agentId: string,
+  instanceId: string,
+): MarketplaceCatalogSnapshot | undefined {
+  if (!prev) return prev;
+  return {
+    ...prev,
+    entries: prev.entries.map((item) =>
+      item.id === agentId
+        ? {
+            ...item,
+            configuredInstanceIds: [
+              ...new Set([...item.configuredInstanceIds, instanceId]),
+            ],
+          }
+        : item,
+    ),
+  };
+}
+
+// Executes the guarded "Add to Pamu" instance creation flow with per-card busy tracking.
+async function executeAddAgentToPamu(params: {
+  entry: MarketplaceAgentEntry;
+  configuredInstances: ProviderInstanceConfig[];
+  createProviderInstance: ReturnType<
+    typeof useSettingsStore.getState
+  >["createProviderInstance"];
+  queryClient: ReturnType<typeof useSafeQueryClient>;
+  setAgentBusy: (agentId: string, busy: boolean) => void;
+}): Promise<AddAgentToPamuOutcome> {
+  const {
+    entry,
+    configuredInstances,
+    createProviderInstance,
+    queryClient,
+    setAgentBusy,
+  } = params;
+  const existingIds = resolveConfiguredInstanceIds(entry, configuredInstances);
+  if (existingIds.length > 0) {
+    return { status: "already_exists", instanceId: existingIds[0] };
+  }
+  if (configuredInstances.length >= MAX_PROVIDER_INSTANCES) {
+    return {
+      status: "limit_reached",
+      maxInstances: MAX_PROVIDER_INSTANCES,
+    };
+  }
+
+  setAgentBusy(entry.id, true);
+  try {
+    const created = await createProviderInstance(
+      buildMarketplaceInstanceInput(entry),
+    );
+    if (!created) {
+      return { status: "failed" };
+    }
+    queryClient.setQueryData<MarketplaceCatalogSnapshot>(
+      MARKETPLACE_CATALOG_QUERY_KEY,
+      (prev) => appendConfiguredInstanceId(prev, entry.id, created.id),
+    );
+    return { status: "added", instance: created };
+  } finally {
+    setAgentBusy(entry.id, false);
+  }
+}
+
 // Coordinates Agent Marketplace catalog queries, per-card busy isolation, and explicit instance addition.
 export function useMarketplaceCatalog() {
   const queryClient = useSafeQueryClient();
@@ -69,15 +166,7 @@ export function useMarketplaceCatalog() {
 
   // Marks one agent ID busy independently so sibling cards remain fully interactive.
   const setAgentBusy = useCallback((agentId: string, busy: boolean) => {
-    setBusyAgentIds((prev) => {
-      const next = new Set(prev);
-      if (busy) {
-        next.add(agentId);
-      } else {
-        next.delete(agentId);
-      }
-      return next;
-    });
+    setBusyAgentIds((prev) => toggleBusyAgentId(prev, agentId, busy));
   }, []);
 
   // Forces a fresh registry + local/remote version refresh and updates the query cache.
@@ -100,15 +189,7 @@ export function useMarketplaceCatalog() {
         const updated = await refreshMarketplaceAgent(agentId);
         queryClient.setQueryData<MarketplaceCatalogSnapshot>(
           MARKETPLACE_CATALOG_QUERY_KEY,
-          (prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              entries: prev.entries.map((item) =>
-                item.id === updated.id ? updated : item,
-              ),
-            };
-          },
+          (prev) => replaceMarketplaceEntry(prev, updated),
         );
         return updated;
       } finally {
@@ -120,53 +201,14 @@ export function useMarketplaceCatalog() {
 
   // Explicitly adds an agent to Pamu by creating a default enabled instance (enforcing the 64-instance cap).
   const addAgentToPamu = useCallback(
-    async (entry: MarketplaceAgentEntry): Promise<AddAgentToPamuOutcome> => {
-      const existingIds = resolveConfiguredInstanceIds(
+    (entry: MarketplaceAgentEntry) =>
+      executeAddAgentToPamu({
         entry,
         configuredInstances,
-      );
-      if (existingIds.length > 0) {
-        return { status: "already_exists", instanceId: existingIds[0] };
-      }
-      if (configuredInstances.length >= MAX_PROVIDER_INSTANCES) {
-        return {
-          status: "limit_reached",
-          maxInstances: MAX_PROVIDER_INSTANCES,
-        };
-      }
-
-      setAgentBusy(entry.id, true);
-      try {
-        const created = await createProviderInstance(
-          buildMarketplaceInstanceInput(entry),
-        );
-        if (!created) {
-          return { status: "failed" };
-        }
-        queryClient.setQueryData<MarketplaceCatalogSnapshot>(
-          MARKETPLACE_CATALOG_QUERY_KEY,
-          (prev) => {
-            if (!prev) return prev;
-            return {
-              ...prev,
-              entries: prev.entries.map((item) =>
-                item.id === entry.id
-                  ? {
-                      ...item,
-                      configuredInstanceIds: [
-                        ...new Set([...item.configuredInstanceIds, created.id]),
-                      ],
-                    }
-                  : item,
-              ),
-            };
-          },
-        );
-        return { status: "added", instance: created };
-      } finally {
-        setAgentBusy(entry.id, false);
-      }
-    },
+        createProviderInstance,
+        queryClient,
+        setAgentBusy,
+      }),
     [configuredInstances, createProviderInstance, queryClient, setAgentBusy],
   );
 

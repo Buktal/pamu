@@ -226,6 +226,141 @@ const PersistedLayoutStateSchema = z.object({
 // Zustand store managing resizable left sidebar width/visibility and persisted right sibling workspace side-pane state.
 let subagentTabAccessSeq = 0;
 
+// Activates either a built-in side-pane tab or an existing open subagent tab with updated LRU timestamp.
+function activateSidePaneTabPatch(
+  state: LayoutStoreState,
+  tabId: string,
+): Partial<LayoutStoreState> | LayoutStoreState {
+  if (tabId === "files" || tabId === "changes") {
+    return { sidePaneTab: tabId, activeSidePaneTabId: tabId };
+  }
+  const exists = state.subagentTabs.some((tab) => tab.tabId === tabId);
+  if (!exists) return state;
+  subagentTabAccessSeq += 1;
+  return {
+    activeSidePaneTabId: tabId,
+    subagentTabs: state.subagentTabs.map((tab) =>
+      tab.tabId === tabId
+        ? { ...tab, lastAccessedAt: subagentTabAccessSeq }
+        : tab,
+    ),
+  };
+}
+
+// Upserts a subagent side-pane tab while enforcing the 8-tab LRU cap, preferring non-active victims.
+function upsertSubagentTabPatch(
+  state: LayoutStoreState,
+  input: OpenSubagentTabInput,
+  tabId: string,
+  accessSeq: number,
+): Partial<LayoutStoreState> {
+  const existingIndex = state.subagentTabs.findIndex(
+    (tab) => tab.tabId === tabId,
+  );
+  if (existingIndex >= 0) {
+    const updated = state.subagentTabs.map((tab, index) =>
+      index === existingIndex
+        ? {
+            ...tab,
+            turnId: input.turnId,
+            itemId: input.itemId,
+            title: input.title,
+            lastAccessedAt: accessSeq,
+          }
+        : tab,
+    );
+    return {
+      sidePaneOpen: true,
+      activeSidePaneTabId: tabId,
+      subagentTabs: updated,
+    };
+  }
+
+  let nextTabs = [...state.subagentTabs];
+  while (nextTabs.length >= MAX_OPEN_SUBAGENT_TABS) {
+    // Evict the least-recently-accessed non-active tab first.
+    let victimIndex = -1;
+    let oldestAccess = Number.POSITIVE_INFINITY;
+    for (let idx = 0; idx < nextTabs.length; idx += 1) {
+      const candidate = nextTabs[idx];
+      if (!candidate) continue;
+      if (
+        candidate.tabId !== state.activeSidePaneTabId &&
+        candidate.lastAccessedAt < oldestAccess
+      ) {
+        oldestAccess = candidate.lastAccessedAt;
+        victimIndex = idx;
+      }
+    }
+    if (victimIndex === -1) {
+      victimIndex = 0;
+    }
+    nextTabs.splice(victimIndex, 1);
+  }
+
+  nextTabs = [
+    ...nextTabs,
+    {
+      tabId,
+      threadId: input.threadId,
+      turnId: input.turnId,
+      itemId: input.itemId,
+      subagentId: input.subagentId,
+      nativeSubagentId: input.nativeSubagentId,
+      title: input.title,
+      lastAccessedAt: accessSeq,
+    },
+  ];
+
+  return {
+    sidePaneOpen: true,
+    activeSidePaneTabId: tabId,
+    subagentTabs: nextTabs,
+  };
+}
+
+// Removes one open subagent tab and resolves fallback active tab selection cleanly.
+function closeSubagentTabPatch(
+  state: LayoutStoreState,
+  tabId: string,
+): Partial<LayoutStoreState> | LayoutStoreState {
+  const closingIndex = state.subagentTabs.findIndex(
+    (tab) => tab.tabId === tabId,
+  );
+  if (closingIndex === -1) return state;
+  const nextTabs = state.subagentTabs.filter((tab) => tab.tabId !== tabId);
+  if (state.activeSidePaneTabId !== tabId) {
+    return { subagentTabs: nextTabs };
+  }
+  const neighbor = nextTabs[closingIndex] ?? nextTabs[closingIndex - 1] ?? null;
+  return {
+    subagentTabs: nextTabs,
+    activeSidePaneTabId: neighbor ? neighbor.tabId : state.sidePaneTab,
+  };
+}
+
+// Filters out subagent tabs belonging to inactive threads and reconciles the active tab ID.
+function pruneSubagentTabsPatch(
+  state: LayoutStoreState,
+  activeThreadId: string | null,
+): Partial<LayoutStoreState> | LayoutStoreState {
+  if (state.subagentTabs.length === 0) return state;
+  const nextTabs = activeThreadId
+    ? state.subagentTabs.filter((tab) => tab.threadId === activeThreadId)
+    : [];
+  if (nextTabs.length === state.subagentTabs.length) return state;
+  const activeStillPresent =
+    state.activeSidePaneTabId === "files" ||
+    state.activeSidePaneTabId === "changes" ||
+    nextTabs.some((tab) => tab.tabId === state.activeSidePaneTabId);
+  return {
+    subagentTabs: nextTabs,
+    activeSidePaneTabId: activeStillPresent
+      ? state.activeSidePaneTabId
+      : state.sidePaneTab,
+  };
+}
+
 export const useLayoutStore = create<LayoutStoreState>()(
   persist(
     (set, get) => ({
@@ -270,22 +405,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
 
       // Switches the active side-pane tab across built-in (`files`/`changes`) and open subagent tabs.
       setActiveSidePaneTabId: (tabId) =>
-        set((state) => {
-          if (tabId === "files" || tabId === "changes") {
-            return { sidePaneTab: tabId, activeSidePaneTabId: tabId };
-          }
-          const exists = state.subagentTabs.some((tab) => tab.tabId === tabId);
-          if (!exists) return state;
-          subagentTabAccessSeq += 1;
-          return {
-            activeSidePaneTabId: tabId,
-            subagentTabs: state.subagentTabs.map((tab) =>
-              tab.tabId === tabId
-                ? { ...tab, lastAccessedAt: subagentTabAccessSeq }
-                : tab,
-            ),
-          };
-        }),
+        set((state) => activateSidePaneTabPatch(state, tabId)),
 
       // Opens the right sibling side pane directly on a target built-in tab and persists both flags.
       openSidePaneTab: (sidePaneTab) =>
@@ -300,116 +420,17 @@ export const useLayoutStore = create<LayoutStoreState>()(
         const tabId = buildSubagentTabId(input.threadId, input.subagentId);
         subagentTabAccessSeq += 1;
         const accessSeq = subagentTabAccessSeq;
-        set((state) => {
-          const existingIndex = state.subagentTabs.findIndex(
-            (tab) => tab.tabId === tabId,
-          );
-          if (existingIndex >= 0) {
-            const updated = state.subagentTabs.map((tab, index) =>
-              index === existingIndex
-                ? {
-                    ...tab,
-                    turnId: input.turnId,
-                    itemId: input.itemId,
-                    title: input.title,
-                    lastAccessedAt: accessSeq,
-                  }
-                : tab,
-            );
-            return {
-              sidePaneOpen: true,
-              activeSidePaneTabId: tabId,
-              subagentTabs: updated,
-            };
-          }
-
-          let nextTabs = [...state.subagentTabs];
-          while (nextTabs.length >= MAX_OPEN_SUBAGENT_TABS) {
-            // Evict the least-recently-accessed non-active tab first.
-            let victimIndex = -1;
-            let oldestAccess = Number.POSITIVE_INFINITY;
-            for (let idx = 0; idx < nextTabs.length; idx += 1) {
-              const candidate = nextTabs[idx];
-              if (!candidate) continue;
-              if (
-                candidate.tabId !== state.activeSidePaneTabId &&
-                candidate.lastAccessedAt < oldestAccess
-              ) {
-                oldestAccess = candidate.lastAccessedAt;
-                victimIndex = idx;
-              }
-            }
-            if (victimIndex === -1) {
-              victimIndex = 0;
-            }
-            nextTabs.splice(victimIndex, 1);
-          }
-
-          nextTabs = [
-            ...nextTabs,
-            {
-              tabId,
-              threadId: input.threadId,
-              turnId: input.turnId,
-              itemId: input.itemId,
-              subagentId: input.subagentId,
-              nativeSubagentId: input.nativeSubagentId,
-              title: input.title,
-              lastAccessedAt: accessSeq,
-            },
-          ];
-
-          return {
-            sidePaneOpen: true,
-            activeSidePaneTabId: tabId,
-            subagentTabs: nextTabs,
-          };
-        });
+        set((state) => upsertSubagentTabPatch(state, input, tabId, accessSeq));
         return tabId;
       },
 
       // Closes one read-only subagent detail tab and falls back cleanly to a neighbor or built-in tab.
       closeSubagentTab: (tabId) =>
-        set((state) => {
-          const closingIndex = state.subagentTabs.findIndex(
-            (tab) => tab.tabId === tabId,
-          );
-          if (closingIndex === -1) return state;
-          const nextTabs = state.subagentTabs.filter(
-            (tab) => tab.tabId !== tabId,
-          );
-          if (state.activeSidePaneTabId !== tabId) {
-            return { subagentTabs: nextTabs };
-          }
-          const neighbor =
-            nextTabs[closingIndex] ?? nextTabs[closingIndex - 1] ?? null;
-          return {
-            subagentTabs: nextTabs,
-            activeSidePaneTabId: neighbor ? neighbor.tabId : state.sidePaneTab,
-          };
-        }),
+        set((state) => closeSubagentTabPatch(state, tabId)),
 
       // Removes stale subagent tabs belonging to threads other than `activeThreadId`.
       pruneSubagentTabsForThread: (activeThreadId) =>
-        set((state) => {
-          if (state.subagentTabs.length === 0) return state;
-          const nextTabs = activeThreadId
-            ? state.subagentTabs.filter(
-                (tab) => tab.threadId === activeThreadId,
-              )
-            : [];
-          if (nextTabs.length === state.subagentTabs.length) return state;
-          const activeStillPresent =
-            state.activeSidePaneTabId === "files" ||
-            state.activeSidePaneTabId === "changes" ||
-            nextTabs.some((tab) => tab.tabId === state.activeSidePaneTabId);
-          return {
-            subagentTabs: nextTabs,
-            activeSidePaneTabId: activeStillPresent
-              ? state.activeSidePaneTabId
-              : state.sidePaneTab,
-          };
-        }),
+        set((state) => pruneSubagentTabsPatch(state, activeThreadId)),
 
       // Persists a clamped right sibling side-pane percentage width after user drag resizing.
       setSidePaneSize: (size) => set({ sidePaneSize: clampSidePaneSize(size) }),

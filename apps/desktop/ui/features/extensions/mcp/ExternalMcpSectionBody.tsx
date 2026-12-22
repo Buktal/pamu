@@ -74,187 +74,163 @@ export interface ExternalMcpSectionBodyProps {
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
-// Presentational External MCP settings view shared by `ExternalMcpSection`.
-export function ExternalMcpSectionBody({
+interface ExternalMcpToolbarProps {
+  workspaces: readonly Workspace[];
+  selectedWorkspaceId: string | null;
+  onSelectWorkspace: (workspaceId: string | null) => void;
+  providerInstances?: readonly ProviderInstanceConfig[];
+  selectedProviderInstanceId?: string;
+  defaultProviderInstanceId: string | null;
+  onSelectProviderInstance?: (instanceId: string) => void;
+  searchQuery: string;
+  onSearchQueryChange: (value: string) => void;
+  isFetching: boolean;
+  onRefresh: () => void;
+}
+
+// Renders the workspace scope dropdown, provider instance selector, search input, and refresh control.
+function ExternalMcpToolbar({
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
   providerInstances,
   selectedProviderInstanceId,
-  defaultProviderInstanceId = null,
+  defaultProviderInstanceId,
   onSelectProviderInstance,
-  snapshot,
-  isFetching = false,
-  probingServerIds = EMPTY_SET,
-  busy = false,
+  searchQuery,
+  onSearchQueryChange,
+  isFetching,
   onRefresh,
-  onAddServer,
-  onEditServer,
-  onCloneServer,
-  onDeleteServer,
-  onToggleServer,
-  onProbeServer,
-  onOpenReview,
-  onRevokeServer,
-  onRevokeAllWorkspace,
-  onImportNativeServer,
-}: ExternalMcpSectionBodyProps) {
+}: ExternalMcpToolbarProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState("");
   const activeWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId);
 
-  const grouped = useMemo(
-    () => groupMcpServers(snapshot.mcpServers, searchQuery),
-    [searchQuery, snapshot.mcpServers],
-  );
-
-  const workspaceServersAll = useMemo(
-    () =>
-      snapshot.mcpServers.filter(
-        (srv) => srv.source === "workspace_declaration",
-      ),
-    [snapshot.mcpServers],
-  );
-  const untrustedWorkspaceServers = useMemo(
-    () =>
-      workspaceServersAll.filter(
-        (srv) =>
-          srv.trustStatus === "untrusted" ||
-          srv.trustStatus === "stale_digest" ||
-          srv.trustStatus === "revoked",
-      ),
-    [workspaceServersAll],
-  );
-  const hasStaleWorkspaceServers = untrustedWorkspaceServers.some(
-    (srv) => srv.trustStatus === "stale_digest",
-  );
-  const hasTrustedWorkspaceServers = workspaceServersAll.some(
-    (srv) => srv.trustStatus === "trusted",
-  );
-
   return (
-    <div data-testid="external-mcp-section" className="flex flex-col gap-5">
-      <SettingsPageHeader
-        title={t("extensions.mcp.title")}
-        description={t("extensions.mcp.description")}
-        actions={
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy}
-            data-testid="mcp-add-server-btn"
-            onClick={onAddServer}
-            className="gap-1.5"
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-label={t("extensions.scopeSelectorLabel")}
+                data-testid="mcp-scope-selector"
+                className="h-8 gap-2 bg-surface px-3 font-normal"
+              />
+            }
           >
-            <Plus className="size-3.5" />
-            <span>{t("extensions.mcp.addServer")}</span>
-          </Button>
-        }
-      />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t("extensions.scopeSelectorLabel")}
-                  data-testid="mcp-scope-selector"
-                  className="h-8 gap-2 bg-surface px-3 font-normal"
-                />
-              }
-            >
-              {activeWorkspace ? (
-                <Folder className="size-3.5 text-muted-foreground" />
-              ) : (
-                <Globe className="size-3.5 text-muted-foreground" />
-              )}
-              <span className="max-w-44 truncate">
-                {activeWorkspace
-                  ? activeWorkspace.name
-                  : t("extensions.scopeUserGlobal")}
-              </span>
-              <ChevronDown className="size-3.5 text-subtle-foreground" />
-            </DropdownMenuTrigger>
-            <AppDropdownMenuContent
-              align="start"
-              side="bottom"
-              sideOffset={6}
-              className="w-56 rounded-lg p-1.5"
-            >
-              <DropdownMenuGroup>
+            {activeWorkspace ? (
+              <Folder className="size-3.5 text-muted-foreground" />
+            ) : (
+              <Globe className="size-3.5 text-muted-foreground" />
+            )}
+            <span className="max-w-44 truncate">
+              {activeWorkspace
+                ? activeWorkspace.name
+                : t("extensions.scopeUserGlobal")}
+            </span>
+            <ChevronDown className="size-3.5 text-subtle-foreground" />
+          </DropdownMenuTrigger>
+          <AppDropdownMenuContent
+            align="start"
+            side="bottom"
+            sideOffset={6}
+            className="w-56 rounded-lg p-1.5"
+          >
+            <DropdownMenuGroup>
+              <AppDropdownMenuItem
+                onClick={() => onSelectWorkspace(null)}
+                className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Globe className="size-3.5 text-muted-foreground" />
+                  <span>{t("extensions.scopeUserGlobal")}</span>
+                </span>
+                {selectedWorkspaceId === null && (
+                  <Check className="size-3.5 shrink-0 text-foreground" />
+                )}
+              </AppDropdownMenuItem>
+              {workspaces.map((ws) => (
                 <AppDropdownMenuItem
-                  onClick={() => onSelectWorkspace(null)}
+                  key={ws.id}
+                  onClick={() => onSelectWorkspace(ws.id)}
                   className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <Globe className="size-3.5 text-muted-foreground" />
-                    <span>{t("extensions.scopeUserGlobal")}</span>
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{ws.name}</span>
                   </span>
-                  {selectedWorkspaceId === null && (
+                  {selectedWorkspaceId === ws.id && (
                     <Check className="size-3.5 shrink-0 text-foreground" />
                   )}
                 </AppDropdownMenuItem>
-                {workspaces.map((ws) => (
-                  <AppDropdownMenuItem
-                    key={ws.id}
-                    onClick={() => onSelectWorkspace(ws.id)}
-                    className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
-                  >
-                    <span className="inline-flex min-w-0 items-center gap-2">
-                      <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{ws.name}</span>
-                    </span>
-                    {selectedWorkspaceId === ws.id && (
-                      <Check className="size-3.5 shrink-0 text-foreground" />
-                    )}
-                  </AppDropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
-            </AppDropdownMenuContent>
-          </DropdownMenu>
+              ))}
+            </DropdownMenuGroup>
+          </AppDropdownMenuContent>
+        </DropdownMenu>
 
-          <ExtensionsProviderSelector
-            instances={providerInstances}
-            selectedInstanceId={selectedProviderInstanceId}
-            defaultInstanceId={defaultProviderInstanceId}
-            onSelectInstance={onSelectProviderInstance}
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
-          <AppInputGroup className="h-9 w-64 rounded-xl border-input-border bg-input">
-            <InputGroupAddon align="inline-start">
-              <Search className="size-4 text-subtle-foreground" />
-            </InputGroupAddon>
-            <AppInputGroupInput
-              value={searchQuery}
-              aria-label={t("extensions.mcp.searchLabel")}
-              placeholder={t("extensions.mcp.searchPlaceholder")}
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-          </AppInputGroup>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isFetching}
-            data-testid="mcp-refresh-btn"
-            onClick={onRefresh}
-            className="h-9 gap-1.5 rounded-xl px-3"
-          >
-            <RefreshCw
-              className={cn("size-3.5", isFetching && "animate-spin")}
-            />
-            <span>{t("extensions.refresh")}</span>
-          </Button>
-        </div>
+        <ExtensionsProviderSelector
+          instances={providerInstances}
+          selectedInstanceId={selectedProviderInstanceId}
+          defaultInstanceId={defaultProviderInstanceId}
+          onSelectInstance={onSelectProviderInstance}
+        />
       </div>
 
+      <div className="flex items-center gap-2">
+        <AppInputGroup className="h-9 w-64 rounded-xl border-input-border bg-input">
+          <InputGroupAddon align="inline-start">
+            <Search className="size-4 text-subtle-foreground" />
+          </InputGroupAddon>
+          <AppInputGroupInput
+            value={searchQuery}
+            aria-label={t("extensions.mcp.searchLabel")}
+            placeholder={t("extensions.mcp.searchPlaceholder")}
+            onChange={(event) => onSearchQueryChange(event.target.value)}
+          />
+        </AppInputGroup>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isFetching}
+          data-testid="mcp-refresh-btn"
+          onClick={onRefresh}
+          className="h-9 gap-1.5 rounded-xl px-3"
+        >
+          <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
+          <span>{t("extensions.refresh")}</span>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+interface ExternalMcpStatusBannersProps {
+  snapshot: WorkspaceExtensionsSnapshot;
+  workspaceServersAll: readonly McpServerState[];
+  untrustedWorkspaceServers: readonly McpServerState[];
+  hasStaleWorkspaceServers: boolean;
+  busy: boolean;
+  onOpenReview: (servers: readonly McpServerState[]) => void;
+}
+
+// Renders Pi support notice, shared worktree trust banner, untrusted workspace alert, and native config warnings.
+function ExternalMcpStatusBanners({
+  snapshot,
+  workspaceServersAll,
+  untrustedWorkspaceServers,
+  hasStaleWorkspaceServers,
+  busy,
+  onOpenReview,
+}: ExternalMcpStatusBannersProps) {
+  const { t } = useTranslation();
+
+  return (
+    <>
       <StatusAlert
         tone="neutral"
         density="compact"
@@ -328,6 +304,109 @@ export function ExternalMcpSectionBody({
           }
         />
       )}
+    </>
+  );
+}
+
+// Presentational External MCP settings view shared by `ExternalMcpSection`.
+export function ExternalMcpSectionBody({
+  workspaces,
+  selectedWorkspaceId,
+  onSelectWorkspace,
+  providerInstances,
+  selectedProviderInstanceId,
+  defaultProviderInstanceId = null,
+  onSelectProviderInstance,
+  snapshot,
+  isFetching = false,
+  probingServerIds = EMPTY_SET,
+  busy = false,
+  onRefresh,
+  onAddServer,
+  onEditServer,
+  onCloneServer,
+  onDeleteServer,
+  onToggleServer,
+  onProbeServer,
+  onOpenReview,
+  onRevokeServer,
+  onRevokeAllWorkspace,
+  onImportNativeServer,
+}: ExternalMcpSectionBodyProps) {
+  const { t } = useTranslation();
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const grouped = useMemo(
+    () => groupMcpServers(snapshot.mcpServers, searchQuery),
+    [searchQuery, snapshot.mcpServers],
+  );
+
+  const workspaceServersAll = useMemo(
+    () =>
+      snapshot.mcpServers.filter(
+        (srv) => srv.source === "workspace_declaration",
+      ),
+    [snapshot.mcpServers],
+  );
+  const untrustedWorkspaceServers = useMemo(
+    () =>
+      workspaceServersAll.filter(
+        (srv) =>
+          srv.trustStatus === "untrusted" ||
+          srv.trustStatus === "stale_digest" ||
+          srv.trustStatus === "revoked",
+      ),
+    [workspaceServersAll],
+  );
+  const hasStaleWorkspaceServers = untrustedWorkspaceServers.some(
+    (srv) => srv.trustStatus === "stale_digest",
+  );
+  const hasTrustedWorkspaceServers = workspaceServersAll.some(
+    (srv) => srv.trustStatus === "trusted",
+  );
+
+  return (
+    <div data-testid="external-mcp-section" className="flex flex-col gap-5">
+      <SettingsPageHeader
+        title={t("extensions.mcp.title")}
+        description={t("extensions.mcp.description")}
+        actions={
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy}
+            data-testid="mcp-add-server-btn"
+            onClick={onAddServer}
+            className="gap-1.5"
+          >
+            <Plus className="size-3.5" />
+            <span>{t("extensions.mcp.addServer")}</span>
+          </Button>
+        }
+      />
+
+      <ExternalMcpToolbar
+        workspaces={workspaces}
+        selectedWorkspaceId={selectedWorkspaceId}
+        onSelectWorkspace={onSelectWorkspace}
+        providerInstances={providerInstances}
+        selectedProviderInstanceId={selectedProviderInstanceId}
+        defaultProviderInstanceId={defaultProviderInstanceId}
+        onSelectProviderInstance={onSelectProviderInstance}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        isFetching={isFetching}
+        onRefresh={onRefresh}
+      />
+
+      <ExternalMcpStatusBanners
+        snapshot={snapshot}
+        workspaceServersAll={workspaceServersAll}
+        untrustedWorkspaceServers={untrustedWorkspaceServers}
+        hasStaleWorkspaceServers={hasStaleWorkspaceServers}
+        busy={busy}
+        onOpenReview={onOpenReview}
+      />
 
       {/* Section 1: Pamu User External MCP */}
       <section className="flex flex-col gap-2">

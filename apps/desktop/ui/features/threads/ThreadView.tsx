@@ -9,62 +9,35 @@ import type {
   ThreadSnapshot,
   Workspace,
 } from "@pamu/contracts";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type RefObject, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  getActiveCompactionTurn,
-  getActiveStandardTurn,
-  getActiveTurn,
-  threadProjectionStore,
-  useThreadProjection,
-} from "@/agent/projection";
 import { Spinner } from "@/components/ui/spinner";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import {
-  type ComposerCompactionState,
   type ComposerEditorHandle,
-  toTurnAttachmentMetas,
-  useComposerAttachmentStore,
-  useComposerAttachments,
   useProviderCapabilitiesMap,
 } from "@/features/threads/composer";
 import {
   type PendingProviderSwitchDraft,
+  type ThreadProviderSwitchBinding,
   useThreadProviderSwitch,
 } from "@/features/threads/provider-switch";
-import {
-  canRebuildMissingWorktree,
-  isThreadWorktreeMissing,
-  normalizeWorktreePath,
-  resolveThreadExecutionPath,
-} from "@/lib/executionRoot";
 import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
-import { providerDisplayLabel } from "@/lib/providerLabel";
-import {
-  useDraftStore,
-  useLifecycleStore,
-  useNavigationStore,
-  useSettingsStore,
-} from "@/state";
+import { useNavigationStore, useSettingsStore } from "@/state";
 import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
 import { useThreadDailyDriver } from "./submission/followupQueue";
+import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
+import type { findPendingThreadRecovery } from "./submission/recoveryModel";
 import {
-  followupEditAttachmentScope,
-  useFollowupQueueStore,
-} from "./submission/followupQueueStore";
-import { findPendingThreadRecovery } from "./submission/recoveryModel";
-import { isThreadComposerAttachmentsDisabled } from "./submission/threadActivityModel";
+  type ThreadProjectionSummary,
+  useThreadComposerSession,
+  useThreadProjectionState,
+} from "./submission/useThreadComposerSession";
 import { ThreadBottomDock } from "./ThreadBottomDock";
+import type { ThreadComposerAreaProps } from "./ThreadComposerArea";
 import {
   ImportedThreadOriginBanner,
   ThreadRecoveryBanner,
@@ -159,367 +132,187 @@ export function resolveThreadComposerCapabilities(
   );
 }
 
-// Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.
-export function ThreadView({
-  thread,
+// Assembles `ThreadComposerAreaProps` from resolved thread projection, session, switch, and action bindings.
+function buildThreadComposerProps(params: {
+  summary: ThreadProjectionSummary;
+  resolvedCapabilities: ProviderCapabilities;
+  providerSwitch: ThreadProviderSwitchBinding;
+  actions: ReturnType<typeof useThreadActions>;
+  session: ReturnType<typeof useThreadComposerSession>;
+  composerEditorRef: RefObject<ComposerEditorHandle | null>;
+  isRebuildingWorktree: boolean;
+  exitSettling: boolean;
+  canRestoreArchived: boolean;
+  promptHistory: readonly string[];
+  followupQueue: ThreadFollowupQueueControls;
+  hasPendingRecovery: boolean;
+  onRebuildWorktree: () => Promise<void>;
+  onOpenProviderSettings: (instanceId: string) => void;
+  renderComposerExtensions?: (
+    params: ComposerExtensionsRenderParams,
+  ) => ReactNode;
+}): ThreadComposerAreaProps {
+  const {
+    summary,
+    resolvedCapabilities,
+    providerSwitch,
+    actions,
+    session,
+    composerEditorRef,
+    isRebuildingWorktree,
+    exitSettling,
+    canRestoreArchived,
+    promptHistory,
+    followupQueue,
+    hasPendingRecovery,
+    onRebuildWorktree,
+    onOpenProviderSettings,
+    renderComposerExtensions,
+  } = params;
+  const { projectedThread, turns, pendingRequests } = summary;
+
+  return {
+    thread: projectedThread,
+    workspacePath: summary.resolvedExecutionPath,
+    workspaceId: summary.threadWorkspaceId,
+    worktreePath: summary.threadWorktreePath,
+    providerLabel: providerSwitch.effectiveProviderLabel,
+    providerCapabilities: resolvedCapabilities,
+    providerSwitch,
+    sourceProviderLabel: summary.providerLabel,
+    activity: actions.activity,
+    isRestoringArchive: actions.isRestoringArchive,
+    isRebuildingWorktree,
+    canRebuildWorktree: summary.canRebuildWorktree,
+    exitSettling,
+    isSubmitting:
+      actions.isSubmitting || Boolean(providerSwitch.draft?.committing),
+    permissionModeUpdating: actions.isUpdatingPermissionMode,
+    executionSettingsUpdating: actions.isUpdatingExecutionSettings,
+    draft: session.editingQueuedSession
+      ? session.editingQueuedSession.draftText
+      : session.draft,
+    richDraft: session.editingQueuedSession
+      ? session.editingQueuedSession.draftRichDraft
+      : session.richDraft,
+    draftTruncated: session.draftTruncated,
+    draftError: session.draftError,
+    sendError: session.sendError,
+    attachments: session.attachments,
+    canRestoreArchived,
+    composerEditorRef,
+    onRestoreArchived: () => void actions.handleRestoreArchived(),
+    onRebuildWorktree: () => void onRebuildWorktree(),
+    onOpenProviderSettings: () =>
+      onOpenProviderSettings(providerSwitch.effectiveInstanceId),
+    onPermissionModeChange: (mode) =>
+      void actions.handleChangePermissionMode(mode),
+    onExecutionSettingsChange: (next) => {
+      if (!providerSwitch.handleExecutionSettingsOverride(next)) {
+        void actions.handleChangeExecutionSettings(next);
+      }
+    },
+    onDraftChange: (change) =>
+      session.applyDraftChange(change, actions.submitGuard.onDraftChanged),
+    onDismissDraftTruncated: session.dismissDraftTruncated,
+    onDismissDraftError: session.dismissDraftError,
+    onFlushDraft: session.flushDraft,
+    onDismissSendError: session.dismissSendError,
+    onInterrupt: () => void actions.handleInterrupt(),
+    onSend: () =>
+      void providerSwitch.runWithCommittedSwitch(actions.handleSend),
+    hasCompletedTurns: summary.hasCompletedTurns,
+    compactionState: summary.compactionState,
+    compactionBusy: actions.isCompacting || actions.isCancellingCompaction,
+    onCompact: () => void actions.handleCompact(),
+    onCancelCompaction: () => void actions.handleCancelCompaction(),
+    latestTurn: turns[turns.length - 1] ?? null,
+    onRetryTurn: (turnId, prompt) =>
+      void actions.handleRetryTurn(turnId, prompt),
+    onOpenFullUsageStats: () =>
+      useNavigationStore.getState().openUsageSettings("app-usage"),
+    promptHistory,
+    followupQueue,
+    hasPendingInteraction: pendingRequests.length > 0,
+    workspaceMissing: summary.workspaceMissing,
+    hasPendingRecovery,
+    isConfirmingRecovery: actions.isConfirmingRecovery,
+    extensionsControl: renderComposerExtensions?.({
+      workspaceId: summary.threadWorkspaceId,
+      worktreePath: summary.threadWorktreePath,
+      providerInstanceId: providerSwitch.draft
+        ? providerSwitch.effectiveInstanceId
+        : (projectedThread.provider.instanceId ??
+          projectedThread.provider.provider),
+      providerDriver: providerSwitch.effectiveProviderSettings.provider,
+      disabled: actions.activity.composerPlusDisabled,
+    }),
+  };
+}
+
+// Renders the active thread's search overlay, archived/origin banners, status alerts, and timeline stage.
+function ThreadStageContent({
+  threadId,
+  summary,
   workspace,
-  providerCapabilitiesByInstance,
+  rows,
+  isRebuildingWorktree,
+  rebuildWorktreeError,
+  streamError,
+  canStartRepairSwitch,
+  onStartRepairSwitch,
   onRelocateWorkspace,
-  onRestoreThread,
   onRequestDeleteThread,
   archivedBannerExtraActions,
-  writeLeaseBusy = false,
-  composerGitSlot = null,
-  threadPullRequestsSlot = null,
-  renderComposerExtensions,
-  onRebuildWorktree,
+  threadPullRequestsSlot,
   renderMissingWorktreeBanner,
-}: ThreadViewProps) {
+  onRebuildWorktree,
+  search,
+  actions,
+  projectionActions,
+  checkpointRestoreContext,
+  forkContext,
+  handleEditAndResend,
+  pendingRecovery,
+  dismissRecoveryTurn,
+}: {
+  threadId: string;
+  summary: ThreadProjectionSummary;
+  workspace: Workspace | null;
+  rows: ReturnType<typeof buildTimelineRows>;
+  isRebuildingWorktree: boolean;
+  rebuildWorktreeError: string | null;
+  streamError: string | null;
+  canStartRepairSwitch: boolean;
+  onStartRepairSwitch: () => void;
+  onRelocateWorkspace: (workspaceId: string) => Promise<Workspace | null>;
+  onRequestDeleteThread?: (thread: Thread) => void;
+  archivedBannerExtraActions?: ReactNode;
+  threadPullRequestsSlot?: ReactNode;
+  renderMissingWorktreeBanner?: (
+    params: MissingWorktreeBannerRenderParams,
+  ) => ReactNode;
+  onRebuildWorktree: () => Promise<void>;
+  search: ReturnType<typeof useThreadSearch>;
+  actions: ReturnType<typeof useThreadActions>;
+  projectionActions: {
+    clearAnchoredTurn: () => void;
+    loadOlderHistory: () => void;
+    loadNewerHistory: () => void;
+    jumpToLatestHistory: () => void;
+    retryActiveSubscription: () => void;
+  };
+  checkpointRestoreContext: CheckpointRestoreContext;
+  forkContext: ReturnType<typeof useThreadForkContext>;
+  handleEditAndResend: (prompt: string) => void;
+  pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
+  dismissRecoveryTurn: (turnId: string) => void;
+}) {
   const { t, i18n } = useTranslation();
-  const draft = useDraftStore((state) => state.threadDrafts[thread.id] ?? "");
-  const richDraft = useDraftStore(
-    (state) => state.threadRichDrafts[thread.id] ?? null,
-  );
-  const draftTruncated = useDraftStore((state) =>
-    Boolean(state.threadDraftTruncated[thread.id]),
-  );
-  const draftError = useDraftStore(
-    (state) => state.threadDraftErrors[thread.id] ?? null,
-  );
-  const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
-  const setThreadDraft = useDraftStore((state) => state.setThreadDraft);
-  const clearThreadDraftError = useDraftStore(
-    (state) => state.clearThreadDraftError,
-  );
-  const dismissThreadDraftTruncated = useDraftStore(
-    (state) => state.dismissThreadDraftTruncated,
-  );
-  const sendError = useDraftStore(
-    (state) => state.threadSendErrors[thread.id] ?? null,
-  );
-  const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
-
-  useEffect(() => {
-    void useDraftStore.getState().hydrateThreadDraft(thread.id);
-    return () => {
-      void useDraftStore.getState().flushThreadDraft(thread.id);
-    };
-  }, [thread.id]);
-
-  const openProviderSettings = useSettingsStore(
-    (state) => state.openProviderSettings,
-  );
-  const exitSettling = useLifecycleStore((state) => state.exitSettling);
-  const reconciledTurns = useLifecycleStore((state) => state.reconciledTurns);
-  const dismissedRecoveryTurnIds = useLifecycleStore(
-    (state) => state.dismissedRecoveryTurnIds,
-  );
-  const dismissRecoveryTurn = useLifecycleStore(
-    (state) => state.dismissRecoveryTurn,
-  );
-
-  const projection = useThreadProjection(thread.id);
-  const snapshot = projection?.snapshot ?? null;
-  const projectedThread = snapshot?.thread ?? thread;
-  const isArchived = projectedThread.archivedAt !== null;
-  const isInstanceDeleted = projectedThread.instanceDeleted;
-  const turns = snapshot?.turns ?? [];
-  const totalTurnCount = snapshot?.totalTurnCount ?? turns.length;
-  const hasMoreHistory = snapshot?.hasMoreHistory ?? false;
-  const hasNewerHistory = projection?.hasNewerHistory ?? false;
-  const loadingOlder = projection?.loadingOlder ?? false;
-  const loadingNewer = projection?.loadingNewer ?? false;
-  const historyError = projection?.historyError ?? null;
-  const anchoredTurnId = projection?.anchoredTurnId ?? null;
-  const anchorNonce = projection?.anchorNonce ?? 0;
-  const pendingRequests = snapshot?.requests ?? [];
-  const executionPlan = snapshot?.plan ?? null;
-  const activeTurn = getActiveStandardTurn(snapshot);
-  const activeCompactionTurn = getActiveCompactionTurn(snapshot);
-  const anyActiveTurn = getActiveTurn(snapshot);
-  const hasInlineRunningCompaction =
-    activeTurn?.items.some(
-      (item) =>
-        item.kind === "compaction" &&
-        (item.status === "running" || item.status === "queued"),
-    ) ?? false;
-  const compactionState: ComposerCompactionState =
-    activeCompactionTurn?.status === "queued"
-      ? "queued"
-      : activeCompactionTurn !== null || hasInlineRunningCompaction
-        ? "running"
-        : "idle";
-  const hasCompletedTurns =
-    turns.some(
-      (item) => item.kind !== "compaction" && item.status === "completed",
-    ) ||
-    (hasMoreHistory && totalTurnCount > 0);
-  const latestTurnId = turns[turns.length - 1]?.id ?? null;
-
-  const providerLabel =
-    projectedThread.instanceDisplayName?.trim() ||
-    providerDisplayLabel(projectedThread.provider.provider);
-  const workspaceMissing = workspace !== null && !workspace.available;
-  const worktreeMissing =
-    !workspaceMissing && isThreadWorktreeMissing(projectedThread);
-  const canRebuildWorktree =
-    worktreeMissing && canRebuildMissingWorktree(projectedThread);
-  const [isRebuildingWorktree, setIsRebuildingWorktree] = useState(false);
-  const [rebuildWorktreeError, setRebuildWorktreeError] = useState<
-    string | null
-  >(null);
-
-  useEffect(() => {
-    if (!worktreeMissing) {
-      setRebuildWorktreeError(null);
-    }
-  }, [worktreeMissing]);
-
-  // Explicitly rebuilds the thread's missing managed Worktree from its preserved local branch.
-  const handleRebuildWorktree = useCallback(async () => {
-    if (isRebuildingWorktree || !canRebuildWorktree || !onRebuildWorktree) {
-      return;
-    }
-    setIsRebuildingWorktree(true);
-    setRebuildWorktreeError(null);
-    try {
-      const outcome = await onRebuildWorktree(projectedThread.id);
-      if (!outcome.ok) {
-        setRebuildWorktreeError(outcome.errorMessage);
-      }
-    } finally {
-      setIsRebuildingWorktree(false);
-    }
-  }, [
-    canRebuildWorktree,
-    isRebuildingWorktree,
-    onRebuildWorktree,
-    projectedThread.id,
-  ]);
-  const pendingInteractionTurnId = pendingRequests[0]?.turnId ?? null;
-  const rows = useMemo(
-    () => buildTimelineRows(turns, pendingInteractionTurnId),
-    [pendingInteractionTurnId, turns],
-  );
-  const pendingRecovery = useMemo(
-    () =>
-      findPendingThreadRecovery({
-        snapshot,
-        reconciledTurns,
-        dismissedTurnIds: dismissedRecoveryTurnIds,
-      }),
-    [dismissedRecoveryTurnIds, reconciledTurns, snapshot],
-  );
-
-  const threadWorktreePath = normalizeWorktreePath(
-    projectedThread.worktreePath,
-  );
-  const threadWorkspaceId =
-    workspace?.id ?? projectedThread.workspaceId ?? null;
-  const resolvedExecutionPath = resolveThreadExecutionPath(
-    projectedThread,
-    workspace,
-  );
-  const effectiveInstanceId = resolveThreadExecutionInstanceId(projectedThread);
-  const driverCapabilitiesMap = useProviderCapabilitiesMap();
-  const providerSwitch = useThreadProviderSwitch({
-    thread: projectedThread,
-    isArchived,
-    isInstanceDeleted,
-    switchBlockedByActivity:
-      anyActiveTurn !== null ||
-      compactionState !== "idle" ||
-      pendingRequests.length > 0,
-  });
-  const resolvedCapabilities = useMemo(
-    () =>
-      resolveThreadComposerCapabilities(
-        projectedThread,
-        snapshot,
-        providerSwitch.draft,
-        providerCapabilitiesByInstance,
-        driverCapabilitiesMap,
-      ),
-    [
-      driverCapabilitiesMap,
-      projectedThread,
-      providerCapabilitiesByInstance,
-      providerSwitch.draft,
-      snapshot,
-    ],
-  );
-  const editingQueuedSession = useFollowupQueueStore(
-    (state) => state.editingByThread[thread.id] ?? null,
-  );
-  const realUnsentAttachmentCount = useComposerAttachmentStore(
-    (state) => state.scopes[thread.id]?.length ?? 0,
-  );
-  const effectiveDeletedBlock = isInstanceDeleted && !providerSwitch.draft;
-  const activeAttachmentScope = editingQueuedSession
-    ? followupEditAttachmentScope(thread.id)
-    : thread.id;
-  const attachments = useComposerAttachments({
-    scopeKey: activeAttachmentScope,
-    providerId: providerSwitch.effectiveProviderSettings.provider,
-    capabilities: resolvedCapabilities,
-    workspacePath: resolvedExecutionPath,
-    workspaceId: threadWorkspaceId,
-    worktreePath: threadWorktreePath,
-    editorRef: composerEditorRef,
-    disabled: isThreadComposerAttachmentsDisabled({
-      isArchived,
-      isInstanceDeleted: effectiveDeletedBlock,
-      worktreeMissing,
-      exitSettling,
-    }),
-    // Keep in-workspace `@` reference drops enabled while streaming (consistent with typing and File Explorer insertion).
-    allowWorkspaceDrops:
-      !isArchived &&
-      !effectiveDeletedBlock &&
-      !worktreeMissing &&
-      !exitSettling &&
-      pendingRequests.length === 0,
-  });
-
-  const readReadyAttachments = useCallback(() => {
-    const items = useComposerAttachmentStore.getState().scopes[thread.id] ?? [];
-    return toTurnAttachmentMetas(items);
-  }, [thread.id]);
-
-  const hasSubmitContent =
-    draft.trim().length > 0 ||
-    (richDraft?.references.length ?? 0) > 0 ||
-    attachments.readyMetas.length > 0;
-
-  const actions = useThreadActions({
-    threadId: thread.id,
-    projectedThreadId: projectedThread.id,
-    workspacePath: resolvedExecutionPath,
-    workspaceId: threadWorkspaceId,
-    worktreePath: threadWorktreePath,
-    instanceId: providerSwitch.draft
-      ? providerSwitch.effectiveInstanceId
-      : effectiveInstanceId,
-    permissionMode: projectedThread.permissionMode,
-    modelId: providerSwitch.effectiveModelId,
-    reasoningEffort: providerSwitch.effectiveReasoningEffort,
-    activeTurn,
-    latestTurnId,
-    isArchived,
-    isInstanceDeleted: effectiveDeletedBlock,
-    hasPendingInteraction: pendingRequests.length > 0,
-    workspaceMissing,
-    worktreeMissing,
-    exitSettling,
-    hasSubmitContent,
-    attachmentsCanSubmit: attachments.guard.canSubmit,
-    hasAttachmentsPendingOrReady: attachments.items.length > 0,
-    compactSupported: resolvedCapabilities.compact,
-    subagentCancelSupported: resolvedCapabilities.subagentCancel,
-    hasCompletedTurns,
-    readReadyAttachments,
-    onClearSubmittedAttachments: attachments.clearSubmittedAttachments,
-    pendingRecovery,
-    composerEditorRef,
-    dismissRecoveryTurn,
-    onRestoreThread,
-  });
-
-  const { activity } = actions;
-
-  const forkContext = useThreadForkContext({
-    thread: projectedThread,
-    turns,
-    workspace,
-    liveCapabilities: snapshot?.capabilities ?? null,
-    hasActiveWork:
-      anyActiveTurn !== null ||
-      compactionState !== "idle" ||
-      pendingRequests.length > 0,
-  });
-
-  const search = useThreadSearch({
-    rows,
-    anchorNonce,
-    hasPendingInteraction: pendingRequests.length > 0,
-    activeTurnInterruptible: activity.activeTurnInterruptible,
-    onInterrupt: actions.handleInterrupt,
-  });
-
-  const projectionActions = useMemo(
-    () => ({
-      clearAnchoredTurn: () =>
-        threadProjectionStore.getState().clearAnchoredTurn(thread.id),
-      loadOlderHistory: () =>
-        void threadProjectionStore.getState().loadOlderHistory(thread.id),
-      loadNewerHistory: () =>
-        void threadProjectionStore.getState().loadNewerHistory(thread.id),
-      jumpToLatestHistory: () =>
-        void threadProjectionStore.getState().jumpToLatestHistory(thread.id),
-    }),
-    [thread.id],
-  );
-
-  const streamConnecting =
-    projection === null ||
-    (projection.status === "connecting" && snapshot === null);
-  const streamError =
-    projection?.status === "error"
-      ? (projection.error ?? t("thread.streamErrorFallback"))
-      : null;
-
-  const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
-    () => ({
-      isArchived,
-      workspaceMissing,
-      worktreeMissing,
-      hasPendingInteraction: pendingRequests.length > 0,
-      activeTurnStatus: anyActiveTurn?.status ?? null,
-      writeLeaseBusy,
-    }),
-    [
-      anyActiveTurn?.status,
-      isArchived,
-      pendingRequests.length,
-      workspaceMissing,
-      worktreeMissing,
-      writeLeaseBusy,
-    ],
-  );
-  const showComposerGitPill =
-    !isArchived &&
-    !workspaceMissing &&
-    !worktreeMissing &&
-    workspace !== null &&
-    composerGitSlot !== null;
-  const showExecutionPlanCapsule =
-    executionPlan !== null && executionPlan.steps.length > 0;
-  const activeSubagents = useMemo(() => collectActiveSubagents(turns), [turns]);
-  const hasUnsentDraft =
-    draft.trim().length > 0 ||
-    (richDraft?.references.length ?? 0) > 0 ||
-    realUnsentAttachmentCount > 0;
-  const { promptHistory, followupQueue, handleEditAndResend } =
-    useThreadDailyDriver({
-      threadId: thread.id,
-      turns,
-      snapshotHydrated: snapshot !== null,
-      activeTurnRunning: activity.activeTurnRunning,
-      isArchived,
-      exitSettling,
-      hasPendingRequests: pendingRequests.length > 0,
-      hasPendingProviderSwitch: providerSwitch.draft !== null,
-      hasUnsentDraft,
-      composerEditorRef,
-      onCompact: actions.handleCompact,
-      onSendDirectPrompt: actions.handleSendDirectPrompt,
-    });
+  const { projectedThread, turns } = summary;
 
   return (
-    <div
-      data-thread-phase={activity.phase}
-      className="relative flex min-h-0 flex-1 flex-col"
-    >
+    <>
       {search.searchOpen && (
         <div className="pointer-events-none absolute top-2 right-6 z-20 flex justify-end">
           <div className="pointer-events-auto">
@@ -529,10 +322,10 @@ export function ThreadView({
               activeMatchIndex={search.effectiveActiveMatchIndex}
               focusNonce={search.searchFocusNonce}
               loadedTurnCount={turns.length}
-              totalTurnCount={totalTurnCount}
-              hasMoreHistory={hasMoreHistory}
-              hasNewerHistory={hasNewerHistory}
-              loadingOlder={loadingOlder}
+              totalTurnCount={summary.totalTurnCount}
+              hasMoreHistory={summary.hasMoreHistory}
+              hasNewerHistory={summary.hasNewerHistory}
+              loadingOlder={summary.loadingOlder}
               onLoadOlderHistory={projectionActions.loadOlderHistory}
               onQueryChange={search.handleSearchQueryChange}
               onNext={() => search.stepSearch(1)}
@@ -543,7 +336,7 @@ export function ThreadView({
         </div>
       )}
 
-      {isArchived && (
+      {summary.isArchived && (
         <ArchivedThreadBanner
           thread={projectedThread}
           locale={i18n.language}
@@ -557,49 +350,49 @@ export function ThreadView({
       {projectedThread.importedFromNative && (
         <ImportedThreadOriginBanner
           thread={projectedThread}
-          providerLabel={providerLabel}
+          providerLabel={summary.providerLabel}
         />
       )}
 
       <ThreadTopStatusAlerts
-        isInstanceDeleted={isInstanceDeleted}
-        providerLabel={providerLabel}
-        canStartRepairSwitch={providerSwitch.canStartRepairSwitch}
-        onStartRepairSwitch={providerSwitch.startRepairSwitch}
-        workspaceMissing={workspaceMissing}
+        isInstanceDeleted={summary.isInstanceDeleted}
+        providerLabel={summary.providerLabel}
+        canStartRepairSwitch={canStartRepairSwitch}
+        onStartRepairSwitch={onStartRepairSwitch}
+        workspaceMissing={summary.workspaceMissing}
         workspace={workspace}
         onRelocateWorkspace={(id) => void onRelocateWorkspace(id)}
         missingWorktreeBanner={
-          worktreeMissing
+          summary.worktreeMissing
             ? renderMissingWorktreeBanner?.({
                 thread: projectedThread,
                 rebuilding: isRebuildingWorktree,
                 rebuildError: rebuildWorktreeError,
-                onRebuild: () => void handleRebuildWorktree(),
+                onRebuild: () => void onRebuildWorktree(),
               })
             : null
         }
         streamError={streamError}
-        onRetryStream={() =>
-          void threadProjectionStore.getState().retryActiveSubscription()
-        }
+        onRetryStream={projectionActions.retryActiveSubscription}
       />
 
-      <ProviderNoticeBanner threadId={thread.id} notices={snapshot?.notices} />
-
+      <ProviderNoticeBanner
+        threadId={threadId}
+        notices={summary.snapshot?.notices}
+      />
       {threadPullRequestsSlot}
 
-      {streamConnecting ? (
+      {summary.streamConnecting ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-muted-foreground">
           <Spinner className="size-4" />
           <span className="text-sm">{t("thread.connectingStream")}</span>
         </div>
       ) : rows.length > 0 ? (
         <ConversationTimeline
-          threadId={thread.id}
+          threadId={threadId}
           rows={rows}
-          isStreaming={activity.activeTurnRunning}
-          retryDisabled={activity.retryDisabled}
+          isStreaming={actions.activity.activeTurnRunning}
+          retryDisabled={actions.activity.retryDisabled}
           onRetryTurn={(turnId, prompt) =>
             void actions.handleRetryTurn(turnId, prompt)
           }
@@ -608,14 +401,14 @@ export function ThreadView({
           activeMatchIndex={search.effectiveActiveMatchIndex}
           jumpNonce={search.searchJumpNonce}
           loadedTurnCount={turns.length}
-          totalTurnCount={totalTurnCount}
-          hasMoreHistory={hasMoreHistory}
-          hasNewerHistory={hasNewerHistory}
-          loadingOlder={loadingOlder}
-          loadingNewer={loadingNewer}
-          historyError={historyError}
-          anchoredTurnId={anchoredTurnId}
-          anchorNonce={anchorNonce}
+          totalTurnCount={summary.totalTurnCount}
+          hasMoreHistory={summary.hasMoreHistory}
+          hasNewerHistory={summary.hasNewerHistory}
+          loadingOlder={summary.loadingOlder}
+          loadingNewer={summary.loadingNewer}
+          historyError={summary.historyError}
+          anchoredTurnId={summary.anchoredTurnId}
+          anchorNonce={summary.anchorNonce}
           onClearAnchoredTurn={projectionActions.clearAnchoredTurn}
           onLoadOlderHistory={projectionActions.loadOlderHistory}
           onLoadNewerHistory={projectionActions.loadNewerHistory}
@@ -626,34 +419,280 @@ export function ThreadView({
           subagentControls={actions.subagentControls}
           forkContext={forkContext}
           onEditAndResend={
-            activity.composerEditable ? handleEditAndResend : undefined
+            actions.activity.composerEditable ? handleEditAndResend : undefined
           }
         />
       ) : (
         <EmptyThreadOverview
           thread={projectedThread}
-          providerLabel={providerLabel}
+          providerLabel={summary.providerLabel}
         />
       )}
 
-      {activity.showRecoveryBanner && pendingRecovery && (
+      {actions.activity.showRecoveryBanner && pendingRecovery && (
         <ThreadRecoveryBanner
           recovery={pendingRecovery}
-          workspaceMissing={workspaceMissing}
+          workspaceMissing={summary.workspaceMissing}
           isConfirming={actions.isConfirmingRecovery}
           onConfirmContinue={() => void actions.handleConfirmRecovery()}
           onDismiss={() => dismissRecoveryTurn(pendingRecovery.turnId)}
         />
       )}
+    </>
+  );
+}
+
+// Assembles the `useThreadActions` argument object from derived thread projection, switch, and session state.
+function buildThreadActionsParams(params: {
+  threadId: string;
+  summary: ThreadProjectionSummary;
+  providerSwitch: ThreadProviderSwitchBinding;
+  resolvedCapabilities: ProviderCapabilities;
+  effectiveDeletedBlock: boolean;
+  exitSettling: boolean;
+  session: ReturnType<typeof useThreadComposerSession>;
+  pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
+  composerEditorRef: RefObject<ComposerEditorHandle | null>;
+  dismissRecoveryTurn: (turnId: string) => void;
+  onRestoreThread?: (threadId: string) => Promise<Thread | null>;
+}) {
+  const {
+    threadId,
+    summary,
+    providerSwitch,
+    resolvedCapabilities,
+    effectiveDeletedBlock,
+    exitSettling,
+    session,
+    pendingRecovery,
+    composerEditorRef,
+    dismissRecoveryTurn,
+    onRestoreThread,
+  } = params;
+  const { projectedThread, pendingRequests } = summary;
+  return {
+    threadId,
+    projectedThreadId: projectedThread.id,
+    workspacePath: summary.resolvedExecutionPath,
+    workspaceId: summary.threadWorkspaceId,
+    worktreePath: summary.threadWorktreePath,
+    instanceId: providerSwitch.draft
+      ? providerSwitch.effectiveInstanceId
+      : resolveThreadExecutionInstanceId(projectedThread),
+    permissionMode: projectedThread.permissionMode,
+    modelId: providerSwitch.effectiveModelId,
+    reasoningEffort: providerSwitch.effectiveReasoningEffort,
+    activeTurn: summary.activeTurn,
+    latestTurnId: summary.latestTurnId,
+    isArchived: summary.isArchived,
+    isInstanceDeleted: effectiveDeletedBlock,
+    hasPendingInteraction: pendingRequests.length > 0,
+    workspaceMissing: summary.workspaceMissing,
+    worktreeMissing: summary.worktreeMissing,
+    exitSettling,
+    hasSubmitContent: session.hasSubmitContent,
+    attachmentsCanSubmit: session.attachments.guard.canSubmit,
+    hasAttachmentsPendingOrReady: session.attachments.items.length > 0,
+    compactSupported: resolvedCapabilities.compact,
+    subagentCancelSupported: resolvedCapabilities.subagentCancel,
+    hasCompletedTurns: summary.hasCompletedTurns,
+    readReadyAttachments: session.readReadyAttachments,
+    onClearSubmittedAttachments: session.attachments.clearSubmittedAttachments,
+    pendingRecovery,
+    composerEditorRef,
+    dismissRecoveryTurn,
+    onRestoreThread,
+  };
+}
+
+// Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.
+export function ThreadView(props: ThreadViewProps) {
+  const { thread, workspace, writeLeaseBusy = false } = props;
+  const { t } = useTranslation();
+  const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
+  const openProviderSettings = useSettingsStore(
+    (state) => state.openProviderSettings,
+  );
+  const {
+    exitSettling,
+    dismissRecoveryTurn,
+    projection,
+    summary,
+    pendingRecovery,
+    projectionActions,
+    isRebuildingWorktree,
+    rebuildWorktreeError,
+    handleRebuildWorktree,
+  } = useThreadProjectionState(thread, workspace, props.onRebuildWorktree);
+  const { projectedThread, snapshot, turns, pendingRequests, compactionState } =
+    summary;
+  const hasPendingInteraction = pendingRequests.length > 0;
+
+  const pendingInteractionTurnId = pendingRequests[0]?.turnId ?? null;
+  const rows = useMemo(
+    () => buildTimelineRows(turns, pendingInteractionTurnId),
+    [pendingInteractionTurnId, turns],
+  );
+
+  const driverCapabilitiesMap = useProviderCapabilitiesMap();
+  const hasActiveWork =
+    summary.anyActiveTurn !== null ||
+    compactionState !== "idle" ||
+    hasPendingInteraction;
+  const providerSwitch = useThreadProviderSwitch({
+    thread: projectedThread,
+    isArchived: summary.isArchived,
+    isInstanceDeleted: summary.isInstanceDeleted,
+    switchBlockedByActivity: hasActiveWork,
+  });
+  const resolvedCapabilities = useMemo(
+    () =>
+      resolveThreadComposerCapabilities(
+        projectedThread,
+        snapshot,
+        providerSwitch.draft,
+        props.providerCapabilitiesByInstance,
+        driverCapabilitiesMap,
+      ),
+    [
+      driverCapabilitiesMap,
+      projectedThread,
+      props.providerCapabilitiesByInstance,
+      providerSwitch.draft,
+      snapshot,
+    ],
+  );
+  const effectiveDeletedBlock =
+    summary.isInstanceDeleted && !providerSwitch.draft;
+  const session = useThreadComposerSession({
+    threadId: thread.id,
+    providerId: providerSwitch.effectiveProviderSettings.provider,
+    capabilities: resolvedCapabilities,
+    workspacePath: summary.resolvedExecutionPath,
+    workspaceId: summary.threadWorkspaceId,
+    worktreePath: summary.threadWorktreePath,
+    composerEditorRef,
+    isArchived: summary.isArchived,
+    effectiveDeletedBlock,
+    worktreeMissing: summary.worktreeMissing,
+    exitSettling,
+    hasPendingRequests: hasPendingInteraction,
+  });
+
+  const actions = useThreadActions(
+    buildThreadActionsParams({
+      threadId: thread.id,
+      summary,
+      providerSwitch,
+      resolvedCapabilities,
+      effectiveDeletedBlock,
+      exitSettling,
+      session,
+      pendingRecovery,
+      composerEditorRef,
+      dismissRecoveryTurn,
+      onRestoreThread: props.onRestoreThread,
+    }),
+  );
+
+  const forkContext = useThreadForkContext({
+    thread: projectedThread,
+    turns,
+    workspace,
+    liveCapabilities: snapshot?.capabilities ?? null,
+    hasActiveWork,
+  });
+  const search = useThreadSearch({
+    rows,
+    anchorNonce: summary.anchorNonce,
+    hasPendingInteraction,
+    activeTurnInterruptible: actions.activity.activeTurnInterruptible,
+    onInterrupt: actions.handleInterrupt,
+  });
+  const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
+    () => ({
+      isArchived: summary.isArchived,
+      workspaceMissing: summary.workspaceMissing,
+      worktreeMissing: summary.worktreeMissing,
+      hasPendingInteraction,
+      activeTurnStatus: summary.anyActiveTurn?.status ?? null,
+      writeLeaseBusy,
+    }),
+    [
+      hasPendingInteraction,
+      summary.anyActiveTurn?.status,
+      summary.isArchived,
+      summary.workspaceMissing,
+      summary.worktreeMissing,
+      writeLeaseBusy,
+    ],
+  );
+  const activeSubagents = useMemo(() => collectActiveSubagents(turns), [turns]);
+  const { promptHistory, followupQueue, handleEditAndResend } =
+    useThreadDailyDriver({
+      threadId: thread.id,
+      turns,
+      snapshotHydrated: snapshot !== null,
+      activeTurnRunning: actions.activity.activeTurnRunning,
+      isArchived: summary.isArchived,
+      exitSettling,
+      hasPendingRequests: hasPendingInteraction,
+      hasPendingProviderSwitch: providerSwitch.draft !== null,
+      hasUnsentDraft: session.hasUnsentDraft,
+      composerEditorRef,
+      onCompact: actions.handleCompact,
+      onSendDirectPrompt: actions.handleSendDirectPrompt,
+    });
+  const streamError =
+    projection?.status === "error"
+      ? (projection.error ?? t("thread.streamErrorFallback"))
+      : null;
+
+  return (
+    <div
+      data-thread-phase={actions.activity.phase}
+      className="relative flex min-h-0 flex-1 flex-col"
+    >
+      <ThreadStageContent
+        threadId={thread.id}
+        summary={summary}
+        workspace={workspace}
+        rows={rows}
+        isRebuildingWorktree={isRebuildingWorktree}
+        rebuildWorktreeError={rebuildWorktreeError}
+        streamError={streamError}
+        canStartRepairSwitch={providerSwitch.canStartRepairSwitch}
+        onStartRepairSwitch={providerSwitch.startRepairSwitch}
+        onRelocateWorkspace={props.onRelocateWorkspace}
+        onRequestDeleteThread={props.onRequestDeleteThread}
+        archivedBannerExtraActions={props.archivedBannerExtraActions}
+        threadPullRequestsSlot={props.threadPullRequestsSlot ?? null}
+        renderMissingWorktreeBanner={props.renderMissingWorktreeBanner}
+        onRebuildWorktree={handleRebuildWorktree}
+        search={search}
+        actions={actions}
+        projectionActions={projectionActions}
+        checkpointRestoreContext={checkpointRestoreContext}
+        forkContext={forkContext}
+        handleEditAndResend={handleEditAndResend}
+        pendingRecovery={pendingRecovery}
+        dismissRecoveryTurn={dismissRecoveryTurn}
+      />
 
       <ThreadBottomDock
         threadId={thread.id}
         pendingRequests={pendingRequests}
         snapshotHydrated={snapshot !== null}
-        executionPlan={executionPlan}
-        showExecutionPlanCapsule={showExecutionPlanCapsule}
-        showComposerGitPill={showComposerGitPill}
-        composerGitSlot={composerGitSlot}
+        executionPlan={summary.executionPlan}
+        showExecutionPlanCapsule={Boolean(summary.executionPlan?.steps.length)}
+        showComposerGitPill={
+          !summary.isArchived &&
+          !summary.workspaceMissing &&
+          !summary.worktreeMissing &&
+          workspace !== null &&
+          (props.composerGitSlot ?? null) !== null
+        }
+        composerGitSlot={props.composerGitSlot ?? null}
         activeSubagentsSlot={
           activeSubagents.length > 0 ? (
             <ActiveSubagentsCapsule
@@ -663,106 +702,26 @@ export function ThreadView({
             />
           ) : null
         }
-        activeTurn={activeTurn}
+        activeTurn={summary.activeTurn}
         pendingSwitchDraft={providerSwitch.draft}
-        sourceProviderLabel={providerLabel}
-        composerProps={{
-          thread: projectedThread,
-          workspacePath: resolvedExecutionPath,
-          workspaceId: threadWorkspaceId,
-          worktreePath: threadWorktreePath,
-          providerLabel: providerSwitch.effectiveProviderLabel,
-          providerCapabilities: resolvedCapabilities,
+        sourceProviderLabel={summary.providerLabel}
+        composerProps={buildThreadComposerProps({
+          summary,
+          resolvedCapabilities,
           providerSwitch,
-          sourceProviderLabel: providerLabel,
-          activity,
-          isRestoringArchive: actions.isRestoringArchive,
-          isRebuildingWorktree,
-          canRebuildWorktree,
-          exitSettling,
-          isSubmitting:
-            actions.isSubmitting || Boolean(providerSwitch.draft?.committing),
-          permissionModeUpdating: actions.isUpdatingPermissionMode,
-          executionSettingsUpdating: actions.isUpdatingExecutionSettings,
-          draft: editingQueuedSession ? editingQueuedSession.draftText : draft,
-          richDraft: editingQueuedSession
-            ? editingQueuedSession.draftRichDraft
-            : richDraft,
-          draftTruncated,
-          draftError,
-          sendError,
-          attachments,
-          canRestoreArchived: Boolean(onRestoreThread),
+          actions,
+          session,
           composerEditorRef,
-          onRestoreArchived: () => void actions.handleRestoreArchived(),
-          onRebuildWorktree: () => void handleRebuildWorktree(),
-          onOpenProviderSettings: () => {
-            openProviderSettings(providerSwitch.effectiveInstanceId);
-          },
-          onPermissionModeChange: (mode) =>
-            void actions.handleChangePermissionMode(mode),
-          onExecutionSettingsChange: (next) => {
-            if (!providerSwitch.handleExecutionSettingsOverride(next)) {
-              void actions.handleChangeExecutionSettings(next);
-            }
-          },
-          onDraftChange: (change) => {
-            const nextRichDraft = {
-              editorStateJson: change.editorStateJson,
-              references: change.references,
-            };
-            if (useFollowupQueueStore.getState().editingByThread[thread.id]) {
-              useFollowupQueueStore
-                .getState()
-                .updateEditingDraft(thread.id, change.text, nextRichDraft);
-            } else {
-              setThreadDraft(thread.id, change.text, nextRichDraft);
-              actions.submitGuard.onDraftChanged(change.text);
-            }
-            if (sendError && !change.hasInvalidReferences) {
-              setThreadSendError(thread.id, null);
-            }
-          },
-          onDismissDraftTruncated: () => dismissThreadDraftTruncated(thread.id),
-          onDismissDraftError: () => clearThreadDraftError(thread.id),
-          onFlushDraft: () => {
-            if (useFollowupQueueStore.getState().editingByThread[thread.id]) {
-              return;
-            }
-            void useDraftStore.getState().flushThreadDraft(thread.id);
-          },
-          onDismissSendError: () => setThreadSendError(thread.id, null),
-          onInterrupt: () => void actions.handleInterrupt(),
-          onSend: () =>
-            void providerSwitch.runWithCommittedSwitch(actions.handleSend),
-          hasCompletedTurns,
-          compactionState,
-          compactionBusy:
-            actions.isCompacting || actions.isCancellingCompaction,
-          onCompact: () => void actions.handleCompact(),
-          onCancelCompaction: () => void actions.handleCancelCompaction(),
-          latestTurn: turns[turns.length - 1] ?? null,
-          onRetryTurn: (turnId, prompt) =>
-            void actions.handleRetryTurn(turnId, prompt),
-          onOpenFullUsageStats: () =>
-            useNavigationStore.getState().openUsageSettings("app-usage"),
+          isRebuildingWorktree,
+          exitSettling,
+          canRestoreArchived: Boolean(props.onRestoreThread),
           promptHistory,
           followupQueue,
-          hasPendingInteraction: pendingRequests.length > 0,
-          workspaceMissing,
           hasPendingRecovery: pendingRecovery !== null,
-          isConfirmingRecovery: actions.isConfirmingRecovery,
-          extensionsControl: renderComposerExtensions?.({
-            workspaceId: threadWorkspaceId,
-            worktreePath: threadWorktreePath,
-            providerInstanceId: providerSwitch.draft
-              ? providerSwitch.effectiveInstanceId
-              : (projectedThread.provider.instanceId ??
-                projectedThread.provider.provider),
-            providerDriver: providerSwitch.effectiveProviderSettings.provider,
-            disabled: activity.composerPlusDisabled,
-          }),
-        }}
+          onRebuildWorktree: handleRebuildWorktree,
+          onOpenProviderSettings: openProviderSettings,
+          renderComposerExtensions: props.renderComposerExtensions,
+        })}
       />
     </div>
   );

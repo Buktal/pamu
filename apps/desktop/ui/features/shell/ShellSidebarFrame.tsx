@@ -7,8 +7,7 @@
 
 import type { HostPlatform } from "@pamu/contracts";
 import { cn } from "cn";
-import { debounce } from "es-toolkit";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -21,25 +20,8 @@ import {
   useLayoutStore,
 } from "@/state";
 
+export { useNarrowViewportAutoCollapse } from "./useNarrowViewportAutoCollapse";
 export { type PlatformShellChrome, resolvePlatformShellChrome };
-
-// Subscribes to window resizes with a 300ms idle debounce to auto-collapse right side pane then left sidebar.
-export function useNarrowViewportAutoCollapse(): void {
-  const applyNarrowViewportCollapse = useLayoutStore(
-    (state) => state.applyNarrowViewportCollapse,
-  );
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const schedule = debounce(() => {
-      applyNarrowViewportCollapse(window.innerWidth);
-    }, 300);
-    window.addEventListener("resize", schedule);
-    return () => {
-      schedule.cancel();
-      window.removeEventListener("resize", schedule);
-    };
-  }, [applyNarrowViewportCollapse]);
-}
 
 export interface ResizableSidebarFrameProps {
   open: boolean;

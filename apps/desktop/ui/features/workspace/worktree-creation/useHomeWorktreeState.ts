@@ -53,6 +53,11 @@ export interface UseHomeWorktreeStateParams {
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
 }
 
+interface PendingPayloadSnapshot {
+  attachments: TurnAttachmentMeta[];
+  references: WorkspaceReference[];
+}
+
 // Derives initial Home Worktree selection, honoring any buffered "start thread in worktree" handoff.
 function resolveInitialWorktreeSelection(
   workspaceId: string | null,
@@ -147,110 +152,136 @@ function useHomeWorktreeSelectionSync(
   }, [setPendingCreation, setWorktreeSelection]);
 }
 
-// Coordinates per-draft Worktree selection, Manage-Worktrees handoff, and new-Worktree creation recovery.
-export function useHomeWorktreeState({
-  activeWorkspaceId,
-  onClearSubmittedHomeDraft,
-  onClearSubmittedHomeAttachments,
-  onRestoreHomeDraft,
-  onHandoffFailedSubmission,
-}: UseHomeWorktreeStateParams) {
-  const [worktreeSelection, setWorktreeSelection] =
-    useState<HomeWorktreeSelection>(() =>
-      resolveInitialWorktreeSelection(activeWorkspaceId),
-    );
-  const [pendingCreation, setPendingCreation] =
-    useState<PendingWorktreeCreationState | null>(null);
-  const [creationActionBusy, setCreationActionBusy] = useState(false);
+interface WorktreeCreationSharedParams {
+  pendingCreation: PendingWorktreeCreationState | null;
+  creationActionBusy: boolean;
+  pendingPayloadRef: React.MutableRefObject<PendingPayloadSnapshot>;
+  mountedRef: React.MutableRefObject<boolean>;
+  setWorktreeSelection: React.Dispatch<
+    React.SetStateAction<HomeWorktreeSelection>
+  >;
+  setPendingCreation: React.Dispatch<
+    React.SetStateAction<PendingWorktreeCreationState | null>
+  >;
+  setCreationActionBusy: React.Dispatch<React.SetStateAction<boolean>>;
+  onClearSubmittedHomeDraft: () => void;
+  onClearSubmittedHomeAttachments: () => void;
+  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
+}
 
-  const pendingPayloadRef = useRef<{
-    attachments: TurnAttachmentMeta[];
-    references: WorkspaceReference[];
-  }>({ attachments: [], references: [] });
-  const mountedRef = useRef(true);
+// Runs one new-Worktree launch attempt and updates live creation progress or terminal recovery state.
+async function executeCreationAttempt(
+  params: Pick<
+    WorktreeCreationSharedParams,
+    | "pendingPayloadRef"
+    | "mountedRef"
+    | "setWorktreeSelection"
+    | "setPendingCreation"
+    | "setCreationActionBusy"
+    | "onClearSubmittedHomeDraft"
+    | "onClearSubmittedHomeAttachments"
+    | "onHandoffFailedSubmission"
+  >,
+  operationId: string,
+  request: StartNewWorktreeCreationRequest,
+): Promise<void> {
+  params.pendingPayloadRef.current = {
+    attachments: request.attachments,
+    references: request.references,
+  };
+  params.setCreationActionBusy(true);
+  params.setPendingCreation(createInitialPendingCreation(operationId, request));
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  useHomeWorktreeSelectionSync(
-    activeWorkspaceId,
-    setWorktreeSelection,
-    setPendingCreation,
-  );
-
-  // Runs one new-Worktree launch attempt and updates live creation stage progress or terminal recovery state.
-  const runCreationAttempt = useCallback(
-    async (
-      operationId: string,
-      request: StartNewWorktreeCreationRequest,
-    ): Promise<void> => {
-      pendingPayloadRef.current = {
-        attachments: request.attachments,
-        references: request.references,
-      };
-      setCreationActionBusy(true);
-      setPendingCreation(createInitialPendingCreation(operationId, request));
-
-      const outcome = await executeNewWorktreeThreadLaunch({
-        operationId,
-        workspace: request.workspace,
-        startRef: request.startRef,
-        branchName: request.branchName,
-        promptText: request.promptText,
-        richDraft: request.richDraft,
-        hasDraft: request.hasDraft,
-        execution: request.execution,
-        attachments: request.attachments,
-        references: request.references,
-        onProgress: (record) => {
-          if (!mountedRef.current) return;
-          setPendingCreation((prev) =>
-            prev ? applyCreationProgressRecord(prev, record) : prev,
-          );
-        },
-        onPhaseChange: (phase) => {
-          if (!mountedRef.current) return;
-          setPendingCreation((prev) =>
-            prev && prev.operationId === operationId
-              ? { ...prev, phase }
-              : prev,
-          );
-        },
-        onThreadCreatedAndCleared: () => {
-          onClearSubmittedHomeDraft();
-        },
-        onFirstTurnSucceeded: (_thread, hasAttachments) => {
-          if (hasAttachments) {
-            onClearSubmittedHomeAttachments();
-          }
-        },
-        onHandoffFailedSubmission,
-      });
-
-      if (!mountedRef.current) return;
-      setCreationActionBusy(false);
-
-      if (outcome.status === "completed") {
-        setPendingCreation(null);
-        setWorktreeSelection(createDefaultHomeWorktreeSelection());
-        return;
-      }
-      setPendingCreation((prev) =>
-        applyTerminalLaunchOutcome(prev, operationId, outcome),
+  const outcome = await executeNewWorktreeThreadLaunch({
+    operationId,
+    workspace: request.workspace,
+    startRef: request.startRef,
+    branchName: request.branchName,
+    promptText: request.promptText,
+    richDraft: request.richDraft,
+    hasDraft: request.hasDraft,
+    execution: request.execution,
+    attachments: request.attachments,
+    references: request.references,
+    onProgress: (record) => {
+      if (!params.mountedRef.current) return;
+      params.setPendingCreation((prev) =>
+        prev ? applyCreationProgressRecord(prev, record) : prev,
       );
     },
+    onPhaseChange: (phase) => {
+      if (!params.mountedRef.current) return;
+      params.setPendingCreation((prev) =>
+        prev && prev.operationId === operationId ? { ...prev, phase } : prev,
+      );
+    },
+    onThreadCreatedAndCleared: () => {
+      params.onClearSubmittedHomeDraft();
+    },
+    onFirstTurnSucceeded: (_thread, hasAttachments) => {
+      if (hasAttachments) {
+        params.onClearSubmittedHomeAttachments();
+      }
+    },
+    onHandoffFailedSubmission: params.onHandoffFailedSubmission,
+  });
+
+  if (!params.mountedRef.current) return;
+  params.setCreationActionBusy(false);
+
+  if (outcome.status === "completed") {
+    params.setPendingCreation(null);
+    params.setWorktreeSelection(createDefaultHomeWorktreeSelection());
+    return;
+  }
+  params.setPendingCreation((prev) =>
+    applyTerminalLaunchOutcome(prev, operationId, outcome),
+  );
+}
+
+// Owns new-Worktree launch execution, progress tracking, cancellation, and retry actions.
+function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
+  const {
+    pendingCreation,
+    creationActionBusy,
+    pendingPayloadRef,
+    mountedRef,
+    setWorktreeSelection,
+    setPendingCreation,
+    setCreationActionBusy,
+    onClearSubmittedHomeDraft,
+    onClearSubmittedHomeAttachments,
+    onHandoffFailedSubmission,
+  } = params;
+
+  const runCreationAttempt = useCallback(
+    (operationId: string, request: StartNewWorktreeCreationRequest) =>
+      executeCreationAttempt(
+        {
+          pendingPayloadRef,
+          mountedRef,
+          setWorktreeSelection,
+          setPendingCreation,
+          setCreationActionBusy,
+          onClearSubmittedHomeDraft,
+          onClearSubmittedHomeAttachments,
+          onHandoffFailedSubmission,
+        },
+        operationId,
+        request,
+      ),
     [
+      mountedRef,
       onClearSubmittedHomeAttachments,
       onClearSubmittedHomeDraft,
       onHandoffFailedSubmission,
+      pendingPayloadRef,
+      setCreationActionBusy,
+      setPendingCreation,
+      setWorktreeSelection,
     ],
   );
 
-  // Initiates a fresh managed Worktree creation stage from HomeView submission.
   const startNewWorktreeCreation = useCallback(
     (request: StartNewWorktreeCreationRequest) => {
       void runCreationAttempt(crypto.randomUUID(), request);
@@ -258,16 +289,14 @@ export function useHomeWorktreeState({
     [runCreationAttempt],
   );
 
-  // Requests backend cancellation of the currently running Worktree creation operation.
   const cancelPendingCreation = useCallback(() => {
     if (pendingCreation?.phase !== "creating" || pendingCreation.cancelling) {
       return;
     }
     setPendingCreation((prev) => (prev ? { ...prev, cancelling: true } : prev));
     void requestCancelWorktreeCreation(pendingCreation.operationId);
-  }, [pendingCreation]);
+  }, [pendingCreation, setPendingCreation]);
 
-  // Retries the failed or cancelled Worktree creation with a fresh operation ID.
   const retryPendingCreation = useCallback(() => {
     if (!pendingCreation || creationActionBusy) return;
     void runCreationAttempt(crypto.randomUUID(), {
@@ -281,9 +310,43 @@ export function useHomeWorktreeState({
       references: pendingPayloadRef.current.references,
       execution: pendingCreation.execution,
     });
-  }, [creationActionBusy, pendingCreation, runCreationAttempt]);
+  }, [
+    creationActionBusy,
+    pendingCreation,
+    pendingPayloadRef,
+    runCreationAttempt,
+  ]);
 
-  // Recovers by creating the thread in the workspace main root instead of a Worktree.
+  return {
+    startNewWorktreeCreation,
+    cancelPendingCreation,
+    retryPendingCreation,
+  };
+}
+
+// Owns main-workspace fallback continuation and draft restoration after failed Worktree creation.
+function useWorktreeCreationRecovery(
+  params: WorktreeCreationSharedParams & {
+    onRestoreHomeDraft: (
+      promptText: string,
+      richDraft: ComposerRichDraftPayload | null,
+    ) => void;
+  },
+) {
+  const {
+    pendingCreation,
+    creationActionBusy,
+    pendingPayloadRef,
+    mountedRef,
+    setWorktreeSelection,
+    setPendingCreation,
+    setCreationActionBusy,
+    onClearSubmittedHomeDraft,
+    onClearSubmittedHomeAttachments,
+    onRestoreHomeDraft,
+    onHandoffFailedSubmission,
+  } = params;
+
   const continuePendingInMainWorkspace = useCallback(async () => {
     if (!pendingCreation || creationActionBusy) return;
     setCreationActionBusy(true);
@@ -326,29 +389,103 @@ export function useHomeWorktreeState({
     );
   }, [
     creationActionBusy,
+    mountedRef,
     onClearSubmittedHomeAttachments,
     onClearSubmittedHomeDraft,
     onHandoffFailedSubmission,
     pendingCreation,
+    pendingPayloadRef,
+    setCreationActionBusy,
+    setPendingCreation,
+    setWorktreeSelection,
   ]);
 
-  // Discards the failed creation view and restores the user's draft back into HomeView's composer.
   const discardPendingCreationAndRestoreDraft = useCallback(() => {
     if (!pendingCreation || creationActionBusy) return;
     const { promptText, richDraft } = pendingCreation;
     setPendingCreation(null);
     onRestoreHomeDraft(promptText, richDraft);
-  }, [creationActionBusy, onRestoreHomeDraft, pendingCreation]);
+  }, [
+    creationActionBusy,
+    onRestoreHomeDraft,
+    pendingCreation,
+    setPendingCreation,
+  ]);
+
+  return {
+    continuePendingInMainWorkspace,
+    discardPendingCreationAndRestoreDraft,
+  };
+}
+
+// Coordinates per-draft Worktree selection, Manage-Worktrees handoff, and new-Worktree creation recovery.
+export function useHomeWorktreeState({
+  activeWorkspaceId,
+  onClearSubmittedHomeDraft,
+  onClearSubmittedHomeAttachments,
+  onRestoreHomeDraft,
+  onHandoffFailedSubmission,
+}: UseHomeWorktreeStateParams) {
+  const [worktreeSelection, setWorktreeSelection] =
+    useState<HomeWorktreeSelection>(() =>
+      resolveInitialWorktreeSelection(activeWorkspaceId),
+    );
+  const [pendingCreation, setPendingCreation] =
+    useState<PendingWorktreeCreationState | null>(null);
+  const [creationActionBusy, setCreationActionBusy] = useState(false);
+
+  const pendingPayloadRef = useRef<PendingPayloadSnapshot>({
+    attachments: [],
+    references: [],
+  });
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useHomeWorktreeSelectionSync(
+    activeWorkspaceId,
+    setWorktreeSelection,
+    setPendingCreation,
+  );
+
+  const runner = useWorktreeCreationRunner({
+    pendingCreation,
+    creationActionBusy,
+    pendingPayloadRef,
+    mountedRef,
+    setWorktreeSelection,
+    setPendingCreation,
+    setCreationActionBusy,
+    onClearSubmittedHomeDraft,
+    onClearSubmittedHomeAttachments,
+    onHandoffFailedSubmission,
+  });
+
+  const recovery = useWorktreeCreationRecovery({
+    pendingCreation,
+    creationActionBusy,
+    pendingPayloadRef,
+    mountedRef,
+    setWorktreeSelection,
+    setPendingCreation,
+    setCreationActionBusy,
+    onClearSubmittedHomeDraft,
+    onClearSubmittedHomeAttachments,
+    onRestoreHomeDraft,
+    onHandoffFailedSubmission,
+  });
 
   return {
     worktreeSelection,
     setWorktreeSelection,
     pendingCreation,
     creationActionBusy,
-    startNewWorktreeCreation,
-    cancelPendingCreation,
-    retryPendingCreation,
-    continuePendingInMainWorkspace,
-    discardPendingCreationAndRestoreDraft,
+    ...runner,
+    ...recovery,
   };
 }

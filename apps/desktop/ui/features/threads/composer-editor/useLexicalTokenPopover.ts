@@ -107,6 +107,175 @@ export function createTokenPopoverKeyController(params: {
   };
 }
 
+interface TokenPopoverMutableRefs {
+  activeTokenRef: MutableRefObject<ActiveComposerTokenSnapshot | null>;
+  dismissedSignatureRef: MutableRefObject<string | null>;
+  composingRef: MutableRefObject<boolean>;
+  getItemCountRef: MutableRefObject<() => number>;
+  selectedIndexRef: MutableRefObject<number>;
+  readNextTokenRef: MutableRefObject<
+    UseLexicalTokenPopoverOptions["readNextToken"]
+  >;
+  shouldSuppressUpdateRef: MutableRefObject<
+    UseLexicalTokenPopoverOptions["shouldSuppressUpdate"]
+  >;
+  onCommitIndexRef: MutableRefObject<(index: number) => void>;
+}
+
+// Registers Lexical composition, blur, and update listeners to track the active completion token.
+function useTokenPopoverEditorListeners(
+  editor: ReturnType<typeof useLexicalComposerContext>[0],
+  enabled: boolean,
+  refs: TokenPopoverMutableRefs,
+  setActiveToken: (token: ActiveComposerTokenSnapshot | null) => void,
+  updateSelectedIndex: (index: number) => void,
+) {
+  useEffect(() => {
+    const unregisterStart = editor.registerCommand(
+      COMPOSITION_START_COMMAND,
+      () => {
+        refs.composingRef.current = true;
+        return false;
+      },
+      COMMAND_PRIORITY_LOW,
+    );
+    const unregisterEnd = editor.registerCommand(
+      COMPOSITION_END_COMMAND,
+      () => {
+        refs.composingRef.current = false;
+        return false;
+      },
+      COMMAND_PRIORITY_LOW,
+    );
+    const unregisterBlur = editor.registerCommand(
+      BLUR_COMMAND,
+      () => {
+        refs.activeTokenRef.current = null;
+        setActiveToken(null);
+        return false;
+      },
+      COMMAND_PRIORITY_LOW,
+    );
+    return () => {
+      unregisterStart();
+      unregisterEnd();
+      unregisterBlur();
+    };
+  }, [editor, refs, setActiveToken]);
+
+  useEffect(() => {
+    return editor.registerUpdateListener(
+      ({ editorState, dirtyElements, dirtyLeaves, tags }) => {
+        if (!enabled || refs.shouldSuppressUpdateRef.current?.(tags)) {
+          if (refs.activeTokenRef.current !== null) {
+            refs.activeTokenRef.current = null;
+            setActiveToken(null);
+          }
+          return;
+        }
+        const isComposing = refs.composingRef.current || editor.isComposing();
+        if (shouldFreezeTriggerWhileComposing(isComposing)) return;
+
+        const selectionOnly =
+          dirtyElements.size === 0 && dirtyLeaves.size === 0;
+        const { nextToken, handledMutation } = refs.readNextTokenRef.current({
+          editorState,
+          previousToken: refs.activeTokenRef.current,
+          selectionOnly,
+          isComposing,
+        });
+        if (handledMutation) return;
+
+        const nextSignature = getComposerTriggerSignature(nextToken);
+        if (
+          nextSignature === null ||
+          refs.dismissedSignatureRef.current === nextSignature
+        ) {
+          if (nextSignature === null) {
+            refs.dismissedSignatureRef.current = null;
+          }
+          if (refs.activeTokenRef.current !== null) {
+            refs.activeTokenRef.current = null;
+            setActiveToken(null);
+          }
+          return;
+        }
+
+        refs.dismissedSignatureRef.current = null;
+        const prevSignature = getComposerTriggerSignature(
+          refs.activeTokenRef.current,
+        );
+        refs.activeTokenRef.current = nextToken;
+        if (prevSignature !== nextSignature) {
+          setActiveToken(nextToken);
+          updateSelectedIndex(0);
+        }
+      },
+    );
+  }, [editor, enabled, refs, setActiveToken, updateSelectedIndex]);
+}
+
+// Registers ArrowUp/Down, Enter/Tab, and Escape Lexical commands while the token popover is open.
+function useTokenPopoverKeyCommands(
+  editor: ReturnType<typeof useLexicalComposerContext>[0],
+  isOpen: boolean,
+  refs: TokenPopoverMutableRefs,
+  setActiveToken: (token: ActiveComposerTokenSnapshot | null) => void,
+  updateSelectedIndex: (index: number) => void,
+) {
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const controller = createTokenPopoverKeyController({
+      getItemCount: () => refs.getItemCountRef.current(),
+      getSelectedIndex: () => refs.selectedIndexRef.current,
+      setSelectedIndex: updateSelectedIndex,
+      onCommitIndex: (index) => refs.onCommitIndexRef.current(index),
+      onDismiss: () => {
+        refs.dismissedSignatureRef.current = getComposerTriggerSignature(
+          refs.activeTokenRef.current,
+        );
+        refs.activeTokenRef.current = null;
+        setActiveToken(null);
+      },
+    });
+
+    const unregisterDown = editor.registerCommand(
+      KEY_ARROW_DOWN_COMMAND,
+      (event) => controller.step(event, 1),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    const unregisterUp = editor.registerCommand(
+      KEY_ARROW_UP_COMMAND,
+      (event) => controller.step(event, -1),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    const unregisterEnter = editor.registerCommand(
+      KEY_ENTER_COMMAND,
+      (event) => controller.commit(event),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    const unregisterTab = editor.registerCommand(
+      KEY_TAB_COMMAND,
+      (event) => controller.commit(event),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    const unregisterEscape = editor.registerCommand(
+      KEY_ESCAPE_COMMAND,
+      (event) => controller.escape(event),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+
+    return () => {
+      unregisterDown();
+      unregisterUp();
+      unregisterEnter();
+      unregisterTab();
+      unregisterEscape();
+    };
+  }, [editor, isOpen, refs, setActiveToken, updateSelectedIndex]);
+}
+
 // Manages Lexical token detection, IME guards, Escape dismissal memory, and keyboard navigation.
 export function useLexicalTokenPopover({
   trigger,
@@ -140,16 +309,25 @@ export function useLexicalTokenPopover({
   const onCommitIndexRef = useRef(onCommitIndex);
   onCommitIndexRef.current = onCommitIndex;
 
+  const refs = useRef<TokenPopoverMutableRefs>({
+    activeTokenRef,
+    dismissedSignatureRef,
+    composingRef,
+    getItemCountRef,
+    selectedIndexRef,
+    readNextTokenRef,
+    shouldSuppressUpdateRef,
+    onCommitIndexRef,
+  }).current;
+
   const isOpen =
     enabled && activeToken !== null && activeToken.trigger === trigger;
 
-  // Updates both React state and the mutable selection ref so rapid keystrokes never see stale indices.
   const updateSelectedIndex = useCallback((nextIndex: number) => {
     selectedIndexRef.current = nextIndex;
     setSelectedIndex(nextIndex);
   }, []);
 
-  // Clears the active token and resets selection/dismissal state after commit or external reset.
   const clearActiveToken = useCallback(() => {
     activeTokenRef.current = null;
     dismissedSignatureRef.current = null;
@@ -157,160 +335,24 @@ export function useLexicalTokenPopover({
     updateSelectedIndex(0);
   }, [updateSelectedIndex]);
 
-  // Notifies the parent editor whenever popover visibility changes so Enter submit stays coordinated.
   useEffect(() => {
     onOpenChange?.(isOpen);
   }, [isOpen, onOpenChange]);
 
-  // Tracks IME composition start/end and closes the popover when Lexical loses focus.
-  useEffect(() => {
-    const unregisterStart = editor.registerCommand(
-      COMPOSITION_START_COMMAND,
-      () => {
-        composingRef.current = true;
-        return false;
-      },
-      COMMAND_PRIORITY_LOW,
-    );
-    const unregisterEnd = editor.registerCommand(
-      COMPOSITION_END_COMMAND,
-      () => {
-        composingRef.current = false;
-        return false;
-      },
-      COMMAND_PRIORITY_LOW,
-    );
-    const unregisterBlur = editor.registerCommand(
-      BLUR_COMMAND,
-      () => {
-        activeTokenRef.current = null;
-        setActiveToken(null);
-        return false;
-      },
-      COMMAND_PRIORITY_LOW,
-    );
-    return () => {
-      unregisterStart();
-      unregisterEnd();
-      unregisterBlur();
-    };
-  }, [editor]);
-
-  // Recomputes active token state on Lexical updates while honoring IME freeze and Escape dismissal.
-  useEffect(() => {
-    return editor.registerUpdateListener(
-      ({ editorState, dirtyElements, dirtyLeaves, tags }) => {
-        if (!enabled || shouldSuppressUpdateRef.current?.(tags)) {
-          if (activeTokenRef.current !== null) {
-            activeTokenRef.current = null;
-            setActiveToken(null);
-          }
-          return;
-        }
-        const isComposing = composingRef.current || editor.isComposing();
-        if (shouldFreezeTriggerWhileComposing(isComposing)) {
-          return;
-        }
-
-        const selectionOnly =
-          dirtyElements.size === 0 && dirtyLeaves.size === 0;
-        const { nextToken, handledMutation } = readNextTokenRef.current({
-          editorState,
-          previousToken: activeTokenRef.current,
-          selectionOnly,
-          isComposing,
-        });
-        if (handledMutation) {
-          return;
-        }
-
-        const nextSignature = getComposerTriggerSignature(nextToken);
-        if (nextSignature === null) {
-          dismissedSignatureRef.current = null;
-          if (activeTokenRef.current !== null) {
-            activeTokenRef.current = null;
-            setActiveToken(null);
-          }
-          return;
-        }
-
-        if (dismissedSignatureRef.current === nextSignature) {
-          if (activeTokenRef.current !== null) {
-            activeTokenRef.current = null;
-            setActiveToken(null);
-          }
-          return;
-        }
-
-        dismissedSignatureRef.current = null;
-        const prevSignature = getComposerTriggerSignature(
-          activeTokenRef.current,
-        );
-        activeTokenRef.current = nextToken;
-        if (prevSignature !== nextSignature) {
-          setActiveToken(nextToken);
-          updateSelectedIndex(0);
-        }
-      },
-    );
-  }, [editor, enabled, updateSelectedIndex]);
-
-  // Handles ArrowUp/Down wrap navigation, Enter/Tab selection, and Escape dismissal while open.
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const controller = createTokenPopoverKeyController({
-      getItemCount: () => getItemCountRef.current(),
-      getSelectedIndex: () => selectedIndexRef.current,
-      setSelectedIndex: updateSelectedIndex,
-      onCommitIndex: (index) => onCommitIndexRef.current(index),
-      onDismiss: () => {
-        dismissedSignatureRef.current = getComposerTriggerSignature(
-          activeTokenRef.current,
-        );
-        activeTokenRef.current = null;
-        setActiveToken(null);
-      },
-    });
-
-    const unregisterDown = editor.registerCommand(
-      KEY_ARROW_DOWN_COMMAND,
-      (event) => controller.step(event, 1),
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterUp = editor.registerCommand(
-      KEY_ARROW_UP_COMMAND,
-      (event) => controller.step(event, -1),
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterEnter = editor.registerCommand(
-      KEY_ENTER_COMMAND,
-      (event) => controller.commit(event),
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterTab = editor.registerCommand(
-      KEY_TAB_COMMAND,
-      (event) => controller.commit(event),
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterEscape = editor.registerCommand(
-      KEY_ESCAPE_COMMAND,
-      (event) => controller.escape(event),
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    return () => {
-      unregisterDown();
-      unregisterUp();
-      unregisterEnter();
-      unregisterTab();
-      unregisterEscape();
-    };
-  }, [editor, isOpen, updateSelectedIndex]);
+  useTokenPopoverEditorListeners(
+    editor,
+    enabled,
+    refs,
+    setActiveToken,
+    updateSelectedIndex,
+  );
+  useTokenPopoverKeyCommands(
+    editor,
+    isOpen,
+    refs,
+    setActiveToken,
+    updateSelectedIndex,
+  );
 
   return {
     activeToken,

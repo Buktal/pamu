@@ -94,9 +94,284 @@ export interface WorkspaceFileTreeControllerState {
 export type WorkspaceFileTreeController =
   StoreApi<WorkspaceFileTreeControllerState>;
 
+type BoundTreeRoot = Pick<
+  ExecutionRootTarget,
+  "workspaceId" | "worktreePath" | "rootKey"
+>;
+
+interface FileTreeControllerContext {
+  set: StoreApi<WorkspaceFileTreeControllerState>["setState"];
+  get: StoreApi<WorkspaceFileTreeControllerState>["getState"];
+  transport: WorkspaceFileTreeTransport;
+  dirRequestVersion: Map<string, number>;
+  getGeneration: () => number;
+  bumpGeneration: () => number;
+  resolveCallbacks: () => WorkspaceFileTreeControllerCallbacks;
+}
+
 const defaultTransport: WorkspaceFileTreeTransport = {
   listWorkspaceDirectory,
 };
+
+// Resolves the currently bound execution root target from tree state, or null when unbound.
+function getCurrentBoundRoot(
+  get: StoreApi<WorkspaceFileTreeControllerState>["getState"],
+): BoundTreeRoot | null {
+  const { workspaceId, worktreePath, rootKey } = get().tree;
+  if (!workspaceId || !rootKey) return null;
+  return { workspaceId, worktreePath, rootKey };
+}
+
+// Builds the lazy single-directory loader with generation and per-directory request versioning guards.
+function createLoadDirectoryAction(
+  ctx: FileTreeControllerContext,
+): WorkspaceFileTreeControllerState["loadDirectory"] {
+  return async (targetRoot, relativeDir, loadOptions) => {
+    const dir = normalizeRelativePath(relativeDir);
+    const expectedGen = loadOptions?.expectedGeneration ?? ctx.getGeneration();
+    if (ctx.getGeneration() !== expectedGen) return false;
+
+    const current = ctx.get().tree;
+    if (
+      !loadOptions?.force &&
+      (current.loadedDirs.has(dir) || current.loadingDirs.has(dir))
+    ) {
+      return true;
+    }
+
+    const nextVersion = (ctx.dirRequestVersion.get(dir) ?? 0) + 1;
+    ctx.dirRequestVersion.set(dir, nextVersion);
+
+    if (!loadOptions?.silent) {
+      ctx.set((prev) => ({
+        tree: markDirectoryLoading(prev.tree, dir),
+      }));
+    }
+
+    try {
+      const listing = await ctx.transport.listWorkspaceDirectory({
+        workspaceId: targetRoot.workspaceId,
+        worktreePath: targetRoot.worktreePath,
+        relativeDir: dir.length > 0 ? dir : null,
+      });
+      if (
+        ctx.getGeneration() !== expectedGen ||
+        ctx.dirRequestVersion.get(dir) !== nextVersion
+      ) {
+        return false;
+      }
+      const prevExpandedSize = ctx.get().tree.expandedDirs.size;
+      ctx.set((prev) => ({
+        tree: applyDirectoryListing(prev.tree, listing),
+      }));
+      if (ctx.get().tree.expandedDirs.size !== prevExpandedSize) {
+        ctx.resolveCallbacks().onExpandedDirsChanged?.(targetRoot.rootKey);
+      }
+      return true;
+    } catch (error) {
+      if (
+        ctx.getGeneration() !== expectedGen ||
+        ctx.dirRequestVersion.get(dir) !== nextVersion
+      ) {
+        return false;
+      }
+      ctx.set((prev) => ({
+        tree: applyDirectoryError(
+          prev.tree,
+          dir,
+          extractErrorMessage(error) ?? String(error),
+        ),
+      }));
+      return false;
+    }
+  };
+}
+
+// Builds manual, watcher-driven, and external-signal refresh actions for loaded directories.
+function createRefreshActions(
+  ctx: FileTreeControllerContext,
+  loadDirectory: WorkspaceFileTreeControllerState["loadDirectory"],
+) {
+  const refreshDirectories: WorkspaceFileTreeControllerState["refreshDirectories"] =
+    async (dirs, silent) => {
+      const bound = getCurrentBoundRoot(ctx.get);
+      if (!bound || dirs.length === 0) return;
+      const gen = ctx.getGeneration();
+      if (!silent) {
+        ctx.set({ isRefreshing: true });
+      }
+      try {
+        await Promise.all(
+          dirs.map((dir) =>
+            loadDirectory(bound, dir, {
+              force: true,
+              silent,
+              expectedGeneration: gen,
+            }),
+          ),
+        );
+        if (ctx.getGeneration() === gen) {
+          ctx.resolveCallbacks().onFilesRefreshed?.();
+        }
+      } finally {
+        if (!silent && ctx.getGeneration() === gen) {
+          ctx.set({ isRefreshing: false });
+        }
+      }
+    };
+
+  return {
+    refreshDirectories,
+
+    // Refreshes all currently visible loaded directories (root + expanded folders) and silently rechecks open tabs.
+    refreshAll: async () => {
+      const currentTree = ctx.get().tree;
+      const rootKey = currentTree.rootKey;
+      const visibleDirs = getVisibleLoadedDirs(
+        currentTree.loadedDirs,
+        currentTree.expandedDirs,
+      );
+      const targets = visibleDirs.length > 0 ? visibleDirs : [""];
+      await refreshDirectories(targets, false);
+      if (rootKey) {
+        await Promise.resolve(
+          ctx.resolveCallbacks().onRefreshPreviews?.(rootKey),
+        ).catch(() => {});
+      }
+    },
+
+    // Silently refreshes only visible loaded directories matching an incoming filesystem watcher event.
+    handleWatchDirsChanged: async (changedDirs: readonly string[]) => {
+      const currentTree = ctx.get().tree;
+      const targets = computeDirsToRefreshOnWatchEvent(
+        currentTree.loadedDirs,
+        currentTree.expandedDirs,
+        changedDirs,
+      );
+      if (targets.length > 0) {
+        await refreshDirectories(targets, true);
+      }
+    },
+
+    // Silently refreshes all visible loaded directories on broad external signals (window focus, turn terminal).
+    handleFullExternalSignal: async () => {
+      const currentTree = ctx.get().tree;
+      const visibleDirs = getVisibleLoadedDirs(
+        currentTree.loadedDirs,
+        currentTree.expandedDirs,
+      );
+      if (visibleDirs.length > 0) {
+        await refreshDirectories(visibleDirs, true);
+      }
+    },
+  };
+}
+
+// Builds expand/collapse, path selection, and sequential ancestor-reveal actions.
+function createSelectionAndRevealActions(
+  ctx: FileTreeControllerContext,
+  loadDirectory: WorkspaceFileTreeControllerState["loadDirectory"],
+) {
+  const setExpandedDirs: WorkspaceFileTreeControllerState["setExpandedDirs"] = (
+    next,
+  ) => {
+    const normalized = new Set<string>();
+    for (const item of next) {
+      const clean = normalizeRelativePath(item);
+      if (clean) normalized.add(clean);
+    }
+    const prevTree = ctx.get().tree;
+    const newlyExpanded: string[] = [];
+    for (const dir of normalized) {
+      if (!prevTree.expandedDirs.has(dir)) {
+        newlyExpanded.push(dir);
+      }
+    }
+
+    ctx.set((prev) => ({
+      tree: {
+        ...prev.tree,
+        expandedDirs: normalized,
+      },
+    }));
+
+    const bound = getCurrentBoundRoot(ctx.get);
+    if (!bound) return;
+    ctx.resolveCallbacks().onExpandedDirsChanged?.(bound.rootKey);
+    const gen = ctx.getGeneration();
+    for (const dir of newlyExpanded) {
+      void loadDirectory(bound, dir, { expectedGeneration: gen });
+    }
+  };
+
+  return {
+    setExpandedDirs,
+
+    // Toggles a single directory between expanded and collapsed, lazily fetching children on first open.
+    toggleDirectory: (relativeDir: string) => {
+      const clean = normalizeRelativePath(relativeDir);
+      if (!clean) return;
+      setExpandedDirs(
+        toggleExpandedDirectorySet(ctx.get().tree.expandedDirs, clean),
+      );
+    },
+
+    // Selects a node path and clears any stale transient search highlight.
+    selectPath: (relativePath: string) => {
+      const clean = normalizeRelativePath(relativePath);
+      ctx.set((prev) => ({
+        tree: {
+          ...prev.tree,
+          selectedPath: clean,
+          highlightedPath: null,
+        },
+      }));
+    },
+
+    // Sequentially loads and expands every unloaded ancestor for a match, highlights it, and opens files.
+    revealMatch: async (entry: WorkspaceFileEntry) => {
+      const bound = getCurrentBoundRoot(ctx.get);
+      if (!bound) return;
+      const gen = ctx.getGeneration();
+      const target = normalizeRelativePath(entry.relativePath);
+      const ancestors = getAncestorDirs(target);
+
+      for (const dir of ancestors) {
+        if (ctx.getGeneration() !== gen) return;
+        if (!ctx.get().tree.loadedDirs.has(dir)) {
+          await loadDirectory(bound, dir, { expectedGeneration: gen });
+        }
+      }
+      if (ctx.getGeneration() !== gen) return;
+
+      ctx.set((prev) => {
+        const nextExpanded = new Set(prev.tree.expandedDirs);
+        for (const dir of ancestors) {
+          if (dir.length > 0) {
+            nextExpanded.add(dir);
+          }
+        }
+        return {
+          tree: {
+            ...prev.tree,
+            expandedDirs: nextExpanded,
+            selectedPath: target,
+            highlightedPath: target,
+          },
+          revealTarget: {
+            path: target,
+            nonce: (prev.revealTarget?.nonce ?? 0) + 1,
+          },
+        };
+      });
+      ctx.resolveCallbacks().onExpandedDirsChanged?.(bound.rootKey);
+
+      if (entry.kind === "file") {
+        ctx.resolveCallbacks().onSelectFile?.(target);
+      }
+    },
+  };
+}
 
 // Creates a testable, React-free headless controller managing lazy directory loading and reveal orchestration.
 export function createWorkspaceFileTreeController(
@@ -111,138 +386,25 @@ export function createWorkspaceFileTreeController(
     options.getCallbacks ? options.getCallbacks() : options;
 
   return createStore<WorkspaceFileTreeControllerState>((set, get) => {
-    // Resolves the currently bound execution root target from tree state, or null when unbound.
-    const currentBoundRoot = (): Pick<
-      ExecutionRootTarget,
-      "workspaceId" | "worktreePath" | "rootKey"
-    > | null => {
-      const { workspaceId, worktreePath, rootKey } = get().tree;
-      if (!workspaceId || !rootKey) return null;
-      return { workspaceId, worktreePath, rootKey };
+    const ctx: FileTreeControllerContext = {
+      set,
+      get,
+      transport,
+      dirRequestVersion,
+      getGeneration: () => generation,
+      bumpGeneration: () => {
+        generation += 1;
+        return generation;
+      },
+      resolveCallbacks,
     };
 
-    // Fetches one directory level lazily while discarding stale responses across root switches or concurrent refreshes.
-    const loadDirectory: WorkspaceFileTreeControllerState["loadDirectory"] =
-      async (targetRoot, relativeDir, loadOptions) => {
-        const dir = normalizeRelativePath(relativeDir);
-        const expectedGen = loadOptions?.expectedGeneration ?? generation;
-        if (generation !== expectedGen) return false;
-
-        const current = get().tree;
-        if (
-          !loadOptions?.force &&
-          (current.loadedDirs.has(dir) || current.loadingDirs.has(dir))
-        ) {
-          return true;
-        }
-
-        const nextVersion = (dirRequestVersion.get(dir) ?? 0) + 1;
-        dirRequestVersion.set(dir, nextVersion);
-
-        if (!loadOptions?.silent) {
-          set((prev) => ({
-            tree: markDirectoryLoading(prev.tree, dir),
-          }));
-        }
-
-        try {
-          const listing = await transport.listWorkspaceDirectory({
-            workspaceId: targetRoot.workspaceId,
-            worktreePath: targetRoot.worktreePath,
-            relativeDir: dir.length > 0 ? dir : null,
-          });
-          if (
-            generation !== expectedGen ||
-            dirRequestVersion.get(dir) !== nextVersion
-          ) {
-            return false;
-          }
-          const prevExpandedSize = get().tree.expandedDirs.size;
-          set((prev) => ({
-            tree: applyDirectoryListing(prev.tree, listing),
-          }));
-          if (get().tree.expandedDirs.size !== prevExpandedSize) {
-            resolveCallbacks().onExpandedDirsChanged?.(targetRoot.rootKey);
-          }
-          return true;
-        } catch (error) {
-          if (
-            generation !== expectedGen ||
-            dirRequestVersion.get(dir) !== nextVersion
-          ) {
-            return false;
-          }
-          set((prev) => ({
-            tree: applyDirectoryError(
-              prev.tree,
-              dir,
-              extractErrorMessage(error) ?? String(error),
-            ),
-          }));
-          return false;
-        }
-      };
-
-    // Refreshes a deduplicated list of directories concurrently under the current execution-root generation.
-    const refreshDirectories: WorkspaceFileTreeControllerState["refreshDirectories"] =
-      async (dirs, silent) => {
-        const bound = currentBoundRoot();
-        if (!bound || dirs.length === 0) return;
-        const gen = generation;
-        if (!silent) {
-          set({ isRefreshing: true });
-        }
-        try {
-          await Promise.all(
-            dirs.map((dir) =>
-              loadDirectory(bound, dir, {
-                force: true,
-                silent,
-                expectedGeneration: gen,
-              }),
-            ),
-          );
-          if (generation === gen) {
-            resolveCallbacks().onFilesRefreshed?.();
-          }
-        } finally {
-          if (!silent && generation === gen) {
-            set({ isRefreshing: false });
-          }
-        }
-      };
-
-    // Updates expanded directory keys and lazily loads any newly expanded directories.
-    const setExpandedDirs: WorkspaceFileTreeControllerState["setExpandedDirs"] =
-      (next) => {
-        const normalized = new Set<string>();
-        for (const item of next) {
-          const clean = normalizeRelativePath(item);
-          if (clean) normalized.add(clean);
-        }
-        const prevTree = get().tree;
-        const newlyExpanded: string[] = [];
-        for (const dir of normalized) {
-          if (!prevTree.expandedDirs.has(dir)) {
-            newlyExpanded.push(dir);
-          }
-        }
-
-        set((prev) => ({
-          tree: {
-            ...prev.tree,
-            expandedDirs: normalized,
-          },
-        }));
-
-        const bound = currentBoundRoot();
-        if (!bound) return;
-        resolveCallbacks().onExpandedDirsChanged?.(bound.rootKey);
-        const gen = generation;
-        for (const dir of newlyExpanded) {
-          void loadDirectory(bound, dir, { expectedGeneration: gen });
-        }
-      };
+    const loadDirectory = createLoadDirectoryAction(ctx);
+    const refreshActions = createRefreshActions(ctx, loadDirectory);
+    const selectionActions = createSelectionAndRevealActions(
+      ctx,
+      loadDirectory,
+    );
 
     return {
       tree: createEmptyFileTreeState(options.initialExecutionRoot ?? null),
@@ -251,8 +413,7 @@ export function createWorkspaceFileTreeController(
 
       // Resets tree state, invalidates prior in-flight fetches, loads the new root directory, and rechecks open tabs.
       bindExecutionRoot: async (executionRoot) => {
-        generation += 1;
-        const gen = generation;
+        const gen = ctx.bumpGeneration();
         dirRequestVersion.clear();
         set({
           tree: createEmptyFileTreeState(executionRoot),
@@ -262,127 +423,19 @@ export function createWorkspaceFileTreeController(
 
         if (!executionRoot) return;
 
-        const rootLoad = loadDirectory(executionRoot, "", {
+        await loadDirectory(executionRoot, "", {
           force: true,
           expectedGeneration: gen,
         });
-        await rootLoad;
       },
 
       loadDirectory,
-      refreshDirectories,
-
-      // Refreshes all currently visible loaded directories (root + expanded folders) and silently rechecks open tabs.
-      refreshAll: async () => {
-        const currentTree = get().tree;
-        const rootKey = currentTree.rootKey;
-        const visibleDirs = getVisibleLoadedDirs(
-          currentTree.loadedDirs,
-          currentTree.expandedDirs,
-        );
-        const targets = visibleDirs.length > 0 ? visibleDirs : [""];
-        await refreshDirectories(targets, false);
-        if (rootKey) {
-          await Promise.resolve(
-            resolveCallbacks().onRefreshPreviews?.(rootKey),
-          ).catch(() => {});
-        }
-      },
-
-      // Silently refreshes only visible loaded directories matching an incoming filesystem watcher event.
-      handleWatchDirsChanged: async (changedDirs) => {
-        const currentTree = get().tree;
-        const targets = computeDirsToRefreshOnWatchEvent(
-          currentTree.loadedDirs,
-          currentTree.expandedDirs,
-          changedDirs,
-        );
-        if (targets.length > 0) {
-          await refreshDirectories(targets, true);
-        }
-      },
-
-      // Silently refreshes all visible loaded directories on broad external signals (window focus, turn terminal).
-      handleFullExternalSignal: async () => {
-        const currentTree = get().tree;
-        const visibleDirs = getVisibleLoadedDirs(
-          currentTree.loadedDirs,
-          currentTree.expandedDirs,
-        );
-        if (visibleDirs.length > 0) {
-          await refreshDirectories(visibleDirs, true);
-        }
-      },
-
-      setExpandedDirs,
-
-      // Toggles a single directory between expanded and collapsed, lazily fetching children on first open.
-      toggleDirectory: (relativeDir) => {
-        const clean = normalizeRelativePath(relativeDir);
-        if (!clean) return;
-        setExpandedDirs(
-          toggleExpandedDirectorySet(get().tree.expandedDirs, clean),
-        );
-      },
-
-      // Selects a node path and clears any stale transient search highlight.
-      selectPath: (relativePath) => {
-        const clean = normalizeRelativePath(relativePath);
-        set((prev) => ({
-          tree: {
-            ...prev.tree,
-            selectedPath: clean,
-            highlightedPath: null,
-          },
-        }));
-      },
-
-      // Sequentially loads and expands every unloaded ancestor for a match, highlights it, and opens files.
-      revealMatch: async (entry) => {
-        const bound = currentBoundRoot();
-        if (!bound) return;
-        const gen = generation;
-        const target = normalizeRelativePath(entry.relativePath);
-        const ancestors = getAncestorDirs(target);
-
-        for (const dir of ancestors) {
-          if (generation !== gen) return;
-          if (!get().tree.loadedDirs.has(dir)) {
-            await loadDirectory(bound, dir, { expectedGeneration: gen });
-          }
-        }
-        if (generation !== gen) return;
-
-        set((prev) => {
-          const nextExpanded = new Set(prev.tree.expandedDirs);
-          for (const dir of ancestors) {
-            if (dir.length > 0) {
-              nextExpanded.add(dir);
-            }
-          }
-          return {
-            tree: {
-              ...prev.tree,
-              expandedDirs: nextExpanded,
-              selectedPath: target,
-              highlightedPath: target,
-            },
-            revealTarget: {
-              path: target,
-              nonce: (prev.revealTarget?.nonce ?? 0) + 1,
-            },
-          };
-        });
-        resolveCallbacks().onExpandedDirsChanged?.(bound.rootKey);
-
-        if (entry.kind === "file") {
-          resolveCallbacks().onSelectFile?.(target);
-        }
-      },
+      ...refreshActions,
+      ...selectionActions,
 
       // Invalidates all in-flight directory loads and reveals when the owning view unmounts.
       dispose: () => {
-        generation += 1;
+        ctx.bumpGeneration();
         dirRequestVersion.clear();
       },
     };

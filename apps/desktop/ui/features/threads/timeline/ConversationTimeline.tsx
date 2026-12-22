@@ -4,58 +4,25 @@
  * and mounts the active streaming tail turn in normal flow outside virtualization.
  */
 
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { ArrowDown } from "lucide-react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import { prefersReducedMotion } from "@/components/motion";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { ThreadForkContext } from "@/features/threads/fork";
-import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
 import {
   AssistantMessageRow,
   UserMessageRow,
 } from "@/features/threads/turn/TurnMessageRows";
-import { isImeComposing } from "@/lib/shortcuts";
 import {
   ThreadHistoryBottomBar,
   ThreadHistoryTopBar,
 } from "./ThreadHistoryControls";
-import {
-  buildTurnNavigatorItems,
-  shouldShowTurnNavigator,
-  type TurnNavigatorItem,
-  TurnNavigatorRail,
-} from "./TurnNavigatorRail";
-import {
-  createDomTimelineViewportPort,
-  escapeAttrValue,
-  TIMELINE_ROW_KEY_ATTR,
-} from "./timelineDomPort";
-import {
-  partitionTimelineRows,
-  type TimelineRow,
-  type TimelineSearchMatch,
-} from "./timelineModel";
-import {
-  DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
-  timelineRowHeightCache,
-} from "./timelineRowHeightCache";
-import {
-  type LiveTailRowMeasurement,
-  TimelineViewportController,
-} from "./timelineViewportController";
-import { useTimelineSearchSync } from "./useTimelineSearchSync";
+import { TurnNavigatorRail } from "./TurnNavigatorRail";
+import type { TimelineRow, TimelineSearchMatch } from "./timelineModel";
+import { useTimelineViewport } from "./useTimelineViewport";
 
 interface ConversationTimelineProps {
   threadId: string;
@@ -88,31 +55,102 @@ interface ConversationTimelineProps {
   onEditAndResend?: (prompt: string) => void;
 }
 
-// Summarizes one per-turn timeline row's streaming content footprint.
-function computeRowContentLength(row: TimelineRow | undefined): number {
-  if (!row) return 0;
-  return (
-    (row.showUserRow ? row.turn.prompt.length : 0) +
-    row.presentation.contentLength
-  );
-}
-
-// Collects rendered live-tail row heights so freeze transitions reuse exact measured sizes.
-function measureLiveTailRows(
-  tailNode: HTMLDivElement,
-): LiveTailRowMeasurement[] {
-  const rowElements = tailNode.querySelectorAll<HTMLElement>(
-    `[data-live-tail='true'][${TIMELINE_ROW_KEY_ATTR}]`,
-  );
-  const measurements: LiveTailRowMeasurement[] = [];
-  for (const element of rowElements) {
-    const key = element.getAttribute(TIMELINE_ROW_KEY_ATTR);
-    const height = element.getBoundingClientRect().height;
-    if (key && height > 0) {
-      measurements.push({ key, height });
+// Groups search matches by global row index for O(matches-in-row) lookup during rendering.
+function indexMatchesByRow(
+  matches: readonly TimelineSearchMatch[],
+): Map<number, TimelineSearchMatch[]> {
+  const map = new Map<number, TimelineSearchMatch[]>();
+  for (const match of matches) {
+    const bucket = map.get(match.rowIndex);
+    if (bucket) {
+      bucket.push(match);
+    } else {
+      map.set(match.rowIndex, [match]);
     }
   }
-  return measurements;
+  return map;
+}
+
+// Renders one complete turn (optional user bubble + assistant response) inside either frozen or live-tail flow.
+function TimelineTurnRow({
+  threadId,
+  row,
+  rowMatches,
+  searchQuery,
+  activeMatchIndex,
+  retryDisabled,
+  onRetryTurn,
+  showMarkdownFallbackRing,
+  checkpointRestoreContext,
+  cancellingCompaction,
+  onCancelCompaction,
+  subagentControls,
+  forkContext,
+  onEditAndResend,
+}: {
+  threadId: string;
+  row: TimelineRow;
+  rowMatches: readonly TimelineSearchMatch[];
+  searchQuery: string;
+  activeMatchIndex: number;
+  retryDisabled: boolean;
+  onRetryTurn: (turnId: string, prompt: string) => void;
+  showMarkdownFallbackRing: boolean;
+  checkpointRestoreContext?: CheckpointRestoreContext;
+  cancellingCompaction: boolean;
+  onCancelCompaction?: () => void;
+  subagentControls?: SubagentRowControls;
+  forkContext?: ThreadForkContext;
+  onEditAndResend?: (prompt: string) => void;
+}) {
+  const userMatches =
+    rowMatches.length > 0
+      ? rowMatches.filter((m) => m.targetKind === "user_prompt")
+      : [];
+  const assistantMatches =
+    rowMatches.length > 0
+      ? rowMatches.filter((m) => m.targetKind !== "user_prompt")
+      : [];
+
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-5 pb-5",
+        row.showUserRow ? "pt-14" : "pt-0",
+      )}
+    >
+      {row.showUserRow && (
+        <UserMessageRow
+          threadId={threadId}
+          turnId={row.turnId}
+          text={row.turn.prompt}
+          attachments={row.turn.attachments ?? []}
+          references={row.turn.references}
+          searchQuery={searchQuery}
+          matches={userMatches}
+          activeMatchIndex={activeMatchIndex}
+          onEditAndResend={onEditAndResend}
+        />
+      )}
+      <AssistantMessageRow
+        threadId={threadId}
+        turn={row.turn}
+        hasPendingInteraction={row.hasPendingInteraction}
+        presentation={row.presentation}
+        canRetry={row.canRetry}
+        retryDisabled={retryDisabled}
+        onRetryTurn={onRetryTurn}
+        matches={assistantMatches}
+        activeMatchIndex={activeMatchIndex}
+        showRowHighlightRing={showMarkdownFallbackRing}
+        checkpointRestoreContext={checkpointRestoreContext}
+        cancellingCompaction={cancellingCompaction}
+        onCancelCompaction={onCancelCompaction}
+        subagentControls={subagentControls}
+        forkContext={forkContext}
+      />
+    </div>
+  );
 }
 
 // Partitioned conversation message stage delegating scroll, anchoring, and jump state to TimelineViewportController.
@@ -147,319 +185,43 @@ export function ConversationTimeline({
   onEditAndResend,
 }: ConversationTimelineProps) {
   const { t } = useTranslation();
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const liveTailRef = useRef<HTMLDivElement | null>(null);
-  const [pinnedToBottom, setPinnedToBottom] = useState(true);
-  const [containerWidth, setContainerWidth] = useState(0);
-  const [activeNavIndex, setActiveNavIndex] = useState(0);
+  const matchesByRow = useMemo(() => indexMatchesByRow(matches), [matches]);
 
-  const { frozenRows, liveTailRows } = useMemo(
-    () => partitionTimelineRows(rows),
-    [rows],
-  );
-  const navItems = useMemo(() => buildTurnNavigatorItems(rows), [rows]);
-  const showTurnNavigator = shouldShowTurnNavigator(
-    navItems.length,
-    containerWidth,
-  );
-
-  // Index search matches by global rowIndex so both frozen and live-tail rows render highlights in O(matches-in-row).
-  const matchesByRow = useMemo(() => {
-    const map = new Map<number, TimelineSearchMatch[]>();
-    for (const match of matches) {
-      const bucket = map.get(match.rowIndex);
-      if (bucket) {
-        bucket.push(match);
-      } else {
-        map.set(match.rowIndex, [match]);
-      }
-    }
-    return map;
-  }, [matches]);
-
-  const virtualizer = useVirtualizer({
-    count: frozenRows.length,
-    getScrollElement: () => scrollContainerRef.current,
-    getItemKey: (index) => frozenRows[index]?.key ?? index,
-    estimateSize: (index) =>
-      timelineRowHeightCache.estimate(
-        frozenRows[index]?.key,
-        DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
-      ),
-    overscan: 6,
-    measureElement: (element) => {
-      const measured = element.getBoundingClientRect().height;
-      const rowKey = element.getAttribute(TIMELINE_ROW_KEY_ATTR);
-      if (rowKey && measured > 0) {
-        timelineRowHeightCache.set(rowKey, measured);
-      }
-      return measured;
-    },
-  });
-
-  const virtualizerRef = useRef(virtualizer);
-
-  const controllerRef = useRef<TimelineViewportController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = new TimelineViewportController({
-      port: createDomTimelineViewportPort(scrollContainerRef, virtualizerRef),
-      memory: threadViewMemory,
-      heightCache: timelineRowHeightCache,
-      initialThreadId: threadId,
-      onPinnedChange: setPinnedToBottom,
-    });
-  }
-  const controller = controllerRef.current;
-
-  const totalSize = virtualizer.getTotalSize();
-  const virtualItems = virtualizer.getVirtualItems();
-  const virtualWindowKey = virtualItems.map((item) => item.index).join(",");
-  const frozenRowKeys = useMemo(
-    () => frozenRows.map((row) => row.key),
-    [frozenRows],
-  );
-  const liveTailCount = liveTailRows.length;
-
-  const { showMarkdownFallbackRing, syncHighlightsNow } = useTimelineSearchSync(
-    {
-      scrollContainerRef,
-      controller,
-      frozenCount: frozenRows.length,
-      rows,
-      liveTailCount,
-      virtualWindowKey,
-      searchQuery,
-      matches,
-      activeMatchIndex,
-      jumpNonce,
-    },
-  );
-
-  const lastRow = rows[rows.length - 1];
-  const tailSignature = `${lastRow?.key ?? ""}:${computeRowContentLength(lastRow)}:${lastRow?.status ?? ""}`;
-
-  // Synchronizes virtualizer ref, controller callbacks, and viewport layout inside useLayoutEffect.
-  useLayoutEffect(() => {
-    virtualizerRef.current = virtualizer;
-    controller.setCallbacks({
-      onPinnedChange: setPinnedToBottom,
-      onClearAnchoredTurn,
-      onLoadOlderHistory,
-      onSyncSearchHighlights: syncHighlightsNow,
-    });
-    controller.syncLayout({
-      threadId,
-      frozenRowKeys,
-      totalSize,
-      rowCount: rows.length,
-      tailSignature,
-    });
-  }, [
-    controller,
-    frozenRowKeys,
+  const {
+    scrollContainerRef,
+    liveTailRef,
+    pinnedToBottom,
+    frozenRows,
+    liveTailRows,
+    navItems,
+    showTurnNavigator,
+    activeNavIndex,
+    virtualizer,
+    totalSize,
+    virtualItems,
+    showMarkdownFallbackRing,
+    scrollToBottom,
+    handleWheel,
+    handleScroll,
+    handleSelectNavTurn,
+  } = useTimelineViewport({
+    threadId,
+    rows,
+    searchQuery,
+    matches,
+    activeMatchIndex,
+    jumpNonce,
+    hasMoreHistory,
+    loadingOlder,
+    anchoredTurnId,
+    anchorNonce,
     onClearAnchoredTurn,
     onLoadOlderHistory,
-    rows.length,
-    syncHighlightsNow,
-    tailSignature,
-    threadId,
-    totalSize,
-    virtualizer,
-  ]);
+  });
 
-  // Centers the viewport on an anchor-loaded turn and arms highlight auto-dismissal.
-  useEffect(() => {
-    controller.syncAnchoredTurn({
-      anchoredTurnId,
-      anchorNonce,
-      rows,
-      frozenCount: frozenRows.length,
-    });
-  }, [anchorNonce, anchoredTurnId, controller, frozenRows.length, rows]);
-
-  // Connects viewport width ResizeObserver, upward keyboard unpinning, and unmount work cancellation.
-  useEffect(() => {
-    const node = scrollContainerRef.current;
-    if (!node) {
-      return () => controller.cancelPendingWork();
-    }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      controller.handleKeyDown(event.key, isImeComposing(event));
-    };
-    const onScrollEnd = () => {
-      controller.completeManualNavigationScroll();
-    };
-    node.addEventListener("keydown", onKeyDown);
-    node.addEventListener("scrollend", onScrollEnd);
-
-    const syncWidth = (width: number) => {
-      controller.handleViewportResize(width);
-      const rounded = Math.round(width);
-      setContainerWidth((prev) => (prev === rounded ? prev : rounded));
-    };
-    syncWidth(node.clientWidth);
-
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver((entries) => {
-        syncWidth(entries[0]?.contentRect.width ?? node.clientWidth);
-      });
-      observer.observe(node);
-    }
-
-    return () => {
-      node.removeEventListener("keydown", onKeyDown);
-      node.removeEventListener("scrollend", onScrollEnd);
-      observer?.disconnect();
-      controller.cancelPendingWork();
-    };
-  }, [controller]);
-
-  // Tracks live-tail heights into timelineRowHeightCache and follows bottom while pinned.
-  useEffect(() => {
-    const tailNode = liveTailRef.current;
-    if (
-      !tailNode ||
-      liveTailCount === 0 ||
-      typeof ResizeObserver === "undefined"
-    ) {
-      return;
-    }
-    const syncTailHeights = () => {
-      controller.handleLiveTailResize(measureLiveTailRows(tailNode));
-    };
-    syncTailHeights();
-    const observer = new ResizeObserver(syncTailHeights);
-    observer.observe(tailNode);
-    return () => observer.disconnect();
-  }, [controller, liveTailCount]);
-
-  // Forwards manual scroll-to-bottom button clicks to the viewport controller.
-  const scrollToBottom = useCallback(() => {
-    controller.scrollToBottom();
-  }, [controller]);
-
-  // Forwards upward wheel gestures to break bottom pinning immediately.
-  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    controller.handleWheel(event.deltaY);
-  };
-
-  // Keeps active turn indicator anchored on the latest turn when pinned to bottom.
-  useEffect(() => {
-    if (pinnedToBottom && navItems.length > 0) {
-      setActiveNavIndex(navItems.length - 1);
-    }
-  }, [navItems.length, pinnedToBottom]);
-
-  // Jumps smoothly (or instantly when reduced motion is preferred) to a user turn from the navigator rail.
-  const handleSelectNavTurn = useCallback(
-    (item: TurnNavigatorItem, navIndex: number) => {
-      setActiveNavIndex(navIndex);
-      const behavior: ScrollBehavior = prefersReducedMotion()
-        ? "instant"
-        : "smooth";
-      controller.runManualNavigationScroll(() => {
-        if (item.rowIndex < frozenRows.length) {
-          virtualizer.scrollToIndex(item.rowIndex, {
-            align: "start",
-            behavior: behavior === "smooth" ? "smooth" : "auto",
-          });
-          return;
-        }
-        const container = scrollContainerRef.current;
-        const targetEl = container?.querySelector<HTMLElement>(
-          `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
-        );
-        targetEl?.scrollIntoView({ block: "start", behavior });
-      }, behavior === "smooth");
-    },
-    [controller, frozenRows.length, virtualizer],
-  );
-
-  // Forwards scroll events to the controller for pin tracking, persistence, and top history autoload.
-  const handleScroll = () => {
-    controller.handleScroll({
-      hasMoreHistory,
-      loadingOlder,
-      hasAnchoredTurn: anchoredTurnId !== null,
-    });
-    if (navItems.length < 2) return;
-    const container = scrollContainerRef.current;
-    if (!container) return;
-    const containerTop = container.getBoundingClientRect().top + 96;
-    let bestIndex = -1;
-    for (let index = 0; index < navItems.length; index += 1) {
-      const item = navItems[index];
-      if (!item) continue;
-      const rowEl = container.querySelector<HTMLElement>(
-        `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
-      );
-      if (!rowEl) continue;
-      if (rowEl.getBoundingClientRect().top <= containerTop) {
-        bestIndex = index;
-      } else if (bestIndex === -1) {
-        bestIndex = index;
-        break;
-      }
-    }
-    if (bestIndex >= 0) {
-      setActiveNavIndex((prev) => (prev === bestIndex ? prev : bestIndex));
-    }
-  };
-
-  // Renders one complete turn (optional user bubble + assistant response) as a single virtualized row.
-  const renderTimelineRow = (row: TimelineRow, rowIndex: number) => {
-    const rowMatches = matchesByRow.get(rowIndex) ?? [];
-    const userMatches =
-      rowMatches.length > 0
-        ? rowMatches.filter((m) => m.targetKind === "user_prompt")
-        : [];
-    const assistantMatches =
-      rowMatches.length > 0
-        ? rowMatches.filter((m) => m.targetKind !== "user_prompt")
-        : [];
-
-    return (
-      <div
-        className={cn(
-          "flex flex-col gap-5 pb-5",
-          row.showUserRow ? "pt-14" : "pt-0",
-        )}
-      >
-        {row.showUserRow && (
-          <UserMessageRow
-            threadId={threadId}
-            turnId={row.turnId}
-            text={row.turn.prompt}
-            attachments={row.turn.attachments ?? []}
-            references={row.turn.references}
-            searchQuery={searchQuery}
-            matches={userMatches}
-            activeMatchIndex={activeMatchIndex}
-            onEditAndResend={onEditAndResend}
-          />
-        )}
-        <AssistantMessageRow
-          threadId={threadId}
-          turn={row.turn}
-          hasPendingInteraction={row.hasPendingInteraction}
-          presentation={row.presentation}
-          canRetry={row.canRetry}
-          retryDisabled={retryDisabled}
-          onRetryTurn={onRetryTurn}
-          matches={assistantMatches}
-          activeMatchIndex={activeMatchIndex}
-          showRowHighlightRing={showMarkdownFallbackRing}
-          checkpointRestoreContext={checkpointRestoreContext}
-          cancellingCompaction={cancellingCompaction}
-          onCancelCompaction={onCancelCompaction}
-          subagentControls={subagentControls}
-          forkContext={forkContext}
-        />
-      </div>
-    );
-  };
+  const scrollButtonLabel = isStreaming
+    ? t("thread.scrollToBottomStreaming")
+    : t("thread.scrollToBottom");
 
   return (
     <div className="@container/conversation relative flex min-h-0 flex-1 flex-col">
@@ -519,11 +281,24 @@ export function ConversationTimeline({
                       "absolute top-0 left-0 w-full",
                       isAnchored && "rounded-xl ring-2 ring-ring",
                     )}
-                    style={{
-                      transform: `translateY(${virtualRow.start}px)`,
-                    }}
+                    style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >
-                    {renderTimelineRow(row, virtualRow.index)}
+                    <TimelineTurnRow
+                      threadId={threadId}
+                      row={row}
+                      rowMatches={matchesByRow.get(virtualRow.index) ?? []}
+                      searchQuery={searchQuery}
+                      activeMatchIndex={activeMatchIndex}
+                      retryDisabled={retryDisabled}
+                      onRetryTurn={onRetryTurn}
+                      showMarkdownFallbackRing={showMarkdownFallbackRing}
+                      checkpointRestoreContext={checkpointRestoreContext}
+                      cancellingCompaction={cancellingCompaction}
+                      onCancelCompaction={onCancelCompaction}
+                      subagentControls={subagentControls}
+                      forkContext={forkContext}
+                      onEditAndResend={onEditAndResend}
+                    />
                   </div>
                 );
               })}
@@ -551,7 +326,22 @@ export function ConversationTimeline({
                       isAnchored && "rounded-xl ring-2 ring-ring",
                     )}
                   >
-                    {renderTimelineRow(row, rowIndex)}
+                    <TimelineTurnRow
+                      threadId={threadId}
+                      row={row}
+                      rowMatches={matchesByRow.get(rowIndex) ?? []}
+                      searchQuery={searchQuery}
+                      activeMatchIndex={activeMatchIndex}
+                      retryDisabled={retryDisabled}
+                      onRetryTurn={onRetryTurn}
+                      showMarkdownFallbackRing={showMarkdownFallbackRing}
+                      checkpointRestoreContext={checkpointRestoreContext}
+                      cancellingCompaction={cancellingCompaction}
+                      onCancelCompaction={onCancelCompaction}
+                      subagentControls={subagentControls}
+                      forkContext={forkContext}
+                      onEditAndResend={onEditAndResend}
+                    />
                   </div>
                 );
               })}
@@ -574,16 +364,8 @@ export function ConversationTimeline({
           <Pressable
             type="button"
             data-testid="scroll-to-bottom-button"
-            aria-label={
-              isStreaming
-                ? t("thread.scrollToBottomStreaming")
-                : t("thread.scrollToBottom")
-            }
-            title={
-              isStreaming
-                ? t("thread.scrollToBottomStreaming")
-                : t("thread.scrollToBottom")
-            }
+            aria-label={scrollButtonLabel}
+            title={scrollButtonLabel}
             onClick={scrollToBottom}
             className={cn(
               "pointer-events-auto relative inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-input-border bg-input bg-clip-border text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

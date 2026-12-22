@@ -99,6 +99,316 @@ interface SidebarThreadRowProps {
   onRequestDelete: (thread: Thread) => void;
 }
 
+// Renders the leading live activity dot or pinned badge slot for a sidebar thread row.
+function SidebarThreadLeadingIcon({
+  liveStatus,
+  isPinned,
+}: {
+  liveStatus: ThreadLiveStatus;
+  isPinned: boolean;
+}) {
+  const { t } = useTranslation();
+  if (liveStatus !== "idle") {
+    const indicator = LIVE_STATUS_INDICATOR[liveStatus];
+    const label = t(indicator.labelKey);
+    return (
+      <span
+        role="img"
+        data-testid={`thread-status-dot-${liveStatus}`}
+        aria-label={label}
+        title={label}
+        className={cn("size-2 shrink-0 rounded-full", indicator.dotClassName)}
+      />
+    );
+  }
+  if (isPinned) {
+    return (
+      <Pin
+        aria-label={t("sidebar.pinnedBadge")}
+        className="size-3.5 shrink-0 text-muted-foreground"
+      />
+    );
+  }
+  return null;
+}
+
+// Renders the inline rename input with validation feedback for a thread row.
+function SidebarThreadRenameInput({
+  inputRef,
+  draftTitle,
+  savingRename,
+  renameError,
+  onChangeTitle,
+  onKeyDown,
+  onBlur,
+}: {
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  draftTitle: string;
+  savingRename: boolean;
+  renameError: string | null;
+  onChangeTitle: (value: string) => void;
+  onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+  onBlur: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-1 px-1 py-0.5">
+      <Input
+        ref={inputRef}
+        type="text"
+        value={draftTitle}
+        maxLength={MAX_THREAD_TITLE_CHARS + 20}
+        disabled={savingRename}
+        aria-label={t("sidebar.renameInputLabel")}
+        aria-invalid={renameError !== null}
+        onChange={(event) => onChangeTitle(event.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+        className={cn(
+          "h-7 w-full min-w-0 rounded-md border bg-input px-2 text-sm text-foreground md:text-sm focus-visible:ring-1",
+          renameError
+            ? "border-destructive focus-visible:ring-destructive"
+            : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
+        )}
+      />
+      {renameError && (
+        <span className="px-1 text-xs text-destructive">{renameError}</span>
+      )}
+    </div>
+  );
+}
+
+// Renders the Fork menu item or Git-worktree target submenu inside the thread action menu.
+function SidebarThreadForkMenuItem({
+  thread,
+  isGitRepo,
+  forkAvailability,
+  isForking,
+  onFork,
+  onCloseMenu,
+}: {
+  thread: Thread;
+  isGitRepo: boolean;
+  forkAvailability?: ForkAvailability;
+  isForking: boolean;
+  onFork: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onCloseMenu: () => void;
+}) {
+  const { t } = useTranslation();
+  const forkAllowed = forkAvailability?.allowed ?? true;
+  if (isGitRepo && !isForking && forkAllowed) {
+    return (
+      <DropdownMenuSub>
+        <AppDropdownMenuSubTrigger
+          data-testid="sidebar-fork-submenu-trigger"
+          className="gap-2 px-2 py-1.5"
+        >
+          <GitFork className="size-3.5" />
+          <span>{t("sidebar.forkThread")}</span>
+        </AppDropdownMenuSubTrigger>
+        <AppDropdownMenuSubContent
+          data-testid="sidebar-fork-submenu"
+          className="w-60"
+        >
+          <AppDropdownMenuItem
+            data-testid="sidebar-fork-current-root"
+            onClick={() => {
+              onCloseMenu();
+              void onFork(thread, "current_root");
+            }}
+            className="gap-2 px-2 py-1.5"
+          >
+            <FolderOpen className="size-3.5 shrink-0" />
+            <span>{t("thread.forkTargetCurrentRoot")}</span>
+          </AppDropdownMenuItem>
+          <AppDropdownMenuItem
+            data-testid="sidebar-fork-new-worktree"
+            onClick={() => {
+              onCloseMenu();
+              void onFork(thread, "new_worktree");
+            }}
+            className="gap-2 px-2 py-1.5"
+          >
+            <FolderGit2 className="size-3.5 shrink-0" />
+            <span>{t("thread.forkTargetNewWorktree")}</span>
+          </AppDropdownMenuItem>
+        </AppDropdownMenuSubContent>
+      </DropdownMenuSub>
+    );
+  }
+
+  return (
+    <AppDropdownMenuItem
+      data-testid="sidebar-fork-thread"
+      disabled={isForking || !forkAllowed}
+      title={
+        forkAvailability?.disabledReasonKey
+          ? t(forkAvailability.disabledReasonKey)
+          : undefined
+      }
+      onClick={() => {
+        if (isForking || !forkAllowed) return;
+        onCloseMenu();
+        void onFork(thread, "current_root");
+      }}
+      className="gap-2 px-2 py-1.5"
+    >
+      {isForking ? (
+        <Spinner className="size-3.5" />
+      ) : (
+        <GitFork className="size-3.5" />
+      )}
+      <span>
+        {isForking ? t("sidebar.forkThreadCreating") : t("sidebar.forkThread")}
+      </span>
+    </AppDropdownMenuItem>
+  );
+}
+
+// Renders the overflow and context action menu for a sidebar thread row.
+function SidebarThreadActionMenu({
+  thread,
+  isPinned,
+  menuOpen,
+  onMenuOpenChange,
+  isGitRepo,
+  forkAvailability,
+  isForking,
+  onBeginRename,
+  onFork,
+  onTogglePin,
+  onArchive,
+  onExport,
+  onRequestDelete,
+}: {
+  thread: Thread;
+  isPinned: boolean;
+  menuOpen: boolean;
+  onMenuOpenChange: (open: boolean) => void;
+  isGitRepo: boolean;
+  forkAvailability?: ForkAvailability;
+  isForking: boolean;
+  onBeginRename: () => void;
+  onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
+  onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
+  onArchive: (thread: Thread) => Promise<void>;
+  onExport: (thread: Thread, format: ThreadExportFormat) => Promise<void>;
+  onRequestDelete: (thread: Thread) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={t("sidebar.threadMoreActions")}
+            onClick={(event) => event.stopPropagation()}
+            className={cn(
+              "absolute right-0 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
+              menuOpen
+                ? "opacity-100"
+                : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100",
+            )}
+          />
+        }
+      >
+        <MoreHorizontal className="size-3.5" />
+      </DropdownMenuTrigger>
+
+      <AppDropdownMenuContent
+        align="end"
+        side="bottom"
+        sideOffset={4}
+        className="w-48"
+      >
+        <DropdownMenuGroup>
+          <AppDropdownMenuItem
+            onClick={onBeginRename}
+            className="gap-2 px-2 py-1.5"
+          >
+            <Pencil className="size-3.5" />
+            <span>{t("sidebar.renameThread")}</span>
+          </AppDropdownMenuItem>
+
+          {onFork && (
+            <SidebarThreadForkMenuItem
+              thread={thread}
+              isGitRepo={isGitRepo}
+              forkAvailability={forkAvailability}
+              isForking={isForking}
+              onFork={onFork}
+              onCloseMenu={() => onMenuOpenChange(false)}
+            />
+          )}
+
+          <AppDropdownMenuItem
+            onClick={() => void onTogglePin(thread, !isPinned)}
+            className="gap-2 px-2 py-1.5"
+          >
+            {isPinned ? (
+              <>
+                <PinOff className="size-3.5" />
+                <span>{t("sidebar.unpinThread")}</span>
+              </>
+            ) : (
+              <>
+                <Pin className="size-3.5" />
+                <span>{t("sidebar.pinThread")}</span>
+              </>
+            )}
+          </AppDropdownMenuItem>
+
+          <AppDropdownMenuItem
+            onClick={() => void onArchive(thread)}
+            className="gap-2 px-2 py-1.5"
+          >
+            <Archive className="size-3.5" />
+            <span>{t("sidebar.archiveThread")}</span>
+          </AppDropdownMenuItem>
+        </DropdownMenuGroup>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuGroup>
+          <AppDropdownMenuItem
+            data-testid="sidebar-export-markdown"
+            onClick={() => void onExport(thread, "markdown")}
+            className="gap-2 px-2 py-1.5"
+          >
+            <FileText className="size-3.5" />
+            <span>{t("sidebar.exportMarkdown")}</span>
+          </AppDropdownMenuItem>
+
+          <AppDropdownMenuItem
+            data-testid="sidebar-export-json"
+            onClick={() => void onExport(thread, "json")}
+            className="gap-2 px-2 py-1.5"
+          >
+            <FileCode2 className="size-3.5" />
+            <span>{t("sidebar.exportJson")}</span>
+          </AppDropdownMenuItem>
+        </DropdownMenuGroup>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuGroup>
+          <AppDropdownMenuItem
+            variant="destructive"
+            onClick={() => onRequestDelete(thread)}
+            className="gap-2 px-2 py-1.5"
+          >
+            <Trash2 className="size-3.5" />
+            <span>{t("sidebar.deleteThread")}</span>
+          </AppDropdownMenuItem>
+        </DropdownMenuGroup>
+      </AppDropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 // Displays a single sidebar session item with inline rename and context/overflow action menu.
 export function SidebarThreadRow({
   thread,
@@ -243,32 +553,18 @@ export function SidebarThreadRow({
 
   if (editing) {
     return (
-      <div className="flex flex-col gap-1 px-1 py-0.5">
-        <Input
-          ref={inputRef}
-          type="text"
-          value={draftTitle}
-          maxLength={MAX_THREAD_TITLE_CHARS + 20}
-          disabled={savingRename}
-          aria-label={t("sidebar.renameInputLabel")}
-          aria-invalid={renameError !== null}
-          onChange={(event) => {
-            setDraftTitle(event.target.value);
-            if (renameError) setRenameError(null);
-          }}
-          onKeyDown={handleRenameKeyDown}
-          onBlur={() => void commitRename(true)}
-          className={cn(
-            "h-7 w-full min-w-0 rounded-md border bg-input px-2 text-sm text-foreground md:text-sm focus-visible:ring-1",
-            renameError
-              ? "border-destructive focus-visible:ring-destructive"
-              : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
-          )}
-        />
-        {renameError && (
-          <span className="px-1 text-xs text-destructive">{renameError}</span>
-        )}
-      </div>
+      <SidebarThreadRenameInput
+        inputRef={inputRef}
+        draftTitle={draftTitle}
+        savingRename={savingRename}
+        renameError={renameError}
+        onChangeTitle={(value) => {
+          setDraftTitle(value);
+          if (renameError) setRenameError(null);
+        }}
+        onKeyDown={handleRenameKeyDown}
+        onBlur={() => void commitRename(true)}
+      />
     );
   }
 
@@ -287,29 +583,10 @@ export function SidebarThreadRow({
         className="flex h-full min-w-0 flex-1 items-center gap-2 text-left text-base font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
-          {liveStatus !== "idle" ? (
-            (() => {
-              const indicator = LIVE_STATUS_INDICATOR[liveStatus];
-              const label = t(indicator.labelKey);
-              return (
-                <span
-                  role="img"
-                  data-testid={`thread-status-dot-${liveStatus}`}
-                  aria-label={label}
-                  title={label}
-                  className={cn(
-                    "size-2 shrink-0 rounded-full",
-                    indicator.dotClassName,
-                  )}
-                />
-              );
-            })()
-          ) : isPinned ? (
-            <Pin
-              aria-label={t("sidebar.pinnedBadge")}
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
-          ) : null}
+          <SidebarThreadLeadingIcon
+            liveStatus={liveStatus}
+            isPinned={isPinned}
+          />
         </span>
         <span
           ref={titleRef}
@@ -336,175 +613,21 @@ export function SidebarThreadRow({
           {formatRelativeTime(thread.updatedAt, locale)}
         </span>
 
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("sidebar.threadMoreActions")}
-                onClick={(event) => event.stopPropagation()}
-                className={cn(
-                  "absolute right-0 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
-                  menuOpen
-                    ? "opacity-100"
-                    : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100",
-                )}
-              />
-            }
-          >
-            <MoreHorizontal className="size-3.5" />
-          </DropdownMenuTrigger>
-
-          <AppDropdownMenuContent
-            align="end"
-            side="bottom"
-            sideOffset={4}
-            className="w-48"
-          >
-            <DropdownMenuGroup>
-              <AppDropdownMenuItem
-                onClick={beginRename}
-                className="gap-2 px-2 py-1.5"
-              >
-                <Pencil className="size-3.5" />
-                <span>{t("sidebar.renameThread")}</span>
-              </AppDropdownMenuItem>
-
-              {onFork &&
-                (isGitRepo &&
-                !isForking &&
-                (forkAvailability?.allowed ?? true) ? (
-                  <DropdownMenuSub>
-                    <AppDropdownMenuSubTrigger
-                      data-testid="sidebar-fork-submenu-trigger"
-                      className="gap-2 px-2 py-1.5"
-                    >
-                      <GitFork className="size-3.5" />
-                      <span>{t("sidebar.forkThread")}</span>
-                    </AppDropdownMenuSubTrigger>
-                    <AppDropdownMenuSubContent
-                      data-testid="sidebar-fork-submenu"
-                      className="w-60"
-                    >
-                      <AppDropdownMenuItem
-                        data-testid="sidebar-fork-current-root"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          void onFork(thread, "current_root");
-                        }}
-                        className="gap-2 px-2 py-1.5"
-                      >
-                        <FolderOpen className="size-3.5 shrink-0" />
-                        <span>{t("thread.forkTargetCurrentRoot")}</span>
-                      </AppDropdownMenuItem>
-                      <AppDropdownMenuItem
-                        data-testid="sidebar-fork-new-worktree"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          void onFork(thread, "new_worktree");
-                        }}
-                        className="gap-2 px-2 py-1.5"
-                      >
-                        <FolderGit2 className="size-3.5 shrink-0" />
-                        <span>{t("thread.forkTargetNewWorktree")}</span>
-                      </AppDropdownMenuItem>
-                    </AppDropdownMenuSubContent>
-                  </DropdownMenuSub>
-                ) : (
-                  <AppDropdownMenuItem
-                    data-testid="sidebar-fork-thread"
-                    disabled={isForking || !(forkAvailability?.allowed ?? true)}
-                    title={
-                      forkAvailability?.disabledReasonKey
-                        ? t(forkAvailability.disabledReasonKey)
-                        : undefined
-                    }
-                    onClick={() => {
-                      if (isForking || !(forkAvailability?.allowed ?? true)) {
-                        return;
-                      }
-                      setMenuOpen(false);
-                      void onFork(thread, "current_root");
-                    }}
-                    className="gap-2 px-2 py-1.5"
-                  >
-                    {isForking ? (
-                      <Spinner className="size-3.5" />
-                    ) : (
-                      <GitFork className="size-3.5" />
-                    )}
-                    <span>
-                      {isForking
-                        ? t("sidebar.forkThreadCreating")
-                        : t("sidebar.forkThread")}
-                    </span>
-                  </AppDropdownMenuItem>
-                ))}
-
-              <AppDropdownMenuItem
-                onClick={() => void onTogglePin(thread, !isPinned)}
-                className="gap-2 px-2 py-1.5"
-              >
-                {isPinned ? (
-                  <>
-                    <PinOff className="size-3.5" />
-                    <span>{t("sidebar.unpinThread")}</span>
-                  </>
-                ) : (
-                  <>
-                    <Pin className="size-3.5" />
-                    <span>{t("sidebar.pinThread")}</span>
-                  </>
-                )}
-              </AppDropdownMenuItem>
-
-              <AppDropdownMenuItem
-                onClick={() => void onArchive(thread)}
-                className="gap-2 px-2 py-1.5"
-              >
-                <Archive className="size-3.5" />
-                <span>{t("sidebar.archiveThread")}</span>
-              </AppDropdownMenuItem>
-            </DropdownMenuGroup>
-
-            <DropdownMenuSeparator />
-
-            <DropdownMenuGroup>
-              <AppDropdownMenuItem
-                data-testid="sidebar-export-markdown"
-                onClick={() => void onExport(thread, "markdown")}
-                className="gap-2 px-2 py-1.5"
-              >
-                <FileText className="size-3.5" />
-                <span>{t("sidebar.exportMarkdown")}</span>
-              </AppDropdownMenuItem>
-
-              <AppDropdownMenuItem
-                data-testid="sidebar-export-json"
-                onClick={() => void onExport(thread, "json")}
-                className="gap-2 px-2 py-1.5"
-              >
-                <FileCode2 className="size-3.5" />
-                <span>{t("sidebar.exportJson")}</span>
-              </AppDropdownMenuItem>
-            </DropdownMenuGroup>
-
-            <DropdownMenuSeparator />
-
-            <DropdownMenuGroup>
-              <AppDropdownMenuItem
-                variant="destructive"
-                onClick={() => onRequestDelete(thread)}
-                className="gap-2 px-2 py-1.5"
-              >
-                <Trash2 className="size-3.5" />
-                <span>{t("sidebar.deleteThread")}</span>
-              </AppDropdownMenuItem>
-            </DropdownMenuGroup>
-          </AppDropdownMenuContent>
-        </DropdownMenu>
+        <SidebarThreadActionMenu
+          thread={thread}
+          isPinned={isPinned}
+          menuOpen={menuOpen}
+          onMenuOpenChange={setMenuOpen}
+          isGitRepo={isGitRepo}
+          forkAvailability={forkAvailability}
+          isForking={isForking}
+          onBeginRename={beginRename}
+          onFork={onFork}
+          onTogglePin={onTogglePin}
+          onArchive={onArchive}
+          onExport={onExport}
+          onRequestDelete={onRequestDelete}
+        />
       </div>
     </div>
   );

@@ -5,7 +5,11 @@
  * rescue CTA entry, and commits switches atomically (with active-subagent confirmation) before `sendTurn`.
  */
 
-import type { ProviderSettings, Thread } from "@pamu/contracts";
+import type {
+  ProviderInstanceConfig,
+  ProviderSettings,
+  Thread,
+} from "@pamu/contracts";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -48,6 +52,176 @@ export interface ThreadProviderSwitchBinding {
   runWithCommittedSwitch: (sendAction: () => Promise<void>) => Promise<void>;
 }
 
+// Projects enabled provider instances into switch picker options.
+function buildProviderSwitchOptions(
+  providerInstancesRecord: Record<string, ProviderInstanceConfig>,
+): ProviderInstanceSwitchOption[] {
+  return Object.values(providerInstancesRecord)
+    .filter((instance) => instance.enabled)
+    .map((instance) => ({
+      instanceId: instance.id,
+      displayName: instance.displayName,
+      provider: instance.driver,
+      dotClass: resolveAccentDotClass(instance.accentColor),
+      defaultModelId: instance.lastModelId,
+    }));
+}
+
+// Resolves effective provider settings for the composer while a staged switch draft is active.
+function resolveEffectiveProviderSettings(
+  draft: PendingProviderSwitchDraft | null,
+  targetConfig: ProviderInstanceConfig | null,
+  threadProvider: ProviderSettings,
+): ProviderSettings {
+  if (!draft) return threadProvider;
+  if (targetConfig) {
+    return buildInstanceProviderSettings(targetConfig);
+  }
+  return {
+    provider: draft.targetProvider,
+    instanceId: draft.targetInstanceId,
+    executablePath: null,
+    serverUrl: null,
+    driverConfig: null,
+  };
+}
+
+// Converts a picker option into the store's target switch descriptor.
+function toSwitchTarget(option: ProviderInstanceSwitchOption) {
+  return {
+    instanceId: option.instanceId,
+    displayName: option.displayName,
+    provider: option.provider,
+    defaultModelId: option.defaultModelId ?? null,
+  };
+}
+
+// Projects switch picker control props when switching is permitted and at least one instance is enabled.
+function buildProviderSwitcherControl(params: {
+  isArchived: boolean;
+  switchOptions: ProviderInstanceSwitchOption[];
+  effectiveInstanceId: string;
+  switchBlockedByActivity: boolean;
+  disabledReason: string | null;
+  onSelectInstance: (option: ProviderInstanceSwitchOption) => void;
+}): ProviderInstanceSwitchControl | undefined {
+  if (params.isArchived || params.switchOptions.length === 0) return undefined;
+  return {
+    currentInstanceId: params.effectiveInstanceId,
+    options: params.switchOptions,
+    disabled: params.switchBlockedByActivity,
+    disabledReason: params.disabledReason,
+    onSelectInstance: params.onSelectInstance,
+  };
+}
+
+// Selects one thread's staged switch draft and action dispatchers from `useProviderSwitchStore`.
+function useProviderSwitchStoreBinding(threadId: string) {
+  const draft = useProviderSwitchStore(
+    (state) => state.draftsByThread[threadId] ?? null,
+  );
+  const startSwitch = useProviderSwitchStore((state) => state.startSwitch);
+  const setCarryContext = useProviderSwitchStore(
+    (state) => state.setCarryContext,
+  );
+  const setTargetExecutionSettings = useProviderSwitchStore(
+    (state) => state.setTargetExecutionSettings,
+  );
+  const cancelSwitch = useProviderSwitchStore((state) => state.cancelSwitch);
+  const commitSwitch = useProviderSwitchStore((state) => state.commitSwitch);
+  return {
+    draft,
+    startSwitch,
+    setCarryContext,
+    setTargetExecutionSettings,
+    cancelSwitch,
+    commitSwitch,
+  };
+}
+
+// Creates memoized interaction and commit handlers for staged cross-provider switching.
+function useProviderSwitchCallbacks(params: {
+  threadId: string;
+  currentInstanceId: string;
+  isInstanceDeleted: boolean;
+  draft: PendingProviderSwitchDraft | null;
+  switchOptions: readonly ProviderInstanceSwitchOption[];
+  startSwitch: ReturnType<typeof useProviderSwitchStoreBinding>["startSwitch"];
+  setTargetExecutionSettings: ReturnType<
+    typeof useProviderSwitchStoreBinding
+  >["setTargetExecutionSettings"];
+  cancelSwitch: ReturnType<
+    typeof useProviderSwitchStoreBinding
+  >["cancelSwitch"];
+  commitSwitch: ReturnType<
+    typeof useProviderSwitchStoreBinding
+  >["commitSwitch"];
+}) {
+  const {
+    threadId,
+    currentInstanceId,
+    isInstanceDeleted,
+    draft,
+    switchOptions,
+    startSwitch,
+    setTargetExecutionSettings,
+    cancelSwitch,
+    commitSwitch,
+  } = params;
+
+  const handleSelectInstance = useCallback(
+    (option: ProviderInstanceSwitchOption) => {
+      if (option.instanceId === currentInstanceId && !isInstanceDeleted) {
+        cancelSwitch(threadId);
+        return;
+      }
+      void startSwitch(threadId, toSwitchTarget(option), {
+        isRepairMode: isInstanceDeleted,
+      });
+    },
+    [cancelSwitch, currentInstanceId, isInstanceDeleted, startSwitch, threadId],
+  );
+
+  const startRepairSwitch = useCallback(() => {
+    const candidate = switchOptions[0];
+    if (candidate) {
+      void startSwitch(threadId, toSwitchTarget(candidate), {
+        isRepairMode: true,
+      });
+    }
+  }, [startSwitch, switchOptions, threadId]);
+
+  const handleExecutionSettingsOverride = useCallback(
+    (next: { modelId: string | null; reasoningEffort: string | null }) => {
+      if (!draft) return false;
+      setTargetExecutionSettings(threadId, next);
+      return true;
+    },
+    [draft, setTargetExecutionSettings, threadId],
+  );
+
+  const runWithCommittedSwitch = useCallback(
+    async (sendAction: () => Promise<void>) => {
+      if (useProviderSwitchStore.getState().draftsByThread[threadId]) {
+        try {
+          await commitSwitch(threadId);
+        } catch {
+          return;
+        }
+      }
+      await sendAction();
+    },
+    [commitSwitch, threadId],
+  );
+
+  return {
+    handleSelectInstance,
+    startRepairSwitch,
+    handleExecutionSettingsOverride,
+    runWithCommittedSwitch,
+  };
+}
+
 // Coordinates staged cross-provider switching, deleted-instance rescue, and atomic pre-send commit.
 export function useThreadProviderSwitch({
   thread,
@@ -59,169 +233,82 @@ export function useThreadProviderSwitch({
   const providerInstancesRecord = useSettingsStore(
     (state) => state.settings.providerInstances,
   );
-  const draft = useProviderSwitchStore(
-    (state) => state.draftsByThread[thread.id] ?? null,
-  );
-  const startSwitch = useProviderSwitchStore((state) => state.startSwitch);
-  const setCarryContext = useProviderSwitchStore(
-    (state) => state.setCarryContext,
-  );
-  const setTargetExecutionSettings = useProviderSwitchStore(
-    (state) => state.setTargetExecutionSettings,
-  );
-  const cancelSwitch = useProviderSwitchStore((state) => state.cancelSwitch);
-  const commitSwitch = useProviderSwitchStore((state) => state.commitSwitch);
+  const {
+    draft,
+    startSwitch,
+    setCarryContext,
+    setTargetExecutionSettings,
+    cancelSwitch,
+    commitSwitch,
+  } = useProviderSwitchStoreBinding(thread.id);
 
-  const enabledInstances = useMemo(
-    () =>
-      Object.values(providerInstancesRecord).filter(
-        (instance) => instance.enabled,
-      ),
+  const switchOptions = useMemo(
+    () => buildProviderSwitchOptions(providerInstancesRecord),
     [providerInstancesRecord],
   );
-
-  const switchOptions = useMemo<ProviderInstanceSwitchOption[]>(
-    () =>
-      enabledInstances.map((instance) => ({
-        instanceId: instance.id,
-        displayName: instance.displayName,
-        provider: instance.driver,
-        dotClass: resolveAccentDotClass(instance.accentColor),
-        defaultModelId: instance.lastModelId,
-      })),
-    [enabledInstances],
-  );
-
   const currentInstanceId = thread.instanceId ?? thread.provider.provider;
   const effectiveInstanceId = draft?.targetInstanceId ?? currentInstanceId;
-
   const targetConfig = draft
     ? (providerInstancesRecord[draft.targetInstanceId] ?? null)
     : null;
-  const effectiveProviderSettings = useMemo(() => {
-    if (!draft) return thread.provider;
-    if (targetConfig) {
-      return buildInstanceProviderSettings(targetConfig);
-    }
-    return {
-      provider: draft.targetProvider,
-      instanceId: draft.targetInstanceId,
-      executablePath: null,
-      serverUrl: null,
-      driverConfig: null,
-    };
-  }, [draft, targetConfig, thread.provider]);
-
-  const effectiveProviderLabel =
-    draft?.targetDisplayName ??
-    thread.instanceDisplayName?.trim() ??
-    thread.provider.provider;
-  const effectiveModelId = draft ? draft.targetModelId : thread.modelId;
-  const effectiveReasoningEffort = draft
-    ? draft.targetReasoningEffort
-    : thread.reasoningEffort;
-
-  // Stages or clears a switch draft when the user picks an instance in `ModelPickerPopover`.
-  const handleSelectInstance = useCallback(
-    (option: ProviderInstanceSwitchOption) => {
-      if (option.instanceId === currentInstanceId && !isInstanceDeleted) {
-        cancelSwitch(thread.id);
-        return;
-      }
-      void startSwitch(
-        thread.id,
-        {
-          instanceId: option.instanceId,
-          displayName: option.displayName,
-          provider: option.provider,
-          defaultModelId: option.defaultModelId ?? null,
-        },
-        { isRepairMode: isInstanceDeleted },
-      );
-    },
-    [
-      cancelSwitch,
-      currentInstanceId,
-      isInstanceDeleted,
-      startSwitch,
-      thread.id,
-    ],
+  const effectiveProviderSettings = useMemo(
+    () =>
+      resolveEffectiveProviderSettings(draft, targetConfig, thread.provider),
+    [draft, targetConfig, thread.provider],
   );
 
-  const providerSwitcher = useMemo<
-    ProviderInstanceSwitchControl | undefined
-  >(() => {
-    if (isArchived || switchOptions.length === 0) return undefined;
-    return {
-      currentInstanceId: effectiveInstanceId,
-      options: switchOptions,
-      disabled: switchBlockedByActivity,
-      disabledReason: switchBlockedByActivity
-        ? t("providerSwitch.switchBlockedActiveTurn")
-        : null,
-      onSelectInstance: handleSelectInstance,
-    };
-  }, [
-    effectiveInstanceId,
+  const {
     handleSelectInstance,
-    isArchived,
-    switchBlockedByActivity,
+    startRepairSwitch,
+    handleExecutionSettingsOverride,
+    runWithCommittedSwitch,
+  } = useProviderSwitchCallbacks({
+    threadId: thread.id,
+    currentInstanceId,
+    isInstanceDeleted,
+    draft,
     switchOptions,
-    t,
-  ]);
+    startSwitch,
+    setTargetExecutionSettings,
+    cancelSwitch,
+    commitSwitch,
+  });
 
-  // Starts rescue mode for a deleted-instance thread targeting the first enabled provider instance.
-  const startRepairSwitch = useCallback(() => {
-    const candidate = switchOptions[0];
-    if (!candidate) return;
-    void startSwitch(
-      thread.id,
-      {
-        instanceId: candidate.instanceId,
-        displayName: candidate.displayName,
-        provider: candidate.provider,
-        defaultModelId: candidate.defaultModelId ?? null,
-      },
-      { isRepairMode: true },
-    );
-  }, [startSwitch, switchOptions, thread.id]);
-
-  // Redirects model/effort selections to the staged draft while a provider switch is pending.
-  const handleExecutionSettingsOverride = useCallback(
-    (next: { modelId: string | null; reasoningEffort: string | null }) => {
-      if (!draft) return false;
-      setTargetExecutionSettings(thread.id, next);
-      return true;
-    },
-    [draft, setTargetExecutionSettings, thread.id],
-  );
-
-  // Commits any pending provider switch immediately before dispatching `sendAction`.
-  const runWithCommittedSwitch = useCallback(
-    async (sendAction: () => Promise<void>) => {
-      const activeDraft =
-        useProviderSwitchStore.getState().draftsByThread[thread.id];
-      if (!activeDraft) {
-        await sendAction();
-        return;
-      }
-      try {
-        await commitSwitch(thread.id);
-      } catch {
-        return;
-      }
-      await sendAction();
-    },
-    [commitSwitch, thread.id],
+  const disabledReason = switchBlockedByActivity
+    ? t("providerSwitch.switchBlockedActiveTurn")
+    : null;
+  const providerSwitcher = useMemo(
+    () =>
+      buildProviderSwitcherControl({
+        isArchived,
+        switchOptions,
+        effectiveInstanceId,
+        switchBlockedByActivity,
+        disabledReason,
+        onSelectInstance: handleSelectInstance,
+      }),
+    [
+      disabledReason,
+      effectiveInstanceId,
+      handleSelectInstance,
+      isArchived,
+      switchBlockedByActivity,
+      switchOptions,
+    ],
   );
 
   return {
     draft,
     effectiveInstanceId,
     effectiveProviderSettings,
-    effectiveProviderLabel,
-    effectiveModelId,
-    effectiveReasoningEffort,
+    effectiveProviderLabel:
+      draft?.targetDisplayName ??
+      thread.instanceDisplayName?.trim() ??
+      thread.provider.provider,
+    effectiveModelId: draft ? draft.targetModelId : thread.modelId,
+    effectiveReasoningEffort: draft
+      ? draft.targetReasoningEffort
+      : thread.reasoningEffort,
     providerSwitcher,
     canStartRepairSwitch:
       isInstanceDeleted && !isArchived && switchOptions.length > 0 && !draft,

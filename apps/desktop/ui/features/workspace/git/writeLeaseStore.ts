@@ -43,6 +43,10 @@ export interface CreateWorkspaceWriteLeaseStoreOptions {
   > | null;
 }
 
+type ProjectionStoreRef = StoreApi<
+  Pick<ThreadProjectionStoreState, "projections">
+> | null;
+
 const INITIAL_WRITE_LEASE_STATE: WorkspaceWriteLeaseDataState = {
   executionRoot: null,
   activeMutatingTurn: false,
@@ -64,63 +68,67 @@ function computeBusy(state: {
   );
 }
 
-// Creates a reactive write-lease store optionally subscribed to `threadProjectionStore`.
-export function createWorkspaceWriteLeaseStore(
-  options: CreateWorkspaceWriteLeaseStoreOptions = {},
+// Builds the execution-root binding action that recomputes live turn occupancy for the exact directory.
+function createBindExecutionRootAction(
+  set: StoreApi<WorkspaceWriteLeaseStoreState>["setState"],
+  get: StoreApi<WorkspaceWriteLeaseStoreState>["getState"],
+  projectionStore: ProjectionStoreRef,
+): WorkspaceWriteLeaseStoreState["bindExecutionRoot"] {
+  return (executionRoot) => {
+    const current = get();
+    const rootChanged =
+      current.executionRoot?.rootKey !== executionRoot?.rootKey;
+    const nextSnapshotBusy = rootChanged
+      ? false
+      : current.snapshotWriteLeaseBusy;
+    const nextMutationBlocked = rootChanged
+      ? false
+      : current.mutationWriteLeaseBlocked;
+    const nextActiveTurn = projectionStore
+      ? hasActiveMutatingTurnForExecutionRoot(
+          projectionStore.getState().projections,
+          executionRoot,
+        )
+      : rootChanged
+        ? false
+        : current.activeMutatingTurn;
+    const nextBusy = computeBusy({
+      activeMutatingTurn: nextActiveTurn,
+      snapshotWriteLeaseBusy: nextSnapshotBusy,
+      mutationWriteLeaseBlocked: nextMutationBlocked,
+    });
+
+    if (
+      !rootChanged &&
+      current.executionRoot === executionRoot &&
+      current.activeMutatingTurn === nextActiveTurn &&
+      current.snapshotWriteLeaseBusy === nextSnapshotBusy &&
+      current.mutationWriteLeaseBlocked === nextMutationBlocked &&
+      current.writeLeaseBusy === nextBusy
+    ) {
+      return;
+    }
+
+    set({
+      executionRoot,
+      activeMutatingTurn: nextActiveTurn,
+      snapshotWriteLeaseBusy: nextSnapshotBusy,
+      mutationWriteLeaseBlocked: nextMutationBlocked,
+      writeLeaseBusy: nextBusy,
+    });
+  };
+}
+
+// Builds projection, snapshot, rejection-latch, and snapshot-reset sync actions for write-lease state.
+function createLeaseSyncActions(
+  set: StoreApi<WorkspaceWriteLeaseStoreState>["setState"],
+  get: StoreApi<WorkspaceWriteLeaseStoreState>["getState"],
 ) {
-  const projectionStore = options.projectionStore ?? null;
-  let unsubscribeProjections: (() => void) | null = null;
-
-  const store = createStore<WorkspaceWriteLeaseStoreState>((set, get) => ({
-    ...INITIAL_WRITE_LEASE_STATE,
-
-    // Binds the active execution root and recomputes live turn occupancy for that exact physical directory.
-    bindExecutionRoot: (executionRoot) => {
-      const current = get();
-      const rootChanged =
-        current.executionRoot?.rootKey !== executionRoot?.rootKey;
-      const nextSnapshotBusy = rootChanged
-        ? false
-        : current.snapshotWriteLeaseBusy;
-      const nextMutationBlocked = rootChanged
-        ? false
-        : current.mutationWriteLeaseBlocked;
-      const nextActiveTurn = projectionStore
-        ? hasActiveMutatingTurnForExecutionRoot(
-            projectionStore.getState().projections,
-            executionRoot,
-          )
-        : rootChanged
-          ? false
-          : current.activeMutatingTurn;
-      const nextBusy = computeBusy({
-        activeMutatingTurn: nextActiveTurn,
-        snapshotWriteLeaseBusy: nextSnapshotBusy,
-        mutationWriteLeaseBlocked: nextMutationBlocked,
-      });
-
-      if (
-        !rootChanged &&
-        current.executionRoot === executionRoot &&
-        current.activeMutatingTurn === nextActiveTurn &&
-        current.snapshotWriteLeaseBusy === nextSnapshotBusy &&
-        current.mutationWriteLeaseBlocked === nextMutationBlocked &&
-        current.writeLeaseBusy === nextBusy
-      ) {
-        return;
-      }
-
-      set({
-        executionRoot,
-        activeMutatingTurn: nextActiveTurn,
-        snapshotWriteLeaseBusy: nextSnapshotBusy,
-        mutationWriteLeaseBlocked: nextMutationBlocked,
-        writeLeaseBusy: nextBusy,
-      });
-    },
-
+  return {
     // Recomputes active mutating turn occupancy from an explicit projection snapshot.
-    syncProjections: (projections) => {
+    syncProjections: (
+      projections: Readonly<Record<string, ThreadProjection>>,
+    ) => {
       const current = get();
       const nextActiveTurn = hasActiveMutatingTurnForExecutionRoot(
         projections,
@@ -151,7 +159,7 @@ export function createWorkspaceWriteLeaseStore(
     },
 
     // Syncs backend Git status write-lease state, clearing stale rejection flags once host reports free.
-    syncFromSnapshot: (snapshotBusy) => {
+    syncFromSnapshot: (snapshotBusy: boolean) => {
       const current = get();
       const nextMutationBlocked = snapshotBusy
         ? current.mutationWriteLeaseBlocked
@@ -176,7 +184,7 @@ export function createWorkspaceWriteLeaseStore(
     },
 
     // Records or clears a transient host rejection caused by an active write lease.
-    markMutationBlocked: (blocked) => {
+    markMutationBlocked: (blocked: boolean) => {
       const current = get();
       const nextBusy = computeBusy({
         activeMutatingTurn: current.activeMutatingTurn,
@@ -216,6 +224,20 @@ export function createWorkspaceWriteLeaseStore(
         writeLeaseBusy: nextBusy,
       });
     },
+  };
+}
+
+// Creates a reactive write-lease store optionally subscribed to `threadProjectionStore`.
+export function createWorkspaceWriteLeaseStore(
+  options: CreateWorkspaceWriteLeaseStoreOptions = {},
+) {
+  const projectionStore = options.projectionStore ?? null;
+  let unsubscribeProjections: (() => void) | null = null;
+
+  const store = createStore<WorkspaceWriteLeaseStoreState>((set, get) => ({
+    ...INITIAL_WRITE_LEASE_STATE,
+    bindExecutionRoot: createBindExecutionRootAction(set, get, projectionStore),
+    ...createLeaseSyncActions(set, get),
 
     // Detaches the live projection subscription (primarily for test cleanup).
     dispose: () => {

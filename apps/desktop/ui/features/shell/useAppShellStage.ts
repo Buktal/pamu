@@ -32,7 +32,60 @@ import {
   useThreadNavigationStore,
 } from "@/state";
 import { useShellRuntime } from "./lifecycle";
-import { useNarrowViewportAutoCollapse } from "./ShellSidebarFrame";
+import { useNarrowViewportAutoCollapse } from "./useNarrowViewportAutoCollapse";
+
+// Indexes provider capabilities by instance identifier for quick stage lookup.
+function buildProviderCapabilitiesMap(
+  instances: ReturnType<typeof useProviderInstances>["instances"],
+): Readonly<Record<string, ProviderCapabilities>> {
+  const map: Record<string, ProviderCapabilities> = {};
+  for (const entry of instances) {
+    map[entry.instance.id] = entry.capabilities;
+  }
+  return map;
+}
+
+// Resolves the thread-bound workspace and fallback side-pane workspace for the active stage.
+function resolveStageWorkspaces(
+  workspaces: readonly Workspace[],
+  activeThread: Thread | null,
+  activeWorkspaceId: string | null,
+): {
+  activeThreadWorkspace: Workspace | null;
+  activeSidePaneWorkspace: Workspace | null;
+} {
+  const activeThreadWorkspace: Workspace | null = activeThread
+    ? (workspaces.find(
+        (ws) =>
+          ws.id === activeThread.workspaceId ||
+          ws.path === activeThread.workspace,
+      ) ?? null)
+    : null;
+  const activeSidePaneWorkspace: Workspace | null =
+    activeThreadWorkspace ??
+    workspaces.find((ws) => ws.id === activeWorkspaceId) ??
+    null;
+  return { activeThreadWorkspace, activeSidePaneWorkspace };
+}
+
+// Wraps terminal drawer toggling with fresh refs so keyboard/menu callbacks stay referentially stable.
+function useStageTerminalToggle(
+  activeExecutionRoot: ReturnType<typeof deriveExecutionRootContext>,
+  canShowSidePane: boolean,
+) {
+  const toggleTerminalDrawer = useTerminalStore(
+    (state) => state.toggleDrawerForRoot,
+  );
+  const activeExecutionRootRef = useRef(activeExecutionRoot);
+  activeExecutionRootRef.current = activeExecutionRoot;
+  const canShowTerminalRef = useRef(canShowSidePane);
+  canShowTerminalRef.current = canShowSidePane;
+
+  return useCallback(() => {
+    if (!canShowTerminalRef.current) return;
+    void toggleTerminalDrawer(activeExecutionRootRef.current);
+  }, [toggleTerminalDrawer]);
+}
 
 // Derives first-launch onboarding engagement state from hydrated settings and provider readiness.
 function useShellOnboardingState(
@@ -120,9 +173,6 @@ export function useAppShellStage() {
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
   const terminalDrawerOpen = useTerminalStore((state) => state.drawerOpen);
-  const toggleTerminalDrawer = useTerminalStore(
-    (state) => state.toggleDrawerForRoot,
-  );
   const threadSearchOpen = useThreadNavigationStore(
     (state) => state.searchOpen,
   );
@@ -137,15 +187,10 @@ export function useAppShellStage() {
   useActiveWorkspaceSync(workspaces);
 
   const { instances, orderedConfigs, readinessMap } = useProviderInstances();
-  const providerCapabilitiesByInstance = useMemo<
-    Readonly<Record<string, ProviderCapabilities>>
-  >(() => {
-    const map: Record<string, ProviderCapabilities> = {};
-    for (const entry of instances) {
-      map[entry.instance.id] = entry.capabilities;
-    }
-    return map;
-  }, [instances]);
+  const providerCapabilitiesByInstance = useMemo(
+    () => buildProviderCapabilitiesMap(instances),
+    [instances],
+  );
 
   const { initialProbing, onboardingEngaged, showOnboarding } =
     useShellOnboardingState(
@@ -169,18 +214,8 @@ export function useAppShellStage() {
     showOnboarding,
     activeThread,
   );
-
-  const activeThreadWorkspace: Workspace | null = activeThread
-    ? (workspaces.find(
-        (ws) =>
-          ws.id === activeThread.workspaceId ||
-          ws.path === activeThread.workspace,
-      ) ?? null)
-    : null;
-  const activeSidePaneWorkspace: Workspace | null =
-    activeThreadWorkspace ??
-    workspaces.find((ws) => ws.id === activeWorkspaceId) ??
-    null;
+  const { activeThreadWorkspace, activeSidePaneWorkspace } =
+    resolveStageWorkspaces(workspaces, activeThread, activeWorkspaceId);
 
   const activeExecutionRoot = useMemo(
     () =>
@@ -190,17 +225,10 @@ export function useAppShellStage() {
       }),
     [activeSidePaneWorkspace, projection.projectedActiveThread],
   );
-
-  const activeExecutionRootRef = useRef(activeExecutionRoot);
-  activeExecutionRootRef.current = activeExecutionRoot;
-  const canShowTerminalRef = useRef(canShowSidePane);
-  canShowTerminalRef.current = canShowSidePane;
-
-  // Toggles the bottom integrated terminal drawer for the active execution root.
-  const handleToggleTerminal = useCallback(() => {
-    if (!canShowTerminalRef.current) return;
-    void toggleTerminalDrawer(activeExecutionRootRef.current);
-  }, [toggleTerminalDrawer]);
+  const handleToggleTerminal = useStageTerminalToggle(
+    activeExecutionRoot,
+    canShowSidePane,
+  );
 
   useShellRuntime({
     activeExecutionRoot,

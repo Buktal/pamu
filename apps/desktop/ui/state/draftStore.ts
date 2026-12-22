@@ -6,15 +6,11 @@
  * truncation so surrogate pairs and CJK characters are never corrupted.
  */
 
-import {
-  COMPOSER_DRAFT_MAX_BYTES,
-  MAX_COMPOSER_DRAFTS,
-  type WorkspaceReference,
-} from "@pamu/contracts";
+import { MAX_COMPOSER_DRAFTS, type WorkspaceReference } from "@pamu/contracts";
 import { debounce } from "es-toolkit";
 import { LRUCache } from "lru-cache";
 import { z } from "zod";
-import { create } from "zustand";
+import { create, type StoreApi } from "zustand";
 import {
   deleteComposerDraft,
   getComposerDraft,
@@ -22,13 +18,36 @@ import {
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { isDesktopHost } from "@/agent/shell";
+import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
 import {
-  MAX_CACHED_THREADS,
-  upsertLruRecord,
+  type BoundedDraftState,
+  type ComposerRichDraft,
+  type ComposerRichDraftPayload,
+  clearDraftTruncatedNotice,
+  type DraftTruncationResult,
+  MAX_THREAD_DRAFT_BYTES,
+  MAX_THREAD_DRAFTS,
+  removeBoundedDraft,
+  truncateDraftToUtf8ByteLimit,
+  upsertBoundedDraft,
   utf8ByteLength,
-} from "@/lib/utils";
+} from "./draftBounds";
 import { useNavigationStore } from "./navigationStore";
 import { appToast, extractPlainErrorMessage } from "./toast";
+
+export {
+  type BoundedDraftState,
+  type ComposerRichDraft,
+  type ComposerRichDraftPayload,
+  clearDraftTruncatedNotice,
+  type DraftTruncationResult,
+  MAX_THREAD_DRAFT_BYTES,
+  MAX_THREAD_DRAFTS,
+  removeBoundedDraft,
+  truncateDraftToUtf8ByteLimit,
+  upsertBoundedDraft,
+  utf8ByteLength,
+};
 
 const WorkspaceReferenceSchema = z.object({
   relativePath: z.string(),
@@ -221,34 +240,6 @@ function scheduleDraftPersistence(
   persister(text, richDraft);
 }
 
-export { utf8ByteLength };
-
-/** Maximum number of threads whose unsent composer drafts are retained simultaneously in memory. */
-export const MAX_THREAD_DRAFTS = MAX_COMPOSER_DRAFTS;
-
-/** Maximum UTF-8 byte length allowed for one thread's composer draft (256 KiB). */
-export const MAX_THREAD_DRAFT_BYTES = COMPOSER_DRAFT_MAX_BYTES;
-
-export interface ComposerRichDraft {
-  editorStateJson: string;
-  references: WorkspaceReference[];
-}
-
-export type ComposerRichDraftPayload = ComposerRichDraft;
-
-export interface DraftTruncationResult {
-  text: string;
-  truncated: boolean;
-  byteLength: number;
-}
-
-export interface BoundedDraftState {
-  drafts: Record<string, string>;
-  richDrafts?: Record<string, ComposerRichDraft>;
-  order: string[];
-  truncated: Record<string, true>;
-}
-
 export interface PendingReferenceInsert {
   seq: number;
   reference: WorkspaceReference;
@@ -294,316 +285,254 @@ export interface DraftStoreState {
   reset: () => void;
 }
 
-// Truncates text on a Unicode scalar boundary so its UTF-8 encoding never exceeds maxBytes.
-export function truncateDraftToUtf8ByteLimit(
-  text: string,
-  maxBytes: number = MAX_THREAD_DRAFT_BYTES,
-): DraftTruncationResult {
-  // Each UTF-16 code unit encodes to at most 3 UTF-8 bytes (surrogate pairs take 2 code units -> 4 UTF-8 bytes).
-  if (text.length * 3 <= maxBytes) {
-    return { text, truncated: false, byteLength: utf8ByteLength(text) };
-  }
+type DraftStoreSet = StoreApi<DraftStoreState>["setState"];
 
-  const fullBytes = utf8ByteLength(text);
-  if (fullBytes <= maxBytes) {
-    return { text, truncated: false, byteLength: fullBytes };
-  }
+const INITIAL_DRAFT_STATE = {
+  threadDrafts: {} as Record<string, string>,
+  threadRichDrafts: {} as Record<string, ComposerRichDraft>,
+  threadDraftOrder: [] as string[],
+  threadDraftTruncated: {} as Record<string, true>,
+  threadDraftErrors: {} as Record<string, ThreadDraftError>,
+  threadDraftErrorOrder: [] as string[],
+  threadSendErrors: {} as Record<string, string>,
+  threadSendErrorOrder: [] as string[],
+  composerReferenceTargetCount: 0,
+  pendingReferenceInsert: null as PendingReferenceInsert | null,
+  lastClearedThread: null as ClearedThreadSignal | null,
+};
 
-  let usedBytes = 0;
-  let offset = 0;
-  while (offset < text.length) {
-    const codePoint = text.codePointAt(offset);
-    if (codePoint === undefined) break;
-    const stepUnits = codePoint > 0xffff ? 2 : 1;
-    const charBytes =
-      codePoint <= 0x7f
-        ? 1
-        : codePoint <= 0x7ff
-          ? 2
-          : codePoint <= 0xffff
-            ? 3
-            : 4;
-    if (usedBytes + charBytes > maxBytes) {
-      break;
-    }
-    usedBytes += charBytes;
-    offset += stepUnits;
+// Parses persisted JSON workspace references safely, falling back to an empty list on invalid payloads.
+function parseStoredReferences(
+  referencesJson: string | null | undefined,
+): WorkspaceReference[] {
+  if (!referencesJson) return [];
+  try {
+    const parsed = WorkspaceReferenceListSchema.safeParse(
+      JSON.parse(referencesJson),
+    );
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
   }
-
-  return {
-    text: text.slice(0, offset),
-    truncated: true,
-    byteLength: usedBytes,
-  };
 }
 
-// Upserts one thread's draft (and optional serialized Lexical state) with 256 KiB UTF-8 truncation and 64-thread LRU eviction.
-export function upsertBoundedDraft(
-  state: BoundedDraftState,
+// Updates in-memory bounded draft (64-thread LRU, 256 KiB cap) and debounces SQLite persistence.
+function applyThreadDraftUpdate(
+  set: DraftStoreSet,
   threadId: string,
-  rawDraft: string,
-  maxThreads: number = MAX_THREAD_DRAFTS,
-  maxBytes: number = MAX_THREAD_DRAFT_BYTES,
+  draft: string,
   richDraft?: ComposerRichDraft | null,
-): BoundedDraftState {
-  const hasReferences = Boolean(richDraft && richDraft.references.length > 0);
-  if (rawDraft.length === 0 && !hasReferences) {
-    return removeBoundedDraft(state, threadId);
-  }
-
-  const { text, truncated } = truncateDraftToUtf8ByteLimit(rawDraft, maxBytes);
-  const nextDrafts: Record<string, string> = {
-    ...state.drafts,
-    [threadId]: text,
-  };
-  const nextRichDrafts: Record<string, ComposerRichDraft> = {
-    ...(state.richDrafts ?? {}),
-  };
-  // Retain serialized Lexical JSON (or structured references for remount reconstruction) within the 256 KiB UTF-8 budget.
-  if (
-    !truncated &&
-    richDraft &&
-    (richDraft.editorStateJson.length > 0 || richDraft.references.length > 0) &&
-    utf8ByteLength(richDraft.editorStateJson) <= maxBytes
-  ) {
-    nextRichDrafts[threadId] = {
-      editorStateJson: richDraft.editorStateJson,
-      references: richDraft.references.map((ref) => ({ ...ref })),
+): void {
+  bumpDraftMutationEpoch(threadId);
+  markDraftThreadHydrated(threadId);
+  let persistedText = draft;
+  let persistedRich: ComposerRichDraft | null | undefined = richDraft;
+  set((state) => {
+    const next = upsertBoundedDraft(
+      {
+        drafts: state.threadDrafts,
+        richDrafts: state.threadRichDrafts,
+        order: state.threadDraftOrder,
+        truncated: state.threadDraftTruncated,
+      },
+      threadId,
+      draft,
+      MAX_THREAD_DRAFTS,
+      MAX_THREAD_DRAFT_BYTES,
+      richDraft,
+    );
+    pruneEvictedHydrationKeys(state.threadDraftOrder, next.order);
+    persistedText = next.drafts[threadId] ?? "";
+    persistedRich = next.richDrafts?.[threadId] ?? null;
+    return {
+      threadDrafts: next.drafts,
+      threadRichDrafts: next.richDrafts ?? {},
+      threadDraftOrder: next.order,
+      threadDraftTruncated: next.truncated,
     };
-  } else {
-    delete nextRichDrafts[threadId];
-  }
-
-  const nextOrder = state.order.filter((id) => id !== threadId);
-  nextOrder.push(threadId);
-
-  const nextTruncated: Record<string, true> = { ...state.truncated };
-  if (truncated) {
-    nextTruncated[threadId] = true;
-  } else {
-    delete nextTruncated[threadId];
-  }
-
-  while (nextOrder.length > maxThreads) {
-    const victim = nextOrder.shift();
-    if (victim !== undefined) {
-      delete nextDrafts[victim];
-      delete nextRichDrafts[victim];
-      delete nextTruncated[victim];
-    }
-  }
-
-  return {
-    drafts: nextDrafts,
-    richDrafts: nextRichDrafts,
-    order: nextOrder,
-    truncated: nextTruncated,
-  };
+  });
+  scheduleDraftPersistence(threadId, persistedText, persistedRich);
 }
 
-// Removes a thread's draft, serialized rich state, LRU entry, and truncation notice immediately.
-export function removeBoundedDraft(
-  state: BoundedDraftState,
+// Hydrates one thread's persisted SQLite draft into memory once if no local edit exists yet.
+async function hydratePersistedThreadDraft(
+  set: DraftStoreSet,
   threadId: string,
-): BoundedDraftState {
-  const hasDraft = threadId in state.drafts;
-  const hasRich = Boolean(state.richDrafts && threadId in state.richDrafts);
-  const hasTruncated = threadId in state.truncated;
-  if (!hasDraft && !hasRich && !hasTruncated) {
-    return state;
+): Promise<void> {
+  if (
+    !isDesktopHost() ||
+    hydratedDraftThreads.has(threadId) ||
+    inFlightDraftHydrations.has(threadId)
+  ) {
+    return;
   }
-  const nextDrafts = hasDraft ? { ...state.drafts } : state.drafts;
-  if (hasDraft) delete nextDrafts[threadId];
-  const nextRichDrafts = hasRich
-    ? { ...(state.richDrafts ?? {}) }
-    : state.richDrafts;
-  if (hasRich && nextRichDrafts) delete nextRichDrafts[threadId];
-  const nextTruncated = hasTruncated ? { ...state.truncated } : state.truncated;
-  if (hasTruncated) delete nextTruncated[threadId];
-  return {
-    drafts: nextDrafts,
-    richDrafts: nextRichDrafts,
-    order:
-      hasDraft || hasRich
-        ? state.order.filter((id) => id !== threadId)
-        : state.order,
-    truncated: nextTruncated,
-  };
+  const current = useDraftStore.getState();
+  if (
+    threadId in current.threadDrafts ||
+    threadId in current.threadRichDrafts
+  ) {
+    markDraftThreadHydrated(threadId);
+    return;
+  }
+  const epochBefore = draftMutationEpochs.get(threadId) ?? 0;
+  inFlightDraftHydrations.add(threadId);
+  let stored: Awaited<ReturnType<typeof getComposerDraft>>;
+  try {
+    stored = await getComposerDraft(threadId);
+  } catch (error) {
+    // Transient IPC/SQLite errors must NOT permanently mark the thread hydrated.
+    recordDraftPersistenceFailure(threadId, "errors.loadDraftFailed", error);
+    return;
+  } finally {
+    inFlightDraftHydrations.delete(threadId);
+  }
+  if ((draftMutationEpochs.get(threadId) ?? 0) !== epochBefore) {
+    return;
+  }
+  markDraftThreadHydrated(threadId);
+  useDraftStore.getState().clearThreadDraftError(threadId);
+  if (!stored) return;
+  const latest = useDraftStore.getState();
+  if (threadId in latest.threadDrafts || threadId in latest.threadRichDrafts) {
+    return;
+  }
+  const richDraft: ComposerRichDraft | null = stored.richDocJson
+    ? {
+        editorStateJson: stored.richDocJson,
+        references: parseStoredReferences(stored.referencesJson),
+      }
+    : null;
+  set((state) => {
+    const next = upsertBoundedDraft(
+      {
+        drafts: state.threadDrafts,
+        richDrafts: state.threadRichDrafts,
+        order: state.threadDraftOrder,
+        truncated: state.threadDraftTruncated,
+      },
+      threadId,
+      stored.text,
+      MAX_THREAD_DRAFTS,
+      MAX_THREAD_DRAFT_BYTES,
+      richDraft,
+    );
+    pruneEvictedHydrationKeys(state.threadDraftOrder, next.order);
+    return {
+      threadDrafts: next.drafts,
+      threadRichDrafts: next.richDrafts ?? {},
+      threadDraftOrder: next.order,
+      threadDraftTruncated: stored.truncated
+        ? { ...next.truncated, [threadId]: true }
+        : next.truncated,
+    };
+  });
 }
 
-// Dismisses the truncation warning banner for a thread without clearing its draft text.
-export function clearDraftTruncatedNotice(
-  state: BoundedDraftState,
-  threadId: string,
-): BoundedDraftState {
-  if (!(threadId in state.truncated)) {
-    return state;
+// Immediately flushes any pending debounced draft write for `threadId` and awaits its SQLite settle.
+async function flushSingleThreadDraft(threadId: string): Promise<void> {
+  const persister = pendingDraftPersisters.get(threadId);
+  if (persister) {
+    persister.flush();
+    persister.cancel();
+    pendingDraftPersisters.delete(threadId);
   }
-  const nextTruncated = { ...state.truncated };
-  delete nextTruncated[threadId];
-  return {
-    drafts: state.drafts,
-    richDrafts: state.richDrafts,
-    order: state.order,
-    truncated: nextTruncated,
-  };
+  const chain = inFlightDraftWriteChains.get(threadId);
+  if (chain) {
+    await chain.catch(() => {});
+  }
+}
+
+// Immediately flushes every pending debounced draft write across all threads before blur/unload/exit.
+async function flushEveryPendingDraft(): Promise<void> {
+  for (const [threadId, persister] of [...pendingDraftPersisters.entries()]) {
+    persister.flush();
+    persister.cancel();
+    pendingDraftPersisters.delete(threadId);
+  }
+  const chains = [...inFlightDraftWriteChains.values()];
+  if (chains.length > 0) {
+    await Promise.allSettled(chains);
+  }
+}
+
+// Purges ephemeral composer drafts and send errors for one thread and signals subscribed feature stores.
+function purgeThreadEphemeralState(set: DraftStoreSet, threadId: string): void {
+  bumpDraftMutationEpoch(threadId);
+  cancelPendingDraftPersist(threadId);
+  hydratedDraftThreads.delete(threadId);
+  if (isDesktopHost()) {
+    void enqueueDraftWrite(threadId, () => persistDeleteDraft(threadId));
+  }
+  set((state) => {
+    const nextDraftState = removeBoundedDraft(
+      {
+        drafts: state.threadDrafts,
+        richDrafts: state.threadRichDrafts,
+        order: state.threadDraftOrder,
+        truncated: state.threadDraftTruncated,
+      },
+      threadId,
+    );
+    const nextSendErrors = omitBoundedThreadKey(
+      state.threadSendErrors,
+      state.threadSendErrorOrder,
+      threadId,
+    );
+    const nextDraftErrors = omitBoundedThreadKey(
+      state.threadDraftErrors,
+      state.threadDraftErrorOrder,
+      threadId,
+    );
+    return {
+      threadDrafts: nextDraftState.drafts,
+      threadRichDrafts: nextDraftState.richDrafts ?? {},
+      threadDraftOrder: nextDraftState.order,
+      threadDraftTruncated: nextDraftState.truncated,
+      threadDraftErrors: nextDraftErrors
+        ? nextDraftErrors.record
+        : state.threadDraftErrors,
+      threadDraftErrorOrder: nextDraftErrors
+        ? nextDraftErrors.order
+        : state.threadDraftErrorOrder,
+      threadSendErrors: nextSendErrors
+        ? nextSendErrors.record
+        : state.threadSendErrors,
+      threadSendErrorOrder: nextSendErrors
+        ? nextSendErrors.order
+        : state.threadSendErrorOrder,
+      lastClearedThread: {
+        seq: (state.lastClearedThread?.seq ?? 0) + 1,
+        threadId,
+      },
+    };
+  });
+}
+
+// Resets all ephemeral drafts and send errors cleanly (primarily for test isolation).
+function resetDraftStoreState(set: DraftStoreSet): void {
+  for (const persister of pendingDraftPersisters.values()) {
+    persister.cancel();
+  }
+  pendingDraftPersisters.clear();
+  inFlightDraftWriteChains.clear();
+  hydratedDraftThreads.clear();
+  inFlightDraftHydrations.clear();
+  draftMutationEpochs.clear();
+  set({ ...INITIAL_DRAFT_STATE });
 }
 
 // Zustand store owning bounded per-thread composer drafts synced with SQLite and ephemeral send errors.
 export const useDraftStore = create<DraftStoreState>((set) => ({
-  threadDrafts: {},
-  threadRichDrafts: {},
-  threadDraftOrder: [],
-  threadDraftTruncated: {},
-  threadDraftErrors: {},
-  threadDraftErrorOrder: [],
-  threadSendErrors: {},
-  threadSendErrorOrder: [],
-  composerReferenceTargetCount: 0,
-  pendingReferenceInsert: null,
-  lastClearedThread: null,
+  ...INITIAL_DRAFT_STATE,
 
-  // Updates in-memory bounded draft (64-thread LRU, 256 KiB cap) and debounces SQLite persistence.
-  setThreadDraft: (threadId, draft, richDraft) => {
-    bumpDraftMutationEpoch(threadId);
-    markDraftThreadHydrated(threadId);
-    let persistedText = draft;
-    let persistedRich: ComposerRichDraft | null | undefined = richDraft;
-    set((state) => {
-      const next = upsertBoundedDraft(
-        {
-          drafts: state.threadDrafts,
-          richDrafts: state.threadRichDrafts,
-          order: state.threadDraftOrder,
-          truncated: state.threadDraftTruncated,
-        },
-        threadId,
-        draft,
-        MAX_THREAD_DRAFTS,
-        MAX_THREAD_DRAFT_BYTES,
-        richDraft,
-      );
-      pruneEvictedHydrationKeys(state.threadDraftOrder, next.order);
-      persistedText = next.drafts[threadId] ?? "";
-      persistedRich = next.richDrafts?.[threadId] ?? null;
-      return {
-        threadDrafts: next.drafts,
-        threadRichDrafts: next.richDrafts ?? {},
-        threadDraftOrder: next.order,
-        threadDraftTruncated: next.truncated,
-      };
-    });
-    scheduleDraftPersistence(threadId, persistedText, persistedRich);
-  },
+  setThreadDraft: (threadId, draft, richDraft) =>
+    applyThreadDraftUpdate(set, threadId, draft, richDraft),
 
-  // Hydrates one thread's persisted SQLite draft into memory once if no local edit exists yet.
-  hydrateThreadDraft: async (threadId) => {
-    if (
-      !isDesktopHost() ||
-      hydratedDraftThreads.has(threadId) ||
-      inFlightDraftHydrations.has(threadId)
-    ) {
-      return;
-    }
-    const current = useDraftStore.getState();
-    if (
-      threadId in current.threadDrafts ||
-      threadId in current.threadRichDrafts
-    ) {
-      markDraftThreadHydrated(threadId);
-      return;
-    }
-    const epochBefore = draftMutationEpochs.get(threadId) ?? 0;
-    inFlightDraftHydrations.add(threadId);
-    let stored: Awaited<ReturnType<typeof getComposerDraft>>;
-    try {
-      stored = await getComposerDraft(threadId);
-    } catch (error) {
-      // Transient IPC/SQLite errors must NOT permanently mark the thread hydrated.
-      recordDraftPersistenceFailure(threadId, "errors.loadDraftFailed", error);
-      return;
-    } finally {
-      inFlightDraftHydrations.delete(threadId);
-    }
-    if ((draftMutationEpochs.get(threadId) ?? 0) !== epochBefore) {
-      return;
-    }
-    markDraftThreadHydrated(threadId);
-    useDraftStore.getState().clearThreadDraftError(threadId);
-    if (!stored) return;
-    const latest = useDraftStore.getState();
-    if (
-      threadId in latest.threadDrafts ||
-      threadId in latest.threadRichDrafts
-    ) {
-      return;
-    }
-    let parsedRefs: WorkspaceReference[] = [];
-    if (stored.referencesJson) {
-      try {
-        const parsed = WorkspaceReferenceListSchema.safeParse(
-          JSON.parse(stored.referencesJson),
-        );
-        if (parsed.success) parsedRefs = parsed.data;
-      } catch {
-        parsedRefs = [];
-      }
-    }
-    const richDraft: ComposerRichDraft | null = stored.richDocJson
-      ? { editorStateJson: stored.richDocJson, references: parsedRefs }
-      : null;
-    set((state) => {
-      const next = upsertBoundedDraft(
-        {
-          drafts: state.threadDrafts,
-          richDrafts: state.threadRichDrafts,
-          order: state.threadDraftOrder,
-          truncated: state.threadDraftTruncated,
-        },
-        threadId,
-        stored.text,
-        MAX_THREAD_DRAFTS,
-        MAX_THREAD_DRAFT_BYTES,
-        richDraft,
-      );
-      pruneEvictedHydrationKeys(state.threadDraftOrder, next.order);
-      return {
-        threadDrafts: next.drafts,
-        threadRichDrafts: next.richDrafts ?? {},
-        threadDraftOrder: next.order,
-        threadDraftTruncated: stored.truncated
-          ? { ...next.truncated, [threadId]: true }
-          : next.truncated,
-      };
-    });
-  },
+  hydrateThreadDraft: (threadId) => hydratePersistedThreadDraft(set, threadId),
 
-  // Immediately flushes any pending debounced draft write for `threadId` and awaits its SQLite settle.
-  flushThreadDraft: async (threadId) => {
-    const persister = pendingDraftPersisters.get(threadId);
-    if (persister) {
-      persister.flush();
-      persister.cancel();
-      pendingDraftPersisters.delete(threadId);
-    }
-    const chain = inFlightDraftWriteChains.get(threadId);
-    if (chain) {
-      await chain.catch(() => {});
-    }
-  },
+  flushThreadDraft: (threadId) => flushSingleThreadDraft(threadId),
 
-  // Immediately flushes every pending debounced draft write across all threads before blur/unload/exit.
-  flushAllPendingDrafts: async () => {
-    for (const [threadId, persister] of [...pendingDraftPersisters.entries()]) {
-      persister.flush();
-      persister.cancel();
-      pendingDraftPersisters.delete(threadId);
-    }
-    const chains = [...inFlightDraftWriteChains.values()];
-    if (chains.length > 0) {
-      await Promise.allSettled(chains);
-    }
-  },
+  flushAllPendingDrafts: () => flushEveryPendingDraft(),
 
   // Clears a recorded draft persistence/hydration error for `threadId`.
   clearThreadDraftError: (threadId) =>
@@ -684,81 +613,8 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
         : state,
     ),
 
-  // Purges ephemeral composer drafts and send errors for one thread and signals subscribed feature stores.
-  clearThreadEphemeralState: (threadId) => {
-    bumpDraftMutationEpoch(threadId);
-    cancelPendingDraftPersist(threadId);
-    hydratedDraftThreads.delete(threadId);
-    if (isDesktopHost()) {
-      void enqueueDraftWrite(threadId, () => persistDeleteDraft(threadId));
-    }
-    set((state) => {
-      const nextDraftState = removeBoundedDraft(
-        {
-          drafts: state.threadDrafts,
-          richDrafts: state.threadRichDrafts,
-          order: state.threadDraftOrder,
-          truncated: state.threadDraftTruncated,
-        },
-        threadId,
-      );
-      const nextSendErrors = omitBoundedThreadKey(
-        state.threadSendErrors,
-        state.threadSendErrorOrder,
-        threadId,
-      );
-      const nextDraftErrors = omitBoundedThreadKey(
-        state.threadDraftErrors,
-        state.threadDraftErrorOrder,
-        threadId,
-      );
-      return {
-        threadDrafts: nextDraftState.drafts,
-        threadRichDrafts: nextDraftState.richDrafts ?? {},
-        threadDraftOrder: nextDraftState.order,
-        threadDraftTruncated: nextDraftState.truncated,
-        threadDraftErrors: nextDraftErrors
-          ? nextDraftErrors.record
-          : state.threadDraftErrors,
-        threadDraftErrorOrder: nextDraftErrors
-          ? nextDraftErrors.order
-          : state.threadDraftErrorOrder,
-        threadSendErrors: nextSendErrors
-          ? nextSendErrors.record
-          : state.threadSendErrors,
-        threadSendErrorOrder: nextSendErrors
-          ? nextSendErrors.order
-          : state.threadSendErrorOrder,
-        lastClearedThread: {
-          seq: (state.lastClearedThread?.seq ?? 0) + 1,
-          threadId,
-        },
-      };
-    });
-  },
+  clearThreadEphemeralState: (threadId) =>
+    purgeThreadEphemeralState(set, threadId),
 
-  // Resets all ephemeral drafts and send errors cleanly (primarily for test isolation).
-  reset: () => {
-    for (const persister of pendingDraftPersisters.values()) {
-      persister.cancel();
-    }
-    pendingDraftPersisters.clear();
-    inFlightDraftWriteChains.clear();
-    hydratedDraftThreads.clear();
-    inFlightDraftHydrations.clear();
-    draftMutationEpochs.clear();
-    set({
-      threadDrafts: {},
-      threadRichDrafts: {},
-      threadDraftOrder: [],
-      threadDraftTruncated: {},
-      threadDraftErrors: {},
-      threadDraftErrorOrder: [],
-      threadSendErrors: {},
-      threadSendErrorOrder: [],
-      composerReferenceTargetCount: 0,
-      pendingReferenceInsert: null,
-      lastClearedThread: null,
-    });
-  },
+  reset: () => resetDraftStoreState(set),
 }));

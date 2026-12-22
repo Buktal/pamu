@@ -10,50 +10,31 @@ import type {
   Thread,
   Turn,
   TurnAttachmentMeta,
-  WorkspaceReference,
 } from "@pamu/contracts";
-import {
-  type RefObject,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cancelSubagent,
-  cancelThreadCompaction,
-  compactThread,
   interruptTurn,
   setThreadExecutionSettings,
   setThreadPermissionMode,
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { threadProjectionStore } from "@/agent/projection";
-import {
-  type ComposerEditorHandle,
-  parseCompactSlashCommand,
-} from "@/features/threads/composer";
+import type { ComposerEditorHandle } from "@/features/threads/composer";
 import { extractErrorMessage } from "@/i18n";
 import { useDraftStore } from "@/state";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 import {
-  type DirectPromptSendExtras,
-  type DirectPromptSendOutcome,
-  submitDirectFollowupTurn,
-  submitThreadComposerTurn,
-} from "./submission/submissionRecovery";
-import {
   deriveThreadActivity,
   type ThreadActivityState,
 } from "./submission/threadActivityModel";
-import {
-  ensureLatestHistoryTail,
-  submitRecoveryContinuation,
-  submitRetryTurn,
-} from "./submission/turnSubmission";
 import { threadSubmitRegistry } from "./submission/turnSubmitGuard";
+import {
+  useThreadCompactionActions,
+  useThreadRecoveryAndRetryHandlers,
+  useThreadSendHandlers,
+} from "./submission/useThreadSubmissionHandlers";
 import type { SubagentRowControls } from "./turn/SubagentSummaryRow";
 
 export interface EscapeStopContext {
@@ -236,150 +217,34 @@ function useSubagentCancellation({
   );
 }
 
-// Coordinates single-source thread activity derivation and turn/thread action handlers.
-export function useThreadActions({
+// Coordinates per-thread settings mutations (permission mode, execution settings) and archive restoration.
+function useThreadSettingsAndArchiveActions({
   threadId,
   projectedThreadId,
-  workspacePath,
-  workspaceId = null,
-  worktreePath = null,
-  instanceId,
   permissionMode,
   modelId,
   reasoningEffort,
-  activeTurn,
-  latestTurnId,
   isArchived,
-  isInstanceDeleted,
-  hasPendingInteraction,
-  workspaceMissing,
-  worktreeMissing = false,
   exitSettling,
-  hasSubmitContent,
-  attachmentsCanSubmit,
-  hasAttachmentsPendingOrReady = false,
-  compactSupported = false,
-  subagentCancelSupported = false,
-  hasCompletedTurns = false,
-  readReadyAttachments,
-  onClearSubmittedAttachments,
-  pendingRecovery,
-  composerEditorRef,
-  dismissRecoveryTurn,
   onRestoreThread,
-}: UseThreadActionsParams) {
+}: {
+  threadId: string;
+  projectedThreadId: string;
+  permissionMode: PermissionMode;
+  modelId: string | null;
+  reasoningEffort: string | null;
+  isArchived: boolean;
+  exitSettling: boolean;
+  onRestoreThread?: (threadId: string) => Promise<Thread | null>;
+}) {
   const { t } = useTranslation();
-  const setThreadDraft = useDraftStore((state) => state.setThreadDraft);
   const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isConfirmingRecovery, setIsConfirmingRecovery] = useState(false);
-  const [isInterrupting, setIsInterrupting] = useState(false);
   const [isRestoringArchive, setIsRestoringArchive] = useState(false);
   const [isUpdatingPermissionMode, setIsUpdatingPermissionMode] =
     useState(false);
   const [isUpdatingExecutionSettings, setIsUpdatingExecutionSettings] =
     useState(false);
-  const [isCompacting, setIsCompacting] = useState(false);
-  const [isCancellingCompaction, setIsCancellingCompaction] = useState(false);
-  const [retriedFailedTurnId, setRetriedFailedTurnId] = useState<string | null>(
-    null,
-  );
-  const retriedFailedTurnIdRef = useRef<string | null>(null);
-  const interruptInFlightRef = useRef<string | null>(null);
-  const compactInFlightRef = useRef(false);
-  const cancelCompactionInFlightRef = useRef(false);
 
-  const subagentControls = useSubagentCancellation({
-    threadId,
-    canCancel: subagentCancelSupported && !isArchived && !isInstanceDeleted,
-    exitSettling,
-    setThreadSendError,
-  });
-
-  const submitGuard = threadSubmitRegistry.get(threadId);
-  const execution = useMemo(
-    () => ({ instanceId, permissionMode, modelId, reasoningEffort }),
-    [instanceId, modelId, permissionMode, reasoningEffort],
-  );
-
-  const activity: ThreadActivityState = useMemo(
-    () =>
-      deriveThreadActivity({
-        isArchived,
-        isInstanceDeleted,
-        activeTurn,
-        hasPendingInteraction,
-        hasPendingRecovery: pendingRecovery !== null,
-        workspaceMissing,
-        worktreeMissing,
-        exitSettling,
-        isSubmitting,
-        isConfirmingRecovery,
-        isInterrupting,
-        latestTurnId,
-        retriedFailedTurnId,
-        hasSubmitContent,
-        attachmentsCanSubmit,
-      }),
-    [
-      activeTurn,
-      attachmentsCanSubmit,
-      exitSettling,
-      hasPendingInteraction,
-      hasSubmitContent,
-      isArchived,
-      isConfirmingRecovery,
-      isInstanceDeleted,
-      isInterrupting,
-      isSubmitting,
-      latestTurnId,
-      pendingRecovery,
-      retriedFailedTurnId,
-      workspaceMissing,
-      worktreeMissing,
-    ],
-  );
-
-  // Clears the retry latch once the thread advances past that failed turn or switches threads.
-  useEffect(() => {
-    if (
-      retriedFailedTurnIdRef.current !== null &&
-      latestTurnId !== retriedFailedTurnIdRef.current
-    ) {
-      retriedFailedTurnIdRef.current = null;
-      setRetriedFailedTurnId(null);
-    }
-  }, [latestTurnId]);
-
-  // Interrupts the active turn once per turnId, settling cleanly if the turn already finished.
-  const handleInterrupt = useCallback(async () => {
-    if (!activeTurn || !activity.canInterrupt) return;
-    if (interruptInFlightRef.current === activeTurn.id) return;
-
-    interruptInFlightRef.current = activeTurn.id;
-    setIsInterrupting(true);
-    setThreadSendError(threadId, null);
-    try {
-      await interruptTurn({ threadId, turnId: activeTurn.id });
-    } catch (error) {
-      if (isTurnNotActiveError(error)) {
-        void threadProjectionStore.getState().syncActiveThreadSnapshot();
-      } else {
-        setThreadSendError(
-          threadId,
-          extractErrorMessage(error) || t("errors.interruptTurnFailed"),
-        );
-      }
-    } finally {
-      if (interruptInFlightRef.current === activeTurn.id) {
-        interruptInFlightRef.current = null;
-      }
-      setIsInterrupting(false);
-    }
-  }, [activeTurn, activity.canInterrupt, setThreadSendError, t, threadId]);
-
-  // Restores an archived thread in place so the user can resume sending turns immediately.
   const handleRestoreArchived = useCallback(async () => {
     if (!onRestoreThread || isRestoringArchive) return;
     setIsRestoringArchive(true);
@@ -390,7 +255,6 @@ export function useThreadActions({
     }
   }, [isRestoringArchive, onRestoreThread, projectedThreadId]);
 
-  // Updates only this thread's persisted permission mode without touching other threads or provider defaults.
   const handleChangePermissionMode = useCallback(
     async (nextMode: PermissionMode) => {
       if (isArchived || exitSettling || isUpdatingPermissionMode) return;
@@ -423,7 +287,6 @@ export function useThreadActions({
     ],
   );
 
-  // Updates only this thread's model & reasoning effort (apply_on_next_turn, permitted even mid-turn).
   const handleChangeExecutionSettings = useCallback(
     async (next: {
       modelId: string | null;
@@ -466,158 +329,36 @@ export function useThreadActions({
     ],
   );
 
-  // Explicitly resumes an interrupted thread only after the user confirms via the recovery card.
-  const handleConfirmRecovery = useCallback(async () => {
-    await submitRecoveryContinuation({
-      canConfirm: activity.canConfirmRecovery,
-      guard: submitGuard,
-      threadId,
-      pendingRecovery,
-      execution,
-      onConfirmingChange: setIsConfirmingRecovery,
-      onBeforeSend: () => setThreadSendError(threadId, null),
-      onDismissRecovery: dismissRecoveryTurn,
-      onFailure: (message) => setThreadSendError(threadId, message),
-      fallbackError: t("errors.sendTurnFailed"),
-    });
-  }, [
-    activity.canConfirmRecovery,
-    dismissRecoveryTurn,
-    execution,
-    pendingRecovery,
-    setThreadSendError,
-    submitGuard,
-    t,
-    threadId,
-  ]);
+  return {
+    isRestoringArchive,
+    isUpdatingPermissionMode,
+    isUpdatingExecutionSettings,
+    handleRestoreArchived,
+    handleChangePermissionMode,
+    handleChangeExecutionSettings,
+  };
+}
 
-  // Retries the latest failed turn via the headless retry pipeline under the same idempotent guard.
-  const handleRetryTurn = useCallback(
-    async (failedTurnId: string, failedPrompt: string) => {
-      await submitRetryTurn({
-        canRetry:
-          activity.canRetryLatestFailedTurn &&
-          retriedFailedTurnIdRef.current !== failedTurnId,
-        guard: submitGuard,
-        threadId,
-        failedTurnId,
-        failedPrompt,
-        execution,
-        pendingRecoveryTurnId: pendingRecovery?.turnId ?? null,
-        onSubmittingChange: setIsSubmitting,
-        onBeforeSend: () => setThreadSendError(threadId, null),
-        onLatchRetriedTurn: (latchedId) => {
-          retriedFailedTurnIdRef.current = latchedId;
-          setRetriedFailedTurnId(latchedId);
-        },
-        onDismissRecovery: dismissRecoveryTurn,
-        onFailure: (message) => setThreadSendError(threadId, message),
-        fallbackError: t("errors.sendTurnFailed"),
-      });
-    },
-    [
-      activity.canRetryLatestFailedTurn,
-      dismissRecoveryTurn,
-      execution,
-      pendingRecovery,
-      setThreadSendError,
-      submitGuard,
-      t,
-      threadId,
-    ],
-  );
+// Interrupts the active turn once per turnId, settling cleanly if the turn already finished.
+function useActiveTurnInterrupt(
+  threadId: string,
+  activeTurn: Turn | null,
+  canInterrupt: boolean,
+  setIsInterrupting: (next: boolean) => void,
+) {
+  const { t } = useTranslation();
+  const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
+  const interruptInFlightRef = useRef<string | null>(null);
 
-  // Triggers or queues manual context compaction with empty-thread, capability, and slash-attachment gating.
-  const handleCompact = useCallback(
-    async (
-      customInstructions?: string | null,
-      options?: { fromSlash?: boolean },
-    ): Promise<boolean> => {
-      if (
-        isArchived ||
-        isInstanceDeleted ||
-        hasPendingInteraction ||
-        workspaceMissing ||
-        worktreeMissing ||
-        exitSettling ||
-        isSubmitting ||
-        isConfirmingRecovery
-      ) {
-        return false;
-      }
-      if (!compactSupported) {
-        setThreadSendError(threadId, t("composer.contextCompactUnsupported"));
-        return false;
-      }
-      if (options?.fromSlash && hasAttachmentsPendingOrReady) {
-        setThreadSendError(
-          threadId,
-          t("composer.contextCompactAttachmentsBlocked"),
-        );
-        return false;
-      }
-      if (!hasCompletedTurns && activeTurn === null) {
-        setThreadSendError(threadId, t("composer.contextCompactEmptyBlocked"));
-        return false;
-      }
-      if (compactInFlightRef.current) return false;
+  return useCallback(async () => {
+    if (!activeTurn || !canInterrupt) return;
+    if (interruptInFlightRef.current === activeTurn.id) return;
 
-      compactInFlightRef.current = true;
-      setIsCompacting(true);
-      setThreadSendError(threadId, null);
-      try {
-        await ensureLatestHistoryTail(projectedThreadId);
-        await compactThread({
-          threadId: projectedThreadId,
-          customInstructions: customInstructions ?? null,
-          trigger: "manual",
-        });
-        if (options?.fromSlash) {
-          setThreadDraft(threadId, "", null);
-          composerEditorRef?.current?.clear();
-        }
-        return true;
-      } catch (error) {
-        setThreadSendError(
-          threadId,
-          extractErrorMessage(error) || t("errors.codes.compaction_failed"),
-        );
-        return false;
-      } finally {
-        compactInFlightRef.current = false;
-        setIsCompacting(false);
-      }
-    },
-    [
-      activeTurn,
-      compactSupported,
-      composerEditorRef,
-      exitSettling,
-      hasAttachmentsPendingOrReady,
-      hasCompletedTurns,
-      hasPendingInteraction,
-      isArchived,
-      isConfirmingRecovery,
-      isInstanceDeleted,
-      isSubmitting,
-      projectedThreadId,
-      setThreadDraft,
-      setThreadSendError,
-      t,
-      threadId,
-      workspaceMissing,
-      worktreeMissing,
-    ],
-  );
-
-  // Cancels an active or queued context compaction on the thread, settling cleanly if already terminal.
-  const handleCancelCompaction = useCallback(async () => {
-    if (exitSettling || cancelCompactionInFlightRef.current) return;
-    cancelCompactionInFlightRef.current = true;
-    setIsCancellingCompaction(true);
+    interruptInFlightRef.current = activeTurn.id;
+    setIsInterrupting(true);
     setThreadSendError(threadId, null);
     try {
-      await cancelThreadCompaction(projectedThreadId);
+      await interruptTurn({ threadId, turnId: activeTurn.id });
     } catch (error) {
       if (isTurnNotActiveError(error)) {
         void threadProjectionStore.getState().syncActiveThreadSnapshot();
@@ -628,117 +369,226 @@ export function useThreadActions({
         );
       }
     } finally {
-      cancelCompactionInFlightRef.current = false;
-      setIsCancellingCompaction(false);
+      if (interruptInFlightRef.current === activeTurn.id) {
+        interruptInFlightRef.current = null;
+      }
+      setIsInterrupting(false);
     }
-  }, [exitSettling, projectedThreadId, setThreadSendError, t, threadId]);
+  }, [
+    activeTurn,
+    canInterrupt,
+    setIsInterrupting,
+    setThreadSendError,
+    t,
+    threadId,
+  ]);
+}
 
-  // Validates structured `@` workspace references, intercepts `/compact`, and dispatches normal turns via the shared pipeline.
-  const handleSend = useCallback(
-    async () =>
-      submitThreadComposerTurn({
-        canSubmit: activity.canAcceptTurnSubmission,
-        guard: submitGuard,
-        threadId,
-        workspacePath,
-        workspaceId,
-        worktreePath,
-        execution,
-        getEditorHandle: () => composerEditorRef?.current ?? null,
-        readReadyAttachments,
-        pendingRecoveryTurnId: pendingRecovery?.turnId ?? null,
-        onSubmittingChange: setIsSubmitting,
-        onClearSubmittedAttachments,
-        onDismissRecovery: dismissRecoveryTurn,
-        onCompact: handleCompact,
-        parseCompactCommand: parseCompactSlashCommand,
-        invalidReferencesMessage: (count) =>
-          t("composer.invalidReferencesBlocked", { count }),
-        formatToastMessage: (message) =>
-          t("thread.sendFailedPreservedDraftToast", { message }),
-        copyActionLabel: t("thread.copyFailedMessageAction"),
-        formatAttachmentsLabel: (names) =>
-          t("thread.failedMessageAttachmentsSuffix", { names }),
-        fallbackError: t("errors.sendTurnFailed"),
-      }),
-    [
-      activity.canAcceptTurnSubmission,
-      composerEditorRef,
-      dismissRecoveryTurn,
-      execution,
-      handleCompact,
-      onClearSubmittedAttachments,
-      pendingRecovery,
-      readReadyAttachments,
-      submitGuard,
-      t,
-      threadId,
-      workspaceId,
-      workspacePath,
-      worktreePath,
-    ],
-  );
+// Memoizes single-source thread activity gates from input flags and transient action states.
+function useDerivedThreadActivity(
+  params: UseThreadActionsParams,
+  worktreeMissing: boolean,
+  transient: {
+    isSubmitting: boolean;
+    isConfirmingRecovery: boolean;
+    isInterrupting: boolean;
+    retriedFailedTurnId: string | null;
+  },
+): ThreadActivityState {
+  const {
+    activeTurn,
+    attachmentsCanSubmit,
+    exitSettling,
+    hasPendingInteraction,
+    hasSubmitContent,
+    isArchived,
+    isInstanceDeleted,
+    latestTurnId,
+    pendingRecovery,
+    workspaceMissing,
+  } = params;
+  const {
+    isSubmitting,
+    isConfirmingRecovery,
+    isInterrupting,
+    retriedFailedTurnId,
+  } = transient;
 
-  // Sends one queued follow-up prompt, references, and attachments through the shared idempotent submit pipeline.
-  const handleSendDirectPrompt = useCallback(
-    async (
-      promptText: string,
-      references: readonly WorkspaceReference[] = [],
-      extras?: DirectPromptSendExtras,
-    ): Promise<DirectPromptSendOutcome> =>
-      submitDirectFollowupTurn({
-        canSubmit:
-          !isArchived &&
-          !isInstanceDeleted &&
-          !workspaceMissing &&
-          !worktreeMissing &&
-          !exitSettling &&
-          !hasPendingInteraction &&
-          activeTurn === null &&
-          !isSubmitting,
-        guard: submitGuard,
-        threadId,
-        workspacePath,
-        workspaceId,
-        worktreePath,
-        execution,
-        promptText,
-        references,
-        extras,
-        getEditorHandle: () => composerEditorRef?.current ?? null,
-        pendingRecoveryTurnId: pendingRecovery?.turnId ?? null,
-        onSubmittingChange: setIsSubmitting,
-        onDismissRecovery: dismissRecoveryTurn,
-        invalidReferencesMessage: (count) =>
-          t("composer.invalidReferencesBlocked", { count }),
-        formatToastMessage: (message) =>
-          t("thread.sendFailedPreservedDraftToast", { message }),
-        copyActionLabel: t("thread.copyFailedMessageAction"),
-        formatAttachmentsLabel: (names) =>
-          t("thread.failedMessageAttachmentsSuffix", { names }),
-        fallbackError: t("errors.sendTurnFailed"),
+  return useMemo(
+    () =>
+      deriveThreadActivity({
+        isArchived,
+        isInstanceDeleted,
+        activeTurn,
+        hasPendingInteraction,
+        hasPendingRecovery: pendingRecovery !== null,
+        workspaceMissing,
+        worktreeMissing,
+        exitSettling,
+        isSubmitting,
+        isConfirmingRecovery,
+        isInterrupting,
+        latestTurnId,
+        retriedFailedTurnId,
+        hasSubmitContent,
+        attachmentsCanSubmit,
       }),
     [
       activeTurn,
-      composerEditorRef,
-      dismissRecoveryTurn,
-      execution,
+      attachmentsCanSubmit,
       exitSettling,
       hasPendingInteraction,
+      hasSubmitContent,
       isArchived,
+      isConfirmingRecovery,
       isInstanceDeleted,
+      isInterrupting,
       isSubmitting,
+      latestTurnId,
       pendingRecovery,
-      submitGuard,
-      t,
-      threadId,
-      workspaceId,
-      workspacePath,
-      worktreeMissing,
-      worktreePath,
+      retriedFailedTurnId,
       workspaceMissing,
+      worktreeMissing,
     ],
   );
+}
+
+// Evaluates whether a queued direct follow-up prompt can be dispatched immediately.
+function canDispatchDirectPrompt(
+  params: UseThreadActionsParams,
+  worktreeMissing: boolean,
+  isSubmitting: boolean,
+): boolean {
+  return (
+    !params.isArchived &&
+    !params.isInstanceDeleted &&
+    !params.workspaceMissing &&
+    !worktreeMissing &&
+    !params.exitSettling &&
+    !params.hasPendingInteraction &&
+    params.activeTurn === null &&
+    !isSubmitting
+  );
+}
+
+// Assembles `useThreadCompactionActions` parameters from `useThreadActions` inputs and local submission flags.
+function buildCompactionActionsParams(
+  params: UseThreadActionsParams,
+  worktreeMissing: boolean,
+  isSubmitting: boolean,
+  isConfirmingRecovery: boolean,
+) {
+  return {
+    threadId: params.threadId,
+    projectedThreadId: params.projectedThreadId,
+    activeTurn: params.activeTurn,
+    isArchived: params.isArchived,
+    isInstanceDeleted: params.isInstanceDeleted,
+    hasPendingInteraction: params.hasPendingInteraction,
+    workspaceMissing: params.workspaceMissing,
+    worktreeMissing,
+    exitSettling: params.exitSettling,
+    isSubmitting,
+    isConfirmingRecovery,
+    compactSupported: params.compactSupported ?? false,
+    hasAttachmentsPendingOrReady: params.hasAttachmentsPendingOrReady ?? false,
+    hasCompletedTurns: params.hasCompletedTurns ?? false,
+    composerEditorRef: params.composerEditorRef,
+  };
+}
+
+// Coordinates single-source thread activity derivation and turn/thread action handlers.
+export function useThreadActions(params: UseThreadActionsParams) {
+  const { threadId, projectedThreadId, activeTurn, latestTurnId } = params;
+  const worktreeMissing = params.worktreeMissing ?? false;
+  const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isConfirmingRecovery, setIsConfirmingRecovery] = useState(false);
+  const [isInterrupting, setIsInterrupting] = useState(false);
+  const [retriedFailedTurnId, setRetriedFailedTurnId] = useState<string | null>(
+    null,
+  );
+
+  const subagentControls = useSubagentCancellation({
+    threadId,
+    canCancel:
+      Boolean(params.subagentCancelSupported) &&
+      !params.isArchived &&
+      !params.isInstanceDeleted,
+    exitSettling: params.exitSettling,
+    setThreadSendError,
+  });
+
+  const submitGuard = threadSubmitRegistry.get(threadId);
+  const { instanceId, permissionMode, modelId, reasoningEffort } = params;
+  const execution = useMemo(
+    () => ({ instanceId, permissionMode, modelId, reasoningEffort }),
+    [instanceId, modelId, permissionMode, reasoningEffort],
+  );
+  const activity = useDerivedThreadActivity(params, worktreeMissing, {
+    isSubmitting,
+    isConfirmingRecovery,
+    isInterrupting,
+    retriedFailedTurnId,
+  });
+  const handleInterrupt = useActiveTurnInterrupt(
+    threadId,
+    activeTurn,
+    activity.canInterrupt,
+    setIsInterrupting,
+  );
+  const settingsActions = useThreadSettingsAndArchiveActions({
+    threadId,
+    projectedThreadId,
+    permissionMode,
+    modelId,
+    reasoningEffort,
+    isArchived: params.isArchived,
+    exitSettling: params.exitSettling,
+    onRestoreThread: params.onRestoreThread,
+  });
+  const compaction = useThreadCompactionActions(
+    buildCompactionActionsParams(
+      params,
+      worktreeMissing,
+      isSubmitting,
+      isConfirmingRecovery,
+    ),
+  );
+  const recoveryAndRetry = useThreadRecoveryAndRetryHandlers({
+    threadId,
+    execution,
+    submitGuard,
+    latestTurnId,
+    canConfirmRecovery: activity.canConfirmRecovery,
+    canRetryLatestFailedTurn: activity.canRetryLatestFailedTurn,
+    pendingRecovery: params.pendingRecovery,
+    setIsSubmitting,
+    setIsConfirmingRecovery,
+    setRetriedFailedTurnId,
+    dismissRecoveryTurn: params.dismissRecoveryTurn,
+  });
+  const sendHandlers = useThreadSendHandlers({
+    threadId,
+    workspacePath: params.workspacePath,
+    workspaceId: params.workspaceId ?? null,
+    worktreePath: params.worktreePath ?? null,
+    execution,
+    submitGuard,
+    canAcceptTurnSubmission: activity.canAcceptTurnSubmission,
+    canSendDirectPrompt: canDispatchDirectPrompt(
+      params,
+      worktreeMissing,
+      isSubmitting,
+    ),
+    pendingRecoveryTurnId: params.pendingRecovery?.turnId ?? null,
+    composerEditorRef: params.composerEditorRef,
+    readReadyAttachments: params.readReadyAttachments,
+    onClearSubmittedAttachments: params.onClearSubmittedAttachments,
+    setIsSubmitting,
+    dismissRecoveryTurn: params.dismissRecoveryTurn,
+    onCompact: compaction.handleCompact,
+  });
 
   return {
     activity,
@@ -746,22 +596,12 @@ export function useThreadActions({
     isSubmitting,
     isConfirmingRecovery,
     isInterrupting,
-    isRestoringArchive,
-    isUpdatingPermissionMode,
-    isUpdatingExecutionSettings,
-    isCompacting,
-    isCancellingCompaction,
+    ...settingsActions,
+    ...compaction,
     retriedFailedTurnId,
     subagentControls,
     handleInterrupt,
-    handleRestoreArchived,
-    handleChangePermissionMode,
-    handleChangeExecutionSettings,
-    handleConfirmRecovery,
-    handleRetryTurn,
-    handleCompact,
-    handleCancelCompaction,
-    handleSend,
-    handleSendDirectPrompt,
+    ...recoveryAndRetry,
+    ...sendHandlers,
   };
 }

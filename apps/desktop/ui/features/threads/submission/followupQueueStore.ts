@@ -243,6 +243,269 @@ interface FollowupQueueState {
   reset: () => void;
 }
 
+type FollowupStoreSet = (
+  partial:
+    | Partial<FollowupQueueState>
+    | ((state: FollowupQueueState) => Partial<FollowupQueueState>),
+) => void;
+type FollowupStoreGet = () => FollowupQueueState;
+
+// Builds queue mutation actions (enqueue, dequeue, requeue, reorder, update, remove) for the follow-up store.
+function createFollowupQueueItemActions(
+  set: FollowupStoreSet,
+  get: FollowupStoreGet,
+): Pick<
+  FollowupQueueState,
+  "enqueue" | "dequeue" | "requeueFront" | "reorder" | "updateItem" | "remove"
+> {
+  return {
+    enqueue(threadId, rawText, references, extras) {
+      const current = get().queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
+      const result = enqueueFollowup(
+        current,
+        rawText,
+        MAX_QUEUED_FOLLOWUPS,
+        references,
+        extras,
+      );
+      if (result.added) {
+        set((state) => ({
+          queuesByThread: setThreadFollowupQueue(
+            state.queuesByThread,
+            threadId,
+            result.queue,
+          ),
+        }));
+      }
+      return { added: result.added, reason: result.reason };
+    },
+    dequeue(threadId) {
+      const current = get().queuesByThread[threadId];
+      if (!current || current.length === 0) return null;
+      const { next, queue } = dequeueFollowup(current);
+      set((state) => ({
+        queuesByThread: setThreadFollowupQueue(
+          state.queuesByThread,
+          threadId,
+          queue,
+        ),
+      }));
+      return next;
+    },
+    requeueFront(threadId, item) {
+      set((state) => {
+        const current = state.queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
+        if (current.some((existing) => existing.id === item.id)) return state;
+        return {
+          queuesByThread: setThreadFollowupQueue(
+            state.queuesByThread,
+            threadId,
+            [item, ...current].slice(0, MAX_QUEUED_FOLLOWUPS),
+          ),
+        };
+      });
+    },
+    reorder(threadId, id, direction) {
+      set((state) => {
+        const current = state.queuesByThread[threadId];
+        if (!current || current.length < 2) return state;
+        return {
+          queuesByThread: setThreadFollowupQueue(
+            state.queuesByThread,
+            threadId,
+            reorderQueuedFollowup(current, id, direction),
+          ),
+        };
+      });
+    },
+    updateItem(threadId, id, patch) {
+      set((state) => {
+        const current = state.queuesByThread[threadId];
+        if (!current) return state;
+        return {
+          queuesByThread: setThreadFollowupQueue(
+            state.queuesByThread,
+            threadId,
+            updateQueuedFollowup(current, id, patch),
+          ),
+        };
+      });
+    },
+    remove(threadId, id) {
+      const current = get().queuesByThread[threadId];
+      const removedItem = current?.find((item) => item.id === id) ?? null;
+      const existingEdit = get().editingByThread[threadId] ?? null;
+      const clearedEdit =
+        existingEdit?.editingItemId === id ? existingEdit : null;
+      if (!removedItem && !clearedEdit) {
+        return { removedItem: null, clearedEdit: null };
+      }
+      set((state) => {
+        const queue = state.queuesByThread[threadId];
+        return {
+          queuesByThread: queue
+            ? setThreadFollowupQueue(
+                state.queuesByThread,
+                threadId,
+                removeQueuedFollowup(queue, id),
+              )
+            : state.queuesByThread,
+          editingByThread: clearedEdit
+            ? setBoundedThreadEntry(state.editingByThread, threadId, undefined)
+            : state.editingByThread,
+        };
+      });
+      return { removedItem, clearedEdit };
+    },
+  };
+}
+
+// Builds isolated edit-session actions for the follow-up queue store.
+function createFollowupEditSessionActions(
+  set: FollowupStoreSet,
+  get: FollowupStoreGet,
+): Pick<
+  FollowupQueueState,
+  "startEditing" | "updateEditingDraft" | "finishEditing"
+> {
+  return {
+    startEditing(threadId, itemId, invalidValidations) {
+      const target =
+        get().queuesByThread[threadId]?.find((item) => item.id === itemId) ??
+        null;
+      if (!target) return null;
+      const nextSession: QueuedFollowupEditSession = {
+        editingItemId: itemId,
+        draftText: target.text,
+        draftRichDraft:
+          target.richDraft ??
+          (target.references && target.references.length > 0
+            ? { editorStateJson: "", references: [...target.references] }
+            : null),
+        originalAttachments: (target.attachments ?? []).map((att) => ({
+          ...att,
+        })),
+        ...(invalidValidations && invalidValidations.length > 0
+          ? { invalidValidations: [...invalidValidations] }
+          : {}),
+      };
+      set((state) => ({
+        editingByThread: setBoundedThreadEntry(
+          state.editingByThread,
+          threadId,
+          nextSession,
+        ),
+      }));
+      return target;
+    },
+    updateEditingDraft(threadId, text, richDraft) {
+      const existing = get().editingByThread[threadId];
+      if (!existing) return;
+      set((state) => ({
+        editingByThread: setBoundedThreadEntry(
+          state.editingByThread,
+          threadId,
+          {
+            ...existing,
+            draftText: text,
+            draftRichDraft: richDraft,
+          },
+        ),
+      }));
+    },
+    finishEditing(threadId, mode, updated) {
+      const session = get().editingByThread[threadId] ?? null;
+      if (!session) return null;
+      set((state) => {
+        const currentQueue = state.queuesByThread[threadId];
+        const nextQueues =
+          mode === "save" && updated && currentQueue
+            ? setThreadFollowupQueue(
+                state.queuesByThread,
+                threadId,
+                updateQueuedFollowup(
+                  currentQueue,
+                  session.editingItemId,
+                  updated,
+                ),
+              )
+            : state.queuesByThread;
+        return {
+          queuesByThread: nextQueues,
+          editingByThread: setBoundedThreadEntry(
+            state.editingByThread,
+            threadId,
+            undefined,
+          ),
+        };
+      });
+      return session;
+    },
+  };
+}
+
+// Builds pause, busy-transition, and single-flight dispatch-lock actions for the follow-up store.
+function createFollowupDispatchActions(
+  set: FollowupStoreSet,
+  get: FollowupStoreGet,
+): Pick<
+  FollowupQueueState,
+  "markInvalidRefPause" | "setThreadBusy" | "beginDispatch" | "endDispatch"
+> {
+  return {
+    markInvalidRefPause(threadId, itemId) {
+      set((state) => {
+        if (
+          (itemId ?? undefined) === state.pausedOnInvalidRefByThread[threadId]
+        )
+          return state;
+        return {
+          pausedOnInvalidRefByThread: setBoundedThreadEntry(
+            state.pausedOnInvalidRefByThread,
+            threadId,
+            itemId ?? undefined,
+          ),
+        };
+      });
+    },
+    setThreadBusy(threadId, busy) {
+      set((state) => {
+        if (Boolean(state.wasBusyByThread[threadId]) === busy) return state;
+        return {
+          wasBusyByThread: setBoundedThreadEntry(
+            state.wasBusyByThread,
+            threadId,
+            busy ? true : undefined,
+          ),
+        };
+      });
+    },
+    beginDispatch(threadId) {
+      if (get().dispatchingThreads[threadId]) return false;
+      set((state) => ({
+        dispatchingThreads: setBoundedThreadEntry(
+          state.dispatchingThreads,
+          threadId,
+          true,
+        ),
+      }));
+      return true;
+    },
+    endDispatch(threadId) {
+      set((state) => {
+        if (!state.dispatchingThreads[threadId]) return state;
+        return {
+          dispatchingThreads: setBoundedThreadEntry(
+            state.dispatchingThreads,
+            threadId,
+            undefined,
+          ),
+        };
+      });
+    },
+  };
+}
+
 /** Persistent in-memory Zustand store retaining bounded per-thread follow-up queues, edit slots, and busy state. */
 export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
   queuesByThread: {},
@@ -250,228 +513,9 @@ export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
   pausedOnInvalidRefByThread: {},
   wasBusyByThread: {},
   dispatchingThreads: {},
-  enqueue(threadId, rawText, references, extras) {
-    const current = get().queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
-    const result = enqueueFollowup(
-      current,
-      rawText,
-      MAX_QUEUED_FOLLOWUPS,
-      references,
-      extras,
-    );
-    if (result.added) {
-      set((state) => ({
-        queuesByThread: setThreadFollowupQueue(
-          state.queuesByThread,
-          threadId,
-          result.queue,
-        ),
-      }));
-    }
-    return { added: result.added, reason: result.reason };
-  },
-  dequeue(threadId) {
-    const current = get().queuesByThread[threadId];
-    if (!current || current.length === 0) {
-      return null;
-    }
-    const { next, queue } = dequeueFollowup(current);
-    set((state) => ({
-      queuesByThread: setThreadFollowupQueue(
-        state.queuesByThread,
-        threadId,
-        queue,
-      ),
-    }));
-    return next;
-  },
-  requeueFront(threadId, item) {
-    set((state) => {
-      const current = state.queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
-      if (current.some((existing) => existing.id === item.id)) {
-        return state;
-      }
-      const nextQueue = [item, ...current].slice(0, MAX_QUEUED_FOLLOWUPS);
-      return {
-        queuesByThread: setThreadFollowupQueue(
-          state.queuesByThread,
-          threadId,
-          nextQueue,
-        ),
-      };
-    });
-  },
-  reorder(threadId, id, direction) {
-    set((state) => {
-      const current = state.queuesByThread[threadId];
-      if (!current || current.length < 2) return state;
-      return {
-        queuesByThread: setThreadFollowupQueue(
-          state.queuesByThread,
-          threadId,
-          reorderQueuedFollowup(current, id, direction),
-        ),
-      };
-    });
-  },
-  updateItem(threadId, id, patch) {
-    set((state) => {
-      const current = state.queuesByThread[threadId];
-      if (!current) return state;
-      return {
-        queuesByThread: setThreadFollowupQueue(
-          state.queuesByThread,
-          threadId,
-          updateQueuedFollowup(current, id, patch),
-        ),
-      };
-    });
-  },
-  startEditing(threadId, itemId, invalidValidations) {
-    const target =
-      get().queuesByThread[threadId]?.find((item) => item.id === itemId) ??
-      null;
-    if (!target) return null;
-    const nextSession: QueuedFollowupEditSession = {
-      editingItemId: itemId,
-      draftText: target.text,
-      draftRichDraft:
-        target.richDraft ??
-        (target.references && target.references.length > 0
-          ? { editorStateJson: "", references: [...target.references] }
-          : null),
-      originalAttachments: (target.attachments ?? []).map((att) => ({
-        ...att,
-      })),
-      ...(invalidValidations && invalidValidations.length > 0
-        ? { invalidValidations: [...invalidValidations] }
-        : {}),
-    };
-    set((state) => ({
-      editingByThread: setBoundedThreadEntry(
-        state.editingByThread,
-        threadId,
-        nextSession,
-      ),
-    }));
-    return target;
-  },
-  updateEditingDraft(threadId, text, richDraft) {
-    const existing = get().editingByThread[threadId];
-    if (!existing) return;
-    set((state) => ({
-      editingByThread: setBoundedThreadEntry(state.editingByThread, threadId, {
-        ...existing,
-        draftText: text,
-        draftRichDraft: richDraft,
-      }),
-    }));
-  },
-  finishEditing(threadId, mode, updated) {
-    const session = get().editingByThread[threadId] ?? null;
-    if (!session) return null;
-    set((state) => {
-      const currentQueue = state.queuesByThread[threadId];
-      const nextQueues =
-        mode === "save" && updated && currentQueue
-          ? setThreadFollowupQueue(
-              state.queuesByThread,
-              threadId,
-              updateQueuedFollowup(
-                currentQueue,
-                session.editingItemId,
-                updated,
-              ),
-            )
-          : state.queuesByThread;
-      return {
-        queuesByThread: nextQueues,
-        editingByThread: setBoundedThreadEntry(
-          state.editingByThread,
-          threadId,
-          undefined,
-        ),
-      };
-    });
-    return session;
-  },
-  remove(threadId, id) {
-    const current = get().queuesByThread[threadId];
-    const removedItem = current?.find((item) => item.id === id) ?? null;
-    const existingEdit = get().editingByThread[threadId] ?? null;
-    const clearedEdit =
-      existingEdit?.editingItemId === id ? existingEdit : null;
-    if (!removedItem && !clearedEdit) {
-      return { removedItem: null, clearedEdit: null };
-    }
-    set((state) => {
-      const queue = state.queuesByThread[threadId];
-      return {
-        queuesByThread: queue
-          ? setThreadFollowupQueue(
-              state.queuesByThread,
-              threadId,
-              removeQueuedFollowup(queue, id),
-            )
-          : state.queuesByThread,
-        editingByThread: clearedEdit
-          ? setBoundedThreadEntry(state.editingByThread, threadId, undefined)
-          : state.editingByThread,
-      };
-    });
-    return { removedItem, clearedEdit };
-  },
-  markInvalidRefPause(threadId, itemId) {
-    set((state) => {
-      const current = state.pausedOnInvalidRefByThread[threadId];
-      if ((itemId ?? undefined) === current) return state;
-      return {
-        pausedOnInvalidRefByThread: setBoundedThreadEntry(
-          state.pausedOnInvalidRefByThread,
-          threadId,
-          itemId ?? undefined,
-        ),
-      };
-    });
-  },
-  setThreadBusy(threadId, busy) {
-    set((state) => {
-      const currentBusy = Boolean(state.wasBusyByThread[threadId]);
-      if (currentBusy === busy) return state;
-      return {
-        wasBusyByThread: setBoundedThreadEntry(
-          state.wasBusyByThread,
-          threadId,
-          busy ? true : undefined,
-        ),
-      };
-    });
-  },
-  beginDispatch(threadId) {
-    if (get().dispatchingThreads[threadId]) {
-      return false;
-    }
-    set((state) => ({
-      dispatchingThreads: setBoundedThreadEntry(
-        state.dispatchingThreads,
-        threadId,
-        true,
-      ),
-    }));
-    return true;
-  },
-  endDispatch(threadId) {
-    set((state) => {
-      if (!state.dispatchingThreads[threadId]) return state;
-      return {
-        dispatchingThreads: setBoundedThreadEntry(
-          state.dispatchingThreads,
-          threadId,
-          undefined,
-        ),
-      };
-    });
-  },
+  ...createFollowupQueueItemActions(set, get),
+  ...createFollowupEditSessionActions(set, get),
+  ...createFollowupDispatchActions(set, get),
   reset() {
     set({
       queuesByThread: {},

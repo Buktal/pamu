@@ -31,6 +31,7 @@ import {
   ComposerPrStatusIndicators,
 } from "./ComposerGitChangesPopoverBody";
 import { GitBranchListPanel } from "./GitBranchListPanel";
+import { useClosePopoverOnWorkflowDialog } from "./useComposerGitChangesPill";
 import { useWorkspaceGitStore, workspaceGitStore } from "./workspaceGitStore";
 import { useWriteLeaseBusy } from "./writeLeaseStore";
 
@@ -205,37 +206,6 @@ export function ComposerGitChangesPillTrigger({
       />
     </Pressable>
   );
-}
-
-// Subscribes to modal dialog flags and closes the composer popover whenever a workflow modal opens.
-function useClosePopoverOnWorkflowDialog(setOpen: (open: boolean) => void) {
-  const createBranchOpen = useGitWorkflowStore(
-    (state) => state.createBranchOpen,
-  );
-  const switchAssistStep = useGitWorkflowStore(
-    (state) => state.switchAssistStep,
-  );
-  const commitDialogOpen = useGitWorkflowStore(
-    (state) => state.commitDialogOpen,
-  );
-  const pushDialogOpen = useGitWorkflowStore((state) => state.pushDialogOpen);
-
-  useEffect(() => {
-    if (
-      createBranchOpen ||
-      switchAssistStep !== null ||
-      commitDialogOpen ||
-      pushDialogOpen
-    ) {
-      setOpen(false);
-    }
-  }, [
-    commitDialogOpen,
-    createBranchOpen,
-    pushDialogOpen,
-    setOpen,
-    switchAssistStep,
-  ]);
 }
 
 // Renders the compact composer-dock changes & delivery summary pill and its popover.

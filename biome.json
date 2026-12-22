@@ -39,6 +39,15 @@
             "skipBlankLines": false
           }
         }
+      },
+      "complexity": {
+        "noExcessiveLinesPerFunction": {
+          "level": "error",
+          "options": {
+            "maxLines": 100,
+            "skipBlankLines": true
+          }
+        }
       }
     }
   },
@@ -64,6 +73,9 @@
       ],
       "linter": {
         "rules": {
+          "complexity": {
+            "noExcessiveLinesPerFunction": "off"
+          },
           "style": {
             "noExcessiveLinesPerFile": "off",
             "noRestrictedImports": {
@@ -88,6 +100,15 @@
       ],
       "linter": {
         "rules": {
+          "complexity": {
+            "noExcessiveLinesPerFunction": {
+              "level": "error",
+              "options": {
+                "maxLines": 200,
+                "skipBlankLines": true
+              }
+            }
+          },
           "correctness": {
             "noRestrictedElements": {
               "level": "error",
@@ -95,6 +116,26 @@
                 "elements": {
                   "button": "Raw <button> is forbidden in hand-written UI (DESIGN.md). Use shadcn <Button> from @/components/ui/button."
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "apps/desktop/ui/**/index.ts",
+        "apps/desktop/ui/**/index.tsx",
+        "!apps/desktop/ui/components/ui/**"
+      ],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveLinesPerFunction": {
+              "level": "error",
+              "options": {
+                "maxLines": 30,
+                "skipBlankLines": true
               }
             }
           }

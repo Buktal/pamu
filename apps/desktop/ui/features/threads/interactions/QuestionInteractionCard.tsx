@@ -100,6 +100,231 @@ interface QuestionInteractionCardProps {
   onRespond: (reply: InteractionReply) => void;
 }
 
+type QuestionItem = QuestionRequest["questions"][number];
+
+// Renders selectable single- or multi-choice rows for the active question.
+function QuestionOptionsList({
+  question,
+  selectedOptionIds,
+  submitting,
+  onToggleOption,
+}: {
+  question: QuestionItem;
+  selectedOptionIds: readonly string[];
+  submitting: boolean;
+  onToggleOption: (optionId: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      {question.options.map((option) => {
+        const selected = selectedOptionIds.includes(option.id);
+        return (
+          <Pressable
+            key={option.id}
+            type="button"
+            disabled={submitting}
+            aria-pressed={selected}
+            onClick={() => onToggleOption(option.id)}
+            className={cn(questionOptionRowVariants({ selected }))}
+          >
+            <span
+              className={cn(
+                questionOptionIndicatorVariants({
+                  multiple: question.multiple,
+                  selected,
+                }),
+              )}
+            >
+              {selected && <Check className="size-3" />}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-base font-medium">{option.label}</span>
+              {option.description && (
+                <span className="text-sm text-muted-foreground">
+                  {option.description}
+                </span>
+              )}
+            </span>
+          </Pressable>
+        );
+      })}
+    </div>
+  );
+}
+
+// Renders either a masked secret input or multiline textarea for free-text question responses.
+function QuestionCustomTextInput({
+  question,
+  customText,
+  isTextModeActive,
+  isCurrentRevealed,
+  submitting,
+  onTextChange,
+  onKeyDown,
+  onToggleReveal,
+}: {
+  question: QuestionItem;
+  customText: string;
+  isTextModeActive: boolean;
+  isCurrentRevealed: boolean;
+  submitting: boolean;
+  onTextChange: (text: string) => void;
+  onKeyDown: (
+    event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => void;
+  onToggleReveal: () => void;
+}) {
+  const { t } = useTranslation();
+  const hasActiveTextBorder = isTextModeActive && customText.trim().length > 0;
+  return (
+    <div className="flex flex-col gap-1">
+      {question.options.length > 0 && (
+        <span className="text-xs text-muted-foreground">
+          {t("thread.questionCustomInputLabel")}
+        </span>
+      )}
+      {question.sensitive ? (
+        <AppInputGroup
+          className={cn(
+            "h-auto rounded-xl bg-surface px-1.5 py-0.5",
+            hasActiveTextBorder ? "border-foreground" : "border-border-subtle",
+          )}
+        >
+          <AppInputGroupInput
+            type={isCurrentRevealed ? "text" : "password"}
+            value={customText}
+            disabled={submitting}
+            onChange={(event) => onTextChange(event.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={t("thread.questionSensitivePlaceholder")}
+            aria-label={question.prompt}
+            className="text-sm placeholder:text-subtle-foreground"
+          />
+          <InputGroupAddon align="inline-end">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={submitting}
+              aria-label={
+                isCurrentRevealed
+                  ? t("thread.questionHideSecret")
+                  : t("thread.questionShowSecret")
+              }
+              onClick={onToggleReveal}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              {isCurrentRevealed ? (
+                <EyeOff className="size-3.5" />
+              ) : (
+                <Eye className="size-3.5" />
+              )}
+            </Button>
+          </InputGroupAddon>
+        </AppInputGroup>
+      ) : (
+        <Textarea
+          rows={2}
+          value={customText}
+          disabled={submitting}
+          onChange={(event) => onTextChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder={t("thread.questionCustomInputPlaceholder")}
+          aria-label={question.prompt}
+          className={cn(
+            "min-h-0 w-full resize-none rounded-xl bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-0 md:text-sm dark:bg-surface",
+            hasActiveTextBorder ? "border-foreground" : "border-border-subtle",
+          )}
+        />
+      )}
+    </div>
+  );
+}
+
+// Renders step navigation, answered-count status, and submit actions at the bottom of the question card.
+function QuestionCardFooter({
+  questionCount,
+  currentIndex,
+  isLastStep,
+  answeredCount,
+  submitting,
+  canSubmit,
+  onPrev,
+  onNext,
+  onSubmit,
+}: {
+  questionCount: number;
+  currentIndex: number;
+  isLastStep: boolean;
+  answeredCount: number;
+  submitting: boolean;
+  canSubmit: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  onSubmit: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-0.5">
+      <span className="text-xs text-muted-foreground">
+        {submitting ? (
+          <span className="inline-flex items-center gap-1.5 text-foreground">
+            <Spinner className="size-3" />
+            <span>{t("thread.interactionSubmitting")}</span>
+          </span>
+        ) : (
+          t("thread.questionAnsweredProgress", {
+            answered: answeredCount,
+            total: questionCount,
+          })
+        )}
+      </span>
+
+      <div className="flex items-center gap-1.5">
+        {questionCount > 1 && (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={submitting || currentIndex === 0}
+              onClick={onPrev}
+              className="gap-1"
+            >
+              <ChevronLeft />
+              <span>{t("thread.questionPrevAction")}</span>
+            </Button>
+            {!isLastStep && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={submitting}
+                onClick={onNext}
+                className="gap-1"
+              >
+                <span>{t("thread.questionNextAction")}</span>
+                <ChevronRight />
+              </Button>
+            )}
+          </>
+        )}
+
+        <Button
+          type="button"
+          size="xs"
+          disabled={!canSubmit}
+          onClick={onSubmit}
+          className="gap-1.5"
+        >
+          {submitting && <Spinner />}
+          <span>{t("thread.questionSubmitAction")}</span>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 // Renders one pending multi-question interaction docked above the thread composer.
 export function QuestionInteractionCard({
   request,
@@ -138,33 +363,36 @@ export function QuestionInteractionCard({
   const isLastStep = currentIndex === questions.length - 1;
   const isCurrentRevealed = revealedByQuestionId[currentQuestion.id] === true;
 
-  // Toggles an option for the current question and persists the updated draft.
   const handleToggleOption = (optionId: string) => {
     if (submitting) return;
-    const nextAnswer = toggleQuestionOption(
-      currentQuestion,
-      currentAnswer,
-      optionId,
-    );
-    onDraftChange({ ...draft, [currentQuestion.id]: nextAnswer });
+    onDraftChange({
+      ...draft,
+      [currentQuestion.id]: toggleQuestionOption(
+        currentQuestion,
+        currentAnswer,
+        optionId,
+      ),
+    });
   };
 
-  // Updates custom free-text input for the current question.
   const handleTextChange = (text: string) => {
     if (submitting) return;
-    const nextAnswer = updateQuestionText(currentQuestion, currentAnswer, text);
-    onDraftChange({ ...draft, [currentQuestion.id]: nextAnswer });
+    onDraftChange({
+      ...draft,
+      [currentQuestion.id]: updateQuestionText(
+        currentQuestion,
+        currentAnswer,
+        text,
+      ),
+    });
   };
 
-  // Builds and submits the validated multi-question reply with verbatim IDs.
   const handleSubmit = () => {
     if (submitting) return;
     const reply = buildQuestionInteractionReply(questions, draft);
-    if (!reply) return;
-    onRespond(reply);
+    if (reply) onRespond(reply);
   };
 
-  // Advances to next question or submits on Enter while yielding to IME composition.
   const handleInputKeyDown = (
     event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
   ) => {
@@ -279,115 +507,30 @@ export function QuestionInteractionCard({
         </div>
 
         {currentQuestion.options.length > 0 && (
-          <div className="flex flex-col gap-1">
-            {currentQuestion.options.map((option) => {
-              const selected = selectedOptionIds.includes(option.id);
-              return (
-                <Pressable
-                  key={option.id}
-                  type="button"
-                  disabled={submitting}
-                  aria-pressed={selected}
-                  onClick={() => handleToggleOption(option.id)}
-                  className={cn(questionOptionRowVariants({ selected }))}
-                >
-                  <span
-                    className={cn(
-                      questionOptionIndicatorVariants({
-                        multiple: currentQuestion.multiple,
-                        selected,
-                      }),
-                    )}
-                  >
-                    {selected && <Check className="size-3" />}
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-base font-medium">
-                      {option.label}
-                    </span>
-                    {option.description && (
-                      <span className="text-sm text-muted-foreground">
-                        {option.description}
-                      </span>
-                    )}
-                  </span>
-                </Pressable>
-              );
-            })}
-          </div>
+          <QuestionOptionsList
+            question={currentQuestion}
+            selectedOptionIds={selectedOptionIds}
+            submitting={submitting}
+            onToggleOption={handleToggleOption}
+          />
         )}
 
         {currentQuestion.allowsText && (
-          <div className="flex flex-col gap-1">
-            {currentQuestion.options.length > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {t("thread.questionCustomInputLabel")}
-              </span>
-            )}
-            {currentQuestion.sensitive ? (
-              <AppInputGroup
-                className={cn(
-                  "h-auto rounded-xl bg-surface px-1.5 py-0.5",
-                  isTextModeActive && customText.trim().length > 0
-                    ? "border-foreground"
-                    : "border-border-subtle",
-                )}
-              >
-                <AppInputGroupInput
-                  type={isCurrentRevealed ? "text" : "password"}
-                  value={customText}
-                  disabled={submitting}
-                  onChange={(event) => handleTextChange(event.target.value)}
-                  onKeyDown={handleInputKeyDown}
-                  placeholder={t("thread.questionSensitivePlaceholder")}
-                  aria-label={currentQuestion.prompt}
-                  className="text-sm placeholder:text-subtle-foreground"
-                />
-                <InputGroupAddon align="inline-end">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={submitting}
-                    aria-label={
-                      isCurrentRevealed
-                        ? t("thread.questionHideSecret")
-                        : t("thread.questionShowSecret")
-                    }
-                    onClick={() =>
-                      setRevealedByQuestionId((prev) => ({
-                        ...prev,
-                        [currentQuestion.id]: !isCurrentRevealed,
-                      }))
-                    }
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    {isCurrentRevealed ? (
-                      <EyeOff className="size-3.5" />
-                    ) : (
-                      <Eye className="size-3.5" />
-                    )}
-                  </Button>
-                </InputGroupAddon>
-              </AppInputGroup>
-            ) : (
-              <Textarea
-                rows={2}
-                value={customText}
-                disabled={submitting}
-                onChange={(event) => handleTextChange(event.target.value)}
-                onKeyDown={handleInputKeyDown}
-                placeholder={t("thread.questionCustomInputPlaceholder")}
-                aria-label={currentQuestion.prompt}
-                className={cn(
-                  "min-h-0 w-full resize-none rounded-xl bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-0 md:text-sm dark:bg-surface",
-                  isTextModeActive && customText.trim().length > 0
-                    ? "border-foreground"
-                    : "border-border-subtle",
-                )}
-              />
-            )}
-          </div>
+          <QuestionCustomTextInput
+            question={currentQuestion}
+            customText={customText}
+            isTextModeActive={isTextModeActive}
+            isCurrentRevealed={isCurrentRevealed}
+            submitting={submitting}
+            onTextChange={handleTextChange}
+            onKeyDown={handleInputKeyDown}
+            onToggleReveal={() =>
+              setRevealedByQuestionId((prev) => ({
+                ...prev,
+                [currentQuestion.id]: !isCurrentRevealed,
+              }))
+            }
+          />
         )}
         {currentValidation && (
           <StatusAlert
@@ -411,67 +554,19 @@ export function QuestionInteractionCard({
         />
       )}
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-0.5">
-        <span className="text-xs text-muted-foreground">
-          {submitting ? (
-            <span className="inline-flex items-center gap-1.5 text-foreground">
-              <Spinner className="size-3" />
-              <span>{t("thread.interactionSubmitting")}</span>
-            </span>
-          ) : (
-            t("thread.questionAnsweredProgress", {
-              answered: answeredCount,
-              total: questions.length,
-            })
-          )}
-        </span>
-
-        <div className="flex items-center gap-1.5">
-          {questions.length > 1 && (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={submitting || currentIndex === 0}
-                onClick={() => setStepIndex((index) => Math.max(0, index - 1))}
-                className="gap-1"
-              >
-                <ChevronLeft />
-                <span>{t("thread.questionPrevAction")}</span>
-              </Button>
-              {!isLastStep && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={submitting}
-                  onClick={() =>
-                    setStepIndex((index) =>
-                      Math.min(questions.length - 1, index + 1),
-                    )
-                  }
-                  className="gap-1"
-                >
-                  <span>{t("thread.questionNextAction")}</span>
-                  <ChevronRight />
-                </Button>
-              )}
-            </>
-          )}
-
-          <Button
-            type="button"
-            size="xs"
-            disabled={!canSubmit}
-            onClick={handleSubmit}
-            className="gap-1.5"
-          >
-            {submitting && <Spinner />}
-            <span>{t("thread.questionSubmitAction")}</span>
-          </Button>
-        </div>
-      </div>
+      <QuestionCardFooter
+        questionCount={questions.length}
+        currentIndex={currentIndex}
+        isLastStep={isLastStep}
+        answeredCount={answeredCount}
+        submitting={submitting}
+        canSubmit={canSubmit}
+        onPrev={() => setStepIndex((index) => Math.max(0, index - 1))}
+        onNext={() =>
+          setStepIndex((index) => Math.min(questions.length - 1, index + 1))
+        }
+        onSubmit={handleSubmit}
+      />
     </section>
   );
 }

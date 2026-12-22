@@ -12,9 +12,8 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { Check, ChevronDown, FolderGit2, GitBranch, Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { listManagedWorktrees, listWorktreeStartRefs } from "@/agent/client";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,9 +22,8 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
-import i18n, { extractErrorMessage } from "@/i18n";
+import { useHomeWorktreeOptions } from "./useHomeWorktreeOptions";
 import {
-  filterReusableWorktrees,
   type HomeWorktreeSelection,
   MAX_WORKTREE_BRANCH_NAME_CHARS,
   validateWorktreeCustomBranchName,
@@ -559,77 +557,6 @@ export interface HomeWorktreePickerProps {
   disabled?: boolean;
   onChangeSelection: (next: EnabledWorktreeSelection) => void;
   className?: string;
-}
-
-// Loads fresh start refs and reusable worktrees whenever the picker opens or switches to existing mode.
-function useHomeWorktreeOptions(
-  workspaceId: string,
-  enabled: boolean,
-): {
-  loading: boolean;
-  startRefs: WorktreeStartRefsResult | null;
-  reusableWorktrees: ManagedWorktreeInfo[];
-  loadError: string | null;
-  retry: () => void;
-} {
-  const [loading, setLoading] = useState(false);
-  const [startRefs, setStartRefs] = useState<WorktreeStartRefsResult | null>(
-    null,
-  );
-  const [reusableWorktrees, setReusableWorktrees] = useState<
-    ManagedWorktreeInfo[]
-  >([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [reloadSeq, setReloadSeq] = useState(0);
-  const retry = useCallback(() => {
-    setReloadSeq((n) => n + 1);
-  }, []);
-
-  // Resets cached branches and worktrees immediately when switching workspaces or disabling Worktree mode.
-  useEffect(() => {
-    void reloadSeq;
-    setStartRefs(null);
-    setReusableWorktrees([]);
-    setLoadError(null);
-    if (!enabled) {
-      setLoading(false);
-      return;
-    }
-    let disposed = false;
-    setLoading(true);
-    void Promise.allSettled([
-      listWorktreeStartRefs(workspaceId),
-      listManagedWorktrees(workspaceId),
-    ]).then(([refsOutcome, listOutcome]) => {
-      if (disposed) return;
-      setStartRefs(
-        refsOutcome.status === "fulfilled" ? refsOutcome.value : null,
-      );
-      setReusableWorktrees(
-        listOutcome.status === "fulfilled"
-          ? filterReusableWorktrees(listOutcome.value.worktrees)
-          : [],
-      );
-      const firstError =
-        refsOutcome.status === "rejected"
-          ? refsOutcome.reason
-          : listOutcome.status === "rejected"
-            ? listOutcome.reason
-            : null;
-      setLoadError(
-        firstError !== null
-          ? (extractErrorMessage(firstError) ??
-              String(i18n.t("worktreeFlow.loadOptionsFailed")))
-          : null,
-      );
-      setLoading(false);
-    });
-    return () => {
-      disposed = true;
-    };
-  }, [enabled, reloadSeq, workspaceId]);
-
-  return { loading, startRefs, reusableWorktrees, loadError, retry };
 }
 
 // Renders the in-place Home composer Worktree selector popover trigger, matching GitBranchSwitcher's h-7 geometry.

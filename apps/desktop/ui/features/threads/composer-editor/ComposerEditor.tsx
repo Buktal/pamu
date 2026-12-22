@@ -199,6 +199,129 @@ export function readEditorSnapshot(
   return readEditorLexicalSnapshot(editor);
 }
 
+// Schedules a focus-and-insert Lexical editor mutation on the next animation frame when available.
+function scheduleFocusedEditorAction(
+  editor: LexicalEditor,
+  action: (editor: LexicalEditor) => void,
+): void {
+  const run = () => {
+    editor.focus();
+    action(editor);
+  };
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(run);
+  } else {
+    run();
+  }
+}
+
+// Appends normalized plain-text paragraphs (such as quoted terminal selections) and moves caret to end.
+function insertNormalizedTextInEditor(
+  editor: LexicalEditor,
+  text: string,
+): void {
+  if (!text) return;
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  editor.update(() => {
+    const root = $getRoot();
+    const hasExistingText = root.getTextContent().trim().length > 0;
+    const paragraphs = lines.map((line) => {
+      const p = $createParagraphNode();
+      if (line.length > 0) {
+        p.append($createTextNode(line));
+      }
+      return p;
+    });
+    if (!hasExistingText) {
+      root.clear();
+    }
+    for (const p of paragraphs) {
+      root.append(p);
+    }
+    const trailing = $createParagraphNode();
+    root.append(trailing);
+    trailing.selectEnd();
+  });
+  editor.focus();
+}
+
+// Inserts an inline workspace reference chip followed by a trailing space at selection or document end.
+function insertWorkspaceReferenceInEditor(
+  editor: LexicalEditor,
+  reference: WorkspaceReference,
+): void {
+  editor.update(() => {
+    const refNode = $createWorkspaceReferenceNode(reference);
+    const trailingSpace = $createTextNode(" ");
+    const selection = $getSelection();
+    if ($isRangeSelection(selection)) {
+      selection.insertNodes([refNode, trailingSpace]);
+      trailingSpace.selectEnd();
+      return;
+    }
+    const root = $getRoot();
+    const last = root.getLastChild();
+    if (last && "append" in last && typeof last.append === "function") {
+      last.append(refNode, trailingSpace);
+    } else {
+      const paragraph = $createParagraphNode();
+      paragraph.append(refNode, trailingSpace);
+      root.append(paragraph);
+    }
+    trailingSpace.selectEnd();
+  });
+}
+
+// Builds the imperative handle exposed by `ComposerInnerBridge` to parent views and drop routers.
+function buildComposerEditorHandle(
+  editor: LexicalEditor,
+  lastEmittedTextRef: React.MutableRefObject<string>,
+  onChangeRef: React.MutableRefObject<(change: ComposerEditorChange) => void>,
+): ComposerEditorHandle {
+  return {
+    focus: () => editor.focus(),
+    clear: () => {
+      replaceEditorWithPlainText(editor, "");
+      editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+      lastEmittedTextRef.current = "";
+    },
+    setText: (nextText: string) => {
+      replaceEditorWithPlainText(editor, nextText);
+      lastEmittedTextRef.current = nextText;
+      onChangeRef.current(readEditorSnapshot(editor));
+    },
+    loadDraft: (payload: ComposerLoadPayload) => {
+      const { snapshot } = loadComposerPayloadIntoEditor(editor, payload);
+      lastEmittedTextRef.current = snapshot.text;
+      return snapshot;
+    },
+    insertMentionTrigger: () =>
+      scheduleFocusedEditorAction(editor, insertMentionTriggerInEditor),
+    insertSlashTrigger: () =>
+      scheduleFocusedEditorAction(editor, insertSlashTriggerInEditor),
+    insertText: (text: string) => insertNormalizedTextInEditor(editor, text),
+    insertWorkspaceReference: (reference: WorkspaceReference) =>
+      insertWorkspaceReferenceInEditor(editor, reference),
+    applyReferenceValidations: (
+      validations: readonly WorkspaceReferenceValidation[],
+    ) => {
+      const issues = buildInvalidReferenceIssueMap(validations);
+      let invalidCount = 0;
+      editor.update(
+        () => {
+          invalidCount = $applyWorkspaceReferenceIssues(issues);
+        },
+        { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
+      );
+      const snapshot = readEditorSnapshot(editor);
+      lastEmittedTextRef.current = snapshot.text;
+      onChangeRef.current(snapshot);
+      return invalidCount;
+    },
+    getSnapshot: () => readEditorSnapshot(editor),
+  };
+}
+
 interface ComposerInnerBridgeProps {
   editorKey: string;
   value: string;
@@ -237,7 +360,6 @@ function ComposerInnerBridge({
   onChangeRef.current = onChange;
   onSubmitRef.current = onSubmit;
 
-  // Keeps Lexical editability synchronized with the disabled prop.
   useEffect(() => {
     editor.setEditable(!disabled);
   }, [disabled, editor]);
@@ -268,9 +390,7 @@ function ComposerInnerBridge({
 
   // Hydrates editor state when switching threads/keys (restoring rich JSON or reconstructing reference chips).
   useEffect(() => {
-    if (lastHydratedKeyRef.current === editorKey) {
-      return;
-    }
+    if (lastHydratedKeyRef.current === editorKey) return;
     lastHydratedKeyRef.current = editorKey;
     historyCursorRef.current = null;
     const { snapshot } = loadComposerPayloadIntoEditor(editor, {
@@ -284,9 +404,7 @@ function ComposerInnerBridge({
 
   // Synchronizes external draft updates (send clear, starter pills, 256 KiB truncation, or failure handoff).
   useEffect(() => {
-    if (value === lastEmittedTextRef.current) {
-      return;
-    }
+    if (value === lastEmittedTextRef.current) return;
     const { snapshot } = loadComposerPayloadIntoEditor(editor, {
       text: value,
       richDraft,
@@ -390,9 +508,7 @@ function ComposerInnerBridge({
             snapshot.text.trim().length > 0 ||
             snapshot.references.length > 0,
         });
-        if (!shouldSubmit) {
-          return false;
-        }
+        if (!shouldSubmit) return false;
         event?.preventDefault();
         onSubmitRef.current();
         return true;
@@ -401,116 +517,9 @@ function ComposerInnerBridge({
     );
   }, [allowEmptySubmit, disabled, editor, popoverOpenRef]);
 
-  // Exposes imperative focus, clear, text replacement, reference insertion, and validation marking to callers.
   useImperativeHandle(
     editorHandleRef,
-    () => ({
-      focus: () => {
-        editor.focus();
-      },
-      clear: () => {
-        replaceEditorWithPlainText(editor, "");
-        editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-        lastEmittedTextRef.current = "";
-      },
-      setText: (nextText: string) => {
-        replaceEditorWithPlainText(editor, nextText);
-        lastEmittedTextRef.current = nextText;
-        onChangeRef.current(readEditorSnapshot(editor));
-      },
-      loadDraft: (payload: ComposerLoadPayload) => {
-        const { snapshot } = loadComposerPayloadIntoEditor(editor, payload);
-        lastEmittedTextRef.current = snapshot.text;
-        return snapshot;
-      },
-      insertMentionTrigger: () => {
-        const run = () => {
-          editor.focus();
-          insertMentionTriggerInEditor(editor);
-        };
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(run);
-        } else {
-          run();
-        }
-      },
-      insertSlashTrigger: () => {
-        const run = () => {
-          editor.focus();
-          insertSlashTriggerInEditor(editor);
-        };
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(run);
-        } else {
-          run();
-        }
-      },
-      // Appends normalized plain-text paragraphs (such as quoted terminal selections) and moves caret to end.
-      insertText: (text: string) => {
-        if (!text) return;
-        const lines = text.replace(/\r\n?/g, "\n").split("\n");
-        editor.update(() => {
-          const root = $getRoot();
-          const hasExistingText = root.getTextContent().trim().length > 0;
-          const paragraphs = lines.map((line) => {
-            const p = $createParagraphNode();
-            if (line.length > 0) {
-              p.append($createTextNode(line));
-            }
-            return p;
-          });
-          if (!hasExistingText) {
-            root.clear();
-          }
-          for (const p of paragraphs) {
-            root.append(p);
-          }
-          const trailing = $createParagraphNode();
-          root.append(trailing);
-          trailing.selectEnd();
-        });
-        editor.focus();
-      },
-      insertWorkspaceReference: (reference: WorkspaceReference) => {
-        editor.update(() => {
-          const refNode = $createWorkspaceReferenceNode(reference);
-          const trailingSpace = $createTextNode(" ");
-          const selection = $getSelection();
-          if ($isRangeSelection(selection)) {
-            selection.insertNodes([refNode, trailingSpace]);
-            trailingSpace.selectEnd();
-          } else {
-            const root = $getRoot();
-            const last = root.getLastChild();
-            if (last && "append" in last && typeof last.append === "function") {
-              last.append(refNode, trailingSpace);
-            } else {
-              const paragraph = $createParagraphNode();
-              paragraph.append(refNode, trailingSpace);
-              root.append(paragraph);
-            }
-            trailingSpace.selectEnd();
-          }
-        });
-      },
-      applyReferenceValidations: (
-        validations: readonly WorkspaceReferenceValidation[],
-      ) => {
-        const issues = buildInvalidReferenceIssueMap(validations);
-        let invalidCount = 0;
-        editor.update(
-          () => {
-            invalidCount = $applyWorkspaceReferenceIssues(issues);
-          },
-          { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
-        );
-        const snapshot = readEditorSnapshot(editor);
-        lastEmittedTextRef.current = snapshot.text;
-        onChangeRef.current(snapshot);
-        return invalidCount;
-      },
-      getSnapshot: () => readEditorSnapshot(editor),
-    }),
+    () => buildComposerEditorHandle(editor, lastEmittedTextRef, onChangeRef),
     [editor],
   );
 

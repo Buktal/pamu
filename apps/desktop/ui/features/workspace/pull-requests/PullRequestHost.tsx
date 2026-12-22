@@ -5,96 +5,16 @@
  */
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  gitWorkflowStore,
-  isOpenPullRequest,
-  OPEN_PULL_REQUEST_DIALOG_EVENT,
-  type OpenPullRequestDialogDetail,
-  useWorkspaceGitStore,
-} from "@/features/workspace/git";
-import { appToast, useLayoutStore, useNavigationStore } from "@/state";
+import { useWorkspaceGitStore } from "@/features/workspace/git";
+import { appToast, useNavigationStore } from "@/state";
 import { GitPullRequestDialog } from "./GitPullRequestDialog";
+import { pullRequestStore } from "./pullRequestStore";
 import {
-  getExecutionRootPullRequestSlice,
-  pullRequestStore,
-} from "./pullRequestStore";
+  handleOpenPullRequestEvent,
+  usePullRequestHostSubscriptions,
+} from "./usePullRequestHost";
 
-// Routes `OPEN_PULL_REQUEST_DIALOG_EVENT` to either the Changes status popover (for open PRs) or the Create PR dialog.
-export function handleOpenPullRequestEvent(
-  detail?: OpenPullRequestDialogDetail | null,
-): void {
-  const state = pullRequestStore.getState();
-  const slice = getExecutionRootPullRequestSlice(
-    state.byRoot,
-    state.activeRootKey,
-  );
-  const existingPr = slice.status?.pullRequest ?? null;
-
-  if (detail?.preferStatusPopover && isOpenPullRequest(existingPr)) {
-    useLayoutStore.getState().openSidePaneTab("changes");
-    state.openStatusPopover();
-    return;
-  }
-
-  void state.openCreatePullRequestDialog();
-}
-
-// Subscribes to push completions, window focus/visibility refreshes, and decoupled PR dialog open events.
-function usePullRequestHostSubscriptions(): void {
-  useEffect(() => {
-    const unsubscribePush = gitWorkflowStore.subscribe((next, prev) => {
-      const pushSucceeded =
-        prev.pushing &&
-        !next.pushing &&
-        next.pushFailure === null &&
-        next.commitPushPartial === null;
-      if (pushSucceeded) {
-        void pullRequestStore
-          .getState()
-          .refreshBranchStatus({ forceRefresh: true });
-      }
-    });
-
-    if (typeof window === "undefined") {
-      return unsubscribePush;
-    }
-
-    const onOpenPullRequest = (event: Event) => {
-      const custom = event as CustomEvent<OpenPullRequestDialogDetail>;
-      handleOpenPullRequestEvent(custom.detail);
-    };
-
-    const onFocusOrVisible = () => {
-      if (
-        typeof document !== "undefined" &&
-        document.visibilityState === "hidden"
-      ) {
-        return;
-      }
-      void pullRequestStore
-        .getState()
-        .refreshBranchStatus({ forceRefresh: false });
-    };
-
-    window.addEventListener(OPEN_PULL_REQUEST_DIALOG_EVENT, onOpenPullRequest);
-    window.addEventListener("focus", onFocusOrVisible);
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onFocusOrVisible);
-    }
-
-    return () => {
-      unsubscribePush();
-      window.removeEventListener(
-        OPEN_PULL_REQUEST_DIALOG_EVENT,
-        onOpenPullRequest,
-      );
-      window.removeEventListener("focus", onFocusOrVisible);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onFocusOrVisible);
-      }
-    };
-  }, []);
-}
+export { handleOpenPullRequestEvent };
 
 // Mounts shell-level Pull Request synchronization and `GitPullRequestDialog` inside `ShellDialogsHost`.
 export function PullRequestHost() {

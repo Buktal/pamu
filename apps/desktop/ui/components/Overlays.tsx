@@ -25,6 +25,12 @@ import { HoverCardContent as UiHoverCardContent } from "@/components/ui/hover-ca
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
 import { TooltipContent as UiTooltipContent } from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
+import {
+  StatusCapsuleContext,
+  useStatusCapsuleOpen,
+} from "./status-capsule/useStatusCapsuleOpen";
+
+export { useStatusCapsuleOpen };
 
 // Registers an active modal scope strictly while mounted inside an open Base UI dialog portal.
 function OverlayModalScope() {
@@ -262,14 +268,6 @@ export function AppContextMenuContent({
   );
 }
 
-interface StatusCapsuleContextValue {
-  openId: string | null;
-  setOpenId: (next: string | null) => void;
-}
-
-const StatusCapsuleContext =
-  React.createContext<StatusCapsuleContextValue | null>(null);
-
 // Coordinates sibling composer-dock status capsules so only one popover stays open at a time.
 export function StatusCapsuleGroup({
   children,
@@ -283,27 +281,4 @@ export function StatusCapsuleGroup({
       {children}
     </StatusCapsuleContext.Provider>
   );
-}
-
-// Binds a status capsule popover's open state to the enclosing StatusCapsuleGroup, falling back to local state.
-export function useStatusCapsuleOpen(
-  capsuleId: string,
-): [boolean, (open: boolean) => void] {
-  const ctx = React.useContext(StatusCapsuleContext);
-  const [localOpen, setLocalOpen] = React.useState(false);
-
-  const setOpen = React.useCallback(
-    (next: boolean) => {
-      if (ctx) {
-        ctx.setOpenId(
-          next ? capsuleId : ctx.openId === capsuleId ? null : ctx.openId,
-        );
-      } else {
-        setLocalOpen(next);
-      }
-    },
-    [capsuleId, ctx],
-  );
-
-  return [ctx ? ctx.openId === capsuleId : localOpen, setOpen];
 }

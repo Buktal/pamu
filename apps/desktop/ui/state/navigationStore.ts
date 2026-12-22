@@ -85,6 +85,70 @@ const INITIAL_NAVIGATION_STATE = {
   settingsSearch: "",
 };
 
+// Computes the Providers settings patch for opening a marketplace sub-view, agent detail, or instance.
+function resolveMarketplacePatch(
+  state: NavigationStoreState,
+  options?: OpenMarketplaceOptions,
+): Partial<NavigationStoreState> {
+  const targetView: MarketplaceView =
+    options?.view ??
+    (options?.agentId ? "detail" : options?.instanceId ? "manage" : "store");
+  const canSelectInstance =
+    Boolean(options?.instanceId) &&
+    (!options?.availableInstanceIds ||
+      options.availableInstanceIds.includes(options.instanceId as string));
+  return {
+    activeView: "settings",
+    settingsSection: "providers",
+    marketplaceView: targetView,
+    selectedMarketplaceAgentId:
+      options?.agentId !== undefined
+        ? options.agentId
+        : state.selectedMarketplaceAgentId,
+    selectedSettingsInstanceId: canSelectInstance
+      ? (options?.instanceId as string)
+      : state.selectedSettingsInstanceId,
+  };
+}
+
+// Computes the Providers settings patch when navigating directly to instance management.
+function resolveProviderSettingsPatch(
+  state: NavigationStoreState,
+  instanceId?: string,
+  availableInstanceIds?: readonly string[],
+): Partial<NavigationStoreState> {
+  const canSelect =
+    Boolean(instanceId) &&
+    (!availableInstanceIds ||
+      availableInstanceIds.includes(instanceId as string));
+  return {
+    activeView: "settings",
+    settingsSection: "providers",
+    marketplaceView: "manage",
+    selectedSettingsInstanceId: canSelect
+      ? (instanceId as string)
+      : state.selectedSettingsInstanceId,
+  };
+}
+
+// Reconciles selected provider instance IDs after one instance has been deleted.
+function resolveDeletedInstancePatch(
+  state: NavigationStoreState,
+  deletedInstanceId: string,
+  remainingInstanceIds: readonly string[],
+): Partial<NavigationStoreState> {
+  return {
+    selectedSettingsInstanceId:
+      state.selectedSettingsInstanceId === deletedInstanceId
+        ? (remainingInstanceIds[0] ?? "claude")
+        : state.selectedSettingsInstanceId,
+    selectedExtensionsProviderInstanceId:
+      state.selectedExtensionsProviderInstanceId === deletedInstanceId
+        ? null
+        : state.selectedExtensionsProviderInstanceId,
+  };
+}
+
 // Zustand store managing primary view mode, Settings -> Providers sub-views, workspace/thread selection, and settings navigation.
 export const useNavigationStore = create<NavigationStoreState>((set) => ({
   ...INITIAL_NAVIGATION_STATE,
@@ -94,31 +158,7 @@ export const useNavigationStore = create<NavigationStoreState>((set) => ({
 
   // Opens Settings -> Providers on a specific sub-view, optionally targeting an agent or configured instance.
   openMarketplace: (options) =>
-    set((state) => {
-      const targetView: MarketplaceView =
-        options?.view ??
-        (options?.agentId
-          ? "detail"
-          : options?.instanceId
-            ? "manage"
-            : "store");
-      const canSelectInstance =
-        Boolean(options?.instanceId) &&
-        (!options?.availableInstanceIds ||
-          options.availableInstanceIds.includes(options.instanceId as string));
-      return {
-        activeView: "settings",
-        settingsSection: "providers",
-        marketplaceView: targetView,
-        selectedMarketplaceAgentId:
-          options?.agentId !== undefined
-            ? options.agentId
-            : state.selectedMarketplaceAgentId,
-        selectedSettingsInstanceId: canSelectInstance
-          ? (options?.instanceId as string)
-          : state.selectedSettingsInstanceId,
-      };
-    }),
+    set((state) => resolveMarketplacePatch(state, options)),
 
   // Switches between the Providers management & catalog sub-views (`store`, `detail`, `manage`).
   setMarketplaceView: (marketplaceView) =>
@@ -196,34 +236,17 @@ export const useNavigationStore = create<NavigationStoreState>((set) => ({
 
   // Jumps directly to Settings -> Providers instance management, optionally focusing a valid instance identifier.
   openProviderSettings: (instanceId, availableInstanceIds) =>
-    set((state) => {
-      const canSelect =
-        Boolean(instanceId) &&
-        (!availableInstanceIds ||
-          availableInstanceIds.includes(instanceId as string));
-      return {
-        activeView: "settings",
-        settingsSection: "providers",
-        marketplaceView: "manage",
-        selectedSettingsInstanceId: canSelect
-          ? (instanceId as string)
-          : state.selectedSettingsInstanceId,
-      };
-    }),
+    set((state) =>
+      resolveProviderSettingsPatch(state, instanceId, availableInstanceIds),
+    ),
 
   // Jumps directly to Settings -> Archive Management for storage inspection and cleanup.
   openArchiveSettings: () =>
-    set({
-      activeView: "settings",
-      settingsSection: "archive",
-    }),
+    set({ activeView: "settings", settingsSection: "archive" }),
 
   // Jumps directly to Settings -> Data & Storage for snapshots, restore, and local-history reset.
   openDataStorageSettings: () =>
-    set({
-      activeView: "settings",
-      settingsSection: "data-storage",
-    }),
+    set({ activeView: "settings", settingsSection: "data-storage" }),
 
   // Selects which provider instance is currently expanded inside Settings -> Providers.
   setSelectedSettingsInstanceId: (selectedSettingsInstanceId) =>
@@ -234,16 +257,13 @@ export const useNavigationStore = create<NavigationStoreState>((set) => ({
 
   // Adjusts selected settings instance cleanly if the currently viewed provider instance was deleted.
   reconcileDeletedInstance: (deletedInstanceId, remainingInstanceIds) =>
-    set((state) => ({
-      selectedSettingsInstanceId:
-        state.selectedSettingsInstanceId === deletedInstanceId
-          ? (remainingInstanceIds[0] ?? "claude")
-          : state.selectedSettingsInstanceId,
-      selectedExtensionsProviderInstanceId:
-        state.selectedExtensionsProviderInstanceId === deletedInstanceId
-          ? null
-          : state.selectedExtensionsProviderInstanceId,
-    })),
+    set((state) =>
+      resolveDeletedInstancePatch(
+        state,
+        deletedInstanceId,
+        remainingInstanceIds,
+      ),
+    ),
 
   // Resets all navigation state cleanly (primarily for test isolation).
   reset: () => set({ ...INITIAL_NAVIGATION_STATE }),

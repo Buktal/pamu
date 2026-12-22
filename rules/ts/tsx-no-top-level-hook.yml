@@ -1,0 +1,39 @@
+id: tsx-no-top-level-hook
+language: tsx
+severity: error
+message: "Top-level React hooks (`use[A-Z]*`) must not be declared inside `*.tsx` files (AGENTS.md); move them into a `.ts` module subject to the 100-line function cap."
+files:
+  - "apps/desktop/ui/**/*.tsx"
+  - "packages/*/src/**/*.tsx"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+rule:
+  any:
+    - kind: function_declaration
+      inside:
+        any:
+          - kind: program
+          - kind: export_statement
+            inside:
+              kind: program
+      has:
+        field: name
+        regex: "^use[A-Z]"
+    - kind: variable_declarator
+      inside:
+        kind: lexical_declaration
+        inside:
+          any:
+            - kind: program
+            - kind: export_statement
+              inside:
+                kind: program
+      all:
+        - has:
+            field: name
+            regex: "^use[A-Z]"
+        - has:
+            field: value
+            any:
+              - kind: arrow_function
+              - kind: function_expression
