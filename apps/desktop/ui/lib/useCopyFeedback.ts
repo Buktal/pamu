@@ -9,7 +9,7 @@ const COPY_FEEDBACK_DURATION_MS = 2000;
 // Copies text to the system clipboard and exposes a short-lived copied flag with cleanup on unmount.
 export function useCopyFeedback(
   durationMs = COPY_FEEDBACK_DURATION_MS,
-): [boolean, (text: string) => Promise<void>] {
+): [boolean, (text: string) => Promise<boolean>] {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -23,11 +23,11 @@ export function useCopyFeedback(
   );
 
   const copy = useCallback(
-    async (text: string) => {
+    async (text: string): Promise<boolean> => {
       const ok = await writeClipboardText(text);
       if (!ok) {
         setCopied(false);
-        return;
+        return false;
       }
       setCopied(true);
       if (timerRef.current !== null) {
@@ -37,6 +37,7 @@ export function useCopyFeedback(
         setCopied(false);
         timerRef.current = null;
       }, durationMs);
+      return true;
     },
     [durationMs],
   );

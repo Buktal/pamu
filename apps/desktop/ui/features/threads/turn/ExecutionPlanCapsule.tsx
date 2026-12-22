@@ -10,7 +10,8 @@ import { ArrowRight, CheckCircle2, Circle, ListTodo } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import { AppPopoverContent, useStatusCapsuleOpen } from "@/components/Overlays";
+import { AppPopoverContent } from "@/components/Overlays";
+import { useStatusCapsuleOpen } from "@/components/status-capsule";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 
 export interface ExecutionPlanSummary {

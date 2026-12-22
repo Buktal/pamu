@@ -25,12 +25,6 @@ import { HoverCardContent as UiHoverCardContent } from "@/components/ui/hover-ca
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
 import { TooltipContent as UiTooltipContent } from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
-import {
-  StatusCapsuleContext,
-  useStatusCapsuleOpen,
-} from "./status-capsule/useStatusCapsuleOpen";
-
-export { useStatusCapsuleOpen };
 
 // Registers an active modal scope strictly while mounted inside an open Base UI dialog portal.
 function OverlayModalScope() {
@@ -265,20 +259,5 @@ export function AppContextMenuContent({
       )}
       {...props}
     />
-  );
-}
-
-// Coordinates sibling composer-dock status capsules so only one popover stays open at a time.
-export function StatusCapsuleGroup({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const [openId, setOpenId] = React.useState<string | null>(null);
-  const value = React.useMemo(() => ({ openId, setOpenId }), [openId]);
-  return (
-    <StatusCapsuleContext.Provider value={value}>
-      {children}
-    </StatusCapsuleContext.Provider>
   );
 }

@@ -3,8 +3,8 @@
  */
 
 import type { Workspace } from "@pamu/contracts";
+import type { TFunction } from "i18next";
 import { useCallback, useMemo } from "react";
-import type { useTranslation } from "react-i18next";
 import { openInExternalEditor } from "@/agent/shell";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
@@ -22,7 +22,7 @@ import {
   selectCommandPaletteWorkspace,
 } from "./commandPaletteModel";
 
-type SearchTranslator = ReturnType<typeof useTranslation>["t"];
+type SearchTranslator = TFunction;
 
 // Collects localized display labels for command palette actions and settings sections.
 function buildPaletteLabels(t: SearchTranslator) {

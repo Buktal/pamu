@@ -62,9 +62,9 @@ describe("claude-bridge stdin command parsers", () => {
   });
 
   test("rejects malformed bridge control commands at the boundary", () => {
-    expect(() => parseBridgeControlCommand("[]")).toThrow(/JSON object/);
+    expect(() => parseBridgeControlCommand("[]")).toThrow(/bridge command/);
     expect(() => parseBridgeControlCommand('{"type":"unknown"}')).toThrow(
-      /Unsupported bridge command type/,
+      /bridge command\.type/,
     );
     expect(() =>
       parseBridgeControlCommand(
@@ -73,10 +73,47 @@ describe("claude-bridge stdin command parsers", () => {
           permissionMode: "invalid_mode",
         }),
       ),
-    ).toThrow(/PermissionMode/);
+    ).toThrow(/permissionMode/);
     expect(() =>
       parseBridgeControlCommand('{"type":"interrupt","turnId":123}'),
-    ).toThrow(/string/);
+    ).toThrow(/turnId/);
+    expect(() =>
+      parseBridgeControlCommand(
+        JSON.stringify({
+          type: "start",
+          turnId: "turn-1",
+          input: {
+            prompt: "hello",
+            attachments: [{ id: "att-1" }],
+            references: [],
+            permissionMode: "ask",
+          },
+        }),
+      ),
+    ).toThrow(/attachments/);
+    expect(() =>
+      parseBridgeControlCommand(
+        JSON.stringify({
+          type: "start",
+          turnId: "turn-1",
+          input: {
+            prompt: "hello",
+            attachments: [],
+            references: [{ relativePath: "a.ts", label: "a", kind: "symlink" }],
+            permissionMode: "ask",
+          },
+        }),
+      ),
+    ).toThrow(/references/);
+    expect(() =>
+      parseBridgeControlCommand(
+        JSON.stringify({
+          type: "respond",
+          requestId: "req-1",
+          reply: { type: "answer", answers: { q1: { type: "invalid" } } },
+        }),
+      ),
+    ).toThrow(/answers/);
   });
 
   test("validates standalone fork, list-sessions, and read-session-history inputs", () => {
@@ -106,7 +143,7 @@ describe("claude-bridge stdin command parsers", () => {
       offset: 0,
     });
     expect(() => parseClaudeListSessionsInput('{"limit":"ten"}')).toThrow(
-      /finite number/,
+      /limit/,
     );
 
     expect(

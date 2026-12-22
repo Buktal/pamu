@@ -98,17 +98,6 @@ export type DriverFieldId =
   | "gcpProject"
   | "gcpLocation";
 
-export type DriverStringFieldId =
-  | "binaryPath"
-  | "commandPath"
-  | "homePath"
-  | "shadowHomePath"
-  | "serverUrl"
-  | "launchArgs"
-  | "authMethodId"
-  | "gcpProject"
-  | "gcpLocation";
-
 export interface DriverFieldDescriptor {
   id: DriverFieldId;
   kind: DriverFieldKind;

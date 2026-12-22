@@ -3,13 +3,8 @@
  * Composes timeline virtualization, Mod+F search, banners, interaction dock, execution plan capsule, and composer.
  */
 
-import type {
-  ProviderCapabilities,
-  Thread,
-  ThreadSnapshot,
-  Workspace,
-} from "@pamu/contracts";
-import { type ReactNode, type RefObject, useMemo, useRef } from "react";
+import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
+import { type ReactNode, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@/components/ui/spinner";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
@@ -17,32 +12,31 @@ import {
   type ComposerEditorHandle,
   useProviderCapabilitiesMap,
 } from "@/features/threads/composer";
-import {
-  type PendingProviderSwitchDraft,
-  type ThreadProviderSwitchBinding,
-  useThreadProviderSwitch,
-} from "@/features/threads/provider-switch";
-import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
-import { useNavigationStore, useSettingsStore } from "@/state";
+import { useThreadProviderSwitch } from "@/features/threads/provider-switch";
+import { useSettingsStore } from "@/state";
 import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
-import { useThreadDailyDriver } from "./submission/followupQueue";
-import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
 import type { findPendingThreadRecovery } from "./submission/recoveryModel";
+import { useThreadComposerSession } from "./submission/useThreadComposerSession";
+import { useThreadDailyDriver } from "./submission/useThreadDailyDriver";
 import {
   type ThreadProjectionSummary,
-  useThreadComposerSession,
   useThreadProjectionState,
-} from "./submission/useThreadComposerSession";
+} from "./submission/useThreadProjectionState";
 import { ThreadBottomDock } from "./ThreadBottomDock";
-import type { ThreadComposerAreaProps } from "./ThreadComposerArea";
 import {
   ImportedThreadOriginBanner,
   ThreadRecoveryBanner,
   ThreadTopStatusAlerts,
 } from "./ThreadRecoveryBanner";
+import {
+  buildThreadActionsParams,
+  buildThreadComposerProps,
+  type ComposerExtensionsRenderParams,
+  resolveThreadComposerCapabilities,
+} from "./threadViewProps";
 import { ConversationTimeline } from "./timeline/ConversationTimeline";
 import { ThreadSearchBar } from "./timeline/ThreadSearchBar";
 import { buildTimelineRows } from "./timeline/timelineModel";
@@ -58,14 +52,6 @@ export interface MissingWorktreeBannerRenderParams {
   rebuilding: boolean;
   rebuildError: string | null;
   onRebuild: () => void;
-}
-
-export interface ComposerExtensionsRenderParams {
-  workspaceId: string | null;
-  worktreePath: string | null;
-  providerInstanceId: string;
-  providerDriver: string;
-  disabled: boolean;
 }
 
 interface ThreadViewProps {
@@ -98,156 +84,6 @@ interface ThreadViewProps {
   renderMissingWorktreeBanner?: (
     params: MissingWorktreeBannerRenderParams,
   ) => ReactNode;
-}
-
-// Resolves the provider instance identifier that should receive persisted execution defaults for a thread.
-export function resolveThreadExecutionInstanceId(thread: Thread): string {
-  return thread.instanceId ?? thread.provider.provider;
-}
-
-// Resolves thread composer capabilities, prioritizing the staged switch target over the bound thread.
-export function resolveThreadComposerCapabilities(
-  thread: Thread,
-  snapshot: ThreadSnapshot | null,
-  pendingSwitchDraft?: Pick<
-    PendingProviderSwitchDraft,
-    "targetInstanceId" | "targetProvider"
-  > | null,
-  instanceCapabilities?: Readonly<Record<string, ProviderCapabilities>>,
-  driverCapabilities?: Readonly<Record<string, ProviderCapabilities>>,
-): ProviderCapabilities {
-  if (pendingSwitchDraft) {
-    return (
-      instanceCapabilities?.[pendingSwitchDraft.targetInstanceId] ??
-      driverCapabilities?.[pendingSwitchDraft.targetProvider] ??
-      getDefaultDriverCapabilities(pendingSwitchDraft.targetProvider)
-    );
-  }
-  const boundInstanceId = resolveThreadExecutionInstanceId(thread);
-  return (
-    snapshot?.capabilities ??
-    instanceCapabilities?.[boundInstanceId] ??
-    driverCapabilities?.[thread.provider.provider] ??
-    getDefaultDriverCapabilities(thread.provider.provider)
-  );
-}
-
-// Assembles `ThreadComposerAreaProps` from resolved thread projection, session, switch, and action bindings.
-function buildThreadComposerProps(params: {
-  summary: ThreadProjectionSummary;
-  resolvedCapabilities: ProviderCapabilities;
-  providerSwitch: ThreadProviderSwitchBinding;
-  actions: ReturnType<typeof useThreadActions>;
-  session: ReturnType<typeof useThreadComposerSession>;
-  composerEditorRef: RefObject<ComposerEditorHandle | null>;
-  isRebuildingWorktree: boolean;
-  exitSettling: boolean;
-  canRestoreArchived: boolean;
-  promptHistory: readonly string[];
-  followupQueue: ThreadFollowupQueueControls;
-  hasPendingRecovery: boolean;
-  onRebuildWorktree: () => Promise<void>;
-  onOpenProviderSettings: (instanceId: string) => void;
-  renderComposerExtensions?: (
-    params: ComposerExtensionsRenderParams,
-  ) => ReactNode;
-}): ThreadComposerAreaProps {
-  const {
-    summary,
-    resolvedCapabilities,
-    providerSwitch,
-    actions,
-    session,
-    composerEditorRef,
-    isRebuildingWorktree,
-    exitSettling,
-    canRestoreArchived,
-    promptHistory,
-    followupQueue,
-    hasPendingRecovery,
-    onRebuildWorktree,
-    onOpenProviderSettings,
-    renderComposerExtensions,
-  } = params;
-  const { projectedThread, turns, pendingRequests } = summary;
-
-  return {
-    thread: projectedThread,
-    workspacePath: summary.resolvedExecutionPath,
-    workspaceId: summary.threadWorkspaceId,
-    worktreePath: summary.threadWorktreePath,
-    providerLabel: providerSwitch.effectiveProviderLabel,
-    providerCapabilities: resolvedCapabilities,
-    providerSwitch,
-    sourceProviderLabel: summary.providerLabel,
-    activity: actions.activity,
-    isRestoringArchive: actions.isRestoringArchive,
-    isRebuildingWorktree,
-    canRebuildWorktree: summary.canRebuildWorktree,
-    exitSettling,
-    isSubmitting:
-      actions.isSubmitting || Boolean(providerSwitch.draft?.committing),
-    permissionModeUpdating: actions.isUpdatingPermissionMode,
-    executionSettingsUpdating: actions.isUpdatingExecutionSettings,
-    draft: session.editingQueuedSession
-      ? session.editingQueuedSession.draftText
-      : session.draft,
-    richDraft: session.editingQueuedSession
-      ? session.editingQueuedSession.draftRichDraft
-      : session.richDraft,
-    draftTruncated: session.draftTruncated,
-    draftError: session.draftError,
-    sendError: session.sendError,
-    attachments: session.attachments,
-    canRestoreArchived,
-    composerEditorRef,
-    onRestoreArchived: () => void actions.handleRestoreArchived(),
-    onRebuildWorktree: () => void onRebuildWorktree(),
-    onOpenProviderSettings: () =>
-      onOpenProviderSettings(providerSwitch.effectiveInstanceId),
-    onPermissionModeChange: (mode) =>
-      void actions.handleChangePermissionMode(mode),
-    onExecutionSettingsChange: (next) => {
-      if (!providerSwitch.handleExecutionSettingsOverride(next)) {
-        void actions.handleChangeExecutionSettings(next);
-      }
-    },
-    onDraftChange: (change) =>
-      session.applyDraftChange(change, actions.submitGuard.onDraftChanged),
-    onDismissDraftTruncated: session.dismissDraftTruncated,
-    onDismissDraftError: session.dismissDraftError,
-    onFlushDraft: session.flushDraft,
-    onDismissSendError: session.dismissSendError,
-    onInterrupt: () => void actions.handleInterrupt(),
-    onSend: () =>
-      void providerSwitch.runWithCommittedSwitch(actions.handleSend),
-    hasCompletedTurns: summary.hasCompletedTurns,
-    compactionState: summary.compactionState,
-    compactionBusy: actions.isCompacting || actions.isCancellingCompaction,
-    onCompact: () => void actions.handleCompact(),
-    onCancelCompaction: () => void actions.handleCancelCompaction(),
-    latestTurn: turns[turns.length - 1] ?? null,
-    onRetryTurn: (turnId, prompt) =>
-      void actions.handleRetryTurn(turnId, prompt),
-    onOpenFullUsageStats: () =>
-      useNavigationStore.getState().openUsageSettings("app-usage"),
-    promptHistory,
-    followupQueue,
-    hasPendingInteraction: pendingRequests.length > 0,
-    workspaceMissing: summary.workspaceMissing,
-    hasPendingRecovery,
-    isConfirmingRecovery: actions.isConfirmingRecovery,
-    extensionsControl: renderComposerExtensions?.({
-      workspaceId: summary.threadWorkspaceId,
-      worktreePath: summary.threadWorktreePath,
-      providerInstanceId: providerSwitch.draft
-        ? providerSwitch.effectiveInstanceId
-        : (projectedThread.provider.instanceId ??
-          projectedThread.provider.provider),
-      providerDriver: providerSwitch.effectiveProviderSettings.provider,
-      disabled: actions.activity.composerPlusDisabled,
-    }),
-  };
 }
 
 // Renders the active thread's search overlay, archived/origin banners, status alerts, and timeline stage.
@@ -440,69 +276,6 @@ function ThreadStageContent({
       )}
     </>
   );
-}
-
-// Assembles the `useThreadActions` argument object from derived thread projection, switch, and session state.
-function buildThreadActionsParams(params: {
-  threadId: string;
-  summary: ThreadProjectionSummary;
-  providerSwitch: ThreadProviderSwitchBinding;
-  resolvedCapabilities: ProviderCapabilities;
-  effectiveDeletedBlock: boolean;
-  exitSettling: boolean;
-  session: ReturnType<typeof useThreadComposerSession>;
-  pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
-  composerEditorRef: RefObject<ComposerEditorHandle | null>;
-  dismissRecoveryTurn: (turnId: string) => void;
-  onRestoreThread?: (threadId: string) => Promise<Thread | null>;
-}) {
-  const {
-    threadId,
-    summary,
-    providerSwitch,
-    resolvedCapabilities,
-    effectiveDeletedBlock,
-    exitSettling,
-    session,
-    pendingRecovery,
-    composerEditorRef,
-    dismissRecoveryTurn,
-    onRestoreThread,
-  } = params;
-  const { projectedThread, pendingRequests } = summary;
-  return {
-    threadId,
-    projectedThreadId: projectedThread.id,
-    workspacePath: summary.resolvedExecutionPath,
-    workspaceId: summary.threadWorkspaceId,
-    worktreePath: summary.threadWorktreePath,
-    instanceId: providerSwitch.draft
-      ? providerSwitch.effectiveInstanceId
-      : resolveThreadExecutionInstanceId(projectedThread),
-    permissionMode: projectedThread.permissionMode,
-    modelId: providerSwitch.effectiveModelId,
-    reasoningEffort: providerSwitch.effectiveReasoningEffort,
-    activeTurn: summary.activeTurn,
-    latestTurnId: summary.latestTurnId,
-    isArchived: summary.isArchived,
-    isInstanceDeleted: effectiveDeletedBlock,
-    hasPendingInteraction: pendingRequests.length > 0,
-    workspaceMissing: summary.workspaceMissing,
-    worktreeMissing: summary.worktreeMissing,
-    exitSettling,
-    hasSubmitContent: session.hasSubmitContent,
-    attachmentsCanSubmit: session.attachments.guard.canSubmit,
-    hasAttachmentsPendingOrReady: session.attachments.items.length > 0,
-    compactSupported: resolvedCapabilities.compact,
-    subagentCancelSupported: resolvedCapabilities.subagentCancel,
-    hasCompletedTurns: summary.hasCompletedTurns,
-    readReadyAttachments: session.readReadyAttachments,
-    onClearSubmittedAttachments: session.attachments.clearSubmittedAttachments,
-    pendingRecovery,
-    composerEditorRef,
-    dismissRecoveryTurn,
-    onRestoreThread,
-  };
 }
 
 // Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.

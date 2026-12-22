@@ -105,17 +105,6 @@ export function getExecutionRootTerminalState(
   return byRoot[rootKey] ?? EMPTY_ROOT_TERMINAL_STATE;
 }
 
-// Counts active (`starting` or `running`) terminal sessions currently tracked for one execution root.
-export function getActiveTerminalCountForRoot(
-  byRoot: Record<string, ExecutionRootTerminalState>,
-  rootKey: string | null,
-): number {
-  const slice = getExecutionRootTerminalState(byRoot, rootKey);
-  return slice.tabs.filter(
-    (tab) => tab.status === "starting" || tab.status === "running",
-  ).length;
-}
-
 // Filters a split layout down to unique existing tabs and collapses to null when fewer than 2 panes remain.
 export function reconcileSplitLayout(
   tabs: readonly TerminalSessionInfo[],

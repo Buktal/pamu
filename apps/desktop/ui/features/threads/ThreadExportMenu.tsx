@@ -24,8 +24,6 @@ import {
 } from "@/components/ui/tooltip";
 import { useThreadExport } from "./useThreadExport";
 
-export { useThreadExport } from "./useThreadExport";
-
 interface ThreadExportMenuProps {
   thread: Thread;
   variant?: "button" | "icon";

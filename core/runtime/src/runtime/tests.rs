@@ -12,6 +12,18 @@ use crate::{
     model::{CreateThread, ProviderSettings, ThreadChange},
 };
 
+/// Test-only extension trait for constructing capability fixtures in runtime unit tests.
+trait ProviderCapabilitiesTestExt {
+    fn with_overrides(self, apply: impl FnOnce(&mut Self)) -> Self;
+}
+
+impl ProviderCapabilitiesTestExt for pamu_provider_api::ProviderCapabilities {
+    fn with_overrides(mut self, apply: impl FnOnce(&mut Self)) -> Self {
+        apply(&mut self);
+        self
+    }
+}
+
 /// Creates a test thread bound to `workspace` and `provider`.
 async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str) -> Uuid {
     runtime
@@ -258,6 +270,8 @@ mod resolver {
 
 mod streaming {
     use std::{sync::Arc, time::Duration};
+
+    use super::ProviderCapabilitiesTestExt;
 
     use pamu_provider_api::{
         FailureCategory, PlanStep, PlanStepStatus, ProviderAdapter, ProviderCapabilities,
@@ -1241,6 +1255,7 @@ mod write_lease {
 }
 
 mod pre_dispatch_guard {
+    use super::ProviderCapabilitiesTestExt;
     use std::{
         path::PathBuf,
         sync::{
@@ -1752,6 +1767,7 @@ mod connection_notices {
 }
 
 mod catalog_and_probe_cache {
+    use super::ProviderCapabilitiesTestExt;
     use std::{
         collections::BTreeMap,
         path::PathBuf,
@@ -2409,6 +2425,7 @@ mod catalog_and_probe_cache {
 }
 
 mod global_thread_activity_tests {
+    use super::ProviderCapabilitiesTestExt;
     use std::{
         sync::{Arc, Mutex as StdMutex},
         time::Duration,

@@ -11,6 +11,7 @@ module.exports = {
       comment: "Frontend production modules must remain acyclic.",
       from: {
         path: "^apps/desktop/ui/",
+        pathNot: "^apps/desktop/ui/components/ui/",
       },
       to: {
         circular: true,
@@ -42,16 +43,17 @@ module.exports = {
       },
     },
     {
-      name: "tauri-core-only-in-agent-bridge",
+      name: "tauri-api-only-in-agent-bridge",
       severity: "error",
       comment:
-        "Only apps/desktop/ui/agent/bridge.ts may import @tauri-apps/api/core directly.",
+        "Only apps/desktop/ui/agent/bridge.ts may import @tauri-apps/api/* directly.",
       from: {
         path: "^apps/desktop/ui/",
-        pathNot: "^apps/desktop/ui/agent/bridge\\.ts$",
+        pathNot:
+          "^apps/desktop/ui/agent/bridge\\.ts$|^apps/desktop/ui/components/ui/",
       },
       to: {
-        path: "(?:^|/)@tauri-apps/api/core(?:$|/)",
+        path: "(?:^|/)@tauri-apps/api(?:/|$)",
       },
     },
     {
@@ -61,6 +63,7 @@ module.exports = {
         "Production desktop UI code must never import test helpers (#test/* or apps/desktop/test/**).",
       from: {
         path: "^apps/desktop/ui/",
+        pathNot: "^apps/desktop/ui/components/ui/",
       },
       to: {
         path: "^apps/desktop/test/|^#test(?:/|$)",
@@ -69,14 +72,15 @@ module.exports = {
   ],
   options: {
     doNotFollow: {
-      path: ["node_modules", "^packages/contracts/"],
-    },
-    exclude: {
       path: [
+        "node_modules",
+        "^packages/contracts/",
         "^apps/desktop/ui/components/ui/",
         "^apps/desktop/test/",
-        "\\.d\\.ts$",
       ],
+    },
+    exclude: {
+      path: ["\\.d\\.ts$"],
     },
     tsPreCompilationDeps: true,
     tsConfig: {

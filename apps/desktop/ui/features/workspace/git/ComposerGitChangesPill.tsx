@@ -9,7 +9,8 @@ import { CloudUpload, FileDiff, GitPullRequest } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, type PressableProps } from "@/components/Button";
-import { AppPopoverContent, useStatusCapsuleOpen } from "@/components/Overlays";
+import { AppPopoverContent } from "@/components/Overlays";
+import { useStatusCapsuleOpen } from "@/components/status-capsule";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
   dispatchOpenPullRequestDialog,
@@ -27,7 +28,6 @@ import {
 import { useLayoutStore } from "@/state";
 import {
   ComposerGitChangesPopoverBody,
-  type ComposerGitChangesPopoverBodyProps,
   ComposerPrStatusIndicators,
 } from "./ComposerGitChangesPopoverBody";
 import { GitBranchListPanel } from "./GitBranchListPanel";
@@ -35,10 +35,7 @@ import { useClosePopoverOnWorkflowDialog } from "./useComposerGitChangesPill";
 import { useWorkspaceGitStore, workspaceGitStore } from "./workspaceGitStore";
 import { useWriteLeaseBusy } from "./writeLeaseStore";
 
-export {
-  ComposerGitChangesPopoverBody,
-  type ComposerGitChangesPopoverBodyProps,
-};
+export { ComposerGitChangesPopoverBody };
 
 type PillPopoverView = "summary" | "branches";
 

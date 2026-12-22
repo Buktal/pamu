@@ -3,6 +3,7 @@
 //! and safe hard deletion of both idle and in-flight/pending-approval threads with page reclamation.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     sync::{

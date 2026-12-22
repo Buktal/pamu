@@ -2,6 +2,7 @@
 //! 8-file / 50 MiB boundaries, mid-flight cancellation, failure retry, 1h/24h expiration sweep,
 //! pre-commit rollback, hard-delete attachment cleanup.
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{

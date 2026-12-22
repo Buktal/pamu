@@ -12,9 +12,7 @@ import {
   dispatchStartThreadInWorktree,
   formatWorktreeLabelParts,
   OPEN_MANAGE_WORKTREES_EVENT,
-  type OpenManageWorktreesDetail,
   START_THREAD_IN_WORKTREE_EVENT,
-  type StartThreadInWorktreeDetail,
   subscribeOpenManageWorktrees,
   worktreeBlockerTranslationKey,
 } from "@/features/workspace/worktreeShared";
@@ -27,8 +25,6 @@ export {
   subscribeOpenManageWorktrees,
   worktreeBlockerTranslationKey,
 };
-export type OpenManageWorktreesEventDetail = OpenManageWorktreesDetail;
-export type StartThreadInWorktreeEventDetail = StartThreadInWorktreeDetail;
 
 export interface ForceConfirmationInput {
   health: ManagedWorktreeInfo["health"];

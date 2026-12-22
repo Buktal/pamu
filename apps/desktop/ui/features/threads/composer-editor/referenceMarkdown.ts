@@ -5,7 +5,6 @@
 import type {
   WorkspaceReference,
   WorkspaceReferenceIssue,
-  WorkspaceReferenceKind,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
@@ -102,18 +101,4 @@ export function deduplicateWorkspaceReferences(
     });
   }
   return unique;
-}
-
-// Creates a normalized `WorkspaceReference` from a file/directory entry.
-export function createWorkspaceReference(
-  relativePath: string,
-  kind: WorkspaceReferenceKind = "file",
-  label?: string,
-): WorkspaceReference {
-  const cleaned = normalizeWorkspaceRelativePath(relativePath);
-  return {
-    relativePath: cleaned,
-    label: label?.trim() || workspaceReferenceLabelFromPath(cleaned),
-    kind,
-  };
 }

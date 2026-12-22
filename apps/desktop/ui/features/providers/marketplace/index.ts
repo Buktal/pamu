@@ -3,33 +3,14 @@
  * read-only official-channel command guidance dialogs, pure catalog filtering & action helpers,
  * and bilingual copy).
  */
-export {
-  AgentBrandIcon,
-  type AgentBrandIconProps,
-} from "./AgentBrandIcon";
-export {
-  MarketplaceCard,
-  type MarketplaceCardProps,
-} from "./MarketplaceCard";
-export {
-  MarketplaceCommandDialog,
-  MarketplaceCommandDialogBody,
-  type MarketplaceCommandDialogProps,
-} from "./MarketplaceCommandDialog";
-export {
-  MarketplaceDetailView,
-  type MarketplaceDetailViewProps,
-} from "./MarketplaceDetailView";
+
+export { MarketplaceCommandDialogBody } from "./MarketplaceCommandDialog";
+export { MarketplaceDetailView } from "./MarketplaceDetailView";
 export {
   MarketplaceManageView,
   MarketplacePage,
-  type MarketplacePageProps,
 } from "./MarketplacePage";
-export {
-  type MarketplaceStoreBanner,
-  MarketplaceStoreView,
-  type MarketplaceStoreViewProps,
-} from "./MarketplaceStoreView";
+export { MarketplaceStoreView } from "./MarketplaceStoreView";
 export {
   buildAgentMonogram,
   buildMarketplaceInstanceInput,
@@ -37,16 +18,6 @@ export {
   filterMarketplaceEntries,
   groupMarketplaceEntries,
   isAllowedMarketplaceIconUrl,
-  isMarketplaceEntryInstalled,
-  type MarketplaceCardPrimaryAction,
-  type MarketplaceFilterKey,
-  type MarketplaceVersionBadgeSpec,
   resolveConfiguredInstanceIds,
   resolveMarketplaceCardAction,
-  versionBadgeSpec,
 } from "./marketplaceModel";
-export {
-  type AddAgentToPamuOutcome,
-  MARKETPLACE_CATALOG_QUERY_KEY,
-  useMarketplaceCatalog,
-} from "./useMarketplaceCatalog";

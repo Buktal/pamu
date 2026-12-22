@@ -14,6 +14,20 @@ snapshots:
       style: secondary
       start: 12
       end: 38
+  "const cls = cva(\"hover:active:!translate-y-0.5\");\n":
+    labels:
+    - source: hover:active:!translate-y-0.5
+      style: primary
+      start: 17
+      end: 46
+    - source: cva
+      style: secondary
+      start: 12
+      end: 15
+    - source: cva("hover:active:!translate-y-0.5")
+      style: secondary
+      start: 12
+      end: 48
   "const cls = cva(\"hover:active:translate-y-0.5\");\n":
     labels:
     - source: hover:active:translate-y-0.5

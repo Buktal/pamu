@@ -295,13 +295,9 @@ describe("Early Preview documentation alignment", () => {
     }
 
     // Enforce strict parent->direct-child links only across every doc under `docs/` and standalone root docs.
-    const leakPattern =
-      /(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^/\s`)"']+|(?<![A-Za-z0-9_.-])\/(?:Users|home)\/[^/\s`)"']+|(?<![A-Za-z0-9_])\.(?:local\/(?!share\b)|references\/)/;
     for (const doc of allDocs) {
       const docPath = join(docsRoot, doc);
       const content = readFileSync(docPath, "utf8");
-      const withoutUrls = content.replace(/https?:\/\/\S+/g, "");
-      expect(withoutUrls).not.toMatch(leakPattern);
 
       const allowedTargets = new Set(indexChildren.get(doc) ?? []);
       for (const target of extractRelativeMarkdownLinks(content, true)) {
@@ -317,18 +313,10 @@ describe("Early Preview documentation alignment", () => {
 
     for (const standaloneRoot of ["GLOSSARY.md"]) {
       const content = readFileSync(join(REPO_ROOT, standaloneRoot), "utf8");
-      const withoutUrls = content.replace(/https?:\/\/\S+/g, "");
-      expect(withoutUrls).not.toMatch(leakPattern);
       const mdTargets = extractRelativeMarkdownLinks(content, true).filter(
         (target) => target.endsWith(".md"),
       );
       expect(mdTargets).toEqual([]);
-    }
-
-    for (const rootGuide of ["DESIGN.md", "AGENTS.md"]) {
-      const content = readFileSync(join(REPO_ROOT, rootGuide), "utf8");
-      const withoutUrls = content.replace(/https?:\/\/\S+/g, "");
-      expect(withoutUrls).not.toMatch(leakPattern);
     }
 
     // Architecture and canonical docs must contain zero legacy paths or retired UI/terminology labels.

@@ -4,6 +4,7 @@
 //! liveness/target errors across all session-operation action handlers, and `RuntimeExitSummary.active_compactions`.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     sync::{

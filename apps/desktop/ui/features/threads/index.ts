@@ -5,46 +5,25 @@
  */
 import { useDraftStore } from "@/state";
 import { useQuestionDraftStore } from "./interactions/questionDraftStore";
-import {
-  dispatchIdempotentTurn,
-  TurnSubmitGuard,
-  threadSubmitRegistry,
-} from "./submission";
+import { TurnSubmitGuard, threadSubmitRegistry } from "./submission";
 import { threadViewMemory } from "./threadViewMemory";
 
-export type { PrimedThreadSearch } from "@/state";
 export {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
   type ForkAvailability,
 } from "./fork";
 export {
-  type ComposerSubmissionSnapshot,
-  deriveThreadActivity,
-  ensureLatestHistoryTail,
-  type HandoffFailedHomeSubmissionParams,
   handoffFailedHomeSubmission,
-  persistTurnExecutionDefaults,
   readComposerSubmissionSnapshot,
-  type SubmitComposerTurnParams,
-  type SubmitComposerTurnResult,
-  type SubmitRecoveryContinuationParams,
-  type SubmitRetryTurnParams,
   submitComposerTurn,
-  submitRecoveryContinuation,
-  submitRetryTurn,
-  type ThreadActivityInput,
-  type ThreadActivityPhase,
-  type ThreadActivityState,
-  type ThreadComposerMode,
-  type TurnExecutionSettings,
-  type TurnSubmissionTransport,
 } from "./submission";
-export { ThreadExportMenu, useThreadExport } from "./ThreadExportMenu";
+export { ThreadExportMenu } from "./ThreadExportMenu";
 export { ThreadView } from "./ThreadView";
 export { SubagentDetailPane } from "./turn/SubagentDetailPane";
 export { SubagentStatusAvatar } from "./turn/SubagentSummaryRow";
-export { dispatchIdempotentTurn, TurnSubmitGuard, threadSubmitRegistry };
+export { useThreadExport } from "./useThreadExport";
+export { TurnSubmitGuard, threadSubmitRegistry };
 
 // Purges all renderer-local UI state owned by features/threads (scroll/disclosure memory, question drafts, submit guard).
 export function clearThreadUiState(threadId: string): void {

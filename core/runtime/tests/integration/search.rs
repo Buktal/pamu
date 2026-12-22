@@ -2,6 +2,7 @@
 //! FTS5 trigram (>= 3 chars), bounded short-query scan (1-2 chars), workspace isolation,
 //! archive and tool/reasoning exclusion, index lifecycle consistency, and hard capacity caps.
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{path::Path, sync::Arc, time::Duration};
 
 use pamu_provider_api::{

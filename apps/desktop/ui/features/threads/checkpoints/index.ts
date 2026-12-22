@@ -5,65 +5,18 @@
  * store, workbench synchronization helper, and pure domain models.
  */
 export {
-  CheckpointDiffDialog,
   CheckpointDiffDialogBody,
-  type CheckpointDiffDialogBodyProps,
-  type CheckpointDiffDialogProps,
   fetchTurnCheckpointDiff,
 } from "./CheckpointDiffDialog";
 export {
   CheckpointRestoreDialog,
   CheckpointRestoreDialogBody,
-  type CheckpointRestoreDialogBodyProps,
 } from "./CheckpointRestoreDialog";
+export type { CheckpointRestoreContext } from "./checkpointModel";
 export {
-  type CheckpointFileKindBadgeMeta,
-  type CheckpointRestoreAvailability,
-  type CheckpointRestoreContext,
-  type CheckpointRestoreDisabledReason,
-  type CheckpointStatusBadgeMeta,
-  type ClassifiedCheckpointDiff,
-  classifyCheckpointDiff,
-  getCheckpointFileKindBadge,
-  isCheckpointCardVisible,
-  resolveCheckpointEmptyDetail,
-  resolveCheckpointRestoreAvailability,
-  resolveCheckpointStatusBadge,
-  splitCheckpointPath,
-} from "./checkpointModel";
-export {
-  buildInlineDiffCacheKey,
-  type CheckpointRestoreDialogDataState,
-  type CheckpointRestoreDialogDeps,
-  type CheckpointRestoreDialogRequest,
-  type CheckpointRestoreDialogState,
   checkpointRestoreDialogStore,
-  closeCheckpointRestoreDialog,
   createCheckpointRestoreDialogStore,
-  type OpenCheckpointRestoreDialogInput,
   openCheckpointRestoreDialog,
-  useCheckpointRestoreDialogStore,
 } from "./checkpointRestoreDialogStore";
-export {
-  canSubmitCheckpointRestore,
-  createDefaultRestoreSelection,
-  formatCheckpointErrorWithId,
-  type GroupedCheckpointRestoreFiles,
-  getRestoreActionBadge,
-  getRestoreBlockedReasonKey,
-  getRestoreFileReasonKey,
-  getSelectedConflictPaths,
-  groupCheckpointRestoreFiles,
-  hasLaterRestorableCheckpoint,
-  isConflictClassification,
-  type ParsedCheckpointError,
-  parseCheckpointError,
-  type RestoreActionBadgeMeta,
-  requiresConflictOverwriteConfirmation,
-  setSafeFilesSelection,
-  toggleRestoreFileSelection,
-} from "./checkpointRestoreModel";
-export {
-  TurnCheckpointCard,
-  type TurnCheckpointCardProps,
-} from "./TurnCheckpointCard";
+
+export { TurnCheckpointCard } from "./TurnCheckpointCard";

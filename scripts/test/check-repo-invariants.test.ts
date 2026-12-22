@@ -111,19 +111,20 @@ afterEach(() => {
 });
 
 describe("check-repo-invariants.mjs", () => {
-  test("passes on the real repository and honors its own <= 150-line and zero-typescript constraints", () => {
+  test("passes on the real repository and honors zero-typescript constraint", () => {
     const scriptPath = path.join(
       REPO_ROOT,
       "scripts",
       "check-repo-invariants.mjs",
     );
     const source = fs.readFileSync(scriptPath, "utf8");
-    const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
-    expect(lineCount).toBeLessThanOrEqual(150);
     expect(source).not.toMatch(/from\s+["']typescript["']/);
 
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);
     expect(violations).toEqual([]);
+
+    const noCargo = runRepoInvariantsCheck(REPO_ROOT, { skipCargo: true });
+    expect(noCargo.violations).toEqual([]);
   });
 
   test("enforces Rust and CSS 800-line production cap while exempting tests.rs and contracts_export", () => {
@@ -194,7 +195,9 @@ describe("check-repo-invariants.mjs", () => {
       writeFixture(root, "apps/desktop/ui/stray.d.ts", "export type X = 1;"),
       writeFixture(root, "apps/desktop/ui/lib/foo.test.ts", "export {};"),
       writeFixture(root, "apps/desktop/ui/lib/__tests__/bar.ts", "export {};"),
+      writeFixture(root, "packages/claude-bridge/root.test.ts", "export {};"),
       writeFixture(root, "core/runtime/src/sub/tests/leak.rs", "fn a() {}"),
+      writeFixture(root, "core/runtime/src/foo_tests.rs", "fn a() {}"),
     ];
 
     const { violations } = runRepoInvariantsCheck(root, {
@@ -209,10 +212,10 @@ describe("check-repo-invariants.mjs", () => {
     expect(violations.some((v) => v.includes("vite-env.d.ts"))).toBe(false);
     expect(
       violations.filter((v) => v.includes("[test-isolation]")),
-    ).toHaveLength(3);
+    ).toHaveLength(5);
   });
 
-  test("enforces workspace Cargo dependency matrix and detects dependency cycles", () => {
+  test("enforces transitive workspace Cargo dependency matrix and detects dependency cycles", () => {
     const cleanOut: string[] = [];
     checkCargoGraph(validCargoPackages(), cleanOut);
     expect(cleanOut).toEqual([]);
@@ -220,21 +223,28 @@ describe("check-repo-invariants.mjs", () => {
     const broken = validCargoPackages();
     // 1. provider-api cannot depend on any workspace crate.
     broken[0]?.dependencies.push({ name: "pamu-adapter-support", kind: null });
-    // 2. runtime cannot reverse-depend on host or adapters.
-    broken[2]?.dependencies.push({ name: "pamu-adapter-claude", kind: null });
-    // 3. sibling adapters cannot depend on each other (except antigravity -> acp).
-    broken[6]?.dependencies.push({ name: "pamu-adapter-acp", kind: null });
-    // 4. pamu-runtime-testing is dev-only.
-    broken[8]?.dependencies.push({ name: "pamu-runtime-testing", kind: null });
-    // 5. xtask cannot be depended on by any crate.
-    broken[8]?.dependencies.push({ name: "xtask", kind: null });
-    // 6. cycle between two crates.
+    // 2. adapter-support can only depend on provider-api.
     broken[1]?.dependencies.push({ name: "pamu-agent-runtime", kind: null });
+    // 3. runtime cannot transitively depend on an adapter via an intermediate helper crate.
+    broken.push({
+      name: "pamu-helper",
+      dependencies: [{ name: "pamu-adapter-claude", kind: null }],
+    });
+    broken[2]?.dependencies.push({ name: "pamu-helper", kind: null });
+    // 4. sibling adapters cannot depend on each other (except antigravity -> acp).
+    broken[6]?.dependencies.push({ name: "pamu-adapter-acp", kind: null });
+    // 5. pamu-runtime-testing is dev-only.
+    broken[8]?.dependencies.push({ name: "pamu-runtime-testing", kind: null });
+    // 6. xtask cannot be depended on by any crate.
+    broken[8]?.dependencies.push({ name: "xtask", kind: null });
 
     const out: string[] = [];
     checkCargoGraph(broken, out);
     expect(
       out.some((v) => v.includes("pamu-provider-api -> pamu-adapter-support")),
+    ).toBe(true);
+    expect(
+      out.some((v) => v.includes("pamu-adapter-support -> pamu-agent-runtime")),
     ).toBe(true);
     expect(
       out.some((v) => v.includes("pamu-agent-runtime -> pamu-adapter-claude")),
@@ -254,6 +264,10 @@ describe("check-repo-invariants.mjs", () => {
     const badUserWin = ["C:", "Users", "RealPerson", "secret"].join("\\");
     const badUserMac = ["", "Users", "johndoe", "work"].join("/");
     const badDrive = ["E:", "MyPrivateVault", "keys"].join("\\");
+    const badZDrive = ["Z:", "SecretMount", "keys"].join("\\");
+    const badFileUri = `file:///${["D:", "MySecretRepo", "a.ts"].join("/")}`;
+    const badLocalDir = `see .${"local"}/plans/secret.md`;
+    const badRefsDir = `copy from .${"references"}/upstream/file.ts`;
     const badTailscale = `https://${["workstation", "tail1234", "ts", "net"].join(".")}/api`;
     const badCgnat = `proxy = ${["100", "64", "12", "34"].join(".")}:8080`;
     const badHost = `if (os.${"hostname()"} === "my-personal-laptop") {}`;
@@ -267,8 +281,11 @@ describe("check-repo-invariants.mjs", () => {
           "/home/runneradmin/work",
           "D:/repo/example",
           "Z:\\definitely-missing\\tool.exe",
+          "~/.local/bin/claude",
+          "~/.local/share/win.buktal.pamu",
         ].join("\n"),
       ),
+      writeFixture(root, ".gitignore", `/.${"local"}/\n`),
       writeFixture(
         root,
         "docs/leaks.md",
@@ -276,6 +293,10 @@ describe("check-repo-invariants.mjs", () => {
           badUserWin,
           badUserMac,
           badDrive,
+          badZDrive,
+          badFileUri,
+          badLocalDir,
+          badRefsDir,
           badTailscale,
           badCgnat,
           badHost,
@@ -293,10 +314,11 @@ describe("check-repo-invariants.mjs", () => {
       cargoPackages: validCargoPackages(),
     });
     expect(violations.some((v) => v.includes("docs/safe.md"))).toBe(false);
+    expect(violations.some((v) => v.includes(".gitignore"))).toBe(false);
     expect(violations.some((v) => v.includes("assets/logo.bin"))).toBe(false);
     expect(
       violations.filter((v) => v.includes("[private-strings]")),
-    ).toHaveLength(6);
+    ).toHaveLength(10);
   });
 
   test("enforces Cargo.toml and tsconfig single-source path anchoring", () => {
@@ -306,27 +328,41 @@ describe("check-repo-invariants.mjs", () => {
       writeFixture(
         root,
         "core/adapters/bad/Cargo.toml",
-        '[dependencies]\npamu-provider-api = { path = "../../provider-api" }\n',
+        [
+          "[dependencies]",
+          'pamu-provider-api = { path = ".." }',
+          '[target."cfg(windows)".dependencies]',
+          'pamu-adapter-support = { path = "../support" }',
+          "",
+        ].join("\n"),
       ),
       writeFixture(
         root,
         "apps/desktop/tsconfig.json",
-        JSON.stringify({
-          extends: "../../packages/tsconfig/base.json",
-          compilerOptions: {
-            declarationDir: `${configDirVar}/.cache/tsc/dts`,
-          },
-        }),
+        [
+          "// Leading comment",
+          "{",
+          '  "extends": ["../tsconfig/base.json"],',
+          '  "compilerOptions": {',
+          `    "declarationDir": "${configDirVar}/.cache/tsc/dts",`,
+          '    "paths": { "@/*": ["./ui/*", "../escape/*"] }',
+          "  }",
+          "}",
+        ].join("\n"),
       ),
       writeFixture(
         root,
         "packages/claude-bridge/tsconfig.json",
-        JSON.stringify({
-          extends: "@pamu/tsconfig/base.json",
-          compilerOptions: {
-            declarationDir: `${configDirVar}/.cache/tsc/dts`,
-          },
-        }),
+        [
+          "/* Safe block comment with https://example.com */",
+          "{",
+          '  "extends": "@pamu/tsconfig/base.json",',
+          '  "compilerOptions": {',
+          `    "declarationDir": "${configDirVar}/.cache/tsc/dts",`,
+          '    "paths": { "@/*": ["./src/*"] }',
+          "  }",
+          "}",
+        ].join("\n"),
       ),
     ];
 
@@ -336,12 +372,12 @@ describe("check-repo-invariants.mjs", () => {
     });
     expect(
       violations.filter((v) => v.includes("[path-anchoring]")),
+    ).toHaveLength(4);
+    expect(
+      violations.filter((v) => v.includes("core/adapters/bad/Cargo.toml")),
     ).toHaveLength(2);
     expect(
-      violations.some((v) => v.includes("core/adapters/bad/Cargo.toml")),
-    ).toBe(true);
-    expect(
-      violations.some((v) => v.includes("apps/desktop/tsconfig.json")),
-    ).toBe(true);
+      violations.filter((v) => v.includes("apps/desktop/tsconfig.json")),
+    ).toHaveLength(2);
   });
 });

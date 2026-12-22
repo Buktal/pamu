@@ -323,12 +323,6 @@ export function joinWorkspaceAbsolutePath(
   return `${trimmedRoot}${sep}${formattedRel}`;
 }
 
-// Normalizes physical workspace paths for cross-platform identity comparison in renderer memory.
-export function normalizeComparableWorkspacePath(path: string): string {
-  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
-  return /^[A-Za-z]:/.test(normalized) ? normalized.toLowerCase() : normalized;
-}
-
 // Extracts the trailing basename across POSIX and Windows path separators, falling back to rawPath when empty.
 export function extractPathBasename(rawPath: string): string {
   const cleaned = rawPath.trim().replace(/[\\/]+$/, "");

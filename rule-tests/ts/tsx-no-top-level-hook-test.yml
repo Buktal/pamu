@@ -25,3 +25,11 @@ invalid:
     export const useExportedArrowHook = function () {
       return null;
     };
+  - |
+    var useLegacyHook = () => 1;
+  - |
+    const useCastHook = (() => 1) as () => number;
+  - |
+    const useSatisfiedHook = (() => 1) satisfies () => number;
+  - |
+    const useParenHook = (() => 1);

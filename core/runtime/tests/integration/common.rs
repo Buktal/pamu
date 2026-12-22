@@ -13,9 +13,23 @@ use pamu_agent_runtime::{
     AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS, ThreadSubscription,
     model::{CreateThread, ProviderSettings, ThreadChange, Turn, TurnItem, TurnStatus},
 };
+use pamu_provider_api::ProviderCapabilities;
 use rusqlite::{Connection, params};
 use tokio::time::timeout;
 use uuid::Uuid;
+
+/// Test-only extension trait for constructing `#[non_exhaustive]` capability fixtures without
+/// exposing a production override backdoor on `pamu_provider_api::ProviderCapabilities`.
+pub trait ProviderCapabilitiesTestExt {
+    fn with_overrides(self, apply: impl FnOnce(&mut Self)) -> Self;
+}
+
+impl ProviderCapabilitiesTestExt for ProviderCapabilities {
+    fn with_overrides(mut self, apply: impl FnOnce(&mut Self)) -> Self {
+        apply(&mut self);
+        self
+    }
+}
 
 /// Allows the public baseline-capture budget and dispatch margin before provider entry.
 pub const WRITE_TURN_START_TIMEOUT: Duration =

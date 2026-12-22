@@ -17,8 +17,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { StatusCapsuleGroup } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
+import { StatusCapsuleGroup } from "@/components/status-capsule";
 import {
   QueuedFollowupsStrip,
   QueuedTurnBanner,

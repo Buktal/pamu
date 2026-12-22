@@ -24,7 +24,7 @@ import {
   type ComposerTrayAttachments,
   ContextCompactionReminderBanner,
   ContextUsageButton,
-  deriveContextCompactionReminder,
+  type deriveContextCompactionReminder,
   QueuedFollowupsStrip,
 } from "@/features/threads/composer";
 import {
@@ -38,7 +38,7 @@ import {
 import type { ThreadDraftError } from "@/state";
 import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
 import type { ThreadActivityState } from "./submission/threadActivityModel";
-import { useComposerBannerDismissals } from "./submission/useThreadComposerSession";
+import { useComposerBannerDismissals } from "./submission/useComposerBannerDismissals";
 import { ThreadExportMenu } from "./ThreadExportMenu";
 import {
   findLatestRecoverableTurnFailure,
@@ -363,18 +363,8 @@ function ThreadComposerBanners({
   );
 }
 
-// Renders the interactive ComposerTray with provider-switch overrides, notices, context button, and submit controls.
-function ThreadComposerInteractiveTray({
-  props,
-  isHiddenByInteraction,
-  hasQueueableContent,
-  compactionState,
-}: {
-  props: ThreadComposerAreaProps;
-  isHiddenByInteraction: boolean;
-  hasQueueableContent: boolean;
-  compactionState: ComposerCompactionState;
-}) {
+// Renders the active thread's bottom footer in archived, deleted-instance, or interactive mode.
+export function ThreadComposerArea(props: ThreadComposerAreaProps) {
   const {
     thread,
     workspacePath,
@@ -388,150 +378,11 @@ function ThreadComposerInteractiveTray({
     providerSwitch,
     followupQueue,
     onCompact,
+    onFlushDraft,
   } = props;
   const { t } = useTranslation();
   const pendingSwitchDraft = providerSwitch?.draft ?? null;
   const editingQueuedFollowup = followupQueue?.editingSession ?? null;
-
-  return (
-    <ComposerTray
-      editorKey={thread.id}
-      editorRef={props.composerEditorRef}
-      workspacePath={workspacePath}
-      workspaceId={props.workspaceId ?? null}
-      worktreePath={props.worktreePath ?? null}
-      workspaceAvailable={Boolean(workspacePath?.trim())}
-      providerSettings={
-        (pendingSwitchDraft
-          ? providerSwitch?.effectiveProviderSettings
-          : undefined) ?? thread.provider
-      }
-      providerCapabilities={props.providerCapabilities ?? null}
-      allowCompactCommand={
-        Boolean(props.providerCapabilities?.compact) && !pendingSwitchDraft
-      }
-      providerLabel={providerLabel}
-      permissionMode={thread.permissionMode}
-      modelId={
-        pendingSwitchDraft
-          ? (providerSwitch?.effectiveModelId ?? null)
-          : thread.modelId
-      }
-      reasoningEffort={
-        pendingSwitchDraft
-          ? (providerSwitch?.effectiveReasoningEffort ?? null)
-          : thread.reasoningEffort
-      }
-      draft={draft}
-      richDraft={richDraft}
-      placeholder={t("thread.composerPlaceholder", {
-        provider: providerLabel,
-      })}
-      ariaLabel={t("home.composerLabel")}
-      minRows={2}
-      editorDisabled={exitSettling}
-      referenceInserterEnabled={activity.composerEditable}
-      plusDisabled={activity.composerPlusDisabled}
-      permissionDisabled={
-        activity.activeTurnRunning ||
-        exitSettling ||
-        props.permissionModeUpdating
-      }
-      modelDisabled={exitSettling || (props.executionSettingsUpdating ?? false)}
-      shortcutsEnabled={!isHiddenByInteraction && !activity.isArchived}
-      attachments={attachments}
-      providerSwitcher={providerSwitch?.providerSwitcher}
-      className="relative mx-auto flex w-full max-w-6xl flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
-      topNotices={
-        <ComposerDraftNotices
-          draftTruncated={props.draftTruncated}
-          draftError={props.draftError ?? null}
-          onDismissDraftTruncated={props.onDismissDraftTruncated}
-          onDismissDraftError={props.onDismissDraftError}
-        />
-      }
-      errorMessage={props.sendError}
-      onDismissError={props.onDismissSendError}
-      onDraftChange={props.onDraftChange}
-      onSubmit={
-        editingQueuedFollowup && followupQueue
-          ? followupQueue.onSaveEdit
-          : activity.activeTurnRunning && followupQueue
-            ? followupQueue.onEnqueue
-            : props.onSend
-      }
-      promptHistory={props.promptHistory}
-      onPermissionModeChange={props.onPermissionModeChange}
-      onExecutionSettingsChange={(next) =>
-        props.onExecutionSettingsChange?.(next)
-      }
-      onOpenProviderSettings={props.onOpenProviderSettings}
-      extensionsControl={props.extensionsControl}
-      contextControl={
-        onCompact && !pendingSwitchDraft ? (
-          <ContextUsageButton
-            threadId={thread.id}
-            usage={thread.contextUsage}
-            pending={thread.contextUsagePending}
-            compactSupported={Boolean(props.providerCapabilities?.compact)}
-            hasCompletedTurns={props.hasCompletedTurns ?? false}
-            activeTurnRunning={activity.activeTurnRunning}
-            compactionState={compactionState}
-            disabled={
-              !activity.composerEditable || exitSettling || isSubmitting
-            }
-            busy={props.compactionBusy ?? false}
-            onCompact={onCompact}
-            onCancelCompaction={props.onCancelCompaction}
-            onOpenFullStats={props.onOpenFullUsageStats}
-          />
-        ) : undefined
-      }
-      submitControl={
-        <ComposerSubmitControls
-          activity={activity}
-          isSubmitting={isSubmitting}
-          exitSettling={exitSettling}
-          followupQueue={followupQueue}
-          hasQueueableContent={hasQueueableContent}
-          onInterrupt={props.onInterrupt}
-          onSend={props.onSend}
-        />
-      }
-    />
-  );
-}
-
-// Renders the active thread's bottom footer in archived, deleted-instance, or interactive mode.
-export function ThreadComposerArea(props: ThreadComposerAreaProps) {
-  const {
-    thread,
-    providerLabel,
-    activity,
-    exitSettling,
-    isSubmitting,
-    draft,
-    richDraft = null,
-    attachments,
-    providerSwitch,
-    followupQueue,
-    onCompact,
-    onFlushDraft,
-  } = props;
-  const {
-    dismissedFailureTurnIds,
-    dismissFailureTurnId,
-    dismissedReminderThreadId,
-    setDismissedReminderThreadId,
-  } = useComposerBannerDismissals({
-    thread,
-    controlledDismissedFailureTurnIds: props.dismissedFailureTurnIds,
-    onDismissFailureTurnId: props.onDismissFailureTurnId,
-    controlledDismissedReminderThreadId: props.dismissedReminderThreadId,
-    onDismissedReminderThreadIdChange: props.onDismissedReminderThreadIdChange,
-  });
-
-  const pendingSwitchDraft = providerSwitch?.draft ?? null;
   const isHiddenByInteraction =
     activity.composerMode === "hidden_by_interaction";
   const hasQueueableContent =
@@ -539,44 +390,30 @@ export function ThreadComposerArea(props: ThreadComposerAreaProps) {
     (richDraft?.references.length ?? 0) > 0 ||
     (attachments?.readyMetas?.length ?? 0) > 0;
   const compactionState = props.compactionState ?? "idle";
-  const compactionReminder = useMemo(
-    () =>
-      deriveContextCompactionReminder({
-        usage: thread.contextUsage,
-        pending: thread.contextUsagePending,
-        compactSupported: Boolean(props.providerCapabilities?.compact),
-        hasCompletedTurns: props.hasCompletedTurns ?? false,
-        activeTurnRunning: activity.activeTurnRunning,
-        compactionState,
-        composerEditable: activity.composerEditable,
-        workspaceMissing: props.workspaceMissing ?? false,
-        hasPendingRecovery: props.hasPendingRecovery ?? false,
-        isConfirmingRecovery: props.isConfirmingRecovery ?? false,
-        hasPendingProviderSwitch: pendingSwitchDraft !== null,
-        hasPendingInteraction: props.hasPendingInteraction ?? false,
-        exitSettling,
-        isSubmitting,
-        dismissed: dismissedReminderThreadId === thread.id,
-      }),
-    [
-      activity.activeTurnRunning,
-      activity.composerEditable,
-      compactionState,
-      dismissedReminderThreadId,
-      exitSettling,
-      isSubmitting,
-      pendingSwitchDraft,
-      props.hasCompletedTurns,
-      props.hasPendingInteraction,
-      props.hasPendingRecovery,
-      props.isConfirmingRecovery,
-      props.providerCapabilities?.compact,
-      props.workspaceMissing,
-      thread.contextUsage,
-      thread.contextUsagePending,
-      thread.id,
-    ],
-  );
+  const {
+    dismissedFailureTurnIds,
+    dismissFailureTurnId,
+    compactionReminder,
+    dismissCompactionReminder,
+  } = useComposerBannerDismissals({
+    thread,
+    compactSupported: Boolean(props.providerCapabilities?.compact),
+    hasCompletedTurns: props.hasCompletedTurns ?? false,
+    activeTurnRunning: activity.activeTurnRunning,
+    compactionState,
+    composerEditable: activity.composerEditable,
+    workspaceMissing: props.workspaceMissing ?? false,
+    hasPendingRecovery: props.hasPendingRecovery ?? false,
+    isConfirmingRecovery: props.isConfirmingRecovery ?? false,
+    hasPendingProviderSwitch: pendingSwitchDraft !== null,
+    hasPendingInteraction: props.hasPendingInteraction ?? false,
+    exitSettling,
+    isSubmitting,
+    controlledDismissedFailureTurnIds: props.dismissedFailureTurnIds,
+    onDismissFailureTurnId: props.onDismissFailureTurnId,
+    controlledDismissedReminderThreadId: props.dismissedReminderThreadId,
+    onDismissedReminderThreadIdChange: props.onDismissedReminderThreadIdChange,
+  });
   return (
     <div
       data-testid="thread-composer-area"
@@ -628,18 +465,120 @@ export function ThreadComposerArea(props: ThreadComposerAreaProps) {
             compactionReminder={compactionReminder}
             compactionBusy={props.compactionBusy ?? false}
             onCompact={onCompact}
-            onDismissCompactionReminder={() =>
-              setDismissedReminderThreadId(thread.id)
-            }
+            onDismissCompactionReminder={dismissCompactionReminder}
             showFollowupsInline={props.showFollowupsInline ?? true}
             followupQueue={followupQueue}
             exitSettling={exitSettling}
           />
-          <ThreadComposerInteractiveTray
-            props={props}
-            isHiddenByInteraction={isHiddenByInteraction}
-            hasQueueableContent={hasQueueableContent}
-            compactionState={compactionState}
+          <ComposerTray
+            editorKey={thread.id}
+            editorRef={props.composerEditorRef}
+            workspacePath={workspacePath}
+            workspaceId={props.workspaceId ?? null}
+            worktreePath={props.worktreePath ?? null}
+            workspaceAvailable={Boolean(workspacePath?.trim())}
+            providerSettings={
+              (pendingSwitchDraft
+                ? providerSwitch?.effectiveProviderSettings
+                : undefined) ?? thread.provider
+            }
+            providerCapabilities={props.providerCapabilities ?? null}
+            allowCompactCommand={
+              Boolean(props.providerCapabilities?.compact) &&
+              !pendingSwitchDraft
+            }
+            providerLabel={providerLabel}
+            permissionMode={thread.permissionMode}
+            modelId={
+              pendingSwitchDraft
+                ? (providerSwitch?.effectiveModelId ?? null)
+                : thread.modelId
+            }
+            reasoningEffort={
+              pendingSwitchDraft
+                ? (providerSwitch?.effectiveReasoningEffort ?? null)
+                : thread.reasoningEffort
+            }
+            draft={draft}
+            richDraft={richDraft}
+            placeholder={t("thread.composerPlaceholder", {
+              provider: providerLabel,
+            })}
+            ariaLabel={t("home.composerLabel")}
+            minRows={2}
+            editorDisabled={exitSettling}
+            referenceInserterEnabled={activity.composerEditable}
+            plusDisabled={activity.composerPlusDisabled}
+            permissionDisabled={
+              activity.activeTurnRunning ||
+              exitSettling ||
+              props.permissionModeUpdating
+            }
+            modelDisabled={
+              exitSettling || (props.executionSettingsUpdating ?? false)
+            }
+            shortcutsEnabled={!isHiddenByInteraction && !activity.isArchived}
+            attachments={attachments}
+            providerSwitcher={providerSwitch?.providerSwitcher}
+            className="relative mx-auto flex w-full max-w-6xl flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
+            topNotices={
+              <ComposerDraftNotices
+                draftTruncated={props.draftTruncated}
+                draftError={props.draftError ?? null}
+                onDismissDraftTruncated={props.onDismissDraftTruncated}
+                onDismissDraftError={props.onDismissDraftError}
+              />
+            }
+            errorMessage={props.sendError}
+            onDismissError={props.onDismissSendError}
+            onDraftChange={props.onDraftChange}
+            onSubmit={
+              editingQueuedFollowup && followupQueue
+                ? followupQueue.onSaveEdit
+                : activity.activeTurnRunning && followupQueue
+                  ? followupQueue.onEnqueue
+                  : props.onSend
+            }
+            promptHistory={props.promptHistory}
+            onPermissionModeChange={props.onPermissionModeChange}
+            onExecutionSettingsChange={(next) =>
+              props.onExecutionSettingsChange?.(next)
+            }
+            onOpenProviderSettings={props.onOpenProviderSettings}
+            extensionsControl={props.extensionsControl}
+            contextControl={
+              onCompact && !pendingSwitchDraft ? (
+                <ContextUsageButton
+                  threadId={thread.id}
+                  usage={thread.contextUsage}
+                  pending={thread.contextUsagePending}
+                  compactSupported={Boolean(
+                    props.providerCapabilities?.compact,
+                  )}
+                  hasCompletedTurns={props.hasCompletedTurns ?? false}
+                  activeTurnRunning={activity.activeTurnRunning}
+                  compactionState={compactionState}
+                  disabled={
+                    !activity.composerEditable || exitSettling || isSubmitting
+                  }
+                  busy={props.compactionBusy ?? false}
+                  onCompact={onCompact}
+                  onCancelCompaction={props.onCancelCompaction}
+                  onOpenFullStats={props.onOpenFullUsageStats}
+                />
+              ) : undefined
+            }
+            submitControl={
+              <ComposerSubmitControls
+                activity={activity}
+                isSubmitting={isSubmitting}
+                exitSettling={exitSettling}
+                followupQueue={followupQueue}
+                hasQueueableContent={hasQueueableContent}
+                onInterrupt={props.onInterrupt}
+                onSend={props.onSend}
+              />
+            }
           />
         </>
       )}

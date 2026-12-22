@@ -6,6 +6,12 @@ snapshots:
       style: primary
       start: 0
       end: 22
+  "#![expect(unsafe_code)]\n":
+    labels:
+    - source: "#![expect(unsafe_code)]"
+      style: primary
+      start: 0
+      end: 23
   "#[allow(clippy::all, unsafe_code)]\nfn mixed_allow() {}\n":
     labels:
     - source: "#[allow(clippy::all, unsafe_code)]"
@@ -18,3 +24,9 @@ snapshots:
       style: primary
       start: 0
       end: 21
+  "#[expect(unsafe_code)]\nfn expected_ffi() {}\n":
+    labels:
+    - source: "#[expect(unsafe_code)]"
+      style: primary
+      start: 0
+      end: 22

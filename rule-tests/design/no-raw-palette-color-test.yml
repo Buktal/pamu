@@ -1,9 +1,9 @@
 id: design-no-raw-palette-color
 valid:
   - |
-    const View = () => <div className="bg-surface text-foreground border-border" />;
+    const View = () => <div className="bg-surface text-foreground border-border border-t-border" />;
   - |
-    const View = () => <div className={cn("bg-accent/20 text-muted-foreground")} />;
+    const View = () => <div className={cn("bg-accent/20 text-muted-foreground ring-offset-background")} />;
   - |
     const url = "https://example.com/bg-red-500/text-white";
   - |
@@ -17,6 +17,12 @@ invalid:
     const View = () => <div className={cn("p-2", active && "dark:bg-slate-900/50")} />;
   - |
     const variants = cva("border-black");
+  - |
+    const View = () => <div className="border-t-slate-200 ring-offset-white" />;
+  - |
+    const View = () => <div className="inset-ring-blue-500/20 inset-shadow-black" />;
+  - |
+    const View = () => <div className="bg-red-500! text-white/90!" />;
 ---
 id: design-no-raw-palette-color-ts
 valid:
@@ -29,3 +35,5 @@ invalid:
     const cls = cn("bg-emerald-500");
   - |
     const cls = cva("text-black/80");
+  - |
+    const cls = cn("border-b-amber-500! inset-ring-white");

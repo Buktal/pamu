@@ -588,8 +588,3 @@ export function openCheckpointRestoreDialog(
 ): void {
   checkpointRestoreDialogStore.getState().openDialog(input);
 }
-
-// Closes the host-mounted checkpoint restore dialog.
-export function closeCheckpointRestoreDialog(): void {
-  checkpointRestoreDialogStore.getState().closeDialog();
-}

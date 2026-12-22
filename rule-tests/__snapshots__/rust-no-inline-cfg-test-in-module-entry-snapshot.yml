@@ -1,5 +1,17 @@
 id: rust-no-inline-cfg-test-in-module-entry
 snapshots:
+  "#![cfg(test)]\n":
+    labels:
+    - source: "#![cfg(test)]"
+      style: primary
+      start: 0
+      end: 13
+  "#[cfg(all(unix, test))]\nmod tests;\n":
+    labels:
+    - source: "#[cfg(all(unix, test))]"
+      style: primary
+      start: 0
+      end: 23
   "#[cfg(test)]\nfn test_only_helper() {}\n":
     labels:
     - source: "#[cfg(test)]"
@@ -12,3 +24,23 @@ snapshots:
       style: primary
       start: 0
       end: 12
+  "#[cfg_attr(test, allow(dead_code))]\nmod helper;\n":
+    labels:
+    - source: "#[cfg_attr(test, allow(dead_code))]"
+      style: primary
+      start: 0
+      end: 35
+  "pub fn is_test() -> bool { cfg!(test) }\n":
+    labels:
+    - source: cfg!(test)
+      style: primary
+      start: 27
+      end: 37
+    - source: cfg
+      style: secondary
+      start: 27
+      end: 30
+    - source: (test)
+      style: secondary
+      start: 31
+      end: 37

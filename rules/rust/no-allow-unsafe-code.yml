@@ -1,7 +1,7 @@
 id: rust-no-allow-unsafe-code
 language: rust
 severity: error
-message: "`allow(unsafe_code)` is forbidden outside explicitly allowlisted platform FFI / UTF-8 boundary files."
+message: "`allow(unsafe_code)` and `expect(unsafe_code)` are forbidden outside explicitly allowlisted platform FFI / UTF-8 boundary files."
 files:
   - "core/**/*.rs"
   - "apps/desktop/src-tauri/**/*.rs"
@@ -16,6 +16,6 @@ ignores:
 rule:
   any:
     - kind: attribute_item
-      regex: "allow\\s*\\([^)]*\\bunsafe_code\\b"
+      regex: "(?:allow|expect)\\s*\\([\\s\\S]*\\bunsafe_code\\b"
     - kind: inner_attribute_item
-      regex: "allow\\s*\\([^)]*\\bunsafe_code\\b"
+      regex: "(?:allow|expect)\\s*\\([\\s\\S]*\\bunsafe_code\\b"

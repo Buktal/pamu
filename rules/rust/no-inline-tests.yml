@@ -1,7 +1,7 @@
 id: rust-no-cfg-test-in-prod-file
 language: rust
 severity: error
-message: "Production Rust files must not contain #[cfg(...test...)]; place unit tests in a sibling tests.rs declared from mod.rs or lib.rs."
+message: "Production Rust files must not contain #[cfg(...test...)], #[cfg_attr(...test...)], or cfg!(...test...); place unit tests in a sibling tests.rs declared from mod.rs or lib.rs."
 files:
   - "core/*/src/**/*.rs"
   - "core/*/*/src/**/*.rs"
@@ -11,17 +11,27 @@ ignores:
   - "**/mod.rs"
   - "**/lib.rs"
   - "**/tests.rs"
-  - "**/*_tests.rs"
   - "**/contracts_export.rs"
   - "**/contracts_export/**"
 rule:
-  kind: attribute_item
-  regex: "cfg\\s*\\([^)]*\\btest\\b"
+  any:
+    - kind: attribute_item
+      regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+    - kind: inner_attribute_item
+      regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+    - kind: macro_invocation
+      all:
+        - has:
+            field: macro
+            regex: "^cfg$"
+        - has:
+            kind: token_tree
+            regex: "\\btest\\b"
 ---
 id: rust-no-inline-cfg-test-in-module-entry
 language: rust
 severity: error
-message: "In mod.rs/lib.rs, #[cfg(test)] may only guard an out-of-line `mod <name>;` declaration (never inline `mod tests { ... }` or test helpers)."
+message: "In mod.rs/lib.rs, only exact #[cfg(test)] guarding an out-of-line `mod <name>;` declaration is allowed (never inline `mod tests { ... }`, cfg_attr, cfg!, inner attrs, or test helpers)."
 files:
   - "core/*/src/**/mod.rs"
   - "core/*/src/lib.rs"
@@ -32,17 +42,32 @@ files:
   - "xtask/src/**/mod.rs"
   - "xtask/src/lib.rs"
 rule:
-  all:
-    - kind: attribute_item
-    - regex: "cfg\\s*\\([^)]*\\btest\\b"
-    - not:
-        precedes:
-          stopBy: neighbor
-          kind: mod_item
-          not:
-            has:
-              field: body
-              kind: declaration_list
+  any:
+    - kind: inner_attribute_item
+      regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+    - kind: macro_invocation
+      all:
+        - has:
+            field: macro
+            regex: "^cfg$"
+        - has:
+            kind: token_tree
+            regex: "\\btest\\b"
+    - all:
+        - kind: attribute_item
+        - regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+        - not:
+            all:
+              - regex: "^#\\s*\\[\\s*cfg\\s*\\(\\s*test\\s*\\)\\s*\\]$"
+              - precedes:
+                  stopBy:
+                    not:
+                      kind: attribute_item
+                  kind: mod_item
+                  not:
+                    has:
+                      field: body
+                      kind: declaration_list
 ---
 id: rust-no-test-attr-in-prod
 language: rust
@@ -55,7 +80,6 @@ files:
   - "xtask/src/**/*.rs"
 ignores:
   - "**/tests.rs"
-  - "**/*_tests.rs"
   - "**/contracts_export.rs"
   - "**/contracts_export/**"
 rule:

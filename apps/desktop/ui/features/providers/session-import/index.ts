@@ -5,24 +5,14 @@
  */
 
 export {
-  NativeSessionCandidateRow,
-  type NativeSessionCandidateRowProps,
-} from "./NativeSessionCandidateRow";
-export {
   NativeSessionImportDialog,
   NativeSessionImportDialogBody,
-  type NativeSessionImportDialogBodyProps,
 } from "./NativeSessionImportDialog";
-export {
-  NativeSessionImportReportView,
-  type NativeSessionImportReportViewProps,
-} from "./NativeSessionImportReportView";
+export { NativeSessionImportReportView } from "./NativeSessionImportReportView";
 export {
   createSessionImportDialogStore,
-  type OpenNativeSessionImportOptions,
   openNativeSessionImportDialog,
   type SessionImportDialogDeps,
-  type SessionImportDialogState,
   useSessionImportDialogStore,
 } from "./sessionImportDialogStore";
 export {
@@ -30,15 +20,6 @@ export {
   filterEligibleImportInstances,
   filterNativeSessionCandidates,
   formatShortNativeSessionId,
-  getCandidateExternalLockPid,
-  getOutcomeNavigableThreadId,
-  getOutcomeWorkspaceId,
-  hasImportedThreadsInReport,
   isCandidateDirectlySelectable,
-  isCandidateExternallyLocked,
   mergeNativeSessionPages,
-  resolveCandidateDisplayTitle,
-  type SessionImportFilterOptions,
-  type SessionImportScope,
-  type SessionImportTimeRange,
 } from "./sessionImportModel";

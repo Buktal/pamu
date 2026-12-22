@@ -21,7 +21,9 @@ rule:
         regex: "^use[A-Z]"
     - kind: variable_declarator
       inside:
-        kind: lexical_declaration
+        any:
+          - kind: lexical_declaration
+          - kind: variable_declaration
         inside:
           any:
             - kind: program
@@ -37,3 +39,18 @@ rule:
             any:
               - kind: arrow_function
               - kind: function_expression
+              - all:
+                  - any:
+                      - kind: as_expression
+                      - kind: satisfies_expression
+                      - kind: parenthesized_expression
+                  - has:
+                      stopBy:
+                        not:
+                          any:
+                            - kind: as_expression
+                            - kind: satisfies_expression
+                            - kind: parenthesized_expression
+                      any:
+                        - kind: arrow_function
+                        - kind: function_expression

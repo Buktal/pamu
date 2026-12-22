@@ -26,3 +26,13 @@ snapshots:
       style: primary
       start: 18
       end: 25
+  ".ring::after {\n  mask: linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box;\n}\n":
+    labels:
+    - source: rgb(0 0 0 / 100%)
+      style: primary
+      start: 39
+      end: 56
+    - source: rgb
+      style: secondary
+      start: 39
+      end: 42

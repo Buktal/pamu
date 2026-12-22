@@ -35,6 +35,10 @@ allow-wildcard-paths = true
 highlight = "all"
 deny = [
   { crate = "humantime", reason = "Unmaintained (RUSTSEC-2026-0542); use jiff as Pamu's single time library." },
+  { crate = "chrono", reason = "Competing time library; use jiff as Pamu's single time library." },
+  { crate = "time", wrappers = ["cookie", "mac-notification-sys", "plist", "tauri-plugin-log", "tauri-plugin-notification", "tauri-plugin-updater"], reason = "Competing time library; use jiff directly and restrict time to transitive Tauri dependencies." },
+  { crate = "rfd", wrappers = ["tauri-plugin-dialog"], reason = "Use tauri-plugin-dialog instead of depending on rfd directly (ADR 0010)." },
+  { crate = "open", wrappers = ["tauri-plugin-opener"], reason = "Use tauri-plugin-opener instead of depending on open directly (ADR 0010)." },
 ]
 
 [sources]

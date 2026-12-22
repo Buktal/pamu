@@ -13,15 +13,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   clampSidebarWidth,
   MIN_SIDEBAR_WIDTH,
-  type PlatformShellChrome,
   resolveMaxSidebarWidth,
-  resolvePlatformShellChrome,
   SIDEBAR_KEYBOARD_STEP,
   useLayoutStore,
 } from "@/state";
-
-export { useNarrowViewportAutoCollapse } from "./useNarrowViewportAutoCollapse";
-export { type PlatformShellChrome, resolvePlatformShellChrome };
 
 export interface ResizableSidebarFrameProps {
   open: boolean;

@@ -25,7 +25,7 @@ rule:
   all:
     - kind: string_fragment
     - matches: in-class-context
-    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*active:(?:[a-z0-9:/\\[\\]-]+:)*-?translate-y-[^\\s]+(?:\\s|$)"
+    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*active:(?:[a-z0-9:/\\[\\]-]+:)*!?-?translate-y-[^\\s]+(?:\\s|$)"
 ---
 id: design-no-press-shift-ts
 language: typescript
@@ -44,4 +44,4 @@ rule:
         has:
           field: function
           regex: "^(cn|cva)$"
-    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*active:(?:[a-z0-9:/\\[\\]-]+:)*-?translate-y-[^\\s]+(?:\\s|$)"
+    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*active:(?:[a-z0-9:/\\[\\]-]+:)*!?-?translate-y-[^\\s]+(?:\\s|$)"

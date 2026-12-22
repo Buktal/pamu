@@ -284,14 +284,6 @@ pub struct ProviderCapabilities {
     pub dynamic_capabilities: bool,
 }
 
-impl ProviderCapabilities {
-    /// Applies explicit field overrides onto a baseline capability set for dynamic protocol negotiation or fixtures.
-    pub fn with_overrides(mut self, apply: impl FnOnce(&mut Self)) -> Self {
-        apply(&mut self);
-        self
-    }
-}
-
 /// One model advertised by a provider catalog, including optional vision capability and reasoning effort levels.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
 #[specta(skip_attr = "ts")]

@@ -3,6 +3,7 @@
 //! immediate interruption of `Queued` turns, single-thread concurrency cap, archive/delete guards, and shutdown settlement.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     collections::HashMap,

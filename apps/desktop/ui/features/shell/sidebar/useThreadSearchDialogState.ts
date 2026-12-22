@@ -11,6 +11,7 @@ import type {
   WorkspaceFileEntry,
 } from "@pamu/contracts";
 import { debounce } from "es-toolkit";
+import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { searchThreads } from "@/agent/client";
@@ -51,7 +52,7 @@ const SEARCH_DEBOUNCE_MS = 140;
 const RECENT_THREAD_LIMIT = 8;
 const PALETTE_FILE_LIMIT = 8;
 
-type SearchTranslator = ReturnType<typeof useTranslation>["t"];
+type SearchTranslator = TFunction;
 
 // Converts a recent active Thread into a title-style row when the search input is blank.
 function recentThreadToHit(

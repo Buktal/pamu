@@ -28,3 +28,17 @@ snapshots:
       style: secondary
       start: 12
       end: 30
+  "const cls = cva(\"text-[11px]/tight!\");\n":
+    labels:
+    - source: text-[11px]/tight!
+      style: primary
+      start: 17
+      end: 35
+    - source: cva
+      style: secondary
+      start: 12
+      end: 15
+    - source: cva("text-[11px]/tight!")
+      style: secondary
+      start: 12
+      end: 37

@@ -2,6 +2,7 @@
 //! preservation, duplicate clicks, expired requests, and the 15-second interrupt deadline.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     collections::BTreeMap,

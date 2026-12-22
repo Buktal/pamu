@@ -4,6 +4,7 @@
 //! models is unsupported by a provider adapter.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     collections::VecDeque,

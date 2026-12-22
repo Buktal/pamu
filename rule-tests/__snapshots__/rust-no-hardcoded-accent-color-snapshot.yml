@@ -28,3 +28,19 @@ snapshots:
       style: secondary
       start: 52
       end: 58
+  "use ProviderAccentColor::*;\n":
+    labels:
+    - source: ProviderAccentColor::*
+      style: primary
+      start: 4
+      end: 26
+  "use pamu_provider_api::ProviderAccentColor::{Amber, Blue};\n":
+    labels:
+    - source: pamu_provider_api::ProviderAccentColor::{Amber, Blue}
+      style: primary
+      start: 4
+      end: 57
+    - source: pamu_provider_api::ProviderAccentColor
+      style: secondary
+      start: 4
+      end: 42

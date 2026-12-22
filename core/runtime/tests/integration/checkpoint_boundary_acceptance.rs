@@ -18,6 +18,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     collections::{HashMap, HashSet},

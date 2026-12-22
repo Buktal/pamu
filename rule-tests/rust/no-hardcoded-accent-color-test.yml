@@ -8,3 +8,7 @@ invalid:
     let color = ProviderAccentColor::Blue;
   - |
     let color = pamu_provider_api::ProviderAccentColor::Orange;
+  - |
+    use pamu_provider_api::ProviderAccentColor::{Amber, Blue};
+  - |
+    use ProviderAccentColor::*;

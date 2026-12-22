@@ -4,9 +4,5 @@
 export {
   resolveMaterialIconKey,
   resolveMaterialIconSvgFile,
-  useMaterialFileIconUrl,
 } from "./materialFileIcons";
-export {
-  WorkspaceFileIcon,
-  type WorkspaceFileIconProps,
-} from "./WorkspaceFileIcon";
+export { WorkspaceFileIcon } from "./WorkspaceFileIcon";

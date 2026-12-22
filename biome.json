@@ -38,6 +38,21 @@
             "maxLines": 800,
             "skipBlankLines": false
           }
+        },
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              {
+                "group": ["..", "../*", "../**"],
+                "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
+              },
+              {
+                "group": ["#test", "#test/*", "#test/**"],
+                "message": "Production source files must not import test helpers (#test/*)."
+              }
+            ]
+          }
         }
       },
       "complexity": {
@@ -94,10 +109,7 @@
       }
     },
     {
-      "includes": [
-        "apps/desktop/ui/**/*.tsx",
-        "!apps/desktop/ui/components/ui/**"
-      ],
+      "includes": ["apps/desktop/ui/**/*.tsx"],
       "linter": {
         "rules": {
           "complexity": {
@@ -114,7 +126,7 @@
               "level": "error",
               "options": {
                 "elements": {
-                  "button": "Raw <button> is forbidden in hand-written UI (DESIGN.md). Use shadcn <Button> from @/components/ui/button."
+                  "button": "Raw <button> is forbidden in hand-written UI (DESIGN.md). Use Button or Pressable from @/components/Button."
                 }
               }
             }
@@ -125,8 +137,7 @@
     {
       "includes": [
         "apps/desktop/ui/**/index.ts",
-        "apps/desktop/ui/**/index.tsx",
-        "!apps/desktop/ui/components/ui/**"
+        "apps/desktop/ui/**/index.tsx"
       ],
       "linter": {
         "rules": {
@@ -136,35 +147,6 @@
               "options": {
                 "maxLines": 30,
                 "skipBlankLines": true
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        "apps/desktop/ui/**",
-        "packages/*/src/**",
-        "scripts/**",
-        "!scripts/test/**"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": ["..", "../*", "../**"],
-                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
-                  },
-                  {
-                    "group": ["#test", "#test/*", "#test/**"],
-                    "message": "Production source files must not import test helpers (#test/*)."
-                  }
-                ]
               }
             }
           }

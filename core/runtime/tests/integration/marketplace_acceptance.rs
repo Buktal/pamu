@@ -8,6 +8,7 @@
 //! 3. Marketplace capacity upper-bound constants lock.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{fs, io::Read, path::Path, sync::Arc};
 

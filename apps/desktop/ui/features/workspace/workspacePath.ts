@@ -7,6 +7,5 @@ export {
   getAncestorDirs,
   getParentRelativeDir,
   joinWorkspaceAbsolutePath,
-  normalizeComparableWorkspacePath,
   normalizeRelativePath,
 } from "@/lib/executionRoot";

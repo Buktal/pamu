@@ -1,0 +1,94 @@
+/**
+ * Positive and negative fixture tests for `.dependency-cruiser.cjs` verifying that
+ * doNotFollow keeps forbidden boundary edges visible for test imports, UI primitives,
+ * and `@tauri-apps/api/*` outside `apps/desktop/ui/agent/bridge.ts`.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { cruise } from "dependency-cruiser";
+
+const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
+const tempDirs: string[] = [];
+
+// Creates an isolated workspace root mirroring apps/desktop paths and tsconfig aliases.
+function makeSyntheticWorkspace(): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pamu-depcruise-"));
+  tempDirs.push(root);
+  const write = (rel: string, content: string) => {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  };
+  write(
+    "apps/desktop/tsconfig.json",
+    JSON.stringify({
+      compilerOptions: {
+        baseUrl: ".",
+        paths: {
+          "@/*": ["./ui/*"],
+          "#test/*": ["./test/*"],
+        },
+      },
+    }),
+  );
+  write(
+    "apps/desktop/ui/components/ui/button.tsx",
+    "export const Button = () => null;\n",
+  );
+  write("apps/desktop/test/helper.ts", "export const makeFixture = () => 1;\n");
+  write(
+    "apps/desktop/ui/agent/bridge.ts",
+    'import { listen } from "@tauri-apps/api/event";\nexport const ok = listen;\n',
+  );
+  return root;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe(".dependency-cruiser.cjs", () => {
+  test("blocks ui/lib imports from #test/*, @/components/ui/*, and @tauri-apps/api/* while allowing agent/bridge.ts", async () => {
+    const root = makeSyntheticWorkspace();
+    const probePath = path.join(root, "apps/desktop/ui/lib/probe.ts");
+    fs.mkdirSync(path.dirname(probePath), { recursive: true });
+    fs.writeFileSync(
+      probePath,
+      [
+        'import { makeFixture } from "#test/helper";',
+        'import { Button } from "@/components/ui/button";',
+        'import { listen } from "@tauri-apps/api/event";',
+        "export const leak = [makeFixture, Button, listen];",
+      ].join("\n"),
+    );
+
+    const config = require(path.join(REPO_ROOT, ".dependency-cruiser.cjs"));
+    const result = await cruise(["apps/desktop/ui"], {
+      baseDir: root,
+      doNotFollow: config.options.doNotFollow,
+      exclude: config.options.exclude,
+      tsPreCompilationDeps: config.options.tsPreCompilationDeps,
+      tsConfig: { fileName: path.join(root, "apps/desktop/tsconfig.json") },
+      enhancedResolveOptions: config.options.enhancedResolveOptions,
+      ruleSet: { forbidden: config.forbidden },
+      validate: true,
+    });
+
+    expect(typeof result.output).toBe("object");
+    if (typeof result.output === "string") return;
+    const violations = result.output.summary.violations;
+    const ruleNames = new Set(violations.map((v) => v.rule.name));
+
+    expect(ruleNames.has("ui-no-test-imports")).toBe(true);
+    expect(ruleNames.has("ui-lib-state-no-business-layer")).toBe(true);
+    expect(ruleNames.has("tauri-api-only-in-agent-bridge")).toBe(true);
+    expect(
+      violations.some((v) => v.from === "apps/desktop/ui/agent/bridge.ts"),
+    ).toBe(false);
+  });
+});

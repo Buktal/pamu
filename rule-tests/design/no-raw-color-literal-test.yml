@@ -16,6 +16,18 @@ invalid:
   - |
     const View = () => <div className={cn("shadow-[0_0_8px_oklch(0.5_0.1_200)]")} />;
 ---
+id: design-no-raw-color-literal-ts
+valid:
+  - |
+    const cls = cn("bg-surface text-foreground");
+  - |
+    const hash = "#112233";
+invalid:
+  - |
+    const cls = cn("bg-[#ff00aa]");
+  - |
+    const cls = cva("shadow-[0_0_8px_rgba(0,0,0,0.4)]");
+---
 id: design-no-raw-color-literal-css
 valid:
   - |
@@ -25,8 +37,8 @@ valid:
     }
   - |
     .ring::after {
-      mask: linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box;
-      -webkit-mask: linear-gradient(rgb(0 0 0 / 100%) 0 0);
+      mask: linear-gradient(black 0 0) content-box;
+      -webkit-mask: linear-gradient(black 0 0);
     }
 invalid:
   - |
@@ -40,4 +52,8 @@ invalid:
   - |
     .panel {
       border-color: oklch(0.6 0.1 240);
+    }
+  - |
+    .ring::after {
+      mask: linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box;
     }

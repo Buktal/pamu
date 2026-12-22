@@ -230,11 +230,11 @@
     var(--border-hover) 360deg
   );
   mask:
-    linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box,
-    linear-gradient(rgb(0 0 0 / 100%) 0 0);
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
   -webkit-mask:
-    linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box,
-    linear-gradient(rgb(0 0 0 / 100%) 0 0);
+    linear-gradient(black 0 0) content-box,
+    linear-gradient(black 0 0);
   mask-composite: exclude;
   -webkit-mask-composite: xor;
   animation: pamu-scroll-ring-spin 1s linear infinite;

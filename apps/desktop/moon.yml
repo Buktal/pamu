@@ -19,13 +19,28 @@ tasks:
       cache: false
       runInCI: false
 
+  typecheck:
+    description: "Type-check desktop application and Vite/Node configs via tsc -b."
+    command: "bunx --no-install tsc -b apps/desktop tsconfig.node.json"
+    inputs:
+      - "package.json"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "ui/**/*"
+      - "/tsconfig.node.json"
+      - "/bun.lock"
+      - "/packages/tsconfig/base.json"
+      - "/packages/contracts/*.ts"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   build:
-    description: "Type-check and build desktop Vite production bundle after building Claude bridge."
-    script: |
-      bunx --no-install tsc -b apps/desktop tsconfig.node.json
-      bun run --cwd apps/desktop build
+    description: "Build desktop Vite production bundle after typechecking and building Claude bridge."
+    command: "bun run --cwd apps/desktop build"
     deps:
       - "claude-bridge:build"
+      - "desktop:typecheck"
     inputs:
       - "package.json"
       - "index.html"
@@ -41,7 +56,6 @@ tasks:
       - "dist"
     options:
       runFromWorkspaceRoot: true
-      runInCI: false
       inferInputs: false
 
   test:

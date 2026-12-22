@@ -7,6 +7,7 @@
 //! - Deterministic 16k-token / 64 KiB budget clipping, 6 KiB message cap, 512 B tool cap, and
 //!   first-goal + final-reply anchoring.
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, RwLock},

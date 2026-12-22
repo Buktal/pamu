@@ -2,6 +2,7 @@
 //! interaction replies, interruption, restart recovery, and subscription backpressure.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 

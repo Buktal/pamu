@@ -7,6 +7,7 @@
 //!   native `resume` on the first follow-up turn without handoff prefix.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     collections::HashMap,

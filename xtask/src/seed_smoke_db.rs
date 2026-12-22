@@ -15,9 +15,8 @@ use pamu_agent_runtime::{
     model::{CreateThread, ProviderSettings, ThreadChange, TurnStatus, UpsertComposerDraftInput},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
-    SessionContext,
+    ProviderAdapter, ProviderAuthStatus, ProviderCommand, ProviderDescription, ProviderDriverKind,
+    ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus, SessionContext,
 };
 use rusqlite::Connection;
 use tokio::sync::mpsc;
@@ -50,9 +49,7 @@ impl ProviderAdapter for SmokeSeedAdapter {
             id: "claude",
             name: "Smoke Seed Provider",
             supports_server_url: false,
-            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
-                caps.text_streaming = true;
-            }),
+            capabilities: ProviderDriverKind::Claude.baseline_capabilities(),
         }
     }
 

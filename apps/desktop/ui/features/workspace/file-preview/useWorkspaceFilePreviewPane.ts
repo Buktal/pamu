@@ -2,11 +2,12 @@
  * Stateful hooks supporting `WorkspaceFilePreviewPane`.
  * Manages clipboard copy feedback timers and execution-root-scoped preview selection state.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { useWorkspacePathActions } from "@/features/workspace/pane/useWorkspacePathActions";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import {
   classifyWorkspaceFilePreview,
   splitBreadcrumbSegments,
@@ -25,34 +26,25 @@ export interface WorkspaceFilePreviewPaneProps {
   onError?: (message: string) => void;
 }
 
-// Retains copy feedback briefly and clears its timer when the preview pane unmounts.
+// Retains copy feedback briefly via the shared clipboard hook and forwards notice/error callbacks.
 export function useCopyPreview(
   onNotice?: (message: string) => void,
   onError?: (message: string) => void,
 ) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
-  return {
-    copied,
-    copy: async (content: string) => {
-      try {
-        await navigator.clipboard.writeText(content);
-        setCopied(true);
+  const [copied, copyFeedback] = useCopyFeedback(1_500);
+  const copy = useCallback(
+    async (content: string) => {
+      const ok = await copyFeedback(content);
+      if (ok) {
         onNotice?.(t("files.copiedContent"));
-        if (timer.current) clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(false), 1_500);
-      } catch {
+      } else {
         onError?.(t("files.copyFailed"));
       }
     },
-  };
+    [copyFeedback, onError, onNotice, t],
+  );
+  return { copied, copy };
 }
 
 // Derives display controls from the current preview without storing redundant metadata.

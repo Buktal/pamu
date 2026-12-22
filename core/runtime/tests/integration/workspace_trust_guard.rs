@@ -4,6 +4,7 @@
 //! honest native config notices, and Fail-Closed `WorkspaceSessionTrustPolicy` delivery on turns.
 #![allow(clippy::disallowed_methods)]
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{
     fs,
     path::{Path, PathBuf},

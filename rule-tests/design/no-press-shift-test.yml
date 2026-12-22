@@ -9,6 +9,10 @@ invalid:
     const View = () => <div className="active:translate-y-0.5" />;
   - |
     const View = () => <div className={cn("dark:active:-translate-y-px")} />;
+  - |
+    const View = () => <div className="active:!-translate-y-0.5" />;
+  - |
+    const View = () => <div className="active:translate-y-0.5!" />;
 ---
 id: design-no-press-shift-ts
 valid:
@@ -20,4 +24,4 @@ invalid:
   - |
     const cls = cn("active:translate-y-1");
   - |
-    const cls = cva("hover:active:translate-y-0.5");
+    const cls = cva("hover:active:!translate-y-0.5");

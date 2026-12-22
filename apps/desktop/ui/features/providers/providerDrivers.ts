@@ -196,13 +196,6 @@ export function isBuiltinDriverId(
   );
 }
 
-// Checks whether a string identifies any supported ProviderDriverKind (5 built-ins + acp).
-export function isProviderDriverKind(
-  value: string | null | undefined,
-): value is ProviderDriverKind {
-  return isBuiltinDriverId(value) || value === "acp";
-}
-
 // Constructs a clean default typed driver configuration block for a newly created instance.
 export function createDefaultDriverConfig(
   driver: ProviderDriverKind,

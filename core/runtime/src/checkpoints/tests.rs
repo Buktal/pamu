@@ -501,15 +501,15 @@ mod service_tests {
 
     impl ProviderAdapter for ScriptedCheckpointProvider {
         fn description(&self) -> ProviderDescription {
+            let mut capabilities = ProviderCapabilities::default();
+            capabilities.text_streaming = true;
+            capabilities.interrupt = true;
+            capabilities.resume = true;
             ProviderDescription {
                 id: "checkpoint-fixture",
                 name: "Checkpoint Fixture",
                 supports_server_url: false,
-                capabilities: ProviderCapabilities::default().with_overrides(|caps| {
-                    caps.text_streaming = true;
-                    caps.interrupt = true;
-                    caps.resume = true;
-                }),
+                capabilities,
             }
         }
 

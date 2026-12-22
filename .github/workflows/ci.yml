@@ -73,63 +73,7 @@ jobs:
 
           changed_files="$(git diff --name-only "$diff_range")"
           affected_json="$(printf '%s\n' "$changed_files" | moon query affected --downstream deep)"
-          printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" RESOLVED_BASE_SHA="$base_sha" node -e '
-            const fs = require("node:fs");
-            const data = JSON.parse(fs.readFileSync(0, "utf8"));
-            const tasks = new Set(Object.keys(data.tasks || {}));
-            const changed = (process.env.CHANGED_FILES || "")
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter(Boolean);
-            const hasAny = (list) => list.some((t) => tasks.has(t));
-            const isDocsOnlyFile = (f) =>
-              f.startsWith("docs/") || f.endsWith(".md") || f === "cliff.toml";
-            const allDocsOnly = changed.length > 0 && changed.every(isDocsOnlyFile);
-
-            const coreFrontendTasks = [
-              "workspace:ast-grep",
-              "workspace:depcruise",
-              "workspace:knip",
-              "workspace:repo-invariants",
-              "workspace:check-contracts",
-              "workspace:typecheck",
-              "claude-bridge:build",
-              "claude-bridge:test",
-              "desktop:build",
-              "desktop:test",
-            ];
-            const rustLintTasks = [
-              "workspace:rust-fmt",
-              "workspace:rust-deps",
-              "workspace:rust-clippy",
-            ];
-            const rustTestTasks = ["workspace:rust-test", "workspace:contracts-check"];
-
-            const workflowLint = tasks.has("workspace:workflow-lint");
-            const docs =
-              tasks.has("workspace:docs-test") || tasks.has("workspace:docs-links");
-            const rustLint = hasAny(rustLintTasks);
-            const rustTest = hasAny(rustTestTasks);
-            let frontend =
-              hasAny(coreFrontendTasks) ||
-              ((tasks.has("workspace:lint") || tasks.has("scripts:test")) && !allDocsOnly);
-
-            // Fail-safe: never allow a non-empty diff to skip all verification jobs.
-            if (changed.length > 0 && !workflowLint && !docs && !frontend && !rustLint && !rustTest) {
-              frontend = true;
-            }
-
-            const out = [
-              `base_sha=${process.env.RESOLVED_BASE_SHA}`,
-              `workflow_lint=${workflowLint}`,
-              `docs=${docs}`,
-              `frontend=${frontend}`,
-              `rust_lint=${rustLint}`,
-              `rust_test=${rustTest}`,
-            ];
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${out.join("\n")}\n`);
-            console.log("Affected moon tasks:", [...tasks].sort());
-          '
+          printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" RESOLVED_BASE_SHA="$base_sha" node scripts/ci-plan.mjs
 
   workflow-lint:
     name: Workflow Syntax & Security
@@ -178,7 +122,7 @@ jobs:
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
       - name: Run docs lint, link checks, and invariant tests via moon
-        run: moon run workspace:lint workspace:docs-links workspace:docs-test
+        run: moon run workspace:lint workspace:docs-links workspace:docs-test workspace:repo-invariants-docs
 
   frontend:
     name: Frontend & Static Checks
@@ -245,13 +189,16 @@ jobs:
           set -euo pipefail
           targets=(
             workspace:lint
-            workspace:ast-grep
+            workspace:ast-grep-test
+            workspace:ast-grep-scan
             workspace:depcruise
             workspace:knip
             workspace:docs-links
             workspace:repo-invariants
             workspace:check-contracts
             claude-bridge:build
+            desktop:typecheck
+            desktop:build
             workspace:typecheck
             claude-bridge:test
             desktop:test

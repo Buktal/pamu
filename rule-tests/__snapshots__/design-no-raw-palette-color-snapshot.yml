@@ -14,6 +14,34 @@ snapshots:
       style: secondary
       start: 24
       end: 62
+  "const View = () => <div className=\"bg-red-500! text-white/90!\" />;\n":
+    labels:
+    - source: bg-red-500! text-white/90!
+      style: primary
+      start: 35
+      end: 61
+    - source: className
+      style: secondary
+      start: 24
+      end: 33
+    - source: className="bg-red-500! text-white/90!"
+      style: secondary
+      start: 24
+      end: 62
+  "const View = () => <div className=\"border-t-slate-200 ring-offset-white\" />;\n":
+    labels:
+    - source: border-t-slate-200 ring-offset-white
+      style: primary
+      start: 35
+      end: 71
+    - source: className
+      style: secondary
+      start: 24
+      end: 33
+    - source: className="border-t-slate-200 ring-offset-white"
+      style: secondary
+      start: 24
+      end: 72
   "const View = () => <div className=\"hover:text-white\" />;\n":
     labels:
     - source: hover:text-white
@@ -28,6 +56,20 @@ snapshots:
       style: secondary
       start: 24
       end: 52
+  "const View = () => <div className=\"inset-ring-blue-500/20 inset-shadow-black\" />;\n":
+    labels:
+    - source: inset-ring-blue-500/20 inset-shadow-black
+      style: primary
+      start: 35
+      end: 76
+    - source: className
+      style: secondary
+      start: 24
+      end: 33
+    - source: className="inset-ring-blue-500/20 inset-shadow-black"
+      style: secondary
+      start: 24
+      end: 77
   "const View = () => <div className={cn(\"p-2\", active && \"dark:bg-slate-900/50\")} />;\n":
     labels:
     - source: dark:bg-slate-900/50

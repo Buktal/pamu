@@ -3,6 +3,7 @@
 //! queueing, 180s wall-clock timeout + 15s interrupt watchdog cancellation, exit-barrier
 //! `active_compactions` reporting, and `context_usage_pending` lifecycle.
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{
     sync::{
         Arc,

@@ -4,6 +4,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{collections::HashMap, fs, path::Path, process::Command, sync::Arc, time::Duration};
 

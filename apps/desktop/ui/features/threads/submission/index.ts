@@ -4,15 +4,12 @@
  */
 export {
   beginQueuedFollowupEdit,
-  type DirectFollowupSender,
   enqueueComposerFollowup,
-  type FollowupEnqueueMessages,
   finishQueuedFollowupEditInComposer,
   flushQueuedFollowupOnTransition,
   removeQueuedFollowupFromComposer,
   reorderQueuedFollowupInComposer,
-  useThreadDailyDriver,
-} from "./followupQueue";
+} from "./followupQueueOperations";
 export {
   buildThreadPromptHistory,
   dequeueFollowup,
@@ -21,71 +18,23 @@ export {
   followupEditAttachmentScope,
   MAX_QUEUED_FOLLOWUPS,
   MAX_QUEUED_THREADS,
-  type QueuedFollowupEditSession,
   type QueuedFollowupItem,
-  type QueuedFollowupPayload,
   removeQueuedFollowup,
   reorderQueuedFollowup,
   setThreadFollowupQueue,
   stepPromptHistory,
-  type ThreadFollowupQueueControls,
-  updateQueuedFollowup,
   useFollowupQueueStore,
 } from "./followupQueueStore";
+
 export {
-  findPendingThreadRecovery,
-  interruptedReasonKey,
-  isExitOrRestartInterruption,
-  isUnstartedInterruption,
-  RESTART_CONTINUATION_PROMPT,
-  type ThreadRecoveryBannerModel,
-} from "./recoveryModel";
-export {
-  type BaseThreadTurnSubmissionParams,
-  buildComposerRichDraftFallback,
-  type DirectPromptSendExtras,
   type DirectPromptSendOutcome,
-  type FailedSubmissionPayload,
   formatFailedSubmissionCopyText,
-  isComposerDraftEmpty,
-  type RecoverFailedSubmissionParams,
-  type RecoverFailedSubmissionResult,
   recoverFailedTurnSubmission,
-  type SubmitDirectFollowupTurnParams,
-  type SubmitThreadComposerTurnParams,
-  submitDirectFollowupTurn,
-  submitThreadComposerTurn,
 } from "./submissionRecovery";
+export { deriveThreadActivity } from "./threadActivityModel";
 export {
-  deriveThreadActivity,
-  isThreadComposerAttachmentsDisabled,
-  type ThreadActivityInput,
-  type ThreadActivityPhase,
-  type ThreadActivityState,
-  type ThreadComposerMode,
-} from "./threadActivityModel";
-export {
-  type ComposerSubmissionSnapshot,
-  ensureLatestHistoryTail,
-  type HandoffFailedHomeSubmissionParams,
   handoffFailedHomeSubmission,
-  persistTurnExecutionDefaults,
   readComposerSubmissionSnapshot,
-  type SubmitComposerTurnParams,
-  type SubmitComposerTurnResult,
-  type SubmitRecoveryContinuationParams,
-  type SubmitRetryTurnParams,
   submitComposerTurn,
-  submitRecoveryContinuation,
-  submitRetryTurn,
-  type TurnExecutionSettings,
-  type TurnSubmissionTransport,
 } from "./turnSubmission";
-export {
-  type DispatchIdempotentTurnOptions,
-  dispatchIdempotentTurn,
-  type PreparedSubmission,
-  TurnSubmitGuard,
-  TurnSubmitRegistry,
-  threadSubmitRegistry,
-} from "./turnSubmitGuard";
+export { TurnSubmitGuard, threadSubmitRegistry } from "./turnSubmitGuard";

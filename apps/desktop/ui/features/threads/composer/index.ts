@@ -22,34 +22,21 @@ export type {
   ComposerEditorHandle,
   ComposerRichDraftPayload,
 } from "@/features/threads/composer-editor/ComposerEditor";
-export {
-  type ParsedCompactSlashCommand,
-  parseCompactSlashCommand,
-} from "@/features/threads/composer-editor/slashCommandHelpers";
+export { parseCompactSlashCommand } from "@/features/threads/composer-editor/slashCommandHelpers";
 export {
   ComposerTray,
   type ComposerTrayAttachments,
-  type ComposerTrayProps,
 } from "./ComposerTray";
 export {
-  CONTEXT_COMPACTION_REMINDER_THRESHOLD,
   type ComposerCompactionState,
   ContextCompactionReminderBanner,
-  type ContextCompactionReminderBannerProps,
-  type ContextCompactionReminderModel,
-  type ContextCompactionReminderParams,
   ContextUsageButton,
-  type ContextUsageButtonProps,
   ContextUsagePopoverBody,
-  type ContextUsageRingModel,
   deriveContextCompactionReminder,
   deriveContextUsageRingModel,
   formatCompactTokenCount,
   resolveScopedThreadUsageSummary,
 } from "./ContextUsageButton";
 export { getPermissionModeSpec } from "./permissionModes";
-export {
-  QueuedFollowupsStrip,
-  type QueuedFollowupsStripProps,
-} from "./QueuedFollowupsStrip";
+export { QueuedFollowupsStrip } from "./QueuedFollowupsStrip";
 export { QueuedTurnBanner } from "./QueuedTurnBanner";

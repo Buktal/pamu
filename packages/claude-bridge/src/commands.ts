@@ -15,6 +15,7 @@ import type {
   TurnInput,
   WorkspaceReference,
 } from "@pamu/contracts";
+import { z } from "zod";
 import { buildClaudeUserContent } from "./attachments";
 import { probeStandaloneClaudeCatalog } from "./catalog";
 import { buildProviderFailure } from "./classify";
@@ -228,223 +229,140 @@ export type BridgeControlCommand =
       mcpServers?: unknown;
     };
 
-const VALID_PERMISSION_MODES = new Set<PermissionMode>([
+const optionalNullableStringSchema = z.string().nullable().optional();
+const optionalNullableNumberSchema = z.number().finite().nullable().optional();
+
+const permissionModeSchema: z.ZodType<PermissionMode> = z.enum([
   "read_only",
   "ask",
   "auto_edit",
   "full_access",
 ]);
 
-// Verifies that an unknown parsed JSON payload is a plain object record.
-function expectRecord(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${label} must be a JSON object.`);
-  }
-  return value as Record<string, unknown>;
-}
+const turnAttachmentMetaSchema: z.ZodType<TurnAttachmentMeta> = z.object({
+  id: z.string(),
+  fileName: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().finite().nonnegative(),
+  source: z.enum(["picker", "drop", "paste", "oversized_text"]),
+  delivery: z.enum(["inline_image", "inline_pdf", "path_reference"]),
+  claimedPath: z.string().nullable(),
+  thumbnailDataUrl: z.string().nullable(),
+});
 
-// Parses a raw JSON payload and validates that the root value is an object record.
-function parseJsonRecord(raw: string, label: string): Record<string, unknown> {
+const workspaceReferenceSchema: z.ZodType<WorkspaceReference> = z.object({
+  relativePath: z.string(),
+  label: z.string(),
+  kind: z.enum(["file", "directory"]),
+});
+
+const turnInputSchema: z.ZodType<TurnInput> = z.object({
+  prompt: z.string(),
+  attachments: z.array(turnAttachmentMetaSchema),
+  references: z.array(workspaceReferenceSchema),
+  permissionMode: permissionModeSchema,
+  modelId: optionalNullableStringSchema.transform((v) => v ?? null),
+  reasoningEffort: optionalNullableStringSchema.transform((v) => v ?? null),
+});
+
+const questionAnswerSchema: z.ZodType<QuestionAnswer> = z.discriminatedUnion(
+  "type",
+  [
+    z.object({ type: z.literal("choices"), optionIds: z.array(z.string()) }),
+    z.object({ type: z.literal("text"), text: z.string() }),
+  ],
+);
+
+const interactionReplySchema: z.ZodType<InteractionReply> =
+  z.discriminatedUnion("type", [
+    z.object({ type: z.literal("choose"), optionId: z.string() }),
+    z.object({
+      type: z.literal("answer"),
+      answers: z.record(z.string(), questionAnswerSchema),
+    }),
+    z.object({ type: z.literal("dismiss") }),
+  ]);
+
+const bridgeControlCommandSchema: z.ZodType<BridgeControlCommand> =
+  z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("initSession"),
+      permissionMode: permissionModeSchema.optional(),
+      modelId: optionalNullableStringSchema,
+      reasoningEffort: optionalNullableStringSchema,
+      mcpServers: z.unknown().optional(),
+    }),
+    z.object({
+      type: z.literal("start"),
+      turnId: z.string(),
+      input: turnInputSchema,
+    }),
+    z.object({
+      type: z.literal("compact"),
+      turnId: z.string(),
+      customInstructions: optionalNullableStringSchema.transform(
+        (v) => v ?? null,
+      ),
+    }),
+    z.object({
+      type: z.literal("cancelSubagent"),
+      nativeSubagentId: z.string(),
+    }),
+    z.object({
+      type: z.literal("respond"),
+      requestId: z.string(),
+      reply: interactionReplySchema,
+    }),
+    z.object({ type: z.literal("interrupt"), turnId: z.string() }),
+    z.object({ type: z.literal("shutdown") }),
+  ]);
+
+const claudeForkInputSchema: z.ZodType<ClaudeForkInput> = z.object({
+  sourceNativeSession: z.string(),
+  workspace: z.string(),
+  targetWorkspace: optionalNullableStringSchema,
+  upToTurnOrdinal: optionalNullableNumberSchema,
+  upToNativeRef: optionalNullableStringSchema,
+  title: optionalNullableStringSchema,
+});
+
+const claudeListSessionsInputSchema: z.ZodType<ClaudeListSessionsInput> =
+  z.object({
+    dir: optionalNullableStringSchema,
+    limit: optionalNullableNumberSchema,
+    offset: optionalNullableNumberSchema,
+  });
+
+const claudeReadHistoryInputSchema: z.ZodType<ClaudeReadHistoryInput> =
+  z.object({
+    nativeSession: z.string(),
+    dir: optionalNullableStringSchema,
+  });
+
+// Parses raw JSON text and validates it against a Zod boundary schema with structured errors.
+function parseBoundaryJson<T>(
+  raw: string,
+  schema: z.ZodType<T>,
+  label: string,
+): T {
   const parsed: unknown = JSON.parse(raw);
-  return expectRecord(parsed, label);
-}
-
-// Extracts a required string field from a validated JSON object record.
-function expectStringField(
-  record: Record<string, unknown>,
-  key: string,
-  label: string,
-): string {
-  const value = record[key];
-  if (typeof value !== "string") {
-    throw new Error(`${label}.${key} must be a string.`);
+  const result = schema.safeParse(parsed);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const path = issue?.path.length ? `.${issue.path.join(".")}` : "";
+    throw new Error(`${label}${path}: ${issue?.message ?? "invalid payload"}`);
   }
-  return value;
-}
-
-// Extracts an optional nullable string field from a validated JSON object record.
-function expectOptionalNullableString(
-  record: Record<string, unknown>,
-  key: string,
-  label: string,
-): string | null | undefined {
-  const value = record[key];
-  if (value === undefined || value === null || typeof value === "string") {
-    return value;
-  }
-  throw new Error(`${label}.${key} must be a string or null.`);
-}
-
-// Extracts an optional nullable finite number field from a validated JSON object record.
-function expectOptionalNullableNumber(
-  record: Record<string, unknown>,
-  key: string,
-  label: string,
-): number | null | undefined {
-  const value = record[key];
-  if (
-    value === undefined ||
-    value === null ||
-    (typeof value === "number" && Number.isFinite(value))
-  ) {
-    return value;
-  }
-  throw new Error(`${label}.${key} must be a finite number or null.`);
-}
-
-// Validates a permission mode enum value at the bridge wire boundary.
-function expectPermissionMode(value: unknown, label: string): PermissionMode {
-  if (
-    typeof value === "string" &&
-    VALID_PERMISSION_MODES.has(value as PermissionMode)
-  ) {
-    return value as PermissionMode;
-  }
-  throw new Error(`${label} must be a valid PermissionMode.`);
-}
-
-// Validates a serialized TurnInput payload at the bridge stdin boundary.
-function expectTurnInput(value: unknown): TurnInput {
-  const record = expectRecord(value, "start.input");
-  const prompt = expectStringField(record, "prompt", "start.input");
-  const attachments = record.attachments;
-  const references = record.references;
-  if (!Array.isArray(attachments) || !Array.isArray(references)) {
-    throw new Error("start.input attachments and references must be arrays.");
-  }
-  return {
-    prompt,
-    attachments: attachments as TurnAttachmentMeta[],
-    references: references as WorkspaceReference[],
-    permissionMode: expectPermissionMode(
-      record.permissionMode,
-      "start.input.permissionMode",
-    ),
-    modelId:
-      expectOptionalNullableString(record, "modelId", "start.input") ?? null,
-    reasoningEffort:
-      expectOptionalNullableString(record, "reasoningEffort", "start.input") ??
-      null,
-  };
-}
-
-// Validates a serialized InteractionReply payload at the bridge stdin boundary.
-function expectInteractionReply(value: unknown): InteractionReply {
-  const record = expectRecord(value, "respond.reply");
-  switch (record.type) {
-    case "choose":
-      return {
-        type: "choose",
-        optionId: expectStringField(record, "optionId", "respond.reply"),
-      };
-    case "answer": {
-      const answers = expectRecord(record.answers, "respond.reply.answers");
-      return {
-        type: "answer",
-        answers: answers as Record<string, QuestionAnswer>,
-      };
-    }
-    case "dismiss":
-      return { type: "dismiss" };
-    default:
-      throw new Error("respond.reply.type is not a valid InteractionReply.");
-  }
+  return result.data;
 }
 
 // Parses and validates one line-delimited stdin command for the Claude bridge.
 export function parseBridgeControlCommand(raw: string): BridgeControlCommand {
-  const record = parseJsonRecord(raw, "bridge command");
-  const type = expectStringField(record, "type", "bridge command");
-  switch (type) {
-    case "initSession":
-      return {
-        type: "initSession",
-        permissionMode:
-          record.permissionMode === undefined
-            ? undefined
-            : expectPermissionMode(
-                record.permissionMode,
-                "initSession.permissionMode",
-              ),
-        modelId: expectOptionalNullableString(record, "modelId", "initSession"),
-        reasoningEffort: expectOptionalNullableString(
-          record,
-          "reasoningEffort",
-          "initSession",
-        ),
-        mcpServers: record.mcpServers,
-      };
-    case "start":
-      return {
-        type: "start",
-        turnId: expectStringField(record, "turnId", "start"),
-        input: expectTurnInput(record.input),
-      };
-    case "compact":
-      return {
-        type: "compact",
-        turnId: expectStringField(record, "turnId", "compact"),
-        customInstructions:
-          expectOptionalNullableString(
-            record,
-            "customInstructions",
-            "compact",
-          ) ?? null,
-      };
-    case "cancelSubagent":
-      return {
-        type: "cancelSubagent",
-        nativeSubagentId: expectStringField(
-          record,
-          "nativeSubagentId",
-          "cancelSubagent",
-        ),
-      };
-    case "respond":
-      return {
-        type: "respond",
-        requestId: expectStringField(record, "requestId", "respond"),
-        reply: expectInteractionReply(record.reply),
-      };
-    case "interrupt":
-      return {
-        type: "interrupt",
-        turnId: expectStringField(record, "turnId", "interrupt"),
-      };
-    case "shutdown":
-      return { type: "shutdown" };
-    default:
-      throw new Error(`Unsupported bridge command type: ${type}`);
-  }
+  return parseBoundaryJson(raw, bridgeControlCommandSchema, "bridge command");
 }
 
 // Parses and validates standalone `--fork-session` JSON input from stdin.
 export function parseClaudeForkInput(raw: string): ClaudeForkInput {
-  const record = parseJsonRecord(raw, "fork-session input");
-  return {
-    sourceNativeSession: expectStringField(
-      record,
-      "sourceNativeSession",
-      "fork-session input",
-    ),
-    workspace: expectStringField(record, "workspace", "fork-session input"),
-    targetWorkspace: expectOptionalNullableString(
-      record,
-      "targetWorkspace",
-      "fork-session input",
-    ),
-    upToTurnOrdinal: expectOptionalNullableNumber(
-      record,
-      "upToTurnOrdinal",
-      "fork-session input",
-    ),
-    upToNativeRef: expectOptionalNullableString(
-      record,
-      "upToNativeRef",
-      "fork-session input",
-    ),
-    title: expectOptionalNullableString(record, "title", "fork-session input"),
-  };
+  return parseBoundaryJson(raw, claudeForkInputSchema, "fork-session input");
 }
 
 // Parses and validates standalone `--list-sessions` JSON input from stdin.
@@ -452,35 +370,22 @@ export function parseClaudeListSessionsInput(
   raw: string,
 ): ClaudeListSessionsInput {
   if (!raw) return {};
-  const record = parseJsonRecord(raw, "list-sessions input");
-  return {
-    dir: expectOptionalNullableString(record, "dir", "list-sessions input"),
-    limit: expectOptionalNullableNumber(record, "limit", "list-sessions input"),
-    offset: expectOptionalNullableNumber(
-      record,
-      "offset",
-      "list-sessions input",
-    ),
-  };
+  return parseBoundaryJson(
+    raw,
+    claudeListSessionsInputSchema,
+    "list-sessions input",
+  );
 }
 
 // Parses and validates standalone `--read-session-history` JSON input from stdin.
 export function parseClaudeReadHistoryInput(
   raw: string,
 ): ClaudeReadHistoryInput {
-  const record = parseJsonRecord(raw, "read-session-history input");
-  return {
-    nativeSession: expectStringField(
-      record,
-      "nativeSession",
-      "read-session-history input",
-    ),
-    dir: expectOptionalNullableString(
-      record,
-      "dir",
-      "read-session-history input",
-    ),
-  };
+  return parseBoundaryJson(
+    raw,
+    claudeReadHistoryInputSchema,
+    "read-session-history input",
+  );
 }
 
 // Dispatches one wire-protocol command to the shared Claude bridge runtime.

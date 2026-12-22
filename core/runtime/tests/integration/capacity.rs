@@ -4,6 +4,7 @@
 //! 2. Workspace full-text search (`10,000 candidates / 50 hits / 240 chars / 20,000 short-scan`),
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{sync::Arc, time::Duration};
 

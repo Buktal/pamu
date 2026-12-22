@@ -70,15 +70,23 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  ast-grep:
-    description: "Run ast-grep rule self-tests and full-workspace design, structural, and anti-slop scan."
-    script: |
-      ast-grep test
-      ast-grep scan
+  ast-grep-test:
+    description: "Run ast-grep rule self-tests against all positive/negative snapshots."
+    command: "ast-grep test"
     inputs:
       - "sgconfig.yml"
       - "rules/**/*"
       - "rule-tests/**/*"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  ast-grep-scan:
+    description: "Run full-workspace ast-grep design, structural, and anti-slop scan."
+    command: "ast-grep scan"
+    inputs:
+      - "sgconfig.yml"
+      - "rules/**/*"
       - "DESIGN.md"
       - "apps/desktop/ui/**/*.{ts,tsx,css}"
       - "packages/*/src/**/*.{ts,tsx}"
@@ -88,6 +96,18 @@ tasks:
       - "apps/desktop/src-tauri/**/*.rs"
       - "xtask/**/*.rs"
     options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  ast-grep:
+    description: "Run ast-grep rule self-tests and full-workspace scan."
+    command: "noop"
+    deps:
+      - "ast-grep-test"
+      - "ast-grep-scan"
+    inputs: []
+    options:
+      cache: false
       runFromWorkspaceRoot: true
       inferInputs: false
 
@@ -130,27 +150,54 @@ tasks:
       inferInputs: false
 
   repo-invariants:
-    description: "Run thin repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
+    description: "Run repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
     command: "node scripts/check-repo-invariants.mjs"
     inputs:
       - "scripts/check-repo-invariants.mjs"
+      - "@group(repoConfigs)"
       - "@group(tsConfigs)"
       - "@group(rustSources)"
       - "@group(docs)"
       - "apps/desktop/ui/**/*"
+      - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
+      - "packages/claude-bridge/test/**/*"
       - "scripts/**/*"
+      - ".github/**/*"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  rust-deps:
-    description: "Audit Rust supply-chain advisories, licenses, bans, sources, and unused dependencies via cargo-deny and cargo-shear."
-    script: |
-      cargo deny check
-      cargo shear
+  repo-invariants-docs:
+    description: "Run repository meta-invariant checks without Cargo for docs-only CI fast path."
+    command: "node scripts/check-repo-invariants.mjs --no-cargo"
+    inputs:
+      - "scripts/check-repo-invariants.mjs"
+      - "@group(docs)"
+    options:
+      runInCI: false
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  cargo-deny:
+    description: "Audit Rust supply-chain advisories, licenses, bans, and sources via cargo-deny."
+    command: "cargo deny check"
     inputs:
       - "deny.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "core/**/Cargo.toml"
+      - "apps/desktop/src-tauri/Cargo.toml"
+      - "xtask/Cargo.toml"
+    options:
+      mutex: "cargo"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  cargo-shear:
+    description: "Detect unused Rust workspace dependencies via cargo-shear."
+    command: "cargo shear"
+    inputs:
       - "Cargo.toml"
       - "Cargo.lock"
       - "core/**/Cargo.toml"
@@ -161,6 +208,18 @@ tasks:
       - "xtask/**/*.rs"
     options:
       mutex: "cargo"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  rust-deps:
+    description: "Audit Rust supply-chain advisories, licenses, bans, sources, and unused dependencies."
+    command: "noop"
+    deps:
+      - "cargo-deny"
+      - "cargo-shear"
+    inputs: []
+    options:
+      cache: false
       runFromWorkspaceRoot: true
       inferInputs: false
 
@@ -207,7 +266,6 @@ tasks:
       - "packages/claude-bridge/test/**/*"
       - "scripts/**/*"
     options:
-      mutex: "cargo"
       runFromWorkspaceRoot: true
       inferInputs: false
 
@@ -227,20 +285,45 @@ tasks:
       - "scripts/test/early-preview-docs.test.ts"
       - "scripts/test/docs-reference-sync.test.ts"
       - "scripts/test/release-notes-and-templates.test.ts"
+      - ".github/ISSUE_TEMPLATE/**/*"
+      - ".github/pull_request_template.md"
+      - ".github/workflows/release.yml"
+      - ".github/actions/install-git-cliff/action.yml"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  actionlint:
+    description: "Lint GitHub Actions workflow syntax and shell expressions via actionlint."
+    command: "actionlint"
+    inputs:
       - ".github/**/*"
+      - "mise.toml"
+      - "moon.yml"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  zizmor:
+    description: "Run offline GitHub Actions security audit via zizmor."
+    command: "zizmor --offline .github/workflows"
+    inputs:
+      - ".github/**/*"
+      - "mise.toml"
+      - "moon.yml"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
 
   workflow-lint:
     description: "Run actionlint and offline zizmor security audit against GitHub workflows."
-    script: |
-      actionlint
-      zizmor --offline .github/workflows
-    inputs:
-      - ".github/**/*"
-      - "@group(repoConfigs)"
+    command: "noop"
+    deps:
+      - "actionlint"
+      - "zizmor"
+    inputs: []
     options:
+      cache: false
       runFromWorkspaceRoot: true
       inferInputs: false
 
@@ -257,11 +340,20 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
+  rust-clippy-prep:
+    description: "Create Tauri staging resource stubs required before running workspace Clippy."
+    command: 'node -e "import fs from ''node:fs''; fs.mkdirSync(''apps/desktop/.stage/providers'', { recursive: true }); fs.mkdirSync(''apps/desktop/dist'', { recursive: true }); if (!fs.existsSync(''apps/desktop/.stage/providers/claude-bridge.mjs'')) fs.writeFileSync(''apps/desktop/.stage/providers/claude-bridge.mjs'', '''');"'
+    inputs: []
+    options:
+      cache: false
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   rust-clippy:
     description: "Run single-pass workspace Clippy across all targets with warnings denied."
-    script: |
-      node -e "import fs from 'node:fs'; fs.mkdirSync('apps/desktop/.stage/providers', { recursive: true }); fs.mkdirSync('apps/desktop/dist', { recursive: true }); if (!fs.existsSync('apps/desktop/.stage/providers/claude-bridge.mjs')) fs.writeFileSync('apps/desktop/.stage/providers/claude-bridge.mjs', '');"
-      cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+    command: "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings"
+    deps:
+      - "rust-clippy-prep"
     inputs:
       - "@group(rustSources)"
       - "moon.yml"
@@ -305,15 +397,14 @@ tasks:
     options:
       mutex: "cargo"
       cache: false
-      runInCI: false
       runFromWorkspaceRoot: true
       inferInputs: false
 
   contracts-check:
     description: "Export Rust bindings and assert generated TypeScript contracts have zero Git drift."
-    script: |
-      cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings
-      node -e "import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts/*.ts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\n' + dirty); process.exit(1); }"
+    command: "node -e \"import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts/*.ts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\\n' + dirty); process.exit(1); }\""
+    deps:
+      - "contracts-build"
     inputs:
       - "Cargo.toml"
       - "Cargo.lock"

@@ -49,8 +49,6 @@ export {
   type PullRequestStoreDeps,
   type PullRequestStoreState,
   type PullRequestStoreTransport,
-  type SyncExecutionRootParams,
-  type ThreadPullRequestLinksSlice,
 } from "./pullRequestStoreState";
 
 const defaultTransport: PullRequestStoreTransport = {

@@ -1,6 +1,7 @@
 //! Live provider-to-runtime usage ingestion, `turns.model_id` persistence, idempotency,
 //! partial usage on interrupted turns, fork non-duplication, and rate-limit runtime status tests.
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::sync::Arc;
 
 use pamu_agent_runtime::{

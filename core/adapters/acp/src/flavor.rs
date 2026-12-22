@@ -138,7 +138,7 @@ fn extract_acp_subagent_caps(agent_caps: &AgentCapabilities) -> bool {
 
 /// Computes honest runtime capabilities from a flavor baseline plus ACP `initialize` `AgentCapabilities`.
 pub fn negotiate_initialize_capabilities(
-    baseline: ProviderCapabilities,
+    mut baseline: ProviderCapabilities,
     agent_caps: &AgentCapabilities,
 ) -> ProviderCapabilities {
     let image_inline = agent_caps.prompt_capabilities.image;
@@ -147,20 +147,19 @@ pub fn negotiate_initialize_capabilities(
     let list_native_sessions =
         baseline.list_native_sessions || (agent_caps.session_capabilities.list.is_some() && resume);
     let ext_subagents = extract_acp_subagent_caps(agent_caps);
-    baseline.with_overrides(|caps| {
-        caps.text_streaming = true;
-        caps.interrupt = true;
-        caps.approval = true;
-        caps.resume = resume;
-        caps.image_inline = image_inline;
-        caps.pdf_inline = false;
-        caps.max_inline_attachment_bytes = image_inline.then_some(ACP_MAX_INLINE_IMAGE_BYTES);
-        caps.max_inline_total_bytes = image_inline.then_some(ACP_MAX_INLINE_TOTAL_BYTES);
-        caps.fork_session = fork_session;
-        caps.list_native_sessions = list_native_sessions;
-        caps.subagents = baseline.subagents || ext_subagents;
-        caps.subagent_cancel = false;
-    })
+    baseline.text_streaming = true;
+    baseline.interrupt = true;
+    baseline.approval = true;
+    baseline.resume = resume;
+    baseline.image_inline = image_inline;
+    baseline.pdf_inline = false;
+    baseline.max_inline_attachment_bytes = image_inline.then_some(ACP_MAX_INLINE_IMAGE_BYTES);
+    baseline.max_inline_total_bytes = image_inline.then_some(ACP_MAX_INLINE_TOTAL_BYTES);
+    baseline.fork_session = fork_session;
+    baseline.list_native_sessions = list_native_sessions;
+    baseline.subagents = baseline.subagents || ext_subagents;
+    baseline.subagent_cancel = false;
+    baseline
 }
 
 /// Refines negotiated ACP capabilities using advertised native slash commands from `AvailableCommandsUpdate`.

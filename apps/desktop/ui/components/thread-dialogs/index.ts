@@ -5,11 +5,4 @@ export {
   type BatchDeleteTarget,
   BatchThreadDeleteDialog,
 } from "./BatchThreadDeleteDialog";
-export {
-  buildDeleteThreadOptions,
-  deriveExclusiveWorktreeDeleteState,
-  type ExclusiveWorktreeDeleteState,
-  ThreadDeleteDialog,
-  ThreadDeleteDialogBody,
-  type ThreadDeleteDialogBodyProps,
-} from "./ThreadDeleteDialog";
+export { ThreadDeleteDialog } from "./ThreadDeleteDialog";

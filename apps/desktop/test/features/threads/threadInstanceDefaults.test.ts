@@ -25,7 +25,7 @@ import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import {
   resolveThreadComposerCapabilities,
   resolveThreadExecutionInstanceId,
-} from "@/features/threads/ThreadView";
+} from "@/features/threads/threadViewProps";
 import { useSettingsStore } from "@/state";
 
 function makeThread(overrides: Partial<Thread>): Thread {

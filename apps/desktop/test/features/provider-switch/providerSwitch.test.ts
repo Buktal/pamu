@@ -25,7 +25,7 @@ import {
   SwitchStrip,
   useProviderSwitchStore,
 } from "@/features/threads/provider-switch";
-import { resolveThreadComposerCapabilities } from "@/features/threads/ThreadView";
+import { resolveThreadComposerCapabilities } from "@/features/threads/threadViewProps";
 import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel";
 import i18n from "@/i18n";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";

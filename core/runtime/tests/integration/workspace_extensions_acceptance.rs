@@ -9,6 +9,7 @@
 //! revocation & zero orphan PID -> failure diagnostics & redacted diagnostic bundle export.
 #![allow(clippy::disallowed_methods)]
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{
     collections::BTreeMap,
     fs,

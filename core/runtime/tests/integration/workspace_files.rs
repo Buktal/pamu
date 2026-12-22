@@ -2,6 +2,7 @@
 //! batch reference validation, and runtime-level blocking of invalid structured references during `send_turn`.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     fs,

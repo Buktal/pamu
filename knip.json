@@ -14,7 +14,7 @@
       "project": ["scripts/**/*.{ts,mjs,js}"]
     },
     "apps/desktop": {
-      "entry": ["ui/main.tsx", "ui/**/index.{ts,tsx}", "test/**/*.{ts,tsx}"],
+      "entry": ["ui/main.tsx", "test/**/*.{ts,tsx}"],
       "project": ["ui/**/*.{ts,tsx,css}", "test/**/*.{ts,tsx}"]
     },
     "packages/claude-bridge": {

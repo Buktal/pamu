@@ -20,34 +20,15 @@ import { hasCommandFailureCode } from "@/agent/errors";
 import { isDesktopHost } from "@/agent/shell";
 import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
 import {
-  type BoundedDraftState,
   type ComposerRichDraft,
-  type ComposerRichDraftPayload,
   clearDraftTruncatedNotice,
-  type DraftTruncationResult,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
   removeBoundedDraft,
-  truncateDraftToUtf8ByteLimit,
   upsertBoundedDraft,
-  utf8ByteLength,
 } from "./draftBounds";
 import { useNavigationStore } from "./navigationStore";
 import { appToast, extractPlainErrorMessage } from "./toast";
-
-export {
-  type BoundedDraftState,
-  type ComposerRichDraft,
-  type ComposerRichDraftPayload,
-  clearDraftTruncatedNotice,
-  type DraftTruncationResult,
-  MAX_THREAD_DRAFT_BYTES,
-  MAX_THREAD_DRAFTS,
-  removeBoundedDraft,
-  truncateDraftToUtf8ByteLimit,
-  upsertBoundedDraft,
-  utf8ByteLength,
-};
 
 const WorkspaceReferenceSchema = z.object({
   relativePath: z.string(),

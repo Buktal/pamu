@@ -4,6 +4,7 @@
  * imported strictly via `React.lazy` from `UsageTrendChartSlot.tsx` to stay out of cold start.
  */
 import type { UsageDailyPoint } from "@pamu/contracts";
+import { useReducedMotion } from "motion/react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -24,7 +25,6 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart";
 import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
-import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 
 export interface UsageTrendChartProps {
   points: readonly UsageDailyPoint[];
@@ -159,7 +159,7 @@ function renderStackedBarShape(seriesKey: TokenSeriesKey) {
 // Renders a responsive stacked daily token bar chart built on shadcn ChartContainer and semantic chart tokens.
 export default function UsageTrendChart({ points }: UsageTrendChartProps) {
   const { t } = useTranslation();
-  const prefersReducedMotion = usePrefersReducedMotion();
+  const prefersReducedMotion = Boolean(useReducedMotion());
 
   const chartData = useMemo(() => buildUsageTrendChartData(points), [points]);
 

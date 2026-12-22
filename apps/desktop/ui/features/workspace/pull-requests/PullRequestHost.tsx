@@ -9,12 +9,7 @@ import { useWorkspaceGitStore } from "@/features/workspace/git";
 import { appToast, useNavigationStore } from "@/state";
 import { GitPullRequestDialog } from "./GitPullRequestDialog";
 import { pullRequestStore } from "./pullRequestStore";
-import {
-  handleOpenPullRequestEvent,
-  usePullRequestHostSubscriptions,
-} from "./usePullRequestHost";
-
-export { handleOpenPullRequestEvent };
+import { usePullRequestHostSubscriptions } from "./usePullRequestHost";
 
 // Mounts shell-level Pull Request synchronization and `GitPullRequestDialog` inside `ShellDialogsHost`.
 export function PullRequestHost() {

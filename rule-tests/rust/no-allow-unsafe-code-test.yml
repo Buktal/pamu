@@ -14,3 +14,8 @@ invalid:
   - |
     #[allow(clippy::all, unsafe_code)]
     fn mixed_allow() {}
+  - |
+    #[expect(unsafe_code)]
+    fn expected_ffi() {}
+  - |
+    #![expect(unsafe_code)]

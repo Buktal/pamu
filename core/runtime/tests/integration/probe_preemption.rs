@@ -1,6 +1,7 @@
 //! Acceptance tests for foreground session startup preempting & suppressing same-instance
 //! background probes, plus secret redaction and catalog invalidation during `authenticate_provider_instance`.
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{
     sync::{
         Arc,

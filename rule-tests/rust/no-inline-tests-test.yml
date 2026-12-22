@@ -12,11 +12,25 @@ invalid:
   - |
     #[cfg(all(test, unix))]
     mod tests {}
+  - |
+    #![cfg(test)]
+  - |
+    #[cfg_attr(test, allow(dead_code))]
+    fn gated_helper() {}
+  - |
+    pub fn flag() -> bool { cfg!(test) }
+  - |
+    #[cfg(any(all(unix), test))]
+    fn nested_cfg() {}
 ---
 id: rust-no-inline-cfg-test-in-module-entry
 valid:
   - |
     #[cfg(test)]
+    mod tests;
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
     mod tests;
   - |
     #[cfg(test)]
@@ -30,6 +44,16 @@ invalid:
   - |
     #[cfg(test)]
     fn test_only_helper() {}
+  - |
+    #[cfg(all(unix, test))]
+    mod tests;
+  - |
+    #[cfg_attr(test, allow(dead_code))]
+    mod helper;
+  - |
+    #![cfg(test)]
+  - |
+    pub fn is_test() -> bool { cfg!(test) }
 ---
 id: rust-no-test-attr-in-prod
 valid:

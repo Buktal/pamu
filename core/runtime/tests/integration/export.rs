@@ -3,6 +3,7 @@
 //! structured metadata/items/plan inclusion, and safe filename sanitization.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 

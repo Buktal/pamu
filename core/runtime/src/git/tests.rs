@@ -34,14 +34,14 @@ mod service {
     impl ProviderAdapter for NotifyStartAdapter {
         /// Returns static metadata for the transient-lease fixture provider.
         fn description(&self) -> ProviderDescription {
+            let mut capabilities = ProviderCapabilities::default();
+            capabilities.text_streaming = true;
+            capabilities.interrupt = true;
             ProviderDescription {
                 id: "transient-lease-fixture",
                 name: "Transient Lease Fixture",
                 supports_server_url: false,
-                capabilities: ProviderCapabilities::default().with_overrides(|caps| {
-                    caps.text_streaming = true;
-                    caps.interrupt = true;
-                }),
+                capabilities,
             }
         }
 

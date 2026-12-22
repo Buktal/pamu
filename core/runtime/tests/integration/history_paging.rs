@@ -2,6 +2,7 @@
 //! target-turn anchor windows, and 512/513 live subscription lag snapshot recovery.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{path::Path, sync::Arc, time::Duration};
 

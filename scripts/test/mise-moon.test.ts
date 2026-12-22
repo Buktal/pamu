@@ -1,13 +1,13 @@
 /**
  * Regression invariants for `mise.toml` single-source tool version locks, `.moon/` workspace
- * orchestration, removal of legacy hand-written scheduling scripts and `dorny/paths-filter`,
- * and live Moon affected-task coverage across adapters, configs, contracts, and docs.
+ * orchestration, atomic single-command Moon tasks, CI plan routing, and live affected-task coverage.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { FRONTEND_CI_TARGETS, planCiJobs } from "#scripts/ci-plan.mjs";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
@@ -93,7 +93,24 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(dockerfile).not.toContain("ARG NEXTEST_VERSION=");
   });
 
-  test("legacy scheduling scripts, dorny/paths-filter, routeOutDirToCache, and tauri.conf.json cwd ../../.. are removed", () => {
+  test("no moon.yml uses multi-line script blocks (prevents Windows fail-open) and legacy runner scripts remain removed", () => {
+    for (const moonFile of [
+      "moon.yml",
+      "apps/desktop/moon.yml",
+      "packages/claude-bridge/moon.yml",
+      "scripts/moon.yml",
+    ]) {
+      const parsed = Bun.YAML.parse(
+        readFileSync(join(REPO_ROOT, moonFile), "utf8"),
+      ) as { tasks?: Record<string, { script?: unknown }> };
+      for (const [taskName, task] of Object.entries(parsed.tasks ?? {})) {
+        expect(
+          task.script,
+          `${moonFile} task "${taskName}" must use atomic single-command tasks instead of script:`,
+        ).toBeUndefined();
+      }
+    }
+
     for (const removed of [
       "scripts/check-ci.mjs",
       "scripts/check-changed.mjs",
@@ -112,6 +129,10 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(ciWorkflow).not.toContain("dorny/paths-filter");
     expect(ciWorkflow).toContain("jdx/mise-action@");
     expect(ciWorkflow).toContain("moon query affected --downstream deep");
+    expect(ciWorkflow).toContain("node scripts/ci-plan.mjs");
+    for (const target of FRONTEND_CI_TARGETS) {
+      expect(ciWorkflow).toContain(target);
+    }
 
     const tauriConf = JSON.parse(
       readFileSync(
@@ -139,7 +160,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(moonToolchains.typescript?.routeOutDirToCache).toBe(false);
   });
 
-  test("moon affected tasks cover every adapter crate, claude-bridge, root configs, contracts, and docs without gaps", () => {
+  test("moon affected tasks and CI plan route docs, unmapped files, desktop tests, workflows, and adapters accurately", () => {
     for (const adapterFile of [
       "core/adapters/codex/src/lib.rs",
       "core/adapters/acp/src/lib.rs",
@@ -162,50 +183,97 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(bridgeAffected.tasks).toContain("workspace:rust-clippy");
     expect(bridgeAffected.tasks).toContain("workspace:rust-test");
 
-    // Root and CI config edits must never slip past Moon affected detection.
-    const moonCfg = queryMoonAffected(["moon.yml"]);
-    expect(moonCfg.tasks).toContain("workspace:lint");
-    expect(moonCfg.tasks).toContain("workspace:workflow-lint");
-    expect(moonCfg.tasks).toContain("workspace:rust-clippy");
-    expect(moonCfg.tasks).toContain("scripts:test");
-
-    const dockerfileAffected = queryMoonAffected(["docker/ci.Dockerfile"]);
-    expect(dockerfileAffected.tasks).toContain("workspace:workflow-lint");
-    expect(dockerfileAffected.tasks).toContain("workspace:rust-clippy");
-    expect(dockerfileAffected.tasks).toContain("workspace:rust-test");
-    expect(dockerfileAffected.tasks).toContain("scripts:test");
-
-    for (const repoCfg of [
-      "lefthook.yml",
-      "commitlint.config.mjs",
-      "apps/desktop/components.json",
-    ]) {
-      const affected = queryMoonAffected([repoCfg]);
-      expect(affected.tasks).toContain("workspace:lint");
-      expect(affected.tasks).toContain("scripts:test");
-    }
-
-    // Docs and reference-sync inputs must invalidate both `docs-test` and `scripts:test`.
-    for (const docsInput of [
-      "packages/contracts/constants.ts",
-      "scripts/test/markdown-ast.ts",
-    ]) {
-      const affected = queryMoonAffected([docsInput]);
-      expect(affected.tasks).toContain("workspace:docs-test");
-      expect(affected.tasks).toContain("scripts:test");
-    }
-
+    // 1. Pure docs change takes the fast `docs` job without triggering `frontend` or Rust jobs.
     const docsAffected = queryMoonAffected(["docs/README.md"]);
     expect(docsAffected.tasks).toContain("workspace:lint");
     expect(docsAffected.tasks).toContain("workspace:docs-test");
-    expect(docsAffected.tasks).toContain("scripts:test");
+    expect(docsAffected.tasks).toContain("workspace:docs-links");
+    expect(docsAffected.tasks).toContain("workspace:repo-invariants");
     expect(docsAffected.tasks).not.toContain("workspace:rust-test");
     expect(docsAffected.tasks).not.toContain("workspace:rust-clippy");
+    const docsPlan = planCiJobs(
+      docsAffected.tasks,
+      ["docs/README.md"],
+      "deadbeef",
+    );
+    expect(docsPlan).toEqual({
+      baseSha: "deadbeef",
+      workflowLint: false,
+      docs: true,
+      frontend: false,
+      rustLint: false,
+      rustTest: false,
+    });
 
+    // 2. Unmapped file (`.gitignore`) triggers fail-safe `frontend=true` AND clears `baseSha` to prevent 0-task green pass.
+    const unmappedAffected = queryMoonAffected([".gitignore"]);
+    const unmappedPlan = planCiJobs(
+      unmappedAffected.tasks,
+      [".gitignore"],
+      "deadbeef",
+    );
+    expect(unmappedPlan.frontend).toBe(true);
+    expect(unmappedPlan.baseSha).toBe("");
+
+    // 3. Desktop test edits affect `desktop:test`, `workspace:repo-invariants`, `workspace:typecheck` and route to `frontend`.
+    const testFileAffected = queryMoonAffected([
+      "apps/desktop/test/foo.test.ts",
+    ]);
+    expect(testFileAffected.tasks).toContain("desktop:test");
+    expect(testFileAffected.tasks).toContain("workspace:repo-invariants");
+    expect(testFileAffected.tasks).toContain("workspace:typecheck");
+    const testPlan = planCiJobs(
+      testFileAffected.tasks,
+      ["apps/desktop/test/foo.test.ts"],
+      "deadbeef",
+    );
+    expect(testPlan).toEqual({
+      baseSha: "deadbeef",
+      workflowLint: false,
+      docs: false,
+      frontend: true,
+      rustLint: false,
+      rustTest: false,
+    });
+
+    // 4. Workflow edits trigger `workflow_lint=true` without triggering Rust jobs, and unrelated config edits do not trigger `workflow-lint`.
+    const wfAffected = queryMoonAffected([".github/workflows/ci.yml"]);
+    expect(wfAffected.tasks).toContain("workspace:actionlint");
+    expect(wfAffected.tasks).toContain("workspace:zizmor");
+    expect(wfAffected.tasks).toContain("workspace:workflow-lint");
+    expect(wfAffected.tasks).not.toContain("workspace:docs-test");
+    const wfPlan = planCiJobs(
+      wfAffected.tasks,
+      [".github/workflows/ci.yml"],
+      "deadbeef",
+    );
+    expect(wfPlan.workflowLint).toBe(true);
+    expect(wfPlan.rustLint).toBe(false);
+    expect(wfPlan.rustTest).toBe(false);
+
+    const knipAffected = queryMoonAffected(["knip.json"]);
+    expect(knipAffected.tasks).not.toContain("workspace:workflow-lint");
+    expect(knipAffected.tasks).not.toContain("workspace:actionlint");
+
+    // 5. Public asset edit triggers `desktop:build` (which is in FRONTEND_CI_TARGETS) and keeps baseSha.
+    const publicAssetAffected = queryMoonAffected([
+      "apps/desktop/public/icon.png",
+    ]);
+    expect(publicAssetAffected.tasks).toContain("desktop:build");
+    const publicPlan = planCiJobs(
+      publicAssetAffected.tasks,
+      ["apps/desktop/public/icon.png"],
+      "deadbeef",
+    );
+    expect(publicPlan.frontend).toBe(true);
+    expect(publicPlan.baseSha).toBe("deadbeef");
+
+    // 6. AST rule edits invalidate both `ast-grep-test` and `ast-grep-scan`.
     const astRuleAffected = queryMoonAffected([
       "rules/design/no-raw-palette-color.yml",
     ]);
+    expect(astRuleAffected.tasks).toContain("workspace:ast-grep-test");
+    expect(astRuleAffected.tasks).toContain("workspace:ast-grep-scan");
     expect(astRuleAffected.tasks).toContain("workspace:ast-grep");
-    expect(astRuleAffected.tasks).toContain("workspace:lint");
   }, 30_000);
 });

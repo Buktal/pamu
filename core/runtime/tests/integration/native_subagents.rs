@@ -3,6 +3,7 @@
 //! active-subagent connection keep-alive, child approval bubbling with `SubagentOrigin`,
 //! parent-turn cascade settlement, and crash reconciliation on SQLite reopen.
 
+use crate::common::ProviderCapabilitiesTestExt;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},

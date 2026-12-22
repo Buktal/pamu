@@ -2,6 +2,7 @@
 //! Covers cooperative exit, hung-provider timeout settlement, and hard-kill recovery with stale approval invalidation.
 
 use crate::common;
+use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{
     sync::{

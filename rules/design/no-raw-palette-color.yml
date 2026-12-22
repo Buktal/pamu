@@ -25,7 +25,7 @@ rule:
   all:
     - kind: string_fragment
     - matches: in-class-context
-    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*!?(?:bg|text|border|ring|from|via|to|fill|stroke|outline|decoration|divide|placeholder|accent|caret|shadow)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]+|white|black)(?:/[0-9a-z\\[\\]%.-]+)?(?:\\s|$)"
+    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*!?(?:bg|text|border(?:-[tblrxyse])?|ring(?:-offset)?|inset-(?:ring|shadow)|from|via|to|fill|stroke|outline|decoration|divide|placeholder|accent|caret|shadow)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]+|white|black)(?:/[0-9a-z\\[\\]%.-]+)?!?(?:\\s|$)"
 ---
 id: design-no-raw-palette-color-ts
 language: typescript
@@ -44,4 +44,4 @@ rule:
         has:
           field: function
           regex: "^(cn|cva)$"
-    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*!?(?:bg|text|border|ring|from|via|to|fill|stroke|outline|decoration|divide|placeholder|accent|caret|shadow)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]+|white|black)(?:/[0-9a-z\\[\\]%.-]+)?(?:\\s|$)"
+    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*!?(?:bg|text|border(?:-[tblrxyse])?|ring(?:-offset)?|inset-(?:ring|shadow)|from|via|to|fill|stroke|outline|decoration|divide|placeholder|accent|caret|shadow)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]+|white|black)(?:/[0-9a-z\\[\\]%.-]+)?!?(?:\\s|$)"
