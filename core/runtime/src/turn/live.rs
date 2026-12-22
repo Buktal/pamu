@@ -23,12 +23,15 @@ use crate::{
 use super::{
     delta::PendingDeltaQueue,
     extract_item_detail, project_item_for_snapshot,
-    subagent::{find_subagent_item, merge_subagent_delta_item, merge_subagent_lifecycle_item},
+    subagent::{
+        apply_subagent_delta_in_place, apply_subagent_lifecycle_in_place,
+        merge_subagent_delta_item, merge_subagent_lifecycle_item, subagent_item_identity,
+    },
     terminal::TerminalNormalizer,
 };
 
-/// Default coalescing interval (~80-100ms) for broadcasting high-frequency streaming deltas.
-pub const STREAM_BATCH_INTERVAL: Duration = Duration::from_millis(90);
+/// Default coalescing window (24 ms, ~40 Hz) paired with leading-edge immediate flush for high-frequency streaming deltas.
+pub const STREAM_BATCH_INTERVAL: Duration = Duration::from_millis(24);
 
 /// Default periodic interval (~2s) for checkpointing dirty live turn state to SQLite.
 pub const STREAM_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
@@ -41,7 +44,7 @@ pub struct StreamingConfig {
 }
 
 impl Default for StreamingConfig {
-    /// Returns the production ADR 0004 intervals (90ms batch push, 2s SQLite checkpoint).
+    /// Returns the production ADR 0004 intervals (leading-edge + 24 ms batch push, 2 s SQLite checkpoint).
     fn default() -> Self {
         Self {
             batch_interval: STREAM_BATCH_INTERVAL,
@@ -81,6 +84,7 @@ pub(crate) struct LiveTurnState {
     next_compaction_seq: usize,
     pub(super) active_reasoning_id: Option<String>,
     pub(super) pending_deltas: PendingDeltaQueue,
+    last_batch_flush_at: Option<tokio::time::Instant>,
     pub(super) dirty_item_indices: BTreeSet<usize>,
     pub(super) dirty_for_disk: bool,
     latest_plan: Option<ExecutionPlan>,
@@ -121,6 +125,7 @@ impl LiveTurnState {
             next_compaction_seq: 0,
             active_reasoning_id: None,
             pending_deltas: PendingDeltaQueue::default(),
+            last_batch_flush_at: None,
             dirty_item_indices: BTreeSet::new(),
             dirty_for_disk: false,
             latest_plan: None,
@@ -150,6 +155,31 @@ impl LiveTurnState {
     /// Returns whether any high-frequency deltas are queued waiting for batch broadcast.
     pub fn has_pending_deltas(&self) -> bool {
         !self.pending_deltas.is_empty()
+    }
+
+    /// Returns whether queued deltas qualify for an immediate leading-edge flush (first frame
+    /// or after at least `batch_interval` has elapsed since the previous flush).
+    pub fn should_flush_leading_edge(
+        &self,
+        batch_interval: Duration,
+        now: tokio::time::Instant,
+    ) -> bool {
+        self.has_pending_deltas()
+            && self
+                .last_batch_flush_at
+                .is_none_or(|last| now.saturating_duration_since(last) >= batch_interval)
+    }
+
+    /// Returns the remaining wait before the current `batch_interval` window closes.
+    pub fn remaining_batch_delay(
+        &self,
+        batch_interval: Duration,
+        now: tokio::time::Instant,
+    ) -> Duration {
+        match self.last_batch_flush_at {
+            Some(last) => batch_interval.saturating_sub(now.saturating_duration_since(last)),
+            None => Duration::ZERO,
+        }
     }
 
     /// Returns whether this live turn has unpersisted changes awaiting a SQLite checkpoint.
@@ -219,43 +249,39 @@ impl LiveTurnState {
         item
     }
 
-    /// Upserts one single-line `TurnItem::SubagentSummary` item directly from a provider lifecycle event.
+    /// Upserts one single-line `TurnItem::SubagentSummary` item in place from a provider lifecycle event.
     pub fn upsert_subagent_summary(
         &mut self,
         update: &SubagentLifecycleUpdate,
         now_ms: i64,
     ) -> TurnItem {
-        let item = merge_subagent_lifecycle_item(
-            find_subagent_item(
-                &self.items,
-                &self.item_index_by_id,
-                self.turn_id,
-                &update.native_subagent_id,
-            ),
-            self.turn_id,
-            update,
-            now_ms,
-        );
+        let (_, item_id) = subagent_item_identity(self.turn_id, &update.native_subagent_id);
+        if let Some(&idx) = self.item_index_by_id.get(&item_id)
+            && apply_subagent_lifecycle_in_place(&mut self.items[idx], update, now_ms)
+        {
+            self.dirty_item_indices.insert(idx);
+            self.dirty_for_disk = true;
+            return self.items[idx].clone();
+        }
+        let item = merge_subagent_lifecycle_item(None, self.turn_id, update, now_ms);
         self.upsert_subagent_item_inner(item)
     }
 
-    /// Updates a `TurnItem::SubagentSummary` live step preview or failure summary from an item delta.
+    /// Updates a `TurnItem::SubagentSummary` live step preview in place from an item delta.
     pub fn update_subagent_step_summary(
         &mut self,
         delta: &SubagentItemDelta,
         now_ms: i64,
     ) -> TurnItem {
-        let item = merge_subagent_delta_item(
-            find_subagent_item(
-                &self.items,
-                &self.item_index_by_id,
-                self.turn_id,
-                &delta.native_subagent_id,
-            ),
-            self.turn_id,
-            delta,
-            now_ms,
-        );
+        let (_, item_id) = subagent_item_identity(self.turn_id, &delta.native_subagent_id);
+        if let Some(&idx) = self.item_index_by_id.get(&item_id)
+            && apply_subagent_delta_in_place(&mut self.items[idx], delta)
+        {
+            self.dirty_item_indices.insert(idx);
+            self.dirty_for_disk = true;
+            return self.items[idx].clone();
+        }
+        let item = merge_subagent_delta_item(None, self.turn_id, delta, now_ms);
         self.upsert_subagent_item_inner(item)
     }
 
@@ -522,9 +548,18 @@ impl LiveTurnState {
         updated
     }
 
-    /// Drains queued high-frequency deltas into ordered, coalesced `ThreadChange` events.
+    /// Drains queued high-frequency deltas into ordered, coalesced `ThreadChange` events and records `now`.
+    pub fn drain_pending_changes_at(&mut self, now: tokio::time::Instant) -> Vec<ThreadChange> {
+        let changes = self.pending_deltas.drain_changes(self.turn_id);
+        if !changes.is_empty() {
+            self.last_batch_flush_at = Some(now);
+        }
+        changes
+    }
+
+    /// Drains queued high-frequency deltas using the current Tokio clock instant.
     pub fn drain_pending_changes(&mut self) -> Vec<ThreadChange> {
-        self.pending_deltas.drain_changes(self.turn_id)
+        self.drain_pending_changes_at(tokio::time::Instant::now())
     }
 
     /// Collects all items modified since the last SQLite write as `(ordinal, item)` pairs.

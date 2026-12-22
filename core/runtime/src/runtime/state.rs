@@ -254,6 +254,13 @@ pub(in crate::runtime) struct ProviderTurnDispatch {
     pub db_pending_handoff: Option<PendingHandoff>,
 }
 
+/// Completed turn snapshot and latest execution plan retained briefly while its final SQLite write commits.
+#[derive(Clone)]
+pub(in crate::runtime) struct CommittingTurnOverlay {
+    pub turn: Turn,
+    pub plan: Option<ExecutionPlan>,
+}
+
 /// Mutable in-memory runtime state guarded by `RuntimeInner::state`.
 pub(super) struct State {
     pub weak_inner: Weak<RuntimeInner>,
@@ -261,7 +268,7 @@ pub(super) struct State {
     pub live_turns: HashMap<Uuid, LiveTurnState>,
     pub live_turn_timers: HashMap<Uuid, LiveTurnTimers>,
     pub pre_dispatch_turns: HashMap<Uuid, PreDispatchState>,
-    pub committing_turns: HashMap<Uuid, Vec<Turn>>,
+    pub committing_turns: HashMap<Uuid, Vec<CommittingTurnOverlay>>,
     pub starting_send_turns: HashSet<Uuid>,
     pub write_leases: WriteLeaseRegistry,
     pub compactions: CompactionRegistry,
@@ -415,7 +422,7 @@ impl State {
     /// Removes one committed turn snapshot from `committing_turns` once its SQLite write finishes.
     pub(in crate::runtime) fn clear_committing_turn(&mut self, thread_id: Uuid, turn_id: Uuid) {
         if let Some(entries) = self.committing_turns.get_mut(&thread_id) {
-            entries.retain(|turn| turn.id != turn_id);
+            entries.retain(|entry| entry.turn.id != turn_id);
             if entries.is_empty() {
                 self.committing_turns.remove(&thread_id);
             }
@@ -597,10 +604,14 @@ impl State {
         }
         if status.is_terminal() && matches_live {
             if let Some(removed) = self.live_turns.remove(&thread_id) {
+                let plan = removed.latest_plan().cloned();
                 self.committing_turns
                     .entry(thread_id)
                     .or_default()
-                    .push(removed.to_snapshot_turn());
+                    .push(CommittingTurnOverlay {
+                        turn: removed.to_snapshot_turn(),
+                        plan,
+                    });
                 self.pending_persist
                     .track_committed_turn(thread_id, turn_id);
             }

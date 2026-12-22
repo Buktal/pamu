@@ -5,7 +5,7 @@
 //! whenever refresh fails or returns an empty catalog.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -121,8 +121,8 @@ impl ProviderCatalogBucket {
 pub(super) struct ProviderCatalogCache {
     policy: CatalogCachePolicy,
     pub(super) buckets: LruCache<String, ProviderCatalogBucket>,
-    pub(super) hydrated_by_instance: HashMap<String, CachedCatalogEntry>,
-    pub(super) disk_seeded_instances: HashSet<String>,
+    pub(super) hydrated_by_instance: LruCache<String, CachedCatalogEntry>,
+    pub(super) disk_seeded_instances: LruCache<String, ()>,
 }
 
 impl ProviderCatalogCache {
@@ -130,23 +130,22 @@ impl ProviderCatalogCache {
     pub(super) fn new(policy: CatalogCachePolicy) -> Self {
         let bucket_cap = NonZeroUsize::new(policy.max_provider_buckets.max(1))
             .expect("provider bucket cap must be non-zero");
+        let instance_cap = NonZeroUsize::new(MAX_PROVIDER_INSTANCES.max(1))
+            .expect("provider instance cap must be non-zero");
         Self {
             policy,
             buckets: LruCache::new(bucket_cap),
-            hydrated_by_instance: HashMap::new(),
-            disk_seeded_instances: HashSet::new(),
+            hydrated_by_instance: LruCache::new(instance_cap),
+            disk_seeded_instances: LruCache::new(instance_cap),
         }
     }
 
-    /// Marks `provider_instance_key` as having checked its persisted disk cache at least once.
+    /// Marks `provider_instance_key` as having checked its persisted disk cache at least once,
+    /// evicting only the least-recently-used key when `MAX_PROVIDER_INSTANCES` is reached.
     pub(super) fn mark_disk_seeded(&mut self, provider_instance_key: &str) -> bool {
-        if !self.disk_seeded_instances.contains(provider_instance_key)
-            && self.disk_seeded_instances.len() >= MAX_PROVIDER_INSTANCES
-        {
-            self.disk_seeded_instances.clear();
-        }
         self.disk_seeded_instances
-            .insert(provider_instance_key.to_string())
+            .put(provider_instance_key.to_string(), ())
+            .is_none()
     }
 
     /// Returns whether `provider_instance_key` has already attempted its disk seed since last invalidation.
@@ -168,22 +167,10 @@ impl ProviderCatalogCache {
         }
         let now = Instant::now();
         let now_ms = now_epoch_millis();
-        if !self
+        let mut entry = self
             .hydrated_by_instance
-            .contains_key(&provider_instance_key)
-            && self.hydrated_by_instance.len() >= MAX_PROVIDER_INSTANCES
-            && let Some(oldest_key) = self
-                .hydrated_by_instance
-                .iter()
-                .min_by_key(|(_, entry)| entry.updated_at)
-                .map(|(k, _)| k.clone())
-        {
-            self.hydrated_by_instance.remove(&oldest_key);
-        }
-        let entry = self
-            .hydrated_by_instance
-            .entry(provider_instance_key)
-            .or_insert_with(|| CachedCatalogEntry {
+            .pop(&provider_instance_key)
+            .unwrap_or_else(|| CachedCatalogEntry {
                 models: Vec::new(),
                 slash_commands: Vec::new(),
                 fetched_at_epoch_ms: None,
@@ -201,7 +188,9 @@ impl ProviderCatalogCache {
         entry.updated_at = Some(now);
         entry.stale = false;
         entry.error = None;
-        Some(entry.to_snapshot(now, self.policy.ttl))
+        let snapshot = entry.to_snapshot(now, self.policy.ttl);
+        self.hydrated_by_instance.put(provider_instance_key, entry);
+        Some(snapshot)
     }
 
     /// Returns a fresh cached snapshot if present and unexpired (or disk-hydrated), updating LRU recency.
@@ -262,7 +251,7 @@ impl ProviderCatalogCache {
             }
         }
         self.hydrated_by_instance
-            .get(&key.provider_instance_key)
+            .peek(&key.provider_instance_key)
             .and_then(|entry| find_in_models(&entry.models))
     }
 
@@ -380,7 +369,7 @@ impl ProviderCatalogCache {
         if (persist_instance_fallback
             || self
                 .hydrated_by_instance
-                .contains_key(&key.provider_instance_key))
+                .contains(&key.provider_instance_key))
             && let Some(catalog) = fallback_catalog
         {
             let _ = self.hydrate_instance_catalog(key.provider_instance_key.clone(), catalog);
@@ -471,10 +460,24 @@ impl ProviderCatalogCache {
                 for key in keys_to_remove {
                     self.buckets.pop(&key);
                 }
-                self.hydrated_by_instance
-                    .retain(|key, _| !key.starts_with(&prefix));
-                self.disk_seeded_instances
-                    .retain(|key| !key.starts_with(&prefix));
+                let hydrated_to_remove: Vec<String> = self
+                    .hydrated_by_instance
+                    .iter()
+                    .filter(|(key, _)| key.starts_with(&prefix))
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in hydrated_to_remove {
+                    self.hydrated_by_instance.pop(&key);
+                }
+                let seeded_to_remove: Vec<String> = self
+                    .disk_seeded_instances
+                    .iter()
+                    .filter(|(key, _)| key.starts_with(&prefix))
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in seeded_to_remove {
+                    self.disk_seeded_instances.pop(&key);
+                }
             }
             None => {
                 self.buckets.clear();

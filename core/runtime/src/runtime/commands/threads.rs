@@ -58,12 +58,21 @@ fn capture_snapshot_memory_overlay(
     let notices = conn.map(|c| c.notices.clone()).unwrap_or_default();
     let live = state.live_turns.get(&thread_id);
     let live_turn = live.map(LiveTurnState::to_snapshot_turn);
-    let live_plan = live.and_then(|l| l.latest_plan().cloned());
-    let committing_turns = state
+    let committing_overlays = state
         .committing_turns
         .get(&thread_id)
         .cloned()
         .unwrap_or_default();
+    let live_plan = live.and_then(|l| l.latest_plan().cloned()).or_else(|| {
+        committing_overlays
+            .iter()
+            .rev()
+            .find_map(|entry| entry.plan.clone())
+    });
+    let committing_turns = committing_overlays
+        .into_iter()
+        .map(|entry| entry.turn)
+        .collect();
     let mem_seq = Some(state.current_seq(thread_id));
     let events = register_subscription.then(|| {
         state
@@ -311,6 +320,10 @@ impl AgentRuntime {
         &self,
         query: ThreadSearchQuery,
     ) -> Result<ThreadSearchResponse, RuntimeError> {
+        let has_committing = !self.inner.state.lock().await.committing_turns.is_empty();
+        if has_committing {
+            self.inner.store.write(|_| Ok(())).await?;
+        }
         let policy = self.inner.options.search;
         self.inner
             .store

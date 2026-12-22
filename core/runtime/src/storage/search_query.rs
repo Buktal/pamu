@@ -483,14 +483,15 @@ impl Store {
         Ok((rows, capped))
     }
 
-    /// Loads up to `limit` newest prompt and assistant documents for short-query scanning.
-    fn load_short_scan_doc_rows(
+    /// Loads one keyset-paginated batch of prompt and assistant documents strictly older than `before_doc_id`.
+    fn load_short_scan_doc_batch(
         &self,
         workspace_id: Option<Uuid>,
         include_archived: bool,
-        limit: usize,
-    ) -> Result<(Vec<CandidateDocRow>, bool), RuntimeError> {
-        let fetch_limit = limit.saturating_add(1) as i64;
+        before_doc_id: Option<i64>,
+        batch_limit: usize,
+    ) -> Result<Vec<CandidateDocRow>, RuntimeError> {
+        let fetch_limit = batch_limit as i64;
         let sql = format!(
             "SELECT d.doc_id, d.thread_id, d.turn_id, d.doc_kind,
                     t.workspace_id,
@@ -507,26 +508,27 @@ impl Store {
              WHERE d.doc_kind IN ('prompt', 'assistant')
                AND (?3 = 1 OR t.archived_at IS NULL)
                AND (?1 IS NULL OR t.workspace_id = ?1)
+               AND (?4 IS NULL OR d.doc_id < ?4)
              ORDER BY d.doc_id DESC
              LIMIT ?2"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
-        let mut rows: Vec<CandidateDocRow> = stmt
+        let rows: Vec<CandidateDocRow> = stmt
             .query_map(
-                params![workspace_id, fetch_limit, i64::from(include_archived)],
+                params![
+                    workspace_id,
+                    fetch_limit,
+                    i64::from(include_archived),
+                    before_doc_id
+                ],
                 read_candidate_doc_row,
             )?
             .collect::<Result<_, _>>()?;
-        drop(stmt);
-
-        let capped = rows.len() > limit;
-        if capped {
-            rows.truncate(limit);
-        }
-        Ok((rows, capped))
+        Ok(rows)
     }
 
-    /// Scans thread titles and newest `<= short_scan_limit` message docs for queries with 1-2 char tokens.
+    /// Scans thread titles and newest `<= short_scan_limit` message docs in 256-row keyset batches
+    /// so candidate-limit exits never read `turn_items` for older untouched batches.
     fn search_via_short_scan(
         &self,
         normalized: &str,
@@ -536,30 +538,70 @@ impl Store {
         limit: usize,
         policy: SearchPolicy,
     ) -> Result<ThreadSearchResponse, RuntimeError> {
+        const SHORT_SCAN_BATCH_SIZE: usize = 256;
         let (title_rows, title_scan_capped) =
             self.load_active_title_rows(workspace_id, include_archived, policy.candidate_limit)?;
         let mut title_hits =
             collect_short_title_hits(title_rows, normalized, tokens, policy.snippet_max_chars);
 
-        let (doc_rows, short_scan_capped) =
-            self.load_short_scan_doc_rows(workspace_id, include_archived, policy.short_scan_limit)?;
-        let assistant_bodies = self.batch_load_assistant_bodies(&doc_rows)?;
         let mut turn_hits: HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)> = HashMap::new();
         let mut candidate_capped = title_scan_capped;
-        for row in doc_rows {
-            if title_hits.len() + turn_hits.len() >= policy.candidate_limit {
+        let mut short_scan_capped = false;
+        let mut scanned_docs = 0usize;
+        let mut before_doc_id: Option<i64> = None;
+
+        while scanned_docs < policy.short_scan_limit {
+            let at_candidate_cap = title_hits.len() + turn_hits.len() >= policy.candidate_limit;
+            let remaining = policy.short_scan_limit - scanned_docs;
+            let batch_budget = if at_candidate_cap {
+                1
+            } else {
+                remaining.min(SHORT_SCAN_BATCH_SIZE)
+            };
+            let mut batch = self.load_short_scan_doc_batch(
+                workspace_id,
+                include_archived,
+                before_doc_id,
+                batch_budget.saturating_add(1),
+            )?;
+            let has_more_rows = batch.len() > batch_budget;
+            if has_more_rows {
+                batch.truncate(batch_budget);
+            }
+            if batch.is_empty() {
+                break;
+            }
+            if at_candidate_cap {
                 candidate_capped = true;
                 break;
             }
-            evaluate_candidate_doc(
-                row,
-                &assistant_bodies,
-                normalized,
-                tokens,
-                policy.snippet_max_chars,
-                &mut title_hits,
-                &mut turn_hits,
-            );
+            before_doc_id = batch.last().map(|row| row.doc_id);
+            scanned_docs += batch.len();
+            if has_more_rows && scanned_docs >= policy.short_scan_limit {
+                short_scan_capped = true;
+            }
+
+            let assistant_bodies = self.batch_load_assistant_bodies(&batch)?;
+            let mut hit_candidate_cap = false;
+            for row in batch {
+                if title_hits.len() + turn_hits.len() >= policy.candidate_limit {
+                    candidate_capped = true;
+                    hit_candidate_cap = true;
+                    break;
+                }
+                evaluate_candidate_doc(
+                    row,
+                    &assistant_bodies,
+                    normalized,
+                    tokens,
+                    policy.snippet_max_chars,
+                    &mut title_hits,
+                    &mut turn_hits,
+                );
+            }
+            if hit_candidate_cap || !has_more_rows {
+                break;
+            }
         }
 
         let (hits, hit_capped) = finalize_hits(title_hits, turn_hits, limit);

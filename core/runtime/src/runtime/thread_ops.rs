@@ -650,6 +650,12 @@ impl AgentRuntime {
             .map(|conn| conn.requests.len())
             .unwrap_or(0);
 
+        let in_memory_native_session = state
+            .thread_meta
+            .peek(&thread_id)
+            .and_then(|meta| meta.native_session.as_deref())
+            .is_some_and(|session| !session.trim().is_empty());
+
         Ok(ThreadDeletePreview {
             thread_id,
             thread_title: thread.title,
@@ -657,10 +663,11 @@ impl AgentRuntime {
             local_turn_count,
             has_active_turn,
             pending_interaction_count,
-            has_native_session: thread
-                .native_session
-                .as_deref()
-                .is_some_and(|session| !session.trim().is_empty()),
+            has_native_session: in_memory_native_session
+                || thread
+                    .native_session
+                    .as_deref()
+                    .is_some_and(|session| !session.trim().is_empty()),
             is_archived: thread.archived_at.is_some(),
             exclusive_worktree: None,
         })

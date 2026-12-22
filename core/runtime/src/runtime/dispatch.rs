@@ -93,7 +93,8 @@ impl State {
         self.take_persist_batch()
     }
 
-    /// Schedules one-shot batch broadcast and periodic checkpoint timers for `thread_id` if not already armed.
+    /// Flushes leading-edge deltas immediately when outside a 24 ms batch window, otherwise arms
+    /// the remaining batch window timer alongside the periodic 2 s checkpoint timer.
     fn ensure_live_timers(
         &mut self,
         weak_inner: &Weak<RuntimeInner>,
@@ -101,24 +102,32 @@ impl State {
         thread_id: Uuid,
         turn_id: Uuid,
     ) {
-        let Some(live) = self
-            .live_turns
-            .get(&thread_id)
-            .filter(|live| live.turn_id() == turn_id)
-        else {
-            return;
-        };
+        let now = tokio::time::Instant::now();
         let (has_batch, has_checkpoint) = self
             .live_turn_timers
             .get(&thread_id)
             .map(|timers| (timers.batch.is_some(), timers.checkpoint.is_some()))
             .unwrap_or((false, false));
-        let arm_batch = !has_batch && live.has_pending_deltas();
-        let arm_checkpoint = !has_checkpoint && live.is_dirty_for_disk();
+        let (leading_flush, batch_delay, arm_checkpoint) = {
+            let Some(live) = self
+                .live_turns
+                .get(&thread_id)
+                .filter(|live| live.turn_id() == turn_id)
+            else {
+                return;
+            };
+            let leading =
+                !has_batch && live.should_flush_leading_edge(streaming.batch_interval, now);
+            let delay = (!has_batch && !leading && live.has_pending_deltas())
+                .then(|| live.remaining_batch_delay(streaming.batch_interval, now));
+            let checkpoint = !has_checkpoint && live.is_dirty_for_disk();
+            (leading, delay, checkpoint)
+        };
 
-        if arm_batch {
+        if leading_flush {
+            self.flush_pending_deltas(thread_id);
+        } else if let Some(delay) = batch_delay {
             let weak = weak_inner.clone();
-            let delay = streaming.batch_interval;
             let handle = tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
                 if let Some(inner) = weak.upgrade() {

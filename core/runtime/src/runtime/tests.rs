@@ -992,6 +992,71 @@ mod streaming {
         runtime.shutdown().await;
     }
 
+    /// Verifies the first streaming delta flushes immediately on the leading edge without waiting
+    /// for `batch_interval` even when `batch_interval` is configured to 5 seconds.
+    #[tokio::test]
+    async fn leading_edge_flushes_first_text_delta_without_waiting_for_batch_interval() {
+        let dir = tempfile::tempdir().unwrap();
+        let (adapter, ready, gate) = StructuredReplayAdapter::new();
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("leading-edge.sqlite3"),
+            [Arc::new(adapter) as _],
+        )
+        .runtime_options(RuntimeOptions {
+            streaming: StreamingConfig {
+                batch_interval: Duration::from_secs(5),
+                checkpoint_interval: Duration::from_secs(5),
+            },
+            ..RuntimeOptions::default()
+        })
+        .build()
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, dir.path(), "structured").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send(thread_id, turn_id, "mid-stream-live".into())
+            .await
+            .unwrap();
+
+        // The first queued streaming delta in `mid-stream-live` (`ReasoningDelta("workspace...")`,
+        // following the initial `TurnItemUpserted("Analyzing ")`) must flush immediately on the
+        // leading edge instead of waiting for the 5s batch_interval.
+        let started = std::time::Instant::now();
+        next_change(&mut sub, Duration::from_millis(1_500), |change| {
+            matches!(
+                change,
+                ThreadChange::TurnItemDelta {
+                    field: TurnItemDeltaField::ReasoningText,
+                    text,
+                    ..
+                } if text == "workspace..."
+            )
+        })
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "leading-edge streaming delta must not wait for 5s batch_interval"
+        );
+        timeout(Duration::from_secs(3), ready.notified())
+            .await
+            .unwrap();
+
+        gate.notify_one();
+        next_change(&mut sub, Duration::from_secs(3), |change| {
+            matches!(
+                change,
+                ThreadChange::TurnState {
+                    status: TurnStatus::Completed,
+                    ..
+                }
+            )
+        })
+        .await;
+        runtime.shutdown().await;
+    }
+
     /// Verifies thread-level execution plan persists across restarts and turn failures carry redacted, numbered `FailureDetail`.
     #[tokio::test]
     async fn persists_execution_plan_and_redacts_structured_failure_details() {
@@ -2794,7 +2859,7 @@ mod catalog_and_probe_cache {
         assert_eq!(cache.hydrated_by_instance.len(), MAX_PROVIDER_INSTANCES);
         assert_eq!(cache.disk_seeded_instances.len(), MAX_PROVIDER_INSTANCES);
 
-        // 65th instance evicts oldest hydrated entry and resets disk-seed set cleanly within bound.
+        // 65th instance evicts only the oldest (LRU) entry from both caches while retaining the other 63.
         let overflow_key = "inst-overflow|acp|||".to_string();
         assert!(
             cache
@@ -2802,7 +2867,9 @@ mod catalog_and_probe_cache {
                 .is_some()
         );
         assert_eq!(cache.hydrated_by_instance.len(), MAX_PROVIDER_INSTANCES);
-        assert_eq!(cache.disk_seeded_instances.len(), 1);
+        assert_eq!(cache.disk_seeded_instances.len(), MAX_PROVIDER_INSTANCES);
+        assert!(!cache.has_disk_seed("inst-00|acp|||"));
+        assert!(cache.has_disk_seed("inst-01|acp|||"));
         assert!(cache.has_disk_seed(&overflow_key));
 
         let lookup_ok = cache.get_fresh(&CatalogCacheKey {
@@ -2813,6 +2880,107 @@ mod catalog_and_probe_cache {
             lookup_ok.unwrap().models[0].id,
             "model-overflow".to_string()
         );
+    }
+
+    /// Verifies `UsageCoordinator` probe/failure caches and `QuotaWindowTracker` enforce LRU eviction
+    /// at `MAX_PROVIDER_INSTANCES` (64), evicting only the least-recently-used instance on the 65th insert.
+    #[tokio::test]
+    async fn usage_coordinator_and_quota_cache_enforce_lru_eviction_at_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("usage-lru.sqlite3");
+        let runtime = RuntimeBuilder::new(&db_path, []).build().unwrap();
+        let usage = Arc::clone(&runtime.inner.usage);
+
+        let make_slot = |pct: f64| crate::usage::QuotaWindowSlot {
+            window_id: "5h".into(),
+            label: "5h".into(),
+            used_percent: Some(pct),
+            reset_at_ms: None,
+        };
+        let make_failure = |idx: usize| pamu_provider_api::FailureDetail {
+            category: pamu_provider_api::FailureCategory::RateLimit,
+            code: Some(format!("ERR_{idx}")),
+            summary: format!("failure {idx}"),
+            error_id: Uuid::new_v4(),
+            retryable: true,
+            reset_at_ms: None,
+            retry_after_ms: None,
+            raw_detail: None,
+            raw_detail_truncated: false,
+        };
+        let available_status = || ProviderStatus::Available {
+            version: "1.0.0".into(),
+            executable_path: None,
+            auth: ProviderAuthStatus::Authenticated {
+                label: None,
+                account: None,
+            },
+            auth_methods: None,
+            diagnostics: None,
+            capabilities: Some(ProviderCapabilities::default()),
+        };
+
+        for idx in 0..MAX_PROVIDER_INSTANCES {
+            let id = format!("inst-{idx:02}");
+            usage.record_probe_result(id.clone(), &available_status(), Some(format!("fp-{idx}")));
+            usage.record_instance_finish_failure(
+                id.clone(),
+                Uuid::new_v4(),
+                TurnStatus::Failed,
+                Some(&make_failure(idx)),
+                1_000 + idx as i64,
+            );
+            usage.record_instance_quota_windows(&id, vec![make_slot(idx as f64)], true);
+        }
+
+        // Insert 65th instance: LRU must evict inst-00 while preserving inst-01..63 and inst-64.
+        let overflow = "inst-overflow".to_string();
+        usage.record_probe_result(
+            overflow.clone(),
+            &available_status(),
+            Some("fp-overflow".into()),
+        );
+        usage.record_instance_finish_failure(
+            overflow.clone(),
+            Uuid::new_v4(),
+            TurnStatus::Failed,
+            Some(&make_failure(99)),
+            9_999,
+        );
+        usage.record_instance_quota_windows(&overflow, vec![make_slot(99.0)], true);
+
+        let descriptors: Vec<pamu_provider_api::ProviderInstanceDescriptor> =
+            ["inst-00", "inst-01", "inst-overflow"]
+                .into_iter()
+                .map(|id| pamu_provider_api::ProviderInstanceDescriptor {
+                    instance_id: id.into(),
+                    display_name: id.into(),
+                    provider: "acp".into(),
+                    enabled: true,
+                })
+                .collect();
+        let snap = usage.get_runtime_status(descriptors).await.unwrap();
+        let by_id = |id: &str| {
+            snap.instances
+                .iter()
+                .find(|item| item.instance_id == id)
+                .unwrap()
+        };
+
+        // inst-00 evicted from probes, failures, and quota windows.
+        assert!(!by_id("inst-00").available);
+        assert!(by_id("inst-00").last_failure.is_none());
+        assert!(by_id("inst-00").quota_windows.is_empty());
+
+        // inst-01 and inst-overflow retained across all three bounded LRU caches.
+        assert!(by_id("inst-01").available);
+        assert!(by_id("inst-01").last_failure.is_some());
+        assert_eq!(by_id("inst-01").quota_windows.len(), 1);
+        assert!(by_id("inst-overflow").available);
+        assert!(by_id("inst-overflow").last_failure.is_some());
+        assert_eq!(by_id("inst-overflow").quota_windows.len(), 1);
+
+        runtime.shutdown().await;
     }
 
     /// Verifies `get_workspace_extensions` dynamically overlays ready native catalog commands as

@@ -318,14 +318,21 @@ impl Store {
             ])?;
         }
 
-        let assistant_text = extract_assistant_text_for_turn(&tx, thread_id, checkpoint.turn_id)?;
-        upsert_turn_doc_index(
-            &tx,
-            thread_id,
-            checkpoint.turn_id,
-            DOC_KIND_ASSISTANT,
-            &assistant_text,
-        )?;
+        let assistant_text_dirty = checkpoint
+            .items
+            .iter()
+            .any(|(_, item)| matches!(item, TurnItem::AssistantText { .. }));
+        if assistant_text_dirty {
+            let assistant_text =
+                extract_assistant_text_for_turn(&tx, thread_id, checkpoint.turn_id)?;
+            upsert_turn_doc_index(
+                &tx,
+                thread_id,
+                checkpoint.turn_id,
+                DOC_KIND_ASSISTANT,
+                &assistant_text,
+            )?;
+        }
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
         Ok(())

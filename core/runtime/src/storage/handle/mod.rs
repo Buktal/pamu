@@ -138,8 +138,10 @@ impl Drop for StoreWriterInner {
 /// Shareable concurrency handle separating SQLite's FIFO exclusive writer from pooled WAL readers.
 #[derive(Clone)]
 pub(crate) struct StoreHandle {
-    writer: Arc<StoreWriterInner>,
+    /// Declared before `writer` so pooled read-only WAL handles close before the final writer
+    /// connection drops and runs its closing WAL checkpoint cleanly.
     readers: Arc<StdRwLock<Option<Pool<ReadOnlyStoreManager>>>>,
+    writer: Arc<StoreWriterInner>,
     closed: Arc<AtomicBool>,
 }
 
@@ -289,6 +291,12 @@ impl StoreHandle {
         })?
     }
 
+    /// Releases non-essential SQLite page-cache memory on both the writer and a pooled WAL reader.
+    pub async fn shrink_memory(&self) -> Result<(), RuntimeError> {
+        self.write(|store| store.shrink_memory()).await?;
+        self.read(|store| store.shrink_memory()).await
+    }
+
     /// Drains all previously enqueued writes, drops the read pool, and replaces the writer with
     /// an in-memory DB to release Windows OS file locks cleanly.
     pub async fn release_handles(&self) -> Result<(), RuntimeError> {
@@ -345,7 +353,9 @@ fn build_read_pool(
                 "PRAGMA busy_timeout = 5000;
                  PRAGMA query_only = ON;
                  PRAGMA foreign_keys = ON;
-                 PRAGMA temp_store = MEMORY;",
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA cache_size = -16384;
+                 PRAGMA mmap_size = 0;",
             )
         });
     Pool::builder()

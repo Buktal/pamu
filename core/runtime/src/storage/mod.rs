@@ -191,7 +191,10 @@ impl Store {
                 "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;",
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16384;
+             PRAGMA mmap_size = 0;
+             PRAGMA journal_size_limit = 67108864;",
             )
             .map_err(classify_storage_open_error)?;
         let mut store = Self {
@@ -216,7 +219,9 @@ impl Store {
         connection.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;",
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16384;
+             PRAGMA mmap_size = 0;",
         )?;
         Ok(Self {
             connection,
@@ -256,6 +261,12 @@ impl Store {
     pub(super) fn write_tx(&mut self) -> Result<Transaction<'_>, rusqlite::Error> {
         self.connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    }
+
+    /// Releases non-essential SQLite page-cache memory on this connection during idle maintenance.
+    pub fn shrink_memory(&self) -> Result<(), RuntimeError> {
+        self.connection.execute_batch("PRAGMA shrink_memory;")?;
+        Ok(())
     }
 
     /// Persists a monotonically increasing `threads.seq` watermark without touching `updated_at`.

@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex as StdMutex, RwLock as StdRwLock,
@@ -11,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lru::LruCache;
 use pamu_provider_api::{MAX_PROVIDER_INSTANCES, QUOTA_WINDOWS_MAX_SLOTS};
 use tokio::sync::broadcast;
 
@@ -35,12 +37,12 @@ struct QuotaPushThrottle {
 
 /// Thread-safe tracker owning bounded per-instance quota windows, disk persistence, and broadcast push.
 pub(super) struct QuotaWindowTracker {
-    windows: StdRwLock<HashMap<String, Vec<QuotaWindowSlot>>>,
+    windows: StdRwLock<LruCache<String, Vec<QuotaWindowSlot>>>,
     cache_path: Option<PathBuf>,
     disk_write_lock: StdMutex<()>,
     cache_dirty: AtomicBool,
     persist_scheduled: AtomicBool,
-    push_throttle: StdMutex<HashMap<String, QuotaPushThrottle>>,
+    push_throttle: StdMutex<LruCache<String, QuotaPushThrottle>>,
     events_tx: broadcast::Sender<RuntimeQuotaUpdatedEvent>,
 }
 
@@ -113,14 +115,20 @@ impl QuotaWindowTracker {
             .as_deref()
             .map(load_persisted_quota_windows)
             .unwrap_or_default();
+        let instance_cap = NonZeroUsize::new(MAX_PROVIDER_INSTANCES.max(1))
+            .expect("quota cache instance cap must be non-zero");
+        let mut windows_lru = LruCache::new(instance_cap);
+        for (instance_id, slots) in initial_windows {
+            windows_lru.put(instance_id, slots);
+        }
         let (events_tx, _) = broadcast::channel(QUOTA_EVENT_CHANNEL_CAPACITY);
         Arc::new(Self {
-            windows: StdRwLock::new(initial_windows),
+            windows: StdRwLock::new(windows_lru),
             cache_path,
             disk_write_lock: StdMutex::new(()),
             cache_dirty: AtomicBool::new(false),
             persist_scheduled: AtomicBool::new(false),
-            push_throttle: StdMutex::new(HashMap::new()),
+            push_throttle: StdMutex::new(LruCache::new(instance_cap)),
             events_tx,
         })
     }
@@ -132,7 +140,12 @@ impl QuotaWindowTracker {
 
     /// Clones the current per-instance quota-window snapshot map.
     pub(super) fn snapshot(&self) -> HashMap<String, Vec<QuotaWindowSlot>> {
-        self.windows.read().expect("lock poisoned").clone()
+        self.windows
+            .read()
+            .expect("lock poisoned")
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     /// Merges observed quota windows for `instance_id`, persists off-thread when changed,
@@ -152,27 +165,22 @@ impl QuotaWindowTracker {
         }
         let updated_slots = {
             let mut quotas = self.windows.write().expect("lock poisoned");
-            if !quotas.contains_key(key) && quotas.len() >= MAX_PROVIDER_INSTANCES {
-                let throttle = self.push_throttle.lock().expect("lock poisoned");
-                if let Some(evict_key) = quotas
-                    .keys()
-                    .min_by(|a, b| {
-                        let ta = throttle.get(a.as_str()).map(|s| s.last_sent);
-                        let tb = throttle.get(b.as_str()).map(|s| s.last_sent);
-                        ta.cmp(&tb).then_with(|| a.cmp(b))
-                    })
-                    .cloned()
-                {
-                    quotas.remove(&evict_key);
+            if let Some(entry) = quotas.get_mut(key) {
+                let previous = entry.clone();
+                merge_instance_quota_windows(entry, incoming);
+                if *entry == previous {
+                    return;
                 }
+                entry.clone()
+            } else {
+                let mut next = Vec::new();
+                merge_instance_quota_windows(&mut next, incoming);
+                if next.is_empty() {
+                    return;
+                }
+                quotas.put(key.to_string(), next.clone());
+                next
             }
-            let entry = quotas.entry(key.to_string()).or_default();
-            let previous = entry.clone();
-            merge_instance_quota_windows(entry, incoming);
-            if *entry == previous {
-                return;
-            }
-            entry.clone()
         };
 
         self.cache_dirty.store(true, Ordering::Release);
@@ -235,7 +243,7 @@ impl QuotaWindowTracker {
         if !self.cache_dirty.swap(false, Ordering::AcqRel) {
             return;
         }
-        let snapshot = self.windows.read().expect("lock poisoned").clone();
+        let snapshot = self.snapshot();
         if let Ok(bytes) = serde_json::to_vec(&snapshot) {
             let _ = pamu_platform::fs_atomic::write_bytes_atomic(cache_path, &bytes);
         }
@@ -251,15 +259,6 @@ impl QuotaWindowTracker {
         let now = Instant::now();
         let scheduled = {
             let mut throttle = self.push_throttle.lock().expect("lock poisoned");
-            if !throttle.contains_key(instance_id)
-                && throttle.len() >= MAX_PROVIDER_INSTANCES
-                && let Some(oldest) = throttle
-                    .iter()
-                    .min_by_key(|(_, entry)| entry.last_sent)
-                    .map(|(id, _)| id.clone())
-            {
-                throttle.remove(&oldest);
-            }
             match throttle.get_mut(instance_id) {
                 Some(entry)
                     if !immediate_push
@@ -276,7 +275,7 @@ impl QuotaWindowTracker {
                 }
                 existing => {
                     let next_gen = existing.map_or(1, |entry| entry.generation.wrapping_add(1));
-                    throttle.insert(
+                    throttle.put(
                         instance_id.to_string(),
                         QuotaPushThrottle {
                             last_sent: now,
@@ -322,7 +321,7 @@ impl QuotaWindowTracker {
                 .windows
                 .read()
                 .expect("lock poisoned")
-                .get(&key)
+                .peek(&key)
                 .cloned();
             if let Some(quota_windows) = latest {
                 let _ = tracker.events_tx.send(RuntimeQuotaUpdatedEvent {

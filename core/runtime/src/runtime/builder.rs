@@ -293,6 +293,7 @@ fn spawn_periodic_maintenance_task(inner: &Arc<RuntimeInner>) {
             let _ = runtime
                 .reclaim_idle_connections(std::time::Duration::from_secs(30 * 60))
                 .await;
+            let _ = runtime.inner.store.shrink_memory().await;
             let _ = runtime
                 .run_usage_rollup_now(crate::support::now_epoch_millis())
                 .await;

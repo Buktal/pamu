@@ -253,7 +253,7 @@ async fn run_deferred_receive_action(
                 .store
                 .read(move |store| store.load_turn_item(thread_id, turn_id, &item_id))
                 .await?;
-            let item = merge_subagent_lifecycle_item(existing.as_ref(), turn_id, &update, now_ms);
+            let item = merge_subagent_lifecycle_item(existing, turn_id, &update, now_ms);
             persist_detached_subagent_item(runtime, thread_id, turn_id, item, now_ms).await
         }
         DeferredReceiveAction::UpsertDetachedSubagentDelta {
@@ -267,7 +267,7 @@ async fn run_deferred_receive_action(
                 .store
                 .read(move |store| store.load_turn_item(thread_id, turn_id, &item_id))
                 .await?;
-            let item = merge_subagent_delta_item(existing.as_ref(), turn_id, &delta, now_ms);
+            let item = merge_subagent_delta_item(existing, turn_id, &delta, now_ms);
             persist_detached_subagent_item(runtime, thread_id, turn_id, item, now_ms).await
         }
     }

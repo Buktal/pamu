@@ -4,12 +4,15 @@
 
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     path::Path,
     sync::{
         Arc, RwLock as StdRwLock,
         atomic::{AtomicBool, Ordering},
     },
 };
+
+use lru::LruCache;
 
 use pamu_provider_api::{
     FailureDetail, MAX_PROVIDER_INSTANCES, ProviderCapabilities, ProviderInstanceDescriptor,
@@ -52,27 +55,14 @@ pub struct UsageCoordinator {
     pricing_auto_refresh: bool,
     pricing_status: StdRwLock<PricingSyncStatus>,
     usage_rollup_in_flight: AtomicBool,
-    instance_probes: StdRwLock<HashMap<String, CachedInstanceProbe>>,
-    instance_failures: StdRwLock<HashMap<String, RuntimeInstanceFailureSummary>>,
+    instance_probes: StdRwLock<LruCache<String, CachedInstanceProbe>>,
+    instance_failures: StdRwLock<LruCache<String, RuntimeInstanceFailureSummary>>,
     quota_tracker: Arc<QuotaWindowTracker>,
 }
 
-/// Inserts `probe` into `probes` while bounding map cardinality to `MAX_PROVIDER_INSTANCES`.
-fn insert_bounded_instance_probe(
-    probes: &mut HashMap<String, CachedInstanceProbe>,
-    instance_key: String,
-    probe: CachedInstanceProbe,
-) {
-    if !probes.contains_key(&instance_key)
-        && probes.len() >= MAX_PROVIDER_INSTANCES
-        && let Some(oldest_key) = probes
-            .iter()
-            .min_by_key(|(_, entry)| entry.probed_at_ms)
-            .map(|(key, _)| key.clone())
-    {
-        probes.remove(&oldest_key);
-    }
-    probes.insert(instance_key, probe);
+/// Returns the non-zero LRU capacity bounding per-instance telemetry maps.
+fn provider_instance_lru_cap() -> NonZeroUsize {
+    NonZeroUsize::new(MAX_PROVIDER_INSTANCES.max(1)).expect("instance cap must be non-zero")
 }
 
 impl UsageCoordinator {
@@ -115,8 +105,8 @@ impl UsageCoordinator {
             pricing_auto_refresh,
             pricing_status: StdRwLock::new(initial_pricing_status),
             usage_rollup_in_flight: AtomicBool::new(false),
-            instance_probes: StdRwLock::new(HashMap::new()),
-            instance_failures: StdRwLock::new(HashMap::new()),
+            instance_probes: StdRwLock::new(LruCache::new(provider_instance_lru_cap())),
+            instance_failures: StdRwLock::new(LruCache::new(provider_instance_lru_cap())),
             quota_tracker,
         })
     }
@@ -193,12 +183,20 @@ impl UsageCoordinator {
         descriptors: Vec<ProviderInstanceDescriptor>,
     ) -> Result<RuntimeStatusSnapshot, RuntimeError> {
         let generated_at_ms = now_epoch_millis();
-        let probes = self.instance_probes.read().expect("lock poisoned").clone();
-        let failures = self
+        let probes: HashMap<String, CachedInstanceProbe> = self
+            .instance_probes
+            .read()
+            .expect("lock poisoned")
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let failures: HashMap<String, RuntimeInstanceFailureSummary> = self
             .instance_failures
             .read()
             .expect("lock poisoned")
-            .clone();
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let quotas = self.quota_tracker.snapshot();
         let pricing_status = self.pricing_status.read().expect("lock poisoned").clone();
 
@@ -420,8 +418,7 @@ impl UsageCoordinator {
             }
         };
         let mut probes = self.instance_probes.write().expect("lock poisoned");
-        insert_bounded_instance_probe(
-            &mut probes,
+        probes.put(
             instance_key,
             CachedInstanceProbe {
                 available,
@@ -441,7 +438,7 @@ impl UsageCoordinator {
         expected_fingerprint: Option<&str>,
     ) -> Option<ProviderCapabilities> {
         let probes = self.instance_probes.read().expect("lock poisoned");
-        let entry = probes.get(instance_key)?;
+        let entry = probes.peek(instance_key)?;
         if entry.config_fingerprint.as_deref() != expected_fingerprint {
             return None;
         }
@@ -462,8 +459,7 @@ impl UsageCoordinator {
             existing.probed_at_ms = now_epoch_millis();
             return;
         }
-        insert_bounded_instance_probe(
-            &mut probes,
+        probes.put(
             instance_key,
             CachedInstanceProbe {
                 available: true,
@@ -481,13 +477,13 @@ impl UsageCoordinator {
         let mut probes = self.instance_probes.write().expect("lock poisoned");
         match instance_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(target) => {
-                if let Some(entry) = probes.get_mut(target) {
+                if let Some(entry) = probes.peek_mut(target) {
                     entry.capabilities = None;
                     entry.config_fingerprint = None;
                 }
             }
             None => {
-                for entry in probes.values_mut() {
+                for (_, entry) in probes.iter_mut() {
                     entry.capabilities = None;
                     entry.config_fingerprint = None;
                 }
@@ -506,16 +502,7 @@ impl UsageCoordinator {
     ) {
         let mut failures = self.instance_failures.write().expect("lock poisoned");
         if let Some(detail) = failure_detail {
-            if !failures.contains_key(&instance_id)
-                && failures.len() >= MAX_PROVIDER_INSTANCES
-                && let Some(oldest_key) = failures
-                    .iter()
-                    .min_by_key(|(_, summary)| summary.occurred_at_ms)
-                    .map(|(k, _)| k.clone())
-            {
-                failures.remove(&oldest_key);
-            }
-            failures.insert(
+            failures.put(
                 instance_id,
                 RuntimeInstanceFailureSummary {
                     category: detail.category,
@@ -530,7 +517,7 @@ impl UsageCoordinator {
                 },
             );
         } else if status == TurnStatus::Completed {
-            failures.remove(&instance_id);
+            failures.pop(&instance_id);
         }
     }
 

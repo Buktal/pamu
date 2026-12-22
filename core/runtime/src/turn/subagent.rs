@@ -1,8 +1,6 @@
 //! Pure timeline subagent summary projection helpers: deterministic `subagent_id`/`item_id`
 //! derivation and bounded `TurnItem::SubagentSummary` merge logic for lifecycle and item-delta events.
 
-use std::collections::HashMap;
-
 use pamu_provider_api::{
     SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus,
 };
@@ -20,17 +18,6 @@ pub(crate) fn subagent_item_identity(turn_id: Uuid, native_subagent_id: &str) ->
     let subagent_id = Uuid::new_v5(&turn_id, native_subagent_id.as_bytes());
     let item_id = format!("subagent-{subagent_id}");
     (subagent_id, item_id)
-}
-
-/// Looks up an existing `TurnItem::SubagentSummary` in a slice using its indexed map.
-pub(super) fn find_subagent_item<'a>(
-    items: &'a [TurnItem],
-    index_by_id: &HashMap<String, usize>,
-    turn_id: Uuid,
-    native_subagent_id: &str,
-) -> Option<&'a TurnItem> {
-    let (_, item_id) = subagent_item_identity(turn_id, native_subagent_id);
-    index_by_id.get(&item_id).and_then(|&idx| items.get(idx))
 }
 
 /// Truncates an optional string field to `max_bytes` on a UTF-8 char boundary from the start.
@@ -202,92 +189,100 @@ fn enforce_trace_bounds(
     }
 }
 
-/// Builds or merges one `TurnItem::SubagentSummary` from an incoming `SubagentLifecycleUpdate`.
+/// Mutates an existing `TurnItem::SubagentSummary` in place from `update`, avoiding full `trace_items` copies.
+pub(super) fn apply_subagent_lifecycle_in_place(
+    existing: &mut TurnItem,
+    update: &SubagentLifecycleUpdate,
+    now_ms: i64,
+) -> bool {
+    const MAX_PREVIEW_BYTES: usize = 4096;
+    let TurnItem::SubagentSummary {
+        name,
+        role,
+        task_title,
+        prompt_preview,
+        status,
+        can_cancel,
+        has_detailed_stream,
+        summary,
+        error,
+        ended_at,
+        ..
+    } = existing
+    else {
+        return false;
+    };
+    *name = update.name.clone();
+    if let Some(next_role) = update.role.clone() {
+        *role = Some(next_role);
+    }
+    if let Some(next_title) = update.task_title.clone() {
+        *task_title = Some(next_title);
+    }
+    if let Some(next_prompt) =
+        cap_optional_utf8(update.prompt_preview.as_deref(), MAX_PREVIEW_BYTES)
+    {
+        *prompt_preview = Some(next_prompt);
+    }
+    *status = update.status;
+    *can_cancel = update.status.is_active() && update.can_cancel;
+    *has_detailed_stream = *has_detailed_stream || update.has_detailed_stream;
+    if let Some(next_summary) = cap_optional_utf8(update.current_step_summary.as_deref(), 512) {
+        *summary = Some(next_summary);
+    }
+    if let Some(next_error) = update
+        .error
+        .as_deref()
+        .map(crate::redaction::redact_secrets)
+        .as_deref()
+        .and_then(|err| cap_optional_utf8(Some(err), MAX_PREVIEW_BYTES))
+    {
+        *error = Some(next_error);
+    }
+    *ended_at = if update.status.is_terminal() {
+        Some(ended_at.unwrap_or(now_ms))
+    } else {
+        None
+    };
+    true
+}
+
+/// Builds or merges one `TurnItem::SubagentSummary` in place from an incoming `SubagentLifecycleUpdate`.
 pub(crate) fn merge_subagent_lifecycle_item(
-    existing: Option<&TurnItem>,
+    existing: Option<TurnItem>,
     turn_id: Uuid,
     update: &SubagentLifecycleUpdate,
     now_ms: i64,
 ) -> TurnItem {
     const MAX_PREVIEW_BYTES: usize = 4096;
+    if let Some(mut item) = existing
+        && apply_subagent_lifecycle_in_place(&mut item, update, now_ms)
+    {
+        return item;
+    }
     let (subagent_id, item_id) = subagent_item_identity(turn_id, &update.native_subagent_id);
-    let (
-        prev_role,
-        prev_title,
-        prev_prompt,
-        prev_has_stream,
-        prev_summary,
-        prev_error,
-        prev_trace_items,
-        prev_omitted_count,
-        prev_started,
-        prev_ended,
-    ) = match existing {
-        Some(TurnItem::SubagentSummary {
-            role,
-            task_title,
-            prompt_preview,
-            has_detailed_stream,
-            summary,
-            error,
-            trace_items,
-            trace_omitted_count,
-            started_at,
-            ended_at,
-            ..
-        }) => (
-            role.clone(),
-            task_title.clone(),
-            prompt_preview.clone(),
-            *has_detailed_stream,
-            summary.clone(),
-            error.clone(),
-            trace_items.clone(),
-            *trace_omitted_count,
-            *started_at,
-            *ended_at,
-        ),
-        _ => (
-            None,
-            None,
-            None,
-            false,
-            None,
-            None,
-            Vec::new(),
-            0,
-            now_ms,
-            None,
-        ),
-    };
-    let ended_at = if update.status.is_terminal() {
-        Some(prev_ended.unwrap_or(now_ms))
-    } else {
-        None
-    };
+    let ended_at = update.status.is_terminal().then_some(now_ms);
     TurnItem::SubagentSummary {
         id: item_id,
         subagent_id,
         native_subagent_id: update.native_subagent_id.clone(),
         name: update.name.clone(),
-        role: update.role.clone().or(prev_role),
-        task_title: update.task_title.clone().or(prev_title),
-        prompt_preview: cap_optional_utf8(update.prompt_preview.as_deref(), MAX_PREVIEW_BYTES)
-            .or(prev_prompt),
+        role: update.role.clone(),
+        task_title: update.task_title.clone(),
+        prompt_preview: cap_optional_utf8(update.prompt_preview.as_deref(), MAX_PREVIEW_BYTES),
         status: update.status,
         can_cancel: update.status.is_active() && update.can_cancel,
-        has_detailed_stream: prev_has_stream || update.has_detailed_stream,
-        summary: cap_optional_utf8(update.current_step_summary.as_deref(), 512).or(prev_summary),
+        has_detailed_stream: update.has_detailed_stream,
+        summary: cap_optional_utf8(update.current_step_summary.as_deref(), 512),
         error: update
             .error
             .as_deref()
             .map(crate::redaction::redact_secrets)
             .as_deref()
-            .and_then(|err| cap_optional_utf8(Some(err), MAX_PREVIEW_BYTES))
-            .or(prev_error),
-        trace_items: prev_trace_items,
-        trace_omitted_count: prev_omitted_count,
-        started_at: prev_started,
+            .and_then(|err| cap_optional_utf8(Some(err), MAX_PREVIEW_BYTES)),
+        trace_items: Vec::new(),
+        trace_omitted_count: 0,
+        started_at: now_ms,
         ended_at,
     }
 }
@@ -331,57 +326,53 @@ fn apply_trace_delta_and_summarize(
     (step_text, failure_text)
 }
 
-/// Updates one `TurnItem::SubagentSummary` with a live step preview and bounded trace entry merge.
-pub(crate) fn merge_subagent_delta_item(
-    existing: Option<&TurnItem>,
-    turn_id: Uuid,
+/// Mutates an existing `TurnItem::SubagentSummary` in place with `delta`, avoiding `trace_items` clones.
+pub(super) fn apply_subagent_delta_in_place(
+    existing: &mut TurnItem,
     delta: &SubagentItemDelta,
-    now_ms: i64,
-) -> TurnItem {
-    let scrubbed_err = delta.error.as_deref().map(crate::redaction::redact_secrets);
-    let err_text = cap_optional_utf8(scrubbed_err.as_deref(), 4096);
-    if let Some(TurnItem::SubagentSummary {
-        id,
-        subagent_id,
-        native_subagent_id,
-        name,
-        role,
-        task_title,
-        prompt_preview,
+) -> bool {
+    let TurnItem::SubagentSummary {
         status,
         can_cancel,
-        has_detailed_stream: _,
+        has_detailed_stream,
         summary,
         error,
         trace_items,
         trace_omitted_count,
-        started_at,
-        ended_at,
-    }) = existing
-    {
-        let mut next_trace = trace_items.clone();
-        let mut next_omitted = *trace_omitted_count;
-        let (step_text, failure_text) =
-            apply_trace_delta_and_summarize(&mut next_trace, &mut next_omitted, delta);
-        return TurnItem::SubagentSummary {
-            id: id.clone(),
-            subagent_id: *subagent_id,
-            native_subagent_id: native_subagent_id.clone(),
-            name: name.clone(),
-            role: role.clone(),
-            task_title: task_title.clone(),
-            prompt_preview: prompt_preview.clone(),
-            status: *status,
-            can_cancel: *can_cancel && status.is_active(),
-            has_detailed_stream: true,
-            summary: step_text.or_else(|| summary.clone()),
-            error: err_text.or(failure_text).or_else(|| error.clone()),
-            trace_items: next_trace,
-            trace_omitted_count: next_omitted,
-            started_at: *started_at,
-            ended_at: *ended_at,
-        };
+        ..
+    } = existing
+    else {
+        return false;
+    };
+    let scrubbed_err = delta.error.as_deref().map(crate::redaction::redact_secrets);
+    let err_text = cap_optional_utf8(scrubbed_err.as_deref(), 4096);
+    let (step_text, failure_text) =
+        apply_trace_delta_and_summarize(trace_items, trace_omitted_count, delta);
+    *can_cancel = *can_cancel && status.is_active();
+    *has_detailed_stream = true;
+    if let Some(next_summary) = step_text {
+        *summary = Some(next_summary);
     }
+    if let Some(next_error) = err_text.or(failure_text) {
+        *error = Some(next_error);
+    }
+    true
+}
+
+/// Updates one `TurnItem::SubagentSummary` in place with a live step preview and bounded trace entry merge.
+pub(crate) fn merge_subagent_delta_item(
+    existing: Option<TurnItem>,
+    turn_id: Uuid,
+    delta: &SubagentItemDelta,
+    now_ms: i64,
+) -> TurnItem {
+    if let Some(mut item) = existing
+        && apply_subagent_delta_in_place(&mut item, delta)
+    {
+        return item;
+    }
+    let scrubbed_err = delta.error.as_deref().map(crate::redaction::redact_secrets);
+    let err_text = cap_optional_utf8(scrubbed_err.as_deref(), 4096);
     let (subagent_id, item_id) = subagent_item_identity(turn_id, &delta.native_subagent_id);
     let mut trace_items = Vec::new();
     let mut trace_omitted_count = 0;
