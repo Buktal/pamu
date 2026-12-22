@@ -1,0 +1,50 @@
+id: design-no-raw-color-literal-css
+valid:
+  - |
+    .panel {
+      color: var(--foreground);
+      background: var(--surface);
+    }
+  - |
+    .ring::after {
+      mask: linear-gradient(var(--foreground) 0 0) content-box;
+      -webkit-mask: linear-gradient(var(--foreground) 0 0);
+    }
+  - |
+    .divider {
+      border-color: transparent;
+      color: currentColor;
+    }
+invalid:
+  - |
+    .panel {
+      color: #ffffff;
+    }
+  - |
+    .panel {
+      background: rgba(0, 0, 0, 0.5);
+    }
+  - |
+    .panel {
+      border-color: oklch(0.6 0.1 240);
+    }
+  - |
+    .ring::after {
+      mask: linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box;
+    }
+  - |
+    .ring::after {
+      mask: linear-gradient(black 0 0) content-box;
+    }
+  - |
+    .badge {
+      color: white;
+    }
+  - |
+    .badge {
+      color: aliceblue;
+    }
+  - |
+    .badge {
+      background: oklab(0.6 0.1 0.1);
+    }

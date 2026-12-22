@@ -12,7 +12,7 @@ on:
       - "mise.lock"
       - "rust-toolchain.toml"
       - "scripts/packaging/install-ubuntu-build-dependencies.sh"
-      - ".github/workflows/ci-image.yml"
+      - ".github/workflows/container-images.yml"
   pull_request:
     paths:
       - "docker/ci.Dockerfile"
@@ -23,7 +23,7 @@ on:
       - "mise.lock"
       - "rust-toolchain.toml"
       - "scripts/packaging/install-ubuntu-build-dependencies.sh"
-      - ".github/workflows/ci-image.yml"
+      - ".github/workflows/container-images.yml"
   schedule:
     # Weekly refresh every Sunday at 03:00 UTC to pick up OS security updates.
     - cron: "0 3 * * 0"

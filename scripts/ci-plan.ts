@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 export interface CiJobPlan {
   baseSha: string;
-  workflowLint: boolean;
+  automationLint: boolean;
   docs: boolean;
   frontend: boolean;
   desktopBuild: boolean;
@@ -57,13 +57,12 @@ const RUST_TEST_TASKS: readonly string[] = [
   "workspace:rust-test",
   "workspace:contracts-check",
 ];
-const WORKFLOW_LINT_TASKS: readonly string[] = [
+const AUTOMATION_LINT_TASKS: readonly string[] = [
   "workspace:actionlint",
   "workspace:zizmor",
-  "workspace:workflow-lint",
   "workspace:shellcheck",
   "workspace:pwsh-lint",
-  "workspace:script-lint",
+  "workspace:automation-lint",
 ];
 const DOCS_TASKS: readonly string[] = [
   "workspace:docs-test",
@@ -89,7 +88,7 @@ export function planCiJobs(
     list.some((task) => tasks.has(task));
   const allDocsOnly = changed.length > 0 && changed.every(isDocsOnlyFile);
 
-  const workflowLint = hasAny(WORKFLOW_LINT_TASKS);
+  const automationLint = hasAny(AUTOMATION_LINT_TASKS);
   const docs = hasAny(DOCS_TASKS);
   const rustLint = hasAny(RUST_LINT_TASKS);
   const rustTest = hasAny(RUST_TEST_TASKS);
@@ -104,7 +103,7 @@ export function planCiJobs(
   // Fail-safe: a non-empty diff must never skip every verification job.
   if (
     changed.length > 0 &&
-    !workflowLint &&
+    !automationLint &&
     !docs &&
     !frontend &&
     !rustLint &&
@@ -124,7 +123,7 @@ export function planCiJobs(
 
   return {
     baseSha,
-    workflowLint,
+    automationLint,
     docs,
     frontend,
     desktopBuild,
@@ -147,7 +146,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
   const plan: CiJobPlan = isFallback
     ? {
         baseSha: "",
-        workflowLint: true,
+        automationLint: true,
         docs: true,
         frontend: true,
         desktopBuild: true,
@@ -161,7 +160,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
       );
   const lines = [
     `base_sha=${plan.baseSha}`,
-    `workflow_lint=${plan.workflowLint}`,
+    `automation_lint=${plan.automationLint}`,
     `docs=${plan.docs}`,
     `frontend=${plan.frontend}`,
     `frontend_targets=${FRONTEND_CI_TARGETS.join(" ")}`,

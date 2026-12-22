@@ -214,7 +214,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       queryMoonAffected(["apps/desktop/public/icon.png"], { CI: "true" }),
       queryMoonAffected(["docs/README.md"], { CI: "true" }),
       queryMoonAffected([
-        ".config/ast-grep/rules/design/no-raw-palette-color.yml",
+        ".config/ast-grep/rules/design/design-no-raw-palette-color.yml",
       ]),
     ]);
 
@@ -248,7 +248,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     );
     expect(docsPlan).toEqual({
       baseSha: "deadbeef",
-      workflowLint: false,
+      automationLint: false,
       docs: true,
       frontend: false,
       desktopBuild: false,
@@ -277,7 +277,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     );
     expect(testPlan).toEqual({
       baseSha: "deadbeef",
-      workflowLint: false,
+      automationLint: false,
       docs: false,
       frontend: true,
       desktopBuild: false,
@@ -285,43 +285,43 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       rustTest: false,
     });
 
-    // 4. Workflow edits trigger `workflow_lint=true` without triggering Rust jobs, and unrelated config edits do not trigger `workflow-lint`.
+    // 4. Workflow and script edits trigger `automation_lint=true` without triggering Rust jobs, and unrelated config edits do not trigger `automation-lint`.
     expect(wfAffected.tasks).toContain("workspace:actionlint");
     expect(wfAffected.tasks).toContain("workspace:zizmor");
-    expect(wfAffected.tasks).toContain("workspace:workflow-lint");
+    expect(wfAffected.tasks).toContain("workspace:automation-lint");
     expect(wfAffected.tasks).not.toContain("workspace:docs-test");
     const wfPlan = planCiJobs(
       wfAffected.tasks,
       [".github/workflows/ci.yml"],
       "deadbeef",
     );
-    expect(wfPlan.workflowLint).toBe(true);
+    expect(wfPlan.automationLint).toBe(true);
     expect(wfPlan.rustLint).toBe(false);
     expect(wfPlan.rustTest).toBe(false);
 
-    expect(knipAffected.tasks).not.toContain("workspace:workflow-lint");
+    expect(knipAffected.tasks).not.toContain("workspace:automation-lint");
     expect(knipAffected.tasks).not.toContain("workspace:actionlint");
 
-    // Shell and PowerShell script edits trigger `workflow_lint=true` via `workspace:script-lint`.
+    // Shell and PowerShell script edits trigger `automation_lint=true` via `workspace:automation-lint`.
     expect(shellAffected.tasks).toContain("workspace:shellcheck");
-    expect(shellAffected.tasks).toContain("workspace:script-lint");
+    expect(shellAffected.tasks).toContain("workspace:automation-lint");
     const shellPlan = planCiJobs(
       shellAffected.tasks,
       ["scripts/release/build-macos-release.sh"],
       "deadbeef",
     );
-    expect(shellPlan.workflowLint).toBe(true);
+    expect(shellPlan.automationLint).toBe(true);
     expect(shellPlan.rustLint).toBe(false);
     expect(shellPlan.rustTest).toBe(false);
 
     expect(pwshAffected.tasks).toContain("workspace:pwsh-lint");
-    expect(pwshAffected.tasks).toContain("workspace:script-lint");
+    expect(pwshAffected.tasks).toContain("workspace:automation-lint");
     const pwshPlan = planCiJobs(
       pwshAffected.tasks,
       ["scripts/release/build-windows-release.ps1"],
       "deadbeef",
     );
-    expect(pwshPlan.workflowLint).toBe(true);
+    expect(pwshPlan.automationLint).toBe(true);
     expect(pwshPlan.rustLint).toBe(false);
     expect(pwshPlan.rustTest).toBe(false);
 

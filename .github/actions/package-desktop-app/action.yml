@@ -13,7 +13,7 @@ inputs:
   extra-config:
     description: Extra Tauri config JSON path relative to `apps/desktop`.
     required: false
-    default: "src-tauri/tauri.ci.conf.json"
+    default: "src-tauri/tauri.no-updater.conf.json"
   check-appimage-exec:
     description: Assert collected AppImage carries POSIX executable bit before upload.
     required: false

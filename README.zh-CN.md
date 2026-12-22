@@ -77,7 +77,7 @@ bun run tauri dev
 
 ```sh
 # 运行本地全量 CI 门禁（代码检查、设计令牌、结构门禁、契约同步与 TS/Rust 测试）
-bun run check:ci
+bun run check:all
 
 # 或按需分项执行：
 bun run build:claude

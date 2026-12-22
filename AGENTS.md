@@ -70,6 +70,6 @@
 
 ## 门禁与提交
 
-- 工具链版本与多语言任务编排统一由 `mise`（`mise.toml`）与 `moon`（`.moon/`、`moon.yml`）承接：日常开发迭代跑 `moon run workspace:check-fast` / `moon ci`（或等价快捷命令 `bun run check:fast` / `bun run check:changed`），推送或合入主分支前须通过 `moon run workspace:ci`（`bun run check:ci`）；本地 `pre-commit`、`commit-msg` 与 `pre-push` 经 `.config/lefthook.yml` 自动拦截。
+- 工具链版本与多语言任务编排统一由 `mise`（`mise.toml`、`mise.lock`）与 `moon`（`.moon/`、`moon.yml`）承接：日常开发迭代跑 `moon run workspace:check-fast` / `moon ci`（或等价快捷命令 `bun run check:fast` / `bun run check:affected`），推送或合入主分支前须通过 `moon run workspace:check-all`（`bun run check:all`）；本地 `pre-commit`、`commit-msg` 与 `pre-push` 经 `.config/lefthook.yml` 自动拦截。
 - 可静态判定的约束优先固化到编译器（Rust/TS）、Biome 内置规则、`ast-grep`、`dependency-cruiser`、`knip`、`cargo-deny`/`cargo-shear` 等行业标准工具；仅确认生态无成熟标准件的极简元约束才以极薄脚本或 `xtask` 承载并纳入 CI 门禁。
 - 提交信息：单行正式英文 Conventional Commits（`type: <summary>`），经 `commit-msg` 钩子（`commitlint`）强制校验。

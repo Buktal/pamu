@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       base_sha: ${{ steps.affected.outputs.base_sha }}
-      workflow_lint: ${{ steps.affected.outputs.workflow_lint }}
+      automation_lint: ${{ steps.affected.outputs.automation_lint }}
       docs: ${{ steps.affected.outputs.docs }}
       frontend: ${{ steps.affected.outputs.frontend }}
       frontend_targets: ${{ steps.affected.outputs.frontend_targets }}
@@ -74,10 +74,10 @@ jobs:
           affected_json="$(printf '%s\n' "$changed_files" | moon query affected --downstream deep)"
           printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" RESOLVED_BASE_SHA="$base_sha" node scripts/ci-plan.ts
 
-  workflow-lint:
-    name: Workflow Syntax & Security
+  automation-lint:
+    name: Automation Syntax & Security
     needs: plan
-    if: needs.plan.outputs.workflow_lint == 'true'
+    if: needs.plan.outputs.automation_lint == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -94,7 +94,7 @@ jobs:
         uses: ./.github/actions/install-psscriptanalyzer
       - name: Run workflow syntax, security, and script lint audits via moon
         timeout-minutes: 3
-        run: moon run workspace:workflow-lint workspace:script-lint
+        run: moon run workspace:automation-lint
 
   docs:
     name: Docs & Release Invariants
@@ -282,8 +282,8 @@ jobs:
           fi
           exit "$failed"
 
-  rust-cross-clippy:
-    name: Cross-Platform Clippy (${{ matrix.platform }})
+  rust-platform-checks:
+    name: Cross-Platform Checks (${{ matrix.platform }})
     needs: plan
     if: needs.plan.outputs.rust_lint == 'true' || needs.plan.outputs.rust_test == 'true'
     runs-on: ${{ matrix.runner }}
@@ -326,12 +326,12 @@ jobs:
     name: CI Gate
     needs:
       - plan
-      - workflow-lint
+      - automation-lint
       - docs
       - frontend
       - rust-lint
       - rust-test
-      - rust-cross-clippy
+      - rust-platform-checks
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -340,4 +340,4 @@ jobs:
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: workflow-lint,docs,frontend,rust-lint,rust-test,rust-cross-clippy
+          allowed-skips: automation-lint,docs,frontend,rust-lint,rust-test,rust-platform-checks

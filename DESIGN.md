@@ -82,4 +82,4 @@ First five rules (semantic tokens, type scale, single token source, zero raw `<b
 
 - **Shortcuts & CJK IME**: register global shortcuts in [shortcuts.ts](apps/desktop/ui/lib/shortcuts.ts); yield on `event.isComposing || event.keyCode === 229`.
 - **Contrast & i18n**: `>= 4.5:1` contrast across both themes; `zh` + `en` via `i18next` with `~1.3×` text-expansion headroom.
-- **Gate**: pass `bun run check:fast`, `bun run build`, and `bun run check:ci`; verify Light/Dark at `1200×800`, `1120×740`, and `800×560` with keyboard nav, CJK IME, and `prefers-reduced-motion: reduce`.
+- **Gate**: pass `bun run check:fast`, `bun run build`, and `bun run check:all`; verify Light/Dark at `1200×800`, `1120×740`, and `800×560` with keyboard nav, CJK IME, and `prefers-reduced-motion: reduce`.

@@ -37,7 +37,7 @@ describe("CLI automation scripts", () => {
     expect(proc.exitCode).toBe(0);
     const written = fs.readFileSync(outputFile, "utf8");
     expect(written).toContain("base_sha=\n");
-    expect(written).toContain("workflow_lint=true\n");
+    expect(written).toContain("automation_lint=true\n");
     expect(written).toContain("docs=true\n");
     expect(written).toContain("frontend=true\n");
     expect(written).toContain("desktop_build=true\n");

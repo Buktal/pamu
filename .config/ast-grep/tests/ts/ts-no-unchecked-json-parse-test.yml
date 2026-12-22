@@ -11,13 +11,3 @@ invalid:
     const cmd = JSON.parse(line) as BridgeCommand;
   - |
     const input = (raw ? JSON.parse(raw) : {}) as ListInput;
----
-id: tsx-no-unchecked-json-parse
-valid:
-  - |
-    const formatted = JSON.stringify(JSON.parse(raw), null, 2);
-  - |
-    const parsed: unknown = JSON.parse(raw);
-invalid:
-  - |
-    const state = JSON.parse(raw) as ViewState;

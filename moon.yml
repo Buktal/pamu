@@ -303,7 +303,7 @@ tasks:
       - "xtask/src/release_notes.rs"
       - "scripts/release/publish-release.sh"
       - "scripts/test/markdown-ast.ts"
-      - "scripts/test/early-preview-docs.test.ts"
+      - "scripts/test/docs-invariants.test.ts"
       - "scripts/test/docs-reference-sync.test.ts"
       - "scripts/test/release-notes-and-templates.test.ts"
       - ".github/ISSUE_TEMPLATE/**/*"
@@ -336,18 +336,6 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  workflow-lint:
-    description: "Run actionlint and offline zizmor security audit against GitHub workflows."
-    command: "noop"
-    deps:
-      - "actionlint"
-      - "zizmor"
-    inputs: []
-    options:
-      cache: false
-      runFromWorkspaceRoot: true
-      inferInputs: false
-
   shellcheck:
     description: "Lint shell scripts under scripts/ via shellcheck."
     command: "bun scripts/lint-shell.ts"
@@ -370,10 +358,12 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  script-lint:
-    description: "Run shellcheck and PSScriptAnalyzer across shell and PowerShell scripts."
+  automation-lint:
+    description: "Run actionlint, offline zizmor, shellcheck, and PSScriptAnalyzer across workflows and scripts."
     command: "noop"
     deps:
+      - "actionlint"
+      - "zizmor"
       - "shellcheck"
       - "pwsh-lint"
     inputs: []
@@ -395,7 +385,7 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  rust-clippy-prep:
+  tauri-resource-stubs:
     description: "Create Tauri staging resource stubs required before running workspace Clippy."
     command: 'node -e "import fs from ''node:fs''; fs.mkdirSync(''apps/desktop/.stage/providers'', { recursive: true }); fs.mkdirSync(''apps/desktop/dist'', { recursive: true }); if (!fs.existsSync(''apps/desktop/.stage/providers/claude-bridge.mjs'')) fs.writeFileSync(''apps/desktop/.stage/providers/claude-bridge.mjs'', '''');"'
     inputs: []
@@ -408,7 +398,7 @@ tasks:
     description: "Verify production Rust library and binary targets compile without dev-dependency feature unification."
     command: "cargo check --locked --workspace --lib --bins --keep-going"
     deps:
-      - "rust-clippy-prep"
+      - "tauri-resource-stubs"
     inputs:
       - "@group(rustSources)"
       - "moon.yml"
@@ -425,7 +415,7 @@ tasks:
     description: "Run single-pass workspace Clippy across all targets with warnings denied."
     command: "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings"
     deps:
-      - "rust-clippy-prep"
+      - "tauri-resource-stubs"
     inputs:
       - "@group(rustSources)"
       - "moon.yml"
@@ -462,7 +452,7 @@ tasks:
     description: "Regenerate TypeScript bindings in `packages/contracts` from Rust single source via tauri-specta v2."
     command: "cargo test --locked -p pamu --lib export_contracts"
     deps:
-      - "rust-clippy-prep"
+      - "tauri-resource-stubs"
     inputs:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -518,8 +508,8 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  ci:
-    description: "Run the full workspace verification pipeline (static, contracts, TS, and Rust)."
+  check-all:
+    description: "Run the full workspace verification pipeline (static, automation, contracts, TS, and Rust)."
     command: "noop"
     deps:
       - "lint"
@@ -530,8 +520,7 @@ tasks:
       - "js-audit"
       - "repo-invariants"
       - "check-ipc-coverage"
-      - "workflow-lint"
-      - "script-lint"
+      - "automation-lint"
       - "rust-fmt"
       - "rust-deps"
       - "contracts-check"

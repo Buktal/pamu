@@ -93,7 +93,7 @@ describe("workflows, packaging config, and release docs invariants", () => {
 
     for (const workflowName of [
       "ci.yml",
-      "ci-image.yml",
+      "container-images.yml",
       "desktop-packages.yml",
       "release.yml",
     ]) {
@@ -535,9 +535,9 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(contractsStep?.if).not.toContain(
       "steps.nextest.outcome == 'success'",
     );
-    const platformTestsStep = ciWorkflow.jobs["rust-cross-clippy"]?.steps?.find(
-      (step) => step.run?.includes("cargo test --locked --lib"),
-    );
+    const platformTestsStep = ciWorkflow.jobs[
+      "rust-platform-checks"
+    ]?.steps?.find((step) => step.run?.includes("cargo test --locked --lib"));
     expect(platformTestsStep?.if).toBeUndefined();
     expect(platformTestsStep?.run).toContain("pamu-platform");
     expect(platformTestsStep?.run).toContain("pamu-provider-api");

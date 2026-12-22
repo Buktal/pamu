@@ -1,0 +1,9 @@
+id: tsx-no-test-hooks
+valid:
+  - |
+    export const Panel = () => <div data-testid="panel" />;
+invalid:
+  - |
+    export const __testRenderPanel = () => <div />;
+  - |
+    export function getStateForTesting() { return 1; }

@@ -86,7 +86,7 @@ PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
    - [apps/desktop/package.json](../../apps/desktop/package.json)
    - [apps/desktop/src-tauri/tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json)
    - [apps/desktop/src-tauri/Cargo.toml](../../apps/desktop/src-tauri/Cargo.toml)
-2. 确认 `bun run check:ci` 全绿且 [desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 四平台打包冒烟通过。
+2. 确认 `bun run check:all` 全绿且 [desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 四平台打包冒烟通过。
 3. 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)：
    - 推荐先通过 `workflow_dispatch` 传入 `tag: vX.Y.Z` 与 `draft: true` 生成草稿 Release 核验；
    - 或直接推送 annotated tag：
