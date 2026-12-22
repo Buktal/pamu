@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::{
     RuntimeCoreError, RuntimeError, diagnostics,
     model::{
-        MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAuthStatus, ProviderSettings,
-        ProviderStatus, Workspace,
+        MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAuthStatus, ProviderLaunchSpec,
+        ProviderStatus, ResolvedProviderLaunch, Workspace,
     },
     storage::StoredWorkspace,
     support::now_epoch_millis,
@@ -24,12 +24,12 @@ impl AgentRuntime {
     /// Resolves `instance_id` via the runtime instance resolver and probes its availability, auth, and capabilities.
     pub async fn probe_instance(&self, instance_id: &str) -> Result<ProviderStatus, RuntimeError> {
         let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
-        self.probe_resolved(resolved.runtime_settings).await
+        self.probe_resolved(resolved.runtime_launch).await
     }
 
     /// Preserves the probe result and attaches a diagnostic identifier to an unavailable provider.
-    pub async fn probe(&self, settings: ProviderSettings) -> Result<ProviderStatus, RuntimeError> {
-        let effective = self.hydrate_settings_if_resolved(settings)?;
+    pub async fn probe(&self, spec: ProviderLaunchSpec) -> Result<ProviderStatus, RuntimeError> {
+        let effective = self.hydrate_launch_if_resolved(spec)?;
         self.probe_resolved(effective).await
     }
 
@@ -41,14 +41,14 @@ impl AgentRuntime {
         method_id: &str,
     ) -> Result<ProviderAuthStatus, RuntimeError> {
         let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
-        let secret_values = resolved.runtime_settings.runtime.secret_values.clone();
-        let adapter = self.provider(&resolved.runtime_settings.provider)?;
+        let secret_values = resolved.runtime_launch.runtime.secret_values.clone();
+        let adapter = self.provider(&resolved.runtime_launch.spec.provider)?;
         let _fg = self
             .inner
             .probe_coordinator
-            .begin_foreground(resolved.runtime_settings.effective_instance_id());
+            .begin_foreground(resolved.runtime_launch.effective_instance_id());
         match adapter
-            .authenticate(method_id.trim().to_string(), resolved.runtime_settings)
+            .authenticate(method_id.trim().to_string(), resolved.runtime_launch)
             .await
         {
             Ok(auth) => {
@@ -56,7 +56,8 @@ impl AgentRuntime {
                 Ok(auth)
             }
             Err(err) => {
-                let scrubbed = crate::redaction::redact_secrets_with_values(&err, &secret_values);
+                let scrubbed =
+                    crate::redaction::redact_secrets_with_values(&err.to_string(), &secret_values);
                 Err(RuntimeError::Core(RuntimeCoreError::ProviderAuthFailed(
                     scrubbed,
                 )))
@@ -64,14 +65,14 @@ impl AgentRuntime {
         }
     }
 
-    /// Probes an adapter using already-hydrated runtime settings, respecting foreground startup
-    /// preemption and scrubbing any active secret values from errors.
+    /// Probes an adapter using an already-hydrated `ResolvedProviderLaunch`, respecting foreground
+    /// startup preemption and scrubbing any active secret values from errors.
     async fn probe_resolved(
         &self,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> Result<ProviderStatus, RuntimeError> {
-        let instance_key = settings.effective_instance_id().to_string();
-        let fingerprint = effective_config_fingerprint(&settings);
+        let instance_key = launch.effective_instance_id().to_string();
+        let fingerprint = effective_config_fingerprint(&launch);
         let Some(mut ticket) = self
             .inner
             .probe_coordinator
@@ -83,10 +84,10 @@ impl AgentRuntime {
             ));
         };
 
-        let secret_values = settings.runtime.secret_values.clone();
-        let settings_for_quota = settings.clone();
-        let provider = self.provider(&settings.provider)?;
-        let probe_fut = provider.probe(settings);
+        let secret_values = launch.runtime.secret_values.clone();
+        let launch_for_quota = launch.clone();
+        let provider = self.provider(&launch.spec.provider)?;
+        let probe_fut = provider.probe(launch);
         let mut was_preempted = false;
         let mut status = tokio::select! {
             biased;
@@ -103,7 +104,7 @@ impl AgentRuntime {
             return Ok(status);
         }
         if matches!(status, ProviderStatus::Available { .. }) {
-            let quota_fut = provider.refresh_quota_windows(settings_for_quota);
+            let quota_fut = provider.refresh_quota_windows(launch_for_quota);
             let refreshed = tokio::select! {
                 biased;
                 _ = ticket.preempted() => None,
@@ -150,13 +151,13 @@ impl AgentRuntime {
         Ok(status)
     }
 
-    /// Returns previously probe-negotiated or live-session capabilities for `settings` when config matches.
+    /// Returns previously probe-negotiated or live-session capabilities for `launch` when config matches.
     pub(in crate::runtime) fn cached_probe_capabilities(
         &self,
-        settings: &ProviderSettings,
+        launch: &ResolvedProviderLaunch,
     ) -> Option<ProviderCapabilities> {
-        let instance_key = settings.effective_instance_id();
-        let expected_fingerprint = effective_config_fingerprint(settings);
+        let instance_key = launch.effective_instance_id();
+        let expected_fingerprint = effective_config_fingerprint(launch);
         let probes = self.inner.instance_probes.read().expect("lock poisoned");
         let entry = probes.get(instance_key)?;
         if entry.config_fingerprint != expected_fingerprint {
@@ -171,14 +172,14 @@ impl AgentRuntime {
         &self,
         state: &State,
         thread_id: Uuid,
-        runtime_settings: &ProviderSettings,
+        runtime_launch: &ResolvedProviderLaunch,
         provider: &dyn ProviderAdapter,
     ) -> ProviderCapabilities {
         state
             .connections
             .get(&thread_id)
             .and_then(|conn| conn.negotiated_capabilities)
-            .or_else(|| self.cached_probe_capabilities(runtime_settings))
+            .or_else(|| self.cached_probe_capabilities(runtime_launch))
             .unwrap_or_else(|| provider.description().capabilities)
     }
 
@@ -297,11 +298,11 @@ impl RuntimeInner {
     /// Updates cached negotiated capabilities when a live connection completes handshake or refinement.
     pub(in crate::runtime) fn record_negotiated_probe_capabilities(
         &self,
-        settings: &ProviderSettings,
+        launch: &ResolvedProviderLaunch,
         capabilities: ProviderCapabilities,
     ) {
-        let instance_key = settings.effective_instance_id().to_string();
-        let fingerprint = effective_config_fingerprint(settings);
+        let instance_key = launch.effective_instance_id().to_string();
+        let fingerprint = effective_config_fingerprint(launch);
         let mut probes = self.instance_probes.write().expect("lock poisoned");
         if let Some(existing) = probes.get_mut(&instance_key) {
             existing.capabilities = Some(capabilities);

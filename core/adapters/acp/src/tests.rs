@@ -3,7 +3,9 @@
 #![allow(clippy::too_many_lines)]
 
 mod catalog {
-    use pamu_provider_api::{AcpInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderSettings};
+    use pamu_provider_api::{
+        AcpInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderLaunchSpec,
+    };
 
     use crate::catalog::*;
 
@@ -19,7 +21,7 @@ mod catalog {
             default_effort: Some("high".into()),
             context_window: None,
         }];
-        let settings = ProviderSettings {
+        let settings = ProviderLaunchSpec {
             provider: "acp".into(),
             driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
                 custom_models: vec![
@@ -30,7 +32,7 @@ mod catalog {
                 ],
                 ..AcpInstanceConfig::default()
             })),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
 
         merge_generic_acp_custom_models(&mut models, &settings, false);
@@ -294,22 +296,26 @@ mod policy {
                     id: "srv-http".into(),
                     name: "linear".into(),
                     enabled: true,
-                    transport: HydratedExternalMcpTransport::StreamableHttp {
-                        url: "https://mcp.linear.app/mcp".into(),
-                        headers: vec![("X-Org".into(), "acme".into())],
-                        bearer_token: Some("lin_tok".into()),
-                    },
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.linear.app/mcp".into(),
+                            headers: vec![("X-Org".into(), "acme".into())],
+                            bearer_token: Some("lin_tok".into()),
+                        },
+                    ),
                     secret_values: vec!["lin_tok".into()],
                 },
                 ResolvedExternalMcpServer {
                     id: "srv-sse".into(),
                     name: "legacy-sse".into(),
                     enabled: true,
-                    transport: HydratedExternalMcpTransport::Sse {
-                        url: "https://sse.example.com/events".into(),
-                        headers: Vec::new(),
-                        bearer_token: None,
-                    },
+                    transport: HydratedExternalMcpTransport::Sse(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "https://sse.example.com/events".into(),
+                            headers: Vec::new(),
+                            bearer_token: None,
+                        },
+                    ),
                     secret_values: Vec::new(),
                 },
             ],

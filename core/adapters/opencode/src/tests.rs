@@ -82,11 +82,12 @@ fn projects_child_parent_id_sse_and_bubbled_interaction_origin() {
 #[test]
 fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
     use pamu_provider_api::{
-        HydratedExternalMcpTransport, ProviderSettings, ResolvedExternalMcpServer,
+        HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
+        ResolvedExternalMcpServer, ResolvedProviderLaunch,
     };
     use std::path::PathBuf;
 
-    let settings = ProviderSettings::new("opencode");
+    let settings = ResolvedProviderLaunch::new("opencode");
     let exe = PathBuf::from("/usr/local/bin/opencode");
     let ws_a = PathBuf::from("/tmp/ws-a");
     let ws_b = PathBuf::from("/tmp/ws-b");
@@ -158,11 +159,13 @@ fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
         id: "u2".into(),
         name: "linear".into(),
         enabled: true,
-        transport: HydratedExternalMcpTransport::StreamableHttp {
-            url: "https://mcp.linear.app/mcp".into(),
-            headers: vec![("X-Org".into(), "acme".into())],
-            bearer_token: Some("lin_tok".into()),
-        },
+        transport: HydratedExternalMcpTransport::StreamableHttp(
+            HydratedExternalMcpRemoteTransport {
+                url: "https://mcp.linear.app/mcp".into(),
+                headers: vec![("X-Org".into(), "acme".into())],
+                bearer_token: Some("lin_tok".into()),
+            },
+        ),
         secret_values: vec!["lin_tok".into()],
     };
     let remote_payload = crate::session::mcp::build_opencode_mcp_payload(&remote_srv);
@@ -223,7 +226,7 @@ fn opencode_step_usage_preserves_disjoint_reasoning_ignores_zero_cost_and_extrac
 #[test]
 fn opencode_auth_probe_detects_remote_providers_and_local_env_or_auth_json() {
     use pamu_adapter_support::auth::inspect_local_api_or_auth_json;
-    use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
+    use pamu_provider_api::{ProviderAuthStatus, ResolvedProviderLaunch};
 
     assert_eq!(
         crate::http::parse_remote_provider_auth(&json!({ "connected": ["anthropic", "openai"] })),
@@ -266,7 +269,7 @@ fn opencode_auth_probe_detects_remote_providers_and_local_env_or_auth_json() {
         }
     );
 
-    let mut settings = ProviderSettings::new("opencode");
+    let mut settings = ResolvedProviderLaunch::new("opencode");
     settings.runtime.environment = vec![("DEEPSEEK_API_KEY".into(), "sk-ds".into())];
     assert_eq!(
         crate::local_server::inspect_local_auth(&settings),
@@ -398,7 +401,7 @@ fn enforces_opencode_policy_symlinks_context_usage_and_child_block_key() {
 fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics() {
     use std::{collections::HashMap, sync::Weak, time::Duration};
 
-    use pamu_provider_api::ProviderSettings;
+    use pamu_provider_api::ResolvedProviderLaunch;
 
     use crate::{
         local_server::{LocalServer, build_server_key, prune_expired_servers},
@@ -407,7 +410,7 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
     };
 
     // 1. Expired Weak entries in LocalServers are removed when pruning.
-    let settings = ProviderSettings::new("opencode");
+    let settings = ResolvedProviderLaunch::new("opencode");
     let key_expired = build_server_key(
         &settings,
         std::path::PathBuf::from("/usr/local/bin/opencode"),

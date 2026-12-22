@@ -18,7 +18,7 @@ pub use pamu_agent_runtime::host_contracts::{
 };
 use pamu_agent_runtime::{
     AgentRuntime,
-    model::{ProviderDriverKind, ProviderSettings},
+    model::{ProviderDriverKind, ProviderLaunchSpec},
 };
 use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
@@ -73,13 +73,13 @@ fn collect_codex_targets(settings: &SettingsStore) -> Vec<(String, PathBuf)> {
         .into_values()
         .filter(|inst| inst.enabled && inst.driver == ProviderDriverKind::Codex)
         .filter_map(|inst| {
-            let provider_settings = ProviderSettings {
+            let launch_spec = ProviderLaunchSpec {
                 provider: "codex".into(),
                 instance_id: Some(inst.id.clone()),
                 driver_config: Some(inst.config),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             };
-            let auth_path = resolve_codex_auth_file_path(&provider_settings)?;
+            let auth_path = resolve_codex_auth_file_path(&launch_spec)?;
             Some((inst.id, auth_path))
         })
         .collect()

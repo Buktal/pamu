@@ -10,8 +10,8 @@ use crate::{
     RuntimeError,
     error::SessionOpsError,
     model::{
-        ContextUsage, PermissionMode, ProviderAccentColor, ProviderDriverConfig, ProviderSettings,
-        ResolvedRuntimeContext, Thread,
+        ContextUsage, PermissionMode, ProviderAccentColor, ProviderDriverConfig,
+        ProviderLaunchSpec, Thread,
     },
     workspace::{CanonicalWorkspace, normalize_identity_key},
 };
@@ -387,7 +387,7 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
             .get::<_, Option<String>>("worktree_branch")?
             .filter(|value| !value.trim().is_empty()),
         execution_root_available: true,
-        provider: ProviderSettings {
+        provider: ProviderLaunchSpec {
             provider: provider_id,
             instance_id: Some(instance_id.clone()),
             executable_path: row
@@ -395,7 +395,6 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
                 .map(Into::into),
             server_url: row.get("server_url")?,
             driver_config,
-            runtime: ResolvedRuntimeContext::default(),
         },
         instance_id,
         instance_display_name: row.get("instance_display_name")?,

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     error::RuntimeCoreError,
-    model::{ContextUsage, ProviderAccentColor, ProviderSettings, Thread},
+    model::{ContextUsage, ProviderAccentColor, ProviderLaunchSpec, Thread},
     session_ops::{ContextHandoffStrategy, ThreadContextHandoffRecord},
     storage::{Store, advance_thread_seq_preserving_recency},
 };
@@ -36,7 +36,7 @@ pub(crate) struct ApplyProviderSwitchInput<'a> {
     pub target_instance_id: &'a str,
     pub target_display_name: &'a str,
     pub target_accent_color: Option<ProviderAccentColor>,
-    pub target_settings: &'a ProviderSettings,
+    pub target_settings: &'a ProviderLaunchSpec,
     pub target_model_id: Option<&'a str>,
     pub target_reasoning_effort: Option<&'a str>,
     pub strategy: ContextHandoffStrategy,

@@ -16,8 +16,9 @@ use pamu_adapter_antigravity as antigravity;
 use pamu_agent_runtime::{AgentRuntime, model::CreateThread};
 use pamu_provider_api::{
     AntigravityAuthMethod, AntigravityInstanceConfig, PermissionMode, ProviderAdapter,
-    ProviderAuthStatus, ProviderDriverConfig, ProviderSettings, ProviderStatus,
-    ProviderUnavailableKind, ResolvedProviderInstance, ResolvedRuntimeContext, TurnStatus,
+    ProviderAuthStatus, ProviderDriverConfig, ProviderLaunchSpec, ProviderStatus,
+    ProviderUnavailableKind, ResolvedProviderInstance, ResolvedProviderLaunch,
+    ResolvedRuntimeContext, TurnStatus,
 };
 use pamu_runtime_testing::{MapInstanceResolver, send_complete};
 use uuid::Uuid;
@@ -39,16 +40,19 @@ async fn antigravity_probe_uses_fingerprint_disk_cache_without_respawning() {
     let exe = copy_agy_fixture(dir.path(), "agy-cached.js");
     let counter_file = dir.path().join("version-spawns.log");
 
-    let settings = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some("antigravity".into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::GeminiApiKey,
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+    let settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("antigravity".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.clone()),
             api_key: Some("AIza-fixture-key".into()),
@@ -58,7 +62,6 @@ async fn antigravity_probe_uses_fingerprint_disk_cache_without_respawning() {
             )],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
     let adapter = antigravity::adapter();
@@ -131,42 +134,46 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
     let exe = copy_agy_fixture(dir.path(), "agy-multi.js");
     let database = dir.path().join("runtime.sqlite3");
 
-    let personal_settings = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some("agy-personal".into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::OauthPersonal,
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+    let personal_settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-personal".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::OauthPersonal,
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.clone()),
             environment: vec![("AGY_CUSTOM_TAG".into(), "personal-tag".into())],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
-    let business_settings = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some("agy-business".into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::OauthBusiness,
-                gcp_project: Some("acme-prod-123".into()),
-                gcp_location: Some("us-central1".into()),
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+    let business_settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-business".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::OauthBusiness,
+                    gcp_project: Some("acme-prod-123".into()),
+                    gcp_location: Some("us-central1".into()),
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.clone()),
             environment: vec![("AGY_CUSTOM_TAG".into(), "business-tag".into())],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
     let mut instances = std::collections::HashMap::new();
@@ -177,8 +184,8 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
             display_name: "Antigravity Personal".into(),
             accent_color: None,
             enabled: true,
-            sanitized_settings: personal_settings.sanitized(),
-            runtime_settings: personal_settings,
+            sanitized_spec: personal_settings.spec.clone(),
+            runtime_launch: personal_settings,
         },
     );
     instances.insert(
@@ -188,8 +195,8 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
             display_name: "Antigravity Business".into(),
             accent_color: None,
             enabled: true,
-            sanitized_settings: business_settings.sanitized(),
-            runtime_settings: business_settings,
+            sanitized_spec: business_settings.spec.clone(),
+            runtime_launch: business_settings,
         },
     );
 
@@ -208,7 +215,7 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("antigravity"),
+            provider: ProviderLaunchSpec::new("antigravity"),
             instance_id: Some("agy-personal".into()),
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -224,7 +231,7 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("antigravity"),
+            provider: ProviderLaunchSpec::new("antigravity"),
             instance_id: Some("agy-business".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
@@ -329,23 +336,25 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
     fs::create_dir_all(&workspace).unwrap();
     let exe = copy_agy_fixture(dir.path(), "agy-catalog.js");
 
-    let settings = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some("agy-cat".into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::GeminiApiKey,
-                custom_models: vec!["gemini-custom-preview".into()],
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+    let settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-cat".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    custom_models: vec!["gemini-custom-preview".into()],
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.clone()),
             api_key: Some("AIza-cat-key".into()),
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
     let catalog = antigravity::adapter()
@@ -422,8 +431,8 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
             display_name: "Antigravity Cat".into(),
             accent_color: None,
             enabled: true,
-            sanitized_settings: ro_settings.sanitized(),
-            runtime_settings: ro_settings,
+            sanitized_spec: ro_settings.spec.clone(),
+            runtime_launch: ro_settings,
         },
     );
     let runtime = AgentRuntime::open_with_resolver(
@@ -438,7 +447,7 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("antigravity"),
+            provider: ProviderLaunchSpec::new("antigravity"),
             instance_id: Some("agy-cat".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
@@ -477,22 +486,24 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
     let exe = copy_agy_fixture(dir.path(), "agy-auth.js");
     let controller = AntigravityAuthController::default();
 
-    let personal = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some("agy-login".into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::OauthPersonal,
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+    let personal = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-login".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::OauthPersonal,
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.clone()),
             environment: vec![("AGY_LOGIN_EMAIL".into(), "dev@google.example".into())],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
     // 1. Before login: probe reports Unauthenticated.
@@ -609,18 +620,21 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
     // 7. Agent Platform auth checks ADC credentials (Authenticated when valid, Unknown when explicit ADC path is missing).
     let adc_path = dir.path().join("vertex-adc.json");
     std::fs::write(&adc_path, r#"{"type":"authorized_user"}"#).unwrap();
-    let vertex_valid_settings = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some("agy-vertex".into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::AgentPlatform,
-                gcp_project: Some("vertex-proj".into()),
-                gcp_location: Some("europe-west4".into()),
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+    let vertex_valid_settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-vertex".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::AgentPlatform,
+                    gcp_project: Some("vertex-proj".into()),
+                    gcp_location: Some("europe-west4".into()),
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.clone()),
             environment: vec![(
@@ -629,7 +643,6 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
             )],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
     let vertex_status = antigravity::adapter().probe(vertex_valid_settings).await;
     match vertex_status {
@@ -646,18 +659,21 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
     }
 
     let missing_adc = dir.path().join("missing-adc.json");
-    let vertex_missing_adc = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some("agy-vertex".into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::AgentPlatform,
-                gcp_project: Some("vertex-proj".into()),
-                gcp_location: Some("europe-west4".into()),
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+    let vertex_missing_adc = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-vertex".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::AgentPlatform,
+                    gcp_project: Some("vertex-proj".into()),
+                    gcp_location: Some("europe-west4".into()),
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir),
             environment: vec![(
@@ -666,7 +682,6 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
             )],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
     match antigravity::adapter().probe(vertex_missing_adc).await {
         ProviderStatus::Available { auth, .. } => {
@@ -684,11 +699,11 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
 async fn reports_invalid_antigravity_path_as_unavailable() {
     let dir = tempfile::tempdir().unwrap();
     let status = antigravity::adapter()
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "antigravity".into(),
             executable_path: Some(dir.path().join("missing-agy.exe")),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
 
     match status {
@@ -705,11 +720,11 @@ async fn reports_invalid_antigravity_path_as_unavailable() {
 async fn reports_launchable_antigravity_with_unknown_auth_status() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agy.js");
     let status = antigravity::adapter()
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "antigravity".into(),
             executable_path: Some(fixture),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
 
     match status {

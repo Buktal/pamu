@@ -18,7 +18,7 @@ use pamu_agent_runtime::{
     AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, RuntimeError,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, ThreadChange, TurnStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, ThreadChange, TurnStatus,
     },
 };
 use pamu_provider_api::{
@@ -89,7 +89,10 @@ impl ProviderAdapter for ControlledLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -102,7 +105,10 @@ impl ProviderAdapter for ControlledLeaseAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let started_order = Arc::clone(&self.started_order);
@@ -210,7 +216,7 @@ async fn create_thread_with_mode(
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("lease-fixture"),
+            provider: ProviderLaunchSpec::new("lease-fixture"),
             instance_id: None,
             permission_mode: Some(permission_mode),
             model_id: None,
@@ -588,7 +594,10 @@ impl ProviderAdapter for SlowTeardownLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -601,7 +610,10 @@ impl ProviderAdapter for SlowTeardownLeaseAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let started_tx = self.started_tx.clone();

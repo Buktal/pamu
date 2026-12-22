@@ -15,8 +15,9 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     ModelInfo, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver, ProviderSession,
-    ProviderSettings, ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
+    ProviderLaunchSpec, ProviderSession, ResolvedProviderInstance, ResolvedRuntimeContext,
+    SessionContext,
 };
 use tempfile::tempdir;
 use tokio::sync::{Notify, mpsc};
@@ -46,7 +47,10 @@ impl ProviderAdapter for PreemptionMockAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         let started = Arc::clone(&self.probe_started);
         let completed = Arc::clone(&self.probe_completed);
         let calls = Arc::clone(&self.probe_calls);
@@ -59,7 +63,10 @@ impl ProviderAdapter for PreemptionMockAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let entered = Arc::clone(&self.connect_entered);
         let release = Arc::clone(&self.release_connect);
         Box::pin(async move {
@@ -95,8 +102,8 @@ impl ProviderAdapter for PreemptionMockAdapter {
     fn list_catalog(
         &self,
         _workspace: std::path::PathBuf,
-        _settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, pamu_provider_api::ProviderError>> {
         let calls = Arc::clone(&self.catalog_calls);
         Box::pin(async move {
             calls.fetch_add(1, Ordering::SeqCst);
@@ -114,8 +121,8 @@ impl ProviderAdapter for PreemptionMockAdapter {
     fn authenticate(
         &self,
         method_id: String,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderAuthStatus, String>> {
+        settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderAuthStatus, pamu_provider_api::ProviderError>> {
         let fail_secret = Arc::clone(&self.auth_should_fail_with_secret);
         Box::pin(async move {
             if fail_secret.load(Ordering::SeqCst) {
@@ -125,7 +132,9 @@ impl ProviderAdapter for PreemptionMockAdapter {
                     .first()
                     .cloned()
                     .unwrap_or_default();
-                return Err(format!("upstream rejected token {leak}"));
+                return Err(pamu_provider_api::ProviderError::AuthFailed(format!(
+                    "upstream rejected token {leak}"
+                )));
             }
             Ok(ProviderAuthStatus::Authenticated {
                 label: Some(method_id),
@@ -140,25 +149,30 @@ struct SingleSecretResolver {
 }
 
 impl ProviderInstanceResolver for SingleSecretResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
-        let sanitized = ProviderSettings {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
+        let sanitized = ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some(instance_id.to_string()),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
-        let mut runtime_settings = sanitized.clone();
-        runtime_settings.runtime = ResolvedRuntimeContext {
-            environment: vec![("DEMO_KEY".into(), self.secret.clone())],
-            secret_values: vec![self.secret.clone()],
-            ..ResolvedRuntimeContext::default()
+        let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
+            spec: sanitized.clone(),
+            runtime: ResolvedRuntimeContext {
+                environment: vec![("DEMO_KEY".into(), self.secret.clone())],
+                secret_values: vec![self.secret.clone()],
+                ..ResolvedRuntimeContext::default()
+            },
         };
         Ok(ResolvedProviderInstance {
             instance_id: instance_id.to_string(),
             display_name: "Demo ACP".into(),
             accent_color: None,
             enabled: true,
-            sanitized_settings: sanitized,
-            runtime_settings,
+            sanitized_spec: sanitized,
+            runtime_launch,
         })
     }
 }
@@ -196,10 +210,10 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "acp".into(),
                 instance_id: Some("acp_demo".into()),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: Some("acp_demo".into()),
             permission_mode: Some(PermissionMode::ReadOnly),

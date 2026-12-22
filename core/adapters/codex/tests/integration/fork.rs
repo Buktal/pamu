@@ -7,13 +7,13 @@ use std::path::Path;
 use pamu_adapter_codex::CodexAdapter;
 use pamu_provider_api::{
     CodexInstanceConfig, ForkNativeSessionRequest, NativeSessionOpError, ProviderAdapter,
-    ProviderDriverConfig, ProviderSettings,
+    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Builds Codex fixture settings pointing at `tests/fixtures/codex.js`.
-fn codex_fixture_settings(home_path: &Path, shadow_home: Option<&Path>) -> ProviderSettings {
+fn codex_fixture_settings(home_path: &Path, shadow_home: Option<&Path>) -> ResolvedProviderLaunch {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
-    ProviderSettings {
+    ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "codex".into(),
         executable_path: Some(fixture.clone()),
         driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
@@ -22,8 +22,8 @@ fn codex_fixture_settings(home_path: &Path, shadow_home: Option<&Path>) -> Provi
             shadow_home_path: shadow_home.map(|p| p.to_string_lossy().into_owned()),
             ..CodexInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
-    }
+        ..ProviderLaunchSpec::default()
+    })
 }
 
 #[tokio::test]

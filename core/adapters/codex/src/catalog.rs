@@ -10,7 +10,7 @@ use tokio::time::timeout;
 use pamu_adapter_support::stdio::JsonProcess;
 use pamu_platform::process;
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderSettings, WorkspaceSessionTrustPolicy,
+    ModelInfo, ProviderCatalog, ProviderError, ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
 };
 
 use crate::{Peer, home, locate};
@@ -24,20 +24,20 @@ const MAX_MODEL_LIST_PAGES: usize = 10;
 /// Probes Codex's available models on demand using a short-lived `codex app-server` process.
 pub(crate) async fn run_list_catalog(
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
-    let path = locate(&settings)?;
-    let resolved_home = home::prepare_codex_home(&settings);
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let path = locate(&launch.spec)?;
+    let resolved_home = home::prepare_codex_home(&launch.spec);
     let trust_launch =
         home::build_codex_trust_launch(&workspace, &WorkspaceSessionTrustPolicy::default());
-    let mut command = process::cli_command(&path)?;
+    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
     command
         .args(&resolved_home.extra_args)
         .args(&trust_launch.args)
         .arg("app-server")
         .current_dir(&workspace);
-    home::apply_codex_env(&mut command, &settings, &resolved_home);
-    let process = JsonProcess::spawn(command)?;
+    home::apply_codex_env(&mut command, &launch, &resolved_home);
+    let process = JsonProcess::spawn(command).map_err(ProviderError::ConnectionFailed)?;
     let mut peer = Peer::new(process);
 
     let result = timeout(CATALOG_PROBE_TIMEOUT, async {
@@ -53,8 +53,11 @@ pub(crate) async fn run_list_catalog(
             }),
             CATALOG_PROBE_TIMEOUT,
         )
-        .await?;
-        peer.send_frame(&json!({ "method": "initialized" })).await?;
+        .await
+        .map_err(ProviderError::Protocol)?;
+        peer.send_frame(&json!({ "method": "initialized" }))
+            .await
+            .map_err(ProviderError::Protocol)?;
 
         let mut models = Vec::new();
         let mut cursor: Option<String> = None;
@@ -65,7 +68,8 @@ pub(crate) async fn run_list_catalog(
             };
             let page = peer
                 .call_within("model/list", params, CATALOG_PROBE_TIMEOUT)
-                .await?;
+                .await
+                .map_err(ProviderError::Protocol)?;
             let (page_models, next_cursor) = parse_model_list_page(&page);
             models.extend(page_models);
             match next_cursor {
@@ -73,8 +77,8 @@ pub(crate) async fn run_list_catalog(
                 _ => break,
             }
         }
-        home::merge_custom_models(&mut models, home::custom_models(&settings));
-        Ok::<ProviderCatalog, String>(ProviderCatalog {
+        home::merge_custom_models(&mut models, home::custom_models(&launch.spec));
+        Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
             models,
             // Codex does not expose native interactive slash commands; do not fabricate unsupported commands.
             slash_commands: Vec::new(),
@@ -86,7 +90,9 @@ pub(crate) async fn run_list_catalog(
 
     match result {
         Ok(inner) => inner,
-        Err(_) => Err("Codex 模型目录查询超时".into()),
+        Err(_) => Err(ProviderError::ConnectionFailed(
+            "Codex 模型目录查询超时".into(),
+        )),
     }
 }
 

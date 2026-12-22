@@ -15,7 +15,7 @@ use pamu_platform::process;
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, PermissionMode,
-    ProviderSettings,
+    ResolvedProviderLaunch,
 };
 
 use crate::{Peer, fork::classify_codex_rpc_error, home, locate};
@@ -26,9 +26,9 @@ const CODEX_SESSIONS_TIMEOUT: Duration = Duration::from_secs(25);
 /// Lists discoverable top-level Codex native threads via `codex app-server` `thread/list`.
 pub(crate) async fn run_list_native_sessions(
     request: NativeSessionListRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
-    let mut peer = spawn_codex_peer(request.workspace.as_deref(), &settings)?;
+    let mut peer = spawn_codex_peer(request.workspace.as_deref(), &launch)?;
 
     let outcome = timeout(CODEX_SESSIONS_TIMEOUT, async {
         initialize_peer(&mut peer).await?;
@@ -120,7 +120,7 @@ pub(crate) async fn run_list_native_sessions(
 pub(crate) async fn run_read_native_session_history(
     native_session: String,
     workspace: Option<PathBuf>,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let thread_id = native_session.trim().to_string();
     if thread_id.is_empty() {
@@ -129,7 +129,7 @@ pub(crate) async fn run_read_native_session_history(
         ));
     }
 
-    let mut peer = spawn_codex_peer(workspace.as_deref(), &settings)?;
+    let mut peer = spawn_codex_peer(workspace.as_deref(), &launch)?;
 
     let outcome = timeout(CODEX_SESSIONS_TIMEOUT, async {
         initialize_peer(&mut peer).await?;
@@ -196,10 +196,10 @@ pub(crate) async fn run_read_native_session_history(
 /// Spawns one short-lived `codex app-server` JSON-RPC peer.
 fn spawn_codex_peer(
     workspace: Option<&std::path::Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<Peer, NativeSessionOpError> {
-    let path = locate(settings).map_err(|err| NativeSessionOpError::Io(err.message))?;
-    let resolved_home = home::prepare_codex_home(settings);
+    let path = locate(&launch.spec).map_err(|err| NativeSessionOpError::Io(err.message))?;
+    let resolved_home = home::prepare_codex_home(&launch.spec);
     let mut command = process::cli_command(&path).map_err(NativeSessionOpError::Io)?;
     command.args(&resolved_home.extra_args);
     if let Some(dir) = workspace.filter(|p| p.is_dir()) {
@@ -213,7 +213,7 @@ fn spawn_codex_peer(
     } else {
         command.arg("app-server");
     }
-    home::apply_codex_env(&mut command, settings, &resolved_home);
+    home::apply_codex_env(&mut command, launch, &resolved_home);
     let proc = JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?;
     Ok(Peer::new(proc))
 }

@@ -6,7 +6,7 @@ mod auth {
     use std::{process::Stdio, time::Duration};
 
     use pamu_platform::process::ManagedChild;
-    use pamu_provider_api::ProviderSettings;
+    use pamu_provider_api::ResolvedProviderLaunch;
     use tokio::sync::{mpsc, oneshot};
 
     use crate::auth::*;
@@ -63,7 +63,7 @@ mod auth {
         let child = ManagedChild::spawn(command).unwrap();
         let (_cancel_tx, cancel_rx) = oneshot::channel();
         let (tx, mut rx) = mpsc::channel(16);
-        let settings = ProviderSettings::new("antigravity");
+        let settings = ResolvedProviderLaunch::new("antigravity");
 
         let started_at = std::time::Instant::now();
         let handle = tokio::spawn(run_login_task(
@@ -146,8 +146,8 @@ mod env {
     use std::path::Path;
 
     use pamu_provider_api::{
-        AntigravityAuthMethod, AntigravityInstanceConfig, ProviderDriverConfig, ProviderSettings,
-        ResolvedRuntimeContext,
+        AntigravityAuthMethod, AntigravityInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec,
+        ResolvedProviderLaunch, ResolvedRuntimeContext,
     };
 
     use crate::env::*;
@@ -159,7 +159,7 @@ mod env {
         let temp = Path::new("/tmp/run-1");
 
         // 1. oauth-personal injects SSH_CONNECTION + AGY_ACP_FORCE_FILE_STORAGE.
-        let personal = ProviderSettings {
+        let personal = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "antigravity".into(),
             driver_config: Some(ProviderDriverConfig::Antigravity(
                 AntigravityInstanceConfig {
@@ -167,8 +167,8 @@ mod env {
                     ..AntigravityInstanceConfig::default()
                 },
             )),
-            ..ProviderSettings::default()
-        };
+            ..ProviderLaunchSpec::default()
+        });
         let (remove, set) = build_antigravity_env(&personal, profile, temp);
         assert!(remove.iter().any(|k| k == "GEMINI_API_KEY"));
         assert!(remove.iter().any(|k| k == "ELECTRON_RUN_AS_NODE"));
@@ -182,21 +182,23 @@ mod env {
         );
 
         // 2. agent-platform injects GOOGLE_API_KEY + Vertex AI vars.
-        let platform = ProviderSettings {
-            provider: "antigravity".into(),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    auth_method: AntigravityAuthMethod::AgentPlatform,
-                    gcp_project: Some("proj-x".into()),
-                    gcp_location: Some("us-east1".into()),
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+        let platform = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "antigravity".into(),
+                driver_config: Some(ProviderDriverConfig::Antigravity(
+                    AntigravityInstanceConfig {
+                        auth_method: AntigravityAuthMethod::AgentPlatform,
+                        gcp_project: Some("proj-x".into()),
+                        gcp_location: Some("us-east1".into()),
+                        ..AntigravityInstanceConfig::default()
+                    },
+                )),
+                ..ProviderLaunchSpec::default()
+            },
             runtime: ResolvedRuntimeContext {
                 api_key: Some("key-platform".into()),
                 ..ResolvedRuntimeContext::default()
             },
-            ..ProviderSettings::default()
         };
         let (rem_platform_key, set_platform) = build_antigravity_env(&platform, profile, temp);
         assert!(
@@ -353,8 +355,8 @@ mod catalog_cache {
     use pamu_adapter_acp::flavor::AcpFlavor;
     use pamu_provider_api::{
         AntigravityAuthMethod, AntigravityInstanceConfig, ModelInfo, ProviderCatalog,
-        ProviderDriverConfig, ProviderSettings, ResolvedRuntimeContext, SlashCommandInfo,
-        SlashCommandSource,
+        ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch, ResolvedRuntimeContext,
+        SlashCommandInfo, SlashCommandSource,
     };
 
     use crate::{
@@ -367,21 +369,23 @@ mod catalog_cache {
     #[test]
     fn hydrates_disk_catalog_cache_preserves_effort_and_ignores_empty_updates() {
         let dir = tempfile::tempdir().unwrap();
-        let settings = ProviderSettings {
-            provider: "antigravity".into(),
-            instance_id: Some("agy-cache-test".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    auth_method: AntigravityAuthMethod::OauthPersonal,
-                    custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+        let settings = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "antigravity".into(),
+                instance_id: Some("agy-cache-test".into()),
+                driver_config: Some(ProviderDriverConfig::Antigravity(
+                    AntigravityInstanceConfig {
+                        auth_method: AntigravityAuthMethod::OauthPersonal,
+                        custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
+                        ..AntigravityInstanceConfig::default()
+                    },
+                )),
+                ..ProviderLaunchSpec::default()
+            },
             runtime: ResolvedRuntimeContext {
                 data_dir: Some(dir.path().to_path_buf()),
                 ..ResolvedRuntimeContext::default()
             },
-            ..ProviderSettings::default()
         };
         let profile_dir = resolve_profile_dir(&settings);
         fs::create_dir_all(&profile_dir).unwrap();
@@ -430,7 +434,7 @@ mod catalog_cache {
 
         // Switching auth method must not read stale cache from a different auth method.
         let mut business_settings = settings.clone();
-        business_settings.driver_config = Some(ProviderDriverConfig::Antigravity(
+        business_settings.spec.driver_config = Some(ProviderDriverConfig::Antigravity(
             AntigravityInstanceConfig {
                 auth_method: AntigravityAuthMethod::OauthBusiness,
                 ..AntigravityInstanceConfig::default()

@@ -1,6 +1,6 @@
 /**
  * Pure provider driver capability baselines, accent dot class lookup, and secret-free
- * ProviderSettings projection shared across threads, workspace, and providers without
+ * ProviderLaunchSpec projection shared across threads, workspace, and providers without
  * importing business features or i18n.
  */
 import {
@@ -10,7 +10,7 @@ import {
   type ProviderCapabilities,
   type ProviderDriverKind,
   type ProviderInstanceConfig,
-  type ProviderSettings,
+  type ProviderLaunchSpec,
 } from "@pamu/contracts";
 import { getInstanceExecutablePath } from "@/agent/shell";
 
@@ -58,10 +58,10 @@ export function resolveAccentDotClass(
   );
 }
 
-// Projects one configured ProviderInstanceConfig into secret-free ProviderSettings for runtime IPC.
+// Projects one configured ProviderInstanceConfig into secret-free ProviderLaunchSpec for runtime IPC.
 export function buildInstanceProviderSettings(
   instance: ProviderInstanceConfig,
-): ProviderSettings {
+): ProviderLaunchSpec {
   return {
     provider: instance.driver,
     instanceId: instance.id,

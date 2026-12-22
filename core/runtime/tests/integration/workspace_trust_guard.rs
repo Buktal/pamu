@@ -25,7 +25,7 @@ use pamu_agent_runtime::{
 use pamu_provider_api::{
     PermissionMode, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
     ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
-    ProviderSession, ProviderSettings, ProviderStatus, ResolvedProviderInstance, SessionContext,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance, SessionContext,
     TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use tokio::sync::mpsc;
@@ -64,13 +64,19 @@ impl ProviderAdapter for SpyTrustAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let observed = Arc::clone(&self.observed_policies);
         Box::pin(async move {
             observed.lock().unwrap().push(context.workspace_trust);
@@ -113,8 +119,11 @@ impl ProviderAdapter for SpyTrustAdapter {
 struct RemoteOpenCodeResolver;
 
 impl ProviderInstanceResolver for RemoteOpenCodeResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
-        let mut settings = ProviderSettings::new(if instance_id == "opencode-remote" {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
+        let mut settings = ProviderLaunchSpec::new(if instance_id == "opencode-remote" {
             "opencode"
         } else {
             instance_id
@@ -128,8 +137,8 @@ impl ProviderInstanceResolver for RemoteOpenCodeResolver {
             display_name: instance_id.to_string(),
             accent_color: Some(ProviderAccentColor::Blue),
             enabled: true,
-            sanitized_settings: settings.clone(),
-            runtime_settings: settings,
+            sanitized_spec: settings.clone(),
+            runtime_launch: pamu_provider_api::ResolvedProviderLaunch::from_spec(settings),
         })
     }
 }
@@ -286,7 +295,7 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
@@ -572,7 +581,7 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("antigravity"),
+            provider: ProviderLaunchSpec::new("antigravity"),
             instance_id: Some("antigravity".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,

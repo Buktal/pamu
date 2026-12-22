@@ -13,9 +13,9 @@ use std::{
 
 use agent_client_protocol::{Client, ConnectTo, Lines, v1::schema::SessionUpdate};
 use futures::{Sink, SinkExt, StreamExt, channel::mpsc};
-use pamu_adapter_support::stdio::{BoundedLineError, MAX_NDJSON_LINE_BYTES, read_bounded_line};
+use pamu_adapter_support::stdio::{BoundedLineError, BoundedLineReader, MAX_NDJSON_LINE_BYTES};
 use tokio::{
-    io::{AsyncWriteExt, BufReader},
+    io::AsyncWriteExt,
     process::{ChildStdin, ChildStdout},
 };
 
@@ -61,9 +61,9 @@ pub(crate) fn bridge_with_eof_flag(
     let (mut incoming_tx, incoming_rx) =
         mpsc::channel::<io::Result<String>>(ACP_TRANSPORT_CHANNEL_CAPACITY);
     tokio::spawn(async move {
-        let mut reader = BufReader::new(stdout);
+        let mut reader = BoundedLineReader::new(stdout, MAX_NDJSON_LINE_BYTES);
         let clean_eof = loop {
-            match read_bounded_line(&mut reader, MAX_NDJSON_LINE_BYTES).await {
+            match reader.next_line().await {
                 Ok(Some(line)) => {
                     if should_drop_unknown_session_update(&line) {
                         continue;

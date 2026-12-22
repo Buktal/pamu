@@ -29,8 +29,8 @@ use pamu_provider_api::{
     ExternalSessionLockStatus, ForkNativeSessionRequest, ForkNativeSessionResult,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
     ProviderAdapter, ProviderCatalog, ProviderCommand, ProviderDescription, ProviderDriverKind,
-    ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus,
-    SessionContext, WorkspaceSessionTrustPolicy,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    ResolvedProviderLaunch, SessionContext, WorkspaceSessionTrustPolicy,
 };
 
 pub struct ClaudeAdapter {
@@ -58,39 +58,37 @@ impl ProviderAdapter for ClaudeAdapter {
         }
     }
 
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         let bridge = self.bridge.clone();
-        Box::pin(async move { probe::run_probe(&bridge, settings).await })
+        Box::pin(async move { probe::run_probe(&bridge, launch).await })
     }
 
     fn list_catalog(
         &self,
         workspace: PathBuf,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
         let bridge = self.bridge.clone();
-        Box::pin(async move { run_catalog_probe(&bridge, workspace, settings).await })
+        Box::pin(async move { run_catalog_probe(&bridge, workspace, launch).await })
     }
 
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         let bridge = self.bridge.clone();
-        Box::pin(async move { fork::run_fork_native_session(&bridge, request, settings).await })
+        Box::pin(async move { fork::run_fork_native_session(&bridge, request, launch).await })
     }
 
     /// Lists discoverable Claude Code native sessions via bounded local pre-reads and SDK `listSessions`.
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
         let bridge = self.bridge.clone();
-        Box::pin(
-            async move { sessions::run_list_native_sessions(&bridge, request, settings).await },
-        )
+        Box::pin(async move { sessions::run_list_native_sessions(&bridge, request, launch).await })
     }
 
     /// Reads normalized read-only conversation history for one Claude native session.
@@ -98,11 +96,11 @@ impl ProviderAdapter for ClaudeAdapter {
         &self,
         native_session: String,
         workspace: Option<PathBuf>,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let bridge = self.bridge.clone();
         Box::pin(async move {
-            sessions::run_read_native_session_history(&bridge, native_session, workspace, settings)
+            sessions::run_read_native_session_history(&bridge, native_session, workspace, launch)
                 .await
         })
     }
@@ -112,40 +110,43 @@ impl ProviderAdapter for ClaudeAdapter {
         &self,
         native_session: String,
         _workspace: Option<PathBuf>,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
         Box::pin(async move {
             Ok(sessions::check_native_session_external_lock(
                 &native_session,
-                &settings,
+                &launch,
             ))
         })
     }
 
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
-        Some(env::continuation_identity(settings))
+    fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
+        Some(env::continuation_identity(launch))
     }
 
     /// Reads optional local `.claude.json` cached quota windows on explicit user refresh (zero polling).
     fn refresh_quota_windows(
         &self,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
-        Box::pin(async move { probe::read_cached_quota_windows(&settings) })
+        Box::pin(async move { probe::read_cached_quota_windows(&launch) })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         let bridge = self.bridge.clone();
         Box::pin(async move {
-            let paths = locate(&bridge, &context.settings).await?;
-            let trust_guard =
-                trust::materialize_restricted_settings_file(&context.workspace_trust)?;
+            let paths = locate(&bridge, &context.launch).await?;
+            let trust_guard = trust::materialize_restricted_settings_file(&context.workspace_trust)
+                .map_err(ProviderError::InvalidConfig)?;
             let mut command = process::command(&paths.node);
             command
                 .arg(bridge)
                 .arg(paths.claude)
                 .current_dir(context.workspace);
-            env::apply_claude_env(&mut command, &context.settings);
+            env::apply_claude_env(&mut command, &context.launch);
             command.env(
                 trust::CLAUDE_SETTING_SOURCES_ENV,
                 trust::setting_sources_env_value(&context.workspace_trust),
@@ -161,8 +162,9 @@ impl ProviderAdapter for ClaudeAdapter {
             }
             let mut bridge = JsonProcess::spawn_with_secrets(
                 command,
-                context.settings.runtime.secret_values.clone(),
-            )?;
+                context.launch.runtime.secret_values.clone(),
+            )
+            .map_err(ProviderError::ConnectionFailed)?;
             let mut init_frame = serde_json::json!({
                 "type": "initSession",
                 "permissionMode": context.permission_mode,
@@ -176,7 +178,7 @@ impl ProviderAdapter for ClaudeAdapter {
             }
             if let Err(err) = bridge.send(&init_frame).await {
                 bridge.close().await;
-                return Err(err);
+                return Err(ProviderError::Protocol(err));
             }
             let (session, input, output) = session::session_channels();
             tokio::spawn(run_bridge(bridge, input, output, trust_guard));
@@ -189,14 +191,15 @@ impl ProviderAdapter for ClaudeAdapter {
 async fn run_catalog_probe(
     bridge: &Path,
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
     let untrusted_policy = WorkspaceSessionTrustPolicy::default();
-    let trust_guard = trust::materialize_restricted_settings_file(&untrusted_policy)?;
+    let trust_guard = trust::materialize_restricted_settings_file(&untrusted_policy)
+        .map_err(ProviderError::InvalidConfig)?;
     let mut command =
-        sessions::build_bridge_command(bridge, "--catalog", Some(&workspace), &settings)
+        sessions::build_bridge_command(bridge, "--catalog", Some(&workspace), &launch)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| ProviderError::ConnectionFailed(err.to_string()))?;
     command.env(
         trust::CLAUDE_SETTING_SOURCES_ENV,
         trust::setting_sources_env_value(&untrusted_policy),
@@ -211,21 +214,24 @@ async fn run_catalog_probe(
         "Claude 模型目录查询超时",
     )
     .await
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| ProviderError::Protocol(err.to_string()))?;
     let mut catalog = match parsed.get("catalog") {
         Some(catalog_value) if !catalog_value.is_null() => {
-            serde_json::from_value::<ProviderCatalog>(catalog_value.clone())
-                .map_err(|_| "Claude 目录查询返回了无法解析的目录结构".to_string())?
+            serde_json::from_value::<ProviderCatalog>(catalog_value.clone()).map_err(|_| {
+                ProviderError::Protocol("Claude 目录查询返回了无法解析的目录结构".into())
+            })?
         }
         _ => ProviderCatalog::default(),
     };
-    env::merge_custom_models(&mut catalog.models, env::custom_models(&settings));
+    env::merge_custom_models(&mut catalog.models, env::custom_models(&launch));
     Ok(catalog)
 }
 
 /// Resolves the Claude CLI executable path from typed config, fallback `executable_path`, `PATH`, or `~/.local/bin`.
-pub(crate) fn resolve_claude_binary(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
-    let configured = env::configured_binary_path(settings);
+pub(crate) fn resolve_claude_binary(
+    launch: &ResolvedProviderLaunch,
+) -> Result<PathBuf, CliProbeError> {
+    let configured = env::configured_binary_path(launch);
     let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
     process::resolve_executable_with_fallbacks(
         "claude",
@@ -267,10 +273,13 @@ pub(crate) fn check_bridge_file(bridge: &Path) -> Result<(), String> {
 }
 
 /// Resolves all three Claude runtime dependencies (CLI binary, Node 18.14+, and bundled SDK bridge).
-pub(crate) async fn locate(bridge: &Path, settings: &ProviderSettings) -> Result<Paths, String> {
-    let claude = resolve_claude_binary(settings)?;
+pub(crate) async fn locate(
+    bridge: &Path,
+    launch: &ResolvedProviderLaunch,
+) -> Result<Paths, ProviderError> {
+    let claude = resolve_claude_binary(launch)?;
     let (node, _node_version) = resolve_node_runtime().await?;
-    check_bridge_file(bridge)?;
+    check_bridge_file(bridge).map_err(ProviderError::ExecutableNotFound)?;
     Ok(Paths { claude, node })
 }
 

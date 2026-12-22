@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use pamu_provider_api::{
     FailureCategory, PlanStep, PlanStepStatus, ProviderAdapter, ProviderAuthStatus,
     ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure,
-    ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext,
     ToolCallStatus, ToolKind, TurnStatus,
 };
 use tokio::sync::mpsc;
@@ -41,7 +41,10 @@ impl ProviderAdapter for SearchFixtureAdapter {
     }
 
     /// Reports available so tests can bind threads without probing external binaries.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -55,7 +58,10 @@ impl ProviderAdapter for SearchFixtureAdapter {
     }
 
     /// Completes each turn with scripted assistant prose and excluded tool/reasoning/plan items.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(32);
             let (output, events) = mpsc::channel(64);
@@ -197,7 +203,7 @@ async fn create_search_thread(runtime: &AgentRuntime, workspace: &Path) -> Threa
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("search-fixture"),
+            provider: ProviderLaunchSpec::new("search-fixture"),
             instance_id: None,
             permission_mode: None,
             model_id: None,

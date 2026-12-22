@@ -45,7 +45,7 @@ mod catalog {
 mod home {
     use std::fs;
 
-    use pamu_provider_api::{CodexInstanceConfig, ProviderDriverConfig, ProviderSettings};
+    use pamu_provider_api::{CodexInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec};
 
     use crate::home::*;
 
@@ -62,7 +62,7 @@ mod home {
         fs::write(base.join("auth.lock"), "base-lock").unwrap();
         fs::write(base.join("models_cache.json"), "base-models").unwrap();
 
-        let settings = ProviderSettings {
+        let settings = ProviderLaunchSpec {
             provider: "codex".into(),
             driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
                 binary_path: None,
@@ -70,7 +70,7 @@ mod home {
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
                 custom_models: vec!["gpt-5.4-custom".into()],
             })),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
 
         let resolved = prepare_codex_home(&settings);
@@ -95,7 +95,7 @@ mod home {
         fs::create_dir_all(&base).unwrap();
         fs::create_dir_all(&shadow).unwrap();
 
-        let with_shadow = ProviderSettings {
+        let with_shadow = ProviderLaunchSpec {
             provider: "codex".into(),
             driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
                 binary_path: None,
@@ -103,7 +103,7 @@ mod home {
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
                 custom_models: vec![],
             })),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
         let auth_path = resolve_codex_auth_file_path(&with_shadow).unwrap();
         assert_eq!(auth_path, shadow.join("auth.json"));
@@ -375,11 +375,13 @@ mod subagents_tests {
                     id: "srv-http".into(),
                     name: "linear".into(),
                     enabled: true,
-                    transport: HydratedExternalMcpTransport::StreamableHttp {
-                        url: "https://mcp.linear.app/mcp".into(),
-                        headers: vec![("X-Api-Key".into(), "hdr-secret-999".into())],
-                        bearer_token: Some("bearer-secret-123".into()),
-                    },
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.linear.app/mcp".into(),
+                            headers: vec![("X-Api-Key".into(), "hdr-secret-999".into())],
+                            bearer_token: Some("bearer-secret-123".into()),
+                        },
+                    ),
                     secret_values: vec!["bearer-secret-123".into(), "hdr-secret-999".into()],
                 },
                 ResolvedExternalMcpServer {

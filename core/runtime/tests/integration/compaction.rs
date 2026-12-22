@@ -14,7 +14,7 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, CompactionPolicy, RuntimeOptions,
     host_contracts::CommandFailureCode,
-    model::{CreateThread, ProviderSettings, TurnItem, TurnStatus},
+    model::{CreateThread, ProviderLaunchSpec, TurnItem, TurnStatus},
     session_ops::{CompactThreadRequest, CompactionStatus, TurnKind},
 };
 use pamu_provider_api::{
@@ -64,13 +64,19 @@ impl ProviderAdapter for CompactionTestAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let hold_turns = self.hold_turns.clone();
         let release_turn = self.release_turn.clone();
         let hold_compaction = self.hold_compaction.clone();
@@ -241,7 +247,7 @@ async fn create_mock_thread(runtime: &AgentRuntime, workspace: &std::path::Path)
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("mock-compact"),
+            provider: ProviderLaunchSpec::new("mock-compact"),
             instance_id: None,
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,

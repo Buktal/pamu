@@ -12,8 +12,8 @@ use serde_json::Value;
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
-    ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderSettings,
-    ProviderStatus,
+    ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderStatus,
+    ResolvedProviderLaunch,
 };
 
 use crate::{check_bridge_file, env, resolve_claude_binary, resolve_node_runtime};
@@ -22,7 +22,7 @@ const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(6);
 const AUTH_STATUS_MAX_BYTES: u64 = 64 * 1024;
 
 /// Probes system Node.js, bundled SDK bridge, Claude CLI binary, and isolated account auth status independently.
-pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> ProviderStatus {
+pub(crate) async fn run_probe(bridge: &Path, launch: ResolvedProviderLaunch) -> ProviderStatus {
     let mut diagnostics = Vec::with_capacity(3);
     let mut first_error: Option<CliProbeError> = None;
 
@@ -76,7 +76,7 @@ pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> Prov
     }
 
     // 3. Check Claude CLI executable and `--version` independently (with isolated env).
-    let cli_outcome = probe_claude_cli(node_path.as_deref(), &settings).await;
+    let cli_outcome = probe_claude_cli(node_path.as_deref(), &launch).await;
     let ready_cli = match cli_outcome {
         Ok((claude_path, version)) => {
             diagnostics.push(ProviderDiagnosticItem {
@@ -110,7 +110,7 @@ pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> Prov
     }
 
     let (claude_path, version) = ready_cli.expect("ready_cli is Some when first_error is None");
-    let auth = probe_auth(&claude_path, node_path.as_deref(), &settings).await;
+    let auth = probe_auth(&claude_path, node_path.as_deref(), &launch).await;
     ProviderStatus::Available {
         version,
         executable_path: Some(claude_path),
@@ -124,11 +124,11 @@ pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> Prov
 /// Resolves and runs `claude --version` under the instance's scrubbed environment.
 async fn probe_claude_cli(
     node_path: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<(PathBuf, String), CliProbeError> {
-    let claude = resolve_claude_binary(settings)?;
+    let claude = resolve_claude_binary(launch)?;
     let mut command = build_claude_command(&claude, node_path).map_err(CliProbeError::other)?;
-    env::apply_claude_env(&mut command, settings);
+    env::apply_claude_env(&mut command, launch);
     let version = process::read_version(command, "Claude Code").await?;
     Ok((claude, version))
 }
@@ -155,13 +155,13 @@ fn build_claude_command(
 async fn probe_auth(
     claude: &Path,
     node_path: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> ProviderAuthStatus {
     let Ok(mut command) = build_claude_command(claude, node_path) else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
     command.args(["auth", "status"]);
-    env::apply_claude_env(&mut command, settings);
+    env::apply_claude_env(&mut command, launch);
     let Ok((stdout_bytes, stderr_bytes, status)) = process::read_bounded_output_within(
         command,
         "Claude CLI",
@@ -269,10 +269,10 @@ const MAX_CLAUDE_JSON_BYTES: u64 = 512 * 1024;
 
 /// Reads cached rate-limit / quota windows from Claude Code's local `.claude.json` on explicit user refresh.
 pub(crate) fn read_cached_quota_windows(
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Option<Vec<pamu_provider_api::QuotaWindowSlot>> {
     let mut candidates = Vec::new();
-    if let Some(config_dir) = env::configured_home_path(settings) {
+    if let Some(config_dir) = env::configured_home_path(launch) {
         candidates.push(config_dir.join(".claude.json"));
     } else if let Some(home) = platform_paths::user_home_dir() {
         candidates.push(home.join(".claude.json"));

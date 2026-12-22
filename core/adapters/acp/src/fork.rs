@@ -10,7 +10,7 @@ use tokio::time::timeout;
 
 use pamu_adapter_support::stdio::spawn_piped;
 use pamu_provider_api::{
-    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderSettings,
+    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ResolvedProviderLaunch,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ const ACP_FORK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) async fn run_fork_native_session(
     flavor: &dyn AcpFlavor,
     request: ForkNativeSessionRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
     // ACP v1 `session/fork` only supports whole-session forking; never fabricate turn-level truncation.
     if request.up_to_turn_ordinal.is_some()
@@ -48,7 +48,7 @@ pub(crate) async fn run_fork_native_session(
     }
 
     let resolved = flavor
-        .resolve_command(&settings)
+        .resolve_command(&launch)
         .map_err(|err| NativeSessionOpError::Io(err.message))?;
     let _temp_guard = resolved.temp_guard.clone();
     let target_workspace = request
@@ -74,7 +74,7 @@ pub(crate) async fn run_fork_native_session(
                 .await
                 .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-                authenticate_if_configured(&cx, &settings).await?;
+                authenticate_if_configured(&cx, &launch.spec).await?;
 
                 // Honest capability check: only invoke `session/fork` if advertised by the peer.
                 if initialize
@@ -122,7 +122,7 @@ pub(crate) async fn run_fork_native_session(
         outcome,
         "ACP 原生会话分叉超时",
         &stderr,
-        &settings.runtime.secret_values,
+        &launch.runtime.secret_values,
     )
     .await
 }

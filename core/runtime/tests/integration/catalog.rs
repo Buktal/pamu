@@ -18,7 +18,7 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, CatalogCachePolicy, RuntimeOptions,
     model::{
-        ModelInfo, ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderSettings,
+        ModelInfo, ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderLaunchSpec,
         ProviderStatus, SlashCommandInfo, SlashCommandSource, ThreadChange, TurnStatus,
     },
 };
@@ -98,15 +98,18 @@ impl ProviderAdapter for CatalogTestAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async { ProviderStatus::unavailable("test") })
     }
 
     fn list_catalog(
         &self,
         _workspace: PathBuf,
-        _settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, pamu_provider_api::ProviderError>> {
         self.catalog_probes.fetch_add(1, Ordering::SeqCst);
         let next = self
             .catalog_responses
@@ -114,10 +117,13 @@ impl ProviderAdapter for CatalogTestAdapter {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| Ok(ProviderCatalog::default()));
-        Box::pin(async move { next })
+        Box::pin(async move { next.map_err(pamu_provider_api::ProviderError::ConnectionFailed) })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         self.connect_log.lock().unwrap().push((
             context.native_session.clone(),
             context.model_id.clone(),
@@ -249,7 +255,7 @@ async fn catalog_is_on_demand_cached_and_preserves_stale_data_on_error_or_empty(
     // Cold startup must NEVER invoke list_catalog.
     assert_eq!(adapter.probe_count(), 0);
 
-    let settings = ProviderSettings::new("mock-cat");
+    let settings = ProviderLaunchSpec::new("mock-cat");
 
     // 1. First on-demand fetch probes once and populates cache.
     let first = runtime
@@ -323,7 +329,7 @@ async fn catalog_cache_evicts_oldest_workspace_past_max_bound() {
         },
     )
     .unwrap();
-    let settings = ProviderSettings::new("mock-lru");
+    let settings = ProviderLaunchSpec::new("mock-lru");
 
     let mut workspaces = Vec::new();
     for i in 0..17 {
@@ -431,7 +437,7 @@ async fn apply_on_next_turn_and_restart_resume_preserve_native_session_and_threa
     );
 
     // Live `CatalogUpdated` emitted during connect must have populated the cache without probing `list_catalog`.
-    let settings = ProviderSettings::new("mock-no-hot");
+    let settings = ProviderLaunchSpec::new("mock-no-hot");
     let catalog = runtime
         .list_provider_catalog(settings, ws.clone(), false)
         .await

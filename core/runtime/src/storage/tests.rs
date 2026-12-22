@@ -107,7 +107,7 @@ const SQLITE_AUTO_VACUUM_INCREMENTAL: i64 = 2;
 use crate::{
     model::{
         ExecutionPlan, InteractionRequest, PermissionMode, PlanStep, PlanStepStatus,
-        ProviderSettings, Thread, ThreadSnapshot, ToolCallStatus, ToolKind, Turn, TurnItem,
+        ProviderLaunchSpec, Thread, ThreadSnapshot, ToolCallStatus, ToolKind, Turn, TurnItem,
         TurnItemDetail, TurnStatus,
     },
     turn::terminal::{
@@ -134,7 +134,7 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         worktree_path: None,
         worktree_branch: None,
         execution_root_available: true,
-        provider: ProviderSettings::new(provider),
+        provider: ProviderLaunchSpec::new(provider),
         instance_id: provider.into(),
         instance_display_name: None,
         instance_accent_color: None,

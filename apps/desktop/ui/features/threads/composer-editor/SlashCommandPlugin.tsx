@@ -6,7 +6,7 @@
  */
 
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
-import type { ProviderCapabilities, ProviderSettings } from "@pamu/contracts";
+import type { ProviderCapabilities, ProviderLaunchSpec } from "@pamu/contracts";
 import {
   $createTextNode,
   $getRoot,
@@ -43,7 +43,7 @@ import {
 import { useLexicalTokenPopover } from "./useLexicalTokenPopover";
 
 export interface SlashCommandPluginProps {
-  providerSettings: ProviderSettings;
+  providerSettings: ProviderLaunchSpec;
   providerCapabilities?: ProviderCapabilities | null;
   allowCompactCommand?: boolean;
   workspacePath: string | null;

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pamu_agent_runtime::{
     AgentRuntime, NewUsageRecordInput, RuntimeOptions,
-    model::{CreateThread, ProviderSettings},
+    model::{CreateThread, ProviderLaunchSpec},
     usage::{
         PricingResolver, ResolvedRecordCost, UsageDashboardQuery, UsageDateRange, UsagePolicy,
         UsageTokenBuckets,
@@ -41,14 +41,24 @@ impl ProviderAdapter for StubProvider {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
-        Box::pin(async { Err("unused in usage_foundation".into()) })
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
+        Box::pin(async {
+            Err(pamu_provider_api::ProviderError::ConnectionFailed(
+                "unused in usage_foundation".into(),
+            ))
+        })
     }
 }
 
@@ -137,7 +147,7 @@ async fn idempotent_turn_dedup_workspace_filter_and_cross_view_reconciliation() 
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: Some("claude-sonnet-4".into()),
@@ -151,7 +161,7 @@ async fn idempotent_turn_dedup_workspace_filter_and_cross_view_reconciliation() 
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("codex"),
+            provider: ProviderLaunchSpec::new("codex"),
             instance_id: None,
             permission_mode: None,
             model_id: Some("local-ollama-qwen".into()),
@@ -311,7 +321,7 @@ async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -496,7 +506,10 @@ impl ProviderAdapter for QuotaStubProvider {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("2.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
@@ -504,7 +517,7 @@ impl ProviderAdapter for QuotaStubProvider {
 
     fn refresh_quota_windows(
         &self,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
         Box::pin(async {
             Some(vec![pamu_provider_api::QuotaWindowSlot {
@@ -516,7 +529,10 @@ impl ProviderAdapter for QuotaStubProvider {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async {
             let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(8);
             let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(8);
@@ -586,7 +602,7 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
 
     // Manual probe triggers on-demand `refresh_quota_windows`.
     runtime
-        .probe(ProviderSettings::new("claude"))
+        .probe(ProviderLaunchSpec::new("claude"))
         .await
         .unwrap();
     let pushed = quota_rx
@@ -609,7 +625,7 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,

@@ -26,7 +26,8 @@ use pamu_agent_runtime::{
     git::{GitCommitRequest, GitDiffScope, GitUnavailableReason},
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus, WorkspaceReferenceKind,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
+        WorkspaceReferenceKind,
     },
     workspace_files::WorkspaceFilePreview,
 };
@@ -146,7 +147,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -159,7 +163,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let gates = Arc::clone(&self.gates);
         let started_tx = self.started_tx.clone();
         Box::pin(async move {
@@ -1100,7 +1107,7 @@ async fn write_lease_blocks_git_writes_while_allowing_reads_and_missing_git_keep
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("git-lease-fixture"),
+            provider: ProviderLaunchSpec::new("git-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

@@ -25,7 +25,7 @@ use pamu_agent_runtime::{
     RuntimeServicesOptions, StaticManagedWorktreeRoots,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnItem, TurnStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnItem, TurnStatus,
     },
     session_ops::{ForkThreadRequest, ForkThreadTarget},
 };
@@ -48,7 +48,7 @@ fn make_create_thread(
 ) -> CreateThread {
     CreateThread {
         workspace,
-        provider: ProviderSettings::new(provider),
+        provider: ProviderLaunchSpec::new(provider),
         instance_id: instance_id.map(str::to_string),
         worktree_path: None,
         worktree_branch: None,
@@ -161,7 +161,10 @@ impl ProviderAdapter for MockForkAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -174,11 +177,17 @@ impl ProviderAdapter for MockForkAdapter {
         })
     }
 
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
+    fn continuation_identity(
+        &self,
+        settings: &pamu_provider_api::ResolvedProviderLaunch,
+    ) -> Option<String> {
         Some(format!("{}:{}", self.id, settings.effective_instance_id()))
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let id = self.id;
         let seen_turn_sessions = Arc::clone(&self.seen_turn_sessions);
         let hold_next_turn = Arc::clone(&self.hold_next_turn);
@@ -251,7 +260,7 @@ impl ProviderAdapter for MockForkAdapter {
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         let id = self.id;
         let behavior = self.behavior.lock().unwrap().clone();
@@ -303,15 +312,15 @@ impl DynamicInstanceResolver {
 
     /// Registers or updates a provider instance entry.
     fn insert(&self, instance_id: &str, provider: &str, enabled: bool) {
-        let mut settings = ProviderSettings::new(provider);
+        let mut settings = ProviderLaunchSpec::new(provider);
         settings.instance_id = Some(instance_id.to_string());
         let resolved = ResolvedProviderInstance {
             instance_id: instance_id.to_string(),
             display_name: format!("{provider} ({instance_id})"),
             accent_color: None,
             enabled,
-            sanitized_settings: settings.clone(),
-            runtime_settings: settings,
+            sanitized_spec: settings.clone(),
+            runtime_launch: pamu_provider_api::ResolvedProviderLaunch::from_spec(settings),
         };
         self.instances
             .write()
@@ -326,13 +335,20 @@ impl DynamicInstanceResolver {
 }
 
 impl ProviderInstanceResolver for DynamicInstanceResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
         self.instances
             .read()
             .unwrap()
             .get(instance_id)
             .cloned()
-            .ok_or_else(|| format!("instance {instance_id} missing"))
+            .ok_or_else(|| {
+                pamu_provider_api::InstanceResolveError::NotFound(format!(
+                    "instance {instance_id} missing"
+                ))
+            })
     }
 
     fn exists(&self, instance_id: &str) -> bool {

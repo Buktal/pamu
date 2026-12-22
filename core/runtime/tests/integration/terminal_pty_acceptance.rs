@@ -851,7 +851,7 @@ impl pamu_provider_api::ProviderAdapter for BlockingLeaseProvider {
 
     fn probe(
         &self,
-        _settings: pamu_provider_api::ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> pamu_provider_api::ProviderFuture<pamu_provider_api::ProviderStatus> {
         Box::pin(async {
             pamu_provider_api::ProviderStatus::available(
@@ -868,7 +868,9 @@ impl pamu_provider_api::ProviderAdapter for BlockingLeaseProvider {
     fn connect(
         &self,
         _context: pamu_provider_api::SessionContext,
-    ) -> pamu_provider_api::ProviderFuture<Result<pamu_provider_api::ProviderSession, String>> {
+    ) -> pamu_provider_api::ProviderFuture<
+        Result<pamu_provider_api::ProviderSession, pamu_provider_api::ProviderError>,
+    > {
         let started_tx = self.started_tx.clone();
         let release_rx = self.release_rx.lock().unwrap().take();
         Box::pin(async move {
@@ -935,7 +937,7 @@ async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: pamu_provider_api::ProviderSettings::new("terminal-lease-test"),
+            provider: pamu_provider_api::ProviderLaunchSpec::new("terminal-lease-test"),
             instance_id: None,
             permission_mode: Some(pamu_provider_api::PermissionMode::AutoEdit),
             model_id: None,

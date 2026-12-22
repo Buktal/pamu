@@ -8,7 +8,7 @@
 import type {
   PermissionMode,
   ProviderCapabilities,
-  ProviderSettings,
+  ProviderLaunchSpec,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { X } from "lucide-react";
@@ -68,7 +68,7 @@ export interface ComposerTrayProps {
   workspaceId?: string | null;
   worktreePath?: string | null;
   workspaceAvailable: boolean;
-  providerSettings: ProviderSettings;
+  providerSettings: ProviderLaunchSpec;
   providerCapabilities?: ProviderCapabilities | null;
   allowCompactCommand?: boolean;
   providerLabel: string;

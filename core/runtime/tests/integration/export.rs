@@ -11,7 +11,7 @@ use pamu_agent_runtime::{
     export::ThreadExportFormat,
     model::{
         CreateThread, PlanStep, PlanStepStatus, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, ToolCallStatus, ToolKind,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, ToolCallStatus, ToolKind,
         TurnStatus,
     },
 };
@@ -44,7 +44,10 @@ impl ProviderAdapter for ExportFixtureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -57,7 +60,10 @@ impl ProviderAdapter for ExportFixtureAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(16);
             let (output, events) = mpsc::channel(64);
@@ -194,7 +200,7 @@ fn export_thread_input(workspace: PathBuf) -> CreateThread {
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: None,
-        provider: ProviderSettings::new("export-fixture"),
+        provider: ProviderLaunchSpec::new("export-fixture"),
         instance_id: None,
         permission_mode: None,
         model_id: None,

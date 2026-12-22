@@ -10,7 +10,7 @@ use pamu_agent_runtime::{
     attachments::{StageAttachmentInput, StagedAttachment},
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnAttachmentDelivery,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnAttachmentDelivery,
         TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
     },
 };
@@ -60,7 +60,10 @@ impl ProviderAdapter for AttachmentTestAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -73,7 +76,10 @@ impl ProviderAdapter for AttachmentTestAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let received = self.received.clone();
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(16);
@@ -128,7 +134,7 @@ fn create_thread_input(workspace: PathBuf) -> CreateThread {
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: None,
-        provider: ProviderSettings::new("attach-fixture"),
+        provider: ProviderLaunchSpec::new("attach-fixture"),
         instance_id: None,
         permission_mode: Some(PermissionMode::ReadOnly),
         model_id: None,

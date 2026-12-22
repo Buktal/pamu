@@ -21,7 +21,7 @@ use pamu_adapter_support::{
 use pamu_platform::process;
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ProviderSettings,
+    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 use crate::{
@@ -95,10 +95,10 @@ fn normalize_acp_session_list(
 pub(crate) async fn run_list_native_sessions(
     flavor: &dyn AcpFlavor,
     request: NativeSessionListRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
     let resolved = flavor
-        .resolve_command(&settings)
+        .resolve_command(&launch)
         .map_err(|err| NativeSessionOpError::Io(err.message))?;
     let _temp_guard = resolved.temp_guard.clone();
     let command = build_spawn_command(&resolved, request.workspace.as_deref())
@@ -120,7 +120,7 @@ pub(crate) async fn run_list_native_sessions(
                 .await
                 .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-                authenticate_if_configured(&cx, &settings).await?;
+                authenticate_if_configured(&cx, &launch.spec).await?;
 
                 let caps = &initialize.agent_capabilities;
                 let can_list = caps.session_capabilities.list.is_some();
@@ -161,7 +161,7 @@ pub(crate) async fn run_list_native_sessions(
         outcome,
         "ACP 原生会话列表扫描超时",
         &stderr,
-        &settings.runtime.secret_values,
+        &launch.runtime.secret_values,
     )
     .await
 }
@@ -172,7 +172,7 @@ pub(crate) async fn run_read_native_session_history(
     flavor: &dyn AcpFlavor,
     native_session: String,
     workspace: Option<PathBuf>,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let session_id = native_session.trim().to_string();
     if session_id.is_empty() {
@@ -182,7 +182,7 @@ pub(crate) async fn run_read_native_session_history(
     }
 
     let resolved = flavor
-        .resolve_command(&settings)
+        .resolve_command(&launch)
         .map_err(|err| NativeSessionOpError::Io(err.message))?;
     let _temp_guard = resolved.temp_guard.clone();
     let cwd = workspace
@@ -209,7 +209,7 @@ pub(crate) async fn run_read_native_session_history(
                 .await
                 .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-                authenticate_if_configured(&cx, &settings).await?;
+                authenticate_if_configured(&cx, &launch.spec).await?;
 
                 let caps = &initialize.agent_capabilities;
                 if !caps.load_session {
@@ -252,7 +252,7 @@ pub(crate) async fn run_read_native_session_history(
         outcome,
         "ACP 原生会话历史读取超时",
         &stderr,
-        &settings.runtime.secret_values,
+        &launch.runtime.secret_values,
     )
     .await
 }

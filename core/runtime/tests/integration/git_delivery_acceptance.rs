@@ -54,7 +54,7 @@ use pamu_agent_runtime::{
     git::{GitCommitRequest, GitDiffScope, classify_git_push_failure},
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
     },
     pull_requests::{
         BranchPullRequestStatusRequest, CreateProviderPullRequestParams, CreatePullRequestOutcome,
@@ -160,7 +160,10 @@ impl ProviderAdapter for WritingAgentAdapter {
     }
 
     /// Reports the fixture provider as authenticated and available.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -174,7 +177,10 @@ impl ProviderAdapter for WritingAgentAdapter {
     }
 
     /// Handles `Start` by writing the configured workspace file and completing the turn.
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let workspace = context.workspace;
         let rel_path = self.target_rel_path.clone();
         let content = self.target_content.clone();
@@ -761,7 +767,7 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("delivery-agent-fixture"),
+            provider: ProviderLaunchSpec::new("delivery-agent-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -782,7 +788,7 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("delivery-agent-fixture"),
+            provider: ProviderLaunchSpec::new("delivery-agent-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -2107,7 +2113,7 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("delivery-agent-fixture"),
+            provider: ProviderLaunchSpec::new("delivery-agent-fixture"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -2225,7 +2231,7 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
                 start_ref: Some("main".into()),
                 branch_name: Some("feat/wt-alpha".into()),
             }),
-            provider: ProviderSettings::new("delivery-agent-fixture"),
+            provider: ProviderLaunchSpec::new("delivery-agent-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -2244,7 +2250,7 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
                 start_ref: Some("main".into()),
                 branch_name: Some("feat/wt-beta".into()),
             }),
-            provider: ProviderSettings::new("delivery-agent-fixture"),
+            provider: ProviderLaunchSpec::new("delivery-agent-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

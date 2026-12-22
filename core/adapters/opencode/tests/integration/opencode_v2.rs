@@ -23,12 +23,13 @@ use pamu_agent_runtime::{
     AgentRuntime, RuntimeServices,
     attachments::StageAttachmentInput,
     model::{
-        CreateThread, FailureCategory, Interaction, InteractionReply, OpenCodeInstanceConfig,
-        PermissionMode, PlanStepStatus, ProviderAccentColor, ProviderDiagnosticSeverity,
-        ProviderDriverConfig, ProviderInstanceResolver, ProviderSettings, ProviderStatus,
-        ResolvedProviderInstance, ResolvedRuntimeContext, SlashCommandSource, ThreadChange,
-        ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
-        TurnInput, TurnItem, TurnStatus,
+        CreateThread, FailureCategory, InstanceResolveError, Interaction, InteractionReply,
+        OpenCodeInstanceConfig, PermissionMode, PlanStepStatus, ProviderAccentColor,
+        ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderInstanceResolver,
+        ProviderLaunchSpec, ProviderStatus, ResolvedProviderInstance, ResolvedProviderLaunch,
+        ResolvedRuntimeContext, SlashCommandSource, ThreadChange, ToolCallStatus, ToolKind,
+        TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnItem,
+        TurnStatus,
     },
 };
 use pamu_platform::process;
@@ -75,23 +76,24 @@ impl TestResolver {
         server_password: Option<String>,
         secret_values: Vec<String>,
     ) {
-        let sanitized = ProviderSettings {
+        let sanitized = ProviderLaunchSpec {
             provider: "opencode".into(),
             instance_id: Some(instance_id.into()),
             executable_path: config.binary_path.as_deref().map(PathBuf::from),
             server_url: config.server_url.clone(),
             driver_config: Some(ProviderDriverConfig::OpenCode(config)),
-            runtime: ResolvedRuntimeContext::default(),
         };
-        let mut runtime_settings = sanitized.clone();
-        runtime_settings.runtime = ResolvedRuntimeContext {
-            environment,
-            server_password,
-            api_key: None,
-            data_dir: None,
-            config_fingerprint: Some(format!("fp-{instance_id}")),
-            secret_values,
-            acp_registry_launch: None,
+        let runtime_launch = ResolvedProviderLaunch {
+            spec: sanitized.clone(),
+            runtime: ResolvedRuntimeContext {
+                environment,
+                server_password,
+                api_key: None,
+                data_dir: None,
+                config_fingerprint: Some(format!("fp-{instance_id}")),
+                secret_values,
+                acp_registry_launch: None,
+            },
         };
         self.instances.lock().unwrap().insert(
             instance_id.into(),
@@ -100,21 +102,23 @@ impl TestResolver {
                 display_name: instance_id.into(),
                 accent_color: Some(ProviderAccentColor::Violet),
                 enabled: true,
-                sanitized_settings: sanitized,
-                runtime_settings,
+                sanitized_spec: sanitized,
+                runtime_launch,
             },
         );
     }
 }
 
 impl ProviderInstanceResolver for TestResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, InstanceResolveError> {
         self.instances
             .lock()
             .unwrap()
             .get(instance_id)
             .cloned()
-            .ok_or_else(|| format!("unknown instance {instance_id}"))
+            .ok_or_else(|| {
+                InstanceResolveError::NotFound(format!("unknown instance {instance_id}"))
+            })
     }
 }
 
@@ -234,8 +238,8 @@ async fn rejects_local_opencode_v1_cli_with_upgrade_diagnostic() {
     fs::write(&script, "console.log('1.15.13');\n").unwrap();
 
     let adapter = OpenCodeAdapter::default();
-    let mut settings = ProviderSettings::new("opencode");
-    settings.executable_path = Some(script);
+    let mut settings = ResolvedProviderLaunch::new("opencode");
+    settings.spec.executable_path = Some(script);
 
     let status = adapter.probe(settings.clone()).await;
     match status {
@@ -260,7 +264,7 @@ async fn rejects_local_opencode_v1_cli_with_upgrade_diagnostic() {
     let mut session = adapter
         .connect(SessionContext {
             workspace: dir.path().to_path_buf(),
-            settings,
+            launch: settings,
             native_session: None,
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -300,8 +304,8 @@ async fn rejects_remote_opencode_v1_server_with_upgrade_diagnostic() {
     .await;
 
     let adapter = OpenCodeAdapter::default();
-    let mut settings = ProviderSettings::new("opencode");
-    settings.server_url = Some(url);
+    let mut settings = ResolvedProviderLaunch::new("opencode");
+    settings.spec.server_url = Some(url);
 
     let status = adapter.probe(settings).await;
     server.abort();
@@ -356,16 +360,16 @@ async fn probes_remote_v2_with_utf8_basic_auth_and_redacts_401() {
 
     let adapter = OpenCodeAdapter::default();
 
-    let mut good = ProviderSettings::new("opencode");
-    good.server_url = Some(url.clone());
+    let mut good = ResolvedProviderLaunch::new("opencode");
+    good.spec.server_url = Some(url.clone());
     good.runtime.server_password = Some(secret.into());
     match adapter.probe(good).await {
         ProviderStatus::Available { version, .. } => assert_eq!(version, "2.2.5"),
         other => panic!("expected Available for authenticated remote 2.x server, got {other:?}"),
     }
 
-    let mut bad = ProviderSettings::new("opencode");
-    bad.server_url = Some(url);
+    let mut bad = ResolvedProviderLaunch::new("opencode");
+    bad.spec.server_url = Some(url);
     bad.runtime.server_password = Some("wrong-secret-value-xyz".into());
     match adapter.probe(bad).await {
         ProviderStatus::Unavailable { reason, .. } => {
@@ -437,7 +441,7 @@ async fn shares_single_local_server_across_threads_and_isolates_instances() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("opencode"),
+            provider: ProviderLaunchSpec::new("opencode"),
             instance_id: Some("opencode-local-a".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
@@ -452,7 +456,7 @@ async fn shares_single_local_server_across_threads_and_isolates_instances() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("opencode"),
+            provider: ProviderLaunchSpec::new("opencode"),
             instance_id: Some("opencode-local-a".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
@@ -467,7 +471,7 @@ async fn shares_single_local_server_across_threads_and_isolates_instances() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("opencode"),
+            provider: ProviderLaunchSpec::new("opencode"),
             instance_id: Some("opencode-local-b".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
@@ -565,7 +569,7 @@ async fn connects_to_remote_v2_server_with_basic_auth_and_remote_workspace() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("opencode"),
+            provider: ProviderLaunchSpec::new("opencode"),
             instance_id: Some("opencode-remote".into()),
             permission_mode: Some(PermissionMode::Ask),
             model_id: Some("anthropic/claude-sonnet-4".into()),
@@ -605,7 +609,7 @@ async fn streams_reasoning_tools_plan_and_structured_failures() {
     )
     .unwrap();
 
-    let mut provider = ProviderSettings::new("opencode");
+    let mut provider = ProviderLaunchSpec::new("opencode");
     provider.executable_path = Some(v2_fixture());
     let thread_id = runtime
         .create_thread(CreateThread {
@@ -765,7 +769,7 @@ async fn supports_model_hot_switch_slash_commands_and_attachments() {
     .unwrap();
     let runtime = services.runtime;
 
-    let mut provider = ProviderSettings::new("opencode");
+    let mut provider = ProviderLaunchSpec::new("opencode");
     provider.executable_path = Some(v2_fixture());
 
     let catalog = runtime
@@ -953,7 +957,7 @@ async fn enforces_four_tier_permission_modes_and_hot_switching() {
     )
     .unwrap();
 
-    let mut provider = ProviderSettings::new("opencode");
+    let mut provider = ProviderLaunchSpec::new("opencode");
     provider.executable_path = Some(v2_fixture());
     let thread_id = runtime
         .create_thread(CreateThread {
@@ -1124,11 +1128,11 @@ async fn opencode_v2_compact_emits_structured_lifecycle_without_text_delta() {
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: ProviderSettings {
+            launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "opencode".into(),
                 executable_path: Some(v2_fixture()),
-                ..ProviderSettings::default()
-            },
+                ..ProviderLaunchSpec::default()
+            }),
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
             reasoning_effort: None,
@@ -1457,13 +1461,13 @@ async fn opencode_resume_sync_failures_disconnect_instead_of_silently_continuing
         ..Default::default()
     })
     .await;
-    let mut settings_a = ProviderSettings::new("opencode");
-    settings_a.server_url = Some(url_perm);
+    let mut settings_a = ResolvedProviderLaunch::new("opencode");
+    settings_a.spec.server_url = Some(url_perm);
     let mut sess_a = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: Some("ses_resume".into()),
-            settings: settings_a,
+            launch: settings_a,
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
             reasoning_effort: None,
@@ -1488,13 +1492,13 @@ async fn opencode_resume_sync_failures_disconnect_instead_of_silently_continuing
         ..Default::default()
     })
     .await;
-    let mut settings_b = ProviderSettings::new("opencode");
-    settings_b.server_url = Some(url_model);
+    let mut settings_b = ResolvedProviderLaunch::new("opencode");
+    settings_b.spec.server_url = Some(url_model);
     let mut sess_b = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: Some("ses_resume".into()),
-            settings: settings_b,
+            launch: settings_b,
             permission_mode: PermissionMode::Ask,
             model_id: Some("openai/gpt-5".into()),
             reasoning_effort: Some("high".into()),
@@ -1539,13 +1543,13 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
         secret_values: Vec::new(),
     };
 
-    let mut settings = ProviderSettings::new("opencode");
-    settings.server_url = Some(url_1.clone());
+    let mut settings = ResolvedProviderLaunch::new("opencode");
+    settings.spec.server_url = Some(url_1.clone());
     let mut s1 = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: settings.clone(),
+            launch: settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1656,15 +1660,15 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
         }
     });
 
-    let mut dyn_settings = ProviderSettings::new("opencode");
-    dyn_settings.server_url = Some(dyn_url.clone());
+    let mut dyn_settings = ResolvedProviderLaunch::new("opencode");
+    dyn_settings.spec.server_url = Some(dyn_url.clone());
 
     // Session A registers `github`.
     let mut sa = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: dyn_settings.clone(),
+            launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1686,7 +1690,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: dyn_settings.clone(),
+            launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1737,7 +1741,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: dyn_settings.clone(),
+            launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1757,7 +1761,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: dyn_settings.clone(),
+            launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1799,7 +1803,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: dyn_settings,
+            launch: dyn_settings,
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1857,13 +1861,13 @@ async fn opencode_auto_permission_reply_failures_propagate_disconnect() {
             ..Default::default()
         })
         .await;
-        let mut settings = ProviderSettings::new("opencode");
-        settings.server_url = Some(url);
+        let mut settings = ResolvedProviderLaunch::new("opencode");
+        settings.spec.server_url = Some(url);
         let mut sess = adapter
             .connect(SessionContext {
                 workspace: dir.path().into(),
                 native_session: None,
-                settings,
+                launch: settings,
                 permission_mode: mode,
                 model_id: None,
                 reasoning_effort: None,
@@ -1917,13 +1921,13 @@ async fn opencode_corrupt_sse_skipped_and_idle_eof_backoff_circuit_breaker() {
         ..Default::default()
     })
     .await;
-    let mut settings_c = ProviderSettings::new("opencode");
-    settings_c.server_url = Some(url_corrupt);
+    let mut settings_c = ResolvedProviderLaunch::new("opencode");
+    settings_c.spec.server_url = Some(url_corrupt);
     let mut sess_c = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: settings_c,
+            launch: settings_c,
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1970,14 +1974,14 @@ async fn opencode_corrupt_sse_skipped_and_idle_eof_backoff_circuit_breaker() {
         ..Default::default()
     })
     .await;
-    let mut settings_eof = ProviderSettings::new("opencode");
-    settings_eof.server_url = Some(url_eof);
+    let mut settings_eof = ResolvedProviderLaunch::new("opencode");
+    settings_eof.spec.server_url = Some(url_eof);
     let started = std::time::Instant::now();
     let mut sess_eof = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
             native_session: None,
-            settings: settings_eof,
+            launch: settings_eof,
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,

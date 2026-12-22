@@ -8,7 +8,7 @@ use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use pamu_provider_api::{
-    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderSettings,
+    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ResolvedProviderLaunch,
 };
 
 use crate::{
@@ -23,14 +23,14 @@ const OPENCODE_FORK_TIMEOUT: Duration = Duration::from_secs(25);
 const OPENCODE_ROLLBACK_DELETE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Returns a deterministic native session store identity key for an OpenCode 2.x instance.
-pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
-    if let Some(url) = http::effective_server_url(settings) {
+pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
+    if let Some(url) = http::effective_server_url(&launch.spec) {
         let normalized = http::parse_server_url(url)
             .map(String::from)
             .unwrap_or_else(|_| url.trim().to_string());
         return format!("opencode:remote:{normalized}");
     }
-    let custom_dir = settings
+    let custom_dir = launch
         .runtime
         .environment
         .iter()
@@ -50,7 +50,7 @@ pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
 pub(crate) async fn run_fork_native_session(
     servers: &LocalServers,
     request: ForkNativeSessionRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
     let source_id = request.source_native_session.trim().to_string();
     if source_id.is_empty() {
@@ -59,7 +59,7 @@ pub(crate) async fn run_fork_native_session(
         ));
     }
 
-    let (api, _owned_server) = acquire_endpoint(servers, &request.workspace, &settings).await?;
+    let (api, _owned_server) = acquire_endpoint(servers, &request.workspace, &launch).await?;
 
     let message_id = resolve_cutoff_message_id(&api, &source_id, &request).await?;
     let mut fork_body = Map::new();
@@ -138,7 +138,7 @@ pub(crate) async fn run_fork_native_session(
 
     Ok(ForkNativeSessionResult {
         native_session: fork_id,
-        continuation_identity: Some(continuation_identity(&settings)),
+        continuation_identity: Some(continuation_identity(&launch)),
         title,
     })
 }
@@ -147,17 +147,17 @@ pub(crate) async fn run_fork_native_session(
 pub(crate) async fn acquire_endpoint(
     servers: &LocalServers,
     workspace: &Path,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<(Endpoint, Option<Arc<local_server::LocalServer>>), NativeSessionOpError> {
-    if let Some(url) = http::effective_server_url(settings) {
-        let api = Endpoint::external(url, settings.runtime.server_password.as_deref())
+    if let Some(url) = http::effective_server_url(&launch.spec) {
+        let api = Endpoint::external(url, launch.runtime.server_password.as_deref())
             .map_err(NativeSessionOpError::Protocol)?;
         api.probe_v2_version()
             .await
             .map_err(|error| NativeSessionOpError::Protocol(error.message))?;
         Ok((api, None))
     } else {
-        let server = local_server::acquire_local_server(servers, settings, workspace, "", false)
+        let server = local_server::acquire_local_server(servers, launch, workspace, "", false)
             .await
             .map_err(|error| NativeSessionOpError::Io(error.message))?;
         Ok((server.endpoint.clone(), Some(server)))

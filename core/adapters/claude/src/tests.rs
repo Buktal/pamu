@@ -23,8 +23,8 @@ mod env {
 
     use pamu_platform::process;
     use pamu_provider_api::{
-        ClaudeInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderSettings,
-        ResolvedRuntimeContext,
+        ClaudeInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderLaunchSpec,
+        ResolvedProviderLaunch, ResolvedRuntimeContext,
     };
 
     use crate::env::*;
@@ -34,18 +34,20 @@ mod env {
     fn resolves_claude_config_dir_and_merges_custom_models() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("claude-work");
-        let settings = ProviderSettings {
-            provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
-                binary_path: Some("  \"/opt/claude\"  ".into()),
-                home_path: Some(home.to_string_lossy().into_owned()),
-                custom_models: vec!["claude-custom-1".into(), "claude-sonnet-4-6".into()],
-            })),
+        let settings = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "claude".into(),
+                driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                    binary_path: Some("  \"/opt/claude\"  ".into()),
+                    home_path: Some(home.to_string_lossy().into_owned()),
+                    custom_models: vec!["claude-custom-1".into(), "claude-sonnet-4-6".into()],
+                })),
+                ..ProviderLaunchSpec::default()
+            },
             runtime: ResolvedRuntimeContext {
                 environment: vec![("ANTHROPIC_BASE_URL".into(), "https://proxy.example".into())],
                 ..ResolvedRuntimeContext::default()
             },
-            ..ProviderSettings::default()
         };
 
         assert_eq!(
@@ -127,17 +129,19 @@ mod probe {
     /// silently fall back to host `$HOME/.claude.json` when configured home lacks cached data.
     #[test]
     fn read_cached_quota_windows_honors_configured_home_exclusively() {
-        use pamu_provider_api::{ClaudeInstanceConfig, ProviderDriverConfig, ProviderSettings};
+        use pamu_provider_api::{
+            ClaudeInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+        };
 
         let dir = tempfile::tempdir().unwrap();
-        let settings = ProviderSettings {
+        let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
                 home_path: Some(dir.path().to_string_lossy().into_owned()),
                 ..Default::default()
             })),
             ..Default::default()
-        };
+        });
 
         assert!(read_cached_quota_windows(&settings).is_none());
 
@@ -234,11 +238,13 @@ mod trust {
                     id: "u2".into(),
                     name: "linear".into(),
                     enabled: true,
-                    transport: HydratedExternalMcpTransport::StreamableHttp {
-                        url: "https://mcp.linear.app/mcp".into(),
-                        headers: vec![("X-Team".into(), "core".into())],
-                        bearer_token: Some("lin_tok".into()),
-                    },
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.linear.app/mcp".into(),
+                            headers: vec![("X-Team".into(), "core".into())],
+                            bearer_token: Some("lin_tok".into()),
+                        },
+                    ),
                     secret_values: vec!["lin_tok".into()],
                 },
             ],
@@ -260,7 +266,9 @@ mod trust {
 }
 
 mod sessions {
-    use pamu_provider_api::{ClaudeInstanceConfig, ProviderDriverConfig, ProviderSettings};
+    use pamu_provider_api::{
+        ClaudeInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    };
 
     use crate::sessions::local_scan::resolve_local_session_file;
 
@@ -276,14 +284,14 @@ mod sessions {
         let outside_file = dir.path().join("secret.jsonl");
         std::fs::write(&outside_file, "{}\n").unwrap();
 
-        let settings = ProviderSettings {
+        let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
                 home_path: Some(dir.path().to_string_lossy().into_owned()),
                 ..Default::default()
             })),
             ..Default::default()
-        };
+        });
 
         assert_eq!(
             resolve_local_session_file("valid-session", &settings),

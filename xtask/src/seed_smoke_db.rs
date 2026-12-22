@@ -12,12 +12,12 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, CURRENT_SCHEMA_VERSION,
-    model::{CreateThread, ProviderSettings, ThreadChange, TurnStatus, UpsertComposerDraftInput},
+    model::{CreateThread, ProviderLaunchSpec, ThreadChange, TurnStatus, UpsertComposerDraftInput},
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
-    SessionContext,
+    ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderSession,
+    ProviderStatus, ResolvedProviderLaunch, SessionContext,
 };
 use rusqlite::Connection;
 use tokio::sync::mpsc;
@@ -58,7 +58,7 @@ impl ProviderAdapter for SmokeSeedAdapter {
     }
 
     /// Reports the smoke seed adapter as immediately available.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -72,7 +72,10 @@ impl ProviderAdapter for SmokeSeedAdapter {
     }
 
     /// Completes each started turn immediately with deterministic assistant text and exits on shutdown.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
             let (evt_tx, evt_rx) = mpsc::channel(16);
@@ -146,7 +149,7 @@ async fn populate_via_agent_runtime(
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,

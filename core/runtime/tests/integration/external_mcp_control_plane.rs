@@ -36,10 +36,11 @@ use pamu_agent_runtime::{
     model::CreateThread,
 };
 use pamu_provider_api::{
-    ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, ExternalMcpTransportKind, HydratedExternalMcpTransport,
+    ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig, ExternalMcpResolveError,
+    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
+    ExternalMcpTransportKind, HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
     PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
     ProviderStatus, ResolvedExternalMcpServer, SessionContext, TurnInput, TurnStatus,
     WorkspaceSessionTrustPolicy,
 };
@@ -170,13 +171,19 @@ impl ProviderAdapter for CapturingMcpProvider {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let captured = Arc::clone(&self.captured_policies);
         let policy = context.workspace_trust.clone();
         Box::pin(async move {
@@ -363,13 +370,13 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
         id: "user-http".into(),
         name: "remote-http".into(),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: http_url.clone(),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: Some("sec_http_tok".into()),
             },
-        },
+        }),
     };
     let mut resolved = HashMap::new();
     resolved.insert(
@@ -378,11 +385,13 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
             id: "user-http".into(),
             name: "remote-http".into(),
             enabled: true,
-            transport: HydratedExternalMcpTransport::StreamableHttp {
-                url: http_url,
-                headers: Vec::new(),
-                bearer_token: Some(UPSTREAM_SECRET_VALUE.into()),
-            },
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: http_url,
+                    headers: Vec::new(),
+                    bearer_token: Some(UPSTREAM_SECRET_VALUE.into()),
+                },
+            ),
             secret_values: vec![UPSTREAM_SECRET_VALUE.into()],
         },
     );
@@ -487,7 +496,7 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude".into()),
             permission_mode: None,
             model_id: None,
@@ -616,21 +625,23 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             id: "unauth-http".into(),
             name: "unauth-http".into(),
             enabled: true,
-            transport: ExternalMcpTransportConfig::StreamableHttp {
-                url: unauth_url.clone(),
-                headers: Vec::new(),
-                auth: ExternalMcpAuthConfig::None,
-            },
+            transport: ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: unauth_url.clone(),
+                    headers: Vec::new(),
+                    auth: ExternalMcpAuthConfig::None,
+                },
+            ),
         },
         ExternalMcpServerConfig {
             id: "cross-origin-sse".into(),
             name: "cross-origin-sse".into(),
             enabled: true,
-            transport: ExternalMcpTransportConfig::Sse {
+            transport: ExternalMcpTransportConfig::Sse(ExternalMcpRemoteTransportConfig {
                 url: cross_origin_sse_url.clone(),
                 headers: Vec::new(),
                 auth: ExternalMcpAuthConfig::None,
-            },
+            }),
         },
         ExternalMcpServerConfig {
             id: "crash-stderr".into(),
@@ -681,11 +692,13 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             id: "unauth-http".into(),
             name: "unauth-http".into(),
             enabled: true,
-            transport: HydratedExternalMcpTransport::StreamableHttp {
-                url: unauth_url,
-                headers: Vec::new(),
-                bearer_token: Some("WRONG_TOKEN".into()),
-            },
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: unauth_url,
+                    headers: Vec::new(),
+                    bearer_token: Some("WRONG_TOKEN".into()),
+                },
+            ),
             secret_values: vec!["WRONG_TOKEN".into()],
         },
     );
@@ -695,11 +708,11 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             id: "cross-origin-sse".into(),
             name: "cross-origin-sse".into(),
             enabled: true,
-            transport: HydratedExternalMcpTransport::Sse {
+            transport: HydratedExternalMcpTransport::Sse(HydratedExternalMcpRemoteTransport {
                 url: cross_origin_sse_url,
                 headers: Vec::new(),
                 bearer_token: Some(UPSTREAM_SECRET_VALUE.into()),
-            },
+            }),
             secret_values: vec![UPSTREAM_SECRET_VALUE.into()],
         },
     );
@@ -725,11 +738,13 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             id: id.clone(),
             name: id.clone(),
             enabled: true,
-            transport: ExternalMcpTransportConfig::StreamableHttp {
-                url: slow_url.clone(),
-                headers: Vec::new(),
-                auth: ExternalMcpAuthConfig::None,
-            },
+            transport: ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: slow_url.clone(),
+                    headers: Vec::new(),
+                    auth: ExternalMcpAuthConfig::None,
+                },
+            ),
         });
         resolved.insert(
             id.clone(),
@@ -737,11 +752,13 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 id: id.clone(),
                 name: id,
                 enabled: true,
-                transport: HydratedExternalMcpTransport::StreamableHttp {
-                    url: slow_url.clone(),
-                    headers: Vec::new(),
-                    bearer_token: None,
-                },
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: slow_url.clone(),
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                ),
                 secret_values: Vec::new(),
             },
         );
@@ -867,21 +884,21 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
         id: "same-srv".into(),
         name: "same-srv".into(),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: "https://mcp.example.com/v1".into(),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::None,
-        },
+        }),
     };
     let diff_cfg = ExternalMcpServerConfig {
         id: "diff-srv".into(),
         name: "diff-srv".into(),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: "https://pamu-override.example.com/v2".into(),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::None,
-        },
+        }),
     };
     let same_fp = fingerprint_user_mcp_config(&same_cfg);
     let mut fps = HashMap::new();
@@ -1084,25 +1101,25 @@ async fn setup_graded_fail_closed_fixture(
         id: "healthy-http".into(),
         name: "healthy-http".into(),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: http_url.clone(),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: Some("sec_healthy_tok".into()),
             },
-        },
+        }),
     };
     let broken_cfg = ExternalMcpServerConfig {
         id: "broken-missing-secret".into(),
         name: "broken-missing-secret".into(),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: "https://mcp.example.com/v1".into(),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: Some("sec_missing_tok".into()),
             },
-        },
+        }),
     };
     let resolved = HashMap::from([(
         "healthy-http".into(),
@@ -1110,11 +1127,13 @@ async fn setup_graded_fail_closed_fixture(
             id: "healthy-http".into(),
             name: "healthy-http".into(),
             enabled: true,
-            transport: HydratedExternalMcpTransport::StreamableHttp {
-                url: http_url,
-                headers: Vec::new(),
-                bearer_token: Some(UPSTREAM_SECRET_VALUE.into()),
-            },
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: http_url,
+                    headers: Vec::new(),
+                    bearer_token: Some(UPSTREAM_SECRET_VALUE.into()),
+                },
+            ),
             secret_values: vec![UPSTREAM_SECRET_VALUE.into()],
         },
     )]);
@@ -1174,7 +1193,7 @@ async fn graded_fail_closed_excludes_broken_mcp_and_surfaces_diagnostic() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude".into()),
             permission_mode: None,
             model_id: None,
@@ -1578,9 +1597,13 @@ MODE = "strict"
     .unwrap();
     assert_eq!(remaining_remote, vec!["url".to_string()]);
     match prepared_remote.transport {
-        ExternalMcpTransportInput::StreamableHttp { headers, auth, .. } => {
-            assert_eq!(auth, ExternalMcpAuthPatch::CustomHeaders);
-            let hdr = headers.iter().find(|h| h.name == "X-Api-Key").unwrap();
+        ExternalMcpTransportInput::StreamableHttp(remote) => {
+            assert_eq!(remote.auth, ExternalMcpAuthPatch::CustomHeaders);
+            let hdr = remote
+                .headers
+                .iter()
+                .find(|h| h.name == "X-Api-Key")
+                .unwrap();
             assert!(!hdr.sensitive);
             assert_eq!(hdr.value.as_deref(), Some("${env:MY_HEADER_KEY}"));
         }

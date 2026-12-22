@@ -27,7 +27,7 @@ use pamu_agent_runtime::{
     model::{
         AcpDistributionKind, AcpInstanceConfig, AcpSourceKind, CreateThread,
         MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderDriverConfig, ProviderInstanceResolver, ProviderSettings,
+        ProviderDescription, ProviderDriverConfig, ProviderInstanceResolver, ProviderLaunchSpec,
         ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, TurnInput, TurnStatus,
     },
     redaction::REDACTED_MARKER,
@@ -57,7 +57,10 @@ impl ProviderAdapter for LeakingAcpMockAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::Available {
                 version: "1.5.0".into(),
@@ -84,16 +87,19 @@ impl ProviderAdapter for LeakingAcpMockAdapter {
     fn authenticate(
         &self,
         _method_id: String,
-        _settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderAuthStatus, String>> {
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderAuthStatus, pamu_provider_api::ProviderError>> {
         Box::pin(async {
-            Err(format!(
+            Err(pamu_provider_api::ProviderError::AuthFailed(format!(
                 "upstream rejected token {ENV_VAR_SECRET} with HTTP 401"
-            ))
+            )))
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
             let (ev_tx, ev_rx) = mpsc::channel(8);
@@ -130,7 +136,10 @@ struct AcpSecretResolver {
 }
 
 impl ProviderInstanceResolver for AcpSecretResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
         let driver_config = ProviderDriverConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Registry,
             agent_id: Some("goose".into()),
@@ -141,23 +150,24 @@ impl ProviderInstanceResolver for AcpSecretResolver {
             custom_models: vec![],
         });
 
-        let sanitized_settings = ProviderSettings {
+        let sanitized_spec = ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some(instance_id.to_string()),
             executable_path: Some("/usr/local/bin/goose".into()),
             server_url: None,
             driver_config: Some(driver_config),
-            runtime: ResolvedRuntimeContext::default(),
         };
-        let mut runtime_settings = sanitized_settings.clone();
-        runtime_settings.runtime = ResolvedRuntimeContext {
-            data_dir: Some(self.data_dir.clone()),
-            environment: vec![("GOOSE_API_KEY".to_string(), ENV_VAR_SECRET.to_string())],
-            secret_values: vec![ENV_VAR_SECRET.to_string()],
-            api_key: None,
-            server_password: None,
-            config_fingerprint: Some("marketplace-goose-v1".into()),
-            acp_registry_launch: None,
+        let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
+            spec: sanitized_spec.clone(),
+            runtime: ResolvedRuntimeContext {
+                data_dir: Some(self.data_dir.clone()),
+                environment: vec![("GOOSE_API_KEY".to_string(), ENV_VAR_SECRET.to_string())],
+                secret_values: vec![ENV_VAR_SECRET.to_string()],
+                api_key: None,
+                server_password: None,
+                config_fingerprint: Some("marketplace-goose-v1".into()),
+                acp_registry_launch: None,
+            },
         };
 
         Ok(ResolvedProviderInstance {
@@ -165,8 +175,8 @@ impl ProviderInstanceResolver for AcpSecretResolver {
             display_name: "Goose Agent".to_string(),
             accent_color: None,
             enabled: true,
-            sanitized_settings,
-            runtime_settings,
+            sanitized_spec,
+            runtime_launch,
         })
     }
 }
@@ -371,7 +381,7 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws.path.clone(),
-            provider: ProviderSettings::new("acp"),
+            provider: ProviderLaunchSpec::new("acp"),
             instance_id: Some("acp-goose".into()),
             worktree_path: None,
             worktree_branch: None,

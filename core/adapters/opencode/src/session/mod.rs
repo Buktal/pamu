@@ -144,33 +144,7 @@ impl Turn {
 
     /// Accumulates one `session.step.ended` report into this turn's totals.
     pub(super) fn add_step_usage(&mut self, step: pamu_provider_api::TurnUsageReport) {
-        self.usage_accum.input_tokens = self
-            .usage_accum
-            .input_tokens
-            .saturating_add(step.input_tokens);
-        self.usage_accum.output_tokens = self
-            .usage_accum
-            .output_tokens
-            .saturating_add(step.output_tokens);
-        self.usage_accum.cache_read_tokens = self
-            .usage_accum
-            .cache_read_tokens
-            .saturating_add(step.cache_read_tokens);
-        self.usage_accum.cache_write_tokens = self
-            .usage_accum
-            .cache_write_tokens
-            .saturating_add(step.cache_write_tokens);
-        self.usage_accum.reasoning_tokens = self
-            .usage_accum
-            .reasoning_tokens
-            .saturating_add(step.reasoning_tokens);
-        if let Some(model) = step.model_id {
-            self.usage_accum.model_id = Some(model);
-        }
-        if let Some(cost) = step.provider_reported_cost_usd {
-            let prev = self.usage_accum.provider_reported_cost_usd.unwrap_or(0.0);
-            self.usage_accum.provider_reported_cost_usd = Some(prev + cost);
-        }
+        self.usage_accum.accumulate(step);
     }
 }
 
@@ -205,8 +179,8 @@ pub(crate) async fn open(
     servers: &LocalServers,
     remote_mcp_registry: &RemoteMcpRegistry,
 ) -> Result<(Session, Option<Arc<LocalServer>>), String> {
-    let (api, server) = if let Some(url) = http::effective_server_url(&context.settings) {
-        let api = Endpoint::external(url, context.settings.runtime.server_password.as_deref())?;
+    let (api, server) = if let Some(url) = http::effective_server_url(&context.launch.spec) {
+        let api = Endpoint::external(url, context.launch.runtime.server_password.as_deref())?;
         api.probe_v2_version()
             .await
             .map_err(|error| error.message)?;
@@ -214,7 +188,7 @@ pub(crate) async fn open(
     } else {
         let server = local_server::acquire_local_server(
             servers,
-            &context.settings,
+            &context.launch,
             &context.workspace,
             &context.workspace_trust.external_mcp_fingerprint,
             context.workspace_trust.workspace_extensions_trusted,

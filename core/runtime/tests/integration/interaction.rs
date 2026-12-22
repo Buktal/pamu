@@ -16,8 +16,7 @@ use pamu_agent_runtime::{
     AgentRuntime, INTERRUPT_DEADLINE, RuntimeError,
     model::{
         Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, Question, QuestionAnswer,
-        ThreadChange, TurnStatus,
+        ProviderDescription, ProviderStatus, Question, QuestionAnswer, ThreadChange, TurnStatus,
     },
 };
 use pamu_provider_api::{
@@ -66,12 +65,18 @@ impl ProviderAdapter for InteractionReplayAdapter {
     }
 
     // Reports unavailable for probe since this adapter is strictly for deterministic protocol replay.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async { ProviderStatus::unavailable("interaction-replay") })
     }
 
     // Spawns a deterministic session handling multi-question prompts, FIFO queues, and hanging interrupts.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let shutdowns = self.shutdowns.clone();
         Box::pin(async move {
             let (commands, input) = mpsc::channel(16);

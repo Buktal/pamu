@@ -15,8 +15,8 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-    ProviderStatus, SessionContext, TurnStatus,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    SessionContext, TurnStatus,
 };
 use rusqlite::Connection;
 use tokio::sync::{Notify, mpsc};
@@ -61,7 +61,10 @@ impl ProviderAdapter for CapacityFixtureAdapter {
     }
 
     /// Reports available so tests can bind threads without invoking external CLIs.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -75,7 +78,10 @@ impl ProviderAdapter for CapacityFixtureAdapter {
     }
 
     /// Handles normal replies, `"bulk:"` large turns, and `"hold-partial:"` turns interrupted mid-stream.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_ready = Arc::clone(&self.active_ready);
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(32);

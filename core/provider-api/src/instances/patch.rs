@@ -13,7 +13,7 @@ use super::{
     ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
     SECRET_REF_PREFIX, default_true,
 };
-use crate::{CONTRACTS_FILE, ProviderSettings};
+use crate::{CONTRACTS_FILE, ProviderLaunchSpec, ResolvedProviderLaunch};
 
 /// One persisted environment variable binding on a provider instance.
 /// Sensitive entries NEVER store plaintext `value`; they carry only an opaque `secret_ref`.
@@ -192,6 +192,18 @@ impl fmt::Debug for ResolvedRuntimeContext {
     }
 }
 
+/// Typed failure returned by [`ProviderInstanceResolver::resolve`], eliminating secondary
+/// `exists()` lookups when classifying missing, disabled, or invalid/unhydratable instances.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InstanceResolveError {
+    #[error("找不到指定的 Provider 实例：{0}")]
+    NotFound(String),
+    #[error("Provider 实例（{0}）当前已禁用，请先在设置中启用后再发送消息")]
+    Disabled(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
 /// Resolved snapshot of one configured provider instance returned by `ProviderInstanceResolver`.
 #[derive(Clone, Debug)]
 pub struct ResolvedProviderInstance {
@@ -199,10 +211,10 @@ pub struct ResolvedProviderInstance {
     pub display_name: String,
     pub accent_color: Option<ProviderAccentColor>,
     pub enabled: bool,
-    /// Secret-free settings snapshot suitable for SQLite thread persistence and UI responses.
-    pub sanitized_settings: ProviderSettings,
-    /// Full runtime settings with hydrated in-memory secrets, environment, and `data_dir`.
-    pub runtime_settings: ProviderSettings,
+    /// Secret-free launch spec suitable for SQLite thread persistence and UI responses.
+    pub sanitized_spec: ProviderLaunchSpec,
+    /// Full in-memory launch with hydrated secrets, environment, and `data_dir`.
+    pub runtime_launch: ResolvedProviderLaunch,
 }
 
 /// Secret-free summary descriptor of one configured provider instance used by runtime status views.
@@ -214,15 +226,18 @@ pub struct ProviderInstanceDescriptor {
     pub enabled: bool,
 }
 
-/// Host-supplied seam resolving an `instance_id` into secret-free metadata and hydrated runtime settings.
+/// Host-supplied seam resolving an `instance_id` into secret-free metadata and hydrated runtime launch.
 /// Keeps `pamu-agent-runtime` decoupled from `settings.json` and `InstanceSecretStore`.
 pub trait ProviderInstanceResolver: Send + Sync {
-    /// Resolves `instance_id`, returning `Err` when the instance does not exist or cannot load secrets.
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String>;
+    /// Resolves `instance_id`, returning a typed [`InstanceResolveError`] on missing/disabled/invalid state.
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, InstanceResolveError>;
 
     /// Checks whether `instance_id` currently exists in the host's configured instance table.
     fn exists(&self, instance_id: &str) -> bool {
-        self.resolve(instance_id).is_ok()
+        !matches!(
+            self.resolve(instance_id),
+            Err(InstanceResolveError::NotFound(_))
+        )
     }
 
     /// Lists secret-free metadata for all configured provider instances without hydrating secrets.

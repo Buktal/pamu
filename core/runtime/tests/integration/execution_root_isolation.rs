@@ -24,7 +24,7 @@ use pamu_agent_runtime::{
     git::{GitCommitRequest, GitDiffScope},
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
     },
     terminal::CreateTerminalInput,
     workspace_files::WorkspaceFilePreview,
@@ -120,7 +120,10 @@ impl ProviderAdapter for WorktreeLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -133,7 +136,10 @@ impl ProviderAdapter for WorktreeLeaseAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let observed_workspaces = Arc::clone(&self.observed_workspaces);
@@ -660,7 +666,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             worktree_path: Some(wt_a_canon.clone()),
             worktree_branch: Some("pamu/1111aaaa".into()),
             worktree_strategy: None,
-            provider: ProviderSettings::new("wt-lease-fixture"),
+            provider: ProviderLaunchSpec::new("wt-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -675,7 +681,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             worktree_path: Some(wt_a_canon.clone()),
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("wt-lease-fixture"),
+            provider: ProviderLaunchSpec::new("wt-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -690,7 +696,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             worktree_path: Some(wt_b_canon.clone()),
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("wt-lease-fixture"),
+            provider: ProviderLaunchSpec::new("wt-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

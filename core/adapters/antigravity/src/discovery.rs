@@ -7,20 +7,20 @@ use std::path::{Path, PathBuf};
 
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::{paths as platform_paths, process};
-use pamu_provider_api::{ProviderDriverConfig, ProviderSettings, ProviderUnavailableKind};
+use pamu_provider_api::{ProviderDriverConfig, ProviderLaunchSpec, ProviderUnavailableKind};
 
 use pamu_adapter_acp::flavor::resolve_acp_entry;
 
 /// Extracts the configured Antigravity binary path override from typed config or `executable_path`.
-pub fn configured_binary_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    match &settings.driver_config {
+pub fn configured_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Antigravity(cfg)) => cfg
             .binary_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
         _ => None,
     }
-    .or_else(|| process::sanitize_configured_path(settings.executable_path.as_deref()))
+    .or_else(|| process::sanitize_configured_path(spec.executable_path.as_deref()))
 }
 
 /// Computes ordered platform-specific fallback search directories for locating `agy`.
@@ -49,8 +49,8 @@ pub fn candidate_search_dirs(
 }
 
 /// Resolves the `agy` executable across explicit overrides, `PATH`, and platform default directories.
-pub fn locate_agy(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
-    let configured = configured_binary_path(settings);
+pub fn locate_agy(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
+    let configured = configured_binary_path(spec);
     let home = current_home_dir();
     let local_app_data = platform_paths::local_app_data_dir();
     let fallbacks =

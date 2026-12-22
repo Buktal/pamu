@@ -20,8 +20,8 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, FailureCategory, PermissionMode, PlanStepStatus,
-    ProviderAccentColor, ProviderAdapter, ProviderDriverConfig, ProviderSettings,
-    ResolvedProviderInstance, ResolvedRuntimeContext, ToolCallStatus, ToolKind, TurnStatus,
+    ProviderAccentColor, ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec,
+    ResolvedProviderInstance, ResolvedProviderLaunch, ToolCallStatus, ToolKind, TurnStatus,
 };
 use pamu_runtime_testing::{
     MapInstanceResolver, crash_scenarios, next_change, protocol_round_trip,
@@ -30,9 +30,9 @@ use pamu_runtime_testing::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-/// Builds a `ProviderSettings` targeting the generic ACP `local` fixture with literal `args`.
-fn generic_acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderSettings {
-    ProviderSettings {
+/// Builds a `ProviderLaunchSpec` targeting the generic ACP `local` fixture with literal `args`.
+fn generic_acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderLaunchSpec {
+    ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
@@ -43,7 +43,6 @@ fn generic_acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> Prov
             command_args: args.into_iter().map(str::to_string).collect(),
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
     }
 }
 
@@ -664,22 +663,22 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
     let database = folder.path().join("runtime.sqlite3");
     let limit = Duration::from_secs(25);
 
-    let mut minimal_runtime_settings = generic_acp_settings(
+    let mut minimal_runtime_settings = ResolvedProviderLaunch::from_spec(generic_acp_settings(
         &peer,
         "acp-alpha",
         vec!["--no-resume", "--no-config", "--no-modes", "--no-commands"],
-    );
+    ));
     minimal_runtime_settings
         .runtime
         .environment
         .push(("ACP_TEST_TAG".into(), "alpha-isolated".into()));
     minimal_runtime_settings.runtime.config_fingerprint = Some("fp-alpha".into());
 
-    let mut rich_runtime_settings = generic_acp_settings(
+    let mut rich_runtime_settings = ResolvedProviderLaunch::from_spec(generic_acp_settings(
         &peer,
         "acp-beta",
         vec!["--image-cap", "--custom-arg with space"],
-    );
+    ));
     rich_runtime_settings
         .runtime
         .environment
@@ -692,16 +691,16 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             display_name: "Alpha Minimal ACP".into(),
             accent_color: Some(ProviderAccentColor::Slate),
             enabled: true,
-            sanitized_settings: minimal_runtime_settings.sanitized(),
-            runtime_settings: minimal_runtime_settings,
+            sanitized_spec: minimal_runtime_settings.spec.clone(),
+            runtime_launch: minimal_runtime_settings,
         },
         ResolvedProviderInstance {
             instance_id: "acp-beta".into(),
             display_name: "Beta Rich ACP".into(),
             accent_color: Some(ProviderAccentColor::Cyan),
             enabled: true,
-            sanitized_settings: rich_runtime_settings.sanitized(),
-            runtime_settings: rich_runtime_settings,
+            sanitized_spec: rich_runtime_settings.spec.clone(),
+            runtime_launch: rich_runtime_settings,
         },
     ]));
 
@@ -716,7 +715,7 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("acp"),
+            provider: ProviderLaunchSpec::new("acp"),
             instance_id: Some("acp-alpha".into()),
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
@@ -730,7 +729,7 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("acp"),
+            provider: ProviderLaunchSpec::new("acp"),
             instance_id: Some("acp-beta".into()),
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
@@ -940,7 +939,7 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
 
-    let settings = ProviderSettings {
+    let settings = ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some("acp-auth".into()),
         executable_path: Some(peer.to_path_buf()),
@@ -953,12 +952,14 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
             custom_models: vec!["gemini-2.5-pro".into(), "custom-local-llm".into()],
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
     };
 
     // 1. Verify `list_catalog` authenticates cleanly and merges custom models deduplicated.
     let catalog = adapter
-        .list_catalog(folder.path().into(), settings.clone())
+        .list_catalog(
+            folder.path().into(),
+            ResolvedProviderLaunch::from_spec(settings.clone()),
+        )
         .await
         .expect("expected ACP catalog probe to succeed");
     let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();

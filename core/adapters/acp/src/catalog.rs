@@ -20,8 +20,8 @@ use tokio::time::timeout;
 
 use pamu_adapter_support::stdio::spawn_piped;
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
-    SlashCommandSource,
+    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ProviderLaunchSpec,
+    ResolvedProviderLaunch, SlashCommandInfo, SlashCommandSource,
 };
 
 use crate::{
@@ -191,8 +191,8 @@ pub fn extract_slash_commands(update: &AvailableCommandsUpdate) -> Vec<SlashComm
 }
 
 /// Extracts the trimmed non-empty `authMethodId` configured on a generic ACP instance, if any.
-pub(crate) fn configured_acp_auth_method_id(settings: &ProviderSettings) -> Option<String> {
-    match &settings.driver_config {
+pub(crate) fn configured_acp_auth_method_id(spec: &ProviderLaunchSpec) -> Option<String> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Acp(cfg)) => cfg
             .auth_method_id
             .as_deref()
@@ -206,9 +206,9 @@ pub(crate) fn configured_acp_auth_method_id(settings: &ProviderSettings) -> Opti
 /// Sends ACP `authenticate` immediately after `initialize` when a generic ACP instance configures `authMethodId`.
 pub(crate) async fn authenticate_if_configured(
     cx: &v1::ConnectionTo<agent_client_protocol::Agent>,
-    settings: &ProviderSettings,
+    spec: &ProviderLaunchSpec,
 ) -> Result<(), agent_client_protocol::Error> {
-    let Some(method_id) = configured_acp_auth_method_id(settings) else {
+    let Some(method_id) = configured_acp_auth_method_id(spec) else {
         return Ok(());
     };
     timeout(HANDSHAKE, async {
@@ -224,10 +224,10 @@ pub(crate) async fn authenticate_if_configured(
 /// Appends user-configured generic ACP `custom_models` onto `models` without case-insensitive duplicates.
 pub(crate) fn merge_generic_acp_custom_models(
     models: &mut Vec<ModelInfo>,
-    settings: &ProviderSettings,
+    spec: &ProviderLaunchSpec,
     supports_vision: bool,
 ) {
-    let Some(ProviderDriverConfig::Acp(cfg)) = &settings.driver_config else {
+    let Some(ProviderDriverConfig::Acp(cfg)) = &spec.driver_config else {
         return;
     };
     for raw in &cfg.custom_models {
@@ -256,12 +256,14 @@ pub(crate) fn merge_generic_acp_custom_models(
 pub(crate) async fn run_list_catalog(
     flavor: &dyn AcpFlavor,
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
-    let resolved = flavor.resolve_command(&settings)?;
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let resolved = flavor.resolve_command(&launch)?;
     let _temp_guard = resolved.temp_guard.clone();
-    let command = build_spawn_command(&resolved, Some(&workspace))?;
-    let (mut child, stdin, stdout, stderr) = spawn_piped(command)?;
+    let command = build_spawn_command(&resolved, Some(&workspace))
+        .map_err(ProviderError::ConnectionFailed)?;
+    let (mut child, stdin, stdout, stderr) =
+        spawn_piped(command).map_err(ProviderError::ConnectionFailed)?;
     let peer = transport::bridge(stdin, stdout);
 
     let probe = timeout(ACP_CATALOG_PROBE_TIMEOUT, async {
@@ -277,7 +279,7 @@ pub(crate) async fn run_list_catalog(
                 .await
                 .map_err(|_| agent_client_protocol::Error::internal_error())??;
                 let supports_vision = initialize.agent_capabilities.prompt_capabilities.image;
-                authenticate_if_configured(&cx, &settings).await?;
+                authenticate_if_configured(&cx, &launch.spec).await?;
 
                 let setup = timeout(HANDSHAKE, async {
                     cx.build_session(&workspace)
@@ -331,7 +333,7 @@ pub(crate) async fn run_list_catalog(
                     }
                 }
 
-                merge_generic_acp_custom_models(&mut parsed.models, &settings, supports_vision);
+                merge_generic_acp_custom_models(&mut parsed.models, &launch.spec, supports_vision);
                 Ok::<ProviderCatalog, agent_client_protocol::Error>(ProviderCatalog {
                     models: parsed.models,
                     slash_commands,
@@ -347,14 +349,18 @@ pub(crate) async fn run_list_catalog(
 
     match probe {
         Ok(Ok(catalog)) => Ok(catalog),
-        Ok(Err(error)) => Err(stderr
-            .format_error(
-                format!("ACP 模型目录查询失败：{error}"),
-                &settings.runtime.secret_values,
-            )
-            .await),
-        Err(_) => Err(stderr
-            .format_error("ACP 模型目录查询超时", &settings.runtime.secret_values)
-            .await),
+        Ok(Err(error)) => Err(ProviderError::Protocol(
+            stderr
+                .format_error(
+                    format!("ACP 模型目录查询失败：{error}"),
+                    &launch.runtime.secret_values,
+                )
+                .await,
+        )),
+        Err(_) => Err(ProviderError::ConnectionFailed(
+            stderr
+                .format_error("ACP 模型目录查询超时", &launch.runtime.secret_values)
+                .await,
+        )),
     }
 }

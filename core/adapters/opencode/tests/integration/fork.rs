@@ -12,7 +12,7 @@ use std::{
 use pamu_adapter_opencode::OpenCodeAdapter;
 use pamu_provider_api::{
     ForkNativeSessionRequest, NativeSessionOpError, OpenCodeInstanceConfig, ProviderAdapter,
-    ProviderDriverConfig, ProviderSettings,
+    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -25,9 +25,9 @@ fn v2_fixture() -> PathBuf {
 }
 
 /// Builds local OpenCode 2.x settings using the fixture CLI binary.
-fn local_opencode_settings() -> ProviderSettings {
+fn local_opencode_settings() -> ResolvedProviderLaunch {
     let fixture = v2_fixture();
-    ProviderSettings {
+    ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "opencode".into(),
         instance_id: Some("opencode-fork-test".into()),
         executable_path: Some(fixture.clone()),
@@ -35,8 +35,8 @@ fn local_opencode_settings() -> ProviderSettings {
             binary_path: Some(fixture.to_string_lossy().into_owned()),
             ..OpenCodeInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
-    }
+        ..ProviderLaunchSpec::default()
+    })
 }
 
 /// Spawns a recording OpenCode 2.x HTTP stub that tracks all HTTP requests for rollback assertions.
@@ -197,15 +197,15 @@ async fn opencode_fork_rolls_back_remote_session_with_delete_when_move_fails() {
     std::fs::create_dir_all(&wt_dir).unwrap();
 
     let (url, recorded) = spawn_recording_opencode_stub(true).await;
-    let settings = ProviderSettings {
+    let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "opencode".into(),
         server_url: Some(url.clone()),
         driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
             server_url: Some(url),
             ..OpenCodeInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
-    };
+        ..ProviderLaunchSpec::default()
+    });
 
     let adapter = OpenCodeAdapter::default();
     let err = adapter
@@ -249,15 +249,15 @@ async fn opencode_fork_rolls_back_remote_session_with_delete_when_move_fails() {
 async fn opencode_fork_resolves_up_to_native_ref_to_exclusive_successor_message() {
     let dir = tempfile::tempdir().unwrap();
     let (url, recorded) = spawn_recording_opencode_stub(false).await;
-    let settings = ProviderSettings {
+    let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "opencode".into(),
         server_url: Some(url.clone()),
         driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
             server_url: Some(url),
             ..OpenCodeInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
-    };
+        ..ProviderLaunchSpec::default()
+    });
     let adapter = OpenCodeAdapter::default();
 
     // User message `u1` must advance to successor turn `u2` (exclusive boundary).

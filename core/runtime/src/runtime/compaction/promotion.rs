@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak};
 
-use pamu_provider_api::{ProviderAdapter, ProviderSettings, WorkspaceBinding};
+use pamu_provider_api::{ProviderAdapter, ResolvedProviderLaunch, WorkspaceBinding};
 use uuid::Uuid;
 
 use crate::{
@@ -79,7 +79,7 @@ async fn load_promotable_thread(inner: &RuntimeInner, thread_id: Uuid) -> Option
 /// Resolved inputs needed to dispatch a validated queued compaction under the runtime lock.
 struct ValidatedCompactionDispatch {
     record: Thread,
-    runtime_settings: ProviderSettings,
+    runtime_launch: ResolvedProviderLaunch,
     provider: Arc<dyn ProviderAdapter>,
     persisted_turn: Turn,
     queued: QueuedCompaction,
@@ -92,15 +92,15 @@ fn validate_promoted_compaction_inputs(
     thread_id: Uuid,
     queued: QueuedCompaction,
     record: Option<Thread>,
-    resolved: Option<Result<ProviderSettings, crate::RuntimeError>>,
+    resolved: Option<Result<ResolvedProviderLaunch, crate::RuntimeError>>,
 ) -> Option<ValidatedCompactionDispatch> {
     let Some(record) = record else {
         let _ = state.settle_queued_compaction_cancelled(thread_id, queued, None);
         state.advance_compaction_or_post_queue(thread_id);
         return None;
     };
-    let runtime_settings = match resolved {
-        Some(Ok(settings)) => settings,
+    let runtime_launch = match resolved {
+        Some(Ok(launch)) => launch,
         Some(Err(error)) => {
             let _ = state.settle_queued_compaction_cancelled(
                 thread_id,
@@ -114,7 +114,7 @@ fn validate_promoted_compaction_inputs(
     };
     let Some(provider) = inner
         .providers
-        .get(runtime_settings.provider.as_str())
+        .get(runtime_launch.spec.provider.as_str())
         .cloned()
     else {
         let _ = state.settle_queued_compaction_cancelled(
@@ -147,7 +147,7 @@ fn validate_promoted_compaction_inputs(
     };
     Some(ValidatedCompactionDispatch {
         record,
-        runtime_settings,
+        runtime_launch,
         provider,
         persisted_turn,
         queued,
@@ -194,7 +194,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
     }
     let Some(ValidatedCompactionDispatch {
         record,
-        runtime_settings,
+        runtime_launch,
         provider,
         mut persisted_turn,
         queued,
@@ -234,7 +234,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
         CompactionDispatchContext {
             thread_id,
             record,
-            runtime_settings,
+            runtime_launch,
             provider,
             external_mcp_servers: prepared_mcps.servers,
             external_mcp_fingerprint: prepared_mcps.fingerprint,
@@ -252,7 +252,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
 /// promoted post-compaction turn off-lock.
 struct PreparedPostCompactionDispatch {
     record: Thread,
-    runtime_settings: ProviderSettings,
+    runtime_launch: ResolvedProviderLaunch,
     provider: Arc<dyn ProviderAdapter>,
     checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
     pre_dispatch_guard: PreDispatchTurnGuard,
@@ -268,7 +268,7 @@ async fn dispatch_promoted_post_compaction_turn(
     let should_capture_before = next.input.permission_mode.requires_write_lease()
         && prepared
             .provider
-            .workspace_binding(&prepared.runtime_settings)
+            .workspace_binding(&prepared.runtime_launch.spec)
             == WorkspaceBinding::Local
         && prepared.record.provider.server_url.is_none();
     let captured_before =
@@ -310,7 +310,7 @@ async fn dispatch_promoted_post_compaction_turn(
         thread_id,
         next.turn_id,
         prepared.record,
-        prepared.runtime_settings,
+        prepared.runtime_launch,
         prepared.provider,
         next.input,
         prepared_mcps.servers,
@@ -387,7 +387,7 @@ async fn prepare_promoted_post_compaction_turn(
     thread_id: Uuid,
     next: &QueuedPostCompactionTurn,
     record: Thread,
-    resolved: Result<ProviderSettings, crate::RuntimeError>,
+    resolved: Result<ResolvedProviderLaunch, crate::RuntimeError>,
     checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
     promotion_guard: &mut PromotionSlotGuard,
 ) -> Option<PreparedPostCompactionDispatch> {
@@ -395,8 +395,8 @@ async fn prepare_promoted_post_compaction_turn(
     state.compactions.promoting.remove(&thread_id);
     promotion_guard.disarm();
     let persisted_turn = take_promotable_queued_turn(&mut state, thread_id, next.turn_id)?;
-    let runtime_settings = match resolved {
-        Ok(settings) => settings,
+    let runtime_launch = match resolved {
+        Ok(launch) => launch,
         Err(error) => {
             fail_promoted_post_compaction_turn(
                 &mut state,
@@ -409,7 +409,7 @@ async fn prepare_promoted_post_compaction_turn(
     };
     let Some(provider) = inner
         .providers
-        .get(runtime_settings.provider.as_str())
+        .get(runtime_launch.spec.provider.as_str())
         .cloned()
     else {
         fail_promoted_post_compaction_turn(
@@ -459,7 +459,7 @@ async fn prepare_promoted_post_compaction_turn(
     );
     Some(PreparedPostCompactionDispatch {
         record,
-        runtime_settings,
+        runtime_launch,
         provider,
         checkpoint_hook,
         pre_dispatch_guard,

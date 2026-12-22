@@ -9,15 +9,17 @@ use std::{
     time::Duration,
 };
 
+use futures_util::StreamExt;
 use pamu_platform::process::ManagedChild;
 use pamu_provider_api::redaction::redact_secrets_with_values;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
-    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::{ChildStderr, ChildStdin, ChildStdout, Command},
     sync::watch,
     time::timeout,
 };
+use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
 
 /// Spawns a line-protocol subprocess under verified process-tree ownership and splits out its
 /// piped stdio handles along with a 4 KiB redacted stderr ring collector.
@@ -51,7 +53,7 @@ const STDERR_READ_CHUNK_BYTES: usize = 1024;
 /// Bounded wait allowed for an exiting subprocess stderr drain task to reach pipe EOF.
 const STDERR_SETTLE_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// Error returned by [`read_bounded_line`] on underlying I/O failure or single-line overflow.
+/// Error returned by [`BoundedLineReader`] on underlying I/O failure or single-line overflow.
 #[derive(Debug)]
 pub enum BoundedLineError {
     Io(io::Error),
@@ -80,65 +82,45 @@ impl std::error::Error for BoundedLineError {
     }
 }
 
-/// Reads a single UTF-8 line terminated by `\n` (stripping optional `\r\n`) or EOF while enforcing
-/// a strict `max_bytes` payload cap before allocating unbounded memory on unterminated streams.
-pub async fn read_bounded_line<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
+/// Cancel-safe bounded UTF-8 line reader backed by `tokio_util::codec::{FramedRead, LinesCodec}`.
+///
+/// Configures `LinesCodec` with `max_bytes + 1` so exact-cap `\r\n` frames pass before verifying
+/// that the decoded payload without trailing `\r` stays within `max_bytes`.
+pub struct BoundedLineReader<R> {
+    framed: FramedRead<R, LinesCodec>,
     max_bytes: usize,
-) -> Result<Option<String>, BoundedLineError> {
-    let mut buf = Vec::new();
-    loop {
-        let available = reader.fill_buf().await.map_err(BoundedLineError::Io)?;
-        if available.is_empty() {
-            if buf.is_empty() {
-                return Ok(None);
-            }
-            if buf.len() > max_bytes {
-                return Err(BoundedLineError::LineTooLong {
-                    limit_bytes: max_bytes,
-                });
-            }
-            return decode_utf8_line(buf);
-        }
-
-        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
-            let segment = &available[..nl_pos];
-            let ends_with_cr = (nl_pos > 0 && segment[nl_pos - 1] == b'\r')
-                || (nl_pos == 0 && buf.last() == Some(&b'\r'));
-            let logical_len = buf.len() + nl_pos - usize::from(ends_with_cr);
-            if logical_len > max_bytes {
-                reader.consume(nl_pos + 1);
-                return Err(BoundedLineError::LineTooLong {
-                    limit_bytes: max_bytes,
-                });
-            }
-            buf.extend_from_slice(segment);
-            if ends_with_cr {
-                buf.pop();
-            }
-            reader.consume(nl_pos + 1);
-            return decode_utf8_line(buf);
-        }
-
-        let projected_len = buf.len() + available.len();
-        let trailing_cr_pending =
-            projected_len == max_bytes.saturating_add(1) && available.last() == Some(&b'\r');
-        if projected_len > max_bytes && !trailing_cr_pending {
-            return Err(BoundedLineError::LineTooLong {
-                limit_bytes: max_bytes,
-            });
-        }
-        buf.extend_from_slice(available);
-        let consumed = available.len();
-        reader.consume(consumed);
-    }
 }
 
-/// Decodes raw UTF-8 line bytes into a `String`, mapping invalid UTF-8 to `InvalidData`.
-fn decode_utf8_line(bytes: Vec<u8>) -> Result<Option<String>, BoundedLineError> {
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|error| BoundedLineError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))
+impl<R: AsyncRead + Unpin> BoundedLineReader<R> {
+    /// Wraps `reader` in a cancel-safe `FramedRead<R, LinesCodec>` capped at `max_bytes` payload bytes.
+    pub fn new(reader: R, max_bytes: usize) -> Self {
+        let codec = LinesCodec::new_with_max_length(max_bytes.saturating_add(1));
+        Self {
+            framed: FramedRead::new(reader, codec),
+            max_bytes,
+        }
+    }
+
+    /// Reads the next UTF-8 line without losing partial bytes if the future is dropped in `tokio::select!`.
+    pub async fn next_line(&mut self) -> Result<Option<String>, BoundedLineError> {
+        match self.framed.next().await {
+            None => Ok(None),
+            Some(Ok(line)) => {
+                if line.len() > self.max_bytes {
+                    return Err(BoundedLineError::LineTooLong {
+                        limit_bytes: self.max_bytes,
+                    });
+                }
+                Ok(Some(line))
+            }
+            Some(Err(LinesCodecError::MaxLineLengthExceeded)) => {
+                Err(BoundedLineError::LineTooLong {
+                    limit_bytes: self.max_bytes,
+                })
+            }
+            Some(Err(LinesCodecError::Io(error))) => Err(BoundedLineError::Io(error)),
+        }
+    }
 }
 
 /// Bounded trailing ring buffer retaining at most `max_bytes` of raw child stderr output.
@@ -336,7 +318,7 @@ pub fn format_redacted_stderr_bytes(
 pub struct JsonProcess {
     child: ManagedChild,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    stdout: BoundedLineReader<ChildStdout>,
     stderr: StderrCapture,
     extra_secrets: Vec<String>,
 }
@@ -356,7 +338,7 @@ impl JsonProcess {
         Ok(Self {
             child,
             stdin,
-            stdout: BufReader::new(stdout),
+            stdout: BoundedLineReader::new(stdout, MAX_NDJSON_LINE_BYTES),
             stderr,
             extra_secrets,
         })
@@ -375,9 +357,9 @@ impl JsonProcess {
         }
     }
 
-    /// Reads and deserializes one bounded stdout JSON frame, attaching redacted stderr on failure.
+    /// Reads and deserializes one cancel-safe bounded stdout JSON frame, attaching redacted stderr on failure.
     pub async fn receive<T: DeserializeOwned>(&mut self) -> Result<Option<T>, String> {
-        let line = match read_bounded_line(&mut self.stdout, MAX_NDJSON_LINE_BYTES).await {
+        let line = match self.stdout.next_line().await {
             Ok(Some(line)) => line,
             Ok(None) => return Ok(None),
             Err(BoundedLineError::LineTooLong { limit_bytes }) => {

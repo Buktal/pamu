@@ -14,7 +14,7 @@ use pamu_platform::{
 };
 use pamu_provider_api::{
     ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverConfig,
-    ProviderSettings, ProviderUnavailableKind, util::encode_base64,
+    ProviderLaunchSpec, ProviderUnavailableKind, util::encode_base64,
 };
 
 use crate::sse::Sse;
@@ -462,21 +462,21 @@ pub(crate) fn parse_server_url(raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Extracts the effective OpenCode external server URL from typed `driver_config` or top-level settings.
-pub(crate) fn effective_server_url(settings: &ProviderSettings) -> Option<&str> {
-    let from_driver = match settings.driver_config.as_ref() {
+/// Extracts the effective OpenCode external server URL from typed `driver_config` or top-level spec.
+pub(crate) fn effective_server_url(spec: &ProviderLaunchSpec) -> Option<&str> {
+    let from_driver = match spec.driver_config.as_ref() {
         Some(ProviderDriverConfig::OpenCode(cfg)) => cfg.server_url.as_deref(),
         _ => None,
     };
     from_driver
-        .or(settings.server_url.as_deref())
+        .or(spec.server_url.as_deref())
         .map(str::trim)
         .filter(|value| !value.is_empty())
 }
 
-/// Extracts the effective OpenCode binary path override from typed `driver_config` or top-level settings.
-pub(crate) fn effective_binary_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    let from_driver = match settings.driver_config.as_ref() {
+/// Extracts the effective OpenCode binary path override from typed `driver_config` or top-level spec.
+pub(crate) fn effective_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    let from_driver = match spec.driver_config.as_ref() {
         Some(ProviderDriverConfig::OpenCode(cfg)) => cfg
             .binary_path
             .as_deref()
@@ -485,7 +485,7 @@ pub(crate) fn effective_binary_path(settings: &ProviderSettings) -> Option<PathB
             .map(PathBuf::from),
         _ => None,
     };
-    from_driver.or_else(|| settings.executable_path.clone())
+    from_driver.or_else(|| spec.executable_path.clone())
 }
 
 /// Validates that a version string parses as semver with major >= 2; rejects 1.x with upgrade guidance.

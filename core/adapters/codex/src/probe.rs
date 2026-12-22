@@ -8,7 +8,7 @@ use tokio::time::timeout;
 
 use pamu_adapter_support::{failure::CliProbeError, stdio::JsonProcess};
 use pamu_platform::process;
-use pamu_provider_api::{ProviderAuthStatus, ProviderSettings, ProviderStatus};
+use pamu_provider_api::{ProviderAuthStatus, ProviderStatus, ResolvedProviderLaunch};
 
 use crate::{
     Peer,
@@ -22,12 +22,12 @@ const LOGIN_STATUS_MAX_BYTES: u64 = 64 * 1024;
 
 /// Probes Codex CLI launchability, version, and account authentication state separately
 /// under the instance's resolved `CODEX_HOME` (including optional `shadowHomePath`) and custom env.
-pub(crate) async fn run_probe(settings: ProviderSettings) -> ProviderStatus {
-    let resolved_home = home::prepare_codex_home(&settings);
+pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus {
+    let resolved_home = home::prepare_codex_home(&launch.spec);
     let cli = async {
-        let path = locate(&settings)?;
+        let path = locate(&launch.spec)?;
         let mut command = process::cli_command(&path)?;
-        home::apply_codex_env(&mut command, &settings, &resolved_home);
+        home::apply_codex_env(&mut command, &launch, &resolved_home);
         let version = process::read_version(command, "Codex").await?;
         Ok::<_, CliProbeError>((path, version))
     }
@@ -37,7 +37,7 @@ pub(crate) async fn run_probe(settings: ProviderSettings) -> ProviderStatus {
         (!resolved_home.warnings.is_empty()).then_some(resolved_home.warnings.clone());
     match cli {
         Ok((executable_path, version)) => {
-            let auth = probe_auth(&executable_path, &settings, &resolved_home).await;
+            let auth = probe_auth(&executable_path, &launch, &resolved_home).await;
             ProviderStatus::Available {
                 version,
                 executable_path: Some(executable_path),
@@ -58,25 +58,24 @@ pub(crate) async fn run_probe(settings: ProviderSettings) -> ProviderStatus {
 /// Probes Codex authentication state using `app-server` first, then `codex login status`.
 async fn probe_auth(
     executable_path: &Path,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> ProviderAuthStatus {
-    if let Some(status) = probe_auth_via_app_server(executable_path, settings, resolved_home).await
-    {
+    if let Some(status) = probe_auth_via_app_server(executable_path, launch, resolved_home).await {
         return status;
     }
-    probe_auth_via_login_status(executable_path, settings, resolved_home).await
+    probe_auth_via_login_status(executable_path, launch, resolved_home).await
 }
 
 /// Queries `account/read` over a short-lived `codex app-server` stdio connection.
 async fn probe_auth_via_app_server(
     executable_path: &Path,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> Option<ProviderAuthStatus> {
     let mut command = process::cli_command(executable_path).ok()?;
     command.args(&resolved_home.extra_args).arg("app-server");
-    home::apply_codex_env(&mut command, settings, resolved_home);
+    home::apply_codex_env(&mut command, launch, resolved_home);
     let process = JsonProcess::spawn(command).ok()?;
     let mut peer = Peer::new(process);
 
@@ -111,14 +110,14 @@ async fn probe_auth_via_app_server(
 /// Runs `codex login status` as a secret-free fallback for older CLIs without `account/read`.
 async fn probe_auth_via_login_status(
     executable_path: &Path,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> ProviderAuthStatus {
     let Ok(mut command) = process::cli_command(executable_path) else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
     command.args(["login", "status"]);
-    home::apply_codex_env(&mut command, settings, resolved_home);
+    home::apply_codex_env(&mut command, launch, resolved_home);
     let Ok((stdout_bytes, stderr_bytes, status)) = process::read_bounded_output_within(
         command,
         "Codex CLI",

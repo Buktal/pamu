@@ -11,8 +11,8 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-    ProviderStatus, SessionContext, ToolKind, TurnStatus,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    SessionContext, ToolKind, TurnStatus,
 };
 use rusqlite::Connection;
 use tokio::sync::{Notify, broadcast, mpsc};
@@ -61,7 +61,10 @@ impl ProviderAdapter for PagingFixtureAdapter {
     }
 
     /// Reports available so tests can create threads directly against this adapter.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -75,7 +78,10 @@ impl ProviderAdapter for PagingFixtureAdapter {
     }
 
     /// Connects a scripted session that emits > 512 distinct events on `"burst-lag"` and pauses for gate release.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let gate = self.gate.clone();
         let ready = self.ready.clone();
         Box::pin(async move {

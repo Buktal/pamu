@@ -172,7 +172,7 @@ async fn initialize_conversation(
     .await
     .map_err(|_| agent_client_protocol::Error::internal_error())??;
     let capabilities = initialize.agent_capabilities;
-    authenticate_if_configured(&cx, &context.settings).await?;
+    authenticate_if_configured(&cx, &context.launch.spec).await?;
     let negotiated = flavor.refine_capabilities(
         negotiate_initialize_capabilities(flavor.baseline_capabilities(), &capabilities),
         &capabilities,
@@ -588,7 +588,7 @@ impl AcpConversation {
                 self.update_negotiated_capabilities(next_caps).await?;
                 if !commands.is_empty() {
                     self.flavor.on_catalog_observed(
-                        &self.context.settings,
+                        &self.context.launch,
                         &ProviderCatalog {
                             models: Vec::new(),
                             slash_commands: commands.clone(),

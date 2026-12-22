@@ -31,7 +31,7 @@ use pamu_agent_runtime::{
     git::GitCommitRequest,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
     },
     worktrees::{
         CreateManagedWorktreeRequest, DeleteThreadOptions, ManagedWorktreeHealth,
@@ -161,7 +161,10 @@ impl ProviderAdapter for BoundaryAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -174,7 +177,10 @@ impl ProviderAdapter for BoundaryAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let gates = Arc::clone(&self.gates);
@@ -251,7 +257,7 @@ fn make_thread_input(workspace: &Path, strategy: Option<ThreadWorktreeStrategy>)
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: strategy,
-        provider: ProviderSettings::new("wt-boundary-provider"),
+        provider: ProviderLaunchSpec::new("wt-boundary-provider"),
         instance_id: None,
         permission_mode: Some(PermissionMode::AutoEdit),
         model_id: None,

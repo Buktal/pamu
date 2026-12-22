@@ -9,19 +9,19 @@ use pamu_adapter_claude::ClaudeAdapter;
 use pamu_platform::process::{self, ManagedChild};
 use pamu_provider_api::{
     ClaudeInstanceConfig, ExternalSessionLockStatus, NativeSessionListRequest, ProviderAdapter,
-    ProviderDriverConfig, ProviderSettings,
+    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Builds Claude settings backed by an isolated temporary `CLAUDE_CONFIG_DIR` (`home_path`).
-fn claude_home_settings(home_path: &std::path::Path) -> ProviderSettings {
-    ProviderSettings {
+fn claude_home_settings(home_path: &std::path::Path) -> ResolvedProviderLaunch {
+    ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "claude".into(),
         driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
             home_path: Some(home_path.to_string_lossy().into_owned()),
             ..ClaudeInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
-    }
+        ..ProviderLaunchSpec::default()
+    })
 }
 
 #[tokio::test]
@@ -286,7 +286,7 @@ async fn claude_external_lock_detects_live_external_pid_and_excludes_dead_or_pam
 async fn real_local_claude_cli_probe_and_session_discovery() {
     let bridge_path = crate::claude_bridge_path();
     let adapter = ClaudeAdapter::new(bridge_path);
-    let settings = ProviderSettings::new("claude");
+    let settings = ResolvedProviderLaunch::new("claude");
 
     let status = adapter.probe(settings.clone()).await;
     eprintln!("[real-cli] Claude probe status: {status:?}");

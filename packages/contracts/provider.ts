@@ -97,8 +97,19 @@ export type ExternalMcpHeaderEntry = { name: string, sensitive: boolean, value: 
 
 /**
  * Patch payload describing one HTTP header entry during external MCP server creation or update.
+ * Shares the exact optional `value` / `secret` credential patch shape with `ProviderEnvVarPatch`.
  */
-export type ExternalMcpHeaderPatch = { name: string, sensitive: boolean, value: string | null, secret: SecretFieldPatch, };
+export type ExternalMcpHeaderPatch = { name: string, sensitive: boolean, value?: string | null, secret?: SecretFieldPatch | null, };
+
+/**
+ * Shared persisted, secret-free remote endpoint definition reused by Streamable HTTP and SSE transports.
+ */
+export type ExternalMcpRemoteTransportConfig = { url: string, headers: Array<ExternalMcpHeaderEntry>, auth: ExternalMcpAuthConfig, };
+
+/**
+ * Shared remote transport write-time patch fields reused by Streamable HTTP and SSE inputs.
+ */
+export type ExternalMcpRemoteTransportInput = { url: string, headers: Array<ExternalMcpHeaderPatch>, auth: ExternalMcpAuthPatch, };
 
 /**
  * Persisted, secret-free user-level external MCP server definition stored in `settings.json`.
@@ -108,12 +119,12 @@ export type ExternalMcpServerConfig = { id: string, name: string, enabled: boole
 /**
  * Persisted, secret-free transport definition for one external MCP server.
  */
-export type ExternalMcpTransportConfig = { "type": "stdio", command: string, args: Array<string>, cwd: string | null, env: Array<ProviderEnvVarEntry>, } | { "type": "streamable_http", url: string, headers: Array<ExternalMcpHeaderEntry>, auth: ExternalMcpAuthConfig, } | { "type": "sse", url: string, headers: Array<ExternalMcpHeaderEntry>, auth: ExternalMcpAuthConfig, };
+export type ExternalMcpTransportConfig = { "type": "stdio", command: string, args: Array<string>, cwd: string | null, env: Array<ProviderEnvVarEntry>, } | { "type": "streamable_http" } & ExternalMcpRemoteTransportConfig | { "type": "sse" } & ExternalMcpRemoteTransportConfig;
 
 /**
  * Transport configuration input accepted when creating or updating a user-level external MCP server.
  */
-export type ExternalMcpTransportInput = { "type": "stdio", command: string, args: Array<string>, cwd: string | null, env: Array<ProviderEnvVarPatch>, } | { "type": "streamable_http", url: string, headers: Array<ExternalMcpHeaderPatch>, auth: ExternalMcpAuthPatch, } | { "type": "sse", url: string, headers: Array<ExternalMcpHeaderPatch>, auth: ExternalMcpAuthPatch, };
+export type ExternalMcpTransportInput = { "type": "stdio", command: string, args: Array<string>, cwd: string | null, env: Array<ProviderEnvVarPatch>, } | { "type": "streamable_http" } & ExternalMcpRemoteTransportInput | { "type": "sse" } & ExternalMcpRemoteTransportInput;
 
 /**
  * Supported upstream transport protocols for external MCP servers.
@@ -258,15 +269,15 @@ export type ProviderFailure = { category: FailureCategory, code: string | null, 
 export type ProviderInstanceConfig = { id: string, driver: ProviderDriverKind, displayName: string, accentColor: ProviderAccentColor | null, enabled: boolean, builtinDefault: boolean, environment: Array<ProviderEnvVarEntry>, config: ProviderDriverConfig, lastPermissionMode: PermissionMode | null, lastModelId: string | null, lastReasoningEffort: string | null, };
 
 /**
+ * Secret-free provider launch specification serialized across IPC and SQLite.
+ * Plaintext credentials and ephemeral runtime hydration context never live on this type.
+ */
+export type ProviderLaunchSpec = { provider: string, instanceId?: string | null, executablePath: string | null, serverUrl: string | null, driverConfig?: ProviderDriverConfig | null, };
+
+/**
  * Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution.
  */
 export type ProviderNotice = { "kind": "permission_downgraded", requestedMode: PermissionMode, effectiveMode: PermissionMode, } | { "kind": "external_mcp_env_collision", serverName: string, envName: string, protectedVar: boolean, } | { "kind": "model_catalog_refresh_failed", detail: string, } | { "kind": "external_mcp_registration_failed", serverName: string, detail: string, } | { "kind": "external_mcp_transport_unsupported", serverName: string, transport: string, } | { "kind": "remote_mcp_isolation_notice", serverUrl: string, unsyncedServers: Array<string>, };
-
-/**
- * Secret-free provider connection settings serialized across IPC and SQLite, paired with an
- * ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
- */
-export type ProviderSettings = { provider: string, instanceId?: string | null, executablePath: string | null, serverUrl: string | null, driverConfig?: ProviderDriverConfig | null, };
 
 /**
  * Probe result separating CLI executable availability from account login status.

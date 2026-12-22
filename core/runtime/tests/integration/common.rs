@@ -11,7 +11,7 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS, ThreadSubscription,
-    model::{CreateThread, ProviderSettings, ThreadChange, Turn, TurnItem, TurnStatus},
+    model::{CreateThread, ProviderLaunchSpec, ThreadChange, Turn, TurnItem, TurnStatus},
 };
 use rusqlite::{Connection, params};
 use tokio::time::timeout;
@@ -54,7 +54,7 @@ pub async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider),
+            provider: ProviderLaunchSpec::new(provider),
             instance_id: None,
             permission_mode: None,
             model_id: None,

@@ -462,6 +462,42 @@ impl Drop for PreDispatchTurnGuard {
     }
 }
 
+/// Captures a pre-turn workspace checkpoint when the resolved launch binds locally to a mutating turn.
+async fn capture_promoted_before_checkpoint(
+    inner: &RuntimeInner,
+    resolved: &Result<pamu_provider_api::ResolvedProviderLaunch, crate::RuntimeError>,
+    next: &QueuedWriteTurn,
+    record: &Thread,
+    checkpoint_hook: Option<&Arc<dyn CheckpointLifecycleHook>>,
+    guard: &mut PreDispatchTurnGuard,
+) -> bool {
+    let is_local_workspace = resolved.as_ref().ok().is_some_and(|launch| {
+        inner
+            .providers
+            .get(launch.spec.provider.as_str())
+            .is_some_and(|provider| {
+                provider.workspace_binding(&launch.spec) == WorkspaceBinding::Local
+            })
+    });
+    if is_local_workspace
+        && next.input.permission_mode.requires_write_lease()
+        && record.provider.server_url.is_none()
+        && let Some(hook) = checkpoint_hook
+    {
+        hook.capture_before(
+            next.thread_id,
+            next.turn_id,
+            record.workspace_id,
+            record.execution_root().to_path_buf(),
+        )
+        .await;
+        guard.mark_captured_before();
+        true
+    } else {
+        false
+    }
+}
+
 /// Resolves provider instance settings for a promoted write-lease turn outside the global runtime mutex,
 /// then re-validates turn liveness and dispatches (or fails and advances the queue) under the lock.
 pub(super) async fn finish_promoted_turn_dispatch(
@@ -480,29 +516,15 @@ pub(super) async fn finish_promoted_turn_dispatch(
         checkpoint_hook.clone(),
     );
     let resolved = inner.instance_resolver.resolve_for_turn(&record);
-    let is_local_workspace = resolved.as_ref().ok().is_some_and(|settings| {
-        inner
-            .providers
-            .get(settings.provider.as_str())
-            .is_some_and(|provider| provider.workspace_binding(settings) == WorkspaceBinding::Local)
-    });
-    let captured_before = if is_local_workspace
-        && next.input.permission_mode.requires_write_lease()
-        && record.provider.server_url.is_none()
-        && let Some(hook) = checkpoint_hook.as_ref()
-    {
-        hook.capture_before(
-            next.thread_id,
-            next.turn_id,
-            record.workspace_id,
-            record.execution_root().to_path_buf(),
-        )
-        .await;
-        guard.mark_captured_before();
-        true
-    } else {
-        false
-    };
+    let captured_before = capture_promoted_before_checkpoint(
+        &inner,
+        &resolved,
+        &next,
+        &record,
+        checkpoint_hook.as_ref(),
+        &mut guard,
+    )
+    .await;
     let prepared_mcps = match resolved.as_ref() {
         Ok(_) => {
             super::commands::extensions::prepare_session_mcp_servers_inner(&inner, &record).await
@@ -527,8 +549,8 @@ pub(super) async fn finish_promoted_turn_dispatch(
         return;
     }
     guard.disarm();
-    let runtime_settings = match resolved {
-        Ok(settings) => settings,
+    let runtime_launch = match resolved {
+        Ok(launch) => launch,
         Err(error) => {
             let _ = state.finish(
                 next.thread_id,
@@ -542,7 +564,7 @@ pub(super) async fn finish_promoted_turn_dispatch(
     };
     let Some(provider) = inner
         .providers
-        .get(runtime_settings.provider.as_str())
+        .get(runtime_launch.spec.provider.as_str())
         .cloned()
     else {
         let _ = state.finish(
@@ -558,7 +580,7 @@ pub(super) async fn finish_promoted_turn_dispatch(
         next.thread_id,
         next.turn_id,
         record,
-        runtime_settings,
+        runtime_launch,
         provider,
         next.input,
         prepared_mcps.servers,

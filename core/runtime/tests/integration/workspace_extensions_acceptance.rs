@@ -42,7 +42,7 @@ use pamu_provider_api::{
     MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, PermissionMode, ProviderAdapter,
     ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent,
-    ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, ResolvedExternalMcpServer,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedExternalMcpServer,
     SessionContext, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use serde_json::json;
@@ -88,13 +88,19 @@ impl ProviderAdapter for RecordingProvider {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let prompts = Arc::clone(&self.seen_prompts);
         let policies = Arc::clone(&self.seen_policies);
         Box::pin(async move {
@@ -579,7 +585,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude".into()),
             permission_mode: None,
             model_id: None,
@@ -647,7 +653,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude".into()),
             permission_mode: None,
             model_id: None,

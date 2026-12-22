@@ -47,16 +47,18 @@ pub(crate) fn build_claude_mcp_servers_value(
                 }
                 Value::Object(obj)
             }
-            HydratedExternalMcpTransport::StreamableHttp {
-                url,
-                headers,
-                bearer_token,
-            } => build_claude_remote_entry("http", url, headers, bearer_token.as_deref()),
-            HydratedExternalMcpTransport::Sse {
-                url,
-                headers,
-                bearer_token,
-            } => build_claude_remote_entry("sse", url, headers, bearer_token.as_deref()),
+            HydratedExternalMcpTransport::StreamableHttp(remote) => build_claude_remote_entry(
+                "http",
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
+            ),
+            HydratedExternalMcpTransport::Sse(remote) => build_claude_remote_entry(
+                "sse",
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
+            ),
         };
         map.insert(server.name.clone(), entry);
     }

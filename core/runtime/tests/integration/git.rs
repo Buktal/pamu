@@ -16,7 +16,7 @@ use pamu_agent_runtime::{
     },
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus,
     },
 };
 use pamu_provider_api::{
@@ -107,7 +107,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -120,7 +123,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let gates = Arc::clone(&self.gates);
         let started_tx = self.started_tx.clone();
         Box::pin(async move {
@@ -796,7 +802,7 @@ async fn active_agent_write_lease_blocks_git_writes_while_allowing_reads() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("git-lease-fixture"),
+            provider: ProviderLaunchSpec::new("git-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -1207,7 +1213,7 @@ async fn active_agent_write_lease_blocks_git_writes_across_sibling_repo_workspac
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("git-lease-fixture"),
+            provider: ProviderLaunchSpec::new("git-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

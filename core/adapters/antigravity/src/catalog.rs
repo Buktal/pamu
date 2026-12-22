@@ -15,7 +15,8 @@ use agent_client_protocol::{
 };
 use pamu_adapter_support::stdio::{StderrCapture, spawn_piped};
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
+    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ResolvedProviderLaunch,
+    SlashCommandInfo,
 };
 use tokio::time::timeout;
 
@@ -150,17 +151,19 @@ async fn probe_per_model_efforts(
 pub(crate) async fn probe_antigravity_catalog(
     flavor: &dyn AcpFlavor,
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
-    let resolved = flavor.resolve_command(&settings)?;
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let resolved = flavor.resolve_command(&launch)?;
     let _temp_guard = resolved.temp_guard.clone();
-    let command = build_spawn_command(&resolved, Some(&workspace))?;
-    let (mut child, stdin, stdout, stderr) = spawn_piped(command)?;
+    let command = build_spawn_command(&resolved, Some(&workspace))
+        .map_err(ProviderError::ConnectionFailed)?;
+    let (mut child, stdin, stdout, stderr) =
+        spawn_piped(command).map_err(ProviderError::ConnectionFailed)?;
     let peer = transport::bridge(stdin, stdout);
 
-    let auth_method = configured_auth_method(&settings);
-    let profile_dir = resolve_profile_dir(&settings);
-    let custom_models: Vec<String> = match &settings.driver_config {
+    let auth_method = configured_auth_method(&launch.spec);
+    let profile_dir = resolve_profile_dir(&launch);
+    let custom_models: Vec<String> = match &launch.spec.driver_config {
         Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
         _ => Vec::new(),
     };
@@ -225,10 +228,10 @@ pub(crate) async fn probe_antigravity_catalog(
         let _ = child.kill_tree().await;
     }
 
-    format_catalog_probe_outcome(probe, &stderr, &settings.runtime.secret_values).await
+    format_catalog_probe_outcome(probe, &stderr, &launch.runtime.secret_values).await
 }
 
-/// Converts a bounded Antigravity ACP catalog probe outcome into a user-facing error with stderr tail.
+/// Converts a bounded Antigravity ACP catalog probe outcome into a typed error with stderr tail.
 async fn format_catalog_probe_outcome(
     probe: Result<
         Result<ProviderCatalog, agent_client_protocol::Error>,
@@ -236,14 +239,18 @@ async fn format_catalog_probe_outcome(
     >,
     stderr: &StderrCapture,
     secrets: &[String],
-) -> Result<ProviderCatalog, String> {
+) -> Result<ProviderCatalog, ProviderError> {
     match probe {
         Ok(Ok(catalog)) => Ok(catalog),
-        Ok(Err(error)) => Err(stderr
-            .format_error(format!("Antigravity 模型目录查询失败：{error}"), secrets)
-            .await),
-        Err(_) => Err(stderr
-            .format_error("Antigravity 模型目录查询超时", secrets)
-            .await),
+        Ok(Err(error)) => Err(ProviderError::Protocol(
+            stderr
+                .format_error(format!("Antigravity 模型目录查询失败：{error}"), secrets)
+                .await,
+        )),
+        Err(_) => Err(ProviderError::ConnectionFailed(
+            stderr
+                .format_error("Antigravity 模型目录查询超时", secrets)
+                .await,
+        )),
     }
 }

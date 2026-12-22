@@ -10,7 +10,8 @@ use std::{
 };
 
 use pamu_provider_api::{
-    AntigravityAuthMethod, ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, util,
+    AntigravityAuthMethod, ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderLaunchSpec,
+    ResolvedProviderLaunch, util,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -123,17 +124,17 @@ pub fn auth_method_key(method: AntigravityAuthMethod) -> &'static str {
 }
 
 /// Extracts the configured `AntigravityAuthMethod`, defaulting to `OauthPersonal`.
-pub fn configured_auth_method(settings: &ProviderSettings) -> AntigravityAuthMethod {
-    match &settings.driver_config {
+pub fn configured_auth_method(spec: &ProviderLaunchSpec) -> AntigravityAuthMethod {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.auth_method,
         _ => AntigravityAuthMethod::OauthPersonal,
     }
 }
 
 /// Computes the deterministic per-instance isolated profile directory (`<data_dir>/providers/antigravity/<sha256>`).
-pub fn resolve_profile_dir(settings: &ProviderSettings) -> PathBuf {
-    let digest = util::sha256_hex(settings.effective_instance_id().as_bytes());
-    match settings.runtime.data_dir.as_deref() {
+pub fn resolve_profile_dir(launch: &ResolvedProviderLaunch) -> PathBuf {
+    let digest = util::sha256_hex(launch.effective_instance_id().as_bytes());
+    match launch.runtime.data_dir.as_deref() {
         Some(data_dir) => data_dir.join("providers").join("antigravity").join(digest),
         None => std::env::temp_dir()
             .join("pamu-antigravity-profiles")
@@ -143,8 +144,8 @@ pub fn resolve_profile_dir(settings: &ProviderSettings) -> PathBuf {
 
 /// Ensures the per-instance profile directory exists, links shared user `~/.gemini/skills`,
 /// and writes enterprise GCP settings into `settings.json` when using `oauth-business`.
-pub fn prepare_profile_dir(settings: &ProviderSettings) -> Result<PathBuf, String> {
-    let profile_dir = resolve_profile_dir(settings);
+pub fn prepare_profile_dir(launch: &ResolvedProviderLaunch) -> Result<PathBuf, String> {
+    let profile_dir = resolve_profile_dir(launch);
     fs::create_dir_all(&profile_dir)
         .map_err(|err| format!("无法创建 Antigravity 实例配置目录：{err}"))?;
 
@@ -153,7 +154,7 @@ pub fn prepare_profile_dir(settings: &ProviderSettings) -> Result<PathBuf, Strin
         let _ = link_user_skills_into_profile(&user_skills, &profile_dir);
     }
 
-    if let Some(ProviderDriverConfig::Antigravity(cfg)) = &settings.driver_config
+    if let Some(ProviderDriverConfig::Antigravity(cfg)) = &launch.spec.driver_config
         && cfg.auth_method == AntigravityAuthMethod::OauthBusiness
     {
         write_business_profile_settings(

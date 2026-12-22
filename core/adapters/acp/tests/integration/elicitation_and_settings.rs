@@ -7,25 +7,24 @@ use pamu_adapter_acp::AcpAdapter;
 use pamu_agent_runtime::{
     AgentRuntime,
     model::{
-        CreateThread, Interaction, InteractionReply, PermissionMode, ProviderNotice,
-        ProviderSettings, QuestionAnswer, ResolvedRuntimeContext, ThreadChange, TurnItem,
-        TurnStatus,
+        CreateThread, Interaction, InteractionReply, PermissionMode, ProviderLaunchSpec,
+        ProviderNotice, QuestionAnswer, ThreadChange, TurnItem, TurnStatus,
     },
     session_ops::{CompactThreadRequest, CompactionStatus, ForkThreadRequest, ForkThreadTarget},
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, CompactionTrigger, ExternalMcpAuthConfig,
-    ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, ProviderAdapter,
-    ProviderDriverConfig, ResolvedExternalMcpServer,
+    ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
+    ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
+    HydratedExternalMcpTransport, ProviderAdapter, ProviderDriverConfig, ResolvedExternalMcpServer,
 };
 use pamu_runtime_testing::{next_change, send_complete};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-/// Builds a `ProviderSettings` targeting the generic ACP `local` fixture with literal `args`.
-fn acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderSettings {
-    ProviderSettings {
+/// Builds a `ProviderLaunchSpec` targeting the generic ACP `local` fixture with literal `args`.
+fn acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderLaunchSpec {
+    ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
@@ -36,7 +35,6 @@ fn acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderSett
             command_args: args.into_iter().map(str::to_string).collect(),
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
     }
 }
 
@@ -59,18 +57,20 @@ impl ExternalMcpResolver for TestExternalMcpResolver {
             .find(|item| item.id == server_id)
             .ok_or_else(|| ExternalMcpResolveError::InvalidConfig("not found".into()))?;
         let transport = match &cfg.transport {
-            ExternalMcpTransportConfig::StreamableHttp { url, .. } => {
-                HydratedExternalMcpTransport::StreamableHttp {
-                    url: url.clone(),
+            ExternalMcpTransportConfig::StreamableHttp(remote) => {
+                HydratedExternalMcpTransport::StreamableHttp(HydratedExternalMcpRemoteTransport {
+                    url: remote.url.clone(),
                     headers: Vec::new(),
                     bearer_token: Some("sec-token".into()),
-                }
+                })
             }
-            ExternalMcpTransportConfig::Sse { url, .. } => HydratedExternalMcpTransport::Sse {
-                url: url.clone(),
-                headers: Vec::new(),
-                bearer_token: None,
-            },
+            ExternalMcpTransportConfig::Sse(remote) => {
+                HydratedExternalMcpTransport::Sse(HydratedExternalMcpRemoteTransport {
+                    url: remote.url.clone(),
+                    headers: Vec::new(),
+                    bearer_token: None,
+                })
+            }
             ExternalMcpTransportConfig::Stdio {
                 command, args, cwd, ..
             } => HydratedExternalMcpTransport::Stdio {
@@ -499,21 +499,23 @@ async fn acp_emits_visible_notice_for_unsupported_http_and_sse_external_mcp() {
                 id: "m1".into(),
                 name: "http-srv".into(),
                 enabled: true,
-                transport: ExternalMcpTransportConfig::StreamableHttp {
-                    url: "https://mcp.example.com/mcp".into(),
-                    headers: Vec::new(),
-                    auth: ExternalMcpAuthConfig::None,
-                },
+                transport: ExternalMcpTransportConfig::StreamableHttp(
+                    ExternalMcpRemoteTransportConfig {
+                        url: "https://mcp.example.com/mcp".into(),
+                        headers: Vec::new(),
+                        auth: ExternalMcpAuthConfig::None,
+                    },
+                ),
             },
             ExternalMcpServerConfig {
                 id: "m2".into(),
                 name: "sse-srv".into(),
                 enabled: true,
-                transport: ExternalMcpTransportConfig::Sse {
+                transport: ExternalMcpTransportConfig::Sse(ExternalMcpRemoteTransportConfig {
                     url: "https://mcp.example.com/sse".into(),
                     headers: Vec::new(),
                     auth: ExternalMcpAuthConfig::None,
-                },
+                }),
             },
         ],
     }));

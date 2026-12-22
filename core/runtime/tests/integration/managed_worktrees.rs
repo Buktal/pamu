@@ -24,7 +24,7 @@ use pamu_agent_runtime::{
     StaticManagedWorktreeRoots, WORKTREE_CREATE_TIMEOUT_SECS, WorktreeError, WorktreePolicy,
     model::{
         CreateThread, Interaction, InteractionRequest, PermissionMode, ProviderAuthStatus,
-        ProviderCapabilities, ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
+        ProviderCapabilities, ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
     },
     terminal::CreateTerminalInput,
     worktrees::{
@@ -130,7 +130,10 @@ impl ProviderAdapter for GatedWorktreeAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -143,7 +146,10 @@ impl ProviderAdapter for GatedWorktreeAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let gates = Arc::clone(&self.gates);
@@ -256,7 +262,7 @@ fn make_thread_input(
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: strategy,
-        provider: ProviderSettings::new("wt-test-provider"),
+        provider: ProviderLaunchSpec::new("wt-test-provider"),
         instance_id: None,
         permission_mode: Some(mode),
         model_id: None,

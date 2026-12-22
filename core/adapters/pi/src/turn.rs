@@ -46,33 +46,7 @@ impl Turn {
 
     /// Accumulates one `message_end` usage breakdown onto this turn's totals.
     pub(crate) fn add_usage(&mut self, msg_usage: TurnUsageReport) {
-        self.usage_accum.input_tokens = self
-            .usage_accum
-            .input_tokens
-            .saturating_add(msg_usage.input_tokens);
-        self.usage_accum.output_tokens = self
-            .usage_accum
-            .output_tokens
-            .saturating_add(msg_usage.output_tokens);
-        self.usage_accum.cache_read_tokens = self
-            .usage_accum
-            .cache_read_tokens
-            .saturating_add(msg_usage.cache_read_tokens);
-        self.usage_accum.cache_write_tokens = self
-            .usage_accum
-            .cache_write_tokens
-            .saturating_add(msg_usage.cache_write_tokens);
-        self.usage_accum.reasoning_tokens = self
-            .usage_accum
-            .reasoning_tokens
-            .saturating_add(msg_usage.reasoning_tokens);
-        if let Some(model) = msg_usage.model_id {
-            self.usage_accum.model_id = Some(model);
-        }
-        if let Some(cost) = msg_usage.provider_reported_cost_usd {
-            let prev = self.usage_accum.provider_reported_cost_usd.unwrap_or(0.0);
-            self.usage_accum.provider_reported_cost_usd = Some(prev + cost);
-        }
+        self.usage_accum.accumulate(msg_usage);
     }
 
     /// Consumes accumulated usage if non-empty, falling back to `fallback_model` when unset.

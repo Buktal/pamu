@@ -170,7 +170,7 @@ impl State {
                 slash_commands,
             } => {
                 if let Some(conn) = self.connections.get(&thread_id) {
-                    let key = build_catalog_cache_key(&conn.provider_settings, &conn.workspace);
+                    let key = build_catalog_cache_key(&conn.provider_launch, &conn.workspace);
                     self.catalog_cache
                         .merge_live_update(&key, models, slash_commands);
                 }
@@ -183,7 +183,7 @@ impl State {
                     conn.supports_hot_switch_permission = capabilities.hot_switch_permission;
                     if let Some(inner) = self.weak_inner.upgrade() {
                         inner.record_negotiated_probe_capabilities(
-                            &conn.provider_settings,
+                            &conn.provider_launch,
                             capabilities,
                         );
                     }

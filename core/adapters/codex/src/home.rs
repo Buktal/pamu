@@ -11,8 +11,8 @@ use std::{
 use pamu_platform::{paths::user_home_dir, process};
 use pamu_provider_api::{
     HydratedExternalMcpTransport, ModelInfo, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
-    ProviderDriverConfig, ProviderNotice, ProviderSettings, ResolvedExternalMcpServer,
-    WorkspaceSessionTrustPolicy,
+    ProviderDriverConfig, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
+    ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
 };
 
 /// Lightweight metadata fingerprint for a Codex `auth.json` file used to detect login/logout changes.
@@ -24,9 +24,9 @@ pub struct AuthFileFingerprint {
 }
 
 /// Resolves the effective `auth.json` path for a Codex instance (`shadowHomePath` > `homePath` > `~/.codex`).
-pub fn resolve_codex_auth_file_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    let dir = configured_shadow_home_path(settings)
-        .or_else(|| configured_home_path(settings))
+pub fn resolve_codex_auth_file_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    let dir = configured_shadow_home_path(spec)
+        .or_else(|| configured_home_path(spec))
         .or_else(default_user_codex_home)?;
     Some(dir.join("auth.json"))
 }
@@ -79,20 +79,20 @@ pub(crate) struct ResolvedCodexHome {
 }
 
 /// Returns the configured Codex CLI binary path override from typed config or fallback `executable_path`.
-pub(crate) fn configured_binary_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    match &settings.driver_config {
+pub(crate) fn configured_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => cfg
             .binary_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
         _ => None,
     }
-    .or_else(|| process::sanitize_configured_path(settings.executable_path.as_deref()))
+    .or_else(|| process::sanitize_configured_path(spec.executable_path.as_deref()))
 }
 
 /// Returns the configured Codex `home_path`, if any.
-pub(crate) fn configured_home_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    match &settings.driver_config {
+pub(crate) fn configured_home_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => cfg
             .home_path
             .as_deref()
@@ -102,8 +102,8 @@ pub(crate) fn configured_home_path(settings: &ProviderSettings) -> Option<PathBu
 }
 
 /// Returns the configured Codex `shadow_home_path`, if any.
-pub(crate) fn configured_shadow_home_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    match &settings.driver_config {
+pub(crate) fn configured_shadow_home_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => cfg
             .shadow_home_path
             .as_deref()
@@ -113,8 +113,8 @@ pub(crate) fn configured_shadow_home_path(settings: &ProviderSettings) -> Option
 }
 
 /// Returns user-configured custom model identifiers on this Codex instance.
-pub(crate) fn custom_models(settings: &ProviderSettings) -> &[String] {
-    match &settings.driver_config {
+pub(crate) fn custom_models(spec: &ProviderLaunchSpec) -> &[String] {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => &cfg.custom_models,
         _ => &[],
     }
@@ -129,10 +129,10 @@ fn default_user_codex_home() -> Option<PathBuf> {
 /// Returns a deterministic native session store identity key for a Codex instance.
 /// Instances sharing the same base `homePath` (even with distinct `shadowHomePath` accounts)
 /// share the linked `sessions/` store and therefore yield the same continuation identity.
-pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
-    let base = configured_home_path(settings)
+pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
+    let base = configured_home_path(&launch.spec)
         .or_else(|| {
-            settings
+            launch
                 .runtime
                 .environment
                 .iter()
@@ -151,9 +151,9 @@ pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
 }
 
 /// Prepares the effective `CODEX_HOME` directory and shadow-home directory links for an instance.
-pub(crate) fn prepare_codex_home(settings: &ProviderSettings) -> ResolvedCodexHome {
-    let explicit_home = configured_home_path(settings);
-    let shadow_home = configured_shadow_home_path(settings);
+pub(crate) fn prepare_codex_home(spec: &ProviderLaunchSpec) -> ResolvedCodexHome {
+    let explicit_home = configured_home_path(spec);
+    let shadow_home = configured_shadow_home_path(spec);
 
     if let Some(shadow) = shadow_home {
         let mut resolved = ResolvedCodexHome {
@@ -321,16 +321,15 @@ fn append_codex_mcp_server_args(
         HydratedExternalMcpTransport::Stdio { .. } => {
             append_codex_stdio_mcp_args(&key, server, launch, forwarded_env_bindings)
         }
-        HydratedExternalMcpTransport::StreamableHttp {
-            url,
-            headers,
-            bearer_token,
-        }
-        | HydratedExternalMcpTransport::Sse {
-            url,
-            headers,
-            bearer_token,
-        } => append_codex_remote_mcp_args(idx, &key, url, headers, bearer_token.as_deref(), launch),
+        HydratedExternalMcpTransport::StreamableHttp(remote)
+        | HydratedExternalMcpTransport::Sse(remote) => append_codex_remote_mcp_args(
+            idx,
+            &key,
+            &remote.url,
+            &remote.headers,
+            remote.bearer_token.as_deref(),
+            launch,
+        ),
     }
 }
 
@@ -493,10 +492,10 @@ fn format_toml_key(raw: &str) -> String {
 /// Applies custom instance environment variables and resolved `CODEX_HOME` onto `command`.
 pub(crate) fn apply_codex_env(
     command: &mut tokio::process::Command,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     home: &ResolvedCodexHome,
 ) {
-    for (key, value) in &settings.runtime.environment {
+    for (key, value) in &launch.runtime.environment {
         command.env(key, value);
     }
     if let Some(codex_home) = &home.codex_home {

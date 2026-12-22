@@ -21,7 +21,7 @@ use pamu_agent_runtime::{
     NATIVE_SESSION_IMPORT_MAX_TURNS, RuntimeOptions,
     model::{
         PermissionMode, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderSettings, ProviderStatus, TurnStatus,
+        ProviderStatus, TurnStatus,
     },
     session_ops::{
         ImportNativeSessionItem, ImportNativeSessionOutcomeKind, ImportNativeSessionsRequest,
@@ -88,7 +88,10 @@ impl ProviderAdapter for MockImportAdapter {
     }
 
     /// Always reports available for tests.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -102,7 +105,10 @@ impl ProviderAdapter for MockImportAdapter {
     }
 
     /// Connects a stub session recording incoming `SessionContext.native_session` and `TurnInput.prompt`.
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let captured = self.captured.clone();
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
@@ -154,7 +160,7 @@ impl ProviderAdapter for MockImportAdapter {
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
         let sessions = self.sessions.lock().unwrap().clone();
         let delay = self.list_delay;
@@ -185,7 +191,7 @@ impl ProviderAdapter for MockImportAdapter {
         &self,
         native_session: String,
         _workspace: Option<PathBuf>,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let history = self.histories.lock().unwrap().get(&native_session).cloned();
         Box::pin(async move { history.ok_or(NativeSessionOpError::NotFound(native_session)) })
@@ -196,7 +202,7 @@ impl ProviderAdapter for MockImportAdapter {
         &self,
         native_session: String,
         _workspace: Option<PathBuf>,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
         let status = self
             .locks
@@ -212,7 +218,7 @@ impl ProviderAdapter for MockImportAdapter {
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         Box::pin(async move {
             Ok(ForkNativeSessionResult {

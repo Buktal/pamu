@@ -448,7 +448,8 @@ mod service_and_cache_tests {
 
     use pamu_provider_api::{
         ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+        ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext,
     };
     use tokio::sync::Notify;
 
@@ -467,7 +468,7 @@ mod service_and_cache_tests {
         }
 
         /// Reports the fixture provider as authenticated.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -484,8 +485,8 @@ mod service_and_cache_tests {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
-            Box::pin(async { Err("unused".into()) })
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async { Err(ProviderError::ConnectionFailed("unused".into())) })
         }
     }
 
@@ -953,7 +954,7 @@ mod service_and_cache_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("pr-test-provider"),
+                provider: ProviderLaunchSpec::new("pr-test-provider"),
                 instance_id: None,
                 model_id: None,
                 reasoning_effort: None,
@@ -973,7 +974,7 @@ mod service_and_cache_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("pr-test-provider"),
+                provider: ProviderLaunchSpec::new("pr-test-provider"),
                 instance_id: None,
                 model_id: None,
                 reasoning_effort: None,

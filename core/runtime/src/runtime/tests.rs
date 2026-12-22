@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     AgentRuntime,
-    model::{CreateThread, ProviderSettings, ThreadChange},
+    model::{CreateThread, ProviderLaunchSpec, ThreadChange},
 };
 
 /// Creates a test thread bound to `workspace` and `provider`.
@@ -20,7 +20,7 @@ async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str) ->
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider),
+            provider: ProviderLaunchSpec::new(provider),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -55,9 +55,10 @@ mod resolver {
     use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
     use pamu_provider_api::{
-        ProviderAdapter, ProviderCapabilities, ProviderDescription, ProviderFuture,
-        ProviderInstanceResolver, ProviderSession, ProviderSettings, ProviderStatus,
-        ResolvedProviderInstance, SessionContext,
+        InstanceResolveError, ProviderAdapter, ProviderCapabilities, ProviderDescription,
+        ProviderError, ProviderFuture, ProviderInstanceResolver, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderInstance, ResolvedProviderLaunch,
+        SessionContext,
     };
     use uuid::Uuid;
 
@@ -65,7 +66,7 @@ mod resolver {
         DefaultProviderInstanceResolver, HostInstanceResolver, RuntimeInstanceResolver,
     };
     use crate::{
-        RuntimeError,
+        CommandFailureCode, RuntimeError,
         error::RuntimeCoreError,
         model::{PermissionMode, Thread},
     };
@@ -85,7 +86,7 @@ mod resolver {
         }
 
         /// Reports unavailable for stub probes.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async { ProviderStatus::unavailable("stub") })
         }
 
@@ -93,8 +94,8 @@ mod resolver {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
-            Box::pin(async { Err("stub".into()) })
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
         }
     }
 
@@ -103,12 +104,15 @@ mod resolver {
 
     impl ProviderInstanceResolver for StaticHostResolver {
         /// Resolves only when the configured instance ID matches.
-        fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        fn resolve(
+            &self,
+            instance_id: &str,
+        ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
             self.0
                 .as_ref()
                 .filter(|item| item.instance_id == instance_id)
                 .cloned()
-                .ok_or_else(|| format!("missing {instance_id}"))
+                .ok_or_else(|| InstanceResolveError::NotFound(format!("missing {instance_id}")))
         }
     }
 
@@ -121,11 +125,11 @@ mod resolver {
             worktree_path: None,
             worktree_branch: None,
             execution_root_available: true,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "claude".into(),
                 instance_id: Some(instance_id.into()),
                 executable_path: Some(PathBuf::from("/custom/claude")),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: instance_id.into(),
             instance_display_name: display_name.map(str::to_string),
@@ -167,7 +171,7 @@ mod resolver {
         assert_eq!(resolved.instance_id, "claude");
         assert_eq!(resolved.display_name, "Claude Code");
         assert!(resolved.enabled);
-        assert_eq!(resolved.runtime_settings.provider, "claude");
+        assert_eq!(resolved.runtime_launch.spec.provider, "claude");
 
         assert!(matches!(
             resolver.resolve_instance("unknown"),
@@ -176,24 +180,24 @@ mod resolver {
             )) if id == "unknown"
         ));
 
-        let inline = ProviderSettings {
+        let inline = ProviderLaunchSpec {
             provider: "claude".into(),
             executable_path: Some(PathBuf::from("/fixture/claude")),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
         let created = resolver
             .resolve_for_create_thread(inline.clone(), None)
             .unwrap();
         assert_eq!(created.instance_id, "claude");
         assert_eq!(
-            created.sanitized_settings.executable_path,
+            created.sanitized_spec.executable_path,
             inline.executable_path
         );
 
         let thread = sample_thread("claude", None);
         let turn_settings = resolver.resolve_for_turn(&thread).unwrap();
         assert_eq!(
-            turn_settings.executable_path,
+            turn_settings.spec.executable_path,
             thread.provider.executable_path
         );
         assert!(resolver.instance_exists("any-inline-id"));
@@ -207,8 +211,8 @@ mod resolver {
             display_name: "Claude Work".into(),
             accent_color: None,
             enabled: false,
-            sanitized_settings: ProviderSettings::new("claude"),
-            runtime_settings: ProviderSettings::new("claude"),
+            sanitized_spec: ProviderLaunchSpec::new("claude"),
+            runtime_launch: ResolvedProviderLaunch::new("claude"),
         };
         let host = HostInstanceResolver::new(Arc::new(StaticHostResolver(Some(disabled_instance))));
         let thread = sample_thread("claude-work", Some("Claude Work"));
@@ -217,7 +221,7 @@ mod resolver {
         assert!(!host.instance_exists("missing"));
         assert!(matches!(
             host.resolve_for_create_thread(
-                ProviderSettings::new("claude"),
+                ProviderLaunchSpec::new("claude"),
                 Some("claude-work".into())
             ),
             Err(RuntimeError::Core(
@@ -239,20 +243,122 @@ mod resolver {
             )) if label == "Claude Work"
         ));
         assert!(matches!(
-            empty_host.hydrate_settings(ProviderSettings {
+            empty_host.hydrate_launch(ProviderLaunchSpec {
                 provider: "claude".into(),
                 instance_id: Some("missing".into()),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             }),
             Err(RuntimeError::Core(
                 RuntimeCoreError::ProviderInstanceNotFound(id)
             )) if id == "missing"
         ));
-        let adhoc = ProviderSettings::new("claude");
+        let adhoc = ProviderLaunchSpec::new("claude");
         assert_eq!(
-            empty_host.hydrate_settings(adhoc.clone()).unwrap().provider,
+            empty_host
+                .hydrate_launch(adhoc.clone())
+                .unwrap()
+                .spec
+                .provider,
             adhoc.provider
         );
+    }
+
+    /// Verifies typed `ProviderError` variants preserve exact runtime error codes during settings
+    /// normalization instead of misclassifying non-URL configuration errors as `InvalidServerUrl`.
+    #[tokio::test]
+    async fn normalize_settings_invalid_config_maps_to_provider_instance_invalid_not_server_url() {
+        struct StrictConfigAdapter;
+
+        impl ProviderAdapter for StrictConfigAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "strict-cfg",
+                    name: "Strict Config",
+                    capabilities: ProviderCapabilities::default(),
+                    supports_server_url: true,
+                }
+            }
+
+            fn normalize_settings(
+                &self,
+                settings: ProviderLaunchSpec,
+            ) -> Result<ProviderLaunchSpec, ProviderError> {
+                if settings.server_url.as_deref() == Some("bad-url") {
+                    return Err(ProviderError::InvalidServerUrl("bad url".into()));
+                }
+                Err(ProviderError::InvalidConfig(
+                    "invalid custom launch_args".into(),
+                ))
+            }
+
+            fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("stub") })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let runtime = crate::AgentRuntime::open(
+            &db,
+            [Arc::new(StrictConfigAdapter) as Arc<dyn ProviderAdapter>],
+        )
+        .unwrap();
+
+        let cfg_err = runtime
+            .create_thread(crate::model::CreateThread {
+                workspace: ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("strict-cfg"),
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(cfg_err.code(), CommandFailureCode::ProviderInstanceInvalid);
+
+        let url_err = runtime
+            .create_thread(crate::model::CreateThread {
+                workspace: ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec {
+                    provider: "strict-cfg".into(),
+                    server_url: Some("bad-url".into()),
+                    ..ProviderLaunchSpec::default()
+                },
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(url_err.code(), CommandFailureCode::InvalidServerUrl);
+
+        let catalog_err = runtime
+            .list_provider_catalog(ProviderLaunchSpec::new("strict-cfg"), ws, true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            catalog_err.code(),
+            CommandFailureCode::ProviderInstanceInvalid
+        );
+
+        runtime.shutdown().await;
     }
 }
 
@@ -261,9 +367,9 @@ mod streaming {
 
     use pamu_provider_api::{
         FailureCategory, PlanStep, PlanStepStatus, ProviderAdapter, ProviderCapabilities,
-        ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure, ProviderFuture,
-        ProviderSession, ProviderSettings, ProviderStatus, SessionContext, ToolCallStatus,
-        ToolKind, TurnStatus,
+        ProviderCommand, ProviderDescription, ProviderError, ProviderEvent, ProviderFailure,
+        ProviderFuture, ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
+        ToolCallStatus, ToolKind, TurnStatus,
     };
     use tokio::{
         sync::{Notify, mpsc},
@@ -321,7 +427,7 @@ mod streaming {
         }
 
         /// Reports unavailable for probe calls since this adapter is replay-only.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async { ProviderStatus::unavailable("replay") })
         }
 
@@ -329,7 +435,7 @@ mod streaming {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let gate = self.gate.clone();
             let ready = self.ready.clone();
             Box::pin(async move {
@@ -1253,8 +1359,8 @@ mod pre_dispatch_guard {
 
     use pamu_provider_api::{
         PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-        ProviderStatus, SessionContext, TurnInput,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnInput,
     };
     use tokio::sync::{Semaphore, mpsc};
     use uuid::Uuid;
@@ -1286,7 +1392,7 @@ mod pre_dispatch_guard {
         }
 
         /// Reports available for test setup.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -1300,7 +1406,7 @@ mod pre_dispatch_guard {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             Box::pin(async {
                 let (commands, mut cmd_rx) = mpsc::channel(16);
                 let (evt_tx, events) = mpsc::channel(32);
@@ -1426,7 +1532,7 @@ mod pre_dispatch_guard {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("hook-test"),
+                provider: ProviderLaunchSpec::new("hook-test"),
                 instance_id: None,
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,
@@ -1598,7 +1704,7 @@ mod connection_notices {
     use std::{collections::HashMap, path::PathBuf};
 
     use pamu_provider_api::{
-        PermissionMode, ProviderNotice, ProviderSettings, WorkspaceSessionTrustPolicy,
+        PermissionMode, ProviderNotice, ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
     };
     use tokio::sync::{mpsc, watch};
     use uuid::Uuid;
@@ -1616,7 +1722,7 @@ mod connection_notices {
             closed,
             turn: None,
             requests: Vec::new(),
-            provider_settings: ProviderSettings::new("claude"),
+            provider_launch: ResolvedProviderLaunch::new("claude"),
             workspace: PathBuf::from("/tmp/ws"),
             negotiated_capabilities: None,
             active_secret_values: Vec::new(),
@@ -1765,12 +1871,12 @@ mod catalog_and_probe_cache {
     };
 
     use pamu_provider_api::{
-        ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
-        ProviderCatalog, ProviderDescription, ProviderEvent, ProviderFuture,
-        ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderSession, ProviderSettings,
-        ProviderStatus, ResolvedProviderInstance, SessionContext, SlashCommandInfo,
-        SlashCommandSource, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
-        TurnInput, TurnStatus,
+        InstanceResolveError, ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+        ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderError, ProviderEvent,
+        ProviderFuture, ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderInstance, ResolvedProviderLaunch,
+        SessionContext, SlashCommandInfo, SlashCommandSource, TurnAttachmentDelivery,
+        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
     };
     use tokio::sync::mpsc;
     use uuid::Uuid;
@@ -1822,7 +1928,7 @@ mod catalog_and_probe_cache {
             }
         }
 
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             let caps = *self.probe_caps.lock().unwrap();
             Box::pin(async move {
                 ProviderStatus::Available {
@@ -1839,15 +1945,18 @@ mod catalog_and_probe_cache {
             })
         }
 
-        fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+        fn load_cached_catalog(
+            &self,
+            _settings: &ResolvedProviderLaunch,
+        ) -> Option<ProviderCatalog> {
             self.disk_catalog.lock().unwrap().clone()
         }
 
         fn list_catalog(
             &self,
             _workspace: PathBuf,
-            _settings: ProviderSettings,
-        ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+            _settings: ResolvedProviderLaunch,
+        ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
             self.live_catalog_calls.fetch_add(1, Ordering::SeqCst);
             Box::pin(async {
                 Ok(ProviderCatalog {
@@ -1868,7 +1977,7 @@ mod catalog_and_probe_cache {
         fn connect(
             &self,
             context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             Box::pin(async move {
                 let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
                 let (evt_tx, evt_rx) = mpsc::channel(32);
@@ -1910,11 +2019,14 @@ mod catalog_and_probe_cache {
     struct MapResolver(BTreeMap<String, ResolvedProviderInstance>);
 
     impl ProviderInstanceResolver for MapResolver {
-        fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        fn resolve(
+            &self,
+            instance_id: &str,
+        ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
             self.0
                 .get(instance_id)
                 .cloned()
-                .ok_or_else(|| format!("missing {instance_id}"))
+                .ok_or_else(|| InstanceResolveError::NotFound(format!("missing {instance_id}")))
         }
 
         fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor> {
@@ -1923,7 +2035,7 @@ mod catalog_and_probe_cache {
                 .map(|inst| ProviderInstanceDescriptor {
                     instance_id: inst.instance_id.clone(),
                     display_name: inst.display_name.clone(),
-                    provider: inst.runtime_settings.provider.clone(),
+                    provider: inst.runtime_launch.spec.provider.clone(),
                     enabled: inst.enabled,
                 })
                 .collect()
@@ -1955,7 +2067,7 @@ mod catalog_and_probe_cache {
             ProviderCapabilities::default(),
         ));
 
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-cached".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-cached".into(),
@@ -1964,8 +2076,8 @@ mod catalog_and_probe_cache {
                 display_name: "ACP Cached".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings,
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings),
             },
         )])));
 
@@ -2023,7 +2135,7 @@ mod catalog_and_probe_cache {
             },
         ));
 
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-probe-cap".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-probe-cap".into(),
@@ -2032,8 +2144,8 @@ mod catalog_and_probe_cache {
                 display_name: "ACP Probe Cap".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings.clone(),
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings.clone()),
             },
         )])));
 
@@ -2156,7 +2268,11 @@ mod catalog_and_probe_cache {
         runtime
             .invalidate_provider_catalog(Some("acp-probe-cap"))
             .await;
-        assert!(runtime.cached_probe_capabilities(&settings).is_none());
+        assert!(
+            runtime
+                .cached_probe_capabilities(&ResolvedProviderLaunch::from_spec(settings))
+                .is_none()
+        );
 
         runtime.shutdown().await;
     }
@@ -2185,7 +2301,7 @@ mod catalog_and_probe_cache {
             }),
             ProviderCapabilities::default(),
         ));
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-ttl-disk".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-ttl-disk".into(),
@@ -2194,8 +2310,8 @@ mod catalog_and_probe_cache {
                 display_name: "ACP TTL Disk".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings.clone(),
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings.clone()),
             },
         )])));
 
@@ -2304,7 +2420,7 @@ mod catalog_and_probe_cache {
             None,
             ProviderCapabilities::default(),
         ));
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-native".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-native".into(),
@@ -2313,8 +2429,8 @@ mod catalog_and_probe_cache {
                 display_name: "ACP Native Skills".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings.clone(),
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings.clone()),
             },
         )])));
 
@@ -2421,8 +2537,8 @@ mod global_thread_activity_tests {
     use pamu_provider_api::{
         Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderAdapter,
         ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription,
-        ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus,
-        SessionContext, TurnStatus,
+        ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+        ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
     };
     use tokio::sync::{mpsc, oneshot};
     use uuid::Uuid;
@@ -2458,7 +2574,7 @@ mod global_thread_activity_tests {
             }
         }
 
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::Available {
                     version: "1.0.0".into(),
@@ -2477,7 +2593,7 @@ mod global_thread_activity_tests {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let reply_slot = &self.pending_reply;
             let (tx, rx) = oneshot::channel::<InteractionReply>();
             *reply_slot.lock().unwrap() = Some(tx);
@@ -2583,7 +2699,7 @@ mod global_thread_activity_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("acp"),
+                provider: ProviderLaunchSpec::new("acp"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,
@@ -2693,7 +2809,7 @@ mod global_thread_activity_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("acp"),
+                provider: ProviderLaunchSpec::new("acp"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,

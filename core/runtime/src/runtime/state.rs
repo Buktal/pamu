@@ -9,7 +9,7 @@ use std::{
 
 use pamu_provider_api::{
     ExternalMcpResolver, PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand,
-    ProviderNotice, ProviderSettings, ProviderUnavailableKind, ResolvedExternalMcpServer,
+    ProviderNotice, ProviderUnavailableKind, ResolvedExternalMcpServer, ResolvedProviderLaunch,
     SubagentStatus, TurnInput, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
@@ -160,7 +160,7 @@ pub(super) struct Connection {
     pub turn: Option<ActiveTurn>,
     // Preserves FIFO arrival order so snapshots and live deltas present the same queue head.
     pub requests: Vec<InteractionRequest>,
-    pub provider_settings: ProviderSettings,
+    pub provider_launch: ResolvedProviderLaunch,
     pub workspace: PathBuf,
     pub negotiated_capabilities: Option<ProviderCapabilities>,
     pub active_secret_values: Vec<String>,
@@ -506,12 +506,12 @@ impl State {
     /// Returns `true` when an idle thread connection must be restarted before dispatching the next turn.
     fn should_restart_connection(
         conn: &Connection,
-        runtime_settings: &ProviderSettings,
+        runtime_launch: &ResolvedProviderLaunch,
         workspace_trust: &WorkspaceSessionTrustPolicy,
         input: &TurnInput,
     ) -> bool {
-        let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
-            != runtime_settings.runtime.config_fingerprint;
+        let fingerprint_changed = conn.provider_launch.runtime.config_fingerprint
+            != runtime_launch.runtime.config_fingerprint;
         conn.turn.is_none()
             && (conn.needs_restart
                 || fingerprint_changed
@@ -533,7 +533,7 @@ impl State {
         thread_id: Uuid,
         turn_id: Uuid,
         record: Thread,
-        runtime_settings: ProviderSettings,
+        runtime_launch: ResolvedProviderLaunch,
         provider: Arc<dyn ProviderAdapter>,
         mut input: TurnInput,
         external_mcp_servers: Vec<ResolvedExternalMcpServer>,
@@ -548,7 +548,7 @@ impl State {
         );
         let should_restart = !self.has_active_subagents(thread_id)
             && self.connections.get(&thread_id).is_some_and(|conn| {
-                Self::should_restart_connection(conn, &runtime_settings, &workspace_trust, &input)
+                Self::should_restart_connection(conn, &runtime_launch, &workspace_trust, &input)
             });
         if should_restart && let Some(stale) = self.connections.remove(&thread_id) {
             tokio::spawn(teardown_provider_connection(
@@ -567,7 +567,7 @@ impl State {
             thread_id,
             &record,
             execution,
-            runtime_settings,
+            runtime_launch,
             provider,
             workspace_trust,
         );

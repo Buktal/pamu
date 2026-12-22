@@ -25,8 +25,9 @@ use pamu_adapter_support::session as support_session;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
-    ProviderDescription, ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
-    ProviderSession, ProviderSettings, ProviderStatus, SessionContext, WorkspaceBinding,
+    ProviderDescription, ProviderDriverConfig, ProviderDriverKind, ProviderError, ProviderEvent,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
+    SessionContext, WorkspaceBinding,
 };
 use tokio::sync::Mutex;
 
@@ -62,36 +63,38 @@ impl ProviderAdapter for OpenCodeAdapter {
     /// Normalizes and validates OpenCode server URLs across both `driver_config` and top-level `server_url`.
     fn normalize_settings(
         &self,
-        mut settings: ProviderSettings,
-    ) -> Result<ProviderSettings, String> {
-        let Some(raw_url) = http::effective_server_url(&settings).map(ToOwned::to_owned) else {
-            settings.server_url = None;
-            if let Some(ProviderDriverConfig::OpenCode(cfg)) = settings.driver_config.as_mut() {
+        mut spec: ProviderLaunchSpec,
+    ) -> Result<ProviderLaunchSpec, ProviderError> {
+        let Some(raw_url) = http::effective_server_url(&spec).map(ToOwned::to_owned) else {
+            spec.server_url = None;
+            if let Some(ProviderDriverConfig::OpenCode(cfg)) = spec.driver_config.as_mut() {
                 cfg.server_url = None;
             }
-            return Ok(settings);
+            return Ok(spec);
         };
-        let normalized: String = http::parse_server_url(&raw_url)?.into();
-        settings.server_url = Some(normalized.clone());
-        if let Some(ProviderDriverConfig::OpenCode(cfg)) = settings.driver_config.as_mut() {
+        let normalized: String = http::parse_server_url(&raw_url)
+            .map_err(ProviderError::InvalidServerUrl)?
+            .into();
+        spec.server_url = Some(normalized.clone());
+        if let Some(ProviderDriverConfig::OpenCode(cfg)) = spec.driver_config.as_mut() {
             cfg.server_url = Some(normalized);
         }
-        Ok(settings)
+        Ok(spec)
     }
 
     /// Remote OpenCode servers interpret workspace paths remotely; local servers use canonical local paths.
-    fn workspace_binding(&self, settings: &ProviderSettings) -> WorkspaceBinding {
-        match http::effective_server_url(settings) {
+    fn workspace_binding(&self, spec: &ProviderLaunchSpec) -> WorkspaceBinding {
+        match http::effective_server_url(spec) {
             Some(_) => WorkspaceBinding::Remote,
             None => WorkspaceBinding::Local,
         }
     }
 
     /// Probes local CLI or remote server availability, auth readiness, and rejects OpenCode 1.x with upgrade diagnostics.
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {
-            let result = if let Some(url) = http::effective_server_url(&settings) {
-                match http::Endpoint::external(url, settings.runtime.server_password.as_deref()) {
+            let result = if let Some(url) = http::effective_server_url(&launch.spec) {
+                match http::Endpoint::external(url, launch.runtime.server_password.as_deref()) {
                     Ok(endpoint) => match endpoint.probe_v2_version().await {
                         Ok(version) => {
                             let auth = endpoint.probe_auth_status().await;
@@ -102,10 +105,10 @@ impl ProviderAdapter for OpenCodeAdapter {
                     Err(error) => Err(http::ProbeError::message(error)),
                 }
             } else {
-                local_server::probe_local_cli(&settings)
+                local_server::probe_local_cli(&launch)
                     .await
                     .map(|(path, version)| {
-                        let auth = local_server::inspect_local_auth(&settings);
+                        let auth = local_server::inspect_local_auth(&launch);
                         (version, Some(path), auth)
                     })
             };
@@ -127,32 +130,30 @@ impl ProviderAdapter for OpenCodeAdapter {
     fn list_catalog(
         &self,
         workspace: PathBuf,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
         let servers = self.local_servers.clone();
-        Box::pin(async move { catalog::run_list_catalog(&servers, workspace, settings).await })
+        Box::pin(async move { catalog::run_list_catalog(&servers, workspace, launch).await })
     }
 
     /// Forks an OpenCode 2.x native session immediately, relocating across directories when requested.
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         let servers = self.local_servers.clone();
-        Box::pin(async move { fork::run_fork_native_session(&servers, request, settings).await })
+        Box::pin(async move { fork::run_fork_native_session(&servers, request, launch).await })
     }
 
     /// Lists top-level OpenCode 2.x native sessions (`GET /api/session?parentID=null`).
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
         let servers = self.local_servers.clone();
-        Box::pin(
-            async move { sessions::run_list_native_sessions(&servers, request, settings).await },
-        )
+        Box::pin(async move { sessions::run_list_native_sessions(&servers, request, launch).await })
     }
 
     /// Reads normalized read-only history for one OpenCode 2.x native session (`GET /api/session/{id}/message`).
@@ -160,22 +161,25 @@ impl ProviderAdapter for OpenCodeAdapter {
         &self,
         native_session: String,
         workspace: Option<PathBuf>,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let servers = self.local_servers.clone();
         Box::pin(async move {
-            sessions::run_read_native_session_history(&servers, native_session, workspace, settings)
+            sessions::run_read_native_session_history(&servers, native_session, workspace, launch)
                 .await
         })
     }
 
     /// Returns a deterministic store identity key for local or remote OpenCode 2.x instances.
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
-        Some(fork::continuation_identity(settings))
+    fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
+        Some(fork::continuation_identity(launch))
     }
 
     /// Opens or resumes an OpenCode 2.x session and spawns its bidirectional command/SSE driver task.
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         let servers = self.local_servers.clone();
         let remote_mcp_registry = self.remote_mcp_registry.clone();
         Box::pin(async move {

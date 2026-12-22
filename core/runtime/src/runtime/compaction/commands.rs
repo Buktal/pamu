@@ -241,8 +241,8 @@ impl AgentRuntime {
             let mut state = self.inner.state.lock().await;
             validate_compact_preconditions(&mut state, thread_id)?
         };
-        let runtime_settings = self.inner.instance_resolver.resolve_for_turn(&record)?;
-        let provider = self.provider(&runtime_settings.provider)?;
+        let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
+        let provider = self.provider(&runtime_launch.spec.provider)?;
         let prepared_mcps = self.prepare_session_mcp_servers(&record).await;
 
         let mut state = self.inner.state.lock().await;
@@ -256,7 +256,7 @@ impl AgentRuntime {
         }
         let record = fresh_record;
         let effective_caps =
-            self.effective_thread_capabilities(&state, thread_id, &runtime_settings, &*provider);
+            self.effective_thread_capabilities(&state, thread_id, &runtime_launch, &*provider);
         if !effective_caps.compact {
             return Err(RuntimeError::SessionOps(
                 SessionOpsError::CompactionUnsupported,
@@ -304,7 +304,7 @@ impl AgentRuntime {
             CompactionDispatchContext {
                 thread_id,
                 record,
-                runtime_settings,
+                runtime_launch,
                 provider,
                 external_mcp_servers: prepared_mcps.servers,
                 external_mcp_fingerprint: prepared_mcps.fingerprint,

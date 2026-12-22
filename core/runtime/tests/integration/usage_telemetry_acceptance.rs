@@ -18,7 +18,7 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, NewUsageRecordInput, RuntimeOptions,
-    model::{CreateThread, ProviderSettings, TurnInput, TurnStatus},
+    model::{CreateThread, ProviderLaunchSpec, TurnInput, TurnStatus},
     usage::{
         MODEL_PRICING_CACHE_FILENAME, PricingCatalogService, UsageDashboardQuery, UsageDateRange,
         UsagePolicy,
@@ -61,13 +61,19 @@ impl ProviderAdapter for AcceptanceProvider {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let mode = self.mode.clone();
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
@@ -264,7 +270,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
             workspace: ws1.path.clone(),
             worktree_path: None,
             worktree_branch: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -278,7 +284,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
             workspace: ws1.path.clone(),
             worktree_path: None,
             worktree_branch: None,
-            provider: ProviderSettings::new("codex"),
+            provider: ProviderLaunchSpec::new("codex"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -504,7 +510,7 @@ async fn usage_interrupted_partial_usage_and_offline_pricing_fallback() {
             workspace: ws.path,
             worktree_path: None,
             worktree_branch: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -596,7 +602,7 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
                 workspace: ws.path.clone(),
                 worktree_path: None,
                 worktree_branch: None,
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,

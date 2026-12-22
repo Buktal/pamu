@@ -34,8 +34,9 @@ use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
-    ProviderCommand, ProviderDescription, ProviderDriverKind, ProviderEvent, ProviderFuture,
-    ProviderNotice, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+    ProviderCommand, ProviderDescription, ProviderDriverKind, ProviderError, ProviderEvent,
+    ProviderFuture, ProviderNotice, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
+    SessionContext,
 };
 
 use self::session::Session;
@@ -53,33 +54,33 @@ impl ProviderAdapter for CodexAdapter {
         }
     }
 
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
-        Box::pin(probe::run_probe(settings))
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+        Box::pin(probe::run_probe(launch))
     }
 
     fn list_catalog(
         &self,
         workspace: PathBuf,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
-        Box::pin(catalog::run_list_catalog(workspace, settings))
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
+        Box::pin(catalog::run_list_catalog(workspace, launch))
     }
 
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
-        Box::pin(fork::run_fork_native_session(request, settings))
+        Box::pin(fork::run_fork_native_session(request, launch))
     }
 
     /// Lists top-level Codex native threads via `thread/list`, excluding subagent and ephemeral threads.
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
-        Box::pin(sessions::run_list_native_sessions(request, settings))
+        Box::pin(sessions::run_list_native_sessions(request, launch))
     }
 
     /// Reads normalized read-only turn history for one Codex native thread via `thread/read`.
@@ -87,26 +88,30 @@ impl ProviderAdapter for CodexAdapter {
         &self,
         native_session: String,
         workspace: Option<PathBuf>,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         Box::pin(sessions::run_read_native_session_history(
             native_session,
             workspace,
-            settings,
+            launch,
         ))
     }
 
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
-        Some(home::continuation_identity(settings))
+    fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
+        Some(home::continuation_identity(launch))
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         Box::pin(async move {
-            let path = locate(&context.settings)?;
-            let resolved_home = home::prepare_codex_home(&context.settings);
+            let path = locate(&context.launch.spec)?;
+            let resolved_home = home::prepare_codex_home(&context.launch.spec);
             let trust_launch =
                 home::build_codex_trust_launch(&context.workspace, &context.workspace_trust);
-            let mut command = process::cli_command(&path)?;
+            let mut command =
+                process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
             command
                 .args(&resolved_home.extra_args)
                 .args(&trust_launch.args)
@@ -116,11 +121,12 @@ impl ProviderAdapter for CodexAdapter {
             for (key, value) in &trust_launch.env {
                 command.env(key, value);
             }
-            home::apply_codex_env(&mut command, &context.settings, &resolved_home);
+            home::apply_codex_env(&mut command, &context.launch, &resolved_home);
             let process = JsonProcess::spawn_with_secrets(
                 command,
-                context.settings.runtime.secret_values.clone(),
-            )?;
+                context.launch.runtime.secret_values.clone(),
+            )
+            .map_err(ProviderError::ConnectionFailed)?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(run(process, context, trust_launch.warnings, input, output));
             Ok(session)
@@ -128,9 +134,11 @@ impl ProviderAdapter for CodexAdapter {
     }
 }
 
-/// Resolves the Codex CLI executable from settings override, PATH, or standard install directories.
-pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
-    let configured = home::configured_binary_path(settings);
+/// Resolves the Codex CLI executable from launch spec override, PATH, or standard install directories.
+pub(crate) fn locate(
+    spec: &pamu_provider_api::ProviderLaunchSpec,
+) -> Result<PathBuf, CliProbeError> {
+    let configured = home::configured_binary_path(spec);
     let mut fallbacks = Vec::new();
     if let Some(dir) = platform_paths::local_app_data_dir() {
         fallbacks.push(

@@ -22,8 +22,9 @@ use pamu_adapter_support::{failure::CliProbeError, stdio::spawn_piped};
 use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpSourceKind, PermissionMode, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderDriverConfig, ProviderDriverKind,
-    ProviderFuture, ProviderSettings, ProviderStatus, ProviderUnavailableKind, SlashCommandInfo,
+    ProviderCapabilities, ProviderCatalog, ProviderDriverConfig, ProviderDriverKind, ProviderError,
+    ProviderFuture, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
+    SlashCommandInfo,
 };
 
 use crate::{HANDSHAKE, transport};
@@ -56,40 +57,40 @@ pub trait AcpFlavor: Send + Sync {
     /// Returns the honest static capability baseline advertised before a live `initialize` handshake.
     fn baseline_capabilities(&self) -> ProviderCapabilities;
 
-    /// Resolves the concrete executable, literal argument vector, and process environment for `settings`.
+    /// Resolves the concrete executable, literal argument vector, and process environment for `launch`.
     fn resolve_command(
         &self,
-        settings: &ProviderSettings,
+        launch: &ResolvedProviderLaunch,
     ) -> Result<ResolvedAcpCommand, CliProbeError>;
 
-    /// Probes availability, version, auth status, and optional negotiated capabilities for `settings`.
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus>;
+    /// Probes availability, version, auth status, and optional negotiated capabilities for `launch`.
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus>;
 
     /// Optional flavor-specific catalog probe (returns `None` to use the generic ACP catalog probe).
     fn list_catalog(
         &self,
         _workspace: PathBuf,
-        _settings: ProviderSettings,
-    ) -> Option<ProviderFuture<Result<ProviderCatalog, String>>> {
+        _launch: ResolvedProviderLaunch,
+    ) -> Option<ProviderFuture<Result<ProviderCatalog, ProviderError>>> {
         None
     }
 
     /// Reads a lightweight local disk catalog cache without spawning an ACP subprocess.
-    fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+    fn load_cached_catalog(&self, _launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
         None
     }
 
     /// Optional flavor hook invoked when a live ACP session observes models or slash commands.
-    fn on_catalog_observed(&self, _settings: &ProviderSettings, _catalog: &ProviderCatalog) {}
+    fn on_catalog_observed(&self, _launch: &ResolvedProviderLaunch, _catalog: &ProviderCatalog) {}
 
     /// Optional flavor hook invoked when ACP `session/new` or `session/resume` reports advertised mode IDs.
-    fn on_session_modes_observed(&self, _settings: &ProviderSettings, _modes: &[String]) {}
+    fn on_session_modes_observed(&self, _launch: &ResolvedProviderLaunch, _modes: &[String]) {}
 
     /// Selects the target ACP `session/set_mode` identifier for `permission_mode`.
     /// Defaults to `read_only_mode` under `PermissionMode::ReadOnly` and `default_mode` otherwise.
     fn preferred_acp_session_mode(
         &self,
-        _settings: &ProviderSettings,
+        _launch: &ResolvedProviderLaunch,
         permission_mode: PermissionMode,
         default_mode: Option<&str>,
         read_only_mode: Option<&str>,
@@ -113,7 +114,7 @@ pub trait AcpFlavor: Send + Sync {
     /// Optional flavor hook reading on-demand quota windows on explicit user refresh (zero polling).
     fn refresh_quota_windows(
         &self,
-        _settings: ProviderSettings,
+        _launch: ResolvedProviderLaunch,
     ) -> Option<ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>>> {
         None
     }
@@ -274,11 +275,11 @@ impl AcpFlavor for GenericLocalFlavor {
     /// Resolves the configured local command or ACP Registry user-PATH CLI, literal args, and env.
     fn resolve_command(
         &self,
-        settings: &ProviderSettings,
+        launch: &ResolvedProviderLaunch,
     ) -> Result<ResolvedAcpCommand, CliProbeError> {
-        match &settings.driver_config {
+        match &launch.spec.driver_config {
             Some(ProviderDriverConfig::Acp(cfg)) if cfg.source == AcpSourceKind::Registry => {
-                resolve_registry_acp_command(cfg, settings)
+                resolve_registry_acp_command(cfg, launch)
             }
             Some(ProviderDriverConfig::Acp(cfg)) => {
                 let cmd = cfg
@@ -288,7 +289,8 @@ impl AcpFlavor for GenericLocalFlavor {
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
                     .or_else(|| {
-                        settings
+                        launch
+                            .spec
                             .executable_path
                             .as_deref()
                             .and_then(|p| p.to_str())
@@ -301,13 +303,14 @@ impl AcpFlavor for GenericLocalFlavor {
                 Ok(ResolvedAcpCommand {
                     executable,
                     args: cfg.command_args.clone(),
-                    env_set: settings.runtime.environment.clone(),
+                    env_set: launch.runtime.environment.clone(),
                     env_remove: Vec::new(),
                     temp_guard: None,
                 })
             }
             _ => {
-                let cmd = settings
+                let cmd = launch
+                    .spec
                     .executable_path
                     .as_deref()
                     .and_then(|p| p.to_str())
@@ -319,7 +322,7 @@ impl AcpFlavor for GenericLocalFlavor {
                 Ok(ResolvedAcpCommand {
                     executable,
                     args: Vec::new(),
-                    env_set: settings.runtime.environment.clone(),
+                    env_set: launch.runtime.environment.clone(),
                     env_remove: Vec::new(),
                     temp_guard: None,
                 })
@@ -329,9 +332,9 @@ impl AcpFlavor for GenericLocalFlavor {
 
     /// Probes generic ACP readiness via a short-lived `initialize` handshake and returns
     /// decoupled CLI availability, auth status, advertised `authMethods`, and negotiated capabilities.
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         let baseline = self.baseline_capabilities();
-        let resolved = self.resolve_command(&settings);
+        let resolved = self.resolve_command(&launch);
         Box::pin(async move {
             let resolved = match resolved {
                 Ok(cmd) => cmd,
@@ -360,7 +363,7 @@ impl AcpFlavor for GenericLocalFlavor {
 /// discovers the user's system CLI by registry candidate names or `agent_id` on `PATH` / `~/.local/bin`.
 fn resolve_registry_acp_command(
     cfg: &pamu_provider_api::AcpInstanceConfig,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<ResolvedAcpCommand, CliProbeError> {
     let agent_id = cfg
         .agent_id
@@ -376,7 +379,8 @@ fn resolve_registry_acp_command(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| {
-            settings
+            launch
+                .spec
                 .executable_path
                 .as_deref()
                 .and_then(|p| p.to_str())
@@ -385,7 +389,7 @@ fn resolve_registry_acp_command(
                 .map(str::to_string)
         });
 
-    let hint = settings.runtime.acp_registry_launch.as_ref();
+    let hint = launch.runtime.acp_registry_launch.as_ref();
     let executable = if let Some(cmd) = explicit_cmd {
         resolve_local_command_path(&cmd)?
     } else {
@@ -418,7 +422,7 @@ fn resolve_registry_acp_command(
     };
 
     let mut env_set = hint.map(|h| h.default_env.clone()).unwrap_or_default();
-    for (key, value) in &settings.runtime.environment {
+    for (key, value) in &launch.runtime.environment {
         if let Some(existing) = env_set.iter_mut().find(|(k, _)| k == key) {
             existing.1 = value.clone();
         } else {
@@ -696,13 +700,16 @@ pub(crate) async fn probe_via_initialize(
 pub(crate) async fn authenticate_via_acp(
     resolved: &ResolvedAcpCommand,
     method_id: &str,
-) -> Result<ProviderAuthStatus, String> {
+) -> Result<ProviderAuthStatus, ProviderError> {
     let trimmed = method_id.trim();
     if trimmed.is_empty() {
-        return Err("认证方法 ID 不能为空".into());
+        return Err(ProviderError::UnsupportedAuthMethod(
+            "认证方法 ID 不能为空".into(),
+        ));
     }
-    let command = build_spawn_command(resolved, None)?;
-    let (mut child, stdin, stdout, stderr) = spawn_piped(command)?;
+    let command = build_spawn_command(resolved, None).map_err(ProviderError::ConnectionFailed)?;
+    let (mut child, stdin, stdout, stderr) =
+        spawn_piped(command).map_err(ProviderError::ConnectionFailed)?;
     let peer = transport::bridge(stdin, stdout);
     let target_method = trimmed.to_string();
 
@@ -740,9 +747,13 @@ pub(crate) async fn authenticate_via_acp(
             label: Some(trimmed.to_string()),
             account: None,
         }),
-        Ok(Err(err)) => Err(stderr
-            .format_error(format!("ACP 协议认证失败：{err}"), &[])
-            .await),
-        Err(_) => Err(stderr.format_error("ACP 协议认证超时", &[]).await),
+        Ok(Err(err)) => Err(ProviderError::AuthFailed(
+            stderr
+                .format_error(format!("ACP 协议认证失败：{err}"), &[])
+                .await,
+        )),
+        Err(_) => Err(ProviderError::AuthFailed(
+            stderr.format_error("ACP 协议认证超时", &[]).await,
+        )),
     }
 }

@@ -35,7 +35,8 @@ use crate::{
     RuntimeError,
     attachments::{AttachmentManager, PERIODIC_SWEEP_INTERVAL, STAGED_FILE_TTL, STAGED_PART_TTL},
     model::{
-        ProviderDescription, ProviderSettings, ReconciledTurn, Thread, ThreadEvent, ThreadSnapshot,
+        ProviderDescription, ProviderLaunchSpec, ReconciledTurn, ResolvedProviderLaunch, Thread,
+        ThreadEvent, ThreadSnapshot,
     },
     storage::{HistoryPagePolicy, SearchPolicy, StoreHandle},
     turn::live::StreamingConfig,
@@ -387,11 +388,11 @@ impl AgentRuntime {
     }
 
     /// Hydrates runtime secrets and `data_dir` via `instance_resolver` whenever an instance ID is present.
-    pub(in crate::runtime) fn hydrate_settings_if_resolved(
+    pub(in crate::runtime) fn hydrate_launch_if_resolved(
         &self,
-        settings: ProviderSettings,
-    ) -> Result<ProviderSettings, RuntimeError> {
-        self.inner.instance_resolver.hydrate_settings(settings)
+        spec: ProviderLaunchSpec,
+    ) -> Result<ResolvedProviderLaunch, RuntimeError> {
+        self.inner.instance_resolver.hydrate_launch(spec)
     }
 
     /// Installs a host-injected `ExternalMcpResolver` supplying user external MCP configs and on-demand secret hydration.

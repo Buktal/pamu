@@ -43,7 +43,7 @@ use pamu_agent_runtime::{
     },
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
     },
     worktrees::ThreadWorktreeStrategy,
 };
@@ -134,7 +134,10 @@ impl ProviderAdapter for ScriptedCheckpointAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -147,7 +150,10 @@ impl ProviderAdapter for ScriptedCheckpointAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let actions = Arc::clone(&self.actions);
         let gated_prompts = Arc::clone(&self.gated_prompts);
         let gates = Arc::clone(&self.gates);
@@ -262,7 +268,7 @@ fn make_auto_edit_thread(
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: strategy,
-        provider: ProviderSettings::new("checkpoint-acceptance-provider"),
+        provider: ProviderLaunchSpec::new("checkpoint-acceptance-provider"),
         instance_id: None,
         permission_mode: Some(PermissionMode::AutoEdit),
         model_id: None,

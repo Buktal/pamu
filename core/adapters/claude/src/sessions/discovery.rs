@@ -9,7 +9,7 @@ use std::{
 use pamu_adapter_support::sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE};
 use pamu_provider_api::{
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
-    NativeSessionSummary, ProviderSettings,
+    NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 use super::{bridge_rpc, local_scan};
@@ -19,9 +19,9 @@ use super::{bridge_rpc, local_scan};
 pub(crate) async fn run_list_native_sessions(
     bridge: &Path,
     request: NativeSessionListRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
-    let config_dir = local_scan::resolve_claude_config_dir(&settings);
+    let config_dir = local_scan::resolve_claude_config_dir(&launch);
     let locks = config_dir
         .as_deref()
         .map(local_scan::scan_active_external_locks)
@@ -41,8 +41,7 @@ pub(crate) async fn run_list_native_sessions(
 
     // Enrich with SDK `listSessions` when Claude CLI + Node 24+ bridge are available.
     if let Ok(sdk_entries) =
-        bridge_rpc::query_bridge_list_sessions(bridge, request.workspace.as_deref(), &settings)
-            .await
+        bridge_rpc::query_bridge_list_sessions(bridge, request.workspace.as_deref(), &launch).await
     {
         merge_sdk_session_entries(
             &mut by_id,
@@ -117,7 +116,7 @@ pub(crate) async fn run_read_native_session_history(
     bridge: &Path,
     native_session: String,
     workspace: Option<PathBuf>,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let trimmed = native_session.trim().to_string();
     if trimmed.is_empty() {
@@ -126,14 +125,13 @@ pub(crate) async fn run_read_native_session_history(
         ));
     }
 
-    let local_file = local_scan::resolve_local_session_file(&trimmed, &settings);
+    let local_file = local_scan::resolve_local_session_file(&trimmed, &launch);
     let local_permission = local_file
         .as_deref()
         .and_then(local_scan::detect_local_permission_mode);
 
     if let Ok(mut history) =
-        bridge_rpc::query_bridge_read_history(bridge, &trimmed, workspace.as_deref(), &settings)
-            .await
+        bridge_rpc::query_bridge_read_history(bridge, &trimmed, workspace.as_deref(), &launch).await
         && (!history.turns.is_empty() || local_file.is_none())
     {
         if history.source_permission_mode.is_none() {

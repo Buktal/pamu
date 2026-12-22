@@ -28,8 +28,8 @@ use pamu_agent_runtime::{
     TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy,
     TerminalSubscription,
     model::{
-        ProviderAuthStatus, ProviderCapabilities, ProviderDescription, ProviderSettings,
-        ProviderStatus, ThreadChange, TurnStatus,
+        ProviderAuthStatus, ProviderCapabilities, ProviderDescription, ProviderStatus,
+        ThreadChange, TurnStatus,
     },
     terminal::{CreateTerminalInput, TerminalStatus, TerminalStreamEvent},
 };
@@ -156,7 +156,10 @@ impl ProviderAdapter for StreamingConversationProvider {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -169,7 +172,10 @@ impl ProviderAdapter for StreamingConversationProvider {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
             let (evt_tx, evt_rx) = mpsc::channel(64);

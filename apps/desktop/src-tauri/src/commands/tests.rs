@@ -958,8 +958,8 @@ mod ipc_glue_and_state_injection_tests {
     };
     use pamu_provider_api::{
         ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
-        TurnAttachmentSource,
+        ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext, TurnAttachmentSource,
     };
     use tauri::State;
     use uuid::Uuid;
@@ -1018,7 +1018,7 @@ mod ipc_glue_and_state_injection_tests {
         }
 
         /// Reports the stub provider as immediately available with unknown auth status.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -1032,11 +1032,15 @@ mod ipc_glue_and_state_injection_tests {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             if self.hang_connect {
                 Box::pin(std::future::pending())
             } else {
-                Box::pin(async { Err("stub adapter does not spawn".into()) })
+                Box::pin(async {
+                    Err(ProviderError::ConnectionFailed(
+                        "stub adapter does not spawn".into(),
+                    ))
+                })
             }
         }
     }
@@ -1228,7 +1232,7 @@ mod ipc_glue_and_state_injection_tests {
                     worktree_path: None,
                     worktree_branch: None,
                     worktree_strategy: None,
-                    provider: ProviderSettings::new("claude"),
+                    provider: ProviderLaunchSpec::new("claude"),
                     instance_id: None,
                     permission_mode: None,
                     model_id: None,
@@ -1279,7 +1283,7 @@ mod ipc_glue_and_state_injection_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,

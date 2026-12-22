@@ -11,8 +11,8 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
-    SlashCommandSource,
+    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ProviderLaunchSpec,
+    ResolvedProviderLaunch, SlashCommandInfo, SlashCommandSource,
 };
 
 use crate::{
@@ -30,18 +30,19 @@ const AUX_CATALOG_TIMEOUT: Duration = Duration::from_secs(4);
 pub(crate) async fn run_list_catalog(
     servers: &LocalServers,
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
-    let (api, _owned_server) = if let Some(url) = http::effective_server_url(&settings) {
-        let api = Endpoint::external(url, settings.runtime.server_password.as_deref())?;
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let (api, _owned_server) = if let Some(url) = http::effective_server_url(&launch.spec) {
+        let api = Endpoint::external(url, launch.runtime.server_password.as_deref())
+            .map_err(ProviderError::InvalidServerUrl)?;
         api.probe_v2_version()
             .await
-            .map_err(|error| error.message)?;
+            .map_err(|error| ProviderError::ConnectionFailed(error.message))?;
         (api, None)
     } else {
-        let server = local_server::acquire_local_server(servers, &settings, &workspace, "", false)
+        let server = local_server::acquire_local_server(servers, &launch, &workspace, "", false)
             .await
-            .map_err(|error| error.message)?;
+            .map_err(|error| ProviderError::ConnectionFailed(error.message))?;
         (server.endpoint.clone(), Some(server))
     };
 
@@ -75,14 +76,15 @@ pub(crate) async fn run_list_catalog(
     let (models_res, providers_res, commands_res) =
         tokio::join!(models_future, providers_future, commands_future);
 
-    let models_payload = models_res.map_err(|error| error.into_message())?;
+    let models_payload =
+        models_res.map_err(|error| ProviderError::Protocol(error.into_message()))?;
     let provider_names = providers_res
         .ok()
         .map(|payload| parse_provider_names(&payload))
         .unwrap_or_default();
 
     let mut models = parse_models(&models_payload, &provider_names);
-    merge_custom_models(&mut models, custom_models_from(&settings));
+    merge_custom_models(&mut models, custom_models_from(&launch.spec));
 
     let slash_commands = commands_res
         .ok()
@@ -314,8 +316,8 @@ pub(crate) fn parse_slash_commands(payload: &Value) -> Vec<SlashCommandInfo> {
 }
 
 /// Extracts user-configured `custom_models` from `ProviderDriverConfig::OpenCode`.
-fn custom_models_from(settings: &ProviderSettings) -> &[String] {
-    match settings.driver_config.as_ref() {
+fn custom_models_from(spec: &ProviderLaunchSpec) -> &[String] {
+    match spec.driver_config.as_ref() {
         Some(ProviderDriverConfig::OpenCode(cfg)) => &cfg.custom_models,
         _ => &[],
     }

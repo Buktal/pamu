@@ -115,7 +115,7 @@ async fn initialize_session(
     let baseline_thinking =
         normalize_reasoning_effort(state.get("thinkingLevel").and_then(Value::as_str));
 
-    let custom_models: Vec<String> = pi_config(&context.settings)
+    let custom_models: Vec<String> = pi_config(&context.launch.spec)
         .map(|cfg| cfg.custom_models.clone())
         .unwrap_or_default();
 

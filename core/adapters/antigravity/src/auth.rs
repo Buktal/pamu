@@ -9,15 +9,14 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::stdio::read_bounded_line;
+use pamu_adapter_support::stdio::BoundedLineReader;
 use pamu_platform::process::{self, ManagedChild};
 use pamu_provider_api::{
-    AntigravityAuthMethod, ProviderAuthStatus, ProviderDriverConfig, ProviderSettings,
+    AntigravityAuthMethod, ProviderAuthStatus, ProviderDriverConfig, ResolvedProviderLaunch,
     redaction::redact_secrets_with_values,
 };
 use serde_json::Value;
 use tokio::{
-    io::BufReader,
     sync::{mpsc, oneshot},
     time::{Instant, sleep_until, timeout},
 };
@@ -37,8 +36,8 @@ use crate::{
 
 /// Checks whether a Vertex AI Application Default Credentials file is configured and present.
 /// An explicit instance `GOOGLE_APPLICATION_CREDENTIALS` entry disables falling back to host ADC paths.
-fn has_agent_platform_adc_credentials(settings: &ProviderSettings) -> bool {
-    if let Some((_, raw_path)) = settings
+fn has_agent_platform_adc_credentials(launch: &ResolvedProviderLaunch) -> bool {
+    if let Some((_, raw_path)) = launch
         .runtime
         .environment
         .iter()
@@ -124,8 +123,11 @@ pub enum AntigravityAuthEvent {
 }
 
 /// Inspects pre-session authentication readiness for an Antigravity instance without spawning `agy`.
-pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> ProviderAuthStatus {
-    let (auth_method, gcp_project, gcp_location) = match &settings.driver_config {
+pub fn inspect_auth_status(
+    launch: &ResolvedProviderLaunch,
+    profile_dir: &Path,
+) -> ProviderAuthStatus {
+    let (auth_method, gcp_project, gcp_location) = match &launch.spec.driver_config {
         Some(ProviderDriverConfig::Antigravity(cfg)) => (
             cfg.auth_method,
             cfg.gcp_project
@@ -139,7 +141,7 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
         ),
         _ => (AntigravityAuthMethod::OauthPersonal, None, None),
     };
-    let api_key = settings
+    let api_key = launch
         .runtime
         .api_key
         .as_deref()
@@ -163,7 +165,7 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
                     account: None,
                 }
             } else if let (Some(project), Some(location)) = (gcp_project, gcp_location) {
-                if has_agent_platform_adc_credentials(settings) {
+                if has_agent_platform_adc_credentials(launch) {
                     ProviderAuthStatus::Authenticated {
                         label: Some("Vertex AI / Agent Platform".into()),
                         account: Some(format!("{project} ({location})")),
@@ -200,7 +202,7 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
                 label: Some("Google Account".into()),
                 account: email,
             },
-            None if settings.runtime.data_dir.is_some() => ProviderAuthStatus::Unauthenticated {
+            None if launch.runtime.data_dir.is_some() => ProviderAuthStatus::Unauthenticated {
                 detail: Some("请先登录 Google 账号".into()),
             },
             None => ProviderAuthStatus::Unknown { detail: None },
@@ -292,15 +294,15 @@ impl AntigravityAuthController {
     /// Starts an interactive OAuth login subprocess for one Antigravity instance and streams lifecycle events.
     pub fn start_login(
         &self,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
         timeouts: AntigravityLoginTimeouts,
     ) -> Result<mpsc::Receiver<AntigravityAuthEvent>, String> {
-        let method = configured_auth_method(&settings);
+        let method = configured_auth_method(&launch.spec);
         match method {
             AntigravityAuthMethod::OauthPersonal => {}
             AntigravityAuthMethod::OauthBusiness => {
                 let has_gcp = matches!(
-                    &settings.driver_config,
+                    &launch.spec.driver_config,
                     Some(ProviderDriverConfig::Antigravity(cfg))
                         if cfg.gcp_project.as_deref().is_some_and(|s| !s.trim().is_empty())
                         && cfg.gcp_location.as_deref().is_some_and(|s| !s.trim().is_empty())
@@ -314,19 +316,18 @@ impl AntigravityAuthController {
             }
         }
 
-        let instance_id = settings.effective_instance_id().to_string();
-        let executable = locate_agy(&settings)?;
-        if let Some(data_dir) = settings.runtime.data_dir.as_deref() {
+        let instance_id = launch.effective_instance_id().to_string();
+        let executable = locate_agy(&launch.spec)?;
+        if let Some(data_dir) = launch.runtime.data_dir.as_deref() {
             sweep_stale_run_temp_dirs(data_dir);
         }
-        let profile_dir = prepare_profile_dir(&settings)?;
+        let profile_dir = prepare_profile_dir(&launch)?;
         let temp_guard = RunTempGuard::create(
-            settings.runtime.data_dir.as_deref(),
+            launch.runtime.data_dir.as_deref(),
             &format!("login-{instance_id}"),
         )?;
 
-        let (env_remove, env_set) =
-            build_antigravity_env(&settings, &profile_dir, temp_guard.path());
+        let (env_remove, env_set) = build_antigravity_env(&launch, &profile_dir, temp_guard.path());
         let mut command = process::cli_command(&executable)?;
         command
             .arg("acp")
@@ -368,7 +369,7 @@ impl AntigravityAuthController {
             let _guard = temp_guard;
             run_login_task(
                 instance_id.clone(),
-                settings,
+                launch,
                 profile_dir,
                 child,
                 cancel_rx,
@@ -408,15 +409,15 @@ impl AntigravityAuthController {
 
     /// Logs out an Antigravity instance by cancelling any active login, deleting OAuth credentials
     /// inside its isolated profile directory, invalidating cached models, and returning updated auth status.
-    pub fn logout(&self, settings: &ProviderSettings) -> Result<ProviderAuthStatus, String> {
-        let instance_id = settings.effective_instance_id();
+    pub fn logout(&self, launch: &ResolvedProviderLaunch) -> Result<ProviderAuthStatus, String> {
+        let instance_id = launch.effective_instance_id();
         self.cancel_login(instance_id);
-        let profile_dir = resolve_profile_dir(settings);
+        let profile_dir = resolve_profile_dir(launch);
         if profile_dir.is_dir() {
             let _ = clear_oauth_credentials(&profile_dir);
             invalidate_model_catalog_cache(&profile_dir);
         }
-        Ok(inspect_auth_status(settings, &profile_dir))
+        Ok(inspect_auth_status(launch, &profile_dir))
     }
 }
 
@@ -437,8 +438,8 @@ where
     };
     let sender = tx.clone();
     tokio::spawn(async move {
-        let mut reader = BufReader::new(stream);
-        while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_LOGIN_LINE_BYTES).await {
+        let mut reader = BoundedLineReader::new(stream, MAX_LOGIN_LINE_BYTES);
+        while let Ok(Some(line)) = reader.next_line().await {
             if sender.send(line).await.is_err() {
                 break;
             }
@@ -449,7 +450,7 @@ where
 /// Emits the final `AntigravityAuthEvent` and cleans up the child tree if cancelled or timed out.
 async fn finalize_login_outcome(
     instance_id: String,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     profile_dir: &std::path::Path,
     child: &mut ManagedChild,
     outcome: LoginProcessOutcome,
@@ -473,7 +474,7 @@ async fn finalize_login_outcome(
                 .await;
         }
         LoginProcessOutcome::Exited(Ok(status)) if status.success() => {
-            let auth = inspect_auth_status(settings, profile_dir);
+            let auth = inspect_auth_status(launch, profile_dir);
             let _ = events
                 .send(AntigravityAuthEvent::Completed { instance_id, auth })
                 .await;
@@ -504,7 +505,7 @@ async fn finalize_login_outcome(
 /// startup/connectivity hints, enforcing timeout/cancel tree termination, and checking final auth status.
 pub(crate) async fn run_login_task(
     instance_id: String,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
     profile_dir: std::path::PathBuf,
     mut child: ManagedChild,
     mut cancel_rx: oneshot::Receiver<()>,
@@ -577,7 +578,7 @@ pub(crate) async fn run_login_task(
                         } else if !line.trim().is_empty() {
                             let scrubbed = redact_secrets_with_values(
                                 line.trim(),
-                                &settings.runtime.secret_values,
+                                &launch.runtime.secret_values,
                             );
                             last_error_line = Some(scrubbed.chars().take(200).collect());
                         }
@@ -585,7 +586,7 @@ pub(crate) async fn run_login_task(
                     Some(line) if !line.trim().is_empty() => {
                         let scrubbed = redact_secrets_with_values(
                             line.trim(),
-                            &settings.runtime.secret_values,
+                            &launch.runtime.secret_values,
                         );
                         last_error_line = Some(scrubbed.chars().take(200).collect());
                     }
@@ -600,7 +601,7 @@ pub(crate) async fn run_login_task(
     drop(wait_fut);
     finalize_login_outcome(
         instance_id,
-        &settings,
+        &launch,
         &profile_dir,
         &mut child,
         outcome,

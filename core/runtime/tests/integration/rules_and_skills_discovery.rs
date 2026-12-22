@@ -19,7 +19,7 @@ use pamu_agent_runtime::{
         GetWorkspaceExtensionsRequest, ProjectRuleEffectiveness, ProjectRuleScope, SkillScope,
         discover_project_rules, discover_skills,
     },
-    model::{CreateThread, ProviderSettings},
+    model::{CreateThread, ProviderLaunchSpec},
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
@@ -84,7 +84,10 @@ impl ProviderAdapter for PromptCaptureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::Available {
                 version: "1.0.0".into(),
@@ -100,7 +103,10 @@ impl ProviderAdapter for PromptCaptureAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let captured = Arc::clone(&self.captured_prompts);
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
@@ -514,7 +520,7 @@ async fn sending_turn_never_concatenates_project_rule_text_into_prompt() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,

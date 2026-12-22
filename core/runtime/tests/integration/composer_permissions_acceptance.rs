@@ -29,7 +29,7 @@ use pamu_agent_runtime::{
     attachments::StageAttachmentInput,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnAttachmentDelivery,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnAttachmentDelivery,
         TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceReference,
         WorkspaceReferenceKind,
     },
@@ -126,7 +126,10 @@ impl ProviderAdapter for ComposerFixtureAdapter {
     }
 
     /// Reports available so acceptance tests run deterministically without external CLIs.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -140,7 +143,10 @@ impl ProviderAdapter for ComposerFixtureAdapter {
     }
 
     /// Spawns a controlled session loop recording `TurnInput` payloads and optionally gating completion.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let hold_turns = self.hold_turns;
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
@@ -270,7 +276,7 @@ async fn create_bound_thread(
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider_id),
+            provider: ProviderLaunchSpec::new(provider_id),
             instance_id: None,
             permission_mode: Some(permission_mode),
             model_id: None,

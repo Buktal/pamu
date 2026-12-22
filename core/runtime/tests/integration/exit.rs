@@ -17,7 +17,7 @@ use pamu_agent_runtime::{
     model::{
         CreateThread, Interaction, InteractionOption, InteractionReply, InteractionRequest,
         PendingInteractionKind, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderSettings, ProviderStatus, ReconciledTurn, ThreadChange, TurnStatus,
+        ProviderLaunchSpec, ProviderStatus, ReconciledTurn, ThreadChange, TurnStatus,
     },
 };
 use pamu_provider_api::{
@@ -66,7 +66,10 @@ impl ProviderAdapter for ExitFixtureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -79,7 +82,10 @@ impl ProviderAdapter for ExitFixtureAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let ignore_shutdown = self.ignore_shutdown;
         let shutdown_signals = Arc::clone(&self.shutdown_signals);
         let resumed_sessions = Arc::clone(&self.resumed_sessions);
@@ -287,7 +293,7 @@ async fn exit_summary_and_cooperative_shutdown_block_new_work() {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("exit-coop"),
+                provider: ProviderLaunchSpec::new("exit-coop"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,

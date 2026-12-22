@@ -849,20 +849,17 @@ export type ProviderDriverConfig_Serialize = {
 	driver: "acp",
 } & AcpInstanceConfig_Serialize;
 
-/**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
-export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] };
+/**
+ *  Secret-free provider launch specification serialized across IPC and SQLite.
+ *  Plaintext credentials and ephemeral runtime hydration context never live on this type.
+ */
+export type ProviderLaunchSpec = ProviderLaunchSpec_Serialize | ProviderLaunchSpec_Deserialize;
 
 /**
- *  Secret-free provider connection settings serialized across IPC and SQLite, paired with an
- *  ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
+ *  Secret-free provider launch specification serialized across IPC and SQLite.
+ *  Plaintext credentials and ephemeral runtime hydration context never live on this type.
  */
-export type ProviderSettings = ProviderSettings_Serialize | ProviderSettings_Deserialize;
-
-/**
- *  Secret-free provider connection settings serialized across IPC and SQLite, paired with an
- *  ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
- */
-export type ProviderSettings_Deserialize = {
+export type ProviderLaunchSpec_Deserialize = {
 	provider: string,
 	instanceId?: string | null,
 	executablePath?: string | null,
@@ -871,16 +868,19 @@ export type ProviderSettings_Deserialize = {
 };
 
 /**
- *  Secret-free provider connection settings serialized across IPC and SQLite, paired with an
- *  ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
+ *  Secret-free provider launch specification serialized across IPC and SQLite.
+ *  Plaintext credentials and ephemeral runtime hydration context never live on this type.
  */
-export type ProviderSettings_Serialize = {
+export type ProviderLaunchSpec_Serialize = {
 	provider: string,
 	instanceId?: string,
 	executablePath: string | null,
 	serverUrl: string | null,
 	driverConfig?: ProviderDriverConfig_Serialize,
 };
+
+/**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
+export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] };
 
 export type Question = Question_Serialize | Question_Deserialize;
 
@@ -1113,9 +1113,9 @@ export type Thread = Thread_Serialize | Thread_Deserialize;
 
 export type ThreadChange = ThreadChange_Serialize | ThreadChange_Deserialize;
 
-export type ThreadChange_Deserialize = { type: "turnAdded"; turn: Turn_Deserialize } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem_Deserialize } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan_Deserialize[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan_Deserialize } | { type: "turnState"; turnId: string; status: TurnStatus; queue?: TurnQueueSummary_Deserialize | null; error?: string | null; failure?: FailureDetail_Deserialize | null; completedAt?: number | null } | { type: "interactionOpened"; request: InteractionRequest_Deserialize } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title?: string | null; titleLocked: boolean; pinnedAt?: number | null; archivedAt?: number | null; permissionMode: PermissionMode; modelId?: string | null; reasoningEffort?: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities_Deserialize } | { type: "providerNotice"; turnId?: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint?: TurnCheckpointSummary_Deserialize | null } | { type: "contextUsageUpdated"; usage?: ContextUsage_Deserialize | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderSettings_Deserialize; instanceId: string; instanceDisplayName?: string | null; instanceAccentColor?: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession?: string | null };
+export type ThreadChange_Deserialize = { type: "turnAdded"; turn: Turn_Deserialize } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem_Deserialize } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan_Deserialize[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan_Deserialize } | { type: "turnState"; turnId: string; status: TurnStatus; queue?: TurnQueueSummary_Deserialize | null; error?: string | null; failure?: FailureDetail_Deserialize | null; completedAt?: number | null } | { type: "interactionOpened"; request: InteractionRequest_Deserialize } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title?: string | null; titleLocked: boolean; pinnedAt?: number | null; archivedAt?: number | null; permissionMode: PermissionMode; modelId?: string | null; reasoningEffort?: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities_Deserialize } | { type: "providerNotice"; turnId?: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint?: TurnCheckpointSummary_Deserialize | null } | { type: "contextUsageUpdated"; usage?: ContextUsage_Deserialize | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec_Deserialize; instanceId: string; instanceDisplayName?: string | null; instanceAccentColor?: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession?: string | null };
 
-export type ThreadChange_Serialize = { type: "turnAdded"; turn: Turn_Serialize } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem_Serialize } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan_Serialize[]; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan_Serialize } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary_Serialize | null; error: string | null; failure: FailureDetail_Serialize | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest_Serialize } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; titleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities_Serialize } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary_Serialize | null } | { type: "contextUsageUpdated"; usage: ContextUsage_Serialize | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderSettings_Serialize; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession: string | null };
+export type ThreadChange_Serialize = { type: "turnAdded"; turn: Turn_Serialize } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem_Serialize } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan_Serialize[]; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan_Serialize } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary_Serialize | null; error: string | null; failure: FailureDetail_Serialize | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest_Serialize } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; titleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities_Serialize } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary_Serialize | null } | { type: "contextUsageUpdated"; usage: ContextUsage_Serialize | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec_Serialize; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession: string | null };
 
 export type ThreadEvent = ThreadEvent_Serialize | ThreadEvent_Deserialize;
 
@@ -1164,7 +1164,7 @@ export type Thread_Deserialize = {
 	worktreePath?: string | null,
 	worktreeBranch?: string | null,
 	executionRootAvailable: boolean,
-	provider: ProviderSettings_Deserialize,
+	provider: ProviderLaunchSpec_Deserialize,
 	instanceId: string,
 	instanceDisplayName?: string | null,
 	instanceAccentColor?: ProviderAccentColor | null,
@@ -1197,7 +1197,7 @@ export type Thread_Serialize = {
 	worktreePath: string | null,
 	worktreeBranch: string | null,
 	executionRootAvailable: boolean,
-	provider: ProviderSettings_Serialize,
+	provider: ProviderLaunchSpec_Serialize,
 	instanceId: string,
 	instanceDisplayName: string | null,
 	instanceAccentColor: ProviderAccentColor | null,

@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpAuthPatch, ExternalMcpHeaderPatch,
-    ExternalMcpTransportInput, ExternalMcpTransportKind, ProviderEnvVarPatch, SecretFieldPatch,
-    is_valid_env_var_name, is_valid_header_name,
+    ExternalMcpRemoteTransportInput, ExternalMcpTransportInput, ExternalMcpTransportKind,
+    ProviderEnvVarPatch, SecretFieldPatch, is_valid_env_var_name, is_valid_header_name,
     redaction::{
         REDACTED_MARKER, UrlRedactionPolicy, is_sensitive_key, redact_secrets, redact_url,
     },
@@ -423,13 +423,12 @@ pub fn build_native_mcp_import_input(
             } else {
                 ExternalMcpAuthPatch::CustomHeaders
             };
+            let remote = ExternalMcpRemoteTransportInput { url, headers, auth };
             match preview.transport_kind {
                 ExternalMcpTransportKind::StreamableHttp => {
-                    ExternalMcpTransportInput::StreamableHttp { url, headers, auth }
+                    ExternalMcpTransportInput::StreamableHttp(remote)
                 }
-                ExternalMcpTransportKind::Sse => {
-                    ExternalMcpTransportInput::Sse { url, headers, auth }
-                }
+                ExternalMcpTransportKind::Sse => ExternalMcpTransportInput::Sse(remote),
                 ExternalMcpTransportKind::Stdio => unreachable!(),
             }
         }
@@ -561,19 +560,19 @@ fn make_header_patch(name: String, resolved: ResolvedKvValue) -> ExternalMcpHead
             name,
             sensitive: false,
             value: Some(value),
-            secret: SecretFieldPatch::Clear,
+            secret: Some(SecretFieldPatch::Clear),
         },
         ResolvedKvValue::SecretSet(value) => ExternalMcpHeaderPatch {
             name,
             sensitive: true,
             value: None,
-            secret: SecretFieldPatch::Set { value },
+            secret: Some(SecretFieldPatch::Set { value }),
         },
         ResolvedKvValue::SecretBlank => ExternalMcpHeaderPatch {
             name,
             sensitive: true,
             value: None,
-            secret: SecretFieldPatch::Clear,
+            secret: Some(SecretFieldPatch::Clear),
         },
     }
 }

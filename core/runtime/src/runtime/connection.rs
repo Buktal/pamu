@@ -288,13 +288,13 @@ pub(super) async fn run_connection(task: ConnectionTask) {
     let fg_guard = runtime.upgrade().map(|inner| {
         inner
             .probe_coordinator
-            .begin_foreground(context.settings.effective_instance_id())
+            .begin_foreground(context.launch.effective_instance_id())
     });
     let connected = provider.connect(context).await;
     drop(fg_guard);
     let (reason, closing) = match connected {
         Ok(session) => forward_messages(session, input, &runtime, thread_id, generation).await,
-        Err(error) => (error, false),
+        Err(error) => (error.to_string(), false),
     };
     let Some(runtime) = runtime.upgrade() else {
         return;

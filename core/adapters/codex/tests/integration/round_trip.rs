@@ -16,8 +16,9 @@ use pamu_provider_api::{
     CompactionTrigger, ContextUsage, ExternalMcpResolveError, ExternalMcpResolver,
     ExternalMcpServerConfig, ExternalMcpTransportConfig, FailureCategory,
     HydratedExternalMcpTransport, PermissionMode, PlanStepStatus, ProviderAdapter, ProviderCommand,
-    ProviderEvent, ProviderNotice, ProviderSettings, ResolvedExternalMcpServer, SessionContext,
-    ToolCallStatus, ToolKind, TurnStatus, WorkspaceSessionTrustPolicy,
+    ProviderEvent, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
+    ResolvedProviderLaunch, SessionContext, ToolCallStatus, ToolKind, TurnStatus,
+    WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{protocol_round_trip, send_complete};
 use uuid::Uuid;
@@ -44,10 +45,10 @@ async fn codex_replays_structured_events_plans_and_failures() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: None,
@@ -207,10 +208,10 @@ async fn codex_applies_per_turn_permission_policies_and_invalidates_cache_on_swi
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::ReadOnly),
@@ -279,10 +280,10 @@ async fn codex_discovers_paginated_models_and_passes_model_effort_per_turn() {
     let services = RuntimeServices::open(&database, [adapter]).unwrap();
     let runtime = services.runtime;
     let limit = Duration::from_secs(25);
-    let settings = ProviderSettings {
+    let settings = ProviderLaunchSpec {
         provider: "codex".into(),
         executable_path: Some(peer),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
 
     let catalog = runtime
@@ -363,10 +364,10 @@ async fn codex_delivers_data_url_images_and_degrades_non_images_to_paths() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::ReadOnly),
@@ -480,11 +481,11 @@ async fn codex_compact_maps_context_compaction_and_filters_zero_token_noise() {
         .connect(SessionContext {
             workspace: folder.path().into(),
             native_session: None,
-            settings: ProviderSettings {
+            launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
-            },
+                ..ProviderLaunchSpec::default()
+            }),
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
             reasoning_effort: None,
@@ -574,11 +575,11 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
         .connect(SessionContext {
             workspace: folder.path().into(),
             native_session: None,
-            settings: ProviderSettings {
+            launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
-            },
+                ..ProviderLaunchSpec::default()
+            }),
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
             reasoning_effort: None,
@@ -697,10 +698,10 @@ async fn codex_resumes_session_when_explicit_model_or_effort_resets_to_none() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::ReadOnly),
@@ -799,11 +800,11 @@ async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets(
 
     let mut session = CodexAdapter
         .connect(SessionContext {
-            settings: ProviderSettings {
+            launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
-            },
+                ..ProviderLaunchSpec::default()
+            }),
             workspace: workspace.path().to_path_buf(),
             native_session: None,
             permission_mode: PermissionMode::ReadOnly,
@@ -952,10 +953,10 @@ async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::ReadOnly),

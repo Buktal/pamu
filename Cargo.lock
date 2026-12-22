@@ -3772,6 +3772,7 @@ name = "pamu-adapter-pi"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "junction",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
@@ -3790,6 +3791,7 @@ name = "pamu-adapter-support"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "futures-util",
  "humantime",
  "jiff 1.0.3",
  "log",
@@ -3799,6 +3801,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "uuid",
 ]
 
@@ -3896,8 +3899,10 @@ dependencies = [
  "hex",
  "regex",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "specta",
+ "thiserror 2.0.21",
  "tokio",
  "ts-rs",
  "url",

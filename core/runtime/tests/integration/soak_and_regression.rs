@@ -24,7 +24,7 @@ use pamu_agent_runtime::{
     ThreadSearchQuery,
     model::{
         CreateThread, HistoryPageDirection, PermissionMode, ProviderAuthStatus,
-        ProviderCapabilities, ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
+        ProviderCapabilities, ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
     },
     terminal::CreateTerminalInput,
 };
@@ -85,7 +85,10 @@ impl ProviderAdapter for SoakProviderAdapter {
     }
 
     /// Reports authenticated availability for soak tests.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -99,7 +102,10 @@ impl ProviderAdapter for SoakProviderAdapter {
     }
 
     /// Connects a scripted session handling `"burst-lag"`, `"hold-write"`, and instant turns.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active = self.active.clone();
         let max_active = self.max_active.clone();
         let burst_ready = self.burst_ready.clone();
@@ -431,7 +437,7 @@ async fn soak_concurrent_worktrees_terminals_and_restart_reconciliation() {
             worktree_path: Some(wt1_canon.clone()),
             worktree_branch: Some("pamu/soak-1".into()),
             worktree_strategy: None,
-            provider: ProviderSettings::new("soak-fixture"),
+            provider: ProviderLaunchSpec::new("soak-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -447,7 +453,7 @@ async fn soak_concurrent_worktrees_terminals_and_restart_reconciliation() {
             worktree_path: Some(wt2_canon.clone()),
             worktree_branch: Some("pamu/soak-2".into()),
             worktree_strategy: None,
-            provider: ProviderSettings::new("soak-fixture"),
+            provider: ProviderLaunchSpec::new("soak-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

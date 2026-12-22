@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderSettings, TurnInput, WorkspaceBinding,
+    ProviderAdapter, ProviderCommand, ResolvedProviderLaunch, TurnInput, WorkspaceBinding,
 };
 use uuid::Uuid;
 
@@ -31,7 +31,7 @@ struct StartedTurnDispatch {
     thread_id: Uuid,
     turn_id: Uuid,
     record: Thread,
-    runtime_settings: ProviderSettings,
+    runtime_launch: ResolvedProviderLaunch,
     provider: Arc<dyn ProviderAdapter>,
     input: TurnInput,
 }
@@ -39,11 +39,11 @@ struct StartedTurnDispatch {
 /// Validates local worktree root availability and file references for a turn before claiming attachments.
 fn validate_turn_execution_inputs(
     provider: &dyn ProviderAdapter,
-    runtime_settings: &ProviderSettings,
+    runtime_launch: &ResolvedProviderLaunch,
     record: &Thread,
     input: &TurnInput,
 ) -> Result<(), RuntimeError> {
-    if provider.workspace_binding(runtime_settings) == WorkspaceBinding::Local
+    if provider.workspace_binding(&runtime_launch.spec) == WorkspaceBinding::Local
         && record.worktree_path.is_some()
         && !record.execution_root().is_dir()
     {
@@ -52,7 +52,7 @@ fn validate_turn_execution_inputs(
         ));
     }
     if !input.references.is_empty() {
-        match provider.workspace_binding(runtime_settings) {
+        match provider.workspace_binding(&runtime_launch.spec) {
             WorkspaceBinding::Local => {
                 let results =
                     validate_workspace_references_sync(record.execution_root(), &input.references)?;
@@ -164,12 +164,12 @@ impl AgentRuntime {
             thread_id,
             turn_id,
             record,
-            runtime_settings,
+            runtime_launch,
             provider,
             input,
         } = dispatch;
         let should_capture_before = input.permission_mode.requires_write_lease()
-            && provider.workspace_binding(&runtime_settings) == WorkspaceBinding::Local
+            && provider.workspace_binding(&runtime_launch.spec) == WorkspaceBinding::Local
             && record.provider.server_url.is_none();
         let checkpoint_hook = should_capture_before
             .then(|| self.checkpoint_lifecycle_hook())
@@ -214,7 +214,7 @@ impl AgentRuntime {
             thread_id,
             turn_id,
             record,
-            runtime_settings,
+            runtime_launch,
             provider,
             input,
             prepared_mcps.servers,
@@ -287,10 +287,10 @@ impl AgentRuntime {
         }) else {
             return Ok(());
         };
-        let runtime_settings = self.inner.instance_resolver.resolve_for_turn(&record)?;
-        let provider = self.provider(&runtime_settings.provider)?;
+        let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
+        let provider = self.provider(&runtime_launch.spec.provider)?;
         // Register in-flight turn startup with the synchronous worktree removal gate BEFORE checking disk/state.
-        let _removal_guard = if provider.workspace_binding(&runtime_settings)
+        let _removal_guard = if provider.workspace_binding(&runtime_launch.spec)
             == WorkspaceBinding::Local
             && let Some(wt_path) = record.worktree_path.as_deref()
         {
@@ -320,10 +320,10 @@ impl AgentRuntime {
                 crate::error::RuntimeCoreError::TurnInProgress,
             ));
         }
-        validate_turn_execution_inputs(provider.as_ref(), &runtime_settings, &record, &input)?;
+        validate_turn_execution_inputs(provider.as_ref(), &runtime_launch, &record, &input)?;
 
         let effective_caps =
-            self.effective_thread_capabilities(&state, thread_id, &runtime_settings, &*provider);
+            self.effective_thread_capabilities(&state, thread_id, &runtime_launch, &*provider);
         let claimed_batch =
             state
                 .attachments
@@ -362,7 +362,7 @@ impl AgentRuntime {
             thread_id,
             turn_id,
             record,
-            runtime_settings,
+            runtime_launch,
             provider,
             input,
         })
@@ -549,7 +549,7 @@ impl AgentRuntime {
                 .or_else(|| {
                     self.inner
                         .providers
-                        .get(connection.provider_settings.provider.as_str())
+                        .get(connection.provider_launch.spec.provider.as_str())
                         .map(|provider| provider.description().capabilities.subagent_cancel)
                 })
                 .unwrap_or(false);

@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
     ExternalMcpAuthConfig, ExternalMcpAuthPatch, ExternalMcpHeaderEntry, ExternalMcpHeaderPatch,
-    ExternalMcpServerConfig, ExternalMcpTransportConfig, ExternalMcpTransportInput,
-    ProviderEnvVarEntry, ProviderEnvVarPatch, SecretFieldPatch, is_valid_env_var_name,
-    is_valid_external_mcp_id, is_valid_header_name,
+    ExternalMcpRemoteTransportConfig, ExternalMcpServerConfig, ExternalMcpTransportConfig,
+    ExternalMcpTransportInput, ProviderEnvVarEntry, ProviderEnvVarPatch, SecretFieldPatch,
+    is_valid_env_var_name, is_valid_external_mcp_id, is_valid_header_name,
 };
 use uuid::Uuid;
 
@@ -29,22 +29,19 @@ pub(super) fn apply_transport_patch(
     };
     let prev_headers = match existing {
         Some(
-            ExternalMcpTransportConfig::StreamableHttp { headers, .. }
-            | ExternalMcpTransportConfig::Sse { headers, .. },
-        ) => headers.as_slice(),
+            ExternalMcpTransportConfig::StreamableHttp(remote)
+            | ExternalMcpTransportConfig::Sse(remote),
+        ) => remote.headers.as_slice(),
         _ => &[],
     };
     let prev_bearer_ref = match existing {
         Some(
-            ExternalMcpTransportConfig::StreamableHttp {
-                auth: ExternalMcpAuthConfig::Bearer { token_secret_ref },
-                ..
-            }
-            | ExternalMcpTransportConfig::Sse {
-                auth: ExternalMcpAuthConfig::Bearer { token_secret_ref },
-                ..
-            },
-        ) => token_secret_ref.clone(),
+            ExternalMcpTransportConfig::StreamableHttp(remote)
+            | ExternalMcpTransportConfig::Sse(remote),
+        ) => match &remote.auth {
+            ExternalMcpAuthConfig::Bearer { token_secret_ref } => token_secret_ref.clone(),
+            _ => None,
+        },
         _ => None,
     };
 
@@ -75,29 +72,53 @@ pub(super) fn apply_transport_patch(
                 env: next_env,
             })
         }
-        ExternalMcpTransportInput::StreamableHttp { url, headers, auth } => {
+        ExternalMcpTransportInput::StreamableHttp(remote) => {
             retire_env_refs(prev_env, obsolete);
-            let next_headers =
-                apply_header_patches(prev_headers, headers, secrets, newly_written, obsolete)?;
-            let next_auth =
-                apply_auth_patch(prev_bearer_ref, auth, secrets, newly_written, obsolete)?;
-            Ok(ExternalMcpTransportConfig::StreamableHttp {
-                url: url.trim().to_string(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+            let next_headers = apply_header_patches(
+                prev_headers,
+                remote.headers,
+                secrets,
+                newly_written,
+                obsolete,
+            )?;
+            let next_auth = apply_auth_patch(
+                prev_bearer_ref,
+                remote.auth,
+                secrets,
+                newly_written,
+                obsolete,
+            )?;
+            Ok(ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.trim().to_string(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
         }
-        ExternalMcpTransportInput::Sse { url, headers, auth } => {
+        ExternalMcpTransportInput::Sse(remote) => {
             retire_env_refs(prev_env, obsolete);
-            let next_headers =
-                apply_header_patches(prev_headers, headers, secrets, newly_written, obsolete)?;
-            let next_auth =
-                apply_auth_patch(prev_bearer_ref, auth, secrets, newly_written, obsolete)?;
-            Ok(ExternalMcpTransportConfig::Sse {
-                url: url.trim().to_string(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+            let next_headers = apply_header_patches(
+                prev_headers,
+                remote.headers,
+                secrets,
+                newly_written,
+                obsolete,
+            )?;
+            let next_auth = apply_auth_patch(
+                prev_bearer_ref,
+                remote.auth,
+                secrets,
+                newly_written,
+                obsolete,
+            )?;
+            Ok(ExternalMcpTransportConfig::Sse(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.trim().to_string(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
         }
     }
 }
@@ -133,23 +154,27 @@ pub(super) fn clone_transport_secrets(
                 env: next_env,
             })
         }
-        ExternalMcpTransportConfig::StreamableHttp { url, headers, auth } => {
-            let next_headers = clone_headers(headers, secrets, newly_written)?;
-            let next_auth = clone_auth(auth, secrets, newly_written)?;
-            Ok(ExternalMcpTransportConfig::StreamableHttp {
-                url: url.clone(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+        ExternalMcpTransportConfig::StreamableHttp(remote) => {
+            let next_headers = clone_headers(&remote.headers, secrets, newly_written)?;
+            let next_auth = clone_auth(&remote.auth, secrets, newly_written)?;
+            Ok(ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.clone(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
         }
-        ExternalMcpTransportConfig::Sse { url, headers, auth } => {
-            let next_headers = clone_headers(headers, secrets, newly_written)?;
-            let next_auth = clone_auth(auth, secrets, newly_written)?;
-            Ok(ExternalMcpTransportConfig::Sse {
-                url: url.clone(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+        ExternalMcpTransportConfig::Sse(remote) => {
+            let next_headers = clone_headers(&remote.headers, secrets, newly_written)?;
+            let next_auth = clone_auth(&remote.auth, secrets, newly_written)?;
+            Ok(ExternalMcpTransportConfig::Sse(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.clone(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
         }
     }
 }
@@ -300,11 +325,11 @@ fn apply_header_patches(
         if patch.sensitive {
             let mut slot = prev_ref;
             let secret_patch = match patch.secret {
-                SecretFieldPatch::Keep => match patch.value {
+                Some(explicit) => explicit,
+                None => match patch.value {
                     Some(raw) if !raw.is_empty() => SecretFieldPatch::Set { value: raw },
                     _ => SecretFieldPatch::Keep,
                 },
-                other => other,
             };
             apply_secret_slot(&mut slot, secret_patch, secrets, newly_written, obsolete)?;
             out.push(ExternalMcpHeaderEntry {

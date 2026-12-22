@@ -96,7 +96,7 @@ impl AcpConversation {
         self.applied_acp_mode = self.default_acp_mode.clone();
         if !opened.available_modes.is_empty() {
             self.flavor
-                .on_session_modes_observed(&self.context.settings, &opened.available_modes);
+                .on_session_modes_observed(&self.context.launch, &opened.available_modes);
         }
         let mut parsed = extract_catalog_from_config_options(
             opened.config_options.as_deref(),
@@ -104,7 +104,7 @@ impl AcpConversation {
         );
         merge_generic_acp_custom_models(
             &mut parsed.models,
-            &self.context.settings,
+            &self.context.launch.spec,
             self.supports_vision,
         );
         self.model_config_id = parsed.model_config_id;
@@ -135,7 +135,7 @@ impl AcpConversation {
         self.update_negotiated_capabilities(next_caps).await?;
         if !parsed.models.is_empty() {
             self.flavor.on_catalog_observed(
-                &self.context.settings,
+                &self.context.launch,
                 &ProviderCatalog {
                     models: parsed.models.clone(),
                     slash_commands: Vec::new(),
@@ -257,7 +257,7 @@ impl AcpConversation {
     /// Applies `SetSessionModeRequest` according to the active flavor's permission-mode mapping.
     async fn sync_acp_session_mode(&mut self) -> Result<(), String> {
         let desired_acp_mode = self.flavor.preferred_acp_session_mode(
-            &self.context.settings,
+            &self.context.launch,
             self.active_permission_mode,
             self.default_acp_mode.as_deref(),
             self.read_only_acp_mode.as_deref(),
@@ -404,7 +404,7 @@ impl AcpConversation {
         }
         if !parsed.models.is_empty() {
             self.flavor.on_catalog_observed(
-                &self.context.settings,
+                &self.context.launch,
                 &ProviderCatalog {
                     models: parsed.models.clone(),
                     slash_commands: Vec::new(),
@@ -445,32 +445,29 @@ pub(crate) fn build_acp_mcp_servers(
                     .env(env_vars);
                 servers.push(McpServer::Stdio(stdio));
             }
-            HydratedExternalMcpTransport::StreamableHttp {
-                url,
-                headers,
-                bearer_token,
-            } if capabilities.mcp_capabilities.http => {
-                let http_headers = build_acp_http_headers(headers, bearer_token.as_deref());
-                let http =
-                    McpServerHttp::new(server.name.clone(), url.clone()).headers(http_headers);
+            HydratedExternalMcpTransport::StreamableHttp(remote)
+                if capabilities.mcp_capabilities.http =>
+            {
+                let http_headers =
+                    build_acp_http_headers(&remote.headers, remote.bearer_token.as_deref());
+                let http = McpServerHttp::new(server.name.clone(), remote.url.clone())
+                    .headers(http_headers);
                 servers.push(McpServer::Http(http));
             }
-            HydratedExternalMcpTransport::Sse {
-                url,
-                headers,
-                bearer_token,
-            } if capabilities.mcp_capabilities.sse => {
-                let http_headers = build_acp_http_headers(headers, bearer_token.as_deref());
-                let sse = McpServerSse::new(server.name.clone(), url.clone()).headers(http_headers);
+            HydratedExternalMcpTransport::Sse(remote) if capabilities.mcp_capabilities.sse => {
+                let http_headers =
+                    build_acp_http_headers(&remote.headers, remote.bearer_token.as_deref());
+                let sse = McpServerSse::new(server.name.clone(), remote.url.clone())
+                    .headers(http_headers);
                 servers.push(McpServer::Sse(sse));
             }
-            HydratedExternalMcpTransport::StreamableHttp { .. } => {
+            HydratedExternalMcpTransport::StreamableHttp(_) => {
                 notices.push(ProviderNotice::ExternalMcpTransportUnsupported {
                     server_name: server.name.clone(),
                     transport: "http".into(),
                 });
             }
-            HydratedExternalMcpTransport::Sse { .. } => {
+            HydratedExternalMcpTransport::Sse(_) => {
                 notices.push(ProviderNotice::ExternalMcpTransportUnsupported {
                     server_name: server.name.clone(),
                     transport: "sse".into(),

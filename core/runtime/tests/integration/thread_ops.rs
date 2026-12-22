@@ -17,7 +17,7 @@ use pamu_agent_runtime::{
     model::{
         ArchivedThreadSort, ArchivedThreadsQuery, Interaction, InteractionOption,
         InteractionRequest, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderSettings, ProviderStatus, ThreadChange, ThreadEvent, TurnStatus,
+        ProviderStatus, ThreadChange, ThreadEvent, TurnStatus,
     },
 };
 use pamu_provider_api::{
@@ -64,7 +64,10 @@ impl ProviderAdapter for OrgFixtureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -77,7 +80,10 @@ impl ProviderAdapter for OrgFixtureAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let interrupt_signals = Arc::clone(&self.interrupt_signals);
         let shutdown_signals = Arc::clone(&self.shutdown_signals);
         Box::pin(async move {

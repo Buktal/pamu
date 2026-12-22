@@ -4,8 +4,9 @@
 #![allow(clippy::too_many_lines)]
 
 use pamu_provider_api::{
-    ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig, ExternalMcpResolveError,
+    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
+    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
     redaction::{UrlRedactionPolicy, redact_url},
 };
 
@@ -36,11 +37,13 @@ impl ExternalMcpResolver for StubExternalMcpResolver {
             id: self.config.id.clone(),
             name: self.config.name.clone(),
             enabled: self.config.enabled,
-            transport: HydratedExternalMcpTransport::StreamableHttp {
-                url: "https://mcp.example.com/v1".into(),
-                headers: vec![("X-Custom-Key".into(), self.header_secret.clone())],
-                bearer_token: Some(self.bearer_secret.clone()),
-            },
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: "https://mcp.example.com/v1".into(),
+                    headers: vec![("X-Custom-Key".into(), self.header_secret.clone())],
+                    bearer_token: Some(self.bearer_secret.clone()),
+                },
+            ),
             secret_values: vec![self.bearer_secret.clone(), self.header_secret.clone()],
         })
     }
@@ -112,13 +115,15 @@ fn external_mcp_resolver_hydrates_in_memory_and_feeds_global_redaction() {
             id: "corp-mcp".into(),
             name: "Corp MCP".into(),
             enabled: true,
-            transport: ExternalMcpTransportConfig::StreamableHttp {
-                url: "https://mcp.example.com/v1".into(),
-                headers: vec![],
-                auth: ExternalMcpAuthConfig::Bearer {
-                    token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
+            transport: ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: "https://mcp.example.com/v1".into(),
+                    headers: vec![],
+                    auth: ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
+                    },
                 },
-            },
+            ),
         },
         bearer_secret: "opaque-mcp-bearer-99112233".into(),
         header_secret: "opaque-mcp-header-44556677".into(),
@@ -287,11 +292,13 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         id: "r1".into(),
         name: "remote".into(),
         enabled: true,
-        transport: HydratedExternalMcpTransport::StreamableHttp {
-            url: "https://api.example.com/mcp?path=${env:PATH}".into(),
-            headers: vec![],
-            bearer_token: None,
-        },
+        transport: HydratedExternalMcpTransport::StreamableHttp(
+            HydratedExternalMcpRemoteTransport {
+                url: "https://api.example.com/mcp?path=${env:PATH}".into(),
+                headers: vec![],
+                bearer_token: None,
+            },
+        ),
         secret_values: vec![],
     };
     let expanded_remote = super::mcp_router::probe::expand_resolved_server(&remote).unwrap();
@@ -362,11 +369,13 @@ mod legacy_sse_and_cache_tests {
                 id: server_id.to_string(),
                 name: format!("Mock {server_id}"),
                 enabled: true,
-                transport: HydratedExternalMcpTransport::Sse {
-                    url,
-                    headers: Vec::new(),
-                    bearer_token: None,
-                },
+                transport: HydratedExternalMcpTransport::Sse(
+                    pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                        url,
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                ),
                 secret_values: Vec::new(),
             })
         }

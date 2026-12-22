@@ -10,7 +10,7 @@ use serde_json::Value;
 use pamu_adapter_support::sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE};
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ProviderSettings,
+    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 use crate::{
@@ -25,14 +25,14 @@ const OPENCODE_SESSIONS_TIMEOUT: Duration = Duration::from_secs(25);
 pub(crate) async fn run_list_native_sessions(
     servers: &LocalServers,
     request: NativeSessionListRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
     let fallback_workspace = request
         .workspace
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let (api, _owned_server) = acquire_endpoint(servers, &fallback_workspace, &settings).await?;
+    let (api, _owned_server) = acquire_endpoint(servers, &fallback_workspace, &launch).await?;
 
     let dir_string = request
         .workspace
@@ -94,7 +94,7 @@ pub(crate) async fn run_read_native_session_history(
     servers: &LocalServers,
     native_session: String,
     workspace: Option<PathBuf>,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let session_id = native_session.trim().to_string();
     if session_id.is_empty() {
@@ -107,7 +107,7 @@ pub(crate) async fn run_read_native_session_history(
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let (api, _owned_server) = acquire_endpoint(servers, &fallback_workspace, &settings).await?;
+    let (api, _owned_server) = acquire_endpoint(servers, &fallback_workspace, &launch).await?;
 
     let dir_string = workspace.as_ref().map(|p| p.to_string_lossy().into_owned());
     let mut query: Vec<(&str, &str)> = Vec::new();

@@ -15,7 +15,8 @@ use lru::LruCache;
 
 use pamu_provider_api::{
     MAX_PROVIDER_INSTANCES, ModelInfo, ProviderAdapter, ProviderCatalog, ProviderCatalogSnapshot,
-    ProviderSettings, SlashCommandInfo, WorkspaceBinding, compute_config_fingerprint,
+    ProviderLaunchSpec, ResolvedProviderLaunch, SlashCommandInfo, WorkspaceBinding,
+    compute_config_fingerprint,
 };
 
 use crate::{
@@ -263,7 +264,7 @@ impl ProviderCatalogCache {
     pub(super) fn lookup_slash_commands(
         &self,
         instance_id: &str,
-        settings: Option<&ProviderSettings>,
+        spec: Option<&ProviderLaunchSpec>,
         workspace: Option<&Path>,
     ) -> Vec<SlashCommandInfo> {
         let ws_key = workspace.map(|path| identity_key_for_stored_path(&path.to_string_lossy()).1);
@@ -303,8 +304,8 @@ impl ProviderCatalogCache {
                 })
         };
 
-        if let Some(settings) = settings {
-            let inst_key = provider_instance_key(settings);
+        if let Some(spec) = spec {
+            let inst_key = provider_instance_key_from_spec(spec, None);
             if let Some(cmds) = lookup(Some(&inst_key), None) {
                 return cmds;
             }
@@ -465,24 +466,25 @@ impl ProviderCatalogCache {
 }
 
 /// Computes a stable non-secret configuration fingerprint shared across catalog and probe caches.
-pub(super) fn effective_config_fingerprint(settings: &ProviderSettings) -> Option<String> {
-    settings.runtime.config_fingerprint.clone().or_else(|| {
-        settings
+pub(super) fn effective_config_fingerprint(launch: &ResolvedProviderLaunch) -> Option<String> {
+    launch.runtime.config_fingerprint.clone().or_else(|| {
+        launch
+            .spec
             .driver_config
             .as_ref()
             .map(|cfg| compute_config_fingerprint(cfg.driver(), cfg, &[]))
     })
 }
 
-/// Normalizes provider settings and absolutizes any relative `executable_path` consistently across
-/// startup disk hydration and on-demand catalog lookups.
-fn normalize_catalog_settings(
+/// Normalizes a provider launch spec and absolutizes any relative `executable_path`.
+fn normalize_catalog_launch(
     adapter: &dyn ProviderAdapter,
-    settings: ProviderSettings,
-) -> Result<ProviderSettings, RuntimeError> {
-    let mut normalized = adapter
-        .normalize_settings(settings)
-        .map_err(|_| RuntimeError::Core(crate::error::RuntimeCoreError::InvalidServerUrl))?;
+    launch: ResolvedProviderLaunch,
+) -> Result<ResolvedProviderLaunch, RuntimeError> {
+    let ResolvedProviderLaunch { spec, runtime } = launch;
+    let mut normalized = adapter.normalize_settings(spec).map_err(|err| {
+        RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
+    })?;
     if let Some(path) = normalized.executable_path.as_mut() {
         if path.as_os_str().is_empty() {
             normalized.executable_path = None;
@@ -490,66 +492,77 @@ fn normalize_catalog_settings(
             *path = std::path::absolute(&*path)?;
         }
     }
-    Ok(normalized)
+    Ok(normalized.with_runtime(runtime))
 }
 
-/// Builds a stable normalized cache key for one provider instance including `instance_id` and config fingerprint.
-pub(super) fn provider_instance_key(settings: &ProviderSettings) -> String {
-    let instance_id = settings.effective_instance_id().trim().to_ascii_lowercase();
-    let provider = settings.provider.trim().to_ascii_lowercase();
-    let executable = settings
+/// Builds a stable normalized cache key from a `ProviderLaunchSpec` and optional fingerprint override.
+fn provider_instance_key_from_spec(
+    spec: &ProviderLaunchSpec,
+    fingerprint_override: Option<&str>,
+) -> String {
+    let instance_id = spec.effective_instance_id().trim().to_ascii_lowercase();
+    let provider = spec.provider.trim().to_ascii_lowercase();
+    let executable = spec
         .executable_path
         .as_deref()
         .map(|path| identity_key_for_stored_path(&path.to_string_lossy()).1)
         .unwrap_or_default();
-    let server_url = settings
+    let server_url = spec
         .server_url
         .as_deref()
         .map(|url| url.trim().trim_end_matches('/').to_ascii_lowercase())
         .unwrap_or_default();
-    let fingerprint = effective_config_fingerprint(settings).unwrap_or_default();
+    let computed = fingerprint_override.is_none().then(|| {
+        spec.driver_config
+            .as_ref()
+            .map(|cfg| compute_config_fingerprint(cfg.driver(), cfg, &[]))
+            .unwrap_or_default()
+    });
+    let fingerprint = fingerprint_override.or(computed.as_deref()).unwrap_or("");
     format!("{instance_id}|{provider}|{executable}|{server_url}|{fingerprint}")
+}
+
+/// Builds a stable normalized cache key for one provider instance including `instance_id` and config fingerprint.
+pub(super) fn provider_instance_key(launch: &ResolvedProviderLaunch) -> String {
+    let fingerprint = effective_config_fingerprint(launch);
+    provider_instance_key_from_spec(&launch.spec, fingerprint.as_deref())
 }
 
 /// Builds a composite `(provider_instance_key, workspace_identity_key)` cache key.
 pub(super) fn build_catalog_cache_key(
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     workspace: &Path,
 ) -> CatalogCacheKey {
     CatalogCacheKey {
-        provider_instance_key: provider_instance_key(settings),
+        provider_instance_key: provider_instance_key(launch),
         workspace_identity_key: identity_key_for_stored_path(&workspace.to_string_lossy()).1,
     }
 }
 
+/// Trims an optional string and discards whitespace-only values.
+fn trim_non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 /// Deduplicates and trims discovered model descriptors while preserving provider order.
 fn normalize_models(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(models.len());
     for mut model in models {
         let id = model.id.trim().to_string();
-        if id.is_empty() || id.eq_ignore_ascii_case("default") {
-            continue;
-        }
-        if !seen.insert(id.to_ascii_lowercase()) {
+        if id.is_empty()
+            || id.eq_ignore_ascii_case("default")
+            || !seen.insert(id.to_ascii_lowercase())
+        {
             continue;
         }
         model.id = id.clone();
-        model.display_name = {
-            let trimmed = model.display_name.trim();
-            if trimmed.is_empty() {
-                id
-            } else {
-                trimmed.to_string()
-            }
-        };
-        model.description = model
-            .description
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let mut effort_seen = std::collections::HashSet::new();
+        model.display_name = trim_non_empty(Some(&model.display_name)).unwrap_or(id);
+        model.description = trim_non_empty(model.description.as_deref());
+        let mut effort_seen = HashSet::new();
         model.effort_levels = model
             .effort_levels
             .into_iter()
@@ -568,7 +581,7 @@ fn normalize_models(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
 
 /// Deduplicates and trims discovered native slash commands while stripping any leading `/`.
 fn normalize_slash_commands(commands: Vec<SlashCommandInfo>) -> Vec<SlashCommandInfo> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(commands.len());
     for mut command in commands {
         let name = command.name.trim().trim_start_matches('/').to_string();
@@ -576,18 +589,8 @@ fn normalize_slash_commands(commands: Vec<SlashCommandInfo>) -> Vec<SlashCommand
             continue;
         }
         command.name = name;
-        command.description = command
-            .description
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        command.argument_hint = command
-            .argument_hint
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        command.description = trim_non_empty(command.description.as_deref());
+        command.argument_hint = trim_non_empty(command.argument_hint.as_deref());
         out.push(command);
     }
     out
@@ -609,10 +612,10 @@ impl AgentRuntime {
             else {
                 continue;
             };
-            let Ok(adapter) = self.provider(&resolved.runtime_settings.provider) else {
+            let Ok(adapter) = self.provider(&resolved.runtime_launch.spec.provider) else {
                 continue;
             };
-            let Ok(normalized) = normalize_catalog_settings(&*adapter, resolved.runtime_settings)
+            let Ok(normalized) = normalize_catalog_launch(&*adapter, resolved.runtime_launch)
             else {
                 continue;
             };
@@ -646,51 +649,42 @@ impl AgentRuntime {
         force_refresh: bool,
     ) -> Result<ProviderCatalogSnapshot, RuntimeError> {
         let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
-        self.list_provider_catalog_resolved(resolved.runtime_settings, workspace, force_refresh)
+        self.list_provider_catalog_resolved(resolved.runtime_launch, workspace, force_refresh)
             .await
     }
 
-    /// Returns the cached or freshly probed model and slash-command catalog for `(settings, workspace)`.
+    /// Returns the cached or freshly probed model and slash-command catalog for `(spec, workspace)`.
     /// Always runs on demand (never on cold startup) and preserves previous non-empty data on refresh error/empty result.
     pub async fn list_provider_catalog(
         &self,
-        settings: ProviderSettings,
+        spec: ProviderLaunchSpec,
         workspace: PathBuf,
         force_refresh: bool,
     ) -> Result<ProviderCatalogSnapshot, RuntimeError> {
-        let effective_settings = self.hydrate_settings_if_resolved(settings)?;
-        self.list_provider_catalog_resolved(effective_settings, workspace, force_refresh)
+        let effective_launch = self.hydrate_launch_if_resolved(spec)?;
+        self.list_provider_catalog_resolved(effective_launch, workspace, force_refresh)
             .await
     }
 
-    /// Runs the on-demand catalog cache check and adapter probe for already-hydrated `ProviderSettings`.
+    /// Runs the on-demand catalog cache check and adapter probe for an already-hydrated `ResolvedProviderLaunch`.
     async fn list_provider_catalog_resolved(
         &self,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
         workspace: PathBuf,
         force_refresh: bool,
     ) -> Result<ProviderCatalogSnapshot, RuntimeError> {
-        let adapter = self.provider(&settings.provider)?;
-        let normalized = normalize_catalog_settings(&*adapter, settings)?;
-        let resolved_workspace = match adapter.workspace_binding(&normalized) {
-            WorkspaceBinding::Remote => {
-                if workspace.as_os_str().is_empty() {
-                    return Err(RuntimeError::Core(
-                        crate::error::RuntimeCoreError::WorkspaceNotFound,
-                    ));
-                }
-                workspace
-            }
-            WorkspaceBinding::Local => {
-                if workspace.as_os_str().is_empty() {
-                    return Err(RuntimeError::Core(
-                        crate::error::RuntimeCoreError::WorkspaceNotFound,
-                    ));
-                }
-                canonicalize_local_workspace(&workspace)
-                    .map(|canonical| canonical.path)
-                    .unwrap_or(workspace)
-            }
+        let adapter = self.provider(&launch.spec.provider)?;
+        let normalized = normalize_catalog_launch(&*adapter, launch)?;
+        if workspace.as_os_str().is_empty() {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::WorkspaceNotFound,
+            ));
+        }
+        let resolved_workspace = match adapter.workspace_binding(&normalized.spec) {
+            WorkspaceBinding::Remote => workspace,
+            WorkspaceBinding::Local => canonicalize_local_workspace(&workspace)
+                .map(|canonical| canonical.path)
+                .unwrap_or(workspace),
         };
         let key = build_catalog_cache_key(&normalized, &resolved_workspace);
 
@@ -732,31 +726,34 @@ impl AgentRuntime {
                 .catalog_cache
                 .record_probe_success(&key, catalog, has_disk_cache),
             Err(error) => {
-                let scrubbed = crate::redaction::redact_secrets_with_values(&error, &secret_values);
+                let scrubbed = crate::redaction::redact_secrets_with_values(
+                    &error.to_string(),
+                    &secret_values,
+                );
                 state.catalog_cache.record_probe_error(&key, scrubbed)
             }
         };
         Ok(snapshot)
     }
 
-    /// Resolves driver id, remote OpenCode flag, and sanitized settings for `provider_instance_id`.
+    /// Resolves driver id, remote OpenCode flag, and sanitized launch spec for `provider_instance_id`.
     pub(in crate::runtime) fn resolve_extension_driver(
         &self,
         provider_instance_id: Option<&str>,
-    ) -> (Option<String>, bool, Option<ProviderSettings>) {
+    ) -> (Option<String>, bool, Option<ProviderLaunchSpec>) {
         match provider_instance_id {
             Some(instance_id) => match self.inner.instance_resolver.resolve_instance(instance_id) {
                 Ok(resolved) => {
-                    let is_remote_oc = resolved.sanitized_settings.provider == "opencode"
+                    let is_remote_oc = resolved.sanitized_spec.provider == "opencode"
                         && resolved
-                            .sanitized_settings
+                            .sanitized_spec
                             .server_url
                             .as_deref()
                             .is_some_and(|u| !u.trim().is_empty());
                     (
-                        Some(resolved.sanitized_settings.provider.clone()),
+                        Some(resolved.sanitized_spec.provider.clone()),
                         is_remote_oc,
-                        Some(resolved.sanitized_settings),
+                        Some(resolved.sanitized_spec),
                     )
                 }
                 Err(_) => (Some(instance_id.to_string()), false, None),
@@ -769,7 +766,7 @@ impl AgentRuntime {
     pub(in crate::runtime) async fn overlay_catalog_native_skills(
         &self,
         instance_id: Option<&str>,
-        settings: Option<&ProviderSettings>,
+        spec: Option<&ProviderLaunchSpec>,
         execution_path: Option<&Path>,
         workspace_id: Option<uuid::Uuid>,
         active_driver: Option<&str>,
@@ -782,7 +779,7 @@ impl AgentRuntime {
             let state = self.inner.state.lock().await;
             state
                 .catalog_cache
-                .lookup_slash_commands(instance_id, settings, execution_path)
+                .lookup_slash_commands(instance_id, spec, execution_path)
         };
         if !commands.is_empty() {
             append_provider_native_skills_bounded(

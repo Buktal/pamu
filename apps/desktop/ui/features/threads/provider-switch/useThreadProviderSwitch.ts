@@ -5,7 +5,7 @@
  * rescue CTA entry, and commits switches atomically (with active-subagent confirmation) before `sendTurn`.
  */
 
-import type { ProviderSettings, Thread } from "@pamu/contracts";
+import type { ProviderLaunchSpec, Thread } from "@pamu/contracts";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -32,7 +32,7 @@ export interface UseThreadProviderSwitchParams {
 export interface ThreadProviderSwitchBinding {
   draft: PendingProviderSwitchDraft | null;
   effectiveInstanceId: string;
-  effectiveProviderSettings: ProviderSettings;
+  effectiveProviderSettings: ProviderLaunchSpec;
   effectiveProviderLabel: string;
   effectiveModelId: string | null;
   effectiveReasoningEffort: string | null;

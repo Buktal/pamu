@@ -16,7 +16,7 @@ use std::{
 use pamu_platform::process::{ManagedChild, ManagedSpawnError};
 use pamu_provider_api::{
     ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpTransportKind,
-    HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
 };
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::{
@@ -98,10 +98,8 @@ pub(super) fn hydrated_transport_kind(
 ) -> ExternalMcpTransportKind {
     match transport {
         HydratedExternalMcpTransport::Stdio { .. } => ExternalMcpTransportKind::Stdio,
-        HydratedExternalMcpTransport::StreamableHttp { .. } => {
-            ExternalMcpTransportKind::StreamableHttp
-        }
-        HydratedExternalMcpTransport::Sse { .. } => ExternalMcpTransportKind::Sse,
+        HydratedExternalMcpTransport::StreamableHttp(_) => ExternalMcpTransportKind::StreamableHttp,
+        HydratedExternalMcpTransport::Sse(_) => ExternalMcpTransportKind::Sse,
     }
 }
 
@@ -187,16 +185,28 @@ pub(in crate::extensions) async fn probe_server_with_rmcp(
             )
             .await
         }
-        HydratedExternalMcpTransport::StreamableHttp {
-            url,
-            headers,
-            bearer_token,
-        } => probe_remote_rmcp(url, headers, bearer_token.as_deref(), false, ctx, budget).await,
-        HydratedExternalMcpTransport::Sse {
-            url,
-            headers,
-            bearer_token,
-        } => probe_remote_rmcp(url, headers, bearer_token.as_deref(), true, ctx, budget).await,
+        HydratedExternalMcpTransport::StreamableHttp(remote) => {
+            probe_remote_rmcp(
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
+                false,
+                ctx,
+                budget,
+            )
+            .await
+        }
+        HydratedExternalMcpTransport::Sse(remote) => {
+            probe_remote_rmcp(
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
+                true,
+                ctx,
+                budget,
+            )
+            .await
+        }
     }
 }
 
@@ -616,33 +626,35 @@ fn build_workspace_resolved_server(
             msg,
         )
     };
-    let transport = match decl.transport_kind {
-        ExternalMcpTransportKind::Stdio => HydratedExternalMcpTransport::Stdio {
-            command: decl
-                .command
-                .clone()
-                .ok_or_else(|| missing_field("Workspace stdio MCP server is missing 'command'"))?,
-            args: decl.args.clone(),
-            cwd: decl.cwd.clone(),
-            env: env_vec,
-        },
-        ExternalMcpTransportKind::StreamableHttp => HydratedExternalMcpTransport::StreamableHttp {
-            url: decl
-                .url
-                .clone()
-                .ok_or_else(|| missing_field("Workspace HTTP MCP server is missing 'url'"))?,
-            headers: headers_vec,
-            bearer_token,
-        },
-        ExternalMcpTransportKind::Sse => HydratedExternalMcpTransport::Sse {
-            url: decl
-                .url
-                .clone()
-                .ok_or_else(|| missing_field("Workspace SSE MCP server is missing 'url'"))?,
-            headers: headers_vec,
-            bearer_token,
-        },
-    };
+    let transport =
+        match decl.transport_kind {
+            ExternalMcpTransportKind::Stdio => HydratedExternalMcpTransport::Stdio {
+                command: decl.command.clone().ok_or_else(|| {
+                    missing_field("Workspace stdio MCP server is missing 'command'")
+                })?,
+                args: decl.args.clone(),
+                cwd: decl.cwd.clone(),
+                env: env_vec,
+            },
+            ExternalMcpTransportKind::StreamableHttp => {
+                HydratedExternalMcpTransport::StreamableHttp(HydratedExternalMcpRemoteTransport {
+                    url: decl.url.clone().ok_or_else(|| {
+                        missing_field("Workspace HTTP MCP server is missing 'url'")
+                    })?,
+                    headers: headers_vec,
+                    bearer_token,
+                })
+            }
+            ExternalMcpTransportKind::Sse => {
+                HydratedExternalMcpTransport::Sse(HydratedExternalMcpRemoteTransport {
+                    url: decl.url.clone().ok_or_else(|| {
+                        missing_field("Workspace SSE MCP server is missing 'url'")
+                    })?,
+                    headers: headers_vec,
+                    bearer_token,
+                })
+            }
+        };
     Ok(ResolvedExternalMcpServer {
         id: server_id.to_string(),
         name: decl.name.clone(),

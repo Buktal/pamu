@@ -33,8 +33,8 @@ use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverKind,
-    ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, ProviderUnavailableKind,
-    SessionContext,
+    ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext,
 };
 
 use self::launch_args::{
@@ -72,9 +72,9 @@ impl ProviderAdapter for PiAdapter {
     }
 
     /// Probes Pi CLI availability, auth readiness, and validates custom `launch_args` before launching.
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {
-            let launch_args = match resolve_settings_launch_args(&settings) {
+            let launch_args = match resolve_settings_launch_args(&launch.spec) {
                 Ok(args) => args,
                 Err(reason) => {
                     return ProviderStatus::Unavailable {
@@ -90,16 +90,16 @@ impl ProviderAdapter for PiAdapter {
                 }
             };
             let result: Result<_, CliProbeError> = async {
-                let path = locate(&settings)?;
+                let path = locate(&launch.spec)?;
                 let mut command = process::cli_command(&path)?;
-                apply_instance_environment(&mut command, &settings);
+                apply_instance_environment(&mut command, &launch);
                 let version = process::read_version(command, "Pi").await?;
                 Ok((path, version))
             }
             .await;
             match result {
                 Ok((executable_path, version)) => {
-                    let auth = inspect_local_auth(&settings, &launch_args);
+                    let auth = inspect_local_auth(&launch, &launch_args);
                     ProviderStatus::available(version, Some(executable_path), auth)
                 }
                 Err(error) => ProviderStatus::unavailable_kind(error.kind, error.message),
@@ -111,27 +111,27 @@ impl ProviderAdapter for PiAdapter {
     fn list_catalog(
         &self,
         workspace: PathBuf,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
-        Box::pin(catalog::run_list_catalog(workspace, settings))
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
+        Box::pin(catalog::run_list_catalog(workspace, launch))
     }
 
     /// Forks a Pi native session file immediately via isolated copy + short-lived RPC `get_entries`/`fork`.
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
-        Box::pin(fork::run_fork_native_session(request, settings))
+        Box::pin(fork::run_fork_native_session(request, launch))
     }
 
     /// Lists local Pi `.jsonl` sessions with bounded 16-line / 64 KiB metadata pre-reads.
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
-        Box::pin(sessions::run_list_native_sessions(request, settings))
+        Box::pin(sessions::run_list_native_sessions(request, launch))
     }
 
     /// Reads the active linear main branch of one Pi tree `.jsonl` session file.
@@ -139,32 +139,39 @@ impl ProviderAdapter for PiAdapter {
         &self,
         native_session: String,
         workspace: Option<PathBuf>,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         Box::pin(sessions::run_read_native_session_history(
             native_session,
             workspace,
-            settings,
+            launch,
         ))
     }
 
     /// Returns a deterministic native session store identity key for a Pi instance.
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
-        Some(fork::continuation_identity(settings))
+    fn continuation_identity(&self, launch: &ResolvedProviderLaunch) -> Option<String> {
+        Some(fork::continuation_identity(launch))
     }
 
     /// Spawns a Pi RPC subprocess with validated launch arguments, instance env, and embedded extension.
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         Box::pin(async move {
-            let launch_args = resolve_settings_launch_args(&context.settings)?;
+            let launch_args = resolve_settings_launch_args(&context.launch.spec)
+                .map_err(ProviderError::InvalidConfig)?;
             if let Some(native_session) = context.native_session.as_deref()
                 && !Path::new(native_session).is_file()
             {
-                return Err(format!("Pi 原生会话文件不存在或无法访问：{native_session}"));
+                return Err(ProviderError::InvalidConfig(format!(
+                    "Pi 原生会话文件不存在或无法访问：{native_session}"
+                )));
             }
-            let path = locate(&context.settings)?;
-            let extension = materialize_extension()?;
-            let mut command = process::cli_command(&path)?;
+            let path = locate(&context.launch.spec)?;
+            let extension = materialize_extension().map_err(ProviderError::ConnectionFailed)?;
+            let mut command =
+                process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
             let args = build_pi_connect_args(
                 context.native_session.as_deref(),
                 &launch_args,
@@ -172,7 +179,7 @@ impl ProviderAdapter for PiAdapter {
                 context.workspace_trust.workspace_extensions_trusted,
             );
             command.args(&args).current_dir(&context.workspace);
-            apply_instance_environment(&mut command, &context.settings);
+            apply_instance_environment(&mut command, &context.launch);
             let canonical_workspace = dunce::canonicalize(&context.workspace)
                 .unwrap_or_else(|_| context.workspace.clone());
             command
@@ -180,8 +187,9 @@ impl ProviderAdapter for PiAdapter {
                 .env(WORKSPACE_ROOT_ENV, canonical_workspace);
             let process = JsonProcess::spawn_with_secrets(
                 command,
-                context.settings.runtime.secret_values.clone(),
-            )?;
+                context.launch.runtime.secret_values.clone(),
+            )
+            .map_err(ProviderError::ConnectionFailed)?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(session::run(process, context, input, output));
             Ok(session)
@@ -243,13 +251,13 @@ pub(crate) fn materialize_extension() -> Result<PathBuf, String> {
         .clone()
 }
 
-/// Resolves the Pi CLI executable from `PiInstanceConfig.binary_path`, `settings.executable_path`,
+/// Resolves the Pi CLI executable from `PiInstanceConfig.binary_path`, `spec.executable_path`,
 /// `PATH`, or `~/.local/bin`.
-pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
-    let configured = pi_config(settings)
+pub(crate) fn locate(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
+    let configured = pi_config(spec)
         .and_then(|cfg| cfg.binary_path.as_deref())
         .map(Path::new)
-        .or(settings.executable_path.as_deref());
+        .or(spec.executable_path.as_deref());
     let mut fallbacks = Vec::new();
     if let Some(dir) = platform_paths::local_bin_dir() {
         fallbacks.push(dir);

@@ -84,25 +84,18 @@ pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> 
                 "config": serde_json::Value::Object(config),
             })
         }
-        HydratedExternalMcpTransport::StreamableHttp {
-            url,
-            headers,
-            bearer_token,
-        }
-        | HydratedExternalMcpTransport::Sse {
-            url,
-            headers,
-            bearer_token,
-        } => {
+        HydratedExternalMcpTransport::StreamableHttp(remote)
+        | HydratedExternalMcpTransport::Sse(remote) => {
             let mut config = serde_json::Map::new();
             config.insert("type".into(), json!("remote"));
-            config.insert("url".into(), json!(url));
+            config.insert("url".into(), json!(remote.url));
             config.insert("enabled".into(), json!(true));
-            let mut header_map: serde_json::Map<String, serde_json::Value> = headers
+            let mut header_map: serde_json::Map<String, serde_json::Value> = remote
+                .headers
                 .iter()
                 .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
                 .collect();
-            if let Some(token) = bearer_token.as_deref().filter(|t| !t.is_empty()) {
+            if let Some(token) = remote.bearer_token.as_deref().filter(|t| !t.is_empty()) {
                 header_map.insert(
                     "Authorization".into(),
                     serde_json::Value::String(format!("Bearer {token}")),

@@ -24,7 +24,7 @@ use pamu_platform::{
     paths as platform_paths,
     process::{self, ManagedChild},
 };
-use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
+use pamu_provider_api::{ProviderAuthStatus, ProviderLaunchSpec, ResolvedProviderLaunch};
 
 use crate::http::{
     Endpoint, LEGACY_V1_DIAGNOSTIC_CODE, ProbeError, effective_binary_path, validate_v2_semver,
@@ -55,7 +55,7 @@ pub(crate) struct ServerKey {
 
 /// Builds the deterministic local server pool key isolating distinct workspaces, MCP sets, and trust states.
 pub(crate) fn build_server_key(
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     executable: PathBuf,
     workspace: &Path,
     workspace_mcp_hash: &str,
@@ -64,10 +64,10 @@ pub(crate) fn build_server_key(
     let canonical_workspace =
         dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     ServerKey {
-        instance_id: settings.effective_instance_id().to_string(),
+        instance_id: launch.effective_instance_id().to_string(),
         executable,
         workspace: canonical_workspace,
-        env_fingerprint: compute_env_fingerprint(&settings.runtime.environment),
+        env_fingerprint: compute_env_fingerprint(&launch.runtime.environment),
         workspace_mcp_hash: workspace_mcp_hash.to_string(),
         project_trusted,
     }
@@ -81,8 +81,8 @@ pub(crate) struct LocalServer {
 }
 
 /// Resolves the OpenCode CLI executable from instance overrides, `PATH`, or standard install locations.
-pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
-    let configured = effective_binary_path(settings);
+pub(crate) fn locate(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
+    let configured = effective_binary_path(spec);
     let mut fallbacks = Vec::new();
     if let Some(dir) = opencode_native_bin_dir() {
         fallbacks.push(dir);
@@ -110,11 +110,11 @@ pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeErr
 
 /// Probes the local OpenCode CLI binary version with custom instance environment variables applied.
 pub(crate) async fn probe_local_cli(
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<(PathBuf, String), ProbeError> {
-    let path = locate(settings).map_err(ProbeError::from_cli_error)?;
+    let path = locate(&launch.spec).map_err(ProbeError::from_cli_error)?;
     let mut command = process::cli_command(&path).map_err(ProbeError::message)?;
-    apply_instance_env(&mut command, &settings.runtime.environment);
+    apply_instance_env(&mut command, &launch.runtime.environment);
     let version = process::read_version(command, "OpenCode")
         .await
         .map_err(ProbeError::from_cli_error)?;
@@ -122,19 +122,19 @@ pub(crate) async fn probe_local_cli(
     Ok((path, validated))
 }
 
-/// Acquires a shared local OpenCode 2.x server isolated by `(settings, workspace_mcp_hash,
+/// Acquires a shared local OpenCode 2.x server isolated by `(launch, workspace_mcp_hash,
 /// project_trusted)`, spawning on demand when absent or exited. Untrusted workspaces run with
 /// `OPENCODE_DISABLE_PROJECT_CONFIG=1`, and distinct MCP server sets never share server state.
 pub(crate) async fn acquire_local_server(
     servers: &LocalServers,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     workspace: &Path,
     workspace_mcp_hash: &str,
     project_trusted: bool,
 ) -> Result<Arc<LocalServer>, ProbeError> {
-    let path = locate(settings).map_err(ProbeError::message)?;
+    let path = locate(&launch.spec).map_err(ProbeError::message)?;
     let key = build_server_key(
-        settings,
+        launch,
         path.clone(),
         workspace,
         workspace_mcp_hash,
@@ -151,7 +151,7 @@ pub(crate) async fn acquire_local_server(
             Ok(Some(status)) => {
                 if let Some(tail) = existing
                     .stderr
-                    .redacted_snippet(&settings.runtime.secret_values)
+                    .redacted_snippet(&launch.runtime.secret_values)
                     .await
                 {
                     log::warn!("Shared local OpenCode server exited ({status}); stderr: {tail}");
@@ -162,7 +162,7 @@ pub(crate) async fn acquire_local_server(
     }
 
     let (endpoint, child, stderr) =
-        launch_local_v2_server(&path, workspace, settings, project_trusted).await?;
+        launch_local_v2_server(&path, workspace, launch, project_trusted).await?;
     let server = Arc::new(LocalServer {
         endpoint,
         child: Mutex::new(child),
@@ -176,11 +176,11 @@ pub(crate) async fn acquire_local_server(
 async fn launch_local_v2_server(
     executable: &Path,
     workspace: &Path,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     project_trusted: bool,
 ) -> Result<(Endpoint, ManagedChild, StderrCapture), ProbeError> {
     let mut version_cmd = process::cli_command(executable).map_err(ProbeError::message)?;
-    apply_instance_env(&mut version_cmd, &settings.runtime.environment);
+    apply_instance_env(&mut version_cmd, &launch.runtime.environment);
     let cli_version = process::read_version(version_cmd, "OpenCode")
         .await
         .map_err(ProbeError::message)?;
@@ -202,7 +202,7 @@ async fn launch_local_v2_server(
     command
         .env_remove("OPENCODE_SERVER_PASSWORD")
         .env_remove("OPENCODE_SERVER_USERNAME");
-    apply_instance_env(&mut command, &settings.runtime.environment);
+    apply_instance_env(&mut command, &launch.runtime.environment);
     command
         .args(["serve", "--hostname=127.0.0.1"])
         .arg(format!("--port={port}"))
@@ -221,9 +221,9 @@ async fn launch_local_v2_server(
         .take_stderr()
         .map(StderrCapture::spawn)
         .unwrap_or_default();
-    let mut extra_secrets = Vec::with_capacity(1 + settings.runtime.secret_values.len());
+    let mut extra_secrets = Vec::with_capacity(1 + launch.runtime.secret_values.len());
     extra_secrets.push(password);
-    extra_secrets.extend(settings.runtime.secret_values.iter().cloned());
+    extra_secrets.extend(launch.runtime.secret_values.iter().cloned());
 
     let deadline = Instant::now() + LOCAL_STARTUP_TIMEOUT;
     loop {
@@ -323,9 +323,9 @@ fn opencode_native_bin_dir() -> Option<PathBuf> {
 }
 
 /// Resolves candidate local OpenCode `auth.json` credential paths from XDG/platform data directories.
-pub(crate) fn opencode_auth_json_candidates(settings: &ProviderSettings) -> Vec<PathBuf> {
+pub(crate) fn opencode_auth_json_candidates(launch: &ResolvedProviderLaunch) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Some((_, xdg)) = settings
+    if let Some((_, xdg)) = launch
         .runtime
         .environment
         .iter()
@@ -353,7 +353,7 @@ pub(crate) fn opencode_auth_json_candidates(settings: &ProviderSettings) -> Vec<
 }
 
 /// Inspects local OpenCode 2.x authentication readiness from instance env, `auth.json`, and ambient env.
-pub(crate) fn inspect_local_auth(settings: &ProviderSettings) -> ProviderAuthStatus {
-    let candidates = opencode_auth_json_candidates(settings);
-    inspect_local_api_or_auth_json(&settings.runtime.environment, &candidates, true)
+pub(crate) fn inspect_local_auth(launch: &ResolvedProviderLaunch) -> ProviderAuthStatus {
+    let candidates = opencode_auth_json_candidates(launch);
+    inspect_local_api_or_auth_json(&launch.runtime.environment, &candidates, true)
 }

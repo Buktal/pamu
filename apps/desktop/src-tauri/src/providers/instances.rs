@@ -13,10 +13,11 @@ use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
     diagnostics::stage,
     model::{
-        CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, ProviderDriverConfig,
-        ProviderInstanceConfig, ProviderInstanceResolver, ProviderSettings,
-        ResolvedProviderInstance, ResolvedRuntimeContext, UpdateProviderInstanceInput,
-        compute_config_fingerprint, is_valid_instance_id, validate_provider_instance_config,
+        CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES,
+        ProviderDriverConfig, ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec,
+        ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext,
+        UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_instance_id,
+        validate_provider_instance_config,
     },
 };
 use tauri::Manager;
@@ -141,14 +142,14 @@ impl DesktopInstanceResolver {
 }
 
 impl ProviderInstanceResolver for DesktopInstanceResolver {
-    /// Resolves `instance_id` into secret-free metadata and in-memory hydrated runtime settings.
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
-        let store = self.store()?;
+    /// Resolves `instance_id` into secret-free metadata and in-memory hydrated runtime launch.
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, InstanceResolveError> {
+        let store = self.store().map_err(InstanceResolveError::Invalid)?;
         let current = store.current();
         let instance = current
             .provider_instances
             .get(instance_id)
-            .ok_or_else(|| format!("找不到 Provider 实例：{instance_id}"))?;
+            .ok_or_else(|| InstanceResolveError::NotFound(instance_id.to_string()))?;
 
         let secret_refs = Self::collect_instance_secret_refs(instance);
         let secret_map = if secret_refs.is_empty() {
@@ -156,9 +157,10 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
         } else {
             self.secrets
                 .get_many(&secret_refs)
-                .map_err(|err| err.summary().to_string())?
+                .map_err(|err| InstanceResolveError::Invalid(err.summary().to_string()))?
         };
-        let hydrated = Self::hydrate_instance_secrets(instance, &secret_map)?;
+        let hydrated = Self::hydrate_instance_secrets(instance, &secret_map)
+            .map_err(InstanceResolveError::Invalid)?;
 
         let fingerprint =
             compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
@@ -175,24 +177,25 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        let sanitized_settings = ProviderSettings {
+        let sanitized_spec = ProviderLaunchSpec {
             provider: instance.driver.as_str().to_string(),
             instance_id: Some(instance.id.clone()),
             executable_path: executable_path.clone(),
             server_url: server_url.clone(),
             driver_config: Some(instance.config.without_secret_refs()),
-            runtime: ResolvedRuntimeContext::default(),
         };
 
         let acp_registry_launch =
             resolve_acp_registry_launch_hint(&self.data_dir, &instance.config);
 
-        let runtime_settings = ProviderSettings {
-            provider: instance.driver.as_str().to_string(),
-            instance_id: Some(instance.id.clone()),
-            executable_path,
-            server_url,
-            driver_config: Some(instance.config.clone()),
+        let runtime_launch = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: instance.driver.as_str().to_string(),
+                instance_id: Some(instance.id.clone()),
+                executable_path,
+                server_url,
+                driver_config: Some(instance.config.clone()),
+            },
             runtime: ResolvedRuntimeContext {
                 environment: hydrated.environment,
                 server_password: hydrated.server_password,
@@ -209,8 +212,8 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             display_name: instance.display_name.clone(),
             accent_color: instance.accent_color,
             enabled: instance.enabled,
-            sanitized_settings,
-            runtime_settings,
+            sanitized_spec,
+            runtime_launch,
         })
     }
 

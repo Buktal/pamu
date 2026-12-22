@@ -15,8 +15,9 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     CompactionTrigger, FailureCategory, PermissionMode, PlanStepStatus, ProviderAdapter,
-    ProviderCommand, ProviderEvent, ProviderNotice, ProviderSettings, SessionContext,
-    SubagentStatus, ToolCallStatus, ToolKind, TurnStatus, WorkspaceSessionTrustPolicy,
+    ProviderCommand, ProviderEvent, ProviderLaunchSpec, ProviderNotice, ResolvedProviderLaunch,
+    SessionContext, SubagentStatus, ToolCallStatus, ToolKind, TurnStatus,
+    WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{new_thread, protocol_round_trip, reopen_runtime, send_complete};
 use tokio::time::timeout;
@@ -52,10 +53,10 @@ async fn claude_replays_structured_events_subagent_filtering_and_failures() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "claude".into(),
                 executable_path: Some(fixture),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: None,
@@ -234,10 +235,10 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "claude".into(),
                 executable_path: Some(fixture.clone()),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::ReadOnly),
@@ -337,10 +338,10 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "claude".into(),
                 executable_path: Some(fixture),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::FullAccess),
@@ -409,10 +410,10 @@ async fn claude_discovers_catalog_switches_model_effort_and_passes_slash_command
     let services = RuntimeServices::open(&database, [adapter]).unwrap();
     let runtime = services.runtime;
     let limit = Duration::from_secs(25);
-    let settings = ProviderSettings {
+    let settings = ProviderLaunchSpec {
         provider: "claude".into(),
         executable_path: Some(fixture),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
 
     // 1. On-demand catalog query returns dynamic models (excluding synthetic `default`) & native slash commands.
@@ -529,10 +530,10 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "claude".into(),
                 executable_path: Some(fixture),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::ReadOnly),
@@ -1075,7 +1076,7 @@ async fn claude_live_session_isolates_config_dir_and_env() {
     let home_dir = folder.path().join("claude-isolated-home");
     let database = folder.path().join("runtime.sqlite3");
 
-    let mut settings = ProviderSettings {
+    let mut settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "claude".into(),
         instance_id: Some("claude-work".into()),
         driver_config: Some(pamu_provider_api::ProviderDriverConfig::Claude(
@@ -1085,8 +1086,8 @@ async fn claude_live_session_isolates_config_dir_and_env() {
                 custom_models: vec![],
             },
         )),
-        ..ProviderSettings::default()
-    };
+        ..ProviderLaunchSpec::default()
+    });
     settings
         .runtime
         .environment
@@ -1098,8 +1099,8 @@ async fn claude_live_session_isolates_config_dir_and_env() {
             display_name: "Claude Work".into(),
             accent_color: None,
             enabled: true,
-            sanitized_settings: settings.sanitized(),
-            runtime_settings: settings,
+            sanitized_spec: settings.spec.clone(),
+            runtime_launch: settings,
         },
     ));
 
@@ -1113,7 +1114,7 @@ async fn claude_live_session_isolates_config_dir_and_env() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-work".into()),
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
@@ -1164,11 +1165,11 @@ async fn claude_cold_start_compact_uses_session_execution_settings_and_emits_dow
     let adapter = ClaudeAdapter::new(bridge);
     let mut session = adapter
         .connect(SessionContext {
-            settings: ProviderSettings {
+            launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "claude".into(),
                 executable_path: Some(fixture),
-                ..ProviderSettings::default()
-            },
+                ..ProviderLaunchSpec::default()
+            }),
             workspace: workspace.path().to_path_buf(),
             native_session: Some("cold-sess-1".into()),
             permission_mode: PermissionMode::FullAccess,
@@ -1267,10 +1268,10 @@ async fn claude_idle_settings_change_and_reopen_apply_updated_policy_on_compact_
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "claude".into(),
                 executable_path: Some(fixture),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: Some(PermissionMode::ReadOnly),

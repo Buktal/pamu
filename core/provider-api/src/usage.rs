@@ -134,4 +134,29 @@ impl TurnUsageReport {
     pub fn is_empty(&self) -> bool {
         self.total_tokens() == 0 && self.provider_reported_cost_usd.is_none()
     }
+
+    /// Accumulates another step or message usage report into `self` using saturating token sums,
+    /// latest non-empty `model_id`, additive `provider_reported_cost_usd`, and saturating `duration_ms`.
+    pub fn accumulate(&mut self, other: Self) {
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cache_read_tokens = self
+            .cache_read_tokens
+            .saturating_add(other.cache_read_tokens);
+        self.cache_write_tokens = self
+            .cache_write_tokens
+            .saturating_add(other.cache_write_tokens);
+        self.reasoning_tokens = self.reasoning_tokens.saturating_add(other.reasoning_tokens);
+        if let Some(model) = other.model_id {
+            self.model_id = Some(model);
+        }
+        if let Some(cost) = other.provider_reported_cost_usd {
+            let prev = self.provider_reported_cost_usd.unwrap_or(0.0);
+            self.provider_reported_cost_usd = Some(prev + cost);
+        }
+        if let Some(duration) = other.duration_ms {
+            let prev = self.duration_ms.unwrap_or(0);
+            self.duration_ms = Some(prev.saturating_add(duration));
+        }
+    }
 }

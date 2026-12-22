@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_provider_api::{
     ForkNativeSessionRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
-    ProviderSettings, ResolvedProviderInstance, WorkspaceBinding,
+    ProviderLaunchSpec, ResolvedProviderInstance, WorkspaceBinding,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -260,7 +260,7 @@ fn build_forked_child_records(
             false,
         ),
     };
-    let mut sanitized_provider: ProviderSettings = plan.target_instance.sanitized_settings.clone();
+    let mut sanitized_provider: ProviderLaunchSpec = plan.target_instance.sanitized_spec.clone();
     sanitized_provider.instance_id = Some(plan.target_instance.instance_id.clone());
     let same_instance = plan.target_instance.instance_id == plan.source_thread.instance_id;
     let child_thread = Thread {
@@ -355,9 +355,9 @@ impl AgentRuntime {
             .inner
             .instance_resolver
             .resolve_for_fork(&target_instance_id, &source_thread)?;
-        let target_adapter = self.provider(&target_instance.runtime_settings.provider)?;
+        let target_adapter = self.provider(&target_instance.runtime_launch.spec.provider)?;
         if request.target == ForkThreadTarget::NewWorktree
-            && target_adapter.workspace_binding(&target_instance.runtime_settings)
+            && target_adapter.workspace_binding(&target_instance.runtime_launch.spec)
                 == WorkspaceBinding::Remote
         {
             return Err(RuntimeError::Core(RuntimeCoreError::InvalidExecutionRoot));
@@ -395,7 +395,7 @@ impl AgentRuntime {
         let effective_negotiated = (target_instance_id == source_thread.instance_id)
             .then_some(negotiated_caps)
             .flatten()
-            .or_else(|| self.cached_probe_capabilities(&target_instance.runtime_settings));
+            .or_else(|| self.cached_probe_capabilities(&target_instance.runtime_launch));
         validate_fork_capabilities(
             target_adapter.as_ref(),
             effective_negotiated,
@@ -432,17 +432,16 @@ impl AgentRuntime {
             up_to_native_ref: None,
             title: plan.requested_title.clone(),
         };
-        let fork_future = plan.target_adapter.fork_native_session(
-            native_request,
-            plan.target_instance.runtime_settings.clone(),
-        );
+        let fork_future = plan
+            .target_adapter
+            .fork_native_session(native_request, plan.target_instance.runtime_launch.clone());
         let native_result = match timeout(self.inner.fork.native_timeout, fork_future).await {
             Ok(Ok(res)) => res,
             Ok(Err(op_err)) => {
                 return Err(map_native_fork_error(
                     op_err,
                     plan.is_earlier_turn,
-                    &plan.target_instance.runtime_settings.runtime.secret_values,
+                    &plan.target_instance.runtime_launch.runtime.secret_values,
                 ));
             }
             Err(_) => {

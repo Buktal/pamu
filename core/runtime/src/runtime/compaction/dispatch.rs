@@ -7,8 +7,8 @@ use std::{
 };
 
 use pamu_provider_api::{
-    CompactionTrigger, PermissionMode, ProviderAdapter, ProviderCommand, ProviderSettings,
-    SessionContext, WorkspaceSessionTrustPolicy,
+    CompactionTrigger, PermissionMode, ProviderAdapter, ProviderCommand, ResolvedProviderLaunch,
+    ResolvedRuntimeContext, SessionContext, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -39,14 +39,14 @@ pub(in crate::runtime) struct ConnectionExecution {
 }
 
 impl State {
-    /// Ensures a live provider connection matching `execution`, `runtime_settings`, and `workspace_trust` exists,
+    /// Ensures a live provider connection matching `execution`, `runtime_launch`, and `workspace_trust` exists,
     /// spawning a fresh connection preserving `native_session` if absent and updating applied execution tracking.
     pub(in crate::runtime) fn ensure_provider_connection(
         &mut self,
         thread_id: Uuid,
         record: &Thread,
         execution: ConnectionExecution,
-        runtime_settings: ProviderSettings,
+        runtime_launch: ResolvedProviderLaunch,
         provider: Arc<dyn ProviderAdapter>,
         workspace_trust: WorkspaceSessionTrustPolicy,
     ) -> &mut Connection {
@@ -63,16 +63,21 @@ impl State {
             let generation = Uuid::new_v4();
             let (commands, rx) = mpsc::channel(64);
             let (close_signal, closed) = watch::channel(());
-            let mut cached_settings = runtime_settings.sanitized();
-            cached_settings.runtime.config_fingerprint =
-                runtime_settings.runtime.config_fingerprint.clone();
-            let mut active_secret_values = runtime_settings.runtime.secret_values.clone();
+            let cached_launch =
+                runtime_launch
+                    .spec
+                    .sanitized()
+                    .with_runtime(ResolvedRuntimeContext {
+                        config_fingerprint: runtime_launch.runtime.config_fingerprint.clone(),
+                        ..ResolvedRuntimeContext::default()
+                    });
+            let mut active_secret_values = runtime_launch.runtime.secret_values.clone();
             for server in &workspace_trust.external_mcp_servers {
                 active_secret_values.extend(server.secret_values.iter().cloned());
             }
             let workspace = record.execution_root().to_path_buf();
             let context = SessionContext {
-                settings: runtime_settings,
+                launch: runtime_launch,
                 workspace: workspace.clone(),
                 native_session: record.native_session.clone(),
                 permission_mode,
@@ -95,7 +100,7 @@ impl State {
                 closed,
                 turn: None,
                 requests: Vec::new(),
-                provider_settings: cached_settings,
+                provider_launch: cached_launch,
                 workspace,
                 negotiated_capabilities: None,
                 active_secret_values,
@@ -126,12 +131,12 @@ impl State {
         connection
     }
 
-    /// Ensures a live provider connection matching `runtime_settings`, current execution settings, and external MCP servers exists for `thread_id`.
+    /// Ensures a live provider connection matching `runtime_launch`, current execution settings, and external MCP servers exists for `thread_id`.
     fn ensure_compaction_connection(
         &mut self,
         thread_id: Uuid,
         record: Thread,
-        runtime_settings: ProviderSettings,
+        runtime_launch: ResolvedProviderLaunch,
         provider: Arc<dyn ProviderAdapter>,
         external_mcp_servers: Vec<pamu_provider_api::ResolvedExternalMcpServer>,
         external_mcp_fingerprint: String,
@@ -144,8 +149,8 @@ impl State {
         );
         let should_restart = !self.has_active_subagents(thread_id)
             && self.connections.get(&thread_id).is_some_and(|conn| {
-                let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
-                    != runtime_settings.runtime.config_fingerprint;
+                let fingerprint_changed = conn.provider_launch.runtime.config_fingerprint
+                    != runtime_launch.runtime.config_fingerprint;
                 let execution_changed = conn.applied_permission_mode != record.permission_mode
                     || conn.applied_model_id != record.model_id
                     || conn.applied_reasoning_effort != record.reasoning_effort;
@@ -172,7 +177,7 @@ impl State {
             thread_id,
             &record,
             execution,
-            runtime_settings,
+            runtime_launch,
             provider,
             workspace_trust,
         )
@@ -189,7 +194,7 @@ impl State {
         let CompactionDispatchContext {
             thread_id,
             record,
-            runtime_settings,
+            runtime_launch,
             provider,
             external_mcp_servers,
             external_mcp_fingerprint,
@@ -200,7 +205,7 @@ impl State {
         let generation = self.ensure_compaction_connection(
             thread_id,
             record,
-            runtime_settings,
+            runtime_launch,
             provider,
             external_mcp_servers,
             external_mcp_fingerprint,

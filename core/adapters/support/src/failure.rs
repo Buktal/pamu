@@ -5,7 +5,7 @@
 use std::fmt;
 
 use pamu_platform::process::{ProcessProbeError, ProcessProbeErrorKind};
-use pamu_provider_api::{FailureCategory, ProviderFailure, ProviderUnavailableKind};
+use pamu_provider_api::{FailureCategory, ProviderError, ProviderFailure, ProviderUnavailableKind};
 use serde_json::Value;
 
 /// Typed CLI resolution or version-probe failure carrying the structured
@@ -51,6 +51,20 @@ impl From<ProcessProbeError> for CliProbeError {
                 ProcessProbeErrorKind::Other => ProviderUnavailableKind::Other,
             },
             message: error.message,
+        }
+    }
+}
+
+impl From<CliProbeError> for ProviderError {
+    /// Converts a structured CLI probe failure into the corresponding typed [`ProviderError`].
+    fn from(error: CliProbeError) -> Self {
+        match error.kind {
+            ProviderUnavailableKind::ExecutableNotFound | ProviderUnavailableKind::NotOnPath => {
+                Self::ExecutableNotFound(error.message)
+            }
+            ProviderUnavailableKind::LaunchFailed | ProviderUnavailableKind::Other => {
+                Self::ConnectionFailed(error.message)
+            }
         }
     }
 }

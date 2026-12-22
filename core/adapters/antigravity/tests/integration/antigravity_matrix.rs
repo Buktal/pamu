@@ -23,10 +23,11 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     AntigravityAuthMethod, AntigravityInstanceConfig, ExternalMcpAuthConfig,
-    ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, Interaction, InteractionReply,
-    PermissionMode, ProviderAdapter, ProviderDriverConfig, ProviderSettings, QuestionAnswer,
-    ResolvedExternalMcpServer, ResolvedProviderInstance, ResolvedRuntimeContext, ToolCallStatus,
+    ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
+    ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
+    HydratedExternalMcpTransport, Interaction, InteractionReply, PermissionMode, ProviderAdapter,
+    ProviderDriverConfig, ProviderLaunchSpec, QuestionAnswer, ResolvedExternalMcpServer,
+    ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext, ToolCallStatus,
     TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{MapInstanceResolver, next_change, send_complete};
@@ -44,38 +45,40 @@ fn copy_agy_fixture(dir: &Path, name: &str) -> PathBuf {
     dst
 }
 
-/// Builds an isolated `ProviderSettings` and `ResolvedProviderInstance` for Antigravity matrix runs.
+/// Builds an isolated `ResolvedProviderLaunch` and `ResolvedProviderInstance` for Antigravity matrix runs.
 fn make_antigravity_instance(
     data_dir: &Path,
     exe: &Path,
     instance_id: &str,
     extra_env: Vec<(String, String)>,
-) -> (ProviderSettings, ResolvedProviderInstance) {
-    let settings = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some(instance_id.into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::GeminiApiKey,
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+) -> (ResolvedProviderLaunch, ResolvedProviderInstance) {
+    let settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some(instance_id.into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.to_path_buf()),
             api_key: Some("AIza-matrix-fixture-key".into()),
             environment: extra_env,
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
     let resolved = ResolvedProviderInstance {
         instance_id: instance_id.into(),
         display_name: "Antigravity Matrix".into(),
         accent_color: None,
         enabled: true,
-        sanitized_settings: settings.sanitized(),
-        runtime_settings: settings.clone(),
+        sanitized_spec: settings.spec.clone(),
+        runtime_launch: settings.clone(),
     };
     (settings, resolved)
 }
@@ -86,7 +89,7 @@ fn open_antigravity_services(
     exe: &Path,
     instance_id: &str,
     extra_env: Vec<(String, String)>,
-) -> (RuntimeServices, ProviderSettings, PathBuf) {
+) -> (RuntimeServices, ResolvedProviderLaunch, PathBuf) {
     let data_dir = dir.join("data");
     let workspace = dir.join("workspace");
     fs::create_dir_all(&workspace).unwrap();
@@ -113,7 +116,7 @@ async fn create_antigravity_thread(
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("antigravity"),
+            provider: ProviderLaunchSpec::new("antigravity"),
             instance_id: Some(instance_id.into()),
             permission_mode: Some(permission_mode),
             model_id: None,
@@ -724,13 +727,13 @@ async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refres
         id: "remote-docs".into(),
         name: "Remote Docs".into(),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: "https://mcp.example.com/v1".into(),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
             },
-        },
+        }),
     };
     let mcp_resolver = Arc::new(StaticExternalMcpResolver {
         configs: vec![stdio_cfg, http_cfg],
@@ -751,11 +754,13 @@ async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refres
                 id: "remote-docs".into(),
                 name: "Remote Docs".into(),
                 enabled: true,
-                transport: HydratedExternalMcpTransport::StreamableHttp {
-                    url: "https://mcp.example.com/v1".into(),
-                    headers: vec![("X-Custom".into(), "1".into())],
-                    bearer_token: Some("mcp-bearer-secret-999".into()),
-                },
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: "https://mcp.example.com/v1".into(),
+                        headers: vec![("X-Custom".into(), "1".into())],
+                        bearer_token: Some("mcp-bearer-secret-999".into()),
+                    },
+                ),
                 secret_values: vec!["mcp-bearer-secret-999".into()],
             },
         ],

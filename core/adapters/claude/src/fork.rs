@@ -7,7 +7,7 @@ use std::{path::Path, time::Duration};
 use serde_json::{Value, json};
 
 use pamu_provider_api::{
-    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderSettings,
+    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ResolvedProviderLaunch,
 };
 
 use crate::{env, sessions};
@@ -19,15 +19,11 @@ const CLAUDE_FORK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) async fn run_fork_native_session(
     bridge: &Path,
     request: ForkNativeSessionRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
-    let command = sessions::build_bridge_command(
-        bridge,
-        "--fork-session",
-        Some(&request.workspace),
-        &settings,
-    )
-    .await?;
+    let command =
+        sessions::build_bridge_command(bridge, "--fork-session", Some(&request.workspace), &launch)
+            .await?;
     let payload = json!({
         "sourceNativeSession": request.source_native_session,
         "workspace": request.workspace.to_string_lossy(),
@@ -44,13 +40,13 @@ pub(crate) async fn run_fork_native_session(
         "Claude 原生会话分叉超时",
     )
     .await?;
-    parse_claude_fork_value(&parsed, &settings)
+    parse_claude_fork_value(&parsed, &launch)
 }
 
 /// Decodes a verified `ok: true` `--fork-session` JSON envelope into `ForkNativeSessionResult`.
 fn parse_claude_fork_value(
     parsed: &Value,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
     let result = parsed
         .get("result")
@@ -71,7 +67,7 @@ fn parse_claude_fork_value(
 
     Ok(ForkNativeSessionResult {
         native_session,
-        continuation_identity: Some(env::continuation_identity(settings)),
+        continuation_identity: Some(env::continuation_identity(launch)),
         title,
     })
 }

@@ -20,17 +20,17 @@ use pamu_adapter_support::sessions::{
 use pamu_platform::{fs_atomic::read_bounded_regular_file, paths::user_home_dir, process};
 use pamu_provider_api::{
     ExternalSessionLockStatus, ImportedToolSummary, NativeSessionHistory, NativeSessionOpError,
-    NativeSessionSummary, PermissionMode, ProviderSettings,
+    NativeSessionSummary, PermissionMode, ResolvedProviderLaunch,
 };
 
 use crate::env;
 
 /// Resolves the effective Claude configuration directory (`CLAUDE_CONFIG_DIR` or `~/.claude`).
-pub(super) fn resolve_claude_config_dir(settings: &ProviderSettings) -> Option<PathBuf> {
-    if let Some(configured) = env::configured_home_path(settings) {
+pub(super) fn resolve_claude_config_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+    if let Some(configured) = env::configured_home_path(launch) {
         return Some(configured);
     }
-    if let Some((_, raw)) = settings
+    if let Some((_, raw)) = launch
         .runtime
         .environment
         .iter()
@@ -115,13 +115,13 @@ pub(super) fn scan_active_external_locks(
 /// Checks whether a specific Claude native session is currently locked by a live external CLI process.
 pub(crate) fn check_native_session_external_lock(
     native_session: &str,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> ExternalSessionLockStatus {
     let trimmed = native_session.trim();
     if trimmed.is_empty() {
         return ExternalSessionLockStatus::Free;
     }
-    let Some(config_dir) = resolve_claude_config_dir(settings) else {
+    let Some(config_dir) = resolve_claude_config_dir(launch) else {
         return ExternalSessionLockStatus::Free;
     };
     let locks = scan_active_external_locks(&config_dir);
@@ -409,12 +409,12 @@ fn is_safe_native_session_id(native_session: &str) -> bool {
 /// Locates `<config_dir>/projects/*/<native_session>.jsonl` on disk if present.
 pub(crate) fn resolve_local_session_file(
     native_session: &str,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Option<PathBuf> {
     if !is_safe_native_session_id(native_session) {
         return None;
     }
-    let config_dir = resolve_claude_config_dir(settings)?;
+    let config_dir = resolve_claude_config_dir(launch)?;
     let projects_dir = config_dir.join("projects");
     let entries = fs::read_dir(&projects_dir).ok()?;
     let target_name = format!("{native_session}.jsonl");

@@ -144,13 +144,13 @@ pub fn fingerprint_user_mcp_config(config: &ExternalMcpServerConfig) -> String {
             "args": args,
             "cwd": cwd.as_deref().map(str::trim),
         }),
-        ExternalMcpTransportConfig::StreamableHttp { url, .. } => serde_json::json!({
+        ExternalMcpTransportConfig::StreamableHttp(remote) => serde_json::json!({
             "kind": "streamable_http",
-            "url": redact_url(url, UrlRedactionPolicy::ExtensionDeclaration),
+            "url": redact_url(&remote.url, UrlRedactionPolicy::ExtensionDeclaration),
         }),
-        ExternalMcpTransportConfig::Sse { url, .. } => serde_json::json!({
+        ExternalMcpTransportConfig::Sse(remote) => serde_json::json!({
             "kind": "sse",
-            "url": redact_url(url, UrlRedactionPolicy::ExtensionDeclaration),
+            "url": redact_url(&remote.url, UrlRedactionPolicy::ExtensionDeclaration),
         }),
     };
     compute_declaration_digest(payload.to_string().as_bytes())

@@ -65,7 +65,7 @@ impl ProviderAdapter for SessionOpsTestAdapter {
     /// Reports the scripted adapter as immediately available.
     fn probe(
         &self,
-        _settings: pamu_provider_api::ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
@@ -77,7 +77,10 @@ impl ProviderAdapter for SessionOpsTestAdapter {
     }
 
     /// Opens a scripted session that binds a unique native session and emits `ContextUsageUpdated`.
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let session_num = self.next_session_seq.fetch_add(1, Ordering::SeqCst);
         let native_session = context
             .native_session

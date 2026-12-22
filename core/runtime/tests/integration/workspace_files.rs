@@ -11,8 +11,8 @@ use std::{
 use pamu_agent_runtime::{
     ExecutionRoot, RuntimeError, RuntimeServices, WorkspaceFilesService, WorkspaceRoots,
     model::{
-        PermissionMode, ProviderCapabilities, ProviderDescription, ProviderSettings,
-        ProviderStatus, TurnInput, TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
+        PermissionMode, ProviderCapabilities, ProviderDescription, ProviderStatus, TurnInput,
+        TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
     },
     workspace_files::WorkspaceReferenceIssue,
 };
@@ -94,12 +94,18 @@ impl ProviderAdapter for RecordingAdapter {
     }
 
     /// Reports a static unavailable probe status not exercised by runtime send tests.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async { ProviderStatus::unavailable("mock") })
     }
 
     /// Spawns a mock session loop that records every `TurnInput` and completes the turn.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let received = self.received.clone();
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(16);

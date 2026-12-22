@@ -16,8 +16,9 @@ use pamu_agent_runtime::{
     model::{CreateThread, ThreadChange, Turn},
 };
 use pamu_provider_api::{
-    Interaction, InteractionReply, PermissionMode, ProviderAdapter, ProviderInstanceResolver,
-    ProviderSettings, ProviderStatus, QuestionAnswer, ResolvedProviderInstance, TurnStatus,
+    InstanceResolveError, Interaction, InteractionReply, PermissionMode, ProviderAdapter,
+    ProviderInstanceResolver, ProviderLaunchSpec, ProviderStatus, QuestionAnswer,
+    ResolvedProviderInstance, TurnStatus,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -62,13 +63,13 @@ impl MapInstanceResolver {
 
 impl ProviderInstanceResolver for MapInstanceResolver {
     /// Looks up a configured provider instance by ID.
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, InstanceResolveError> {
         self.instances
             .read()
             .expect("instance resolver lock")
             .get(instance_id)
             .cloned()
-            .ok_or_else(|| format!("missing instance {instance_id}"))
+            .ok_or_else(|| InstanceResolveError::NotFound(instance_id.to_string()))
     }
 }
 
@@ -116,7 +117,7 @@ pub async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider),
+            provider: ProviderLaunchSpec::new(provider),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -265,10 +266,10 @@ async fn verify_round_trip_interactions(
 pub async fn protocol_round_trip(adapter: Arc<dyn ProviderAdapter>, executable: &Path) {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let provider = ProviderSettings {
+    let provider = ProviderLaunchSpec {
         provider: adapter.description().id.into(),
         executable_path: Some(executable.into()),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
     let runtime = AgentRuntime::open(&database, [adapter.clone()]).unwrap();
     assert!(matches!(
@@ -324,10 +325,10 @@ pub async fn protocol_round_trip(adapter: Arc<dyn ProviderAdapter>, executable: 
 pub async fn crash_scenarios(adapter: Arc<dyn ProviderAdapter>, executable: &Path) {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let provider = ProviderSettings {
+    let provider = ProviderLaunchSpec {
         provider: adapter.description().id.into(),
         executable_path: Some(executable.into()),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
     let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
     let thread = runtime

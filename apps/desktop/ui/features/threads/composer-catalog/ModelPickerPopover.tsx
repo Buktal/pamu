@@ -8,7 +8,7 @@
 import type {
   ModelInfo,
   ProviderCatalogSnapshot,
-  ProviderSettings,
+  ProviderLaunchSpec,
 } from "@pamu/contracts";
 import { ChevronDown, Cpu } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -332,7 +332,7 @@ export function ModelPickerContent({
 }
 
 export interface ModelPickerPopoverProps {
-  providerSettings: ProviderSettings;
+  providerSettings: ProviderLaunchSpec;
   providerLabel: string;
   providerDotClass?: string;
   workspacePath: string | null;

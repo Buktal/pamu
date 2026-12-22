@@ -4,7 +4,7 @@
  * and multi-provider controls powered by the shared `ComposerTray`, and starter prompt chips.
  */
 
-import type { PermissionMode, ProviderSettings } from "@pamu/contracts";
+import type { PermissionMode, ProviderLaunchSpec } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUp } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -204,7 +204,7 @@ export function HomeView() {
     ],
   );
 
-  const activeProviderSettings = useMemo<ProviderSettings>(
+  const activeProviderSettings = useMemo<ProviderLaunchSpec>(
     () => buildInstanceProviderSettings(resolvedActiveInstance.instance),
     [resolvedActiveInstance.instance],
   );

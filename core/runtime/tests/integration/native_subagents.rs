@@ -13,7 +13,8 @@ use pamu_agent_runtime::{
     AgentRuntime,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, ThreadChange, TurnItem, TurnStatus,
+        ProviderDescription, ProviderLaunchSpec, ProviderStatus, ThreadChange, TurnItem,
+        TurnStatus,
     },
 };
 use pamu_provider_api::{
@@ -88,13 +89,19 @@ impl ProviderAdapter for SubagentMockAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let recorded = self.recorded_commands.clone();
         let slot = self.event_tx.clone();
         let turn_slot = self.last_turn_id.clone();
@@ -162,7 +169,7 @@ async fn create_test_thread(runtime: &AgentRuntime, workspace: PathBuf, provider
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider_id),
+            provider: ProviderLaunchSpec::new(provider_id),
             instance_id: None,
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,

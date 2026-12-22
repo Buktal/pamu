@@ -7,8 +7,8 @@ mod service {
 
     use pamu_provider_api::{
         PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-        ProviderStatus, SessionContext,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
     };
     use tokio::sync::mpsc;
     use uuid::Uuid;
@@ -47,7 +47,7 @@ mod service {
         }
 
         /// Reports the fixture provider as authenticated and available.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -64,7 +64,7 @@ mod service {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let started_tx = self.started_tx.clone();
             Box::pin(async move {
                 let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
@@ -139,7 +139,7 @@ mod service {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("transient-lease-fixture"),
+                provider: ProviderLaunchSpec::new("transient-lease-fixture"),
                 instance_id: None,
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,

@@ -1,8 +1,8 @@
 //! Multi-instance provider configuration contracts, typed per-driver configs, semantic accent presets,
 //! secret-free patch DTOs, validation helpers, and the `ProviderInstanceResolver` runtime seam.
 //!
-//! Plaintext credentials NEVER appear in serialized `ProviderInstanceConfig` or `ProviderSettings`;
-//! they live strictly inside `ResolvedRuntimeContext` (skipped by serde/ts-rs and redacted in Debug).
+//! Plaintext credentials NEVER appear in serialized `ProviderInstanceConfig` or `ProviderLaunchSpec`;
+//! they live strictly inside `ResolvedRuntimeContext` on in-memory `ResolvedProviderLaunch` (redacted in Debug).
 
 mod configs;
 mod patch;
@@ -21,11 +21,11 @@ pub use configs::{
     OpenCodeInstanceConfig, PiInstanceConfig, ProviderDriverConfig,
 };
 pub use patch::{
-    AcpRegistryLaunchHint, CreateProviderInstanceInput, ProviderEnvVarEntry, ProviderEnvVarPatch,
-    ProviderInstanceDescriptor, ProviderInstanceResolver, ResolvedProviderInstance,
-    ResolvedRuntimeContext, SecretFieldPatch, UpdateProviderInstanceInput,
-    compute_config_fingerprint, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-    validate_provider_instance_config,
+    AcpRegistryLaunchHint, CreateProviderInstanceInput, InstanceResolveError, ProviderEnvVarEntry,
+    ProviderEnvVarPatch, ProviderInstanceDescriptor, ProviderInstanceResolver,
+    ResolvedProviderInstance, ResolvedRuntimeContext, SecretFieldPatch,
+    UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_env_var_name,
+    is_valid_instance_id, is_valid_secret_ref, validate_provider_instance_config,
 };
 
 /// Upper bound on total persisted provider instances across built-in and generic ACP drivers.

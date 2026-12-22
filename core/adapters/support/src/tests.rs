@@ -245,53 +245,137 @@ mod shared_base {
 mod stdio {
     use std::time::Duration;
 
-    use tokio::io::BufReader;
+    use std::{
+        io,
+        pin::Pin,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        task::{Context, Poll},
+    };
+
+    use tokio::io::{AsyncRead, ReadBuf};
 
     use crate::stdio::*;
 
-    /// Verifies `read_bounded_line` accepts exact 4 MiB LF/CRLF lines (including split `\r\n` chunk boundaries)
-    /// and immediately rejects lines exceeding `MAX_NDJSON_LINE_BYTES` without unbounded allocation.
+    /// Custom chunked `AsyncRead` pipe that emits `chunks[0..pause_after]`, pauses until `released`
+    /// flips true, and then yields the remaining chunks to exercise cancel-safety across `tokio::select!`.
+    struct PausedChunkReader {
+        chunks: Vec<Vec<u8>>,
+        index: usize,
+        pause_after: usize,
+        released: Arc<AtomicBool>,
+        paused_notify: Arc<tokio::sync::Notify>,
+        waker: Option<std::task::Waker>,
+    }
+
+    impl AsyncRead for PausedChunkReader {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if self.index >= self.chunks.len() {
+                return Poll::Ready(Ok(()));
+            }
+            if self.index == self.pause_after && !self.released.load(Ordering::Acquire) {
+                self.waker = Some(cx.waker().clone());
+                self.paused_notify.notify_one();
+                return Poll::Pending;
+            }
+            let chunk = &self.chunks[self.index];
+            let take = chunk.len().min(buf.remaining());
+            buf.put_slice(&chunk[..take]);
+            if take == chunk.len() {
+                self.index += 1;
+            } else {
+                let index = self.index;
+                let rest = chunk[take..].to_vec();
+                self.chunks[index] = rest;
+            }
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// Verifies `BoundedLineReader` preserves partial >16 KiB JSON frames across `tokio::select!` cancellation.
     #[tokio::test]
-    async fn read_bounded_line_enforces_exact_4mib_cap_for_lf_and_crlf() {
+    async fn bounded_line_reader_is_cancel_safe_across_select_mid_large_frame() {
+        let payload = "x".repeat(20 * 1024);
+        let expected = format!("{{\"kind\":\"delta\",\"text\":\"{payload}\"}}");
+        let full_bytes = format!("{expected}\n").into_bytes();
+        let chunks: Vec<Vec<u8>> = full_bytes.chunks(4096).map(ToOwned::to_owned).collect();
+        assert!(chunks.len() >= 5);
+
+        let released = Arc::new(AtomicBool::new(false));
+        let paused_notify = Arc::new(tokio::sync::Notify::new());
+        let reader_stream = PausedChunkReader {
+            chunks,
+            index: 0,
+            pause_after: 3,
+            released: Arc::clone(&released),
+            paused_notify: Arc::clone(&paused_notify),
+            waker: None,
+        };
+        let mut reader = BoundedLineReader::new(reader_stream, MAX_NDJSON_LINE_BYTES);
+
+        let cancelled = tokio::select! {
+            biased;
+            _ = paused_notify.notified() => true,
+            _ = reader.next_line() => false,
+        };
+        assert!(
+            cancelled,
+            "select! must cancel next_line mid-frame when sibling branch completes"
+        );
+
+        released.store(true, Ordering::Release);
+        let recovered = reader
+            .next_line()
+            .await
+            .expect("resumed read must succeed")
+            .expect("complete JSON line must arrive intact");
+        assert_eq!(recovered, expected);
+        let parsed: serde_json::Value = serde_json::from_str(&recovered).unwrap();
+        assert_eq!(parsed["text"].as_str().unwrap().len(), 20 * 1024);
+        assert_eq!(reader.next_line().await.unwrap(), None);
+    }
+
+    /// Verifies `BoundedLineReader` accepts exact `max_bytes` LF/CRLF/EOF lines (including split `\r\n`)
+    /// and rejects `max_bytes + 1` lines with `BoundedLineError::LineTooLong`.
+    #[tokio::test]
+    async fn bounded_line_reader_enforces_exact_4mib_cap_for_lf_crlf_and_eof() {
         let exact_payload = "a".repeat(MAX_NDJSON_LINE_BYTES);
 
         let mut lf_bytes = exact_payload.as_bytes().to_vec();
         lf_bytes.push(b'\n');
-        let mut lf_reader = BufReader::with_capacity(4096, lf_bytes.as_slice());
-        let lf_line = read_bounded_line(&mut lf_reader, MAX_NDJSON_LINE_BYTES)
+        let mut lf_reader = BoundedLineReader::new(lf_bytes.as_slice(), MAX_NDJSON_LINE_BYTES);
+        let lf_line = lf_reader
+            .next_line()
             .await
             .unwrap()
             .expect("exact 4 MiB LF line must succeed");
         assert_eq!(lf_line.len(), MAX_NDJSON_LINE_BYTES);
-        assert_eq!(
-            read_bounded_line(&mut lf_reader, MAX_NDJSON_LINE_BYTES)
-                .await
-                .unwrap(),
-            None
-        );
+        assert_eq!(lf_reader.next_line().await.unwrap(), None);
 
         let mut crlf_bytes = exact_payload.as_bytes().to_vec();
-        crlf_bytes.extend_from_slice(b"\r\nnext\n");
-        let mut crlf_reader = BufReader::with_capacity(64, crlf_bytes.as_slice());
-        let crlf_line = read_bounded_line(&mut crlf_reader, MAX_NDJSON_LINE_BYTES)
+        crlf_bytes.extend_from_slice(b"\r\nnext");
+        let mut crlf_reader = BoundedLineReader::new(crlf_bytes.as_slice(), MAX_NDJSON_LINE_BYTES);
+        let crlf_line = crlf_reader
+            .next_line()
             .await
             .unwrap()
             .expect("exact 4 MiB CRLF line must succeed");
         assert_eq!(crlf_line.len(), MAX_NDJSON_LINE_BYTES);
         assert_eq!(
-            read_bounded_line(&mut crlf_reader, MAX_NDJSON_LINE_BYTES)
-                .await
-                .unwrap()
-                .as_deref(),
+            crlf_reader.next_line().await.unwrap().as_deref(),
             Some("next")
         );
 
         let mut over_lf = vec![b'b'; MAX_NDJSON_LINE_BYTES + 1];
         over_lf.push(b'\n');
-        let mut over_reader = BufReader::with_capacity(4096, over_lf.as_slice());
-        let err = read_bounded_line(&mut over_reader, MAX_NDJSON_LINE_BYTES)
-            .await
-            .unwrap_err();
+        let mut over_reader = BoundedLineReader::new(over_lf.as_slice(), MAX_NDJSON_LINE_BYTES);
+        let err = over_reader.next_line().await.unwrap_err();
         assert!(matches!(
             err,
             BoundedLineError::LineTooLong {
@@ -300,10 +384,9 @@ mod stdio {
         ));
 
         let unterminated = vec![b'c'; MAX_NDJSON_LINE_BYTES + 8192];
-        let mut unterminated_reader = BufReader::with_capacity(1024, unterminated.as_slice());
-        let err_unterminated = read_bounded_line(&mut unterminated_reader, MAX_NDJSON_LINE_BYTES)
-            .await
-            .unwrap_err();
+        let mut unterminated_reader =
+            BoundedLineReader::new(unterminated.as_slice(), MAX_NDJSON_LINE_BYTES);
+        let err_unterminated = unterminated_reader.next_line().await.unwrap_err();
         assert!(matches!(
             err_unterminated,
             BoundedLineError::LineTooLong {

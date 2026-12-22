@@ -10,7 +10,7 @@ use tokio::time::timeout;
 use pamu_adapter_support::stdio::JsonProcess;
 use pamu_platform::process;
 use pamu_provider_api::{
-    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderSettings,
+    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ResolvedProviderLaunch,
 };
 
 use crate::{Peer, home, locate};
@@ -21,7 +21,7 @@ const CODEX_FORK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Executes one immediate Codex native session fork via `codex app-server` `thread/fork`.
 pub(crate) async fn run_fork_native_session(
     request: ForkNativeSessionRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
     let source_id = request.source_native_session.trim().to_string();
     if source_id.is_empty() {
@@ -30,8 +30,8 @@ pub(crate) async fn run_fork_native_session(
         ));
     }
 
-    let path = locate(&settings).map_err(|err| NativeSessionOpError::Io(err.message))?;
-    let resolved_home = home::prepare_codex_home(&settings);
+    let path = locate(&launch.spec).map_err(|err| NativeSessionOpError::Io(err.message))?;
+    let resolved_home = home::prepare_codex_home(&launch.spec);
     let target_dir = request
         .target_workspace
         .as_deref()
@@ -46,13 +46,13 @@ pub(crate) async fn run_fork_native_session(
         .args(&trust_launch.args)
         .arg("app-server")
         .current_dir(target_dir);
-    home::apply_codex_env(&mut command, &settings, &resolved_home);
+    home::apply_codex_env(&mut command, &launch, &resolved_home);
 
     let process = JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?;
     let mut peer = Peer::new(process);
     let result = timeout(
         CODEX_FORK_TIMEOUT,
-        execute_codex_fork_rpc(&mut peer, &source_id, target_dir, &request, &settings),
+        execute_codex_fork_rpc(&mut peer, &source_id, target_dir, &request, &launch),
     )
     .await;
     peer.close().await;
@@ -71,7 +71,7 @@ async fn execute_codex_fork_rpc(
     source_id: &str,
     target_dir: &std::path::Path,
     request: &ForkNativeSessionRequest,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
     peer.call_within(
         "initialize",
@@ -136,7 +136,7 @@ async fn execute_codex_fork_rpc(
 
     Ok(ForkNativeSessionResult {
         native_session: new_thread_id,
-        continuation_identity: Some(home::continuation_identity(settings)),
+        continuation_identity: Some(home::continuation_identity(launch)),
         title,
     })
 }

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use pamu_agent_runtime::model::{
-    PermissionMode, ProviderSettings, StreamMessage, Thread, ThreadChange, ThreadEvent,
+    PermissionMode, ProviderLaunchSpec, StreamMessage, Thread, ThreadChange, ThreadEvent,
     ThreadSnapshot,
 };
 use uuid::Uuid;
@@ -26,7 +26,7 @@ fn stream_message_serializes_snapshot_and_event_variants() {
                 worktree_path: None,
                 worktree_branch: None,
                 execution_root_available: true,
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: "claude".into(),
                 instance_display_name: Some("Claude Code".into()),
                 instance_accent_color: None,

@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use pamu_provider_api::{ProviderAdapter, ResolvedProviderInstance, TurnInput};
+use pamu_provider_api::{
+    ProviderAdapter, ResolvedProviderInstance, ResolvedProviderLaunch, TurnInput,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -67,7 +69,7 @@ fn resolve_target_instance(
     let adapter = runtime
         .inner
         .providers
-        .get(resolved.runtime_settings.provider.as_str())
+        .get(resolved.runtime_launch.spec.provider.as_str())
         .cloned()
         .ok_or(RuntimeError::SessionOps(
             SessionOpsError::ProviderSwitchTargetUnavailable,
@@ -84,16 +86,17 @@ fn resolve_source_continuation_identity(runtime: &AgentRuntime, record: &Thread)
         && let Some(src_adapter) = runtime
             .inner
             .providers
-            .get(src_resolved.runtime_settings.provider.as_str())
-        && let Some(identity) = src_adapter.continuation_identity(&src_resolved.runtime_settings)
+            .get(src_resolved.runtime_launch.spec.provider.as_str())
+        && let Some(identity) = src_adapter.continuation_identity(&src_resolved.runtime_launch)
     {
         return Some(identity);
     }
+    let fallback_launch = ResolvedProviderLaunch::from_spec(record.provider.clone());
     runtime
         .inner
         .providers
         .get(record.provider.provider.as_str())
-        .and_then(|adapter| adapter.continuation_identity(&record.provider))
+        .and_then(|adapter| adapter.continuation_identity(&fallback_launch))
 }
 
 impl State {
@@ -136,9 +139,9 @@ fn compute_switch_plan(
     }
 
     let source_identity = resolve_source_continuation_identity(runtime, &record);
-    let target_identity = target_adapter.continuation_identity(&target_resolved.runtime_settings);
+    let target_identity = target_adapter.continuation_identity(&target_resolved.runtime_launch);
     let same_continuation_identity = record.provider.provider
-        == target_resolved.runtime_settings.provider
+        == target_resolved.runtime_launch.spec.provider
         && source_identity.is_some()
         && source_identity == target_identity
         && record.native_session.is_some();
@@ -157,7 +160,7 @@ fn compute_switch_plan(
             .store
             .with_reader_sync(|store| store.load_full_thread_for_export(thread_id))?;
         let catalog_key =
-            build_catalog_cache_key(&target_resolved.runtime_settings, &record.workspace);
+            build_catalog_cache_key(&target_resolved.runtime_launch, &record.workspace);
         let target_context_window = state
             .catalog_cache
             .lookup_model_context_window(&catalog_key, target_model_id)
@@ -296,7 +299,7 @@ impl AgentRuntime {
             from_instance_id: plan.record.instance_id,
             from_provider: plan.record.provider.provider,
             to_instance_id: target_resolved.instance_id,
-            to_provider: target_resolved.runtime_settings.provider,
+            to_provider: target_resolved.runtime_launch.spec.provider,
             strategy: plan.strategy,
             estimated_carried_turns: plan.payload.carried_turn_count,
             estimated_omitted_turns: plan.payload.omitted_turn_count,
@@ -334,7 +337,7 @@ impl AgentRuntime {
             target_instance_id: &target_resolved.instance_id,
             target_display_name: &target_resolved.display_name,
             target_accent_color: target_resolved.accent_color,
-            target_settings: &target_resolved.sanitized_settings,
+            target_settings: &target_resolved.sanitized_spec,
             target_model_id: target_model_id.as_deref(),
             target_reasoning_effort: target_effort.as_deref(),
             strategy: plan.strategy,
@@ -349,7 +352,7 @@ impl AgentRuntime {
             from_provider: &plan.record.provider.provider,
             from_model_id: plan.record.model_id.as_deref(),
             to_instance_id: &target_resolved.instance_id,
-            to_provider: &target_resolved.sanitized_settings.provider,
+            to_provider: &target_resolved.sanitized_spec.provider,
             to_model_id: target_model_id.as_deref(),
             strategy: plan.strategy,
             status: handoff_status,

@@ -5,7 +5,7 @@
 
 import type {
   CommandFailureCode,
-  ProviderSettings,
+  ProviderLaunchSpec,
   RebuildThreadWorktreeResult,
   Thread,
   ThreadWorktreeStrategy,
@@ -107,10 +107,10 @@ export type RebuildWorktreeOutcome =
       failureCode: CommandFailureCode | null;
     };
 
-// Resolves `ProviderSettings` from the hydrated desktop settings store for `instanceId`.
+// Resolves `ProviderLaunchSpec` from the hydrated desktop settings store for `instanceId`.
 function buildProviderSettingsForInstance(
   instanceId: string,
-): ProviderSettings {
+): ProviderLaunchSpec {
   const providerInstance =
     useSettingsStore.getState().settings.providerInstances[instanceId];
   if (providerInstance) {

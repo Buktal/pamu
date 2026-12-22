@@ -19,7 +19,7 @@ use pamu_adapter_support::{
 use pamu_platform::process;
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionOpError,
-    NativeSessionSummary, ProviderSettings,
+    NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 use crate::{env, locate};
@@ -32,17 +32,17 @@ pub(crate) async fn build_bridge_command(
     bridge: &Path,
     subcommand_flag: &str,
     workspace: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<tokio::process::Command, NativeSessionOpError> {
-    let paths = locate(bridge, settings)
+    let paths = locate(bridge, launch)
         .await
-        .map_err(NativeSessionOpError::Io)?;
+        .map_err(|err| NativeSessionOpError::Io(err.to_string()))?;
     let mut command = process::command(&paths.node);
     command.arg(bridge).arg(&paths.claude).arg(subcommand_flag);
     if let Some(dir) = workspace.filter(|p| p.is_dir()) {
         command.current_dir(dir);
     }
-    env::apply_claude_env(&mut command, settings);
+    env::apply_claude_env(&mut command, launch);
     Ok(command)
 }
 
@@ -50,9 +50,9 @@ pub(crate) async fn build_bridge_command(
 pub(super) async fn query_bridge_list_sessions(
     bridge: &Path,
     workspace: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<Vec<NativeSessionSummary>, NativeSessionOpError> {
-    let command = build_bridge_command(bridge, "--list-sessions", workspace, settings).await?;
+    let command = build_bridge_command(bridge, "--list-sessions", workspace, launch).await?;
     let payload = json!({
         "dir": workspace.map(|p| p.to_string_lossy().into_owned()),
         "limit": DEFAULT_SCAN_MAX_TOTAL,
@@ -105,10 +105,9 @@ pub(super) async fn query_bridge_read_history(
     bridge: &Path,
     native_session: &str,
     workspace: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let command =
-        build_bridge_command(bridge, "--read-session-history", workspace, settings).await?;
+    let command = build_bridge_command(bridge, "--read-session-history", workspace, launch).await?;
     let payload = json!({
         "nativeSession": native_session,
         "dir": workspace.map(|p| p.to_string_lossy().into_owned()),

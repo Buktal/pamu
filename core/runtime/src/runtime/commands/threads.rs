@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use pamu_provider_api::{ProviderAdapter, ProviderSettings, WorkspaceBinding};
+use pamu_provider_api::{ProviderAdapter, ProviderLaunchSpec, WorkspaceBinding};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -54,7 +54,7 @@ impl AgentRuntime {
     fn resolve_create_thread_execution_root(
         &self,
         adapter: &dyn ProviderAdapter,
-        provider: &ProviderSettings,
+        provider: &ProviderLaunchSpec,
         input: &CreateThread,
     ) -> Result<CreateThreadRootResolution, RuntimeError> {
         match adapter.workspace_binding(provider) {
@@ -126,7 +126,7 @@ impl AgentRuntime {
             .or_else(|| normalize_optional_non_empty(input.provider.instance_id.as_deref()));
 
         let ResolvedThreadInstance {
-            sanitized_settings: raw_provider,
+            sanitized_spec: raw_provider,
             instance_id,
             display_name: instance_display_name,
             accent_color: instance_accent_color,
@@ -135,11 +135,12 @@ impl AgentRuntime {
             .instance_resolver
             .resolve_for_create_thread(input.provider.clone(), requested_instance_id)?;
 
-        // Connection rules belong to each adapter: settings normalization failures surface as an invalid server URL, and the workspace follows local or remote semantics.
+        // Connection rules belong to each adapter: map typed `ProviderError` exhaustively so
+        // non-URL configuration errors surface as `ProviderInstanceInvalid` rather than `InvalidServerUrl`.
         let adapter = self.provider(&raw_provider.provider)?;
-        let mut provider = adapter
-            .normalize_settings(raw_provider)
-            .map_err(|_| RuntimeError::Core(crate::error::RuntimeCoreError::InvalidServerUrl))?;
+        let mut provider = adapter.normalize_settings(raw_provider).map_err(|err| {
+            RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
+        })?;
         let CreateThreadRootResolution {
             canonical_workspace,
             workspace,

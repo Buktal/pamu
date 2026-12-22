@@ -126,6 +126,29 @@ pub struct ExternalMcpHeaderEntry {
     pub secret_ref: Option<String>,
 }
 
+/// Shared persisted, secret-free remote endpoint definition reused by Streamable HTTP and SSE transports.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct ExternalMcpRemoteTransportConfig {
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<ExternalMcpHeaderEntry>,
+    #[serde(default)]
+    pub auth: ExternalMcpAuthConfig,
+}
+
+impl ExternalMcpRemoteTransportConfig {
+    /// Returns a copy with all opaque `secret_ref` handles stripped from headers and auth.
+    pub fn without_secret_refs(&self) -> Self {
+        Self {
+            url: self.url.clone(),
+            headers: strip_header_secret_refs(&self.headers),
+            auth: strip_auth_secret_ref(&self.auth),
+        }
+    }
+}
+
 /// Persisted, secret-free transport definition for one external MCP server.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -141,22 +164,8 @@ pub enum ExternalMcpTransportConfig {
         #[serde(default)]
         env: Vec<ProviderEnvVarEntry>,
     },
-    #[serde(rename_all = "camelCase")]
-    StreamableHttp {
-        url: String,
-        #[serde(default)]
-        headers: Vec<ExternalMcpHeaderEntry>,
-        #[serde(default)]
-        auth: ExternalMcpAuthConfig,
-    },
-    #[serde(rename_all = "camelCase")]
-    Sse {
-        url: String,
-        #[serde(default)]
-        headers: Vec<ExternalMcpHeaderEntry>,
-        #[serde(default)]
-        auth: ExternalMcpAuthConfig,
-    },
+    StreamableHttp(ExternalMcpRemoteTransportConfig),
+    Sse(ExternalMcpRemoteTransportConfig),
 }
 
 impl ExternalMcpTransportConfig {
@@ -164,8 +173,8 @@ impl ExternalMcpTransportConfig {
     pub const fn kind(&self) -> ExternalMcpTransportKind {
         match self {
             Self::Stdio { .. } => ExternalMcpTransportKind::Stdio,
-            Self::StreamableHttp { .. } => ExternalMcpTransportKind::StreamableHttp,
-            Self::Sse { .. } => ExternalMcpTransportKind::Sse,
+            Self::StreamableHttp(_) => ExternalMcpTransportKind::StreamableHttp,
+            Self::Sse(_) => ExternalMcpTransportKind::Sse,
         }
     }
 
@@ -195,16 +204,8 @@ impl ExternalMcpTransportConfig {
                     })
                     .collect(),
             },
-            Self::StreamableHttp { url, headers, auth } => Self::StreamableHttp {
-                url: url.clone(),
-                headers: strip_header_secret_refs(headers),
-                auth: strip_auth_secret_ref(auth),
-            },
-            Self::Sse { url, headers, auth } => Self::Sse {
-                url: url.clone(),
-                headers: strip_header_secret_refs(headers),
-                auth: strip_auth_secret_ref(auth),
-            },
+            Self::StreamableHttp(remote) => Self::StreamableHttp(remote.without_secret_refs()),
+            Self::Sse(remote) => Self::Sse(remote.without_secret_refs()),
         }
     }
 }
@@ -233,15 +234,15 @@ impl ExternalMcpServerConfig {
                     }
                 }
             }
-            ExternalMcpTransportConfig::StreamableHttp { headers, auth, .. }
-            | ExternalMcpTransportConfig::Sse { headers, auth, .. } => {
+            ExternalMcpTransportConfig::StreamableHttp(remote)
+            | ExternalMcpTransportConfig::Sse(remote) => {
                 if let ExternalMcpAuthConfig::Bearer {
                     token_secret_ref: Some(secret_ref),
-                } = auth
+                } = &remote.auth
                 {
                     refs.push(secret_ref.clone());
                 }
-                for entry in headers {
+                for entry in &remote.headers {
                     if let Some(secret_ref) = &entry.secret_ref {
                         refs.push(secret_ref.clone());
                     }
@@ -325,9 +326,9 @@ pub fn validate_external_mcp_config(config: &ExternalMcpServerConfig) -> Result<
             cwd,
             env,
         } => validate_stdio_transport(command, args, cwd.as_deref(), env),
-        ExternalMcpTransportConfig::StreamableHttp { url, headers, auth }
-        | ExternalMcpTransportConfig::Sse { url, headers, auth } => {
-            validate_remote_transport(url, headers, auth)
+        ExternalMcpTransportConfig::StreamableHttp(remote)
+        | ExternalMcpTransportConfig::Sse(remote) => {
+            validate_remote_transport(&remote.url, &remote.headers, &remote.auth)
         }
     }
 }

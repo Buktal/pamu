@@ -987,15 +987,17 @@ mod secrets_tests {
                 id: Some("locked-mcp".into()),
                 name: "Locked MCP".into(),
                 enabled: true,
-                transport: pamu_provider_api::ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com".into(),
-                    headers: Vec::new(),
-                    auth: pamu_provider_api::ExternalMcpAuthPatch::Bearer {
-                        token: pamu_provider_api::SecretFieldPatch::Set {
-                            value: "tok-cannot-write".into(),
+                transport: pamu_provider_api::ExternalMcpTransportInput::StreamableHttp(
+                    pamu_provider_api::ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com".into(),
+                        headers: Vec::new(),
+                        auth: pamu_provider_api::ExternalMcpAuthPatch::Bearer {
+                            token: pamu_provider_api::SecretFieldPatch::Set {
+                                value: "tok-cannot-write".into(),
+                            },
                         },
                     },
-                },
+                ),
             },
         )
         .unwrap_err();
@@ -1024,15 +1026,17 @@ mod secrets_tests {
                         id: "docs".to_string(),
                         name: "Docs".to_string(),
                         enabled: true,
-                        transport: pamu_provider_api::ExternalMcpTransportConfig::StreamableHttp {
-                            url: "https://mcp.example.com".to_string(),
-                            headers: Vec::new(),
-                            auth: pamu_provider_api::ExternalMcpAuthConfig::Bearer {
-                                token_secret_ref: Some(
-                                    "sec_0123456789abcdef0123456789abcdef".to_string(),
-                                ),
+                        transport: pamu_provider_api::ExternalMcpTransportConfig::StreamableHttp(
+                            pamu_provider_api::ExternalMcpRemoteTransportConfig {
+                                url: "https://mcp.example.com".to_string(),
+                                headers: Vec::new(),
+                                auth: pamu_provider_api::ExternalMcpAuthConfig::Bearer {
+                                    token_secret_ref: Some(
+                                        "sec_0123456789abcdef0123456789abcdef".to_string(),
+                                    ),
+                                },
                             },
-                        },
+                        ),
                     },
                 );
             })
@@ -1197,9 +1201,9 @@ mod external_mcp_store_tests {
     };
     use pamu_provider_api::{
         CreateExternalMcpServerInput, ExternalMcpAuthConfig, ExternalMcpAuthPatch,
-        ExternalMcpHeaderPatch, ExternalMcpResolver, ExternalMcpTransportConfig,
-        ExternalMcpTransportInput, HydratedExternalMcpTransport, ProviderEnvVarPatch,
-        SecretFieldPatch, UpdateExternalMcpServerInput,
+        ExternalMcpHeaderPatch, ExternalMcpRemoteTransportInput, ExternalMcpResolver,
+        ExternalMcpTransportConfig, ExternalMcpTransportInput, HydratedExternalMcpTransport,
+        ProviderEnvVarPatch, SecretFieldPatch, UpdateExternalMcpServerInput,
     };
 
     use super::super::{
@@ -1259,22 +1263,24 @@ mod external_mcp_store_tests {
                 id: Some("srv-overflow-65".into()),
                 name: "Overflow 65".into(),
                 enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com/overflow".into(),
-                    headers: vec![ExternalMcpHeaderPatch {
-                        name: "X-Overflow-Secret".into(),
-                        sensitive: true,
-                        value: None,
-                        secret: SecretFieldPatch::Set {
-                            value: "overflow-header-secret-value".into(),
-                        },
-                    }],
-                    auth: ExternalMcpAuthPatch::Bearer {
-                        token: SecretFieldPatch::Set {
-                            value: "overflow-bearer-secret-value".into(),
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com/overflow".into(),
+                        headers: vec![ExternalMcpHeaderPatch {
+                            name: "X-Overflow-Secret".into(),
+                            sensitive: true,
+                            value: None,
+                            secret: Some(SecretFieldPatch::Set {
+                                value: "overflow-header-secret-value".into(),
+                            }),
+                        }],
+                        auth: ExternalMcpAuthPatch::Bearer {
+                            token: SecretFieldPatch::Set {
+                                value: "overflow-bearer-secret-value".into(),
+                            },
                         },
                     },
-                },
+                ),
             },
         )
         .unwrap_err();
@@ -1304,30 +1310,32 @@ mod external_mcp_store_tests {
                 id: Some("corp-remote".into()),
                 name: "Corp Remote".into(),
                 enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.corp.local/v1".into(),
-                    headers: vec![
-                        ExternalMcpHeaderPatch {
-                            name: "X-Api-Key".into(),
-                            sensitive: true,
-                            value: None,
-                            secret: SecretFieldPatch::Set {
-                                value: "secret-header-alpha-9911".into(),
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.corp.local/v1".into(),
+                        headers: vec![
+                            ExternalMcpHeaderPatch {
+                                name: "X-Api-Key".into(),
+                                sensitive: true,
+                                value: None,
+                                secret: Some(SecretFieldPatch::Set {
+                                    value: "secret-header-alpha-9911".into(),
+                                }),
+                            },
+                            ExternalMcpHeaderPatch {
+                                name: "X-Env".into(),
+                                sensitive: false,
+                                value: Some("prod".into()),
+                                secret: Some(SecretFieldPatch::Keep),
+                            },
+                        ],
+                        auth: ExternalMcpAuthPatch::Bearer {
+                            token: SecretFieldPatch::Set {
+                                value: "secret-bearer-beta-8822".into(),
                             },
                         },
-                        ExternalMcpHeaderPatch {
-                            name: "X-Env".into(),
-                            sensitive: false,
-                            value: Some("prod".into()),
-                            secret: SecretFieldPatch::Keep,
-                        },
-                    ],
-                    auth: ExternalMcpAuthPatch::Bearer {
-                        token: SecretFieldPatch::Set {
-                            value: "secret-bearer-beta-8822".into(),
-                        },
                     },
-                },
+                ),
             },
         )
         .unwrap();
@@ -1344,14 +1352,14 @@ mod external_mcp_store_tests {
         let resolver = DesktopExternalMcpResolver::new_ready(settings.clone(), secrets.clone());
         let resolved = resolver.resolve_for_connection("corp-remote").unwrap();
         match &resolved.transport {
-            HydratedExternalMcpTransport::StreamableHttp {
-                headers,
-                bearer_token,
-                ..
-            } => {
-                assert_eq!(bearer_token.as_deref(), Some("secret-bearer-beta-8822"));
+            HydratedExternalMcpTransport::StreamableHttp(remote) => {
+                assert_eq!(
+                    remote.bearer_token.as_deref(),
+                    Some("secret-bearer-beta-8822")
+                );
                 assert!(
-                    headers
+                    remote
+                        .headers
                         .iter()
                         .any(|(k, v)| k == "X-Api-Key" && v == "secret-header-alpha-9911")
                 );
@@ -1424,12 +1432,13 @@ mod external_mcp_store_tests {
         // Verify cloned auth config retained Bearer shape before deletion.
         assert!(matches!(
             cloned.transport,
-            ExternalMcpTransportConfig::StreamableHttp {
-                auth: ExternalMcpAuthConfig::Bearer {
-                    token_secret_ref: Some(_)
-                },
-                ..
-            }
+            ExternalMcpTransportConfig::StreamableHttp(ref remote)
+                if matches!(
+                    remote.auth,
+                    ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: Some(_)
+                    }
+                )
         ));
 
         // Unimplemented OAuth2 MCP auth fails closed on write rather than silently dropping credentials.
@@ -1440,16 +1449,18 @@ mod external_mcp_store_tests {
                 id: Some("oauth-unsupported".into()),
                 name: "OAuth Unsupported".into(),
                 enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com/oauth".into(),
-                    headers: vec![],
-                    auth: ExternalMcpAuthPatch::OAuth2 {
-                        client_id: Some("cid".into()),
-                        authorization_url: Some("https://auth.example.com/authorize".into()),
-                        token_url: Some("https://auth.example.com/token".into()),
-                        scopes: vec!["read".into()],
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com/oauth".into(),
+                        headers: vec![],
+                        auth: ExternalMcpAuthPatch::OAuth2 {
+                            client_id: Some("cid".into()),
+                            authorization_url: Some("https://auth.example.com/authorize".into()),
+                            token_url: Some("https://auth.example.com/token".into()),
+                            scopes: vec!["read".into()],
+                        },
                     },
-                },
+                ),
             },
         )
         .unwrap_err();
@@ -1473,22 +1484,24 @@ mod external_mcp_store_tests {
                 id: Some("broken-http".into()),
                 name: "Broken HTTP".into(),
                 enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com/v1".into(),
-                    headers: vec![ExternalMcpHeaderPatch {
-                        name: "X-Api-Key".into(),
-                        sensitive: true,
-                        value: None,
-                        secret: SecretFieldPatch::Set {
-                            value: "http-hdr-secret-999".into(),
-                        },
-                    }],
-                    auth: ExternalMcpAuthPatch::Bearer {
-                        token: SecretFieldPatch::Set {
-                            value: "http-bearer-secret-888".into(),
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com/v1".into(),
+                        headers: vec![ExternalMcpHeaderPatch {
+                            name: "X-Api-Key".into(),
+                            sensitive: true,
+                            value: None,
+                            secret: Some(SecretFieldPatch::Set {
+                                value: "http-hdr-secret-999".into(),
+                            }),
+                        }],
+                        auth: ExternalMcpAuthPatch::Bearer {
+                            token: SecretFieldPatch::Set {
+                                value: "http-bearer-secret-888".into(),
+                            },
                         },
                     },
-                },
+                ),
             },
         )
         .unwrap();
@@ -1531,8 +1544,8 @@ mod external_mcp_store_tests {
 
         // 2. Delete only header secret from HTTP MCP -> fail closed naming header.
         let hdr_ref = match &http.transport {
-            ExternalMcpTransportConfig::StreamableHttp { headers, .. } => {
-                headers[0].secret_ref.clone().unwrap()
+            ExternalMcpTransportConfig::StreamableHttp(remote) => {
+                remote.headers[0].secret_ref.clone().unwrap()
             }
             _ => unreachable!(),
         };
