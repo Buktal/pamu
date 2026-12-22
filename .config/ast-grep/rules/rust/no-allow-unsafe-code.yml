@@ -11,7 +11,6 @@ ignores:
   - "apps/desktop/src-tauri/src/lifecycle/startup.rs"
   - "apps/desktop/src-tauri/src/lifecycle/tests.rs"
   - "core/platform/src/process_tree.rs"
-  - "core/adapters/support/src/tests.rs"
   - "core/runtime/src/terminal/scrollback.rs"
 rule:
   any:

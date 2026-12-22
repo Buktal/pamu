@@ -72,7 +72,7 @@ export function checkCargoGraph(packages, violations) {
           target !== "pamu-provider-api" &&
           target !== "pamu-platform") ||
         (pkg === "pamu-agent-runtime" &&
-          (/^pamu(?:-adapters)?$/.test(target) || isConcreteAdapter(target))) ||
+          /^pamu(?:-adapters|-adapter-.+)?$/.test(target)) ||
         (isConcreteAdapter(pkg) &&
           isConcreteAdapter(target) &&
           `${pkg}>${target}` !== "pamu-adapter-antigravity>pamu-adapter-acp");

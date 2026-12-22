@@ -343,7 +343,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --lib -p pamu-provider-api -p pamu-adapter-support -p pamu -- --skip export_contracts
+          cargo test --locked --lib -p pamu-platform -p pamu-provider-api -p pamu-adapter-support -p pamu -- --skip export_contracts
           cargo test --locked --lib -p pamu-agent-runtime -- terminal:: workspace:: workspace_files:: worktrees:: checkpoints:: support::
 
   ci-gate:

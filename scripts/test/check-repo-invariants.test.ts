@@ -38,16 +38,20 @@ function writeFixture(
 // Builds a valid baseline Cargo workspace package list matching Pamu's architecture.
 function validCargoPackages() {
   return [
+    { name: "pamu-platform", dependencies: [] },
     { name: "pamu-provider-api", dependencies: [] },
     {
       name: "pamu-adapter-support",
-      dependencies: [{ name: "pamu-provider-api", kind: null }],
+      dependencies: [
+        { name: "pamu-platform", kind: null },
+        { name: "pamu-provider-api", kind: null },
+      ],
     },
     {
       name: "pamu-agent-runtime",
       dependencies: [
+        { name: "pamu-platform", kind: null },
         { name: "pamu-provider-api", kind: null },
-        { name: "pamu-adapter-support", kind: null },
       ],
     },
     {
@@ -92,6 +96,7 @@ function validCargoPackages() {
     {
       name: "pamu",
       dependencies: [
+        { name: "pamu-platform", kind: null },
         { name: "pamu-agent-runtime", kind: null },
         { name: "pamu-adapters", kind: null },
       ],
@@ -222,30 +227,64 @@ describe("check-repo-invariants.mjs", () => {
     expect(cleanOut).toEqual([]);
 
     const broken = validCargoPackages();
-    // 1. provider-api cannot depend on any workspace crate.
-    broken[0]?.dependencies.push({ name: "pamu-adapter-support", kind: null });
-    // 2. adapter-support can only depend on provider-api.
-    broken[1]?.dependencies.push({ name: "pamu-agent-runtime", kind: null });
-    // 3. runtime cannot transitively depend on an adapter via an intermediate helper crate.
+    const pkgByName = (name: string) => {
+      const pkg = broken.find((entry) => entry.name === name);
+      if (!pkg) throw new Error(`Missing fixture package: ${name}`);
+      return pkg;
+    };
+    // 1. platform and provider-api cannot depend on any workspace crate.
+    pkgByName("pamu-platform").dependencies.push({
+      name: "pamu-provider-api",
+      kind: null,
+    });
+    pkgByName("pamu-provider-api").dependencies.push({
+      name: "pamu-adapter-support",
+      kind: null,
+    });
+    // 2. adapter-support can only depend on provider-api and platform.
+    pkgByName("pamu-adapter-support").dependencies.push({
+      name: "pamu-agent-runtime",
+      kind: null,
+    });
+    // 3. runtime cannot depend on adapter-support or transitively on a concrete adapter.
+    pkgByName("pamu-agent-runtime").dependencies.push({
+      name: "pamu-adapter-support",
+      kind: null,
+    });
     broken.push({
       name: "pamu-helper",
       dependencies: [{ name: "pamu-adapter-claude", kind: null }],
     });
-    broken[2]?.dependencies.push({ name: "pamu-helper", kind: null });
+    pkgByName("pamu-agent-runtime").dependencies.push({
+      name: "pamu-helper",
+      kind: null,
+    });
     // 4. sibling adapters cannot depend on each other (except antigravity -> acp).
-    broken[6]?.dependencies.push({ name: "pamu-adapter-acp", kind: null });
+    pkgByName("pamu-adapter-claude").dependencies.push({
+      name: "pamu-adapter-acp",
+      kind: null,
+    });
     // 5. pamu-runtime-testing is dev-only.
-    broken[8]?.dependencies.push({ name: "pamu-runtime-testing", kind: null });
+    pkgByName("pamu").dependencies.push({
+      name: "pamu-runtime-testing",
+      kind: null,
+    });
     // 6. xtask cannot be depended on by any crate.
-    broken[8]?.dependencies.push({ name: "xtask", kind: null });
+    pkgByName("pamu").dependencies.push({ name: "xtask", kind: null });
 
     const out: string[] = [];
     checkCargoGraph(broken, out);
+    expect(
+      out.some((v) => v.includes("pamu-platform -> pamu-provider-api")),
+    ).toBe(true);
     expect(
       out.some((v) => v.includes("pamu-provider-api -> pamu-adapter-support")),
     ).toBe(true);
     expect(
       out.some((v) => v.includes("pamu-adapter-support -> pamu-agent-runtime")),
+    ).toBe(true);
+    expect(
+      out.some((v) => v.includes("pamu-agent-runtime -> pamu-adapter-support")),
     ).toBe(true);
     expect(
       out.some((v) => v.includes("pamu-agent-runtime -> pamu-adapter-claude")),

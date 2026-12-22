@@ -172,18 +172,19 @@ pub fn remove_dir_with_transient_retry(dir: &Path) -> io::Result<()> {
 
 /// Classifies transient directory-removal errors eligible for retry.
 fn is_retryable_rmdir_error(error: &io::Error) -> bool {
-    if error.kind() == ErrorKind::PermissionDenied {
-        return true;
-    }
+    let common = error.kind() == ErrorKind::PermissionDenied;
     #[cfg(windows)]
     {
-        matches!(
-            error.raw_os_error(),
-            Some(WIN_ERROR_ACCESS_DENIED | WIN_ERROR_SHARING_VIOLATION | WIN_ERROR_DIR_NOT_EMPTY)
-        )
+        common
+            || matches!(
+                error.raw_os_error(),
+                Some(
+                    WIN_ERROR_ACCESS_DENIED | WIN_ERROR_SHARING_VIOLATION | WIN_ERROR_DIR_NOT_EMPTY
+                )
+            )
     }
     #[cfg(not(windows))]
     {
-        false
+        common
     }
 }

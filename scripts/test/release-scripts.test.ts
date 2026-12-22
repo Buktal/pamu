@@ -1643,6 +1643,7 @@ describe("workflows, packaging config, and release docs invariants", () => {
       (step) => step.run?.includes("cargo test --locked --lib"),
     );
     expect(platformTestsStep?.if).toBeUndefined();
+    expect(platformTestsStep?.run).toContain("pamu-platform");
     expect(platformTestsStep?.run).toContain("pamu-provider-api");
     expect(platformTestsStep?.run).toContain("pamu-adapter-support");
     expect(platformTestsStep?.run).toContain("pamu-agent-runtime");
