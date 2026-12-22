@@ -22,8 +22,5 @@
     {
       "path": "./scripts"
     }
-  ],
-  "compilerOptions": {
-    "outDir": ".moon/cache/types"
-  }
+  ]
 }

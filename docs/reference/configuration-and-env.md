@@ -17,7 +17,6 @@
 
 | 变量                       | 取值                        | 作用                                                         |
 | -------------------------- | --------------------------- | ------------------------------------------------------------ |
-| `PAMU_CI_NO_NEXTEST`       | `1`                         | 在 `scripts/check-ci.mjs` 中禁用 `cargo nextest`             |
 | `PAMU_ENABLE_WINDOWS_SIGN` | 未设 / `""` / `"0"` / `"1"` | 开启 Windows Authenticode 签名与校验（非法值 fail-closed）   |
 | `PAMU_ENABLE_MAC_SIGN`     | 未设 / `""` / `"0"` / `"1"` | 开启 macOS 签名、公证与 `stapler` 校验（非法值 fail-closed） |
 

@@ -1,7 +1,7 @@
 /**
  * Regression invariants for `mise.toml` single-source tool version locks, `.moon/` workspace
  * orchestration, removal of legacy hand-written scheduling scripts and `dorny/paths-filter`,
- * and live Moon affected-graph propagation from any adapter crate to `pamu-adapters` and `pamu`.
+ * and live Moon affected-task coverage across adapters, configs, contracts, and docs.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -44,7 +44,7 @@ function queryMoonAffected(changedFiles: string[]): {
 }
 
 describe("mise + moon toolchain lock and task orchestration invariants", () => {
-  test("mise.toml pins all required tools and aligns Rust channel with rust-toolchain.toml", () => {
+  test("mise.toml pins all required tools and aligns with rust-toolchain.toml, ci.Dockerfile, and install-git-cliff action", () => {
     const miseToml = parseToml(
       readFileSync(join(REPO_ROOT, "mise.toml"), "utf8"),
     ) as { tools?: Record<string, unknown> };
@@ -77,6 +77,13 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       typeof miseRust === "string" ? miseRust : miseRust.version;
     expect(miseRustVersion).toBe(rustToolchain.toolchain?.channel);
 
+    const installGitCliff = readFileSync(
+      join(REPO_ROOT, ".github", "actions", "install-git-cliff", "action.yml"),
+      "utf8",
+    );
+    const gitCliffMatch = installGitCliff.match(/GIT_CLIFF_VERSION="([^"]+)"/);
+    expect(gitCliffMatch?.[1]).toBe(String(tools["git-cliff"]));
+
     const dockerfile = readFileSync(
       join(REPO_ROOT, "docker", "ci.Dockerfile"),
       "utf8",
@@ -86,7 +93,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(dockerfile).not.toContain("ARG NEXTEST_VERSION=");
   });
 
-  test("legacy scheduling scripts, dorny/paths-filter, and tauri.conf.json cwd ../../.. are completely removed", () => {
+  test("legacy scheduling scripts, dorny/paths-filter, routeOutDirToCache, and tauri.conf.json cwd ../../.. are removed", () => {
     for (const removed of [
       "scripts/check-ci.mjs",
       "scripts/check-changed.mjs",
@@ -129,10 +136,10 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       };
     };
     expect(moonToolchains.typescript?.syncProjectReferences).toBe(true);
-    expect(moonToolchains.typescript?.routeOutDirToCache).toBe(true);
+    expect(moonToolchains.typescript?.routeOutDirToCache).toBe(false);
   });
 
-  test("moon affected graph propagates any adapter crate or claude-bridge edit to pamu-adapters and pamu while keeping docs edits Rust-free", () => {
+  test("moon affected tasks cover every adapter crate, claude-bridge, root configs, contracts, and docs without gaps", () => {
     for (const adapterFile of [
       "core/adapters/codex/src/lib.rs",
       "core/adapters/acp/src/lib.rs",
@@ -141,27 +148,58 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "core/adapters/pi/src/lib.rs",
     ]) {
       const affected = queryMoonAffected([adapterFile]);
-      expect(affected.projects).toContain("pamu-adapters");
-      expect(affected.projects).toContain("pamu");
+      expect(affected.tasks).toContain("workspace:rust-fmt");
       expect(affected.tasks).toContain("workspace:rust-clippy");
       expect(affected.tasks).toContain("workspace:rust-test");
+      expect(affected.tasks).toContain("scripts:test");
     }
 
     const bridgeAffected = queryMoonAffected([
       "packages/claude-bridge/src/index.ts",
     ]);
-    expect(bridgeAffected.projects).toContain("claude-bridge");
-    expect(bridgeAffected.projects).toContain("pamu-adapter-claude");
-    expect(bridgeAffected.projects).toContain("pamu-adapters");
-    expect(bridgeAffected.projects).toContain("pamu");
     expect(bridgeAffected.tasks).toContain("claude-bridge:build");
+    expect(bridgeAffected.tasks).toContain("claude-bridge:test");
+    expect(bridgeAffected.tasks).toContain("workspace:rust-clippy");
     expect(bridgeAffected.tasks).toContain("workspace:rust-test");
+
+    // Root and CI config edits must never slip past Moon affected detection.
+    const moonCfg = queryMoonAffected(["moon.yml"]);
+    expect(moonCfg.tasks).toContain("workspace:lint");
+    expect(moonCfg.tasks).toContain("workspace:workflow-lint");
+    expect(moonCfg.tasks).toContain("workspace:rust-clippy");
+    expect(moonCfg.tasks).toContain("scripts:test");
+
+    const dockerfileAffected = queryMoonAffected(["docker/ci.Dockerfile"]);
+    expect(dockerfileAffected.tasks).toContain("workspace:workflow-lint");
+    expect(dockerfileAffected.tasks).toContain("workspace:rust-clippy");
+    expect(dockerfileAffected.tasks).toContain("workspace:rust-test");
+    expect(dockerfileAffected.tasks).toContain("scripts:test");
+
+    for (const repoCfg of [
+      "lefthook.yml",
+      "commitlint.config.mjs",
+      "apps/desktop/components.json",
+    ]) {
+      const affected = queryMoonAffected([repoCfg]);
+      expect(affected.tasks).toContain("workspace:lint");
+      expect(affected.tasks).toContain("scripts:test");
+    }
+
+    // Docs and reference-sync inputs must invalidate both `docs-test` and `scripts:test`.
+    for (const docsInput of [
+      "packages/contracts/constants.ts",
+      "scripts/test/markdown-ast.ts",
+    ]) {
+      const affected = queryMoonAffected([docsInput]);
+      expect(affected.tasks).toContain("workspace:docs-test");
+      expect(affected.tasks).toContain("scripts:test");
+    }
 
     const docsAffected = queryMoonAffected(["docs/README.md"]);
     expect(docsAffected.tasks).toContain("workspace:lint");
     expect(docsAffected.tasks).toContain("workspace:docs-test");
+    expect(docsAffected.tasks).toContain("scripts:test");
     expect(docsAffected.tasks).not.toContain("workspace:rust-test");
     expect(docsAffected.tasks).not.toContain("workspace:rust-clippy");
-    expect(docsAffected.tasks).not.toContain("scripts:test");
   });
 });

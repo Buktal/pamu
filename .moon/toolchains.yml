@@ -1,8 +1,9 @@
 $schema: "./cache/schemas/toolchains.json"
 
 # Tool versions are locked in `mise.toml` and `rust-toolchain.toml` (single source of truth).
-# Moon toolchains provide workspace graph inference, lockfile hashing, and tsconfig syncing
-# without downloading duplicate runtimes via proto.
+# Moon toolchains provide workspace graph inference, lockfile hashing, and tsconfig reference syncing
+# without downloading duplicate runtimes via proto. `routeOutDirToCache` stays disabled because
+# `@pamu/tsconfig/base.json` already routes declarations and buildinfo to `${configDir}/.cache/tsc`.
 
 javascript:
   packageManager: "bun"
@@ -17,7 +18,7 @@ typescript:
   rootConfigFileName: "tsconfig.json"
   projectConfigFileName: "tsconfig.json"
   syncProjectReferences: true
-  routeOutDirToCache: true
+  routeOutDirToCache: false
   createMissingConfig: false
 
 rust:

@@ -41,6 +41,7 @@ tasks:
       - "dist"
     options:
       runFromWorkspaceRoot: true
+      runInCI: false
       inferInputs: false
 
   test:

@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..", "..");
@@ -99,43 +100,28 @@ export function generateReleaseNotes({
   return result.stdout;
 }
 
-// Parses CLI flags (`--tag`, `--output`, `--repo`, `--config`).
-function parseArgs(argv) {
-  const options = {
-    tag: "",
-    outputPath: null,
-    repoDir: REPO_ROOT,
-    configPath: DEFAULT_CLIFF_CONFIG,
-  };
-  for (let i = 0; i < argv.length; i += 1) {
-    const flag = argv[i];
-    const value = argv[i + 1];
-    if (flag === "--tag" && value) {
-      options.tag = value;
-      i += 1;
-    } else if (flag === "--output" && value) {
-      options.outputPath = value;
-      i += 1;
-    } else if (flag === "--repo" && value) {
-      options.repoDir = value;
-      i += 1;
-    } else if (flag === "--config" && value) {
-      options.configPath = value;
-      i += 1;
-    } else {
-      throw new Error(`Unknown or incomplete argument: ${flag}`);
-    }
-  }
-  return options;
-}
-
 if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  const options = parseArgs(process.argv.slice(2));
-  const markdown = generateReleaseNotes(options);
-  if (!options.outputPath) {
+  const { values } = parseArgs({
+    args: process.argv.slice(2),
+    strict: true,
+    allowPositionals: false,
+    options: {
+      tag: { type: "string" },
+      output: { type: "string" },
+      repo: { type: "string" },
+      config: { type: "string" },
+    },
+  });
+  const markdown = generateReleaseNotes({
+    tag: values.tag,
+    outputPath: values.output ?? null,
+    repoDir: values.repo ?? REPO_ROOT,
+    configPath: values.config ?? DEFAULT_CLIFF_CONFIG,
+  });
+  if (!values.output) {
     process.stdout.write(markdown);
   }
 }

@@ -71,13 +71,22 @@ jobs:
             diff_range="${base_sha}..${HEAD_SHA}"
           fi
 
-          affected_json="$(git diff --name-only "$diff_range" | moon query affected --downstream deep)"
-          echo "$affected_json" | node -e '
+          changed_files="$(git diff --name-only "$diff_range")"
+          affected_json="$(printf '%s\n' "$changed_files" | moon query affected --downstream deep)"
+          printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" RESOLVED_BASE_SHA="$base_sha" node -e '
             const fs = require("node:fs");
             const data = JSON.parse(fs.readFileSync(0, "utf8"));
             const tasks = new Set(Object.keys(data.tasks || {}));
+            const changed = (process.env.CHANGED_FILES || "")
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean);
             const hasAny = (list) => list.some((t) => tasks.has(t));
-            const frontendTasks = [
+            const isDocsOnlyFile = (f) =>
+              f.startsWith("docs/") || f.endsWith(".md") || f === "cliff.toml";
+            const allDocsOnly = changed.length > 0 && changed.every(isDocsOnlyFile);
+
+            const coreFrontendTasks = [
               "workspace:check-design",
               "workspace:check-structure",
               "workspace:check-contracts",
@@ -86,21 +95,34 @@ jobs:
               "claude-bridge:test",
               "desktop:build",
               "desktop:test",
-              "scripts:test",
             ];
             const rustLintTasks = ["workspace:rust-fmt", "workspace:rust-clippy"];
             const rustTestTasks = ["workspace:rust-test", "workspace:contracts-check"];
+
+            const workflowLint = tasks.has("workspace:workflow-lint");
+            const docs = tasks.has("workspace:docs-test");
+            const rustLint = hasAny(rustLintTasks);
+            const rustTest = hasAny(rustTestTasks);
+            let frontend =
+              hasAny(coreFrontendTasks) ||
+              ((tasks.has("workspace:lint") || tasks.has("scripts:test")) && !allDocsOnly);
+
+            // Fail-safe: never allow a non-empty diff to skip all verification jobs.
+            if (changed.length > 0 && !workflowLint && !docs && !frontend && !rustLint && !rustTest) {
+              frontend = true;
+            }
+
             const out = [
               `base_sha=${process.env.RESOLVED_BASE_SHA}`,
-              `workflow_lint=${tasks.has("workspace:workflow-lint")}`,
-              `docs=${tasks.has("workspace:docs-test")}`,
-              `frontend=${hasAny(frontendTasks)}`,
-              `rust_lint=${hasAny(rustLintTasks)}`,
-              `rust_test=${hasAny(rustTestTasks)}`,
+              `workflow_lint=${workflowLint}`,
+              `docs=${docs}`,
+              `frontend=${frontend}`,
+              `rust_lint=${rustLint}`,
+              `rust_test=${rustTest}`,
             ];
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `${out.join("\n")}\n`);
             console.log("Affected moon tasks:", [...tasks].sort());
-          ' RESOLVED_BASE_SHA="$base_sha"
+          '
 
   workflow-lint:
     name: Workflow Syntax & Security
@@ -257,15 +279,6 @@ jobs:
         with:
           version: "2026.12.15"
           install_args: "moon"
-      - name: Restore Bun package cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v1-${{ runner.os }}-
-      - name: Install JavaScript dependencies
-        run: bun install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-rust-lint-v3
@@ -318,11 +331,16 @@ jobs:
         id: nextest
         continue-on-error: true
         run: moon run workspace:rust-test
-      - name: Verify generated TypeScript contracts are clean via moon
+      - name: Verify generated TypeScript contracts are clean
         id: contracts
         if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         continue-on-error: true
-        run: moon run workspace:contracts-check
+        run: |
+          if [[ -n "$(git status --porcelain -- 'packages/contracts/*.ts')" ]]; then
+            git status --short -- 'packages/contracts/*.ts'
+            git diff -- 'packages/contracts/*.ts'
+            exit 1
+          fi
       - name: Summarize Rust test checks
         if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         run: |

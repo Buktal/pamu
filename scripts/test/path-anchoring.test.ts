@@ -181,11 +181,12 @@ function isProductionRustFile(relPosixPath: string): boolean {
   return true;
 }
 
-// Inspects a tsconfig JSON file and reports any `../` traversal inside extends, cache outputs, or paths.
+// Inspects a tsconfig JSON file and reports any `../` traversal inside extends, cache outputs, outDir, or paths.
 function findTsconfigParentTraversal(jsonText: string): string[] {
   const parsed = JSON.parse(jsonText) as {
     extends?: string | string[];
     compilerOptions?: {
+      outDir?: unknown;
       declarationDir?: unknown;
       tsBuildInfoFile?: unknown;
       paths?: Record<string, unknown>;
@@ -212,6 +213,7 @@ function findTsconfigParentTraversal(jsonText: string): string[] {
 
   const opts = parsed.compilerOptions;
   if (opts) {
+    checkValue("compilerOptions.outDir", opts.outDir);
     checkValue("compilerOptions.declarationDir", opts.declarationDir);
     checkValue("compilerOptions.tsBuildInfoFile", opts.tsBuildInfoFile);
     if (opts.paths && typeof opts.paths === "object") {
@@ -345,6 +347,7 @@ describe("Single-source path anchoring invariants", () => {
     const badTsconfig = JSON.stringify({
       extends: "../tsconfig.base.json",
       compilerOptions: {
+        outDir: "../../.moon/cache/types/apps/desktop",
         declarationDir: "../.cache/tsc/dts",
         tsBuildInfoFile: "../../node_modules/.cache/tsc/app.tsbuildinfo",
         paths: {
@@ -355,6 +358,7 @@ describe("Single-source path anchoring invariants", () => {
     });
     expect(findTsconfigParentTraversal(badTsconfig)).toEqual([
       'extends: "../tsconfig.base.json"',
+      'compilerOptions.outDir: "../../.moon/cache/types/apps/desktop"',
       'compilerOptions.declarationDir: "../.cache/tsc/dts"',
       'compilerOptions.tsBuildInfoFile: "../../node_modules/.cache/tsc/app.tsbuildinfo"',
       'compilerOptions.paths["@pamu/contracts"]: "../../packages/contracts/index.ts"',

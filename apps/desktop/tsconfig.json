@@ -6,8 +6,7 @@
     "paths": {
       "@/*": ["./ui/*"]
     },
-    "jsx": "react-jsx",
-    "outDir": "../../.moon/cache/types/apps/desktop"
+    "jsx": "react-jsx"
   },
   "references": [
     {

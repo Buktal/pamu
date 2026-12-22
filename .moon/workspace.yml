@@ -9,22 +9,6 @@ projects:
   contracts: "packages/contracts"
   tsconfig: "packages/tsconfig"
   scripts: "scripts"
-  # Rust workspace crates tracked in the project graph so crate edits propagate
-  # through Cargo dependencies to `pamu-adapters` and `pamu`, while Cargo
-  # commands run aggregated on `workspace` with a Cargo mutex to prevent lock contention.
-  pamu: "apps/desktop/src-tauri"
-  pamu-provider-api: "core/provider-api"
-  pamu-agent-runtime: "core/runtime"
-  pamu-runtime-testing: "core/testing"
-  pamu-adapter-support: "core/adapters/support"
-  pamu-adapter-acp: "core/adapters/acp"
-  pamu-adapter-antigravity: "core/adapters/antigravity"
-  pamu-adapter-claude: "core/adapters/claude"
-  pamu-adapter-codex: "core/adapters/codex"
-  pamu-adapter-opencode: "core/adapters/opencode"
-  pamu-adapter-pi: "core/adapters/pi"
-  pamu-adapters: "core/adapters/registry"
-  xtask: "xtask"
 
 vcs:
   client: "git"

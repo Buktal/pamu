@@ -1,9 +1,4 @@
 {
   "extends": "@pamu/tsconfig/base.json",
-  "include": [
-    "./*.ts"
-  ],
-  "compilerOptions": {
-    "outDir": "../../.moon/cache/types/packages/contracts"
-  }
+  "include": ["./*.ts"]
 }
