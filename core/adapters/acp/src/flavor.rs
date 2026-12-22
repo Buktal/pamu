@@ -147,31 +147,20 @@ pub fn negotiate_initialize_capabilities(
     let list_native_sessions =
         baseline.list_native_sessions || (agent_caps.session_capabilities.list.is_some() && resume);
     let ext_subagents = extract_acp_subagent_caps(agent_caps);
-    ProviderCapabilities {
-        text_streaming: true,
-        tool_progress: baseline.tool_progress,
-        interrupt: true,
-        approval: true,
-        question: baseline.question,
-        resume,
-        image_inline,
-        pdf_inline: false,
-        max_inline_attachment_bytes: image_inline.then_some(ACP_MAX_INLINE_IMAGE_BYTES),
-        max_inline_total_bytes: image_inline.then_some(ACP_MAX_INLINE_TOTAL_BYTES),
-        model_catalog: baseline.model_catalog,
-        slash_commands: baseline.slash_commands,
-        hot_switch_model: baseline.hot_switch_model,
-        hot_switch_permission: baseline.hot_switch_permission,
-        compact: baseline.compact,
-        compact_custom_instructions: baseline.compact_custom_instructions,
-        fork_session,
-        fork_at_turn: baseline.fork_at_turn,
-        list_native_sessions,
-        subagents: baseline.subagents || ext_subagents,
-        subagent_cancel: false,
-        context_usage: baseline.context_usage,
-        dynamic_capabilities: baseline.dynamic_capabilities,
-    }
+    baseline.with_overrides(|caps| {
+        caps.text_streaming = true;
+        caps.interrupt = true;
+        caps.approval = true;
+        caps.resume = resume;
+        caps.image_inline = image_inline;
+        caps.pdf_inline = false;
+        caps.max_inline_attachment_bytes = image_inline.then_some(ACP_MAX_INLINE_IMAGE_BYTES);
+        caps.max_inline_total_bytes = image_inline.then_some(ACP_MAX_INLINE_TOTAL_BYTES);
+        caps.fork_session = fork_session;
+        caps.list_native_sessions = list_native_sessions;
+        caps.subagents = baseline.subagents || ext_subagents;
+        caps.subagent_cancel = false;
+    })
 }
 
 /// Refines negotiated ACP capabilities using advertised native slash commands from `AvailableCommandsUpdate`.

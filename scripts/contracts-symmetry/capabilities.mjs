@@ -1,7 +1,8 @@
 /**
  * Verifies single-source integrity for provider capability baselines and default driver accent colors
- * across Rust (`core/provider-api/src/instances/mod.rs` and `core/provider-api/src/adapter.rs`),
- * desktop UI production code, and Rust adapter, runtime, and host crates.
+ * across desktop UI production code (`apps/desktop/ui/`). Rust capability literal integrity is enforced
+ * at compile time via `#[non_exhaustive]` on `ProviderCapabilities`, and hardcoded Rust
+ * `ProviderAccentColor::<Variant>` references are enforced via `ast-grep`.
  *
  * Mirrored Rust sources:
  * - `ProviderCapabilities` field keys: `core/provider-api/src/adapter.rs`
@@ -13,17 +14,11 @@ import ts from "typescript";
 
 import {
   DRIVER_VARIANT_TO_KEY,
-  stripRustCommentsAndStrings,
   toPosixRel,
   walkMatchingFiles,
 } from "./rust.mjs";
 
 export const UI_PROVIDER_DRIVERS_REL = "apps/desktop/ui/lib/providerDrivers.ts";
-
-// Only generic ACP's initialize handshake dynamically builds a negotiated ProviderCapabilities struct.
-export const ALLOWED_RUST_CAPABILITIES_LITERALS = new Set([
-  "core/adapters/acp/src/flavor.rs",
-]);
 
 const DRIVER_KEYS = new Set(Object.values(DRIVER_VARIANT_TO_KEY));
 const ACCENT_COLOR_VARIANTS = [
@@ -38,10 +33,6 @@ const ACCENT_COLOR_VARIANTS = [
 ];
 const ACCENT_COLOR_VALUES = new Set(
   ACCENT_COLOR_VARIANTS.map((variant) => variant.toLowerCase()),
-);
-const RUST_ACCENT_VARIANT_RE = new RegExp(
-  `\\bProviderAccentColor::(?:${ACCENT_COLOR_VARIANTS.join("|")})\\b`,
-  "g",
 );
 
 const CAPABILITY_KEYS = new Set([
@@ -69,12 +60,6 @@ const CAPABILITY_KEYS = new Set([
   "contextUsage",
   "dynamicCapabilities",
 ]);
-
-const RUST_SCAN_ROOTS = [
-  "core/adapters",
-  "core/runtime/src",
-  "apps/desktop/src-tauri/src",
-];
 
 // Extracts the static string key from a TypeScript object literal property name node.
 function getPropertyKeyName(nameNode) {
@@ -241,116 +226,10 @@ function checkUiNoHandwrittenDrift(rootDir, violations) {
   }
 }
 
-// Inspects one cleaned Rust production source file for unauthorized capabilities or accent variants.
-function inspectRustSourceFile(
-  cleaned,
-  relPath,
-  allowedLiterals,
-  matchedAllowlist,
-  violations,
-) {
-  const literalRe = /\bProviderCapabilities\s*\{/g;
-  let match = literalRe.exec(cleaned);
-  while (match !== null) {
-    const stmtBoundary = Math.max(
-      cleaned.lastIndexOf(";", match.index),
-      cleaned.lastIndexOf("{", match.index),
-      cleaned.lastIndexOf("}", match.index),
-    );
-    const prefix = cleaned.slice(stmtBoundary + 1, match.index);
-    const isHeaderType =
-      /->\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*$/.test(prefix) ||
-      /\b(?:impl|trait|struct)\b/.test(prefix);
-    if (!isHeaderType) {
-      if (allowedLiterals.has(relPath)) {
-        matchedAllowlist.add(relPath);
-      } else {
-        const line = cleaned.slice(0, match.index).split("\n").length;
-        violations.push({
-          rule: "single-source-rust-capabilities",
-          file: relPath,
-          line,
-          message:
-            "Hand-written ProviderCapabilities struct literal outside core/provider-api single source; delegate to ProviderDriverKind::baseline_capabilities()",
-        });
-      }
-    }
-    match = literalRe.exec(cleaned);
-  }
-
-  RUST_ACCENT_VARIANT_RE.lastIndex = 0;
-  let accentMatch = RUST_ACCENT_VARIANT_RE.exec(cleaned);
-  while (accentMatch !== null) {
-    const line = cleaned.slice(0, accentMatch.index).split("\n").length;
-    violations.push({
-      rule: "single-source-rust-accent-color",
-      file: relPath,
-      line,
-      message:
-        "Hardcoded ProviderAccentColor variant outside core/provider-api single source; delegate to ProviderDriverKind::default_accent_color()",
-    });
-    accentMatch = RUST_ACCENT_VARIANT_RE.exec(cleaned);
-  }
-}
-
-// Scans Rust adapter, runtime, and host production sources for hand-written capabilities or accent variants.
-function checkRustNoHandwrittenCapabilities(
-  rootDir,
-  allowedLiterals,
-  violations,
-) {
-  const matchedAllowlist = new Set();
-
-  for (const scanRel of RUST_SCAN_ROOTS) {
-    const rsFiles = walkMatchingFiles(
-      path.join(rootDir, scanRel),
-      (name, fullPath) =>
-        name.endsWith(".rs") &&
-        name !== "tests.rs" &&
-        !name.endsWith("_tests.rs") &&
-        /(?:^|\/)src\//.test(toPosixRel(rootDir, fullPath)),
-      new Set(["target", "node_modules", "tests"]),
-    );
-
-    for (const fullPath of rsFiles) {
-      const relPath = toPosixRel(rootDir, fullPath);
-      const cleaned = stripRustCommentsAndStrings(
-        fs.readFileSync(fullPath, "utf8"),
-      );
-      inspectRustSourceFile(
-        cleaned,
-        relPath,
-        allowedLiterals,
-        matchedAllowlist,
-        violations,
-      );
-    }
-  }
-
-  for (const allowed of allowedLiterals) {
-    if (!matchedAllowlist.has(allowed)) {
-      violations.push({
-        rule: "stale-rust-capabilities-allowlist",
-        file: allowed,
-        line: 1,
-        message: `Allowlisted dynamic ProviderCapabilities file "${allowed}" no longer constructs ProviderCapabilities; remove stale allowlist entry`,
-      });
-    }
-  }
-}
-
-// Runs all single-source capability and accent-color drift checks for `rootDir`.
-export function runSingleSourceCapabilityChecks(
-  rootDir,
-  { allowedRustCapabilitiesLiterals = ALLOWED_RUST_CAPABILITIES_LITERALS } = {},
-) {
+// Runs UI single-source capability and accent-color drift checks for `rootDir`.
+export function runSingleSourceCapabilityChecks(rootDir) {
   const violations = [];
   checkUiProviderDriversImports(rootDir, violations);
   checkUiNoHandwrittenDrift(rootDir, violations);
-  checkRustNoHandwrittenCapabilities(
-    rootDir,
-    allowedRustCapabilitiesLiterals,
-    violations,
-  );
   return violations;
 }

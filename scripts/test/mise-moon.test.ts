@@ -201,5 +201,11 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(docsAffected.tasks).toContain("scripts:test");
     expect(docsAffected.tasks).not.toContain("workspace:rust-test");
     expect(docsAffected.tasks).not.toContain("workspace:rust-clippy");
-  });
+
+    const astRuleAffected = queryMoonAffected([
+      "rules/design/no-raw-palette-color.yml",
+    ]);
+    expect(astRuleAffected.tasks).toContain("workspace:ast-grep");
+    expect(astRuleAffected.tasks).toContain("workspace:lint");
+  }, 30_000);
 });

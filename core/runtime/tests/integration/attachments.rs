@@ -45,18 +45,17 @@ impl ProviderAdapter for AttachmentTestAdapter {
             id: "attach-fixture",
             name: "Attach Fixture",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: false,
-                question: false,
-                resume: true,
-                image_inline: true,
-                pdf_inline: true,
-                max_inline_attachment_bytes: Some(28 * 1024 * 1024),
-                max_inline_total_bytes: Some(28 * 1024 * 1024),
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = false;
+                caps.question = false;
+                caps.resume = true;
+                caps.image_inline = true;
+                caps.pdf_inline = true;
+                caps.max_inline_attachment_bytes = Some(28 * 1024 * 1024);
+                caps.max_inline_total_bytes = Some(28 * 1024 * 1024);
+            }),
         }
     }
 

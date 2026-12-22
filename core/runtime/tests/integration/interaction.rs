@@ -54,14 +54,13 @@ impl ProviderAdapter for InteractionReplayAdapter {
             id: "interaction-replay",
             name: "Interaction Replay",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: false,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = true;
+                caps.question = true;
+                caps.resume = false;
+            }),
         }
     }
 

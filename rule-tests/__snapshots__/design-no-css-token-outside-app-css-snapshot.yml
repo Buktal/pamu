@@ -1,0 +1,22 @@
+id: design-no-css-token-outside-app-css
+snapshots:
+  ".panel {\n  --local-gap: 12px;\n}\n":
+    labels:
+    - source: "--local-gap: 12px;"
+      style: primary
+      start: 11
+      end: 29
+    - source: --local-gap
+      style: secondary
+      start: 11
+      end: 22
+  ":root {\n  --custom-shadow: 0 2px 4px var(--shadow);\n}\n":
+    labels:
+    - source: "--custom-shadow: 0 2px 4px var(--shadow);"
+      style: primary
+      start: 10
+      end: 51
+    - source: --custom-shadow
+      style: secondary
+      start: 10
+      end: 25

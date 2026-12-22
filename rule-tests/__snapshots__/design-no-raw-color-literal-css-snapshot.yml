@@ -1,0 +1,28 @@
+id: design-no-raw-color-literal-css
+snapshots:
+  ".panel {\n  background: rgba(0, 0, 0, 0.5);\n}\n":
+    labels:
+    - source: rgba(0, 0, 0, 0.5)
+      style: primary
+      start: 23
+      end: 41
+    - source: rgba
+      style: secondary
+      start: 23
+      end: 27
+  ".panel {\n  border-color: oklch(0.6 0.1 240);\n}\n":
+    labels:
+    - source: oklch(0.6 0.1 240)
+      style: primary
+      start: 25
+      end: 43
+    - source: oklch
+      style: secondary
+      start: 25
+      end: 30
+  ".panel {\n  color: #ffffff;\n}\n":
+    labels:
+    - source: "#ffffff"
+      style: primary
+      start: 18
+      end: 25

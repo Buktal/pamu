@@ -8,10 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import {
-  ALLOWED_RUST_CAPABILITIES_LITERALS,
-  runSingleSourceCapabilityChecks,
-} from "./contracts-symmetry/capabilities.mjs";
+import { runSingleSourceCapabilityChecks } from "./contracts-symmetry/capabilities.mjs";
 import {
   checkRustTsCommandSymmetry,
   checkUiAndTestConsumption,
@@ -36,7 +33,6 @@ export function runContractsSymmetryCheck(
     infraUnexportedCommands = ALLOWED_INFRA_UNEXPORTED_COMMANDS,
     infraOnlyExports = ALLOWED_INFRA_ONLY_EXPORTS,
     untestedCommands = ALLOWED_UNTESTED_COMMANDS,
-    allowedRustCapabilitiesLiterals = ALLOWED_RUST_CAPABILITIES_LITERALS,
   } = {},
 ) {
   const violations = [];
@@ -95,11 +91,7 @@ export function runContractsSymmetryCheck(
     allowlists,
     violations,
   );
-  violations.push(
-    ...runSingleSourceCapabilityChecks(rootDir, {
-      allowedRustCapabilitiesLiterals,
-    }),
-  );
+  violations.push(...runSingleSourceCapabilityChecks(rootDir));
 
   return {
     violations,

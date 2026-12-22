@@ -131,13 +131,12 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
             id: "claude",
             name: "Claude Code",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                resume: true,
-                tool_progress: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.resume = true;
+                caps.tool_progress = true;
+            }),
         }
     }
 
@@ -192,12 +191,11 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
             let (output, events) = mpsc::channel(32);
             tokio::spawn(async move {
                 // Emit dynamic CapabilitiesUpdated right after connecting.
-                let negotiated = ProviderCapabilities {
-                    text_streaming: true,
-                    tool_progress: true,
-                    slash_commands: true,
-                    ..ProviderCapabilities::default()
-                };
+                let negotiated = ProviderCapabilities::default().with_overrides(|caps| {
+                    caps.text_streaming = true;
+                    caps.tool_progress = true;
+                    caps.slash_commands = true;
+                });
                 let _ = output
                     .send(ProviderEvent::CapabilitiesUpdated {
                         capabilities: negotiated,

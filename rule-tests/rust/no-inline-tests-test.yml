@@ -1,0 +1,45 @@
+id: rust-no-cfg-test-in-prod-file
+valid:
+  - |
+    #[cfg(unix)]
+    fn platform_helper() {}
+  - |
+    pub fn compute(x: i32) -> i32 { x + 1 }
+invalid:
+  - |
+    #[cfg(test)]
+    fn test_helper() {}
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {}
+---
+id: rust-no-inline-cfg-test-in-module-entry
+valid:
+  - |
+    #[cfg(test)]
+    mod tests;
+  - |
+    #[cfg(test)]
+    mod contracts_export;
+invalid:
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn helper() {}
+    }
+  - |
+    #[cfg(test)]
+    fn test_only_helper() {}
+---
+id: rust-no-test-attr-in-prod
+valid:
+  - |
+    #[inline]
+    pub fn normal_fn() {}
+invalid:
+  - |
+    #[test]
+    fn inline_unit_test() {}
+  - |
+    #[tokio::test]
+    async fn inline_async_test() {}

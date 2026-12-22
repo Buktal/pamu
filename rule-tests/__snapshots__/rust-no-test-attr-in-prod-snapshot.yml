@@ -1,0 +1,14 @@
+id: rust-no-test-attr-in-prod
+snapshots:
+  "#[test]\nfn inline_unit_test() {}\n":
+    labels:
+    - source: "#[test]"
+      style: primary
+      start: 0
+      end: 7
+  "#[tokio::test]\nasync fn inline_async_test() {}\n":
+    labels:
+    - source: "#[tokio::test]"
+      style: primary
+      start: 0
+      end: 14

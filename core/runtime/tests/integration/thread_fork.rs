@@ -119,13 +119,12 @@ impl MockForkAdapter {
     fn new(id: &'static str, fork_session: bool, fork_at_turn: bool) -> Self {
         Self {
             id,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                fork_session,
-                fork_at_turn,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.fork_session = fork_session;
+                caps.fork_at_turn = fork_at_turn;
+            }),
             behavior: Arc::new(StdMutex::new(ForkBehavior::Succeed)),
             fork_counter: Arc::new(AtomicUsize::new(0)),
             recorded_forks: Arc::new(StdMutex::new(Vec::new())),

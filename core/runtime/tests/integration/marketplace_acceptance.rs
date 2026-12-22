@@ -50,10 +50,9 @@ impl ProviderAdapter for LeakingAcpMockAdapter {
             id: "acp",
             name: "Generic ACP",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+            }),
         }
     }
 

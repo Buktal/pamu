@@ -255,13 +255,14 @@ async fn create_mock_thread(runtime: &AgentRuntime, workspace: &std::path::Path)
 #[tokio::test]
 async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
     let dir = tempfile::tempdir().unwrap();
-    let adapter = Arc::new(CompactionTestAdapter::new(ProviderCapabilities {
-        text_streaming: true,
-        compact: true,
-        compact_custom_instructions: true,
-        context_usage: true,
-        ..ProviderCapabilities::default()
-    }));
+    let adapter = Arc::new(CompactionTestAdapter::new(
+        ProviderCapabilities::default().with_overrides(|caps| {
+            caps.text_streaming = true;
+            caps.compact = true;
+            caps.compact_custom_instructions = true;
+            caps.context_usage = true;
+        }),
+    ));
     let runtime = AgentRuntime::open(
         &dir.path().join("runtime.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
@@ -356,13 +357,14 @@ async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
 #[tokio::test]
 async fn compaction_queues_max_one_during_active_turn_and_queues_normal_turns_during_compaction() {
     let dir = tempfile::tempdir().unwrap();
-    let adapter = Arc::new(CompactionTestAdapter::new(ProviderCapabilities {
-        text_streaming: true,
-        compact: true,
-        compact_custom_instructions: true,
-        context_usage: true,
-        ..ProviderCapabilities::default()
-    }));
+    let adapter = Arc::new(CompactionTestAdapter::new(
+        ProviderCapabilities::default().with_overrides(|caps| {
+            caps.text_streaming = true;
+            caps.compact = true;
+            caps.compact_custom_instructions = true;
+            caps.context_usage = true;
+        }),
+    ));
     adapter.emit_usage_on_compact.store(true, Ordering::Release);
     let runtime = AgentRuntime::open(
         &dir.path().join("runtime.sqlite3"),
@@ -513,11 +515,12 @@ async fn compaction_queues_max_one_during_active_turn_and_queues_normal_turns_du
 #[tokio::test]
 async fn compaction_timeout_and_interrupt_watchdog_settle_hung_provider() {
     let dir = tempfile::tempdir().unwrap();
-    let adapter = Arc::new(CompactionTestAdapter::new(ProviderCapabilities {
-        text_streaming: true,
-        compact: true,
-        ..ProviderCapabilities::default()
-    }));
+    let adapter = Arc::new(CompactionTestAdapter::new(
+        ProviderCapabilities::default().with_overrides(|caps| {
+            caps.text_streaming = true;
+            caps.compact = true;
+        }),
+    ));
     let runtime = AgentRuntime::open_with_options(
         &dir.path().join("runtime.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
@@ -641,13 +644,14 @@ async fn compaction_timeout_and_interrupt_watchdog_settle_hung_provider() {
 #[tokio::test]
 async fn post_compaction_queue_enforces_cap_and_blocks_archiving_until_drained() {
     let dir = tempfile::tempdir().unwrap();
-    let adapter = Arc::new(CompactionTestAdapter::new(ProviderCapabilities {
-        text_streaming: true,
-        compact: true,
-        compact_custom_instructions: true,
-        context_usage: true,
-        ..ProviderCapabilities::default()
-    }));
+    let adapter = Arc::new(CompactionTestAdapter::new(
+        ProviderCapabilities::default().with_overrides(|caps| {
+            caps.text_streaming = true;
+            caps.compact = true;
+            caps.compact_custom_instructions = true;
+            caps.context_usage = true;
+        }),
+    ));
     let runtime = AgentRuntime::open(
         &dir.path().join("runtime.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],

@@ -1,0 +1,30 @@
+id: design-no-press-shift
+snapshots:
+  "const View = () => <div className=\"active:translate-y-0.5\" />;\n":
+    labels:
+    - source: active:translate-y-0.5
+      style: primary
+      start: 35
+      end: 57
+    - source: className
+      style: secondary
+      start: 24
+      end: 33
+    - source: className="active:translate-y-0.5"
+      style: secondary
+      start: 24
+      end: 58
+  "const View = () => <div className={cn(\"dark:active:-translate-y-px\")} />;\n":
+    labels:
+    - source: dark:active:-translate-y-px
+      style: primary
+      start: 39
+      end: 66
+    - source: className
+      style: secondary
+      start: 24
+      end: 33
+    - source: className={cn("dark:active:-translate-y-px")}
+      style: secondary
+      start: 24
+      end: 69

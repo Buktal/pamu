@@ -83,18 +83,17 @@ impl ProviderAdapter for CatalogTestAdapter {
             id: self.id,
             name: "Catalog Test Provider",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: false,
-                question: false,
-                resume: true,
-                model_catalog: true,
-                slash_commands: true,
-                hot_switch_model: self.hot_switch_model,
-                hot_switch_permission: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = false;
+                caps.question = false;
+                caps.resume = true;
+                caps.model_catalog = true;
+                caps.slash_commands = true;
+                caps.hot_switch_model = self.hot_switch_model;
+                caps.hot_switch_permission = true;
+            }),
         }
     }
 

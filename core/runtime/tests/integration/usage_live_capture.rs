@@ -29,10 +29,9 @@ impl ProviderAdapter for LiveUsageStubProvider {
             id: "claude",
             name: "Claude Code",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                fork_session: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.fork_session = true;
+            }),
         }
     }
 

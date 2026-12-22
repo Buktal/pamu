@@ -50,10 +50,9 @@ impl ProviderAdapter for SmokeSeedAdapter {
             id: "claude",
             name: "Smoke Seed Provider",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+            }),
         }
     }
 

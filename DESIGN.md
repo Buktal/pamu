@@ -4,7 +4,7 @@ Scope: `apps/desktop/ui/`. Numeric theme values and custom CSS variables live so
 
 ## Hard Constraints
 
-First five rules (semantic tokens, type scale, single token source, zero raw `<button>` elements, and zero press-shift transforms on hand-written buttons) are statically enforced by the design static gate (`bun run check:design`, migrating to Biome built-ins + `ast-grep`):
+First five rules (semantic tokens, type scale, single token source, zero raw `<button>` elements, and zero press-shift transforms on hand-written buttons) are statically enforced by Biome built-ins (`biome.json`) and `ast-grep` (`bun run check:ast`):
 
 1. **Semantic tokens only.** Style surfaces, text, borders, and states exclusively via [App.css](apps/desktop/ui/App.css) tokens (Tailwind utilities in TSX; `var(--*)` only in CSS/inline style objects). Use semantic translucent tokens (`--surface`, `--surface-hover`, `--hover`, `--selected`, `--muted`, `--*-surface`) or semantic opacity modifiers (`bg-primary/10`, `border-border/50`). Reject raw color literals (`#...`, `rgb()`, `oklch()`, `hsl()`), Tailwind palette classes (`bg-blue-500`), and raw `white`/`black` utilities (`bg-white/10`, `bg-black/50`).
 2. **Controlled Tailwind type scale bound to `--ui-font-size`.** Use exclusively `text-{xs,sm,base,lg,xl,2xl,3xl}` (mapped to `calc(var(--ui-font-size) ...)` in [App.css](apps/desktop/ui/App.css); reserve `text-2xl` / `text-3xl` for Settings page headings). Reject `text-4xl`–`text-9xl`, arbitrary `text-[...]`, and retired `text-ui-*`.

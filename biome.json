@@ -12,6 +12,7 @@
       "!apps/desktop/ui/components/ui",
       "!core/adapters/*/tests/fixtures",
       "!packages/contracts",
+      "!rule-tests/__snapshots__",
       "!bun.lock"
     ]
   },
@@ -29,7 +30,16 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended"
+      "preset": "recommended",
+      "style": {
+        "noExcessiveLinesPerFile": {
+          "level": "error",
+          "options": {
+            "maxLines": 800,
+            "skipBlankLines": false
+          }
+        }
+      }
     }
   },
   "javascript": {
@@ -55,6 +65,7 @@
       "linter": {
         "rules": {
           "style": {
+            "noExcessiveLinesPerFile": "off",
             "noRestrictedImports": {
               "level": "error",
               "options": {
@@ -64,6 +75,26 @@
                     "message": "Do not use parent relative imports (../). Use ./ for same directory, @/*, #test/*, or #scripts/* within the package, or @pamu/* across packages."
                   }
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "apps/desktop/ui/**/*.tsx",
+        "!apps/desktop/ui/components/ui/**"
+      ],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noRestrictedElements": {
+              "level": "error",
+              "options": {
+                "elements": {
+                  "button": "Raw <button> is forbidden in hand-written UI (DESIGN.md). Use shadcn <Button> from @/components/ui/button."
+                }
               }
             }
           }

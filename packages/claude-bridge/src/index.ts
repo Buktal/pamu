@@ -1,8 +1,8 @@
 // Entry point: dispatches standalone bridge subcommands or runs the interactive stdin command loop.
 import { createInterface, type Interface } from "node:readline";
 import {
-  type BridgeControlCommand,
   handleBridgeCommand,
+  parseBridgeControlCommand,
   tryRunStandaloneMode,
 } from "./commands";
 import { dismissRequests, emit, errorText, executable, runtime } from "./state";
@@ -11,7 +11,7 @@ import { dismissRequests, emit, errorText, executable, runtime } from "./state";
 async function main(input: Interface) {
   if (!executable) throw new Error("缺少 Claude 可执行文件路径。");
   for await (const line of input) {
-    await handleBridgeCommand(JSON.parse(line) as BridgeControlCommand);
+    await handleBridgeCommand(parseBridgeControlCommand(line));
     if (runtime.closing) break;
   }
 }

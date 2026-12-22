@@ -84,7 +84,7 @@ bun run build:claude
 cargo test --locked --workspace
 bun run build:contracts
 bun test
-bun run check:design
+bun run check:ast
 bun run lint
 bun run build
 ```

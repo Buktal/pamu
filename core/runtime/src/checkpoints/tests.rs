@@ -505,12 +505,11 @@ mod service_tests {
                 id: "checkpoint-fixture",
                 name: "Checkpoint Fixture",
                 supports_server_url: false,
-                capabilities: ProviderCapabilities {
-                    text_streaming: true,
-                    interrupt: true,
-                    resume: true,
-                    ..ProviderCapabilities::default()
-                },
+                capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                    caps.text_streaming = true;
+                    caps.interrupt = true;
+                    caps.resume = true;
+                }),
             }
         }
 

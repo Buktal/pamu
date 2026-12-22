@@ -309,14 +309,13 @@ mod streaming {
                 id: "structured",
                 name: "Structured Replay",
                 supports_server_url: false,
-                capabilities: ProviderCapabilities {
-                    text_streaming: true,
-                    interrupt: true,
-                    approval: true,
-                    question: true,
-                    resume: true,
-                    ..ProviderCapabilities::default()
-                },
+                capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                    caps.text_streaming = true;
+                    caps.interrupt = true;
+                    caps.approval = true;
+                    caps.question = true;
+                    caps.resume = true;
+                }),
             }
         }
 
@@ -1277,11 +1276,10 @@ mod pre_dispatch_guard {
                 id: "hook-test",
                 name: "Hook Test",
                 supports_server_url: false,
-                capabilities: ProviderCapabilities {
-                    text_streaming: true,
-                    interrupt: true,
-                    ..ProviderCapabilities::default()
-                },
+                capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                    caps.text_streaming = true;
+                    caps.interrupt = true;
+                }),
             }
         }
 
@@ -1807,17 +1805,16 @@ mod catalog_and_probe_cache {
             ProviderDescription {
                 id: "acp",
                 name: "ACP Test Fixture",
-                capabilities: ProviderCapabilities {
-                    text_streaming: true,
-                    interrupt: true,
-                    approval: true,
-                    question: true,
-                    image_inline: false,
-                    max_inline_attachment_bytes: None,
-                    max_inline_total_bytes: None,
-                    dynamic_capabilities: true,
-                    ..ProviderCapabilities::default()
-                },
+                capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                    caps.text_streaming = true;
+                    caps.interrupt = true;
+                    caps.approval = true;
+                    caps.question = true;
+                    caps.image_inline = false;
+                    caps.max_inline_attachment_bytes = None;
+                    caps.max_inline_total_bytes = None;
+                    caps.dynamic_capabilities = true;
+                }),
                 supports_server_url: false,
             }
         }
@@ -2010,17 +2007,16 @@ mod catalog_and_probe_cache {
 
         let adapter = Arc::new(DynamicCapabilityFixtureAdapter::new(
             None,
-            ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                image_inline: true,
-                max_inline_attachment_bytes: Some(128),
-                max_inline_total_bytes: Some(256),
-                dynamic_capabilities: true,
-                ..ProviderCapabilities::default()
-            },
+            ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = true;
+                caps.question = true;
+                caps.image_inline = true;
+                caps.max_inline_attachment_bytes = Some(128);
+                caps.max_inline_total_bytes = Some(256);
+                caps.dynamic_capabilities = true;
+            }),
         ));
 
         let mut settings = ProviderSettings::new("acp");
@@ -2449,11 +2445,10 @@ mod global_thread_activity_tests {
             ProviderDescription {
                 id: "acp",
                 name: "Activity Fixture",
-                capabilities: ProviderCapabilities {
-                    text_streaming: true,
-                    approval: true,
-                    ..ProviderCapabilities::default()
-                },
+                capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                    caps.text_streaming = true;
+                    caps.approval = true;
+                }),
                 supports_server_url: false,
             }
         }

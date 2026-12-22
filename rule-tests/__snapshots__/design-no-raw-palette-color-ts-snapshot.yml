@@ -1,0 +1,30 @@
+id: design-no-raw-palette-color-ts
+snapshots:
+  "const cls = cn(\"bg-emerald-500\");\n":
+    labels:
+    - source: bg-emerald-500
+      style: primary
+      start: 16
+      end: 30
+    - source: cn
+      style: secondary
+      start: 12
+      end: 14
+    - source: cn("bg-emerald-500")
+      style: secondary
+      start: 12
+      end: 32
+  "const cls = cva(\"text-black/80\");\n":
+    labels:
+    - source: text-black/80
+      style: primary
+      start: 17
+      end: 30
+    - source: cva
+      style: secondary
+      start: 12
+      end: 15
+    - source: cva("text-black/80")
+      style: secondary
+      start: 12
+      end: 32

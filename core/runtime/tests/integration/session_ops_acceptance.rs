@@ -141,23 +141,22 @@ impl ProviderAdapter for SessionOpsMockAdapter {
             id: self.id,
             name: self.id,
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                tool_progress: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                compact: true,
-                compact_custom_instructions: true,
-                fork_session: true,
-                fork_at_turn: true,
-                list_native_sessions: true,
-                subagents: true,
-                subagent_cancel: true,
-                context_usage: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.tool_progress = true;
+                caps.interrupt = true;
+                caps.approval = true;
+                caps.question = true;
+                caps.resume = true;
+                caps.compact = true;
+                caps.compact_custom_instructions = true;
+                caps.fork_session = true;
+                caps.fork_at_turn = true;
+                caps.list_native_sessions = true;
+                caps.subagents = true;
+                caps.subagent_cancel = true;
+                caps.context_usage = true;
+            }),
         }
     }
 

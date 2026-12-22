@@ -1,0 +1,30 @@
+id: rust-no-hardcoded-accent-color
+snapshots:
+  "let color = ProviderAccentColor::Blue;\n":
+    labels:
+    - source: ProviderAccentColor::Blue
+      style: primary
+      start: 12
+      end: 37
+    - source: ProviderAccentColor
+      style: secondary
+      start: 12
+      end: 31
+    - source: Blue
+      style: secondary
+      start: 33
+      end: 37
+  "let color = pamu_provider_api::ProviderAccentColor::Orange;\n":
+    labels:
+    - source: pamu_provider_api::ProviderAccentColor::Orange
+      style: primary
+      start: 12
+      end: 58
+    - source: pamu_provider_api::ProviderAccentColor
+      style: secondary
+      start: 12
+      end: 50
+    - source: Orange
+      style: secondary
+      start: 52
+      end: 58

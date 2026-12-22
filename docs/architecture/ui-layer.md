@@ -57,4 +57,4 @@ flowchart TD
 ## 样式与令牌
 
 - `apps/desktop/ui/App.css` 是语义色、绑定 `--ui-font-size` 的受控字阶（`--text-xs`–`--text-3xl`）、Provider 色标、图表/热力图色、Git 语义色与终端 ANSI 16 色的唯一变量来源；纯动效拆分至 `ui/motion.css`。
-- 条件类名直接 `import { cn } from "cn"`；禁裸色值与裸 `<button>`，由 `scripts/check-design-tokens.mjs` 强制校验。
+- 条件类名直接 `import { cn } from "cn"`；禁裸色值与裸 `<button>`，由 `biome.json` 与 `sgconfig.yml`（`ast-grep`）强制校验。

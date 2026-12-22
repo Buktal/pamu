@@ -1,0 +1,30 @@
+id: design-no-disallowed-text-size-ts
+snapshots:
+  "const cls = cn(\"text-5xl\");\n":
+    labels:
+    - source: text-5xl
+      style: primary
+      start: 16
+      end: 24
+    - source: cn
+      style: secondary
+      start: 12
+      end: 14
+    - source: cn("text-5xl")
+      style: secondary
+      start: 12
+      end: 26
+  "const cls = cva(\"text-[11px]\");\n":
+    labels:
+    - source: text-[11px]
+      style: primary
+      start: 17
+      end: 28
+    - source: cva
+      style: secondary
+      start: 12
+      end: 15
+    - source: cva("text-[11px]")
+      style: secondary
+      start: 12
+      end: 30

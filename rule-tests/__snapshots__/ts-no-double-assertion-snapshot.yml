@@ -1,0 +1,14 @@
+id: ts-no-double-assertion
+snapshots:
+  "const hacked = globalThis as unknown as CustomGlobal;\n":
+    labels:
+    - source: globalThis as unknown as CustomGlobal
+      style: primary
+      start: 15
+      end: 52
+  "const hacked = payload as any as TargetType;\n":
+    labels:
+    - source: payload as any as TargetType
+      style: primary
+      start: 15
+      end: 43

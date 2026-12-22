@@ -38,11 +38,10 @@ impl ProviderAdapter for PreemptionMockAdapter {
             id: "acp",
             name: "Mock ACP",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                model_catalog: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.model_catalog = true;
+            }),
         }
     }
 

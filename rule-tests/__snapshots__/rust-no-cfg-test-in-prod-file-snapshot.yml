@@ -1,0 +1,14 @@
+id: rust-no-cfg-test-in-prod-file
+snapshots:
+  "#[cfg(all(test, unix))]\nmod tests {}\n":
+    labels:
+    - source: "#[cfg(all(test, unix))]"
+      style: primary
+      start: 0
+      end: 23
+  "#[cfg(test)]\nfn test_helper() {}\n":
+    labels:
+    - source: "#[cfg(test)]"
+      style: primary
+      start: 0
+      end: 12

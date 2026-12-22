@@ -74,17 +74,16 @@ impl ProviderAdapter for SubagentMockAdapter {
             id: self.id,
             name: "Subagent Mock",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                tool_progress: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                subagents: true,
-                subagent_cancel: self.can_cancel,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.tool_progress = true;
+                caps.interrupt = true;
+                caps.approval = true;
+                caps.question = true;
+                caps.resume = true;
+                caps.subagents = true;
+                caps.subagent_cancel = self.can_cancel;
+            }),
         }
     }
 

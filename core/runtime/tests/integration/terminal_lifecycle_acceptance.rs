@@ -148,11 +148,10 @@ impl ProviderAdapter for StreamingConversationProvider {
             id: "terminal-flood-isolation",
             name: "Terminal Flood Isolation",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+            }),
         }
     }
 

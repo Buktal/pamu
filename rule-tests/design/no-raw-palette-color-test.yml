@@ -1,0 +1,31 @@
+id: design-no-raw-palette-color
+valid:
+  - |
+    const View = () => <div className="bg-surface text-foreground border-border" />;
+  - |
+    const View = () => <div className={cn("bg-accent/20 text-muted-foreground")} />;
+  - |
+    const url = "https://example.com/bg-red-500/text-white";
+  - |
+    const label = "Use bg-blue-500 only in docs";
+invalid:
+  - |
+    const View = () => <div className="bg-red-500 text-foreground" />;
+  - |
+    const View = () => <div className="hover:text-white" />;
+  - |
+    const View = () => <div className={cn("p-2", active && "dark:bg-slate-900/50")} />;
+  - |
+    const variants = cva("border-black");
+---
+id: design-no-raw-palette-color-ts
+valid:
+  - |
+    const cls = cn("bg-surface text-foreground");
+  - |
+    const msg = "bg-red-500 in a plain string";
+invalid:
+  - |
+    const cls = cn("bg-emerald-500");
+  - |
+    const cls = cva("text-black/80");

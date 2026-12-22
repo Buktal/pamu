@@ -1,0 +1,13 @@
+id: design-no-css-token-outside-app-css
+language: css
+severity: error
+message: "CSS custom property declarations (--*) are restricted to apps/desktop/ui/App.css (DESIGN.md)."
+files:
+  - "apps/desktop/ui/**/*.css"
+ignores:
+  - "apps/desktop/ui/App.css"
+rule:
+  kind: declaration
+  has:
+    kind: property_name
+    regex: "^--"

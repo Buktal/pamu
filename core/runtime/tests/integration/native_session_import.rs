@@ -79,11 +79,10 @@ impl ProviderAdapter for MockImportAdapter {
             id: self.id,
             name: "Mock Import Provider",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                list_native_sessions: true,
-                fork_session: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.list_native_sessions = true;
+                caps.fork_session = true;
+            }),
         }
     }
 

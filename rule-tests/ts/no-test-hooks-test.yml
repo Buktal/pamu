@@ -1,0 +1,33 @@
+id: ts-no-test-hooks
+valid:
+  - |
+    export function resetSessionState() {}
+  - |
+    const testingGuide = "docs";
+invalid:
+  - |
+    export function __testResetStore() {}
+  - |
+    export const setClockForTesting = () => {};
+  - |
+    export interface StateTestOnlyApi { reset(): void }
+---
+id: tsx-no-test-hooks
+valid:
+  - |
+    export const Panel = () => <div data-testid="panel" />;
+invalid:
+  - |
+    export const __testRenderPanel = () => <div />;
+  - |
+    export function getStateForTesting() { return 1; }
+---
+id: js-no-test-hooks
+valid:
+  - |
+    export function runCheck() {}
+invalid:
+  - |
+    export function __resetCacheForTest() {}
+  - |
+    export const helperTestOnly = true;

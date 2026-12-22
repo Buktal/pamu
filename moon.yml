@@ -11,6 +11,9 @@ fileGroups:
     - "mise.toml"
     - "lefthook.yml"
     - "commitlint.config.mjs"
+    - "sgconfig.yml"
+    - "rules/**/*"
+    - "rule-tests/**/*"
     - "docker/ci.Dockerfile"
     - "docker/ci.Dockerfile.dockerignore"
   tsConfigs:
@@ -62,13 +65,23 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  check-design:
-    description: "Verify DESIGN.md visual token and styling invariants."
-    command: "node scripts/check-design-tokens.mjs"
+  ast-grep:
+    description: "Run ast-grep rule self-tests and full-workspace design, structural, and anti-slop scan."
+    script: |
+      ast-grep test
+      ast-grep scan
     inputs:
+      - "sgconfig.yml"
+      - "rules/**/*"
+      - "rule-tests/**/*"
       - "DESIGN.md"
-      - "scripts/check-design-tokens.mjs"
       - "apps/desktop/ui/**/*.{ts,tsx,css}"
+      - "packages/*/src/**/*.{ts,tsx}"
+      - "scripts/**/*.{ts,js,mjs}"
+      - "!scripts/test/**/*"
+      - "core/**/*.rs"
+      - "apps/desktop/src-tauri/**/*.rs"
+      - "xtask/**/*.rs"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
@@ -113,7 +126,7 @@ tasks:
     command: "noop"
     deps:
       - "lint"
-      - "check-design"
+      - "ast-grep"
       - "check-structure"
       - "check-contracts"
     inputs: []
@@ -258,7 +271,7 @@ tasks:
     command: "noop"
     deps:
       - "lint"
-      - "check-design"
+      - "ast-grep"
       - "check-structure"
       - "check-contracts"
       - "rust-fmt"

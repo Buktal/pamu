@@ -79,12 +79,11 @@ impl ProviderAdapter for RecordingProvider {
             id: "claude",
             name: "Claude Code (Recording)",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                hot_switch_model: true,
-                hot_switch_permission: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.hot_switch_model = true;
+                caps.hot_switch_permission = true;
+            }),
         }
     }
 

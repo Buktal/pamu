@@ -145,16 +145,6 @@ import {
 export { DEFAULT_DRIVER_ACCENT_COLOR, DEFAULT_DRIVER_CAPABILITIES };
 `,
   );
-
-  writeFixture(
-    rootDir,
-    "core/adapters/acp/src/flavor.rs",
-    `
-fn negotiate() -> ProviderCapabilities {
-    ProviderCapabilities { text_streaming: true }
-}
-`,
-  );
 }
 
 afterEach(() => {
@@ -291,11 +281,11 @@ export type Placeholder = typeof pingRuntime;
     ).toBe(false);
   });
 
-  test("catches hand-written capability or accent literals in UI and Rust", () => {
+  test("catches hand-written capability or accent literals in UI", () => {
     const root = makeTempRoot();
     scaffoldMinimalValidRepo(root);
 
-    // 1. Add hand-written UI capability and accent maps (plus a metadata object that must NOT trip).
+    // Add hand-written UI capability and accent maps (plus a metadata object that must NOT trip).
     writeFixture(
       root,
       "apps/desktop/ui/features/providers/drift.ts",
@@ -318,74 +308,14 @@ export const OK_META = {
 `,
     );
 
-    // 2. Add unauthorized Rust ProviderCapabilities literal & hardcoded ProviderAccentColor variant.
-    writeFixture(
-      root,
-      "core/adapters/claude/src/lib.rs",
-      `
-pub fn bad_caps() -> ProviderCapabilities {
-    ProviderCapabilities { text_streaming: true }
-}
-pub fn bad_accent() -> ProviderAccentColor {
-    ProviderAccentColor::Orange
-}
-`,
-    );
-
     const { violations } = runContractsSymmetryCheck(root);
     const rules = violations.map((v) => v.rule);
     expect(rules).toContain("single-source-capabilities");
     expect(rules).toContain("single-source-accent-colors");
-    expect(rules).toContain("single-source-rust-capabilities");
-    expect(rules).toContain("single-source-rust-accent-color");
     // Ensure OK_META did NOT cause a second single-source-capabilities violation.
     expect(
       violations.filter((v) => v.rule === "single-source-capabilities"),
     ).toHaveLength(1);
-  });
-
-  test("rejects stale Rust dynamic-capabilities allowlist entries", () => {
-    const root = makeTempRoot();
-    scaffoldMinimalValidRepo(root);
-    writeFixture(
-      root,
-      "core/adapters/acp/src/flavor.rs",
-      `
-pub fn delegated() -> ProviderCapabilities {
-    ProviderDriverKind::Acp.baseline_capabilities()
-}
-`,
-    );
-    const { violations } = runContractsSymmetryCheck(root);
-    expect(
-      violations.some((v) => v.rule === "stale-rust-capabilities-allowlist"),
-    ).toBe(true);
-  });
-
-  test("still catches Rust drift after char quote literals and raw strings", () => {
-    const root = makeTempRoot();
-    scaffoldMinimalValidRepo(root);
-    writeFixture(
-      root,
-      "core/adapters/antigravity/src/auth.rs",
-      `
-pub fn trim_quotes(raw: &str) -> &str {
-    let raw_example = r#"quoted "text" inside raw string"#;
-    let _ = raw_example;
-    raw.trim_matches('"')
-}
-pub fn sneaky_caps() -> ProviderCapabilities {
-    ProviderCapabilities { text_streaming: true }
-}
-pub fn sneaky_accent() -> ProviderAccentColor {
-    ProviderAccentColor::Blue
-}
-`,
-    );
-    const { violations } = runContractsSymmetryCheck(root);
-    const rules = violations.map((v) => v.rule);
-    expect(rules).toContain("single-source-rust-capabilities");
-    expect(rules).toContain("single-source-rust-accent-color");
   });
 
   test("rejects stray invokeCommand/Tauri core imports outside ui/agent and ignores test support or describe titles", () => {

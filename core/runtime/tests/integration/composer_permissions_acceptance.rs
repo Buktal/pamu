@@ -110,18 +110,17 @@ impl ProviderAdapter for ComposerFixtureAdapter {
             id: self.id,
             name: "Composer Fixture",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                image_inline: true,
-                pdf_inline: true,
-                max_inline_attachment_bytes: self.max_inline_total_bytes,
-                max_inline_total_bytes: self.max_inline_total_bytes,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = true;
+                caps.question = true;
+                caps.resume = true;
+                caps.image_inline = true;
+                caps.pdf_inline = true;
+                caps.max_inline_attachment_bytes = self.max_inline_total_bytes;
+                caps.max_inline_total_bytes = self.max_inline_total_bytes;
+            }),
         }
     }
 

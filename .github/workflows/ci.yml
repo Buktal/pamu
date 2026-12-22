@@ -87,7 +87,7 @@ jobs:
             const allDocsOnly = changed.length > 0 && changed.every(isDocsOnlyFile);
 
             const coreFrontendTasks = [
-              "workspace:check-design",
+              "workspace:ast-grep",
               "workspace:check-structure",
               "workspace:check-contracts",
               "workspace:typecheck",
@@ -190,7 +190,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "bun node moon git-cliff"
+          install_args: "bun node moon ast-grep git-cliff"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -238,7 +238,7 @@ jobs:
           set -euo pipefail
           targets=(
             workspace:lint
-            workspace:check-design
+            workspace:ast-grep
             workspace:check-structure
             workspace:check-contracts
             claude-bridge:build

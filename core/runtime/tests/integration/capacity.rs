@@ -49,14 +49,13 @@ impl ProviderAdapter for CapacityFixtureAdapter {
             id: "capacity-fixture",
             name: "Capacity Fixture",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: false,
-                question: false,
-                resume: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = false;
+                caps.question = false;
+                caps.resume = true;
+            }),
         }
     }
 

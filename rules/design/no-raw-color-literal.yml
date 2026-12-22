@@ -1,0 +1,52 @@
+id: design-no-raw-color-literal
+language: tsx
+severity: error
+message: "Raw color literal (#hex, oklch, rgb/rgba, hsl/hsla) is forbidden in UI styling (DESIGN.md); use semantic CSS tokens."
+files:
+  - "apps/desktop/ui/**/*.tsx"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+utils:
+  in-style-or-class-context:
+    any:
+      - inside:
+          stopBy: end
+          kind: jsx_attribute
+          has:
+            kind: property_identifier
+            regex: "^(className|style|fill|stroke|stopColor|color)$"
+      - inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: "^(cn|cva)$"
+rule:
+  all:
+    - kind: string_fragment
+    - matches: in-style-or-class-context
+    - regex: "(?:^|[\\s(,:_\\[])(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:$|[\\s),;_\\]/])|(?:oklch|rgb|rgba|hsl|hsla)\\s*\\()"
+---
+id: design-no-raw-color-literal-css
+language: css
+severity: error
+message: "Raw color literal outside App.css is forbidden (DESIGN.md); reference semantic tokens from apps/desktop/ui/App.css."
+files:
+  - "apps/desktop/ui/**/*.css"
+ignores:
+  - "apps/desktop/ui/App.css"
+rule:
+  all:
+    - any:
+        - kind: color_value
+        - kind: call_expression
+          has:
+            kind: function_name
+            regex: "^(oklch|rgb|rgba|hsl|hsla)$"
+    - not:
+        inside:
+          stopBy: end
+          kind: declaration
+          has:
+            kind: property_name
+            regex: "^(?:-webkit-)?mask$"

@@ -47,11 +47,11 @@ export interface DomMatchCandidate {
 }
 
 interface CssHighlightRegistryLike {
-  set: (name: string, highlight: unknown) => void;
+  set: (name: string, highlight: Highlight) => void;
   delete: (name: string) => void;
 }
 
-type HighlightConstructorLike = new (...ranges: Range[]) => unknown;
+type HighlightConstructorLike = new (...ranges: Range[]) => Highlight;
 
 /** Registered CSS Custom Highlight names styled in App.css with --find-highlight tokens. */
 export const FIND_HIGHLIGHT_NAME = "pamu-find-match";
@@ -93,17 +93,17 @@ function getCssHighlightApi(): {
   HighlightCtor: HighlightConstructorLike;
 } | null {
   if (typeof globalThis === "undefined") return null;
-  const g = globalThis as unknown as {
-    CSS?: { highlights?: CssHighlightRegistryLike };
-    Highlight?: HighlightConstructorLike;
-  };
+  const css: { highlights?: CssHighlightRegistryLike } | undefined =
+    globalThis.CSS;
+  const HighlightCtor: HighlightConstructorLike | undefined =
+    globalThis.Highlight;
   if (
-    g.CSS?.highlights &&
-    typeof g.CSS.highlights.set === "function" &&
-    typeof g.CSS.highlights.delete === "function" &&
-    typeof g.Highlight === "function"
+    css?.highlights &&
+    typeof css.highlights.set === "function" &&
+    typeof css.highlights.delete === "function" &&
+    typeof HighlightCtor === "function"
   ) {
-    return { registry: g.CSS.highlights, HighlightCtor: g.Highlight };
+    return { registry: css.highlights, HighlightCtor };
   }
   return null;
 }

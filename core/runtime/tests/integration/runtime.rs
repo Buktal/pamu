@@ -33,14 +33,13 @@ impl ProviderAdapter for ReplayAdapter {
             id: self.0,
             name: self.0,
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = true;
+                caps.question = true;
+                caps.resume = true;
+            }),
         }
     }
 
@@ -452,14 +451,13 @@ impl ProviderAdapter for BurstDeltaAdapter {
             id: "burst",
             name: "Burst",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: false,
-                approval: false,
-                question: false,
-                resume: false,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = false;
+                caps.approval = false;
+                caps.question = false;
+                caps.resume = false;
+            }),
         }
     }
 

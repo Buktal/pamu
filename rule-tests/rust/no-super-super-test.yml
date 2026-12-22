@@ -1,0 +1,17 @@
+id: rust-no-super-super
+valid:
+  - |
+    use super::sibling_helper;
+    use crate::domain::Session;
+invalid:
+  - |
+    use super::super::other::helper;
+  - |
+    fn call() {
+        super::super::other::run();
+    }
+  - |
+    fn build(x: super::super::State) -> usize {
+        let _ = x;
+        0
+    }

@@ -173,12 +173,11 @@ impl ProviderAdapter for ProviderFixtureAdapter {
             id: self.driver_id,
             name: "Provider Fixture Driver",
             supports_server_url: self.driver_id == "opencode",
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                resume: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.resume = true;
+            }),
         }
     }
 
@@ -230,16 +229,15 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                 let mut bound_emitted = false;
                 let _ = tx
                     .send(ProviderEvent::CapabilitiesUpdated {
-                        capabilities: ProviderCapabilities {
-                            text_streaming: true,
-                            tool_progress: true,
-                            interrupt: true,
-                            approval: true,
-                            resume: true,
-                            image_inline: true,
-                            model_catalog: true,
-                            ..ProviderCapabilities::default()
-                        },
+                        capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                            caps.text_streaming = true;
+                            caps.tool_progress = true;
+                            caps.interrupt = true;
+                            caps.approval = true;
+                            caps.resume = true;
+                            caps.image_inline = true;
+                            caps.model_catalog = true;
+                        }),
                     })
                     .await;
 

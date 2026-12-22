@@ -1,0 +1,16 @@
+id: rust-no-doc-code-fence
+snapshots:
+  "//! ```\n//! let y = 2;\n//! ```\n":
+    labels:
+    - source: |
+        //! ```
+      style: primary
+      start: 0
+      end: 8
+  "/// Example:\n/// ```rust\n/// let x = 1;\n/// ```\npub fn demo() {}\n":
+    labels:
+    - source: |
+        /// ```rust
+      style: primary
+      start: 13
+      end: 25

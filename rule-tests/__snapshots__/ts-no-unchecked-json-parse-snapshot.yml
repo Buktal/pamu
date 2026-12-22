@@ -1,0 +1,22 @@
+id: ts-no-unchecked-json-parse
+snapshots:
+  "const cmd = JSON.parse(line) as BridgeCommand;\n":
+    labels:
+    - source: JSON.parse(line) as BridgeCommand
+      style: primary
+      start: 12
+      end: 45
+    - source: JSON.parse(line)
+      style: secondary
+      start: 12
+      end: 28
+  "const input = (raw ? JSON.parse(raw) : {}) as ListInput;\n":
+    labels:
+    - source: "(raw ? JSON.parse(raw) : {}) as ListInput"
+      style: primary
+      start: 14
+      end: 55
+    - source: JSON.parse(raw)
+      style: secondary
+      start: 21
+      end: 36

@@ -1,0 +1,16 @@
+id: design-no-css-token-outside-app-css
+valid:
+  - |
+    .panel {
+      color: var(--foreground);
+      padding: 8px;
+    }
+invalid:
+  - |
+    :root {
+      --custom-shadow: 0 2px 4px var(--shadow);
+    }
+  - |
+    .panel {
+      --local-gap: 12px;
+    }

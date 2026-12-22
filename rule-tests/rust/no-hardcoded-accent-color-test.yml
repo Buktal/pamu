@@ -1,0 +1,10 @@
+id: rust-no-hardcoded-accent-color
+valid:
+  - |
+    let raw = ProviderAccentColor::as_str(color);
+    let parsed = ProviderAccentColor::parse("blue");
+invalid:
+  - |
+    let color = ProviderAccentColor::Blue;
+  - |
+    let color = pamu_provider_api::ProviderAccentColor::Orange;

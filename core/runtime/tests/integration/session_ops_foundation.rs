@@ -55,10 +55,9 @@ impl ProviderAdapter for SessionOpsTestAdapter {
             id: "fake",
             name: "Fake Provider",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                context_usage: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.context_usage = true;
+            }),
         }
     }
 

@@ -78,14 +78,13 @@ impl ProviderAdapter for ControlledLeaseAdapter {
             id: "lease-fixture",
             name: "Lease Fixture",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.approval = true;
+                caps.question = true;
+                caps.resume = true;
+            }),
         }
     }
 
@@ -580,11 +579,10 @@ impl ProviderAdapter for SlowTeardownLeaseAdapter {
             id: "lease-fixture",
             name: "Slow Teardown Lease Fixture",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+            }),
         }
     }
 

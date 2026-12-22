@@ -1,0 +1,14 @@
+id: tsx-no-test-hooks
+snapshots:
+  "export const __testRenderPanel = () => <div />;\n":
+    labels:
+    - source: __testRenderPanel
+      style: primary
+      start: 13
+      end: 30
+  "export function getStateForTesting() { return 1; }\n":
+    labels:
+    - source: getStateForTesting
+      style: primary
+      start: 16
+      end: 34

@@ -112,11 +112,10 @@ impl ProviderAdapter for WorktreeLeaseAdapter {
             id: "wt-lease-fixture",
             name: "Worktree Lease Fixture",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                interrupt: true,
-                ..ProviderCapabilities::default()
-            },
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+            }),
         }
     }
 
