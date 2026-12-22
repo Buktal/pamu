@@ -17,10 +17,10 @@ test "${#appimages[@]}" -eq 1
 # Verify checksums for every collected Ubuntu package (.deb and .AppImage).
 sha256sum -c /package/SHA256SUMS
 
-# Verify the AppImage payload is a non-empty executable ELF binary without requiring FUSE inside Docker.
+# Verify the AppImage payload is a non-empty ELF binary without requiring FUSE inside Docker
+# (POSIX execute bits are checked pre-upload before Actions zip artifact transfer).
 appimage_file="${appimages[0]}"
 test -s "$appimage_file"
-test -x "$appimage_file"
 elf_magic="$(od -An -N4 -tx1 -v "$appimage_file" | tr -d ' \n')"
 if [[ "$elf_magic" != "7f454c46" ]]; then
   echo "AppImage payload does not start with an ELF header: $appimage_file (got $elf_magic)" >&2

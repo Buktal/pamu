@@ -269,7 +269,12 @@ jobs:
         run: git diff --exit-code -- Cargo.lock bun.lock
       - name: Record package and checksum
         timeout-minutes: 3
-        run: node scripts/release/collect-desktop-package.mjs x86_64-unknown-linux-gnu deb,appimage
+        run: |
+          node scripts/release/collect-desktop-package.mjs x86_64-unknown-linux-gnu deb,appimage
+          shopt -s nullglob
+          appimages=(desktop-package/*.AppImage)
+          test "${#appimages[@]}" -eq 1
+          test -x "${appimages[0]}"
       - name: Seed Ubuntu startup smoke fixtures
         timeout-minutes: 5
         run: |

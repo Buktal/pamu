@@ -21,6 +21,7 @@ debs=("$bundle_root"/deb/*.deb)
 appimages=("$bundle_root"/appimage/*.AppImage)
 test "${#debs[@]}" -eq 1
 test "${#appimages[@]}" -eq 1
+test -x "${appimages[0]}"
 test -f "${appimages[0]}.sig"
 
 stage_dir="release-bundle/linux-x86_64"
