@@ -469,3 +469,143 @@ fn worktreeinclude_expands_trailing_slash_rules_and_skips_over_budget_files() {
         "over-budget .worktreeinclude file must leave no partial destination artifact"
     );
 }
+
+/// Verifies `RuntimeServices` shares a single `Arc<GitCli>` across Git, Worktree, and Checkpoint
+/// services, coordinates `GitService` external write leases and `WorktreeRemovalGate` bidirectionally,
+/// and tears down active Git/WorkspaceFiles watchers before removing a managed worktree.
+#[tokio::test]
+async fn shared_git_cli_external_write_lease_gate_and_pre_removal_watcher_stop() {
+    use std::{path::Path, process::Command};
+
+    use crate::{
+        RuntimeBuilder, RuntimeError,
+        error::WorktreeError,
+        host_contracts::CommandFailureCode,
+        workspace::{ExecutionRoot, StaticManagedWorktreeRoots},
+        worktrees::{
+            CreateManagedWorktreeRequest, RemoveManagedWorktreeRequest, RemoveManagedWorktreeStatus,
+        },
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let wt_root = tmp.path().join("managed-wt");
+    let db_path = tmp.path().join("agent.sqlite3");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&wt_root).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.email", "test@pamu.local"]);
+    run_git(&["config", "user.name", "Pamu Test"]);
+    fs::write(repo.join("README.md"), "# test\n").unwrap();
+    run_git(&["add", "README.md"]);
+    run_git(&["commit", "-m", "initial"]);
+
+    let services = RuntimeBuilder::new(&db_path, [])
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+        .build_services()
+        .unwrap();
+
+    // 1. Single shared `Arc<GitCli>` across GitService, ManagedWorktreeService, and CheckpointService.
+    assert!(Arc::ptr_eq(
+        &services.git.inner.cli,
+        &services.worktrees.inner.cli
+    ));
+    assert!(Arc::ptr_eq(
+        &services.git.inner.cli,
+        &services.checkpoints.inner.cli
+    ));
+
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+    let created = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/race-hardening".into()),
+        })
+        .await
+        .unwrap();
+    let wt_path = created.worktree.path.clone();
+    let exec_root = ExecutionRoot::new(ws.id, Some(wt_path.clone()));
+
+    // 2. Active `GitService` external write lease must block worktree removal with `WorktreeBusy`.
+    let (_resolved, _repo_guard, lease_guard) = services
+        .git
+        .acquire_write_lease(exec_root.clone())
+        .await
+        .unwrap();
+    let blocked = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_path.clone(),
+            force: true,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(blocked.status, RemoveManagedWorktreeStatus::Blocked);
+    assert_eq!(blocked.failure_code, Some(CommandFailureCode::WorktreeBusy));
+    lease_guard.release().await;
+    drop(_repo_guard);
+
+    // 3. Active `WorktreeRemovalGate` lease must reject new `GitService::acquire_write_lease` calls.
+    let removal_lease = services
+        .worktrees
+        .inner
+        .removal_gate
+        .try_acquire(Path::new(&wt_path))
+        .expect("removal lease should be free");
+    let err = services
+        .git
+        .acquire_write_lease(exec_root.clone())
+        .await
+        .err()
+        .expect("Git write lease must fail while worktree is removing");
+    assert!(matches!(
+        err,
+        RuntimeError::Worktree(WorktreeError::Removing)
+    ));
+    drop(removal_lease);
+
+    // 4. Active Git + WorkspaceFiles watchers on the worktree must be stopped prior to deletion
+    //    so removal succeeds cleanly even on Windows.
+    services
+        .git
+        .watch_execution_root(Some(exec_root.clone()))
+        .await
+        .unwrap();
+    services
+        .workspace_files
+        .watch_execution_root_directories(Some(exec_root), vec![String::new()])
+        .await
+        .unwrap();
+
+    let removed = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_path.clone(),
+            force: true,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(removed.status, RemoveManagedWorktreeStatus::Removed);
+    assert!(!Path::new(&wt_path).exists());
+
+    services.runtime.shutdown().await;
+}

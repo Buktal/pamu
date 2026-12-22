@@ -111,7 +111,7 @@ pub(crate) fn inspect_lock_file(admin_dir: &Path) -> Result<(bool, Option<String
 }
 
 /// Executes the junction-safe `.git`-last filesystem deletion, cleans up Git admin metadata from
-/// `git_common_dir`, and removes the empty `<8-hex>` bucket directory.
+/// `git_common_dir`, invalidates cached repo geometry, and removes the empty `<8-hex>` bucket directory.
 /// Never deletes any local Git branch.
 pub(crate) fn execute_safe_worktree_removal(
     cli: &GitCli,
@@ -123,34 +123,12 @@ pub(crate) fn execute_safe_worktree_removal(
     let canonical_wt =
         dunce::canonicalize(worktree_toplevel).unwrap_or_else(|_| worktree_toplevel.to_path_buf());
     remove_worktree_directory_git_last(&canonical_wt)?;
+    cli.invalidate_repo_cache(&canonical_wt);
 
     if locked && force {
         unlock_worktree_best_effort(cli, git_common_dir, &canonical_wt);
     }
-
-    let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
-    let path_str = canonical_wt.to_string_lossy().into_owned();
-    let mut args = vec![git_dir_arg.as_str(), "worktree", "remove"];
-    if force {
-        args.push("--force");
-        if locked {
-            args.push("--force");
-        }
-    }
-    args.push("--");
-    args.push(&path_str);
-
-    let out = cli.run(
-        git_common_dir,
-        &args,
-        &[],
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-        None,
-    )?;
-    if !out.succeeded() {
-        // The directory is already gone; `git worktree prune` drops any lingering admin record.
-        prune_worktrees(cli, git_common_dir)?;
-    }
+    prune_worktrees(cli, git_common_dir)?;
 
     // Best-effort cleanup of the empty `<8-hex>` bucket parent directory; never removes non-empty dirs.
     if let Some(bucket_dir) = canonical_wt.parent() {
@@ -510,10 +488,14 @@ impl ManagedWorktreeService {
             });
         }
 
-        // Tear down idle provider subprocesses whose CWD is inside this execution root so Windows releases directory handles.
+        // Tear down idle provider subprocesses and active watchers on this execution root so Windows releases directory handles.
         self.inner
             .runtime
             .teardown_idle_connections_for_execution_root(&target.execution_root_key)
+            .await;
+        self.inner
+            .watcher_control
+            .stop_watchers_for_execution_root(&target.execution_root_key)
             .await;
 
         let branch_candidate = target.porcelain.branch.clone();

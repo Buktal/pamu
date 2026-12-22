@@ -12,7 +12,7 @@ pub(crate) mod remote_push;
 pub(crate) mod remote_status;
 mod repo_cache;
 mod service;
-mod status;
+pub(crate) mod status;
 pub(crate) mod types;
 mod watcher;
 
@@ -24,13 +24,14 @@ pub use self::lease::{
     ExternalLeaseReleaser, ExternalWriteLeaseGuard, GitWriteLeaseGate, LeaseAcquireFuture,
     LeaseBoolFuture, LeaseCheckFuture, LeaseReleaseFuture,
 };
-pub(crate) use self::remote_push::PushInvalidationTargets;
-pub use self::remote_push::{GitPushBounds, classify_git_push_failure};
+pub use self::remote_push::classify_git_push_failure;
 pub use self::service::GitService;
 pub(crate) use self::service::{PushSucceededHook, WorktreeBranchSyncHook};
 pub use self::types::{
     GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBranchListResult,
     GitBranchMutationKind, GitBranchMutationResult, GitChangeEntry, GitChangeKind, GitChangedEvent,
     GitCommitRequest, GitCommitResult, GitDiffResult, GitDiffScope, GitLocalBranch,
-    GitOperationInProgress, GitStatusSnapshot, GitStatusSummary, GitUnavailableReason,
+    GitOperationInProgress, GitPushBranchResult, GitStatusSnapshot, GitStatusSummary,
+    GitUnavailableReason,
 };
+pub use crate::git_delivery::GitPushBounds;

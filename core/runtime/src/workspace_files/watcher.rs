@@ -1,22 +1,20 @@
 //! Owns non-recursive watches for expanded workspace directories.
-//! Native rename stitching uses the shared file-ID-aware debouncer; raw events
-//! establish a bounded refresh deadline that continuous changes cannot postpone.
+//! Native rename stitching and bounded 2,000ms maximum-wait coalescing are delegated
+//! to the shared `BatchingDebouncer`.
 
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use notify::{ErrorKind, Event, RecursiveMode};
-use notify_debouncer_full::DebounceEventResult;
-use tokio::sync::{Notify, broadcast};
-use tokio_util::task::AbortOnDropHandle;
+use notify::{ErrorKind, RecursiveMode};
+use tokio::sync::broadcast;
 
 use crate::{
-    RuntimeError, diagnostics,
-    support::observed_debouncer::{ObservedDebouncer, new_observed_debouncer},
+    RuntimeError,
+    support::observed_debouncer::{BatchingDebouncer, BatchingDebouncerConfig, FlushCallback},
     workspace::{ResolvedExecutionRoot, normalize_identity_key},
 };
 
@@ -41,125 +39,122 @@ pub const WORKSPACE_DIR_EVENT_CAPACITY: usize = 64;
 struct PendingDirectories {
     watched: HashMap<String, String>,
     dirty: BTreeSet<String>,
-    started: Option<Instant>,
 }
 
 impl PendingDirectories {
-    /// Records changes affecting a watched directory or one of its direct children,
-    /// ignoring `.git` metadata and `*.lock` noise paths.
-    fn observe(&mut self, event: &Event) -> bool {
-        let was_pending = self.started.is_some();
-        for path in &event.paths {
-            if is_ignored_watch_event_path(path) {
-                continue;
-            }
-            for candidate in std::iter::once(path.as_path()).chain(path.parent()) {
-                if let Some(relative_dir) = self.watched.get(&watch_key(candidate)) {
-                    self.dirty.insert(relative_dir.clone());
-                }
+    /// Records a changed path affecting a watched directory or one of its direct children,
+    /// ignoring `.git` metadata and hidden `.*.lock` noise paths.
+    fn observe_path(&mut self, path: &Path) -> bool {
+        if is_ignored_watch_event_path(path) {
+            return false;
+        }
+        let mut matched = false;
+        for candidate in std::iter::once(path).chain(path.parent()) {
+            if let Some(relative_dir) = self.watched.get(&watch_key(candidate)) {
+                self.dirty.insert(relative_dir.clone());
+                matched = true;
             }
         }
-        if !self.dirty.is_empty() && !was_pending {
-            self.started = Some(Instant::now());
-        }
-        !was_pending && self.started.is_some()
+        matched
     }
 
     /// Replaces active keys and removes pending labels that are no longer watched.
-    fn replace_paths(&mut self, paths: &HashMap<PathBuf, String>) {
+    fn replace_paths(&mut self, paths: &HashMap<PathBuf, String>) -> bool {
         self.watched = paths
             .iter()
             .map(|(path, label)| (watch_key(path), label.clone()))
             .collect();
         let labels: BTreeSet<_> = paths.values().cloned().collect();
         self.dirty.retain(|label| labels.contains(label));
-        if self.dirty.is_empty() {
-            self.started = None;
-        }
+        self.dirty.is_empty()
     }
 
-    /// Takes the current sorted refresh batch and clears its deadline.
+    /// Takes the current sorted refresh batch.
     fn take_changes(&mut self) -> Vec<String> {
-        self.started = None;
         std::mem::take(&mut self.dirty).into_iter().collect()
     }
 }
 
-/// Owns one root's native watches and its bounded refresh task.
+/// Owns one root's native watches and its shared `BatchingDebouncer`.
 struct ActiveWatchSession {
-    // Stop the refresh task before dropping native watcher resources.
-    _worker: AbortOnDropHandle<()>,
-    debouncer: ObservedDebouncer,
+    debouncer: BatchingDebouncer,
     root: ResolvedExecutionRoot,
+    root_key: String,
     paths: HashMap<PathBuf, String>,
     pending: Arc<Mutex<PendingDirectories>>,
-    wake: Arc<Notify>,
 }
 
 impl ActiveWatchSession {
-    /// Starts a file-ID-aware watcher and a two-second maximum-wait task.
+    /// Starts a file-ID-aware watcher backed by `BatchingDebouncer`.
     fn new(
         root: ResolvedExecutionRoot,
         events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
         index_cache: Arc<Mutex<WorkspaceFileIndexCache>>,
     ) -> Result<Self, RuntimeError> {
         let pending = Arc::new(Mutex::new(PendingDirectories::default()));
-        let wake = Arc::new(Notify::new());
-        let raw_pending = pending.clone();
-        let raw_wake = wake.clone();
-        let raw_observer = Arc::new(move |result: &notify::Result<Event>| {
-            if let Ok(event) = result
-                && raw_pending.lock().expect("lock poisoned").observe(event)
-            {
-                raw_wake.notify_one();
-            }
+        let raw_pending = Arc::clone(&pending);
+        let batch_pending = Arc::clone(&pending);
+        let flush_pending = Arc::clone(&pending);
+        let flush_root = root.clone();
+
+        let on_flush: FlushCallback = Arc::new(move || {
+            let root = flush_root.clone();
+            let pending = Arc::clone(&flush_pending);
+            let events = events.clone();
+            let index_cache = Arc::clone(&index_cache);
+            Box::pin(async move {
+                publish_changes(&root, &pending, &events, &index_cache);
+            })
         });
-        let batch_pending = pending.clone();
-        let batch_wake = wake.clone();
-        let batch_events = events.clone();
-        let batch_root = root.clone();
-        let batch_index = index_cache.clone();
-        let debouncer = new_observed_debouncer(
-            WORKSPACE_DIR_WATCH_DEBOUNCE,
-            raw_observer,
-            move |result: DebounceEventResult| match result {
-                Ok(_) => {
-                    publish_changes(&batch_root, &batch_pending, &batch_events, &batch_index);
-                    batch_wake.notify_one();
-                }
-                Err(_) => {
-                    diagnostics::failure(
-                        diagnostics::stage::RUNTIME,
-                        "Workspace directory watcher failed",
-                    );
-                }
+
+        let debouncer = BatchingDebouncer::start(
+            BatchingDebouncerConfig {
+                debounce: WORKSPACE_DIR_WATCH_DEBOUNCE,
+                max_wait: WORKSPACE_DIR_WATCH_MAX_WAIT,
+                failure_label: "Workspace directory watcher failed",
             },
+            move |path: &Path| {
+                raw_pending
+                    .lock()
+                    .expect("lock poisoned")
+                    .observe_path(path)
+            },
+            move |debounced| {
+                let mut guard = batch_pending.lock().expect("lock poisoned");
+                let mut matched = false;
+                for item in debounced {
+                    for path in &item.event.paths {
+                        if guard.observe_path(path) {
+                            matched = true;
+                        }
+                    }
+                }
+                matched || !guard.dirty.is_empty()
+            },
+            on_flush,
         )
         .map_err(watch_error)?;
-        let worker = tokio::spawn(run_max_wait(
-            root.clone(),
-            pending.clone(),
-            wake.clone(),
-            events,
-            index_cache,
-        ));
+
+        let root_key = normalize_identity_key(&root.execution_root_key);
         Ok(Self {
-            _worker: AbortOnDropHandle::new(worker),
             debouncer,
             root,
+            root_key,
             paths: HashMap::new(),
             pending,
-            wake,
         })
     }
 
     /// Reconciles the requested path set without retaining stale native handles.
     fn sync_paths(&mut self, desired: HashMap<PathBuf, String>) -> Result<usize, RuntimeError> {
-        self.pending
+        if self
+            .pending
             .lock()
             .expect("lock poisoned")
-            .replace_paths(&desired);
-        self.wake.notify_one();
+            .replace_paths(&desired)
+        {
+            self.debouncer.reset_pending();
+        }
         for path in self
             .paths
             .keys()
@@ -186,10 +181,14 @@ impl ActiveWatchSession {
             }
             installed.insert(path, label);
         }
-        self.pending
+        if self
+            .pending
             .lock()
             .expect("lock poisoned")
-            .replace_paths(&installed);
+            .replace_paths(&installed)
+        {
+            self.debouncer.reset_pending();
+        }
         self.paths = installed;
         Ok(self.paths.len())
     }
@@ -228,7 +227,7 @@ impl WorkspaceDirectoryWatcher {
         Some(self.generation)
     }
 
-    /// Releases native watches and cancels the maximum-wait task.
+    /// Releases native watches and cancels the flush task.
     pub(crate) fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.active = None;
@@ -242,6 +241,19 @@ impl WorkspaceDirectoryWatcher {
             .as_ref()
             .is_some_and(|active| active.root.workspace_id == workspace_id)
         {
+            self.active = None;
+        }
+    }
+
+    /// Releases native watches for `execution_root_key` prior to managed worktree removal.
+    pub(crate) fn clear_for_execution_root(&mut self, execution_root_key: &str) {
+        let wanted = normalize_identity_key(execution_root_key);
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.root_key == wanted)
+        {
+            self.generation = self.generation.wrapping_add(1);
             self.active = None;
         }
     }
@@ -359,32 +371,6 @@ fn publish_changes(
             execution_root_key: root.execution_root_key.clone(),
             relative_dirs,
         });
-    }
-}
-
-/// Flushes the first pending change after two seconds even during continuous native events.
-async fn run_max_wait(
-    root: ResolvedExecutionRoot,
-    pending: Arc<Mutex<PendingDirectories>>,
-    wake: Arc<Notify>,
-    events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
-    index_cache: Arc<Mutex<WorkspaceFileIndexCache>>,
-) {
-    loop {
-        let deadline = pending
-            .lock()
-            .expect("lock poisoned")
-            .started
-            .map(|started| tokio::time::Instant::from_std(started + WORKSPACE_DIR_WATCH_MAX_WAIT));
-        match deadline {
-            Some(deadline) => tokio::select! {
-                _ = wake.notified() => {}
-                _ = tokio::time::sleep_until(deadline) => {
-                    publish_changes(&root, &pending, &events, &index_cache)
-                }
-            },
-            None => wake.notified().await,
-        }
     }
 }
 

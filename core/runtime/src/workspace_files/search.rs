@@ -10,6 +10,10 @@ use std::{
 };
 
 use ignore::WalkBuilder;
+use nucleo_matcher::{
+    Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str,
+    pattern::{AtomKind, CaseMatching, Normalization, Pattern},
+};
 use pamu_platform::paths::is_within_canonical_root;
 use pamu_provider_api::WorkspaceReferenceKind;
 
@@ -170,14 +174,18 @@ pub(super) fn is_common_ignored_entry(name: &str, is_dir: bool) -> bool {
             .any(|ignored| name.eq_ignore_ascii_case(ignored))
 }
 
-/// Normalizes a user `@` query into lowercase POSIX slash form without leading `./` or `/`.
+/// Normalizes a user `@` query into POSIX slash form without leading `./` or `/`,
+/// preserving letter case so `nucleo-matcher` smart-case matching stays effective.
 pub(super) fn normalize_search_query(raw: &str) -> String {
     let replaced = raw.trim().replace('\\', "/");
-    let stripped = replaced.trim_start_matches("./").trim_start_matches('/');
-    stripped.to_lowercase()
+    replaced
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_string()
 }
 
-/// Filters and ranks cached workspace entries for `normalized_query`, returning at most `limit` items.
+/// Filters and ranks cached workspace entries for `normalized_query` via `nucleo-matcher`
+/// (`Config::DEFAULT.match_paths()` with smart-case and Unicode normalization), returning at most `limit` items.
 pub(super) fn rank_entries(
     cached: &CachedWorkspaceIndex,
     normalized_query: &str,
@@ -189,15 +197,26 @@ pub(super) fn rank_entries(
         return (results, cached.truncated_index || total > limit);
     }
 
+    let mut matcher = NucleoMatcher::new(NucleoConfig::DEFAULT.match_paths());
+    let pattern = Pattern::new(
+        normalized_query,
+        CaseMatching::Smart,
+        Normalization::Smart,
+        AtomKind::Fuzzy,
+    );
+    let mut utf32_buf = Vec::new();
+
     let mut scored: Vec<(u32, usize, &WorkspaceFileEntry)> = Vec::new();
     for entry in &cached.entries {
-        if let Some(score) = score_entry(entry, normalized_query) {
+        let haystack = Utf32Str::new(&entry.relative_path, &mut utf32_buf);
+        if let Some(score) = pattern.score(haystack, &mut matcher) {
             scored.push((score, entry.relative_path.len(), entry));
         }
     }
     scored.sort_by(|left, right| {
-        left.0
-            .cmp(&right.0)
+        right
+            .0
+            .cmp(&left.0)
             .then_with(|| left.1.cmp(&right.1))
             .then_with(|| left.2.relative_path.cmp(&right.2.relative_path))
     });
@@ -209,43 +228,4 @@ pub(super) fn rank_entries(
         .map(|(_, _, entry)| entry.clone())
         .collect();
     (results, cached.truncated_index || total_matched > limit)
-}
-
-/// Computes a lower-is-better relevance score for `entry` against `normalized_query`, or `None` on mismatch.
-fn score_entry(entry: &WorkspaceFileEntry, normalized_query: &str) -> Option<u32> {
-    let label_lower = entry.label.to_lowercase();
-    let path_lower = entry.relative_path.to_lowercase();
-
-    if label_lower == normalized_query {
-        return Some(0);
-    }
-    if path_lower == normalized_query {
-        return Some(1);
-    }
-    if label_lower.starts_with(normalized_query) {
-        return Some(10 + (label_lower.len() - normalized_query.len()) as u32);
-    }
-    if let Some(idx) = label_lower.find(normalized_query) {
-        return Some(100 + idx as u32);
-    }
-    if path_lower.starts_with(normalized_query) {
-        return Some(200 + (path_lower.len() - normalized_query.len()) as u32);
-    }
-    if let Some(idx) = path_lower.find(normalized_query) {
-        return Some(300 + idx as u32);
-    }
-    subsequence_score(&path_lower, normalized_query).map(|gap| 500 + gap)
-}
-
-/// Matches `query` as an ordered character subsequence of `haystack`, returning the accumulated gap penalty.
-fn subsequence_score(haystack: &str, query: &str) -> Option<u32> {
-    let mut search_from = 0usize;
-    let mut penalty = 0u32;
-    for ch in query.chars() {
-        let rest = &haystack[search_from..];
-        let found = rest.find(ch)?;
-        penalty = penalty.saturating_add(found as u32);
-        search_from += found + ch.len_utf8();
-    }
-    Some(penalty)
 }

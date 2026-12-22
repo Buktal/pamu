@@ -1445,7 +1445,7 @@ mod service_and_cache_tests {
         }
 
         let hook = pr_service.weak_push_succeeded_hook();
-        hook(&crate::git::PushInvalidationTargets {
+        hook(&crate::git_delivery::PushInvalidationTargets {
             remote_urls: vec![
                 "https://github.com/Buktal/pamu.git".into(),
                 "git@github.com:fork-owner/pamu.git".into(),

@@ -20,6 +20,7 @@ use std::time::Duration;
 use crate::WORKTREE_CREATE_TIMEOUT_SECS;
 
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
+pub(crate) use self::service::ExecutionRootWatcherControl;
 pub use self::service::ManagedWorktreeService;
 pub use self::types::{
     ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,

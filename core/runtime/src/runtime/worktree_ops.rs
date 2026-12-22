@@ -31,6 +31,7 @@ struct RawExecutionRootActivity {
     live_only_ids: Vec<Uuid>,
     queued_ids: Vec<Uuid>,
     has_overlapping_agent_holder: bool,
+    has_overlapping_external_lease: bool,
 }
 
 /// Resolves thread display label for worktree blocker reporting.
@@ -83,6 +84,9 @@ fn build_execution_root_blockers(
     if active_ids.is_empty() && raw.has_overlapping_agent_holder {
         out.active_turns.push("active write turn".to_string());
     }
+    if raw.has_overlapping_external_lease {
+        out.active_turns.push("active git write".to_string());
+    }
     out
 }
 
@@ -132,11 +136,15 @@ impl AgentRuntime {
                 .collect();
             let has_overlapping_agent_holder = exclude_thread_id.is_none()
                 && state.write_leases.has_overlapping_agent_holder(&wanted_key);
+            let has_overlapping_external_lease = state
+                .write_leases
+                .has_overlapping_external_lease(&wanted_key);
             RawExecutionRootActivity {
                 conn_entries,
                 live_only_ids,
                 queued_ids,
                 has_overlapping_agent_holder,
+                has_overlapping_external_lease,
             }
         };
 

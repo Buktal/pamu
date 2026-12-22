@@ -229,6 +229,27 @@ pub struct GitBranchMutationResult {
     pub summary: GitStatusSummary,
 }
 
+use crate::git_delivery::GitPushFailureKind;
+
+/// Structured result of one controlled `git_push_branch` execution including redacted diagnostics.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPushBranchResult {
+    pub ok: bool,
+    pub operation_id: String,
+    pub failure_kind: Option<GitPushFailureKind>,
+    pub remote_name: Option<String>,
+    pub remote_url: Option<String>,
+    pub local_branch: Option<String>,
+    pub target_branch: Option<String>,
+    pub upstream_branch: Option<String>,
+    pub set_upstream: bool,
+    pub output_excerpt: Option<String>,
+    pub output_truncated: bool,
+    pub message: Option<String>,
+    pub summary: GitStatusSummary,
+}
+
 /// Debounced change event emitted when the watched Git metadata directories observe external or local updates.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

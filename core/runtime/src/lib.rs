@@ -12,6 +12,7 @@ mod error;
 pub mod export;
 pub mod extensions;
 pub mod git;
+pub mod git_delivery;
 pub mod host_contracts;
 pub mod marketplace;
 pub mod model;

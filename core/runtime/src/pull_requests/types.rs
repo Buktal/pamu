@@ -4,16 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::git::GitStatusSummary;
-
-/// Hard timeout (5 minutes) for a controlled `git push` subprocess to accommodate slow pre-push hooks.
-pub const GIT_PUSH_TIMEOUT_MS: u64 = 300_000;
-
-/// Maximum per-stream output bytes (2 MiB) captured from a `git push` subprocess before truncation.
-pub const GIT_PUSH_MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
-
-/// Maximum number of pending commit summaries returned by `git_preview_push`.
-pub const GIT_PUSH_PREVIEW_MAX_COMMITS: usize = 50;
+use crate::git_delivery::PullRequestForgeKind;
 
 /// Hard timeout (30 seconds) for a single `gh` CLI invocation.
 pub const GH_CLI_TIMEOUT_MS: u64 = 30_000;
@@ -26,41 +17,6 @@ pub const PR_CACHE_MAX_ENTRIES: usize = 128;
 
 /// Cache freshness TTL (60 seconds) for pull-request status snapshots before re-fetching.
 pub const PR_CACHE_TTL_MS: u64 = 60_000;
-
-/// Stable structured classification for controlled `git push` preview and execution failures.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum GitPushFailureKind {
-    AuthFailed,
-    PermissionDenied,
-    NonFastForward,
-    RemoteRejected,
-    HostKeyUnverified,
-    RemoteUnreachable,
-    NoRemote,
-    DetachedHead,
-    HookFailed,
-    Cancelled,
-    Timeout,
-    BranchChanged,
-    Unknown,
-}
-
-/// Identifies the remote code-hosting platform inferred from a Git remote URL.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum PullRequestForgeKind {
-    #[serde(rename = "github")]
-    GitHub,
-    #[serde(rename = "github_enterprise")]
-    GitHubEnterprise,
-    #[serde(rename = "gitlab")]
-    GitLab,
-    Gitea,
-    Bitbucket,
-    #[default]
-    Unknown,
-}
 
 /// Structured reason explaining why pull-request delivery or status is currently unavailable.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
@@ -288,109 +244,6 @@ pub enum PullRequestReviewerState {
     Commented,
     Dismissed,
     Pending,
-}
-
-/// Discriminates in-flight remote delivery operations tracked by the exit and update barriers.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum GitDeliveryKind {
-    Push,
-    CreatePullRequest,
-}
-
-/// Summary of one in-flight remote push or pull-request creation blocking clean desktop exit.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ActiveGitDeliverySummary {
-    pub operation_id: String,
-    pub kind: GitDeliveryKind,
-    pub workspace_id: Uuid,
-    pub workspace_name: Option<String>,
-    pub execution_root: String,
-    pub branch_name: Option<String>,
-    pub remote_name: Option<String>,
-}
-
-/// Summary of one local commit awaiting push in `git_preview_push`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GitPushCommitSummary {
-    pub oid: String,
-    pub short_oid: String,
-    pub subject: String,
-    pub author_name: String,
-    pub authored_at: i64,
-}
-
-/// Request payload for previewing push target resolution and pending commits before pushing.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GitPushPreviewRequest {
-    pub workspace_id: Uuid,
-    #[serde(default)]
-    pub worktree_path: Option<String>,
-    #[serde(default)]
-    pub remote_override: Option<String>,
-}
-
-/// Pre-flight push review payload detailing remote, branch mapping, default-branch warning, and commits.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GitPushPreview {
-    pub available: bool,
-    pub failure_kind: Option<GitPushFailureKind>,
-    pub message: Option<String>,
-    pub local_branch: Option<String>,
-    pub remote_name: Option<String>,
-    pub remote_url: Option<String>,
-    pub target_branch: Option<String>,
-    pub upstream_branch: Option<String>,
-    pub set_upstream: bool,
-    pub is_default_branch: bool,
-    pub default_branch: Option<String>,
-    pub available_remotes: Vec<String>,
-    pub ahead_count: u32,
-    pub behind_count: u32,
-    pub commits: Vec<GitPushCommitSummary>,
-    pub commits_truncated: bool,
-    pub dirty: bool,
-    pub forge_kind: PullRequestForgeKind,
-}
-
-/// Request payload for executing a controlled, non-force Git branch push.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GitPushBranchRequest {
-    pub workspace_id: Uuid,
-    #[serde(default)]
-    pub worktree_path: Option<String>,
-    #[serde(default)]
-    pub operation_id: Option<String>,
-    pub expected_branch: String,
-    #[serde(default)]
-    pub remote_name: Option<String>,
-    pub set_upstream: bool,
-    #[serde(default)]
-    pub confirm_default_branch: bool,
-}
-
-/// Structured result of one controlled `git_push_branch` execution including redacted diagnostics.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GitPushBranchResult {
-    pub ok: bool,
-    pub operation_id: String,
-    pub failure_kind: Option<GitPushFailureKind>,
-    pub remote_name: Option<String>,
-    pub remote_url: Option<String>,
-    pub local_branch: Option<String>,
-    pub target_branch: Option<String>,
-    pub upstream_branch: Option<String>,
-    pub set_upstream: bool,
-    pub output_excerpt: Option<String>,
-    pub output_truncated: bool,
-    pub message: Option<String>,
-    pub summary: GitStatusSummary,
 }
 
 /// One deduplicated CI check run or commit status displayed in the pull-request review panel.

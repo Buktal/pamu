@@ -5,15 +5,43 @@ use std::{
     collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex as StdMutex},
+    sync::{Arc, Mutex as StdMutex, Weak},
 };
 
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     model::{ActiveLocalGitWriteSummary, LocalGitWriteKind},
 };
+
+/// Weak-referenced per-key async mutex table serializing concurrent repo/common-dir writes
+/// while automatically pruning entries once all guards are dropped.
+#[derive(Default)]
+pub(crate) struct WeakKeyedLocks {
+    pub(crate) entries: AsyncMutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+}
+
+impl WeakKeyedLocks {
+    /// Returns an existing or newly created async mutex for `key`, pruning expired weak handles.
+    pub(crate) async fn get_or_create(&self, key: &str) -> Arc<AsyncMutex<()>> {
+        let mut map = self.entries.lock().await;
+        map.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(existing) = map.get(key).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let created = Arc::new(AsyncMutex::new(()));
+        map.insert(key.to_string(), Arc::downgrade(&created));
+        created
+    }
+
+    /// Acquires an owned per-key async mutex guard for `key`.
+    pub(crate) async fn lock_owned(&self, key: &str) -> OwnedMutexGuard<()> {
+        let mutex = self.get_or_create(key).await;
+        mutex.lock_owned().await
+    }
+}
 
 /// Boxed future returning a boolean lease-busy check.
 pub type LeaseBoolFuture<'a> = Pin<Box<dyn Future<Output = bool> + Send + 'a>>;

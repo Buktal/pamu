@@ -2,21 +2,25 @@
 //! `git_common_dir` locking, synchronous removal gating, pruning, and shared synchronization helpers.
 
 use std::{
-    collections::HashMap,
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Weak},
 };
 
-use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
+use tokio::sync::{OwnedMutexGuard, broadcast};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
     AgentRuntime, RuntimeError, TerminalManager,
     error::WorktreeError,
     extensions::{WorkspaceExtensionKind, WorkspaceExtensionTrustStatus},
-    git::{GitBinaryPolicy, cli::GitCli},
+    git::{
+        GitBinaryPolicy,
+        cli::{GitCli, run_git_blocking},
+        lease::WeakKeyedLocks,
+    },
     model::{ExitBlockerSource, RuntimeExitSummary},
     workspace::{normalize_identity_key, verify_linked_git_worktree},
 };
@@ -25,8 +29,8 @@ use super::{
     WorktreePolicy,
     bootstrap::{copy_worktree_included_files, discover_worktree_setup_hook},
     creation::{
-        ActiveCreationRegistry, CreationCancelHandle, WorktreeAddSpec, allocate_bucket_dir,
-        ensure_active_managed_root, rollback_failed_creation, run_cancellable_worktree_add,
+        ActiveCreationRegistry, WorktreeAddSpec, allocate_bucket_dir, ensure_active_managed_root,
+        rollback_failed_creation, run_cancellable_worktree_add,
     },
     git_ops::{
         SourceRepo, choose_worktree_branch_name, probe_dirty_status, resolve_source_repo,
@@ -43,22 +47,46 @@ use super::{
 /// Broadcast channel capacity for live worktree creation progress events.
 const WORKTREE_PROGRESS_EVENT_CAPACITY: usize = 64;
 
+/// Port trait decoupling `ManagedWorktreeService` from sibling filesystem/Git watchers so
+/// active directory handles on an execution root are released prior to worktree removal.
+pub(crate) trait ExecutionRootWatcherControl: Send + Sync {
+    /// Stops any watcher currently observing `execution_root_key` so directory removal succeeds cleanly.
+    fn stop_watchers_for_execution_root<'a>(
+        &'a self,
+        execution_root_key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+}
+
+/// Default no-op watcher control used when `ManagedWorktreeService` is constructed standalone.
+struct NoopExecutionRootWatcherControl;
+
+impl ExecutionRootWatcherControl for NoopExecutionRootWatcherControl {
+    /// Performs no watcher teardown when no sibling watchers are wired.
+    fn stop_watchers_for_execution_root<'a>(
+        &'a self,
+        _execution_root_key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async {})
+    }
+}
+
 /// Shared interior state backing cloned `ManagedWorktreeService` handles.
-pub(super) struct ManagedWorktreeInner {
+pub(crate) struct ManagedWorktreeInner {
     pub(super) policy: WorktreePolicy,
-    pub(super) cli: Arc<GitCli>,
+    pub(crate) cli: Arc<GitCli>,
     pub(super) runtime: AgentRuntime,
     pub(super) terminals: TerminalManager,
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
+    pub(super) watcher_control: Arc<dyn ExecutionRootWatcherControl>,
     pub(super) creations: Arc<ActiveCreationRegistry>,
     pub(super) progress_tx: broadcast::Sender<WorktreeCreationProgressEvent>,
-    pub(super) common_dir_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    pub(super) common_dir_locks: WeakKeyedLocks,
 }
 
 /// Host-independent sibling service coordinating Pamu-managed Git worktrees.
 #[derive(Clone)]
 pub struct ManagedWorktreeService {
-    pub(super) inner: Arc<ManagedWorktreeInner>,
+    pub(crate) inner: Arc<ManagedWorktreeInner>,
 }
 
 /// Validated parameters carried into an admitted managed worktree creation attempt.
@@ -71,7 +99,7 @@ struct AdmittedCreationContext<'a> {
     start_commit: &'a str,
     merge_base: &'a str,
     branch_name: &'a str,
-    cancel: &'a CreationCancelHandle,
+    cancel: &'a CancellationToken,
 }
 
 /// Weak `ExitBlockerSource` bridging `AgentRuntime::exit_summary` to `ManagedWorktreeService`
@@ -103,18 +131,38 @@ impl ManagedWorktreeService {
         terminals: TerminalManager,
         removal_gate: Arc<WorktreeRemovalGate>,
     ) -> Self {
+        Self::with_shared_dependencies(
+            policy,
+            Arc::new(GitCli::new(git_binary)),
+            runtime,
+            terminals,
+            removal_gate,
+            Arc::new(NoopExecutionRootWatcherControl),
+        )
+    }
+
+    /// Creates a `ManagedWorktreeService` wired with a shared `Arc<GitCli>` and sibling watcher control.
+    pub(crate) fn with_shared_dependencies(
+        policy: WorktreePolicy,
+        cli: Arc<GitCli>,
+        runtime: AgentRuntime,
+        terminals: TerminalManager,
+        removal_gate: Arc<WorktreeRemovalGate>,
+        watcher_control: Arc<dyn ExecutionRootWatcherControl>,
+    ) -> Self {
         let (progress_tx, _) = broadcast::channel(WORKTREE_PROGRESS_EVENT_CAPACITY);
         let creations = Arc::new(ActiveCreationRegistry::new(progress_tx.clone()));
         Self {
             inner: Arc::new(ManagedWorktreeInner {
                 policy,
-                cli: Arc::new(GitCli::new(git_binary)),
+                cli,
                 runtime,
                 terminals,
                 removal_gate,
+                watcher_control,
                 creations,
                 progress_tx,
-                common_dir_locks: Mutex::new(HashMap::new()),
+                common_dir_locks: WeakKeyedLocks::default(),
             }),
         }
     }
@@ -516,18 +564,10 @@ impl ManagedWorktreeService {
     /// Acquires the per-`git_common_dir` async mutex serializing shared Git metadata operations
     /// (`worktree add/remove/prune`, shared branch config) without blocking other worktrees' file/turn ops.
     pub(super) async fn lock_common_dir(&self, git_common_dir_key: &str) -> OwnedMutexGuard<()> {
-        let mutex = {
-            let mut map = self.inner.common_dir_locks.lock().await;
-            map.retain(|_, weak| weak.strong_count() > 0);
-            if let Some(existing) = map.get(git_common_dir_key).and_then(Weak::upgrade) {
-                existing
-            } else {
-                let created = Arc::new(Mutex::new(()));
-                map.insert(git_common_dir_key.to_string(), Arc::downgrade(&created));
-                created
-            }
-        };
-        mutex.lock_owned().await
+        self.inner
+            .common_dir_locks
+            .lock_owned(git_common_dir_key)
+            .await
     }
 
     /// Runs a blocking Git/filesystem task on Tokio's blocking pool with unified error mapping.
@@ -540,8 +580,6 @@ impl ManagedWorktreeService {
         T: Send + 'static,
         F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
     {
-        tokio::task::spawn_blocking(operation).await.map_err(|_| {
-            RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(label)))
-        })?
+        run_git_blocking(label, operation).await
     }
 }

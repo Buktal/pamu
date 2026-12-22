@@ -2,7 +2,7 @@
 //! user-native Git/SSH credential reuse, 5-minute timeout, 2 MiB per-stream output cap,
 //! cooperative cancellation with full process-tree reclamation, and redacted stderr classification.
 
-use std::{collections::VecDeque, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{collections::VecDeque, path::Path, process::Stdio, sync::Arc};
 
 use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
@@ -13,10 +13,10 @@ use tokio::{
 
 use crate::{
     GitError, RuntimeError,
-    pull_requests::{
-        ActiveGitDeliveryEntry, ActiveGitDeliveryGuard, ActiveGitDeliveryRegistry,
-        GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_TIMEOUT_MS, GitDeliveryKind, GitPushBranchRequest,
-        GitPushBranchResult, GitPushFailureKind, GitPushPreview,
+    git_delivery::{
+        ActiveGitDeliveryEntry, ActiveGitDeliveryGuard, ActiveGitDeliveryRegistry, GitDeliveryKind,
+        GitPushBounds, GitPushBranchRequest, GitPushFailureKind, GitPushPreview,
+        PushInvalidationTargets,
     },
     workspace::ResolvedExecutionRoot,
 };
@@ -26,28 +26,11 @@ use super::{
     diff::unavailable_reason_to_error,
     remote::{ResolvedPushPlan, resolve_push_plan},
     status::collect_status_for_resolved,
-    types::GitStatusSummary,
+    types::{GitPushBranchResult, GitStatusSummary},
 };
 
 /// Maximum UTF-8 bytes returned inside `GitPushBranchResult.output_excerpt` for UI diagnostics.
 const PUSH_OUTPUT_EXCERPT_MAX_BYTES: usize = 32 * 1024;
-
-/// Configurable timeout and per-stream output bounds for controlled `git push` execution.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GitPushBounds {
-    pub timeout: Duration,
-    pub max_output_bytes: usize,
-}
-
-impl Default for GitPushBounds {
-    /// Builds production push bounds (5-minute timeout, 2 MiB per-stream capture ceiling).
-    fn default() -> Self {
-        Self {
-            timeout: Duration::from_millis(GIT_PUSH_TIMEOUT_MS),
-            max_output_bytes: GIT_PUSH_MAX_OUTPUT_BYTES,
-        }
-    }
-}
 
 /// Parameters required to execute one controlled non-force `git push` subprocess.
 pub(crate) struct ControlledPushParams<'a> {
@@ -68,13 +51,6 @@ pub(crate) struct ControlledPushOutcome {
     pub output_excerpt: Option<String>,
     pub output_truncated: bool,
     pub message: Option<String>,
-}
-
-/// Remote URLs and branch names invalidated in PR caches after a controlled push succeeds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PushInvalidationTargets {
-    pub remote_urls: Vec<String>,
-    pub branches: Vec<String>,
 }
 
 /// Complete push execution report returned to `GitService::push_git_branch` for post-push hooks.

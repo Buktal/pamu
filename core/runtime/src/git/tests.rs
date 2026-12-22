@@ -258,7 +258,7 @@ mod service {
 
         // Resolving a different repo prunes the dropped weak entry for `repo_a`.
         let (_key_b, _lock_b) = git.resolve_repo_lock(&repo_b).await;
-        let table = git.inner.repo_write_locks.lock().await;
+        let table = git.inner.repo_write_locks.entries.lock().await;
         assert!(
             !table.contains_key(&key_a),
             "released repo write lock entry must be pruned on subsequent lookups"
@@ -675,7 +675,7 @@ mod remote_push_tests {
         git::{
             GitPushBounds, classify_git_push_failure, remote_push::format_redacted_output_excerpt,
         },
-        pull_requests::{
+        git_delivery::{
             GIT_PUSH_PREVIEW_MAX_COMMITS, GitDeliveryKind, GitPushBranchRequest,
             GitPushFailureKind, GitPushPreviewRequest,
         },
@@ -1650,5 +1650,82 @@ mod remote_push_tests {
             !crate::git::watcher::should_trigger_git_refresh(&roots, &noisy_logs),
             "top-level .git/logs events must be filtered out"
         );
+    }
+
+    /// Verifies `list_branches` resolves branch orientation without scanning untracked files and
+    /// `push_git_branch` emits strictly monotonically increasing non-zero `GitChangedEvent.revision` values.
+    #[tokio::test]
+    async fn list_branches_handles_detached_head_and_push_emits_monotonic_revision() {
+        let (root, _bare, work) = setup_repo_with_bare_remote();
+        run_git(&work, &["checkout", "-b", "feat/monotonic"]);
+        fs::write(work.join("a.txt"), "v1\n").unwrap();
+        run_git(&work, &["add", "a.txt"]);
+        run_git(&work, &["commit", "-m", "v1"]);
+
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let exec_root = crate::workspace::ExecutionRoot::main(ws_id);
+
+        // Push twice and confirm strictly increasing revisions > 0.
+        let mut rx = services.git.subscribe_changed();
+        let push_1 = services
+            .git
+            .push_git_branch(crate::git_delivery::GitPushBranchRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                operation_id: None,
+                remote_name: Some("origin".into()),
+                expected_branch: "feat/monotonic".into(),
+                set_upstream: true,
+                confirm_default_branch: false,
+            })
+            .await
+            .unwrap();
+        assert!(push_1.ok);
+        let ev1 = rx.recv().await.unwrap();
+        assert!(ev1.revision > 0, "first push revision must be > 0");
+
+        fs::write(work.join("a.txt"), "v2\n").unwrap();
+        run_git(&work, &["add", "a.txt"]);
+        run_git(&work, &["commit", "-m", "v2"]);
+        let push_2 = services
+            .git
+            .push_git_branch(crate::git_delivery::GitPushBranchRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                operation_id: None,
+                remote_name: Some("origin".into()),
+                expected_branch: "feat/monotonic".into(),
+                set_upstream: false,
+                confirm_default_branch: false,
+            })
+            .await
+            .unwrap();
+        assert!(push_2.ok);
+        let ev2 = rx.recv().await.unwrap();
+        assert!(
+            ev2.revision > ev1.revision,
+            "second push revision ({}) must strictly exceed first ({})",
+            ev2.revision,
+            ev1.revision
+        );
+
+        // Verify `list_branches` works cleanly with untracked files and in detached HEAD state.
+        fs::write(work.join("untracked-noise.bin"), "ignored by list_branches").unwrap();
+        let branches = services.git.list_branches(exec_root.clone()).await.unwrap();
+        assert!(branches.available);
+        assert!(!branches.detached_head);
+        assert_eq!(branches.current_branch.as_deref(), Some("feat/monotonic"));
+        assert!(
+            branches
+                .branches
+                .iter()
+                .any(|b| b.name == "feat/monotonic" && b.is_current)
+        );
+
+        run_git(&work, &["checkout", "--detach", "HEAD"]);
+        let detached = services.git.list_branches(exec_root).await.unwrap();
+        assert!(detached.available);
+        assert!(detached.detached_head);
+        assert!(detached.branches.iter().all(|b| !b.is_current));
     }
 }

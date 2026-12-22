@@ -63,6 +63,7 @@ mime_guess = "2"
 minisign-verify = "0.3"
 notify = "9"
 notify-debouncer-full = "0.8"
+nucleo-matcher = "0.3.1"
 percent-encoding = "2.3"
 process-wrap = { version = "11.1.0", features = ["std", "tokio1"] }
 r2d2 = "0.8"

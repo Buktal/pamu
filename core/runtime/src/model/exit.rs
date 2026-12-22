@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::checkpoints::ActiveCheckpointRestoreSummary;
-use crate::pull_requests::ActiveGitDeliverySummary;
+use crate::git_delivery::ActiveGitDeliverySummary;
 use crate::session_ops::ActiveCompactionSummary;
 use crate::worktrees::ActiveWorktreeCreationSummary;
 

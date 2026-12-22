@@ -25,8 +25,9 @@ fn search_excludes_ignored_dirs_and_rescans_on_zero_hits() {
     fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
     fs::write(root.join("README.md"), "# Pamu").unwrap();
 
-    let mut cache = WorkspaceFileIndexCache::default();
-    let initial = cache.search(root, "", false, None).unwrap();
+    let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
+    let initial =
+        search_cache::search_workspace_files_unlocked(&cache, root, "", false, None).unwrap();
     let paths: Vec<&str> = initial
         .entries
         .iter()
@@ -42,7 +43,14 @@ fn search_excludes_ignored_dirs_and_rescans_on_zero_hits() {
 
     // Create a brand-new file externally after the cache is warm; a non-empty query returning 0 hits must auto-rescan once.
     fs::write(root.join("src/newly_added_file.rs"), "// hi").unwrap();
-    let discovered = cache.search(root, "newly_added_file", false, None).unwrap();
+    let discovered = search_cache::search_workspace_files_unlocked(
+        &cache,
+        root,
+        "newly_added_file",
+        false,
+        None,
+    )
+    .unwrap();
     assert!(discovered.rescanned);
     assert_eq!(discovered.entries.len(), 1);
     assert_eq!(
@@ -51,7 +59,14 @@ fn search_excludes_ignored_dirs_and_rescans_on_zero_hits() {
     );
 
     // Subsequent query hitting the freshly populated cache should NOT rescan again.
-    let cached_hit = cache.search(root, "newly_added_file", false, None).unwrap();
+    let cached_hit = search_cache::search_workspace_files_unlocked(
+        &cache,
+        root,
+        "newly_added_file",
+        false,
+        None,
+    )
+    .unwrap();
     assert!(!cached_hit.rescanned);
     assert_eq!(cached_hit.entries.len(), 1);
 }
@@ -60,7 +75,7 @@ fn search_excludes_ignored_dirs_and_rescans_on_zero_hits() {
 #[test]
 fn workspace_index_cache_enforces_lru_bound() {
     let dir = tempfile::tempdir().unwrap();
-    let mut cache = WorkspaceFileIndexCache::default();
+    let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
     let mut roots = Vec::new();
     for idx in 0..=WORKSPACE_INDEX_MAX_CACHED_WORKSPACES {
         let ws = dir.path().join(format!("ws-{idx}"));
@@ -70,28 +85,32 @@ fn workspace_index_cache_enforces_lru_bound() {
     }
 
     for ws in &roots[..WORKSPACE_INDEX_MAX_CACHED_WORKSPACES] {
-        cache.search(ws, "", false, None).unwrap();
+        search_cache::search_workspace_files_unlocked(&cache, ws, "", false, None).unwrap();
     }
-    assert_eq!(cache.indices.len(), WORKSPACE_INDEX_MAX_CACHED_WORKSPACES);
+    assert_eq!(
+        cache.lock().unwrap().indices.len(),
+        WORKSPACE_INDEX_MAX_CACHED_WORKSPACES
+    );
 
     // Touch ws-0 so ws-1 becomes the LRU victim when inserting the 17th workspace.
-    cache.search(&roots[0], "index", false, None).unwrap();
-    cache
-        .search(
-            &roots[WORKSPACE_INDEX_MAX_CACHED_WORKSPACES],
-            "",
-            false,
-            None,
-        )
-        .unwrap();
-    assert_eq!(cache.indices.len(), WORKSPACE_INDEX_MAX_CACHED_WORKSPACES);
+    search_cache::search_workspace_files_unlocked(&cache, &roots[0], "index", false, None).unwrap();
+    search_cache::search_workspace_files_unlocked(
+        &cache,
+        &roots[WORKSPACE_INDEX_MAX_CACHED_WORKSPACES],
+        "",
+        false,
+        None,
+    )
+    .unwrap();
+    let guard = cache.lock().unwrap();
+    assert_eq!(guard.indices.len(), WORKSPACE_INDEX_MAX_CACHED_WORKSPACES);
     assert!(
-        cache
+        guard
             .indices
             .contains(&dunce::canonicalize(&roots[0]).unwrap())
     );
     assert!(
-        !cache
+        !guard
             .indices
             .contains(&dunce::canonicalize(&roots[1]).unwrap())
     );
@@ -250,8 +269,11 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
             let status = junction::create(&outside_dir, &escape_dir_link);
             let cycle_status = junction::create(&workspace, &cycle_link);
             if status.is_ok() && cycle_status.is_ok() {
-                let mut cache = WorkspaceFileIndexCache::default();
-                let found = cache.search(&workspace, "", false, None).unwrap();
+                let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
+                let found = search_cache::search_workspace_files_unlocked(
+                    &cache, &workspace, "", false, None,
+                )
+                .unwrap();
                 assert!(
                     !found
                         .entries
@@ -291,8 +313,9 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
         return;
     }
 
-    let mut cache = WorkspaceFileIndexCache::default();
-    let found = cache.search(&workspace, "", false, None).unwrap();
+    let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
+    let found =
+        search_cache::search_workspace_files_unlocked(&cache, &workspace, "", false, None).unwrap();
     let paths: Vec<&str> = found
         .entries
         .iter()
@@ -440,8 +463,9 @@ fn gitignore_rules_and_hidden_config_files_apply_across_search_and_directory_lis
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/app.ts"), "export const ok = true;\n").unwrap();
 
-    let mut cache = WorkspaceFileIndexCache::default();
-    let search = cache.search(root, "", false, None).unwrap();
+    let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
+    let search =
+        search_cache::search_workspace_files_unlocked(&cache, root, "", false, None).unwrap();
     let paths: Vec<&str> = search
         .entries
         .iter()
@@ -619,5 +643,207 @@ fn directory_listing_sorts_dirs_before_cap_and_ignores_only_build_dirs() {
     assert!(
         find_ignored(&listed_dirs.entries, "target"),
         "directory named target must be ignored"
+    );
+}
+
+/// Verifies `nucleo-matcher` path-segment matching, camelCase initials, smart-case filtering,
+/// and Unicode/Chinese filename ranking inside `@` workspace file search.
+#[test]
+fn nucleo_matcher_ranks_path_segments_camel_case_smart_case_and_unicode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src/components")).unwrap();
+    fs::create_dir_all(root.join("src/legacy")).unwrap();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+    fs::write(root.join("src/components/WorkspaceFilesService.ts"), "").unwrap();
+    fs::write(root.join("src/components/App.tsx"), "").unwrap();
+    fs::write(root.join("src/legacy/app.tsx"), "").unwrap();
+    fs::write(root.join("docs/设计文档.md"), "# 设计").unwrap();
+
+    let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
+
+    // Path-segment fuzzy query (`s/m` -> `src/main.rs`).
+    let path_seg =
+        search_cache::search_workspace_files_unlocked(&cache, root, "s/m", false, None).unwrap();
+    assert_eq!(
+        path_seg.entries.first().map(|e| e.relative_path.as_str()),
+        Some("src/main.rs")
+    );
+
+    // CamelCase initials (`wfs` -> `src/components/WorkspaceFilesService.ts`).
+    let camel =
+        search_cache::search_workspace_files_unlocked(&cache, root, "wfs", false, None).unwrap();
+    assert_eq!(
+        camel.entries.first().map(|e| e.relative_path.as_str()),
+        Some("src/components/WorkspaceFilesService.ts")
+    );
+
+    // Smart-case: uppercase `App` requires exact case match when case-sensitive files exist,
+    // whereas lowercase `app` matches case-insensitively.
+    let smart_upper =
+        search_cache::search_workspace_files_unlocked(&cache, root, "App", false, None).unwrap();
+    assert!(
+        smart_upper
+            .entries
+            .iter()
+            .any(|e| e.relative_path == "src/components/App.tsx")
+    );
+    assert!(
+        !smart_upper
+            .entries
+            .iter()
+            .any(|e| e.relative_path == "src/legacy/app.tsx"),
+        "smart-case query with uppercase must exclude all-lowercase filenames"
+    );
+    let smart_lower =
+        search_cache::search_workspace_files_unlocked(&cache, root, "app", false, None).unwrap();
+    assert!(
+        smart_lower
+            .entries
+            .iter()
+            .any(|e| e.relative_path == "src/components/App.tsx")
+            && smart_lower
+                .entries
+                .iter()
+                .any(|e| e.relative_path == "src/legacy/app.tsx"),
+        "all-lowercase smart-case query must match both cases"
+    );
+
+    // Unicode / Chinese filename matching.
+    let cjk =
+        search_cache::search_workspace_files_unlocked(&cache, root, "设计", false, None).unwrap();
+    assert_eq!(
+        cjk.entries.first().map(|e| e.relative_path.as_str()),
+        Some("docs/设计文档.md")
+    );
+}
+
+/// Verifies a slow filesystem scan for workspace A never holds the global index cache mutex and
+/// therefore cannot block a concurrent cached search for workspace B.
+#[test]
+fn slow_workspace_scan_does_not_block_concurrent_cached_search_for_other_workspace() {
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws_a = dir.path().join("ws-a");
+    let ws_b = dir.path().join("ws-b");
+    fs::create_dir_all(&ws_a).unwrap();
+    fs::create_dir_all(&ws_b).unwrap();
+    fs::write(ws_a.join("slow.rs"), "").unwrap();
+    fs::write(ws_b.join("fast.rs"), "").unwrap();
+
+    let cache = Arc::new(Mutex::new(WorkspaceFileIndexCache::default()));
+    // Warm ws_b into the cache first.
+    let warm =
+        search_cache::search_workspace_files_unlocked(&cache, &ws_b, "fast", false, None).unwrap();
+    assert_eq!(warm.entries.len(), 1);
+
+    let entered_scan = Arc::new((Mutex::new(false), Condvar::new()));
+    let release_scan = Arc::new((Mutex::new(false), Condvar::new()));
+
+    let cache_a = Arc::clone(&cache);
+    let ws_a_clone = ws_a.clone();
+    let entered_clone = Arc::clone(&entered_scan);
+    let release_clone = Arc::clone(&release_scan);
+    let thread_a = std::thread::spawn(move || {
+        search_cache::search_workspace_files_with_scanner(
+            &cache_a,
+            &ws_a_clone,
+            "slow",
+            true,
+            None,
+            move |root| {
+                {
+                    let (lock, cvar) = &*entered_clone;
+                    *lock.lock().unwrap() = true;
+                    cvar.notify_all();
+                }
+                {
+                    let (lock, cvar) = &*release_clone;
+                    let mut released = lock.lock().unwrap();
+                    while !*released {
+                        released = cvar.wait(released).unwrap();
+                    }
+                }
+                search::scan_workspace_entries(root)
+            },
+        )
+        .unwrap()
+    });
+
+    // Wait until thread A is actively blocked inside its scanner.
+    {
+        let (lock, cvar) = &*entered_scan;
+        let mut entered = lock.lock().unwrap();
+        while !*entered {
+            let (guard, timeout) = cvar.wait_timeout(entered, Duration::from_secs(5)).unwrap();
+            assert!(!timeout.timed_out(), "thread A never entered scanner");
+            entered = guard;
+        }
+    }
+
+    // While thread A is blocked inside scanning ws_a, ws_b's cached search must complete immediately.
+    let started = std::time::Instant::now();
+    let res_b =
+        search_cache::search_workspace_files_unlocked(&cache, &ws_b, "fast", false, None).unwrap();
+    assert_eq!(res_b.entries.len(), 1);
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "cached search for ws_b was blocked by ws_a scan"
+    );
+
+    // Release thread A and confirm it completes cleanly.
+    {
+        let (lock, cvar) = &*release_scan;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    let res_a = thread_a.join().unwrap();
+    assert_eq!(res_a.entries.len(), 1);
+}
+
+/// Verifies invalid regex patterns and over-length queries return `WorkspaceFileError::InvalidQuery`
+/// instead of misclassifying them as `InvalidPath`.
+#[test]
+fn grep_invalid_regex_and_overlength_query_return_invalid_query_error() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("sample.txt"), "hello world\n").unwrap();
+
+    let bad_regex = grep_workspace_files(
+        dir.path(),
+        &WorkspaceGrepRequest {
+            query: "[unclosed".into(),
+            case_sensitive: false,
+            regex: true,
+            max_results: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            bad_regex,
+            RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidQuery)
+        ),
+        "invalid regex must return InvalidQuery, got {bad_regex:?}"
+    );
+
+    let over_length = grep_workspace_files(
+        dir.path(),
+        &WorkspaceGrepRequest {
+            query: "a".repeat(crate::storage::SEARCH_MAX_QUERY_CHARS + 1),
+            case_sensitive: false,
+            regex: false,
+            max_results: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            over_length,
+            RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidQuery)
+        ),
+        "over-length query must return InvalidQuery, got {over_length:?}"
     );
 }

@@ -8,10 +8,9 @@ use crate::RuntimeError;
 use super::{
     cli::{
         DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, ResolvedRepository, contains_nul_byte,
-        decode_utf8_prefix_tolerant, map_git_command_error, normalize_git_posix_path,
-        validate_and_resolve_repo_path,
+        decode_utf8_prefix_tolerant, literal_pathspec, map_git_command_error,
+        normalize_git_posix_path, validate_and_resolve_repo_path,
     },
-    commit::literal_pathspec,
     types::{GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitDiffResult, GitDiffScope},
 };
 

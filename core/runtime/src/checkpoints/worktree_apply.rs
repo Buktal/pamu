@@ -16,13 +16,13 @@ use pamu_platform::{
 use crate::{
     RuntimeError,
     error::{CheckpointError, GitError},
-    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
+    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, batch_literal_pathspecs},
     workspace::normalize_identity_key,
 };
 
 use super::{
     classify::{TreeEntry, is_safe_repo_relative_path, normalize_rel_path},
-    git_capture::{MAX_PATHSPEC_CHARS, batch_literal_paths, run_git_owned_timed, run_git_timed},
+    git_capture::{run_git_owned_timed, run_git_timed},
 };
 
 /// Reads `git ls-tree -r -z` `(mode, blob_oid)` entries for `paths` inside `commit_oid`.
@@ -37,7 +37,7 @@ pub(super) fn read_tree_entries_for_paths(
     if paths.is_empty() {
         return Ok(map);
     }
-    for batch in batch_literal_paths(paths, MAX_PATHSPEC_CHARS) {
+    for batch in batch_literal_pathspecs(paths) {
         let mut args = vec![
             "ls-tree".to_string(),
             "-r".to_string(),
@@ -45,9 +45,7 @@ pub(super) fn read_tree_entries_for_paths(
             commit_oid.to_string(),
             "--".to_string(),
         ];
-        for path in batch {
-            args.push(format!(":(top,literal){path}"));
-        }
+        args.extend(batch);
         let out = run_git_owned_timed(
             cli,
             repo_root,
@@ -207,16 +205,14 @@ pub(super) fn run_git_restore_worktree(
             )));
         }
     }
-    for batch in batch_literal_paths(paths, MAX_PATHSPEC_CHARS) {
+    for batch in batch_literal_pathspecs(paths) {
         let mut args = vec![
             "restore".to_string(),
             format!("--source={source_commit}"),
             "--worktree".to_string(),
             "--".to_string(),
         ];
-        for path in batch {
-            args.push(format!(":(top,literal){path}"));
-        }
+        args.extend(batch);
         let out = run_git_owned_timed(cli, repo_root, &args, None, &[], timeout, 64 * 1024)?;
         if !out.succeeded() {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(

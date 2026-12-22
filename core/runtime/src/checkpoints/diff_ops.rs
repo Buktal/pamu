@@ -1,24 +1,22 @@
 //! Direct `before -> after` turn file change summaries, bounded 8 MiB checkpoint unified diffs
 //! (`turn` and `restore_preview` modes), literal pathspec batching, and atomic hidden Git ref cleanup.
 
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    path::Path,
-    time::Duration,
-};
+use std::{collections::HashSet, fs, path::Path, time::Duration};
 
 use crate::{
     RuntimeError,
     error::GitError,
-    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, decode_utf8_prefix_tolerant},
+    git::{
+        cli::{
+            DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, batch_literal_pathspecs,
+            decode_utf8_prefix_tolerant,
+        },
+        status::parse_numstat_z,
+    },
 };
 
 use super::{
-    git_capture::{
-        MAX_PATHSPEC_CHARS, batch_literal_paths, durable_write_args, run_git_owned_timed,
-        run_git_timed,
-    },
+    git_capture::{durable_write_args, run_git_owned_timed, run_git_timed},
     types::{
         CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind,
         CheckpointFileSummary, MAX_CHECKPOINT_FILES_SUMMARY,
@@ -45,14 +43,6 @@ struct RawDiffEntry {
     kind: CheckpointFileChangeKind,
     before_blob: Option<String>,
     after_blob: Option<String>,
-}
-
-/// Intermediate line-stat entry parsed from `git diff --numstat -z --find-renames`.
-#[derive(Clone, Copy, Default)]
-struct NumstatCounts {
-    additions: u32,
-    deletions: u32,
-    is_binary: bool,
 }
 
 /// Bounded unified diff output produced by `compute_turn_diff` or `compute_restore_preview_diff`.
@@ -129,7 +119,7 @@ pub(crate) fn compute_unbounded_turn_files(
     )?;
 
     let raw_entries = parse_raw_diff_entries(&raw_text);
-    let numstats = parse_numstat_entries(&numstat_text);
+    let numstats = parse_numstat_z(&numstat_text);
 
     Ok(raw_entries
         .into_iter()
@@ -139,8 +129,8 @@ pub(crate) fn compute_unbounded_turn_files(
                 path: entry.path,
                 old_path: entry.old_path,
                 kind: entry.kind,
-                additions: stat.additions,
-                deletions: stat.deletions,
+                additions: stat.additions.min(u32::MAX as u64) as u32,
+                deletions: stat.deletions.min(u32::MAX as u64) as u32,
                 is_binary: stat.is_binary,
                 before_blob: entry.before_blob,
                 after_blob: entry.after_blob,
@@ -293,52 +283,6 @@ fn non_zero_oid(oid: &str) -> Option<String> {
     }
 }
 
-/// Parses NUL-delimited `git diff --numstat -z --find-renames` records keyed by destination path.
-fn parse_numstat_entries(raw: &str) -> HashMap<String, NumstatCounts> {
-    let fields: Vec<&str> = raw.split('\0').collect();
-    let mut map = HashMap::new();
-    let mut idx = 0;
-
-    while idx < fields.len() {
-        let field = fields[idx];
-        idx += 1;
-        if field.is_empty() {
-            continue;
-        }
-        let mut tab_parts = field.splitn(3, '\t');
-        let added_raw = tab_parts.next().unwrap_or("");
-        let deleted_raw = tab_parts.next().unwrap_or("");
-        let path_part = tab_parts.next().unwrap_or("");
-
-        let is_binary = added_raw == "-" || deleted_raw == "-";
-        let additions = added_raw.parse::<u32>().unwrap_or(0);
-        let deletions = deleted_raw.parse::<u32>().unwrap_or(0);
-
-        let final_path = if path_part.is_empty() {
-            if idx + 1 >= fields.len() {
-                break;
-            }
-            let new_path = fields[idx + 1];
-            idx += 2;
-            new_path.to_string()
-        } else {
-            path_part.to_string()
-        };
-
-        if !final_path.is_empty() {
-            map.insert(
-                final_path,
-                NumstatCounts {
-                    additions,
-                    deletions,
-                    is_binary,
-                },
-            );
-        }
-    }
-    map
-}
-
 /// Computes a bounded unified diff between `before_commit` and `after_commit` (optionally scoped to `paths`),
 /// truncating cleanly on UTF-8 boundaries and appending `\n\n[truncated]` when output exceeds `max_bytes`.
 pub(crate) fn compute_turn_diff(
@@ -361,7 +305,7 @@ pub(crate) fn compute_turn_diff(
 
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
     let batches: Vec<Option<Vec<String>>> = match paths {
-        Some(list) => batch_literal_paths(list, MAX_PATHSPEC_CHARS)
+        Some(list) => batch_literal_pathspecs(list)
             .into_iter()
             .map(Some)
             .collect(),
@@ -387,11 +331,9 @@ pub(crate) fn compute_turn_diff(
             format!("{before_commit}^{{commit}}"),
             format!("{after_commit}^{{commit}}"),
         ];
-        if let Some(batch_paths) = batch {
+        if let Some(batch_specs) = batch {
             args.push("--".to_string());
-            for path in batch_paths {
-                args.push(format!(":(top,literal){path}"));
-            }
+            args.extend(batch_specs);
         }
 
         // Request `remaining + 1` bytes so an exact `max_bytes` diff never trips truncation.
@@ -450,7 +392,7 @@ pub(crate) fn compute_restore_preview_diff(
 
     let mut acc = BoundedDiffAccumulator::new(max_bytes);
 
-    for batch in batch_literal_paths(&tracked_in_before, MAX_PATHSPEC_CHARS) {
+    for batch in batch_literal_pathspecs(&tracked_in_before) {
         let remaining = acc.remaining();
         let mut args = vec![
             "-c".to_string(),
@@ -464,9 +406,7 @@ pub(crate) fn compute_restore_preview_diff(
             format!("{before_commit}^{{commit}}"),
             "--".to_string(),
         ];
-        for path in batch {
-            args.push(format!(":(top,literal){path}"));
-        }
+        args.extend(batch);
         let out = run_git_owned_timed(
             cli,
             cwd,

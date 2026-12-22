@@ -503,6 +503,48 @@ mod service_tests {
         resolve_checkpoint_ref, test_capture_request, thread_ref_prefix,
     };
 
+    /// Runs `list_checkpoint_refs` on Tokio's blocking pool for async `service_tests`.
+    async fn list_checkpoint_refs_async(
+        cli: &Arc<GitCli>,
+        cwd: &Path,
+        prefix: &str,
+    ) -> Vec<String> {
+        let cli = Arc::clone(cli);
+        let cwd = cwd.to_path_buf();
+        let prefix = prefix.to_string();
+        tokio::task::spawn_blocking(move || list_checkpoint_refs(&cli, &cwd, &prefix).unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// Runs `resolve_checkpoint_ref` on Tokio's blocking pool for async `service_tests`.
+    async fn resolve_checkpoint_ref_async(
+        cli: &Arc<GitCli>,
+        cwd: &Path,
+        ref_name: &str,
+    ) -> Option<String> {
+        let cli = Arc::clone(cli);
+        let cwd = cwd.to_path_buf();
+        let ref_name = ref_name.to_string();
+        tokio::task::spawn_blocking(move || resolve_checkpoint_ref(&cli, &cwd, &ref_name).unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// Runs `capture_checkpoint_snapshot` on Tokio's blocking pool for async `service_tests`.
+    async fn capture_checkpoint_snapshot_async(
+        cli: &Arc<GitCli>,
+        cwd: std::path::PathBuf,
+        ref_name: String,
+    ) -> CaptureOutcome {
+        let cli = Arc::clone(cli);
+        tokio::task::spawn_blocking(move || {
+            capture_checkpoint_snapshot(&cli, &test_capture_request(cwd, ref_name)).unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
     type TurnMutationFn = Box<dyn FnOnce(&Path) + Send + 'static>;
 
     /// Scripted fake provider that executes a caller-supplied workspace mutation closure during each turn.
@@ -719,7 +761,7 @@ mod service_tests {
             Arc::clone(&provider),
             CheckpointPolicy::default(),
         );
-        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::Auto));
 
         // 1. ReadOnly turn must skip checkpoint capture completely.
         let ro_thread =
@@ -741,8 +783,8 @@ mod service_tests {
                 .is_none()
         );
         assert!(
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(ro_thread))
-                .unwrap()
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(ro_thread))
+                .await
                 .is_empty()
         );
 
@@ -760,8 +802,8 @@ mod service_tests {
         assert_eq!(empty_cp.status, CheckpointStatus::Empty);
         assert_eq!(empty_cp.total_files, 0);
         assert!(
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
-                .unwrap()
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .await
                 .is_empty()
         );
 
@@ -783,8 +825,8 @@ mod service_tests {
         assert!(ready_cp.total_additions >= 2);
         assert!(ready_cp.total_deletions >= 1);
         assert_eq!(
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
-                .unwrap()
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .await
                 .len(),
             2
         );
@@ -813,8 +855,8 @@ mod service_tests {
         // 5. `delete_thread` batch-deletes all hidden refs and leaves zero cache directories in `.git/`.
         services.runtime.delete_thread(thread_id).await.unwrap();
         assert!(
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
-                .unwrap()
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .await
                 .is_empty()
         );
         assert!(
@@ -909,7 +951,7 @@ mod service_tests {
                 ..CheckpointPolicy::default()
             },
         );
-        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::Auto));
         let thread_id =
             create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
         let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
@@ -931,8 +973,8 @@ mod service_tests {
         }
         // At exact bound (3): 6 hidden refs exist (before + after for all 3 turns).
         assert_eq!(
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
-                .unwrap()
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .await
                 .len(),
             6
         );
@@ -954,8 +996,8 @@ mod service_tests {
         assert_eq!(pruned_evt.total_files, 1);
 
         assert_eq!(
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
-                .unwrap()
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .await
                 .len(),
             6
         );
@@ -1368,7 +1410,6 @@ mod service_tests {
             Arc::clone(&provider),
             CheckpointPolicy::default(),
         );
-        let cli = GitCli::new(GitBinaryPolicy::Auto);
         let thread_id =
             create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
         let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
@@ -1425,8 +1466,9 @@ mod service_tests {
             "agent-added\n"
         );
         // Temporary `pre-restore` ref was cleaned up, leaving only the turn's `before` and `after` refs.
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::Auto));
         let refs =
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).await;
         assert!(refs.iter().all(|r| !r.contains("/pre-restore/")));
     }
 
@@ -1592,27 +1634,31 @@ mod service_tests {
             Arc::clone(&provider),
             CheckpointPolicy::default(),
         );
-        let cli = GitCli::new(GitBinaryPolicy::default());
-        let resolved = cli.resolve_repository(repo_dir.path()).unwrap();
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::default()));
+        let resolved = cli.resolve_repository_async(repo_dir.path()).await.unwrap();
 
         let removed_thread = Uuid::new_v4();
         let removed_turn = Uuid::new_v4();
         let removed_ref = before_ref_name(removed_thread, removed_turn);
-        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
+        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot_async(
             &cli,
-            &test_capture_request(repo_dir.path().to_path_buf(), removed_ref.clone()),
+            repo_dir.path().to_path_buf(),
+            removed_ref.clone(),
         )
-        .unwrap() else {
+        .await
+        else {
             panic!("expected removed thread snapshot");
         };
 
         let sibling_thread = Uuid::new_v4();
         let sibling_ref = before_ref_name(sibling_thread, Uuid::new_v4());
-        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
+        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot_async(
             &cli,
-            &test_capture_request(repo_dir.path().to_path_buf(), sibling_ref.clone()),
+            repo_dir.path().to_path_buf(),
+            sibling_ref.clone(),
         )
-        .unwrap() else {
+        .await
+        else {
             panic!("expected sibling snapshot");
         };
 
@@ -1628,14 +1674,14 @@ mod service_tests {
             .await;
 
         assert!(
-            resolve_checkpoint_ref(&cli, repo_dir.path(), &removed_ref)
-                .unwrap()
+            resolve_checkpoint_ref_async(&cli, repo_dir.path(), &removed_ref)
+                .await
                 .is_none(),
             "workspace cleanup must delete hidden Git refs"
         );
         assert!(
-            resolve_checkpoint_ref(&cli, repo_dir.path(), &sibling_ref)
-                .unwrap()
+            resolve_checkpoint_ref_async(&cli, repo_dir.path(), &sibling_ref)
+                .await
                 .is_some(),
             "unrelated sibling ref must remain intact"
         );
@@ -1937,7 +1983,7 @@ mod service_tests {
             create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
         let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
 
-        let cli = GitCli::new(GitBinaryPolicy::default());
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::default()));
         let turn_id = Uuid::new_v4();
         // Run a real turn so `turns(id)` satisfies the foreign key on `turn_checkpoints`.
         services
@@ -1950,21 +1996,19 @@ mod service_tests {
         let b_ref = before_ref_name(thread_id, turn_id);
         let a_ref = after_ref_name(thread_id, turn_id);
 
-        let CaptureOutcome::Captured(before) = capture_checkpoint_snapshot(
-            &cli,
-            &test_capture_request(repo_dir.path().to_path_buf(), b_ref.clone()),
-        )
-        .unwrap() else {
+        let CaptureOutcome::Captured(before) =
+            capture_checkpoint_snapshot_async(&cli, repo_dir.path().to_path_buf(), b_ref.clone())
+                .await
+        else {
             panic!("expected before snapshot");
         };
 
         // Simulate a copy/recreated old_path scenario where both `base.txt` (`old_path`) and `copy.txt` (`path`) exist in `after`.
         fs::write(repo_dir.path().join("copy.txt"), "line1\nline2\n").unwrap();
-        let CaptureOutcome::Captured(after) = capture_checkpoint_snapshot(
-            &cli,
-            &test_capture_request(repo_dir.path().to_path_buf(), a_ref.clone()),
-        )
-        .unwrap() else {
+        let CaptureOutcome::Captured(after) =
+            capture_checkpoint_snapshot_async(&cli, repo_dir.path().to_path_buf(), a_ref.clone())
+                .await
+        else {
             panic!("expected after snapshot");
         };
 
@@ -2213,7 +2257,7 @@ mod service_tests {
         );
         let thread_id =
             create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
-        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::Auto));
 
         // 1. Failing `before` upsert must compensate by deleting the orphaned `before` ref.
         exec_test_sqlite_ddl(
@@ -2235,8 +2279,8 @@ mod service_tests {
                 .is_none()
         );
         assert!(
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
-                .unwrap()
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .await
                 .is_empty(),
             "orphan before ref must be compensated when DB upsert fails"
         );
@@ -2259,7 +2303,7 @@ mod service_tests {
             .await;
         assert!(broadcasts.is_empty());
         let refs_after =
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).await;
         assert!(
             !refs_after.contains(&after_ref_name(thread_id, turn_1)),
             "orphan after ref must be compensated when DB upsert fails; refs={refs_after:?}"
@@ -2322,9 +2366,9 @@ mod service_tests {
             .unwrap()
             .unwrap();
         assert_eq!(stored.status, CheckpointStatus::Ready);
-        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::Auto));
         let remaining_refs =
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).await;
         assert!(
             !remaining_refs.iter().any(|r| r.contains("/pre-restore/")),
             "pre-restore ref must be cleaned after rollback; refs={remaining_refs:?}"
@@ -2350,7 +2394,7 @@ mod service_tests {
         let thread_id =
             create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
         let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
-        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::Auto));
 
         let mut turn_ids = Vec::new();
         for idx in 1..=2 {
@@ -2416,7 +2460,7 @@ mod service_tests {
         assert_eq!(cp1_pruned.status, CheckpointStatus::Pruned);
         assert!(cp1_pruned.before_ref.is_none());
         let remaining_refs =
-            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).await;
         assert!(!remaining_refs.contains(&before_ref_name(thread_id, turn_ids[0])));
     }
 }

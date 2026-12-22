@@ -10,7 +10,7 @@ use crate::RuntimeError;
 use super::{
     cli::{
         DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, ResolvedRepository, detect_operation_in_progress,
-        map_git_command_error, normalize_git_posix_path,
+        map_git_command_error, normalize_git_posix_path, read_head_orientation,
     },
     diff::unavailable_reason_to_error,
     status::collect_status_for_resolved,
@@ -23,7 +23,7 @@ use super::{
 /// Lists all local Git branches sorted current-first, then newest committer timestamp, then name.
 pub(crate) fn list_workspace_branches(
     cli: &GitCli,
-    workspace_id: Uuid,
+    _workspace_id: Uuid,
     workspace_path: &Path,
 ) -> Result<GitBranchListResult, RuntimeError> {
     let repo = match cli.resolve_repository(workspace_path) {
@@ -39,7 +39,7 @@ pub(crate) fn list_workspace_branches(
         }
     };
 
-    let status = collect_status_for_resolved(cli, workspace_id, &repo, false)?;
+    let (head_branch, detached_head) = read_head_orientation(&repo.git_dir);
     let output = cli.run(
         &repo.repo_root,
         &[
@@ -55,18 +55,18 @@ pub(crate) fn list_workspace_branches(
         return Err(map_git_command_error("git for-each-ref", &output));
     }
 
-    let current_branch = if status.summary.detached_head {
+    let current_branch = if detached_head {
         None
     } else {
-        status.summary.current_branch.clone()
+        head_branch.clone()
     };
     let branches = parse_local_branches(&output.stdout_lossy(), current_branch.as_deref());
 
     Ok(GitBranchListResult {
         available: true,
         reason: None,
-        current_branch: status.summary.current_branch,
-        detached_head: status.summary.detached_head,
+        current_branch: head_branch,
+        detached_head,
         branches,
     })
 }

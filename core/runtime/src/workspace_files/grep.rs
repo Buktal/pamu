@@ -46,7 +46,7 @@ pub(crate) fn grep_workspace_files(
     }
     if query.chars().count() > SEARCH_MAX_QUERY_CHARS {
         return Err(RuntimeError::WorkspaceFile(
-            crate::error::WorkspaceFileError::InvalidPath,
+            crate::error::WorkspaceFileError::InvalidQuery,
         ));
     }
 
@@ -59,7 +59,7 @@ pub(crate) fn grep_workspace_files(
         .fixed_strings(!request.regex)
         .case_insensitive(!request.case_sensitive)
         .build(query)
-        .map_err(|_| RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidPath))?;
+        .map_err(|_| RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidQuery))?;
 
     let mut searcher = SearcherBuilder::new()
         .binary_detection(BinaryDetection::quit(b'\x00'))

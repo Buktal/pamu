@@ -16,7 +16,11 @@ fn native_identity_cache_evicts_least_recent_entries_at_its_limit() {
     for path in &paths {
         std::fs::write(path, "identity").unwrap();
     }
-    let mut ids = BoundedFileIds::new(std::num::NonZeroUsize::new(2).unwrap());
+    let mut ids = BoundedFileIds::with_observer(
+        std::num::NonZeroUsize::new(2).unwrap(),
+        None,
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
     ids.add_single_path(&paths[0]);
     ids.add_single_path(&paths[1]);
     assert!(ids.cached_file_id(&paths[0]).is_some());

@@ -2,23 +2,46 @@
 //! (`TerminalManager`, `GitService`, `PullRequestService`, `WorkspaceFilesService`,
 //! `AttachmentService`, `ManagedWorktreeService`, `CheckpointService`) from one immutable build.
 
-use std::sync::Arc;
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use crate::{
     attachments::AttachmentService,
     checkpoints::{CheckpointPolicy, CheckpointService},
-    git::{GitBinaryPolicy, GitPushBounds, GitService},
+    git::{GitBinaryPolicy, GitService, cli::GitCli},
+    git_delivery::{ActiveGitDeliveryRegistry, GitPushBounds},
     model::ExitBlockerSource,
-    pull_requests::{ActiveGitDeliveryRegistry, PullRequestProvider, PullRequestService},
+    pull_requests::{PullRequestProvider, PullRequestService},
     terminal::{TerminalManager, TerminalPolicy},
     workspace_files::WorkspaceFilesService,
-    worktrees::{ManagedWorktreeService, WorktreePolicy},
+    worktrees::{ExecutionRootWatcherControl, ManagedWorktreeService, WorktreePolicy},
 };
 
 use super::{
     AgentRuntime, RuntimeOptions,
     hooks::{CheckpointLifecycleHook, LifecycleHooks, SiblingBindings},
 };
+
+/// Coordinates stopping both Git and workspace-file watchers for an execution root prior to worktree removal.
+struct CompositeExecutionRootWatcherControl {
+    git: GitService,
+    workspace_files: WorkspaceFilesService,
+}
+
+impl ExecutionRootWatcherControl for CompositeExecutionRootWatcherControl {
+    /// Stops any active Git or workspace-file watchers observing `execution_root_key`.
+    fn stop_watchers_for_execution_root<'a>(
+        &'a self,
+        execution_root_key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            self.git
+                .stop_watcher_for_execution_root(execution_root_key)
+                .await;
+            self.workspace_files
+                .stop_watcher_for_execution_root(execution_root_key);
+        })
+    }
+}
 
 /// Configurable policies injected when opening the full `RuntimeServices` sibling bundle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +79,7 @@ pub(super) fn assemble_runtime_services(
 ) -> RuntimeServices {
     let workspace_roots = runtime.workspace_roots();
     let removal_gate = runtime.worktree_removal_gate();
+    let shared_git_cli = Arc::new(GitCli::new(options.git_binary));
 
     let delivery_registry = Arc::new(ActiveGitDeliveryRegistry::default());
     let terminals = TerminalManager::with_removal_gate(
@@ -63,10 +87,11 @@ pub(super) fn assemble_runtime_services(
         workspace_roots.clone(),
         Arc::clone(&removal_gate),
     );
-    let git = GitService::with_delivery_registry(
-        options.git_binary,
+    let git = GitService::with_shared_dependencies(
+        Arc::clone(&shared_git_cli),
         workspace_roots.clone(),
         runtime.git_write_lease_gate(),
+        Arc::clone(&removal_gate),
         Arc::clone(&delivery_registry),
         GitPushBounds::default(),
     );
@@ -77,16 +102,22 @@ pub(super) fn assemble_runtime_services(
         runtime.attachment_manager(),
         runtime.attachment_write_gate(),
     );
-    let worktrees = ManagedWorktreeService::new(
+    let watcher_control: Arc<dyn ExecutionRootWatcherControl> =
+        Arc::new(CompositeExecutionRootWatcherControl {
+            git: git.clone(),
+            workspace_files: workspace_files.clone(),
+        });
+    let worktrees = ManagedWorktreeService::with_shared_dependencies(
         options.worktree,
-        options.git_binary,
+        Arc::clone(&shared_git_cli),
         runtime.clone(),
         terminals.clone(),
         Arc::clone(&removal_gate),
+        watcher_control,
     );
     let checkpoints = CheckpointService::new(
         options.checkpoint,
-        options.git_binary,
+        shared_git_cli,
         runtime.clone(),
         runtime.git_write_lease_gate(),
         removal_gate,

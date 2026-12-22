@@ -8,7 +8,12 @@ use uuid::Uuid;
 
 use crate::{
     AgentRuntime, GitError, PullRequestError, RuntimeError,
-    git::{GitService, PushInvalidationTargets, PushSucceededHook, remote::LocalPrGitContext},
+    git::{GitService, PushSucceededHook},
+    git_delivery::{
+        ActiveGitDeliveryEntry, ActiveGitDeliveryRegistry, GitDeliveryKind, LocalPrGitContext,
+        ParsedRemoteRepository, PullRequestForgeKind, PushInvalidationTargets,
+        parse_remote_repository,
+    },
     model::{ExitBlockerSource, RuntimeExitSummary},
     support::now_epoch_millis,
     workspace::ExecutionRoot,
@@ -16,11 +21,7 @@ use crate::{
 
 use super::{
     cache::{PullRequestCache, PullRequestCacheKey, PullRequestCacheLookup},
-    delivery_registry::{ActiveGitDeliveryEntry, ActiveGitDeliveryRegistry},
-    provider::{
-        CreateProviderPullRequestParams, ParsedRemoteRepository, PullRequestProvider,
-        parse_remote_repository,
-    },
+    provider::{CreateProviderPullRequestParams, PullRequestProvider},
     support::{
         extract_branch_and_remote, git_unavailable_message, is_already_exists_pr_error,
         is_host_claimed_by_probe, is_known_unsupported_forge, map_git_unavailable_to_error,
@@ -28,10 +29,9 @@ use super::{
     },
     types::{
         BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
-        CreatePullRequestRequest, CreatePullRequestResult, GitDeliveryKind, PR_CACHE_MAX_ENTRIES,
-        PR_CACHE_TTL_MS, PullRequestForgeKind, PullRequestLinkSource, PullRequestLinkedThread,
-        PullRequestLinkedThreadsRequest, PullRequestSnapshot, PullRequestUnavailableReason,
-        ThreadPullRequestLink,
+        CreatePullRequestRequest, CreatePullRequestResult, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS,
+        PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
+        PullRequestSnapshot, PullRequestUnavailableReason, ThreadPullRequestLink,
     },
 };
 

@@ -23,11 +23,11 @@ const UNTRACKED_LINE_COUNT_MAX_BYTES: usize = 1024 * 1024;
 const UNTRACKED_LINE_COUNT_MAX_FILES: usize = 512;
 
 /// Parsed per-file line statistics from `git diff --numstat -z`.
-#[derive(Clone, Copy, Debug, Default)]
-struct NumstatEntry {
-    additions: u64,
-    deletions: u64,
-    is_binary: bool,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NumstatEntry {
+    pub additions: u64,
+    pub deletions: u64,
+    pub is_binary: bool,
 }
 
 /// Parsed porcelain v2 status header and raw file records.
@@ -486,7 +486,7 @@ fn status_char_to_kind(code: char) -> GitChangeKind {
 }
 
 /// Parses `git diff --numstat -z` output (including NUL-separated rename entries) into a path map.
-fn parse_numstat_z(stdout: &str) -> HashMap<String, NumstatEntry> {
+pub(crate) fn parse_numstat_z(stdout: &str) -> HashMap<String, NumstatEntry> {
     let records: Vec<&str> = stdout.split('\0').collect();
     let mut stats = HashMap::new();
     let mut index = 0usize;
@@ -508,7 +508,7 @@ fn parse_numstat_z(stdout: &str) -> HashMap<String, NumstatEntry> {
             continue;
         };
 
-        let is_binary = added_raw == "-" && removed_raw == "-";
+        let is_binary = added_raw == "-" || removed_raw == "-";
         let additions = added_raw.parse::<u64>().unwrap_or(0);
         let deletions = removed_raw.parse::<u64>().unwrap_or(0);
         let entry = NumstatEntry {

@@ -22,9 +22,6 @@ use super::types::{
     CHECKPOINT_NESTED_REPO_MAX_CANDIDATES,
 };
 
-/// Maximum literal pathspec character budget per `git` invocation (safe below Windows 32,767 char limit).
-pub(super) const MAX_PATHSPEC_CHARS: usize = 24_000;
-
 /// Request parameters for capturing one isolated worktree snapshot into a hidden Git ref.
 #[derive(Clone, Debug)]
 pub struct CaptureSnapshotRequest {
@@ -90,27 +87,6 @@ pub(super) fn run_git_owned_timed(
 ) -> Result<GitOutput, RuntimeError> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     run_git_timed(cli, cwd, &refs, stdin, extra_env, timeout, max_stdout_bytes)
-}
-
-/// Batches literal paths under a per-invocation character ceiling.
-pub(super) fn batch_literal_paths(paths: &[String], max_chars: usize) -> Vec<Vec<String>> {
-    let mut batches = Vec::new();
-    let mut current = Vec::new();
-    let mut used = 0usize;
-    for path in paths {
-        let cost = path.len() + 16;
-        if !current.is_empty() && used + cost > max_chars {
-            batches.push(current);
-            current = Vec::new();
-            used = 0;
-        }
-        current.push(path.clone());
-        used += cost;
-    }
-    if !current.is_empty() {
-        batches.push(current);
-    }
-    batches
 }
 
 /// Returns Git config flags ensuring scratch index isolation without mutating user index state.

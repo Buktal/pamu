@@ -17,6 +17,8 @@ pub enum WorkspaceFileError {
     InvalidReference,
     #[error("工作区路径越界或包含不允许访问的路径")]
     InvalidPath,
+    #[error("搜索表达式无效或超出长度上限")]
+    InvalidQuery,
     #[error("找不到指定的工作区文件或目录")]
     EntryNotFound,
     #[error("目标路径不是目录")]
@@ -33,6 +35,7 @@ impl WorkspaceFileError {
         match self {
             Self::InvalidReference => CommandFailureCode::InvalidWorkspaceReference,
             Self::InvalidPath => CommandFailureCode::InvalidWorkspacePath,
+            Self::InvalidQuery => CommandFailureCode::HostCommandFailed,
             Self::EntryNotFound => CommandFailureCode::WorkspaceEntryNotFound,
             Self::PathNotDirectory => CommandFailureCode::WorkspacePathNotDirectory,
             Self::PathNotFile => CommandFailureCode::WorkspacePathNotFile,
@@ -45,6 +48,7 @@ impl WorkspaceFileError {
         match self {
             Self::InvalidReference => "工作区引用无效",
             Self::InvalidPath => "工作区路径无效或越界",
+            Self::InvalidQuery => "搜索表达式无效或超出长度上限",
             Self::EntryNotFound => "工作区文件或目录不存在",
             Self::PathNotDirectory => "目标路径不是目录",
             Self::PathNotFile => "目标路径不是文件",

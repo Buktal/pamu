@@ -19,6 +19,7 @@ use super::{
     WORKSPACE_DIR_EVENT_CAPACITY, WorkspaceDirectoryWatcher, WorkspaceFileIndexCache,
     grep_workspace_files, list_workspace_directory, read_workspace_file_preview,
     resolve_workspace_entry,
+    search_cache::search_workspace_files_unlocked,
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryListing, WorkspaceFilePreview,
         WorkspaceFileSearchResponse, WorkspaceGrepRequest, WorkspaceGrepResponse,
@@ -98,8 +99,18 @@ impl WorkspaceFilesService {
         }
     }
 
+    /// Stops any active directory watcher observing `execution_root_key` prior to worktree removal.
+    pub(crate) fn stop_watcher_for_execution_root(&self, execution_root_key: &str) {
+        self.inner
+            .dir_watcher
+            .lock()
+            .expect("lock poisoned")
+            .clear_for_execution_root(execution_root_key);
+    }
+
     /// Searches files and directories inside a local workspace for `@` reference completion.
-    /// Enforces `realpath` boundary checks, excludes `.git` and ignored dirs, and rescans once on zero hits.
+    /// Enforces `realpath` boundary checks, excludes `.git` and ignored dirs, and rescans once on zero hits
+    /// without holding the index cache mutex across disk scans or fuzzy ranking.
     pub async fn search_files(
         &self,
         workspace_path: PathBuf,
@@ -109,8 +120,7 @@ impl WorkspaceFilesService {
     ) -> Result<WorkspaceFileSearchResponse, RuntimeError> {
         let index = self.inner.index.clone();
         tokio::task::spawn_blocking(move || {
-            let mut guard = index.lock().expect("lock poisoned");
-            guard.search(&workspace_path, &query, force_rescan, limit)
+            search_workspace_files_unlocked(&index, &workspace_path, &query, force_rescan, limit)
         })
         .await
         .map_err(|_| task_failed("workspace file search task failed"))?

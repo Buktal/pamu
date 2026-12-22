@@ -5,7 +5,8 @@ use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 
 use crate::{
     GitError, PullRequestError, RuntimeError,
-    git::{GitUnavailableReason, remote::LocalPrGitContext},
+    git::GitUnavailableReason,
+    git_delivery::{GitPushCommitSummary, LocalPrGitContext, PullRequestForgeKind},
 };
 
 use super::{
@@ -13,8 +14,8 @@ use super::{
         ParsedRemoteRepository, ProviderAuthProbe, build_compare_url, parse_remote_repository,
     },
     types::{
-        BranchPullRequestStatus, GitPushCommitSummary, PreparePullRequestResult,
-        PullRequestForgeKind, PullRequestSnapshot, PullRequestUnavailableReason,
+        BranchPullRequestStatus, PreparePullRequestResult, PullRequestSnapshot,
+        PullRequestUnavailableReason,
     },
 };
 

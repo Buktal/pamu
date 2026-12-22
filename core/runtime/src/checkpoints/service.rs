@@ -16,8 +16,11 @@ use uuid::Uuid;
 
 use crate::{
     AgentRuntime, RuntimeError,
-    error::{CheckpointError, StorageError},
-    git::{GitBinaryPolicy, GitWriteLeaseGate, cli::GitCli},
+    error::CheckpointError,
+    git::{
+        GitWriteLeaseGate,
+        cli::{GitCli, run_git_blocking},
+    },
     model::{ExitBlockerSource, RuntimeExitSummary},
     runtime::{CheckpointHookFuture, CheckpointLifecycleHook},
     storage::StoredCheckpointRef,
@@ -174,9 +177,9 @@ impl ActiveRestoreRegistry {
 }
 
 /// Shared interior state backing cloned `CheckpointService` handles.
-pub(super) struct CheckpointServiceInner {
+pub(crate) struct CheckpointServiceInner {
     pub(super) policy: CheckpointPolicy,
-    pub(super) cli: Arc<GitCli>,
+    pub(crate) cli: Arc<GitCli>,
     pub(super) runtime: AgentRuntime,
     pub(super) write_lease_gate: Arc<dyn GitWriteLeaseGate>,
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
@@ -188,7 +191,7 @@ pub(super) struct CheckpointServiceInner {
 /// conflict-classified restore previews, bounded unified diffs, and transactional file restore.
 #[derive(Clone)]
 pub struct CheckpointService {
-    pub(super) inner: Arc<CheckpointServiceInner>,
+    pub(crate) inner: Arc<CheckpointServiceInner>,
 }
 
 /// Weak `ExitBlockerSource` bridging `AgentRuntime::exit_summary` to `CheckpointService`.
@@ -325,10 +328,10 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
 }
 
 impl CheckpointService {
-    /// Creates a `CheckpointService` wired to `runtime`, `write_lease_gate`, and `removal_gate`.
+    /// Creates a `CheckpointService` wired to shared `cli`, `runtime`, `write_lease_gate`, and `removal_gate`.
     pub(crate) fn new(
         policy: CheckpointPolicy,
-        git_binary: GitBinaryPolicy,
+        cli: Arc<GitCli>,
         runtime: AgentRuntime,
         write_lease_gate: Arc<dyn GitWriteLeaseGate>,
         removal_gate: Arc<WorktreeRemovalGate>,
@@ -336,7 +339,7 @@ impl CheckpointService {
         Self {
             inner: Arc::new(CheckpointServiceInner {
                 policy,
-                cli: Arc::new(GitCli::new(git_binary)),
+                cli,
                 runtime,
                 write_lease_gate,
                 removal_gate,
@@ -388,9 +391,7 @@ impl CheckpointService {
         T: Send + 'static,
         F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
     {
-        tokio::task::spawn_blocking(operation)
-            .await
-            .map_err(|_| RuntimeError::Storage(StorageError::Io(std::io::Error::other(label))))?
+        run_git_blocking(label, operation).await
     }
 }
 
