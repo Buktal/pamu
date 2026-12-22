@@ -159,8 +159,10 @@ async fn execute_pi_fork_rpc(
         .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
         .env(WORKSPACE_ROOT_ENV, canonical_workspace);
 
-    let mut channel =
-        NdjsonChannel::new(JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?);
+    let mut channel = NdjsonChannel::new(
+        JsonProcess::spawn_with_secrets(command, launch.runtime.secret_values.clone())
+            .map_err(NativeSessionOpError::Io)?,
+    );
 
     let result = timeout(PI_FORK_TIMEOUT, async {
         let entry_id = resolve_pi_entry_id(&mut channel, request).await?;

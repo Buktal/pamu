@@ -26,9 +26,7 @@ use pamu_provider_api::{
 
 use crate::{
     HANDSHAKE,
-    catalog::{
-        AcpConfigCatalog, extract_catalog_from_config_options, merge_generic_acp_custom_models,
-    },
+    catalog::{AcpConfigCatalog, acp_custom_models, extract_catalog_from_config_options},
     policy::pick_read_only_mode_id,
     session::{AcpConversation, Peer},
 };
@@ -102,10 +100,9 @@ impl AcpConversation {
             opened.config_options.as_deref(),
             self.supports_vision,
         );
-        merge_generic_acp_custom_models(
+        pamu_adapter_support::models::merge_custom_models(
             &mut parsed.models,
-            &self.context.launch.spec,
-            self.supports_vision,
+            acp_custom_models(&self.context.launch.spec),
         );
         self.model_config_id = parsed.model_config_id;
         self.thought_config_id = parsed.thought_config_id;

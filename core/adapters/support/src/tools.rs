@@ -1,6 +1,7 @@
 //! Cross-provider tool argument presentation helpers shared across Rust adapters.
 
-use serde_json::Value;
+use pamu_provider_api::ToolKind;
+use serde_json::{Map, Value};
 
 /// Maximum characters preserved for a single-line tool title derived from arguments.
 pub(crate) const MAX_TITLE_CHARS: usize = 120;
@@ -16,7 +17,9 @@ pub fn format_json_payload(value: &Value) -> Option<String> {
                 Some(text.clone())
             }
         }
-        _ => serde_json::to_string_pretty(value).ok(),
+        _ => serde_json::to_string_pretty(value)
+            .ok()
+            .filter(|formatted| !formatted.is_empty() && formatted != "{}"),
     }
 }
 
@@ -32,24 +35,65 @@ pub fn compact_title(raw: &str) -> String {
     }
 }
 
+/// Returns the first non-empty trimmed string value found among `keys` in `obj`.
+fn first_non_empty_str<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        obj.get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    })
+}
+
 /// Extracts a shell command line from common JSON argument field names across providers.
 pub fn extract_command_from_input(input: &Value) -> Option<String> {
     let obj = input.as_object()?;
-    for key in [
-        "command",
-        "CommandLine",
-        "command_line",
-        "commandLine",
-        "cmd",
-    ] {
-        if let Some(cmd) = obj
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some(cmd.to_string());
-        }
-    }
-    None
+    first_non_empty_str(
+        obj,
+        &[
+            "command",
+            "CommandLine",
+            "command_line",
+            "commandLine",
+            "cmd",
+        ],
+    )
+    .map(ToOwned::to_owned)
+}
+
+/// Derives a concise display title for a tool invocation from its name, classified kind, and input.
+pub fn extract_tool_title(tool_name: &str, kind: ToolKind, input: Option<&Value>) -> String {
+    let obj = input.and_then(Value::as_object);
+    let candidate = obj.and_then(|map| match kind {
+        ToolKind::Command => first_non_empty_str(
+            map,
+            &[
+                "command",
+                "CommandLine",
+                "command_line",
+                "commandLine",
+                "description",
+            ],
+        ),
+        ToolKind::FileRead | ToolKind::FileChange => first_non_empty_str(
+            map,
+            &[
+                "file_path",
+                "path",
+                "notebook_path",
+                "target_file",
+                "filePath",
+            ],
+        ),
+        ToolKind::Search => first_non_empty_str(map, &["pattern", "query", "path", "glob"]),
+        ToolKind::Web => first_non_empty_str(map, &["url", "query"]),
+        ToolKind::Mcp => first_non_empty_str(map, &["query", "path", "url", "title"]),
+        ToolKind::Other => first_non_empty_str(map, &["description", "subject", "skill", "prompt"]),
+    });
+    let fallback = if tool_name.trim().is_empty() {
+        "Tool"
+    } else {
+        tool_name
+    };
+    compact_title(candidate.unwrap_or(fallback))
 }

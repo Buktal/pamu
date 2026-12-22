@@ -4,6 +4,8 @@ import type {
   InteractionReply,
   PermissionMode,
   ProviderEvent,
+  SubagentItemKind,
+  ToolCallStatus,
 } from "@pamu/contracts";
 import type { ClaudePdfSessionBudget } from "./attachments";
 import { ClaudeCompactionTracker } from "./compaction";
@@ -11,6 +13,80 @@ import { PlanTracker } from "./plan";
 import type { QueryRun } from "./query";
 import { ClaudeSubagentTracker } from "./subagents";
 import type { Turn } from "./turns";
+
+/** Raw failure fields forwarded verbatim to the Rust Claude adapter for single-source classification. */
+export type BridgeRawFailure = {
+  rawErrorCode?: string | null;
+  rawErrorMessage: string;
+  rawErrorDetail?: string | null;
+  resetAtMs?: number | null;
+  retryAfterMs?: number | null;
+};
+
+/** Wire event emitted by the Claude bridge to Rust, passing raw tool and error payloads verbatim. */
+export type BridgeEvent =
+  | Exclude<
+      ProviderEvent,
+      | { type: "toolCallStarted" }
+      | { type: "toolCallUpdated" }
+      | { type: "toolCallCompleted" }
+      | { type: "subagentItemDelta" }
+      | { type: "turnFinished" }
+    >
+  | {
+      type: "toolCallStarted";
+      turnId: string;
+      callId: string;
+      rawToolName: string;
+      rawInput: Record<string, unknown> | null;
+    }
+  | {
+      type: "toolCallUpdated";
+      turnId: string;
+      callId: string;
+      rawToolName: string | null;
+      rawInput: Record<string, unknown> | null;
+      title: string | null;
+      status: ToolCallStatus | null;
+    }
+  | {
+      type: "toolCallCompleted";
+      turnId: string;
+      callId: string;
+      rawToolName: string;
+      isError: boolean;
+      resultText: string;
+      toolUseResult: unknown;
+    }
+  | {
+      type: "subagentItemDelta";
+      turnId: string;
+      delta: {
+        nativeSubagentId: string;
+        itemId: string;
+        kind: SubagentItemKind;
+        title: string | null;
+        rawToolName: string | null;
+        rawInput: Record<string, unknown> | null;
+        status: ToolCallStatus | null;
+        textDelta: string | null;
+        inputPreview: string | null;
+        outputDelta: string | null;
+        error: string | null;
+        completed: boolean;
+      };
+    }
+  | {
+      type: "turnFinished";
+      turnId: string;
+      status: "completed" | "interrupted" | "failed";
+      error: string | null;
+      rawErrorCode?: string | null;
+      rawErrorMessage?: string | null;
+      rawErrorDetail?: string | null;
+      resetAtMs?: number | null;
+      retryAfterMs?: number | null;
+    };
 
 // argv: [2] is the Claude executable path, [3] the bound native session ID (empty on the first turn).
 export const executable = process.argv[2];
@@ -27,8 +103,8 @@ export function requireClaudeExecutable(rawPath: string | undefined): string {
   return trimmed;
 }
 
-// Writes one provider event to stdout as a JSON line.
-export function emit(event: ProviderEvent) {
+// Writes one bridge wire event to stdout as a JSON line.
+export function emit(event: BridgeEvent) {
   process.stdout.write(`${JSON.stringify(event)}\n`);
 }
 

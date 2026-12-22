@@ -7,45 +7,42 @@ use std::collections::HashMap;
 use serde_json::Value;
 use uuid::Uuid;
 
-use pamu_adapter_support::tools::compact_title;
+use pamu_adapter_support::{
+    subagents::{SubagentEntry, SubagentRegistry},
+    tools::compact_title,
+};
 use pamu_provider_api::{
-    ProviderEvent, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin,
-    SubagentStatus, ToolCallStatus, ToolKind,
+    ProviderEvent, SubagentItemDelta, SubagentItemKind, SubagentOrigin, SubagentStatus,
+    ToolCallStatus, ToolKind,
 };
 
 use crate::events;
 
 const MAX_TRACKED_CHILD_TOOLS: usize = 256;
 
-/// Bookkeeping for one OpenCode 2.x child session spawned by the active parent session.
-struct TrackedChildSession {
-    child_session_id: String,
-    parent_tool_call_id: Option<String>,
-    name: String,
-    role: Option<String>,
-    task_title: Option<String>,
-    status: SubagentStatus,
-    current_step_summary: Option<String>,
-    error: Option<String>,
+/// OpenCode-specific extra bookkeeping stored inside each [`SubagentEntry`].
+#[derive(Default)]
+struct OpenCodeChildExtra {
     tool_kinds: HashMap<String, ToolKind>,
 }
+
+type TrackedChildSession = SubagentEntry<OpenCodeChildExtra>;
 
 /// Tracks child OpenCode 2.x sessions linked via `parentID` during a live parent session.
 #[derive(Default)]
 pub(crate) struct OpenCodeSubagentTracker {
-    children: HashMap<String, TrackedChildSession>,
-    interaction_to_child: HashMap<Uuid, String>,
+    registry: SubagentRegistry<OpenCodeChildExtra>,
 }
 
 impl OpenCodeSubagentTracker {
-    /// Clears interaction attribution links once a parent turn finishes.
+    /// Clears interaction attribution links and prunes oldest settled history entries once a parent turn finishes.
     pub(crate) fn clear_turn_interactions(&mut self) {
-        self.interaction_to_child.clear();
+        self.registry.finish_turn();
     }
 
     /// Returns whether `session_id` is a known child session of the parent session.
     pub(crate) fn contains_child(&self, session_id: &str) -> bool {
-        self.children.contains_key(session_id)
+        self.registry.contains(session_id)
     }
 
     /// Detects whether an SSE envelope belongs to a child session of `parent_session_id`,
@@ -82,18 +79,19 @@ impl OpenCodeSubagentTracker {
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned);
             let entry = self
-                .children
-                .entry(candidate_id.to_string())
-                .or_insert_with(|| TrackedChildSession {
-                    child_session_id: candidate_id.to_string(),
+                .registry
+                .get_or_insert_with(candidate_id.to_string(), |native_id| SubagentEntry {
+                    native_subagent_id: native_id.to_string(),
                     parent_tool_call_id: None,
                     name: role.clone().unwrap_or_else(|| "Subagent".into()),
                     role: role.clone(),
                     task_title: title.clone(),
+                    prompt_preview: None,
                     status: SubagentStatus::Running,
+                    has_detailed_stream: true,
                     current_step_summary: None,
                     error: None,
-                    tool_kinds: HashMap::new(),
+                    extra: OpenCodeChildExtra::default(),
                 });
             if let Some(title) = title {
                 entry.task_title = Some(title);
@@ -112,14 +110,14 @@ impl OpenCodeSubagentTracker {
             return Some(candidate_id.to_string());
         }
 
-        self.children
-            .contains_key(candidate_id)
+        self.registry
+            .contains(candidate_id)
             .then(|| candidate_id.to_string())
     }
 
     /// Associates a parent tool call ID with a child session ID when tool metadata reveals the link.
     pub(crate) fn link_parent_tool_call(&mut self, child_session_id: &str, call_id: &str) {
-        if let Some(entry) = self.children.get_mut(child_session_id)
+        if let Some(entry) = self.registry.get_mut(child_session_id)
             && entry.parent_tool_call_id.is_none()
         {
             entry.parent_tool_call_id = Some(call_id.to_string());
@@ -134,7 +132,7 @@ impl OpenCodeSubagentTracker {
         kind: &str,
         data: &Value,
     ) -> Vec<ProviderEvent> {
-        let Some(entry) = self.children.get_mut(child_session_id) else {
+        let Some(entry) = self.registry.get_mut(child_session_id) else {
             return Vec::new();
         };
         let mut out = Vec::new();
@@ -142,26 +140,26 @@ impl OpenCodeSubagentTracker {
             "session.created" | "session.updated" | "session.execution.started" => {
                 entry.status = SubagentStatus::Running;
                 entry.error = None;
-                out.push(Self::lifecycle_event(turn_id, entry));
+                out.push(entry.lifecycle_event(turn_id));
             }
             "session.execution.succeeded" => {
                 entry.status = SubagentStatus::Completed;
                 entry.error = None;
-                out.push(Self::lifecycle_event(turn_id, entry));
+                out.push(entry.lifecycle_event(turn_id));
             }
             "session.execution.interrupted" => {
                 entry.status = SubagentStatus::Interrupted;
-                out.push(Self::lifecycle_event(turn_id, entry));
+                out.push(entry.lifecycle_event(turn_id));
             }
             "session.execution.failed" => {
                 let (summary, _) = events::parse_execution_failure(data);
                 entry.status = SubagentStatus::Failed;
                 entry.error = Some(summary);
-                out.push(Self::lifecycle_event(turn_id, entry));
+                out.push(entry.lifecycle_event(turn_id));
             }
             "session.text.delta" | "session.text.ended" => push_opencode_child_text_delta(
                 turn_id,
-                &entry.child_session_id,
+                &entry.native_subagent_id,
                 kind == "session.text.delta",
                 "text",
                 SubagentItemKind::AssistantText,
@@ -171,7 +169,7 @@ impl OpenCodeSubagentTracker {
             "session.reasoning.delta" | "session.reasoning.ended" => {
                 push_opencode_child_text_delta(
                     turn_id,
-                    &entry.child_session_id,
+                    &entry.native_subagent_id,
                     kind == "session.reasoning.delta",
                     "reasoning",
                     SubagentItemKind::Reasoning,
@@ -198,16 +196,8 @@ impl OpenCodeSubagentTracker {
         child_session_id: &str,
         request_id: Uuid,
     ) -> Option<(SubagentOrigin, ProviderEvent)> {
-        let entry = self.children.get_mut(child_session_id)?;
-        entry.status = SubagentStatus::Waiting;
-        self.interaction_to_child
-            .insert(request_id, child_session_id.to_string());
-        let origin = SubagentOrigin {
-            subagent_id: entry.child_session_id.clone(),
-            name: entry.name.clone(),
-            role: entry.role.clone(),
-        };
-        Some((origin, Self::lifecycle_event(turn_id, entry)))
+        self.registry
+            .begin_interaction(turn_id, child_session_id, request_id)
     }
 
     /// Restores a waiting child session back to `Running` when its interaction closes.
@@ -216,33 +206,7 @@ impl OpenCodeSubagentTracker {
         turn_id: Uuid,
         request_id: Uuid,
     ) -> Option<ProviderEvent> {
-        let child_id = self.interaction_to_child.remove(&request_id)?;
-        let entry = self.children.get_mut(&child_id)?;
-        if entry.status == SubagentStatus::Waiting {
-            entry.status = SubagentStatus::Running;
-            return Some(Self::lifecycle_event(turn_id, entry));
-        }
-        None
-    }
-
-    /// Builds a `ProviderEvent::SubagentLifecycle` update for `entry`.
-    fn lifecycle_event(turn_id: Uuid, entry: &TrackedChildSession) -> ProviderEvent {
-        ProviderEvent::SubagentLifecycle {
-            turn_id,
-            update: SubagentLifecycleUpdate {
-                native_subagent_id: entry.child_session_id.clone(),
-                parent_tool_call_id: entry.parent_tool_call_id.clone(),
-                name: entry.name.clone(),
-                role: entry.role.clone(),
-                task_title: entry.task_title.clone(),
-                prompt_preview: None,
-                status: entry.status,
-                can_cancel: entry.status.is_active(),
-                has_detailed_stream: true,
-                current_step_summary: entry.current_step_summary.clone(),
-                error: entry.error.clone(),
-            },
-        }
+        self.registry.end_interaction(turn_id, request_id)
     }
 }
 
@@ -306,19 +270,22 @@ fn push_opencode_child_tool_event(
             let Some(desc) = events::parse_tool_descriptor(data, None) else {
                 return;
             };
-            if entry.tool_kinds.len() >= MAX_TRACKED_CHILD_TOOLS {
-                entry.tool_kinds.clear();
+            if entry.extra.tool_kinds.len() >= MAX_TRACKED_CHILD_TOOLS {
+                entry.extra.tool_kinds.clear();
             }
-            entry.tool_kinds.insert(desc.call_id.clone(), desc.kind);
+            entry
+                .extra
+                .tool_kinds
+                .insert(desc.call_id.clone(), desc.kind);
             let step = compact_title(&desc.title);
             if !step.is_empty() {
                 entry.current_step_summary = Some(step);
-                out.push(OpenCodeSubagentTracker::lifecycle_event(turn_id, entry));
+                out.push(entry.lifecycle_event(turn_id));
             }
             out.push(ProviderEvent::SubagentItemDelta {
                 turn_id,
                 delta: SubagentItemDelta {
-                    native_subagent_id: entry.child_session_id.clone(),
+                    native_subagent_id: entry.native_subagent_id.clone(),
                     item_id: format!("tool:{}", desc.call_id),
                     kind: SubagentItemKind::ToolCall,
                     title: Some(desc.title),
@@ -343,7 +310,7 @@ fn push_opencode_child_tool_event(
             out.push(ProviderEvent::SubagentItemDelta {
                 turn_id,
                 delta: SubagentItemDelta {
-                    native_subagent_id: entry.child_session_id.clone(),
+                    native_subagent_id: entry.native_subagent_id.clone(),
                     item_id: format!("tool:{call_id}"),
                     kind: SubagentItemKind::ToolCall,
                     title: None,
@@ -362,7 +329,7 @@ fn push_opencode_child_tool_event(
             let tracked_kind = data["id"]
                 .as_str()
                 .map(str::trim)
-                .and_then(|id| entry.tool_kinds.remove(id))
+                .and_then(|id| entry.extra.tool_kinds.remove(id))
                 .unwrap_or(ToolKind::Other);
             let done = if kind == "session.tool.success" {
                 events::parse_tool_success(data, tracked_kind)
@@ -373,7 +340,7 @@ fn push_opencode_child_tool_event(
                 out.push(ProviderEvent::SubagentItemDelta {
                     turn_id,
                     delta: SubagentItemDelta {
-                        native_subagent_id: entry.child_session_id.clone(),
+                        native_subagent_id: entry.native_subagent_id.clone(),
                         item_id: format!("tool:{}", done.call_id),
                         kind: SubagentItemKind::ToolCall,
                         title: None,

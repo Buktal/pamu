@@ -293,6 +293,7 @@ fn extract_timing_from_json(value: &Value, depth: usize) -> (Option<i64>, Option
                     | "resets_at"
                     | "reset_at"
                     | "reset_at_ms"
+                    | "resetatms"
                     | "resetsatms"
                     | "next"
             )

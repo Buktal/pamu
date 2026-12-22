@@ -6,6 +6,7 @@
 
 pub mod catalog;
 mod elicitation;
+pub mod ephemeral;
 mod events;
 pub mod flavor;
 mod fork;
@@ -87,7 +88,7 @@ impl ProviderAdapter for AcpAdapter {
         let flavor = self.flavor.clone();
         Box::pin(async move {
             let resolved = flavor.resolve_command(&launch)?;
-            flavor::authenticate_via_acp(&resolved, &method_id).await
+            flavor::authenticate_via_acp(&resolved, &method_id, &launch.runtime.secret_values).await
         })
     }
 

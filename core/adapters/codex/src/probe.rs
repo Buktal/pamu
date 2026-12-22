@@ -4,16 +4,15 @@
 use std::{path::Path, time::Duration};
 
 use serde_json::{Value, json};
-use tokio::time::timeout;
 
-use pamu_adapter_support::{failure::CliProbeError, stdio::JsonProcess};
+use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::process;
 use pamu_provider_api::{ProviderAuthStatus, ProviderStatus, ResolvedProviderLaunch};
 
 use crate::{
-    Peer,
     home::{self, ResolvedCodexHome},
     locate,
+    rpc_client::CodexRpcClient,
 };
 
 const APP_SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(6);
@@ -73,38 +72,20 @@ async fn probe_auth_via_app_server(
     launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> Option<ProviderAuthStatus> {
-    let mut command = process::cli_command(executable_path).ok()?;
-    command.args(&resolved_home.extra_args).arg("app-server");
-    home::apply_codex_env(&mut command, launch, resolved_home);
-    let process = JsonProcess::spawn(command).ok()?;
-    let mut peer = Peer::new(process);
-
-    let result = timeout(APP_SERVER_PROBE_TIMEOUT, async {
-        peer.call_within(
-            "initialize",
-            json!({
-                "clientInfo": {
-                    "name": "pamu",
-                    "title": "Pamu",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
-                "capabilities": { "experimentalApi": true },
-            }),
-            APP_SERVER_PROBE_TIMEOUT,
-        )
-        .await?;
-        peer.send_frame(&json!({ "method": "initialized" })).await?;
-        peer.call_within("account/read", json!({}), APP_SERVER_PROBE_TIMEOUT)
-            .await
-    })
-    .await;
-
-    peer.close().await;
-
-    match result {
-        Ok(Ok(payload)) => Some(parse_account_read_response(&payload)),
-        _ => None,
-    }
+    let payload = CodexRpcClient::run(
+        launch,
+        Some(executable_path),
+        Some(resolved_home),
+        None,
+        APP_SERVER_PROBE_TIMEOUT,
+        async |peer| {
+            peer.call_within("account/read", json!({}), APP_SERVER_PROBE_TIMEOUT)
+                .await
+        },
+    )
+    .await
+    .ok()?;
+    Some(parse_account_read_response(&payload))
 }
 
 /// Runs `codex login status` as a secret-free fallback for older CLIs without `account/read`.

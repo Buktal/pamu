@@ -5,15 +5,15 @@
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use tokio::time::timeout;
 
-use pamu_adapter_support::stdio::JsonProcess;
-use pamu_platform::process;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ResolvedProviderLaunch,
 };
 
-use crate::{Peer, home, locate};
+use crate::{
+    Peer, home,
+    rpc_client::{CodexRpcClient, CodexRpcError},
+};
 
 /// Bounded time budget for one standalone Codex `thread/fork` JSON-RPC flow.
 const CODEX_FORK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -30,42 +30,33 @@ pub(crate) async fn run_fork_native_session(
         ));
     }
 
-    let path = locate(&launch.spec).map_err(|err| NativeSessionOpError::Io(err.message))?;
-    let resolved_home = home::prepare_codex_home(&launch.spec);
     let target_dir = request
         .target_workspace
         .as_deref()
         .unwrap_or(&request.workspace);
-    let trust_launch = home::build_codex_trust_launch(
-        target_dir,
-        &pamu_provider_api::WorkspaceSessionTrustPolicy::default(),
-    );
-    let mut command = process::cli_command(&path).map_err(NativeSessionOpError::Io)?;
-    command
-        .args(&resolved_home.extra_args)
-        .args(&trust_launch.args)
-        .arg("app-server")
-        .current_dir(target_dir);
-    home::apply_codex_env(&mut command, &launch, &resolved_home);
-
-    let process = JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?;
-    let mut peer = Peer::new(process);
-    let result = timeout(
+    let outcome = CodexRpcClient::run(
+        &launch,
+        None,
+        None,
+        Some(target_dir),
         CODEX_FORK_TIMEOUT,
-        execute_codex_fork_rpc(&mut peer, &source_id, target_dir, &request, &launch),
+        async |peer| execute_codex_fork_rpc(peer, &source_id, target_dir, &request, &launch).await,
     )
     .await;
-    peer.close().await;
 
-    match result {
-        Ok(inner) => inner,
-        Err(_) => Err(NativeSessionOpError::Timeout(
+    match outcome {
+        Ok(result) => Ok(result),
+        Err(CodexRpcError::Locate(err)) => Err(NativeSessionOpError::Io(err.message)),
+        Err(CodexRpcError::Spawn(msg)) => Err(NativeSessionOpError::Io(msg)),
+        Err(CodexRpcError::Handshake(msg)) => Err(classify_codex_rpc_error(msg)),
+        Err(CodexRpcError::Inner(err)) => Err(err),
+        Err(CodexRpcError::TimedOut) => Err(NativeSessionOpError::Timeout(
             "Codex 原生会话分叉超时".into(),
         )),
     }
 }
 
-/// Runs the `initialize` -> optional `thread/read` -> `thread/fork` JSON-RPC exchange on `peer`.
+/// Runs the optional `thread/read` -> `thread/fork` JSON-RPC exchange on an initialized `peer`.
 async fn execute_codex_fork_rpc(
     peer: &mut Peer,
     source_id: &str,
@@ -73,24 +64,6 @@ async fn execute_codex_fork_rpc(
     request: &ForkNativeSessionRequest,
     launch: &ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
-    peer.call_within(
-        "initialize",
-        json!({
-            "clientInfo": {
-                "name": "pamu",
-                "title": "Pamu",
-                "version": env!("CARGO_PKG_VERSION"),
-            },
-            "capabilities": { "experimentalApi": true },
-        }),
-        CODEX_FORK_TIMEOUT,
-    )
-    .await
-    .map_err(classify_codex_rpc_error)?;
-    peer.send_frame(&json!({ "method": "initialized" }))
-        .await
-        .map_err(NativeSessionOpError::Protocol)?;
-
     let last_turn_id = resolve_last_turn_id(peer, source_id, request).await?;
     let mut params = Map::new();
     params.insert("threadId".into(), Value::String(source_id.to_string()));

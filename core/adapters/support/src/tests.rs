@@ -497,3 +497,160 @@ mod stdio {
         crash_proc.close().await;
     }
 }
+
+mod shared_deep_modules {
+    use std::path::PathBuf;
+
+    use pamu_provider_api::{ModelInfo, PermissionMode, SubagentStatus};
+    use uuid::Uuid;
+
+    use crate::{
+        models::merge_custom_models,
+        policy::{PermissionDecision, PermissionGate, ToolAccessKind, WorkspaceScope},
+        subagents::{SubagentEntry, SubagentRegistry},
+    };
+
+    /// Verifies `merge_custom_models` deduplicates case-insensitively and ignores blank or `default` entries.
+    #[test]
+    fn merge_custom_models_deduplicates_and_skips_reserved_entries() {
+        let mut models = vec![ModelInfo {
+            id: "claude-sonnet-4-6".into(),
+            display_name: "Claude Sonnet".into(),
+            description: None,
+            supports_vision: true,
+            effort_levels: vec!["high".into()],
+            default_effort: Some("high".into()),
+            context_window: None,
+        }];
+        merge_custom_models(
+            &mut models,
+            &[
+                "CLAUDE-SONNET-4-6".into(),
+                " default ".into(),
+                "  ".into(),
+                "custom-model-a".into(),
+                "CUSTOM-MODEL-A".into(),
+            ],
+        );
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["claude-sonnet-4-6", "custom-model-a"]);
+        assert!(!models[1].supports_vision);
+    }
+
+    /// Verifies `PermissionGate` enforces all four `PermissionMode` tiers and workspace bounds.
+    #[test]
+    fn permission_gate_enforces_modes_and_workspace_containment() {
+        let dir = tempfile::tempdir().unwrap();
+        let inside = dir.path().join("src/main.rs");
+        let outside = dir.path().join("../escape.rs");
+
+        let read_only =
+            PermissionGate::new(PermissionMode::ReadOnly, WorkspaceScope::Local(dir.path()));
+        assert_eq!(
+            read_only.evaluate(ToolAccessKind::ReadOnly, &[]),
+            PermissionDecision::AutoAllow
+        );
+        assert!(matches!(
+            read_only.evaluate(ToolAccessKind::FileMutation, std::slice::from_ref(&inside)),
+            PermissionDecision::HardReject(_)
+        ));
+
+        let auto_edit =
+            PermissionGate::new(PermissionMode::AutoEdit, WorkspaceScope::Local(dir.path()));
+        assert_eq!(
+            auto_edit.evaluate(ToolAccessKind::FileMutation, std::slice::from_ref(&inside)),
+            PermissionDecision::AutoAllow
+        );
+        assert_eq!(
+            auto_edit.evaluate(ToolAccessKind::FileMutation, &[outside]),
+            PermissionDecision::PromptUser
+        );
+        assert_eq!(
+            auto_edit.evaluate(ToolAccessKind::Other, &[inside]),
+            PermissionDecision::PromptUser
+        );
+
+        let remote_root = PathBuf::from("/srv/repo");
+        let remote_auto = PermissionGate::new(
+            PermissionMode::AutoEdit,
+            WorkspaceScope::Remote(&remote_root),
+        );
+        assert_eq!(
+            remote_auto.evaluate(
+                ToolAccessKind::FileMutation,
+                &[PathBuf::from("/srv/repo/src/app.ts")]
+            ),
+            PermissionDecision::AutoAllow
+        );
+        assert_eq!(
+            remote_auto.evaluate(
+                ToolAccessKind::FileMutation,
+                &[PathBuf::from("/srv/repo/../etc/passwd")]
+            ),
+            PermissionDecision::PromptUser
+        );
+    }
+
+    /// Verifies `SubagentRegistry::finish_turn` prunes settled entries in FIFO order when exceeding
+    /// the configured ceiling while preserving active subagents and interaction transitions.
+    #[test]
+    fn subagent_registry_prunes_settled_history_in_fifo_order_across_turns() {
+        let mut registry: SubagentRegistry<()> = SubagentRegistry::new(3);
+        let turn_id = Uuid::new_v4();
+
+        for idx in 1..=5 {
+            let id = format!("sub-{idx}");
+            let entry = registry.get_or_insert_with(id.clone(), |native_id| SubagentEntry {
+                native_subagent_id: native_id.to_string(),
+                parent_tool_call_id: None,
+                name: format!("Agent {idx}"),
+                role: Some("worker".into()),
+                task_title: None,
+                prompt_preview: None,
+                status: SubagentStatus::Running,
+                has_detailed_stream: true,
+                current_step_summary: None,
+                error: None,
+                extra: (),
+            });
+            // Leave sub-2 active across turns to verify active entries are never evicted.
+            if idx != 2 {
+                entry.status = SubagentStatus::Completed;
+            }
+            registry.finish_turn();
+        }
+
+        assert_eq!(registry.len(), 3);
+        assert!(
+            !registry.contains("sub-1"),
+            "oldest settled sub-1 must be pruned"
+        );
+        assert!(registry.contains("sub-2"), "active sub-2 must be preserved");
+        assert!(
+            !registry.contains("sub-3"),
+            "second oldest settled sub-3 must be pruned"
+        );
+        assert!(registry.contains("sub-4"));
+        assert!(registry.contains("sub-5"));
+
+        // Verify interaction bubbling transitions Running -> Waiting -> Running.
+        let req_id = Uuid::new_v4();
+        let (origin, waiting) = registry
+            .begin_interaction(turn_id, "sub-2", req_id)
+            .expect("active sub-2 must accept interaction");
+        assert_eq!(origin.subagent_id, "sub-2");
+        assert!(matches!(
+            waiting,
+            pamu_provider_api::ProviderEvent::SubagentLifecycle { update, .. }
+                if update.status == SubagentStatus::Waiting
+        ));
+        let resumed = registry
+            .end_interaction(turn_id, req_id)
+            .expect("ending interaction must resume waiting subagent");
+        assert!(matches!(
+            resumed,
+            pamu_provider_api::ProviderEvent::SubagentLifecycle { update, .. }
+                if update.status == SubagentStatus::Running
+        ));
+    }
+}

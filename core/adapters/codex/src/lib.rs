@@ -11,6 +11,7 @@ mod fork;
 pub mod home;
 mod interaction;
 mod probe;
+mod rpc_client;
 mod session;
 mod sessions;
 mod subagents;

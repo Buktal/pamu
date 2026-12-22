@@ -1,24 +1,23 @@
 // Verifies Claude bridge native subagent translation: task_started/progress/notification,
 // nested parent_tool_use_id trace isolation, interaction origin attribution, and stopTask cancellation.
 import { describe, expect, test } from "bun:test";
-import type { ProviderEvent } from "@pamu/contracts";
-import { emit, runtime } from "@/state";
+import { type BridgeEvent, emit, runtime } from "@/state";
 import { ClaudeSubagentTracker } from "@/subagents";
 import { createTurn } from "@/turns";
 
 // Captures emitted JSON lines on process.stdout during a synchronous or async callback.
 async function captureEmitted(
   fn: () => void | Promise<void>,
-): Promise<ProviderEvent[]> {
+): Promise<BridgeEvent[]> {
   const originalWrite = process.stdout.write.bind(process.stdout);
-  const events: ProviderEvent[] = [];
+  const events: BridgeEvent[] = [];
   process.stdout.write = ((chunk: string | Uint8Array) => {
     const text =
       typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
     for (const line of text.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      events.push(JSON.parse(trimmed) as ProviderEvent);
+      events.push(JSON.parse(trimmed) as BridgeEvent);
     }
     return true;
   }) as typeof process.stdout.write;

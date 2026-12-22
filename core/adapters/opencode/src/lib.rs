@@ -10,7 +10,6 @@ mod fork;
 mod http;
 mod interaction;
 mod local_server;
-mod policy;
 mod session;
 mod sessions;
 mod sse;

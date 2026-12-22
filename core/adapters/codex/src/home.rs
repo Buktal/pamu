@@ -10,7 +10,7 @@ use std::{
 
 use pamu_platform::{paths::user_home_dir, process};
 use pamu_provider_api::{
-    HydratedExternalMcpTransport, ModelInfo, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
+    HydratedExternalMcpTransport, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
     ProviderDriverConfig, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
     ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
 };
@@ -500,29 +500,6 @@ pub(crate) fn apply_codex_env(
     }
     if let Some(codex_home) = &home.codex_home {
         command.env("CODEX_HOME", codex_home);
-    }
-}
-
-/// Appends user-configured `custom_models` onto discovered catalog models without duplicates.
-pub(crate) fn merge_custom_models(models: &mut Vec<ModelInfo>, custom: &[String]) {
-    for raw in custom {
-        let id = raw.trim();
-        if id.is_empty()
-            || models
-                .iter()
-                .any(|existing| existing.id.eq_ignore_ascii_case(id))
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: None,
-            supports_vision: false,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
     }
 }
 

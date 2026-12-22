@@ -65,9 +65,241 @@ mod env {
             display_name: "Claude Sonnet 4.6".into(),
             ..ModelInfo::default()
         }];
-        merge_custom_models(&mut models, custom_models(&settings));
+        pamu_adapter_support::models::merge_custom_models(&mut models, custom_models(&settings));
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["claude-sonnet-4-6", "claude-custom-1"]);
+    }
+}
+
+mod bridge_events {
+    use pamu_provider_api::{FailureCategory, ProviderEvent, ToolCallStatus, ToolKind};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use crate::bridge_events::{BridgeEventTranslator, inspect_command_result};
+
+    /// Verifies Rust-side translation classifies all 7 tool kinds, extracts titles/commands,
+    /// gates stdout exit-code parsing on `isError`, and maps nested subagent tool kinds equivalently.
+    #[test]
+    fn classifies_raw_bridge_tools_and_command_results_equivalently() {
+        let mut translator = BridgeEventTranslator::default();
+        let turn_id = Uuid::new_v4();
+
+        let cases = [
+            (
+                "Bash",
+                json!({ "command": "echo hi" }),
+                ToolKind::Command,
+                "echo hi",
+                Some("echo hi"),
+            ),
+            (
+                "Read",
+                json!({ "file_path": "README.md" }),
+                ToolKind::FileRead,
+                "README.md",
+                None,
+            ),
+            (
+                "Edit",
+                json!({ "file_path": "src/lib.rs" }),
+                ToolKind::FileChange,
+                "src/lib.rs",
+                None,
+            ),
+            (
+                "Grep",
+                json!({ "pattern": "TODO" }),
+                ToolKind::Search,
+                "TODO",
+                None,
+            ),
+            (
+                "WebSearch",
+                json!({ "query": "rust" }),
+                ToolKind::Web,
+                "rust",
+                None,
+            ),
+            (
+                "mcp__github__search_code",
+                json!({ "query": "pamu" }),
+                ToolKind::Mcp,
+                "pamu",
+                None,
+            ),
+            (
+                "Agent",
+                json!({ "description": "Audit hooks" }),
+                ToolKind::Other,
+                "Audit hooks",
+                None,
+            ),
+        ];
+
+        for (idx, (raw_name, raw_input, expected_kind, expected_title, expected_cmd)) in
+            cases.into_iter().enumerate()
+        {
+            let event = translator
+                .translate(json!({
+                    "type": "toolCallStarted",
+                    "turnId": turn_id,
+                    "callId": format!("call-{idx}"),
+                    "rawToolName": raw_name,
+                    "rawInput": raw_input,
+                }))
+                .unwrap()
+                .expect("toolCallStarted must emit");
+            match event {
+                ProviderEvent::ToolCallStarted {
+                    kind,
+                    tool_name,
+                    title,
+                    command,
+                    ..
+                } => {
+                    assert_eq!(tool_name, raw_name);
+                    assert_eq!(kind, expected_kind);
+                    assert_eq!(title, expected_title);
+                    assert_eq!(command.as_deref(), expected_cmd);
+                }
+                other => panic!("unexpected event: {other:?}"),
+            }
+        }
+
+        // Verify stdout text containing "exit code 1" does not override clean exit code 0 when isError=false.
+        let ok = inspect_command_result(
+            "log line: Process finished with exit code 1",
+            Some(&json!({ "stdout": "log line: Process finished with exit code 1" })),
+            false,
+        );
+        assert_eq!(ok.exit_code, Some(0));
+
+        // Verify error text exit-code extraction when isError=true.
+        let failed = inspect_command_result("Process finished with exit code 2", None, true);
+        assert_eq!(failed.exit_code, Some(2));
+
+        let completed = translator
+            .translate(json!({
+                "type": "toolCallCompleted",
+                "turnId": turn_id,
+                "callId": "call-0",
+                "rawToolName": "Bash",
+                "isError": true,
+                "resultText": "Process finished with exit code 2",
+                "toolUseResult": null,
+            }))
+            .unwrap()
+            .expect("toolCallCompleted must emit");
+        assert!(matches!(
+            completed,
+            ProviderEvent::ToolCallCompleted {
+                status: ToolCallStatus::Failed,
+                exit_code: Some(2),
+                ..
+            }
+        ));
+
+        // Verify subagent tool delta classifies rawToolName in Rust.
+        let subagent_delta = translator
+            .translate(json!({
+                "type": "subagentItemDelta",
+                "turnId": turn_id,
+                "delta": {
+                    "nativeSubagentId": "task-1",
+                    "itemId": "tool:sub-1",
+                    "kind": "tool_call",
+                    "title": null,
+                    "rawToolName": "Read",
+                    "rawInput": { "file_path": "hooks.rs" },
+                    "status": "running",
+                    "textDelta": null,
+                    "inputPreview": null,
+                    "outputDelta": null,
+                    "error": null,
+                    "completed": false,
+                }
+            }))
+            .unwrap()
+            .expect("subagentItemDelta must emit");
+        assert!(matches!(
+            subagent_delta,
+            ProviderEvent::SubagentItemDelta { delta, .. }
+                if delta.tool_kind == Some(ToolKind::FileRead)
+                    && delta.title.as_deref() == Some("hooks.rs")
+        ));
+    }
+
+    /// Verifies Rust-side failure classification matches rate limits, standalone HTTP codes, and timing hints.
+    #[test]
+    fn classifies_raw_bridge_failures_with_rate_limit_timing_and_status_boundaries() {
+        let mut translator = BridgeEventTranslator::default();
+        let turn_id = Uuid::new_v4();
+
+        let rate_limit = translator
+            .translate(json!({
+                "type": "turnFinished",
+                "turnId": turn_id,
+                "status": "failed",
+                "error": "HTTP 429 rate limit exceeded. Try again in 2m 15s.",
+                "rawErrorCode": "rate_limit_exceeded",
+                "rawErrorMessage": "HTTP 429 rate limit exceeded. Try again in 2m 15s.",
+                "rawErrorDetail": null,
+                "resetAtMs": 1_760_000_500_000_i64,
+                "retryAfterMs": null,
+            }))
+            .unwrap()
+            .expect("turnFinished must emit");
+        match rate_limit {
+            ProviderEvent::TurnFinished {
+                failure: Some(failure),
+                ..
+            } => {
+                assert_eq!(failure.category, FailureCategory::RateLimit);
+                assert!(failure.retryable);
+                assert_eq!(failure.reset_at_ms, Some(1_760_000_500_000));
+                assert_eq!(failure.retry_after_ms, Some(135_000));
+            }
+            other => panic!("expected RateLimit failure, got: {other:?}"),
+        }
+
+        let auth = translator
+            .translate(json!({
+                "type": "turnFinished",
+                "turnId": turn_id,
+                "status": "failed",
+                "error": "HTTP 401 Unauthorized",
+                "rawErrorCode": null,
+                "rawErrorMessage": "HTTP 401 Unauthorized",
+            }))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            auth,
+            ProviderEvent::TurnFinished {
+                failure: Some(f),
+                ..
+            } if f.category == FailureCategory::Auth && !f.retryable
+        ));
+
+        let non_status = translator
+            .translate(json!({
+                "type": "turnFinished",
+                "turnId": turn_id,
+                "status": "failed",
+                "error": "Compiler failed at line 4012 on port 4290",
+                "rawErrorCode": null,
+                "rawErrorMessage": "Compiler failed at line 4012 on port 4290",
+            }))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            non_status,
+            ProviderEvent::TurnFinished {
+                failure: Some(f),
+                ..
+            } if f.category == FailureCategory::Provider
+        ));
     }
 }
 

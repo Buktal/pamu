@@ -155,7 +155,7 @@ impl AcpFlavor for AntigravityFlavor {
             Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
             _ => Vec::new(),
         };
-        profile::merge_custom_models(&mut catalog.models, &custom_models);
+        pamu_adapter_support::models::merge_custom_models(&mut catalog.models, &custom_models);
         (!catalog.models.is_empty() || !catalog.slash_commands.is_empty()).then_some(catalog)
     }
 

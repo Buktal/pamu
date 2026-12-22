@@ -524,7 +524,7 @@ impl AcpConversation {
                 return Ok(false);
             }
             Err(error) => {
-                let structured = events::classify_acp_error(&error);
+                let structured = events::classify_acp_provider_failure(&error);
                 let summary = structured.summary.clone();
                 (NativeOutcome::Failed(summary), Some(structured), None)
             }

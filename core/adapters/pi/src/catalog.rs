@@ -88,8 +88,10 @@ pub(crate) async fn run_list_catalog(
         .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
         .env(WORKSPACE_ROOT_ENV, canonical_workspace);
 
-    let mut channel =
-        NdjsonChannel::new(JsonProcess::spawn(command).map_err(ProviderError::ConnectionFailed)?);
+    let mut channel = NdjsonChannel::new(
+        JsonProcess::spawn_with_secrets(command, launch.runtime.secret_values.clone())
+            .map_err(ProviderError::ConnectionFailed)?,
+    );
     let custom_models: Vec<String> = pi_config(&launch.spec)
         .map(|cfg| cfg.custom_models.clone())
         .unwrap_or_default();
@@ -251,32 +253,6 @@ fn parse_model_entry(
     Some((info, reported))
 }
 
-/// Appends deduplicated custom model identifiers configured on the Pi instance.
-fn append_custom_models(
-    custom_models: &[String],
-    seen: &mut HashSet<String>,
-    models: &mut Vec<ModelInfo>,
-) {
-    for raw_custom in custom_models {
-        let trimmed = raw_custom.trim();
-        if trimmed.is_empty()
-            || trimmed.eq_ignore_ascii_case("default")
-            || !seen.insert(trimmed.to_ascii_lowercase())
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: trimmed.to_string(),
-            display_name: trimmed.to_string(),
-            description: None,
-            supports_vision: false,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
-    }
-}
-
 /// Parses `get_available_models` and optional `get_state` payloads into Pamu `ModelInfo` items
 /// plus raw `(provider, model_id)` pairs, appending deduplicated instance `custom_models`.
 pub(crate) fn parse_available_models(
@@ -313,7 +289,7 @@ pub(crate) fn parse_available_models(
             }
         }
     }
-    append_custom_models(custom_models, &mut seen, &mut models);
+    pamu_adapter_support::models::merge_custom_models(&mut models, custom_models);
 
     (models, reported)
 }

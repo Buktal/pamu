@@ -314,11 +314,11 @@ fn create_dangling_escape_link(
 /// symlinks/junctions while allowing valid non-existent workspace paths, and parses nested cache usage.
 #[test]
 fn enforces_opencode_policy_symlinks_context_usage_and_child_block_key() {
+    use pamu_adapter_support::policy::PermissionDecision;
     use pamu_provider_api::PermissionMode;
 
     use crate::{
-        policy::{PermissionDecision, evaluate_permission_asked},
-        session::dispatch::parse_opencode_context_usage,
+        interaction::evaluate_permission_asked, session::dispatch::parse_opencode_context_usage,
     };
 
     let outer = tempfile::tempdir().unwrap();
@@ -543,15 +543,15 @@ fn child_shell_tool_nonzero_exit_and_remote_path_safety() {
 
     let root_ws = std::path::Path::new("/");
     let normal_ws = std::path::Path::new("/srv/repo");
-    assert!(!crate::policy::is_safe_remote_relative_path(
+    assert!(!pamu_adapter_support::policy::is_safe_remote_relative_path(
         root_ws,
         "/etc/passwd"
     ));
-    assert!(!crate::policy::is_safe_remote_relative_path(
+    assert!(!pamu_adapter_support::policy::is_safe_remote_relative_path(
         normal_ws,
         "/srv/repo/a\0b.rs"
     ));
-    assert!(crate::policy::is_safe_remote_relative_path(
+    assert!(pamu_adapter_support::policy::is_safe_remote_relative_path(
         normal_ws,
         "/srv/repo/src/main.rs"
     ));

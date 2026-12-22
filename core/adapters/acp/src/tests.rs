@@ -35,7 +35,10 @@ mod catalog {
             ..ProviderLaunchSpec::default()
         };
 
-        merge_generic_acp_custom_models(&mut models, &settings, false);
+        pamu_adapter_support::models::merge_custom_models(
+            &mut models,
+            acp_custom_models(&settings),
+        );
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["gemini-2.5-pro", "custom-acp-model"]);
     }
@@ -136,10 +139,71 @@ mod flavor {
             env_remove: Vec::new(),
             temp_guard: None,
         };
-        let error = probe_via_initialize(&resolved, GenericLocalFlavor.baseline_capabilities())
-            .await
-            .expect_err("missing executable must fail to launch");
+        let secrets = vec!["dummy-probe-secret".to_string()];
+        let error = probe_via_initialize(
+            &resolved,
+            GenericLocalFlavor.baseline_capabilities(),
+            &secrets,
+        )
+        .await
+        .expect_err("missing executable must fail to launch");
         assert_eq!(error.kind, ProviderUnavailableKind::LaunchFailed);
+    }
+
+    /// Verifies ACP short-lived probe and authenticate RPC error paths redact `secret_values` from stderr.
+    #[tokio::test]
+    async fn acp_ephemeral_probe_and_authenticate_redact_secrets_in_stderr() {
+        let node = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        )
+        .expect("node executable must be available");
+        let secret = "acp-top-secret-token-987654";
+        let resolved = ResolvedAcpCommand {
+            executable: node,
+            args: vec![
+                "-e".into(),
+                format!(
+                    "process.stderr.write('fatal auth error Bearer {secret}\\n', () => process.exit(1));"
+                ),
+            ],
+            env_set: Vec::new(),
+            env_remove: Vec::new(),
+            temp_guard: None,
+        };
+        let secrets = vec![secret.to_string()];
+
+        let probe_err = probe_via_initialize(
+            &resolved,
+            GenericLocalFlavor.baseline_capabilities(),
+            &secrets,
+        )
+        .await
+        .expect_err("crashing probe must fail");
+        assert!(
+            probe_err.message.contains("[REDACTED]"),
+            "expected [REDACTED] in probe error: {}",
+            probe_err.message
+        );
+        assert!(
+            !probe_err.message.contains(secret),
+            "secret leaked in probe error: {}",
+            probe_err.message
+        );
+
+        let auth_err = authenticate_via_acp(&resolved, "api-key", &secrets)
+            .await
+            .expect_err("crashing authenticate must fail");
+        let auth_msg = auth_err.to_string();
+        assert!(
+            auth_msg.contains("[REDACTED]"),
+            "expected [REDACTED] in authenticate error: {auth_msg}"
+        );
+        assert!(
+            !auth_msg.contains(secret),
+            "secret leaked in authenticate error: {auth_msg}"
+        );
     }
 }
 
@@ -391,7 +455,7 @@ mod policy {
 
         let err = agent_client_protocol::Error::new(-32001, "429 Rate limit exceeded")
             .data(json!({ "httpStatusCode": 429, "retryAfterMs": 25_000 }));
-        let failure = crate::events::classify_acp_error(&err);
+        let failure = crate::events::classify_acp_provider_failure(&err);
         assert_eq!(
             failure.category,
             pamu_provider_api::FailureCategory::RateLimit
@@ -469,7 +533,8 @@ mod transport {
         task::{Context, Poll},
     };
 
-    use futures::{Sink, channel::mpsc, task::noop_waker_ref};
+    use futures_util::{Sink, task::noop_waker_ref};
+    use tokio::sync::mpsc;
 
     use crate::transport::*;
 
@@ -483,16 +548,12 @@ mod transport {
         let mut sink = LineSink::new(tx);
         let mut cx = Context::from_waker(noop_waker_ref());
 
-        // Bounded `mpsc::channel(1)` accepts `cap + 1` messages from one sender, then applies backpressure (`Pending`).
-        for idx in 0..2 {
-            assert!(matches!(
-                Pin::new(&mut sink).poll_ready(&mut cx),
-                Poll::Ready(Ok(()))
-            ));
-            Pin::new(&mut sink)
-                .start_send(format!("frame-{idx}"))
-                .unwrap();
-        }
+        // Bounded `tokio::sync::mpsc::channel(1)` accepts 1 message then applies backpressure (`Pending`).
+        assert!(matches!(
+            Pin::new(&mut sink).poll_ready(&mut cx),
+            Poll::Ready(Ok(()))
+        ));
+        Pin::new(&mut sink).start_send("frame-0".into()).unwrap();
         assert!(matches!(
             Pin::new(&mut sink).poll_ready(&mut cx),
             Poll::Pending
@@ -504,6 +565,17 @@ mod transport {
             Pin::new(&mut sink).poll_ready(&mut cx),
             Poll::Ready(Ok(()))
         ));
+    }
+
+    /// Verifies `should_drop_unknown_session_update` keeps known ACP v1 variants and drops unknown extensions.
+    #[test]
+    fn should_drop_unknown_session_update_filters_only_unknown_variants() {
+        let known = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}"#;
+        let unknown = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"vendor_custom_metric","value":42}}}"#;
+        let non_update = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
+        assert!(!should_drop_unknown_session_update(known));
+        assert!(should_drop_unknown_session_update(unknown));
+        assert!(!should_drop_unknown_session_update(non_update));
     }
 }
 

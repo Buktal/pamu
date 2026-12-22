@@ -4,21 +4,17 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use agent_client_protocol::{
-    Client,
-    v1::{
-        self,
-        schema::{
-            AuthMethodId, AuthenticateRequest, AvailableCommandInput, AvailableCommandsUpdate,
-            SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-            SessionConfigSelectOption, SessionConfigSelectOptions, SessionNotification,
-            SessionUpdate,
-        },
+use agent_client_protocol::v1::{
+    self,
+    schema::{
+        AuthMethodId, AuthenticateRequest, AvailableCommandInput, AvailableCommandsUpdate,
+        SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+        SessionConfigSelectOption, SessionConfigSelectOptions, SessionNotification, SessionUpdate,
     },
 };
 use tokio::time::timeout;
 
-use pamu_adapter_support::stdio::spawn_piped;
+use pamu_adapter_support::models::merge_custom_models;
 use pamu_provider_api::{
     ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ProviderLaunchSpec,
     ResolvedProviderLaunch, SlashCommandInfo, SlashCommandSource,
@@ -26,8 +22,8 @@ use pamu_provider_api::{
 
 use crate::{
     HANDSHAKE,
-    flavor::{AcpFlavor, build_initialize_request, build_spawn_command},
-    transport,
+    ephemeral::{AcpEphemeralClient, AcpEphemeralError},
+    flavor::{AcpFlavor, build_initialize_request},
 };
 
 /// Total bounded time budget for one standalone ACP catalog probe.
@@ -221,34 +217,56 @@ pub(crate) async fn authenticate_if_configured(
     Ok(())
 }
 
-/// Appends user-configured generic ACP `custom_models` onto `models` without case-insensitive duplicates.
-pub(crate) fn merge_generic_acp_custom_models(
-    models: &mut Vec<ModelInfo>,
-    spec: &ProviderLaunchSpec,
-    supports_vision: bool,
-) {
-    let Some(ProviderDriverConfig::Acp(cfg)) = &spec.driver_config else {
-        return;
-    };
-    for raw in &cfg.custom_models {
-        let id = raw.trim();
-        if id.is_empty()
-            || models
-                .iter()
-                .any(|existing| existing.id.eq_ignore_ascii_case(id))
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: None,
-            supports_vision,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
+/// Extracts user-configured generic ACP `custom_models` from `spec`.
+pub(crate) fn acp_custom_models(spec: &ProviderLaunchSpec) -> &[String] {
+    match &spec.driver_config {
+        Some(ProviderDriverConfig::Acp(cfg)) => &cfg.custom_models,
+        _ => &[],
     }
+}
+
+/// Collects immediate `available_commands_update` and `config_option_update` pushes within `settle_window`.
+pub async fn collect_settle_updates(
+    active: &mut v1::ActiveSession<'_, agent_client_protocol::Agent>,
+    supports_vision: bool,
+    parsed: &mut AcpConfigCatalog,
+    settle_window: Duration,
+) -> Vec<SlashCommandInfo> {
+    let mut slash_commands = Vec::new();
+    let deadline = tokio::time::Instant::now() + settle_window;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let Ok(Ok(message)) = timeout(remaining, active.read_update()).await else {
+            break;
+        };
+        if let v1::SessionMessage::Message(dispatch) = message {
+            let _ = agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
+                .if_notification(async |notification: SessionNotification| {
+                    match notification.update {
+                        SessionUpdate::AvailableCommandsUpdate(upd) => {
+                            slash_commands = extract_slash_commands(&upd);
+                        }
+                        SessionUpdate::ConfigOptionUpdate(upd) => {
+                            let updated = extract_catalog_from_config_options(
+                                Some(&upd.config_options),
+                                supports_vision,
+                            );
+                            if !updated.models.is_empty() {
+                                *parsed = updated;
+                            }
+                        }
+                        _ => {}
+                    }
+                    Ok(())
+                })
+                .await
+                .otherwise_ignore();
+        }
+    }
+    slash_commands
 }
 
 /// Probes an ACP agent on demand by opening one temporary session, reading its `config_options`
@@ -259,18 +277,18 @@ pub(crate) async fn run_list_catalog(
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
     let resolved = flavor.resolve_command(&launch)?;
-    let _temp_guard = resolved.temp_guard.clone();
-    let command = build_spawn_command(&resolved, Some(&workspace))
-        .map_err(ProviderError::ConnectionFailed)?;
-    let (mut child, stdin, stdout, stderr) =
-        spawn_piped(command).map_err(ProviderError::ConnectionFailed)?;
-    let peer = transport::bridge(stdin, stdout);
+    let client = AcpEphemeralClient::new(
+        &resolved,
+        Some(&workspace),
+        ACP_CATALOG_PROBE_TIMEOUT,
+        &launch.runtime.secret_values,
+    );
 
-    let probe = timeout(ACP_CATALOG_PROBE_TIMEOUT, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
+    client
+        .run(
+            "ACP 模型目录查询失败",
+            "ACP 模型目录查询超时",
+            async |cx| {
                 let initialize = timeout(HANDSHAKE, async {
                     cx.send_request(build_initialize_request())
                         .block_task()
@@ -294,73 +312,27 @@ pub(crate) async fn run_list_catalog(
                     setup.response.config_options.as_deref(),
                     supports_vision,
                 );
-                let mut slash_commands = Vec::new();
                 let mut active = setup.session;
+                let slash_commands = collect_settle_updates(
+                    &mut active,
+                    supports_vision,
+                    &mut parsed,
+                    ACP_CATALOG_SETTLE_WINDOW,
+                )
+                .await;
 
-                // Collect immediate session notifications (e.g. `available_commands_update`) within a brief window.
-                let deadline = tokio::time::Instant::now() + ACP_CATALOG_SETTLE_WINDOW;
-                loop {
-                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if remaining.is_zero() {
-                        break;
-                    }
-                    let Ok(Ok(message)) = timeout(remaining, active.read_update()).await else {
-                        break;
-                    };
-                    if let v1::SessionMessage::Message(dispatch) = message {
-                        let _ =
-                            agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
-                                .if_notification(async |notification: SessionNotification| {
-                                    match notification.update {
-                                        SessionUpdate::AvailableCommandsUpdate(upd) => {
-                                            slash_commands = extract_slash_commands(&upd);
-                                        }
-                                        SessionUpdate::ConfigOptionUpdate(upd) => {
-                                            let updated = extract_catalog_from_config_options(
-                                                Some(&upd.config_options),
-                                                supports_vision,
-                                            );
-                                            if !updated.models.is_empty() {
-                                                parsed = updated;
-                                            }
-                                        }
-                                        _ => {}
-                                    }
-                                    Ok(())
-                                })
-                                .await
-                                .otherwise_ignore();
-                    }
-                }
-
-                merge_generic_acp_custom_models(&mut parsed.models, &launch.spec, supports_vision);
-                Ok::<ProviderCatalog, agent_client_protocol::Error>(ProviderCatalog {
+                merge_custom_models(&mut parsed.models, acp_custom_models(&launch.spec));
+                Ok(ProviderCatalog {
                     models: parsed.models,
                     slash_commands,
                 })
-            })
-            .await
-    })
-    .await;
-
-    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
-
-    match probe {
-        Ok(Ok(catalog)) => Ok(catalog),
-        Ok(Err(error)) => Err(ProviderError::Protocol(
-            stderr
-                .format_error(
-                    format!("ACP 模型目录查询失败：{error}"),
-                    &launch.runtime.secret_values,
-                )
-                .await,
-        )),
-        Err(_) => Err(ProviderError::ConnectionFailed(
-            stderr
-                .format_error("ACP 模型目录查询超时", &launch.runtime.secret_values)
-                .await,
-        )),
-    }
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            AcpEphemeralError::Spawn(msg) | AcpEphemeralError::TimedOut(msg) => {
+                ProviderError::ConnectionFailed(msg)
+            }
+            AcpEphemeralError::Protocol(msg) => ProviderError::Protocol(msg),
+        })
 }

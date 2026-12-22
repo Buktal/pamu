@@ -8,7 +8,7 @@ use std::{
 };
 
 use pamu_platform::process;
-use pamu_provider_api::{ModelInfo, ProviderDriverConfig, ResolvedProviderLaunch};
+use pamu_provider_api::{ProviderDriverConfig, ResolvedProviderLaunch};
 
 /// Host Claude Code and Electron session variables stripped before spawning any Claude child process.
 pub(crate) const SCRUBBED_CLAUDE_ENV_VARS: &[&str] = &[
@@ -97,28 +97,5 @@ pub(crate) fn apply_claude_env(
     if let Some(home_dir) = configured_home_path(launch) {
         let _ = fs::create_dir_all(&home_dir);
         command.env("CLAUDE_CONFIG_DIR", home_dir);
-    }
-}
-
-/// Appends user-configured `custom_models` onto discovered catalog models without duplicates.
-pub(crate) fn merge_custom_models(models: &mut Vec<ModelInfo>, custom: &[String]) {
-    for raw in custom {
-        let id = raw.trim();
-        if id.is_empty()
-            || models
-                .iter()
-                .any(|existing| existing.id.eq_ignore_ascii_case(id))
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: None,
-            supports_vision: true,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
     }
 }

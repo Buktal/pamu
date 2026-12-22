@@ -5,20 +5,17 @@ use std::{
     any::Any,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
 use agent_client_protocol::{
-    Client,
     schema::ProtocolVersion,
     v1::schema::{
         AgentCapabilities, AuthMethod, AuthMethodId, AuthenticateRequest, ClientCapabilities,
         ElicitationCapabilities, ElicitationFormCapabilities, InitializeRequest,
     },
 };
-use tokio::time::timeout;
 
-use pamu_adapter_support::{failure::CliProbeError, stdio::spawn_piped};
+use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpSourceKind, PermissionMode, ProviderAuthStatus,
@@ -27,7 +24,10 @@ use pamu_provider_api::{
     SlashCommandInfo,
 };
 
-use crate::{HANDSHAKE, transport};
+use crate::{
+    HANDSHAKE,
+    ephemeral::{AcpEphemeralClient, AcpEphemeralError},
+};
 
 /// Inline image caps advertised when an ACP peer negotiates `promptCapabilities.image = true`.
 pub const ACP_MAX_INLINE_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -340,7 +340,7 @@ impl AcpFlavor for GenericLocalFlavor {
                 Ok(cmd) => cmd,
                 Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
             };
-            match probe_via_initialize(&resolved, baseline).await {
+            match probe_via_initialize(&resolved, baseline, &launch.runtime.secret_values).await {
                 Ok(handshake) => {
                     let auth = derive_acp_auth_status(&handshake.auth_methods, &resolved.env_set);
                     ProviderStatus::Available {
@@ -638,68 +638,50 @@ pub fn derive_acp_auth_status(
 pub(crate) async fn probe_via_initialize(
     resolved: &ResolvedAcpCommand,
     baseline: ProviderCapabilities,
+    secret_values: &[String],
 ) -> Result<AcpProbeHandshake, CliProbeError> {
-    let command = build_spawn_command(resolved, None).map_err(|message| CliProbeError {
-        kind: ProviderUnavailableKind::LaunchFailed,
-        message,
-    })?;
-    let (mut child, stdin, stdout, stderr) =
-        spawn_piped(command).map_err(|message| CliProbeError {
-            kind: ProviderUnavailableKind::LaunchFailed,
-            message,
-        })?;
-    let peer = transport::bridge(stdin, stdout);
-
-    let handshake = timeout(HANDSHAKE, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
+    let client = AcpEphemeralClient::new(resolved, None, HANDSHAKE, secret_values);
+    let response = client
+        .run(
+            "ACP 握手探测失败",
+            "ACP 握手探测超时",
+            async |cx| {
                 cx.send_request(build_initialize_request())
                     .block_task()
                     .await
-            })
-            .await
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            AcpEphemeralError::Spawn(message) => CliProbeError {
+                kind: ProviderUnavailableKind::LaunchFailed,
+                message,
+            },
+            AcpEphemeralError::Protocol(message) | AcpEphemeralError::TimedOut(message) => {
+                CliProbeError::other(message)
+            }
+        })?;
+
+    let version = response
+        .agent_info
+        .as_ref()
+        .map(|info| info.version.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "ACP v1".into());
+    let capabilities = negotiate_initialize_capabilities(baseline, &response.agent_capabilities);
+    let auth_methods = extract_acp_auth_methods(&response.auth_methods, &resolved.executable);
+    Ok(AcpProbeHandshake {
+        version,
+        capabilities,
+        auth_methods,
     })
-    .await;
-
-    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
-
-    match handshake {
-        Ok(Ok(response)) => {
-            let version = response
-                .agent_info
-                .as_ref()
-                .map(|info| info.version.trim().to_string())
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "ACP v1".into());
-            let capabilities =
-                negotiate_initialize_capabilities(baseline, &response.agent_capabilities);
-            let auth_methods =
-                extract_acp_auth_methods(&response.auth_methods, &resolved.executable);
-            Ok(AcpProbeHandshake {
-                version,
-                capabilities,
-                auth_methods,
-            })
-        }
-        Ok(Err(error)) => Err(CliProbeError::other(
-            stderr
-                .format_error(format!("ACP 握手探测失败：{error}"), &[])
-                .await,
-        )),
-        Err(_) => Err(CliProbeError::other(
-            stderr.format_error("ACP 握手探测超时", &[]).await,
-        )),
-    }
 }
 
 /// Executes standard ACP `authenticate(methodId)` over a short-lived protocol connection.
 pub(crate) async fn authenticate_via_acp(
     resolved: &ResolvedAcpCommand,
     method_id: &str,
+    secret_values: &[String],
 ) -> Result<ProviderAuthStatus, ProviderError> {
     let trimmed = method_id.trim();
     if trimmed.is_empty() {
@@ -707,17 +689,14 @@ pub(crate) async fn authenticate_via_acp(
             "认证方法 ID 不能为空".into(),
         ));
     }
-    let command = build_spawn_command(resolved, None).map_err(ProviderError::ConnectionFailed)?;
-    let (mut child, stdin, stdout, stderr) =
-        spawn_piped(command).map_err(ProviderError::ConnectionFailed)?;
-    let peer = transport::bridge(stdin, stdout);
     let target_method = trimmed.to_string();
+    let client = AcpEphemeralClient::new(resolved, None, HANDSHAKE, secret_values);
 
-    let result = timeout(HANDSHAKE, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
+    client
+        .run(
+            "ACP 协议认证失败",
+            "ACP 协议认证超时",
+            async |cx| {
                 let init = cx
                     .send_request(build_initialize_request())
                     .block_task()
@@ -732,28 +711,19 @@ pub(crate) async fn authenticate_via_acp(
                 )))
                 .block_task()
                 .await?;
-                Ok::<(), agent_client_protocol::Error>(())
-            })
-            .await
+                Ok(())
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            AcpEphemeralError::Spawn(msg) => ProviderError::ConnectionFailed(msg),
+            AcpEphemeralError::Protocol(msg) | AcpEphemeralError::TimedOut(msg) => {
+                ProviderError::AuthFailed(msg)
+            }
+        })?;
+
+    Ok(ProviderAuthStatus::Authenticated {
+        label: Some(trimmed.to_string()),
+        account: None,
     })
-    .await;
-
-    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
-
-    match result {
-        Ok(Ok(())) => Ok(ProviderAuthStatus::Authenticated {
-            label: Some(trimmed.to_string()),
-            account: None,
-        }),
-        Ok(Err(err)) => Err(ProviderError::AuthFailed(
-            stderr
-                .format_error(format!("ACP 协议认证失败：{err}"), &[])
-                .await,
-        )),
-        Err(_) => Err(ProviderError::AuthFailed(
-            stderr.format_error("ACP 协议认证超时", &[]).await,
-        )),
-    }
 }

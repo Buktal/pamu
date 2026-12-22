@@ -10,7 +10,7 @@ use std::{
 };
 
 use pamu_provider_api::{
-    AntigravityAuthMethod, ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderLaunchSpec,
+    AntigravityAuthMethod, ProviderCatalog, ProviderDriverConfig, ProviderLaunchSpec,
     ResolvedProviderLaunch, util,
 };
 use serde_json::{Value, json};
@@ -378,29 +378,6 @@ pub fn clear_oauth_credentials(profile_dir: &Path) -> usize {
         }
     }
     removed
-}
-
-/// Appends user-configured `custom_models` onto discovered catalog models without duplicates.
-pub fn merge_custom_models(models: &mut Vec<ModelInfo>, custom: &[String]) {
-    for raw in custom {
-        let id = raw.trim();
-        if id.is_empty()
-            || models
-                .iter()
-                .any(|existing| existing.id.eq_ignore_ascii_case(id))
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: None,
-            supports_vision: true,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
-    }
 }
 
 /// Atomically writes a JSON value to `path` via a sibling temporary file and replace.

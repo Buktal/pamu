@@ -442,3 +442,33 @@ console.log(JSON.stringify(result));
         "in-workspace absolute path must stay allowed"
     );
 }
+
+/// Verifies Pi short-lived catalog RPC spawns with secrets so stderr errors redact
+/// `launch.runtime.secret_values` into `[REDACTED]`.
+#[tokio::test]
+async fn pi_ephemeral_catalog_redacts_secrets_in_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = "pi-ephemeral-secret-99";
+    let script_path = dir.path().join("fake-pi-crash.js");
+    std::fs::write(
+        &script_path,
+        format!(
+            "process.stderr.write('pi rpc error Bearer {secret}\\n', () => process.exit(1));\n"
+        ),
+    )
+    .unwrap();
+
+    let mut launch = pamu_provider_api::ResolvedProviderLaunch::new("pi");
+    launch.spec.executable_path = Some(script_path);
+    launch.runtime.secret_values = vec![secret.into()];
+
+    let err = crate::catalog::run_list_catalog(dir.path().to_path_buf(), launch)
+        .await
+        .expect_err("crashing pi catalog RPC must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("[REDACTED]"), "expected [REDACTED] in: {msg}");
+    assert!(
+        !msg.contains(secret),
+        "secret leaked in pi catalog error: {msg}"
+    );
+}

@@ -84,7 +84,10 @@ pub(crate) async fn run_list_catalog(
         .unwrap_or_default();
 
     let mut models = parse_models(&models_payload, &provider_names);
-    merge_custom_models(&mut models, custom_models_from(&launch.spec));
+    pamu_adapter_support::models::merge_custom_models(
+        &mut models,
+        custom_models_from(&launch.spec),
+    );
 
     let slash_commands = commands_res
         .ok()
@@ -320,25 +323,5 @@ fn custom_models_from(spec: &ProviderLaunchSpec) -> &[String] {
     match spec.driver_config.as_ref() {
         Some(ProviderDriverConfig::OpenCode(cfg)) => &cfg.custom_models,
         _ => &[],
-    }
-}
-
-/// Appends any user-configured custom model IDs not already present in the discovered catalog.
-fn merge_custom_models(models: &mut Vec<ModelInfo>, custom_models: &[String]) {
-    let mut existing: HashSet<String> = models.iter().map(|m| m.id.clone()).collect();
-    for raw in custom_models {
-        let id = raw.trim();
-        if id.is_empty() || !existing.insert(id.to_string()) {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: Some("Custom model".into()),
-            supports_vision: false,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
     }
 }

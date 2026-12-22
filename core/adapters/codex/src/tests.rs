@@ -649,4 +649,34 @@ mod events {
         assert_eq!(usage.used_tokens, 10_500);
         assert_eq!(usage.max_tokens, Some(200_000));
     }
+
+    /// Verifies `CodexRpcClient` (via `run_list_catalog`) spawns with secrets so stderr errors
+    /// redact `launch.runtime.secret_values` into `[REDACTED]`.
+    #[tokio::test]
+    async fn codex_ephemeral_catalog_redacts_secrets_in_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = "codex-ephemeral-secret-42";
+        let script_path = dir.path().join("fake-codex-crash.js");
+        std::fs::write(
+            &script_path,
+            format!(
+                "process.stderr.write('fatal auth Bearer {secret}\\n', () => process.exit(1));\n"
+            ),
+        )
+        .unwrap();
+
+        let mut launch = pamu_provider_api::ResolvedProviderLaunch::new("codex");
+        launch.spec.executable_path = Some(script_path);
+        launch.runtime.secret_values = vec![secret.into()];
+
+        let err = crate::catalog::run_list_catalog(dir.path().to_path_buf(), launch)
+            .await
+            .expect_err("crashing codex app-server must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("[REDACTED]"), "expected [REDACTED] in: {msg}");
+        assert!(
+            !msg.contains(secret),
+            "secret leaked in codex catalog error: {msg}"
+        );
+    }
 }

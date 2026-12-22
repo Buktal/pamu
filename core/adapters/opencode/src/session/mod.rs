@@ -33,7 +33,6 @@ use crate::{
     http::{self, Endpoint},
     interaction::{self, PendingRequest},
     local_server::{self, LocalServer, LocalServers},
-    policy,
     sse::Sse,
     subagents::OpenCodeSubagentTracker,
 };
@@ -214,7 +213,7 @@ pub(crate) async fn open(
         .map(|model_id| catalog::parse_model_ref(model_id, context.reasoning_effort.as_deref()))
         .transpose()?;
 
-    let permissions = policy::session_permission_rules(context.permission_mode);
+    let permissions = interaction::session_permission_rules(context.permission_mode);
     let response = if let Some(id) = context.native_session.as_deref() {
         let existing = api.call(Method::GET, &["api", "session", id], None).await?;
         api.call(
@@ -381,7 +380,7 @@ impl Session {
 
         // Hot-switch session permission rules whenever the thread's permission mode changes.
         if input.permission_mode != self.active_permission_mode {
-            let rules = policy::session_permission_rules(input.permission_mode);
+            let rules = interaction::session_permission_rules(input.permission_mode);
             self.api
                 .call(
                     Method::PATCH,

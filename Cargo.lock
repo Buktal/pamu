@@ -3680,16 +3680,18 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "dunce",
- "futures",
+ "futures-util",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "uuid",
 ]
 
@@ -3722,6 +3724,7 @@ dependencies = [
  "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

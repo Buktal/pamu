@@ -16,12 +16,13 @@ pamu-adapter-support = { workspace = true }
 pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
-uuid = { workspace = true }

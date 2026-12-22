@@ -5,15 +5,14 @@
 use std::{path::PathBuf, time::Duration};
 
 use serde_json::{Value, json};
-use tokio::time::timeout;
 
-use pamu_adapter_support::stdio::JsonProcess;
-use pamu_platform::process;
-use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderError, ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
+use pamu_adapter_support::models::merge_custom_models;
+use pamu_provider_api::{ModelInfo, ProviderCatalog, ProviderError, ResolvedProviderLaunch};
+
+use crate::{
+    home,
+    rpc_client::{CodexRpcClient, CodexRpcError},
 };
-
-use crate::{Peer, home, locate};
 
 /// Bounded total time budget for one standalone `codex app-server` `model/list` probe.
 const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
@@ -26,71 +25,49 @@ pub(crate) async fn run_list_catalog(
     workspace: PathBuf,
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
-    let path = locate(&launch.spec)?;
-    let resolved_home = home::prepare_codex_home(&launch.spec);
-    let trust_launch =
-        home::build_codex_trust_launch(&workspace, &WorkspaceSessionTrustPolicy::default());
-    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
-    command
-        .args(&resolved_home.extra_args)
-        .args(&trust_launch.args)
-        .arg("app-server")
-        .current_dir(&workspace);
-    home::apply_codex_env(&mut command, &launch, &resolved_home);
-    let process = JsonProcess::spawn(command).map_err(ProviderError::ConnectionFailed)?;
-    let mut peer = Peer::new(process);
-
-    let result = timeout(CATALOG_PROBE_TIMEOUT, async {
-        peer.call_within(
-            "initialize",
-            json!({
-                "clientInfo": {
-                    "name": "pamu",
-                    "title": "Pamu",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
-                "capabilities": { "experimentalApi": true },
-            }),
-            CATALOG_PROBE_TIMEOUT,
-        )
-        .await
-        .map_err(ProviderError::Protocol)?;
-        peer.send_frame(&json!({ "method": "initialized" }))
-            .await
-            .map_err(ProviderError::Protocol)?;
-
-        let mut models = Vec::new();
-        let mut cursor: Option<String> = None;
-        for _ in 0..MAX_MODEL_LIST_PAGES {
-            let params = match cursor.as_deref() {
-                Some(token) => json!({ "cursor": token }),
-                None => json!({}),
-            };
-            let page = peer
-                .call_within("model/list", params, CATALOG_PROBE_TIMEOUT)
-                .await
-                .map_err(ProviderError::Protocol)?;
-            let (page_models, next_cursor) = parse_model_list_page(&page);
-            models.extend(page_models);
-            match next_cursor {
-                Some(next) if !next.is_empty() => cursor = Some(next),
-                _ => break,
+    let custom_models = home::custom_models(&launch.spec).to_vec();
+    let result = CodexRpcClient::run(
+        &launch,
+        None,
+        None,
+        Some(&workspace),
+        CATALOG_PROBE_TIMEOUT,
+        async |peer| {
+            let mut models = Vec::new();
+            let mut cursor: Option<String> = None;
+            for _ in 0..MAX_MODEL_LIST_PAGES {
+                let params = match cursor.as_deref() {
+                    Some(token) => json!({ "cursor": token }),
+                    None => json!({}),
+                };
+                let page = peer
+                    .call_within("model/list", params, CATALOG_PROBE_TIMEOUT)
+                    .await
+                    .map_err(ProviderError::Protocol)?;
+                let (page_models, next_cursor) = parse_model_list_page(&page);
+                models.extend(page_models);
+                match next_cursor {
+                    Some(next) if !next.is_empty() => cursor = Some(next),
+                    _ => break,
+                }
             }
-        }
-        home::merge_custom_models(&mut models, home::custom_models(&launch.spec));
-        Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
-            models,
-            // Codex does not expose native interactive slash commands; do not fabricate unsupported commands.
-            slash_commands: Vec::new(),
-        })
-    })
+            merge_custom_models(&mut models, &custom_models);
+            Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
+                models,
+                // Codex does not expose native interactive slash commands; do not fabricate unsupported commands.
+                slash_commands: Vec::new(),
+            })
+        },
+    )
     .await;
 
-    peer.close().await;
-
     match result {
-        Ok(inner) => inner,
-        Err(_) => Err(ProviderError::ConnectionFailed(
+        Ok(catalog) => Ok(catalog),
+        Err(CodexRpcError::Locate(err)) => Err(err.into()),
+        Err(CodexRpcError::Spawn(msg)) => Err(ProviderError::ConnectionFailed(msg)),
+        Err(CodexRpcError::Handshake(msg)) => Err(ProviderError::Protocol(msg)),
+        Err(CodexRpcError::Inner(err)) => Err(err),
+        Err(CodexRpcError::TimedOut) => Err(ProviderError::ConnectionFailed(
             "Codex 模型目录查询超时".into(),
         )),
     }

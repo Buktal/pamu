@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod bridge_events;
 mod env;
 mod fork;
 mod probe;
@@ -223,7 +224,10 @@ async fn run_catalog_probe(
         }
         _ => ProviderCatalog::default(),
     };
-    env::merge_custom_models(&mut catalog.models, env::custom_models(&launch));
+    pamu_adapter_support::models::merge_custom_models(
+        &mut catalog.models,
+        env::custom_models(&launch),
+    );
     Ok(catalog)
 }
 
@@ -321,6 +325,7 @@ async fn run_bridge(
 ) {
     let mut closing = false;
     let mut deadline = Instant::now();
+    let mut translator = bridge_events::BridgeEventTranslator::default();
     let reason = loop {
         tokio::select! {
             command = commands.recv(), if !closing => {
@@ -333,10 +338,16 @@ async fn run_bridge(
                     break error;
                 }
             }
-            event = bridge.receive::<ProviderEvent>() => match event {
-                Ok(Some(event)) => {
-                    if events.send(event).await.is_err() {
-                        break "会话已关闭".into();
+            event = bridge.receive::<serde_json::Value>() => match event {
+                Ok(Some(raw_frame)) => {
+                    match translator.translate(raw_frame) {
+                        Ok(Some(event)) => {
+                            if events.send(event).await.is_err() {
+                                break "会话已关闭".into();
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => break error,
                     }
                 }
                 Ok(None) => break bridge.format_error("Claude SDK 桥接进程已退出").await,

@@ -198,7 +198,9 @@ pub(super) fn normalize_acp_prompt_usage(
 }
 
 /// Converts an ACP JSON-RPC error into a structured `ProviderFailure`.
-pub(super) fn classify_acp_error(error: &agent_client_protocol::Error) -> ProviderFailure {
+pub(super) fn classify_acp_provider_failure(
+    error: &agent_client_protocol::Error,
+) -> ProviderFailure {
     let numeric_code = i32::from(error.code);
     let mut code = Some(numeric_code.to_string());
     let mut http_status: Option<u16> = None;
