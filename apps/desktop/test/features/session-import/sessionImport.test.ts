@@ -7,7 +7,7 @@
  * and three-state (`imported / skipped / failed`) report rendering in zh-CN and en-US.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type {
   ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
@@ -23,6 +23,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   DEFAULT_PROVIDER_CAPABILITIES,
@@ -41,12 +45,12 @@ import {
   NativeSessionImportDialogBody,
   NativeSessionImportReportView,
   openNativeSessionImportDialog,
-  type SessionImportDialogDeps,
   useSessionImportDialogStore,
 } from "@/features/providers/session-import";
 import { Sidebar } from "@/features/shell/sidebar/Sidebar";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import i18n from "@/i18n";
+import { appQueryClient } from "@/lib/queryClient";
 
 const NOW_MS = 1_765_000_000_000;
 const HOUR_MS = 3_600_000;
@@ -246,6 +250,7 @@ function renderMarkup(node: ReturnType<typeof createElement>): string {
 }
 
 afterEach(async () => {
+  resetTestTransports();
   useSessionImportDialogStore.getState().reset();
   if (i18n.language !== "zh-CN") {
     await i18n.changeLanguage("zh-CN");
@@ -394,53 +399,54 @@ describe("Native Session Import dialog store lifecycle", () => {
     const listCalls: ListNativeSessionsRequest[] = [];
     let resolveSlowClaude!: (res: ListNativeSessionsResult) => void;
 
-    const deps: SessionImportDialogDeps = {
-      listNativeSessions: (req) => {
-        listCalls.push(req);
-        if (req.instanceId === "claude" && req.cursor === null) {
-          return new Promise<ListNativeSessionsResult>((resolve) => {
-            resolveSlowClaude = resolve;
-          });
-        }
-        if (req.instanceId === "codex" && req.cursor === null) {
+    installTestTransports({
+      agent: {
+        listNativeSessions: (req) => {
+          listCalls.push(req);
+          if (req.instanceId === "claude" && req.cursor === null) {
+            return new Promise<ListNativeSessionsResult>((resolve) => {
+              resolveSlowClaude = resolve;
+            });
+          }
+          if (req.instanceId === "codex" && req.cursor === null) {
+            return Promise.resolve({
+              instanceId: "codex",
+              sessions: [
+                makeCandidate({
+                  nativeSession: "codex-1",
+                  instanceId: "codex",
+                  provider: "codex",
+                  title: "Codex Page 1",
+                }),
+              ],
+              nextCursor: "pamu:scan:1:c2",
+              truncated: false,
+            });
+          }
           return Promise.resolve({
-            instanceId: "codex",
+            instanceId: req.instanceId,
             sessions: [
               makeCandidate({
-                nativeSession: "codex-1",
+                nativeSession: "codex-2",
                 instanceId: "codex",
                 provider: "codex",
-                title: "Codex Page 1",
+                title: "Codex Page 2",
               }),
             ],
-            nextCursor: "pamu:scan:1:c2",
-            truncated: false,
+            nextCursor: null,
+            truncated: true,
           });
-        }
-        return Promise.resolve({
-          instanceId: req.instanceId,
-          sessions: [
-            makeCandidate({
-              nativeSession: "codex-2",
-              instanceId: "codex",
-              provider: "codex",
-              title: "Codex Page 2",
-            }),
-          ],
-          nextCursor: null,
-          truncated: true,
-        });
+        },
+        importNativeSessions: async () => ({
+          outcomes: [],
+          importedCount: 0,
+          skippedCount: 0,
+          failedCount: 0,
+        }),
       },
-      importNativeSessions: async () => ({
-        outcomes: [],
-        importedCount: 0,
-        skippedCount: 0,
-        failedCount: 0,
-      }),
-      invalidateWorkspaceQueries: async () => {},
-    };
+    });
 
-    const store = createSessionImportDialogStore(deps);
+    const store = createSessionImportDialogStore();
 
     // Workspace entry defaults to `current` scope.
     store.getState().openDialog({
@@ -490,9 +496,9 @@ describe("Native Session Import dialog store lifecycle", () => {
   });
 
   test("executes multi-select batch import, external-lock importAsCopy clone, query invalidation, and returnToList rescan", async () => {
-    let invalidateCount = 0;
     let scanCount = 0;
     const importCalls: ImportNativeSessionsRequest[] = [];
+    const invalidateSpy = spyOn(appQueryClient, "invalidateQueries");
 
     const selectableA = makeCandidate({ nativeSession: "sess-a" });
     const selectableB = makeCandidate({ nativeSession: "sess-b" });
@@ -501,125 +507,129 @@ describe("Native Session Import dialog store lifecycle", () => {
       externalLock: { status: "held", pid: 9001, processName: "claude" },
     });
 
-    const deps: SessionImportDialogDeps = {
-      listNativeSessions: async () => {
-        scanCount += 1;
-        return {
-          instanceId: "claude",
-          sessions: [selectableA, selectableB, lockedC],
-          nextCursor: null,
-          truncated: false,
-        };
-      },
-      importNativeSessions: async (req) => {
-        importCalls.push(req);
-        if (req.items[0]?.importAsCopy) {
+    installTestTransports({
+      agent: {
+        listNativeSessions: async () => {
+          scanCount += 1;
+          return {
+            instanceId: "claude",
+            sessions: [selectableA, selectableB, lockedC],
+            nextCursor: null,
+            truncated: false,
+          };
+        },
+        importNativeSessions: async (req) => {
+          importCalls.push(req);
+          if (req.items[0]?.importAsCopy) {
+            return {
+              outcomes: [
+                {
+                  nativeSession: "sess-locked",
+                  kind: "imported",
+                  thread: makeImportedThread({
+                    id: "thread-copy-1",
+                    nativeSession: "sess-locked-forked-copy",
+                  }),
+                  existingThreadId: null,
+                  importedTurnCount: 5,
+                  historyTruncated: false,
+                  permissionClamped: true,
+                  failureCode: null,
+                  message: null,
+                },
+              ],
+              importedCount: 1,
+              skippedCount: 0,
+              failedCount: 0,
+            };
+          }
           return {
             outcomes: [
               {
-                nativeSession: "sess-locked",
+                nativeSession: "sess-a",
                 kind: "imported",
-                thread: makeImportedThread({
-                  id: "thread-copy-1",
-                  nativeSession: "sess-locked-forked-copy",
-                }),
+                thread: makeImportedThread({ id: "thread-a" }),
                 existingThreadId: null,
-                importedTurnCount: 5,
-                historyTruncated: false,
+                importedTurnCount: 12,
+                historyTruncated: true,
                 permissionClamped: true,
+                failureCode: null,
+                message: null,
+              },
+              {
+                nativeSession: "sess-b",
+                kind: "already_imported",
+                thread: null,
+                existingThreadId: "thread-existing-b",
+                importedTurnCount: 0,
+                historyTruncated: false,
+                permissionClamped: false,
                 failureCode: null,
                 message: null,
               },
             ],
             importedCount: 1,
-            skippedCount: 0,
+            skippedCount: 1,
             failedCount: 0,
           };
-        }
-        return {
-          outcomes: [
-            {
-              nativeSession: "sess-a",
-              kind: "imported",
-              thread: makeImportedThread({ id: "thread-a" }),
-              existingThreadId: null,
-              importedTurnCount: 12,
-              historyTruncated: true,
-              permissionClamped: true,
-              failureCode: null,
-              message: null,
-            },
-            {
-              nativeSession: "sess-b",
-              kind: "already_imported",
-              thread: null,
-              existingThreadId: "thread-existing-b",
-              importedTurnCount: 0,
-              historyTruncated: false,
-              permissionClamped: false,
-              failureCode: null,
-              message: null,
-            },
-          ],
-          importedCount: 1,
-          skippedCount: 1,
-          failedCount: 0,
-        };
+        },
       },
-      invalidateWorkspaceQueries: async () => {
-        invalidateCount += 1;
-      },
-    };
-
-    const store = createSessionImportDialogStore(deps);
-    store.getState().openDialog({
-      workspaceId: "ws-1",
-      workspacePath: "/repos/pamu",
     });
-    await store.getState().selectInstance("claude");
 
-    // Trying to select locked row is ignored; selectable rows toggle cleanly.
-    store.getState().toggleSelectCandidate("sess-locked");
-    expect(store.getState().selectedIds).toEqual([]);
-    store.getState().selectAllCandidates(["sess-a", "sess-b", "sess-locked"]);
-    expect(store.getState().selectedIds).toEqual(["sess-a", "sess-b"]);
-
-    const batchReport = await store.getState().importSelected();
-    expect(batchReport?.importedCount).toBe(1);
-    expect(batchReport?.skippedCount).toBe(1);
-    expect(importCalls[0]?.items).toEqual([
-      {
-        nativeSession: "sess-a",
+    try {
+      const store = createSessionImportDialogStore();
+      store.getState().openDialog({
         workspaceId: "ws-1",
         workspacePath: "/repos/pamu",
-        importAsCopy: false,
-      },
-      {
-        nativeSession: "sess-b",
-        workspaceId: "ws-1",
-        workspacePath: "/repos/pamu",
-        importAsCopy: false,
-      },
-    ]);
-    expect(invalidateCount).toBe(1);
+      });
+      await store.getState().selectInstance("claude");
 
-    // Returning to list clears report and triggers fresh scan.
-    await store.getState().returnToList();
-    expect(store.getState().report).toBeNull();
-    expect(scanCount).toBe(2);
+      // Trying to select locked row is ignored; selectable rows toggle cleanly.
+      store.getState().toggleSelectCandidate("sess-locked");
+      expect(store.getState().selectedIds).toEqual([]);
+      store.getState().selectAllCandidates(["sess-a", "sess-b", "sess-locked"]);
+      expect(store.getState().selectedIds).toEqual(["sess-a", "sess-b"]);
 
-    // Inline external-lock clone sends `importAsCopy: true`.
-    const copyReport = await store.getState().importCandidateAsCopy(lockedC);
-    expect(copyReport?.importedCount).toBe(1);
-    expect(importCalls[1]?.items).toEqual([
-      {
-        nativeSession: "sess-locked",
-        workspaceId: "ws-1",
-        workspacePath: "/repos/pamu",
-        importAsCopy: true,
-      },
-    ]);
-    expect(invalidateCount).toBe(2);
+      const batchReport = await store.getState().importSelected();
+      expect(batchReport?.importedCount).toBe(1);
+      expect(batchReport?.skippedCount).toBe(1);
+      expect(importCalls[0]?.items).toEqual([
+        {
+          nativeSession: "sess-a",
+          workspaceId: "ws-1",
+          workspacePath: "/repos/pamu",
+          importAsCopy: false,
+        },
+        {
+          nativeSession: "sess-b",
+          workspaceId: "ws-1",
+          workspacePath: "/repos/pamu",
+          importAsCopy: false,
+        },
+      ]);
+      expect(invalidateSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
+      const callsAfterFirst = invalidateSpy.mock.calls.length;
+
+      // Returning to list clears report and triggers fresh scan.
+      await store.getState().returnToList();
+      expect(store.getState().report).toBeNull();
+      expect(scanCount).toBe(2);
+
+      // Inline external-lock clone sends `importAsCopy: true`.
+      const copyReport = await store.getState().importCandidateAsCopy(lockedC);
+      expect(copyReport?.importedCount).toBe(1);
+      expect(importCalls[1]?.items).toEqual([
+        {
+          nativeSession: "sess-locked",
+          workspaceId: "ws-1",
+          workspacePath: "/repos/pamu",
+          importAsCopy: true,
+        },
+      ]);
+      expect(invalidateSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
+    } finally {
+      invalidateSpy.mockRestore();
+    }
   });
 });
 

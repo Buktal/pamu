@@ -17,6 +17,10 @@ import { QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { getDefaultProviderCapabilities } from "@/features/providers";
 import {
@@ -147,6 +151,7 @@ async function renderInLocale(
 }
 
 afterEach(async () => {
+  resetTestTransports();
   useNavigationStore.getState().reset();
   appToast.dismissAll();
   useThreadNavigationStore.getState().reset();
@@ -339,15 +344,9 @@ describe("executeForkThread command seam", () => {
     queryClient.setQueryData<Thread[]>(THREADS_QUERY_KEY, [parent]);
 
     const captured: ForkThreadRequest[] = [];
-    const result = await executeForkThread(
-      {
-        sourceThreadId: parent.id,
-        upToTurnId: "turn-1",
-        target: "new_worktree",
-      },
-      {
-        queryClient,
-        forkThreadFn: async (request): Promise<ForkThreadResult> => {
+    installTestTransports({
+      agent: {
+        forkThread: async (request): Promise<ForkThreadResult> => {
           captured.push(request);
           return {
             thread: child,
@@ -358,6 +357,14 @@ describe("executeForkThread command seam", () => {
           };
         },
       },
+    });
+    const result = await executeForkThread(
+      {
+        sourceThreadId: parent.id,
+        upToTurnId: "turn-1",
+        target: "new_worktree",
+      },
+      queryClient,
     );
 
     expect(result?.thread.id).toBe("th-child");
@@ -382,17 +389,19 @@ describe("executeForkThread command seam", () => {
     const queryClient = new QueryClient();
     useNavigationStore.getState().selectThread("th-parent", "ws-1");
 
+    installTestTransports({
+      agent: {
+        forkThread: async () => {
+          throw new Error("fork failed on backend");
+        },
+      },
+    });
     const result = await executeForkThread(
       {
         sourceThreadId: "th-parent",
         target: "current_root",
       },
-      {
-        queryClient,
-        forkThreadFn: async () => {
-          throw new Error("fork failed on backend");
-        },
-      },
+      queryClient,
     );
 
     expect(result).toBeNull();

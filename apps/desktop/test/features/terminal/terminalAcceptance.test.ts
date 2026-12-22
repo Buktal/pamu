@@ -28,17 +28,7 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  attachTerminal,
-  fetchThreadSnapshot,
-  getThreadHistoryAroundTurn,
-  getThreadHistoryPage,
-  getTurnItemDetail,
-  listTerminals,
-  resizeTerminal,
-  subscribeThread,
-  writeTerminal,
-} from "@/agent/client";
+import { listTerminals, writeTerminal } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { createThreadProjectionStore } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -527,13 +517,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
     });
 
     // Activate Agent conversation projection stream on the same scoped agent transport.
-    const projectionStore = createThreadProjectionStore({
-      fetchThreadSnapshot,
-      getThreadHistoryPage,
-      getThreadHistoryAroundTurn,
-      getTurnItemDetail,
-      subscribeThread,
-    });
+    const projectionStore = createThreadProjectionStore();
     await projectionStore.getState().activateThread(SAMPLE_THREAD.id);
     expect(
       projectionStore.getState().projections[SAMPLE_THREAD.id]?.status,
@@ -550,7 +534,6 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
     const connectionStates: TerminalConnectionState[] = [];
     const controller = new TerminalViewportController({
       term: fakeXterm.term,
-      transport: { attachTerminal, writeTerminal, resizeTerminal },
       onSessionChange: (session) =>
         useTerminalStore.getState().applySessionUpdate(session),
       onConnectionStateChange: (state) => connectionStates.push(state),
@@ -702,7 +685,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
 
     // Verify key states render cleanly in BOTH zh-CN and en-US (exitCode 0, exitCode 42, signal, error, globalLimit).
     for (const locale of ["zh-CN", "en-US"] as const) {
-      const exitedZeroStore = createTerminalStore(undefined, {
+      const exitedZeroStore = createTerminalStore({
         drawerOpen: true,
         byRoot: {
           [buildExecutionRootKey(WS_ALPHA.id, null)]: {
@@ -733,7 +716,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
       expect(exitZeroHtml).toContain("0");
       expect(exitZeroHtml).toContain(String(MAX_ACTIVE_TERMINALS_GLOBAL));
 
-      const errorSessionStore = createTerminalStore(undefined, {
+      const errorSessionStore = createTerminalStore({
         drawerOpen: true,
         byRoot: {
           [buildExecutionRootKey(WS_ALPHA.id, null)]: {

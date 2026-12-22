@@ -6,7 +6,12 @@ import {
   MAX_TERMINAL_SHELL_CHARS,
   type TerminalShellInfo,
 } from "@pamu/contracts";
-import { normalizePathInput } from "@/agent/shell";
+import {
+  getTerminalShellInfo,
+  normalizePathInput,
+  pickTerminalShell,
+} from "@/agent/shell";
+import { useSettingsStore } from "@/state";
 
 export type TerminalShellValidationErrorReason = "controlChars" | "tooLong";
 
@@ -38,13 +43,6 @@ export interface TerminalShellSettingState {
   shellInfo: TerminalShellInfo | null;
   errorKey: TerminalShellErrorKey | null;
   savedNotice: boolean;
-}
-
-export interface TerminalShellSettingDeps {
-  getSavedShell: () => string | null;
-  saveShell: (shell: string | null) => Promise<boolean>;
-  getTerminalShellInfo: () => Promise<TerminalShellInfo>;
-  pickTerminalShell: () => Promise<string | null>;
 }
 
 export interface TerminalShellSettingController {
@@ -128,7 +126,6 @@ function buildSaveFailurePatch(
 
 // Handles native file picking, client boundary validation, and persistence for one picked shell path.
 async function runBrowseFlow(params: {
-  deps: TerminalShellSettingDeps;
   getState: () => TerminalShellSettingState;
   updateState: (partial: Partial<TerminalShellSettingState>) => void;
   commitValue: (
@@ -136,13 +133,13 @@ async function runBrowseFlow(params: {
     nextDraftOnSuccess: string,
   ) => Promise<boolean>;
 }): Promise<boolean> {
-  const { deps, getState, updateState, commitValue } = params;
+  const { getState, updateState, commitValue } = params;
   if (getState().saving || getState().picking) return false;
   updateState({ picking: true, errorKey: null, savedNotice: false });
 
   let picked: string | null = null;
   try {
-    picked = await deps.pickTerminalShell();
+    picked = await pickTerminalShell();
   } catch {
     updateState({
       picking: false,
@@ -174,10 +171,10 @@ async function runBrowseFlow(params: {
 }
 
 // Creates a framework-agnostic controller coordinating shell validation, native picking, save/rollback, and info refresh.
-export function createTerminalShellSettingController(
-  deps: TerminalShellSettingDeps,
-): TerminalShellSettingController {
-  let state = createInitialState(deps.getSavedShell());
+export function createTerminalShellSettingController(): TerminalShellSettingController {
+  let state = createInitialState(
+    useSettingsStore.getState().settings.terminalShell,
+  );
   let infoRequestSeq = 0;
   const listeners = new Set<() => void>();
 
@@ -194,7 +191,7 @@ export function createTerminalShellSettingController(
     const seq = ++infoRequestSeq;
     updateState({ loadingInfo: true });
     try {
-      const info = await deps.getTerminalShellInfo();
+      const info = await getTerminalShellInfo();
       if (seq === infoRequestSeq) {
         updateState({ shellInfo: info, loadingInfo: false });
       }
@@ -214,8 +211,8 @@ export function createTerminalShellSettingController(
   ): Promise<boolean> => {
     updateState({ saving: true, errorKey: null, savedNotice: false });
     try {
-      const ok = await deps.saveShell(value);
-      const currentSaved = deps.getSavedShell();
+      const ok = await useSettingsStore.getState().setTerminalShell(value);
+      const currentSaved = useSettingsStore.getState().settings.terminalShell;
       if (!ok) {
         updateState(buildSaveFailurePatch(state.draft, currentSaved));
         return false;
@@ -231,7 +228,12 @@ export function createTerminalShellSettingController(
       await refreshShellInfo();
       return true;
     } catch {
-      updateState(buildSaveFailurePatch(state.draft, deps.getSavedShell()));
+      updateState(
+        buildSaveFailurePatch(
+          state.draft,
+          useSettingsStore.getState().settings.terminalShell,
+        ),
+      );
       return false;
     }
   };
@@ -271,7 +273,6 @@ export function createTerminalShellSettingController(
     },
     browse: () =>
       runBrowseFlow({
-        deps,
         getState: () => state,
         updateState,
         commitValue: commitValidatedValue,

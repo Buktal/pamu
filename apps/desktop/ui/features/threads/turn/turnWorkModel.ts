@@ -456,22 +456,7 @@ function computeTurnWorkPresentation(
   options: BuildTurnWorkOptions,
 ): TurnWorkPresentation {
   const contentLength = computeTurnContentLength(turn);
-  // Preserve legacy plain-text turns whose items array is empty.
   if (turn.items.length === 0) {
-    if (turn.response.length > 0) {
-      return {
-        workFold: null,
-        segments: [
-          {
-            kind: "assistant_text",
-            id: `legacy:${turn.id}`,
-            text: turn.response,
-          },
-        ],
-        hasActiveRunningWork: false,
-        contentLength,
-      };
-    }
     return {
       workFold: null,
       segments: [],

@@ -18,10 +18,7 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { searchThreads } from "@/agent/client";
-import {
-  createThreadProjectionStore,
-  type ThreadStreamTransport,
-} from "@/agent/projection";
+import { createThreadProjectionStore } from "@/agent/projection";
 import {
   buildSearchHighlightSegments,
   groupSearchHits,
@@ -349,27 +346,29 @@ describe("cross-page search jump coordination", () => {
     };
     let anchorCalls = 0;
 
-    const transport: ThreadStreamTransport = {
-      subscribeThread: async (_threadId, onMessage) => {
-        delivery.onMessage = onMessage;
-        return {
-          subscriptionId: "sub-1",
-          unsubscribe: async () => {},
-        };
+    installTestTransports({
+      agent: {
+        subscribeThread: async (_threadId, onMessage) => {
+          delivery.onMessage = onMessage;
+          return {
+            subscriptionId: "sub-1",
+            unsubscribe: async () => {},
+          };
+        },
+        fetchThreadSnapshot: async () => latestSnapshot,
+        getThreadHistoryPage: async () => anchorPage,
+        getThreadHistoryAroundTurn: async ({ turnId }) => {
+          anchorCalls += 1;
+          expect(turnId).toBe(buriedTurn.id);
+          return anchorPage;
+        },
+        getTurnItemDetail: async () => {
+          throw new Error("unused");
+        },
       },
-      fetchThreadSnapshot: async () => latestSnapshot,
-      getThreadHistoryPage: async () => anchorPage,
-      getThreadHistoryAroundTurn: async ({ turnId }) => {
-        anchorCalls += 1;
-        expect(turnId).toBe(buriedTurn.id);
-        return anchorPage;
-      },
-      getTurnItemDetail: async () => {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread(thread.id, {
       anchorTurnId: buriedTurn.id,
     });

@@ -17,10 +17,7 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
-import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/workspace/git/workspaceGitStore";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
@@ -251,26 +248,28 @@ describe("workspaceGitStore", () => {
       staged: [],
     };
 
-    const transport: WorkspaceGitTransport = {
-      getGitStatus: async () => snapshot,
-      getGitDiff: async ({ path, scope }) => {
-        diffFetchCount += 1;
-        if (path === "src/slow.ts" && !slowDiff.resolve) {
-          return new Promise<GitDiffResult>((resolve) => {
-            slowDiff.resolve = resolve;
-          });
-        }
-        return makeDiff(
-          path,
-          scope,
-          `@@ -1 +1 @@\n-old\n+${currentPatchVersion}-${path}\n`,
-        );
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => snapshot,
+        getGitDiff: async ({ path, scope }) => {
+          diffFetchCount += 1;
+          if (path === "src/slow.ts" && !slowDiff.resolve) {
+            return new Promise<GitDiffResult>((resolve) => {
+              slowDiff.resolve = resolve;
+            });
+          }
+          return makeDiff(
+            path,
+            scope,
+            `@@ -1 +1 @@\n-old\n+${currentPatchVersion}-${path}\n`,
+          );
+        },
+        stageGitFiles: async () => snapshot,
+        unstageGitFiles: async () => snapshot,
       },
-      stageGitFiles: async () => snapshot,
-      unstageGitFiles: async () => snapshot,
-    };
+    });
 
-    const store = createWorkspaceGitStore(transport);
+    const store = createWorkspaceGitStore();
     // Start binding (triggers slow diff load for src/slow.ts) without awaiting slow diff completion.
     const bindPromise = store.getState().bindExecutionRoot(mainRoot("ws-1"));
     await Promise.resolve();
@@ -346,14 +345,16 @@ describe("workspaceGitStore", () => {
       staged: [],
     };
 
-    const transport: WorkspaceGitTransport = {
-      getGitStatus: async () => snapshot,
-      getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
-      stageGitFiles: async () => snapshot,
-      unstageGitFiles: async () => snapshot,
-    };
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => snapshot,
+        getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
+        stageGitFiles: async () => snapshot,
+        unstageGitFiles: async () => snapshot,
+      },
+    });
 
-    const store = createWorkspaceGitStore(transport, 3);
+    const store = createWorkspaceGitStore(3);
     await store.getState().bindExecutionRoot(mainRoot("ws-lru"));
     for (const entry of entries) {
       await store.getState().selectChange(entry.path, "unstaged");
@@ -381,11 +382,7 @@ describe("workspaceGitStore", () => {
     });
 
     const writeLease = createWorkspaceWriteLeaseStore();
-    const store = createWorkspaceGitStore(
-      undefined,
-      MAX_CACHED_GIT_DIFFS,
-      writeLease,
-    );
+    const store = createWorkspaceGitStore(MAX_CACHED_GIT_DIFFS, writeLease);
     await store.getState().bindExecutionRoot(mainRoot("ws-busy"));
 
     // Read-only status and diff remain fully functional.

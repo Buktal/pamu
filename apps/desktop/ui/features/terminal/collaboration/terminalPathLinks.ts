@@ -3,7 +3,6 @@
  * Rust physical boundary verifier, and xterm.js `ILinkProvider` supporting relative/absolute
  * paths with `:line:col`, `(line,col)`, `#L<n>`, and Python traceback formats.
  */
-import type { WorkspaceReferenceValidation } from "@pamu/contracts";
 import type {
   IBuffer,
   IBufferLine,
@@ -43,22 +42,6 @@ export interface WrappedLineSegment {
 export interface LogicalWrappedLine {
   text: string;
   segments: WrappedLineSegment[];
-}
-
-export type ValidateTerminalPathsFn = (params: {
-  workspaceId: string;
-  worktreePath: string | null;
-  relativePaths: readonly string[];
-}) => Promise<readonly WorkspaceReferenceValidation[]>;
-
-export interface TerminalPathClickDeps {
-  openExternal?: (params: {
-    workspaceId: string;
-    worktreePath: string | null;
-    relativePath: string;
-    line?: number;
-  }) => Promise<void>;
-  onExternalError?: (error: unknown) => void;
 }
 
 const URL_SCHEME_PATTERN = /^(?:https?|mailto|file|wss?|ftp):/i;
@@ -369,27 +352,11 @@ export function mapWrappedSpanToBufferRange(
   };
 }
 
-// Default Rust host path validator delegating to `agent_validate_workspace_references` for symlink-safe physical checks.
-const defaultValidatePaths: ValidateTerminalPathsFn = async ({
-  workspaceId,
-  worktreePath,
-  relativePaths,
-}) =>
-  validateWorkspaceReferences({
-    workspaceId,
-    worktreePath,
-    references: relativePaths.map((relativePath) => ({
-      relativePath,
-      label: relativePath.split("/").pop() ?? relativePath,
-      kind: "file" as const,
-    })),
-  });
-
 // Creates an LRU-bounded physical file-existence & boundary verifier scoped per execution root.
-export function createTerminalPathValidator(
-  validatePaths: ValidateTerminalPathsFn = defaultValidatePaths,
-  options?: { maxEntries?: number; ttlMs?: number },
-) {
+export function createTerminalPathValidator(options?: {
+  maxEntries?: number;
+  ttlMs?: number;
+}) {
   const cache = new LRUCache<string, boolean>({
     max: options?.maxEntries ?? MAX_TERMINAL_LINK_CACHE_ENTRIES,
     ttl: options?.ttlMs ?? TERMINAL_LINK_CACHE_TTL_MS,
@@ -424,10 +391,14 @@ export function createTerminalPathValidator(
     }
 
     try {
-      const validations = await validatePaths({
+      const validations = await validateWorkspaceReferences({
         workspaceId: executionRoot.workspaceId,
         worktreePath: executionRoot.worktreePath,
-        relativePaths: uncached,
+        references: uncached.map((relativePath) => ({
+          relativePath,
+          label: relativePath.split("/").pop() ?? relativePath,
+          kind: "file" as const,
+        })),
       });
       const resultMap = new Map<string, boolean>();
       for (const item of validations) {
@@ -462,18 +433,17 @@ export function activateTerminalWorkspacePathLink(
     link: Pick<ParsedTerminalPathLink, "relativePath" | "line">;
     preferExternalEditor: boolean;
   },
-  deps: TerminalPathClickDeps = {},
+  onExternalError?: (error: unknown) => void,
 ): void {
   const { executionRoot, link, preferExternalEditor } = params;
   if (preferExternalEditor) {
-    const openExternal = deps.openExternal ?? openInExternalEditor;
-    void openExternal({
+    void openInExternalEditor({
       workspaceId: executionRoot.workspaceId,
       worktreePath: executionRoot.worktreePath,
       relativePath: link.relativePath,
       line: link.line,
     }).catch((error) => {
-      deps.onExternalError?.(error);
+      onExternalError?.(error);
     });
     return;
   }
@@ -494,7 +464,7 @@ export function createTerminalWorkspaceLinkProvider(params: {
   getExecutionRoot: () => ExecutionRootContext | null;
   validator: ReturnType<typeof createTerminalPathValidator>;
   onHoverLinkChange?: (hovering: boolean) => void;
-  clickDeps?: TerminalPathClickDeps;
+  onExternalError?: (error: unknown) => void;
 }): ILinkProvider {
   return {
     provideLinks(bufferLineNumber, callback) {
@@ -556,7 +526,7 @@ export function createTerminalWorkspaceLinkProvider(params: {
                     link: candidate,
                     preferExternalEditor: event.altKey,
                   },
-                  params.clickDeps,
+                  params.onExternalError,
                 );
               },
             });

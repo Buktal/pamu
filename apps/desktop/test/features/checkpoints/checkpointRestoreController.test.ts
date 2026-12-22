@@ -5,7 +5,7 @@
  * workbench sync on success, TOCTOU automatic preview refresh, structured error retention with
  * Pamu Error ID, and inline dual-mode diff loading/caching.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   CheckpointDiffRequest,
   CheckpointDiffResult,
@@ -15,11 +15,21 @@ import type {
   RestoreCheckpointRequest,
   RestoreCheckpointResult,
 } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import {
   buildInlineDiffCacheKey,
   createCheckpointRestoreDialogStore,
 } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
+import { useWorkbenchSyncStore } from "@/state";
+
+afterEach(() => {
+  resetTestTransports();
+  useWorkbenchSyncStore.setState({ lastCheckpointMutation: null });
+});
 
 // Builds a minimal TurnCheckpointSummary fixture for controller tests.
 function makeCheckpoint() {
@@ -100,46 +110,48 @@ describe("checkpointRestoreDialogStore async controller", () => {
     let resolveFirst!: (value: CheckpointRestorePreview) => void;
     let callCount = 0;
 
-    const store = createCheckpointRestoreDialogStore({
-      previewCheckpointRestore: (req) => {
-        previewRequests.push(req);
-        callCount += 1;
-        if (callCount === 1) {
-          return new Promise<CheckpointRestorePreview>((resolve) => {
-            resolveFirst = resolve;
-          });
-        }
-        return Promise.resolve(
-          makePreview(
-            [
-              makeFile({ path: "src/safe.ts", classification: "safe" }),
-              makeFile({
-                path: "src/later.ts",
-                classification: "safe",
-                sourceTurnId: "turn-2",
-              }),
-              makeFile({
-                path: "src/secondary-conflict.ts",
-                classification: "external_modified",
-                defaultSelected: false,
-                reason: "modified_on_disk",
-              }),
-            ],
-            {
-              scope: "cumulative",
-              includedTurnIds: ["turn-1", "turn-2"],
-            },
-          ),
-        );
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: (req) => {
+          previewRequests.push(req);
+          callCount += 1;
+          if (callCount === 1) {
+            return new Promise<CheckpointRestorePreview>((resolve) => {
+              resolveFirst = resolve;
+            });
+          }
+          return Promise.resolve(
+            makePreview(
+              [
+                makeFile({ path: "src/safe.ts", classification: "safe" }),
+                makeFile({
+                  path: "src/later.ts",
+                  classification: "safe",
+                  sourceTurnId: "turn-2",
+                }),
+                makeFile({
+                  path: "src/secondary-conflict.ts",
+                  classification: "external_modified",
+                  defaultSelected: false,
+                  reason: "modified_on_disk",
+                }),
+              ],
+              {
+                scope: "cumulative",
+                includedTurnIds: ["turn-1", "turn-2"],
+              },
+            ),
+          );
+        },
+        restoreCheckpoint: async () => {
+          throw new Error("unused");
+        },
+        getCheckpointDiff: async () => {
+          throw new Error("unused");
+        },
       },
-      restoreCheckpoint: async () => {
-        throw new Error("unused");
-      },
-      getCheckpointDiff: async () => {
-        throw new Error("unused");
-      },
-      syncWorkbench: async () => {},
     });
+    const store = createCheckpointRestoreDialogStore();
 
     store.getState().openDialog({
       threadId: "thread-1",
@@ -208,21 +220,32 @@ describe("checkpointRestoreDialogStore async controller", () => {
       }),
     ]);
 
-    const store = createCheckpointRestoreDialogStore({
-      previewCheckpointRestore: async () => previewData,
-      restoreCheckpoint: (req) => {
-        restoreCalls.push(req);
-        return new Promise<RestoreCheckpointResult>((resolve) => {
-          resolveRestore = resolve;
+    const unsubSync = useWorkbenchSyncStore.subscribe((state, prev) => {
+      if (
+        state.lastCheckpointMutation &&
+        state.lastCheckpointMutation !== prev.lastCheckpointMutation
+      ) {
+        syncCalls.push({
+          executionRoot: state.lastCheckpointMutation.executionRoot,
+          affectedPaths: state.lastCheckpointMutation.affectedPaths,
         });
-      },
-      getCheckpointDiff: async () => {
-        throw new Error("unused");
-      },
-      syncWorkbench: async (params) => {
-        syncCalls.push(params);
+      }
+    });
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => previewData,
+        restoreCheckpoint: (req) => {
+          restoreCalls.push(req);
+          return new Promise<RestoreCheckpointResult>((resolve) => {
+            resolveRestore = resolve;
+          });
+        },
+        getCheckpointDiff: async () => {
+          throw new Error("unused");
+        },
       },
     });
+    const store = createCheckpointRestoreDialogStore();
 
     store.getState().openDialog({
       threadId: "thread-1",
@@ -282,48 +305,51 @@ describe("checkpointRestoreDialogStore async controller", () => {
         ],
       },
     ]);
+    unsubSync();
   });
 
   test("refreshes preview automatically on TOCTOU CheckpointConflictConfirmationRequired and retains modal state on generic failure", async () => {
     let previewCall = 0;
     let restoreCall = 0;
-    const store = createCheckpointRestoreDialogStore({
-      previewCheckpointRestore: async () => {
-        previewCall += 1;
-        if (previewCall === 1) {
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => {
+          previewCall += 1;
+          if (previewCall === 1) {
+            return makePreview([
+              makeFile({ path: "src/app.ts", classification: "safe" }),
+            ]);
+          }
           return makePreview([
-            makeFile({ path: "src/app.ts", classification: "safe" }),
+            makeFile({
+              path: "src/app.ts",
+              classification: "external_modified",
+              defaultSelected: false,
+              reason: "modified_on_disk",
+            }),
           ]);
-        }
-        return makePreview([
-          makeFile({
-            path: "src/app.ts",
-            classification: "external_modified",
-            defaultSelected: false,
-            reason: "modified_on_disk",
-          }),
-        ]);
-      },
-      restoreCheckpoint: async () => {
-        restoreCall += 1;
-        if (restoreCall === 1) {
+        },
+        restoreCheckpoint: async () => {
+          restoreCall += 1;
+          if (restoreCall === 1) {
+            throw new CommandFailure({
+              code: "checkpoint_conflict_confirmation_required",
+              errorId: "ERR-TOCTOU-1",
+              message: "conflict detected",
+            });
+          }
           throw new CommandFailure({
-            code: "checkpoint_conflict_confirmation_required",
-            errorId: "ERR-TOCTOU-1",
-            message: "conflict detected",
+            code: "checkpoint_restore_failed",
+            errorId: "ERR-IO-42",
+            message: "permission denied",
           });
-        }
-        throw new CommandFailure({
-          code: "checkpoint_restore_failed",
-          errorId: "ERR-IO-42",
-          message: "permission denied",
-        });
+        },
+        getCheckpointDiff: async () => {
+          throw new Error("unused");
+        },
       },
-      getCheckpointDiff: async () => {
-        throw new Error("unused");
-      },
-      syncWorkbench: async () => {},
     });
+    const store = createCheckpointRestoreDialogStore();
 
     store.getState().openDialog({
       threadId: "thread-1",
@@ -357,26 +383,30 @@ describe("checkpointRestoreDialogStore async controller", () => {
 
   test("loads, caches, and switches inline diff modes between restore_preview and turn", async () => {
     const diffCalls: CheckpointDiffRequest[] = [];
-    const store = createCheckpointRestoreDialogStore({
-      previewCheckpointRestore: async () =>
-        makePreview([makeFile({ path: "src/app.ts", classification: "safe" })]),
-      restoreCheckpoint: async () => {
-        throw new Error("unused");
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () =>
+          makePreview([
+            makeFile({ path: "src/app.ts", classification: "safe" }),
+          ]),
+        restoreCheckpoint: async () => {
+          throw new Error("unused");
+        },
+        getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => {
+          diffCalls.push(req);
+          return {
+            threadId: req.threadId,
+            turnId: req.turnId,
+            mode: req.mode,
+            path: req.path ?? null,
+            diff: `diff for ${req.mode}`,
+            truncated: false,
+            totalBytes: 16,
+          };
+        },
       },
-      getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => {
-        diffCalls.push(req);
-        return {
-          threadId: req.threadId,
-          turnId: req.turnId,
-          mode: req.mode,
-          path: req.path ?? null,
-          diff: `diff for ${req.mode}`,
-          truncated: false,
-          totalBytes: 16,
-        };
-      },
-      syncWorkbench: async () => {},
     });
+    const store = createCheckpointRestoreDialogStore();
 
     store.getState().openDialog({
       threadId: "thread-1",
@@ -413,36 +443,38 @@ describe("checkpointRestoreDialogStore async controller", () => {
 
   test("passes cumulative scope and target turnId when inspecting later-turn file in inline turn diff mode", async () => {
     const diffCalls: CheckpointDiffRequest[] = [];
-    const store = createCheckpointRestoreDialogStore({
-      previewCheckpointRestore: async (req) =>
-        makePreview(
-          [
-            makeFile({ path: "src/turn1.ts", sourceTurnId: "turn-1" }),
-            makeFile({ path: "src/turn2.ts", sourceTurnId: "turn-2" }),
-          ],
-          {
-            scope: req.scope,
-            includedTurnIds:
-              req.scope === "cumulative" ? ["turn-1", "turn-2"] : ["turn-1"],
-          },
-        ),
-      restoreCheckpoint: async () => {
-        throw new Error("unused");
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async (req) =>
+          makePreview(
+            [
+              makeFile({ path: "src/turn1.ts", sourceTurnId: "turn-1" }),
+              makeFile({ path: "src/turn2.ts", sourceTurnId: "turn-2" }),
+            ],
+            {
+              scope: req.scope,
+              includedTurnIds:
+                req.scope === "cumulative" ? ["turn-1", "turn-2"] : ["turn-1"],
+            },
+          ),
+        restoreCheckpoint: async () => {
+          throw new Error("unused");
+        },
+        getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => {
+          diffCalls.push(req);
+          return {
+            threadId: req.threadId,
+            turnId: req.turnId,
+            mode: req.mode,
+            path: req.path ?? null,
+            diff: `cumulative ${req.mode} diff for ${req.path}`,
+            truncated: false,
+            totalBytes: 32,
+          };
+        },
       },
-      getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => {
-        diffCalls.push(req);
-        return {
-          threadId: req.threadId,
-          turnId: req.turnId,
-          mode: req.mode,
-          path: req.path ?? null,
-          diff: `cumulative ${req.mode} diff for ${req.path}`,
-          truncated: false,
-          totalBytes: 32,
-        };
-      },
-      syncWorkbench: async () => {},
     });
+    const store = createCheckpointRestoreDialogStore();
 
     store.getState().openDialog({
       threadId: "thread-1",

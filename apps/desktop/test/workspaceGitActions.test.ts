@@ -3,13 +3,18 @@
  * fetch, and fast-forward pull) on `createWorkspaceGitStore`.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { GitStatusSnapshot } from "@pamu/contracts";
 import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/workspace/git/workspaceGitStore";
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 function makeSnapshot(
   overrides?: Partial<GitStatusSnapshot>,
@@ -51,50 +56,48 @@ function makeSnapshot(
 describe("local Git discard/stash/fetch/pull store actions", () => {
   test("executes discard, stash push/pop, fetch, and pull and updates store snapshot", async () => {
     const calls: string[] = [];
-    const transport: WorkspaceGitTransport = {
-      getGitStatus: async () => makeSnapshot(),
-      getGitDiff: async () => {
-        throw new Error("unused");
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => makeSnapshot(),
+        getGitDiff: async () => {
+          throw new Error("unused");
+        },
+        stageGitFiles: async () => makeSnapshot(),
+        unstageGitFiles: async () => makeSnapshot(),
+        discardGitFiles: async ({ paths }) => {
+          calls.push(`discard:${paths.join(",")}`);
+          return makeSnapshot();
+        },
+        stashPushGitChanges: async ({ includeUntracked }) => {
+          calls.push(`stash-push:${String(includeUntracked)}`);
+          return makeSnapshot();
+        },
+        stashPopGitChanges: async () => {
+          calls.push("stash-pop");
+          return makeSnapshot();
+        },
+        fetchGitRemote: async () => {
+          calls.push("fetch");
+          return makeSnapshot({
+            summary: {
+              ...makeSnapshot().summary,
+              behindCount: 2,
+            },
+          });
+        },
+        pullGitRemote: async () => {
+          calls.push("pull");
+          return makeSnapshot({
+            summary: {
+              ...makeSnapshot().summary,
+              behindCount: 0,
+            },
+          });
+        },
       },
-      stageGitFiles: async () => makeSnapshot(),
-      unstageGitFiles: async () => makeSnapshot(),
-      discardGitFiles: async ({ paths }) => {
-        calls.push(`discard:${paths.join(",")}`);
-        return makeSnapshot();
-      },
-      stashPushGitChanges: async ({ includeUntracked }) => {
-        calls.push(`stash-push:${String(includeUntracked)}`);
-        return makeSnapshot();
-      },
-      stashPopGitChanges: async () => {
-        calls.push("stash-pop");
-        return makeSnapshot();
-      },
-      fetchGitRemote: async () => {
-        calls.push("fetch");
-        return makeSnapshot({
-          summary: {
-            ...makeSnapshot().summary,
-            behindCount: 2,
-          },
-        });
-      },
-      pullGitRemote: async () => {
-        calls.push("pull");
-        return makeSnapshot({
-          summary: {
-            ...makeSnapshot().summary,
-            behindCount: 0,
-          },
-        });
-      },
-    };
+    });
 
-    const store = createWorkspaceGitStore(
-      transport,
-      16,
-      createWorkspaceWriteLeaseStore(),
-    );
+    const store = createWorkspaceGitStore(16, createWorkspaceWriteLeaseStore());
     await store.getState().bindExecutionRoot({
       workspaceId: "ws-1",
       worktreePath: null,
@@ -124,8 +127,8 @@ describe("local Git discard/stash/fetch/pull store actions", () => {
     const writeLease = createWorkspaceWriteLeaseStore();
     writeLease.getState().syncFromSnapshot(true);
 
-    const store = createWorkspaceGitStore(
-      {
+    installTestTransports({
+      agent: {
         getGitStatus: async () => makeSnapshot(),
         getGitDiff: async () => {
           throw new Error("unused");
@@ -136,9 +139,9 @@ describe("local Git discard/stash/fetch/pull store actions", () => {
           throw new Error("must not run while write lease is busy");
         },
       },
-      16,
-      writeLease,
-    );
+    });
+
+    const store = createWorkspaceGitStore(16, writeLease);
     await store.getState().bindExecutionRoot({
       workspaceId: "ws-1",
       worktreePath: null,

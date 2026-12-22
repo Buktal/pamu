@@ -64,84 +64,87 @@ describe("ExecutionRoot integrated terminal isolation", () => {
     const sessions = new Map<string, TerminalSessionInfo>();
     let seq = 0;
 
-    const store = createTerminalStore({
-      createTerminal: async (input) => {
-        createdInputs.push({ ...input });
-        const rootKey = input.worktreePath ?? "/repos/pamu";
-        const activeInRoot = [...sessions.values()].filter(
-          (s) =>
-            s.workspaceId === input.workspaceId &&
-            s.executionRootKey === rootKey &&
-            (s.status === "running" || s.status === "starting"),
-        ).length;
-        if (activeInRoot >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
-          throw createCommandFailure("terminal_execution_root_limit_reached");
-        }
-        const activeGlobal = [...sessions.values()].filter(
-          (s) => s.status === "running" || s.status === "starting",
-        ).length;
-        if (activeGlobal >= MAX_ACTIVE_TERMINALS_GLOBAL) {
-          throw createCommandFailure("terminal_global_limit_reached");
-        }
-        seq += 1;
-        const info: TerminalSessionInfo = {
-          terminalId: `term-${seq}`,
-          workspaceId: input.workspaceId,
-          worktreePath: input.worktreePath ?? null,
-          executionRootKey: rootKey,
-          cwd: rootKey,
-          shell: "/bin/bash",
-          label: input.label ?? `Pamu ${seq}`,
-          status: "running",
-          pid: 1000 + seq,
-          exitCode: null,
-          exitSignal: null,
-          cols: 80,
-          rows: 24,
-          error: null,
-          createdAt: seq,
-          updatedAt: seq,
-        };
-        sessions.set(info.terminalId, info);
-        return info;
-      },
-      listTerminals: async (workspaceId, worktreePath) => {
-        listCalls.push({ workspaceId, worktreePath });
-        const targetWt = worktreePath ?? null;
-        return [...sessions.values()].filter(
-          (s) =>
-            (!workspaceId || s.workspaceId === workspaceId) &&
-            s.worktreePath === targetWt,
-        );
-      },
-      stopTerminal: async (terminalId) => {
-        const s = sessions.get(terminalId);
-        if (!s) throw new Error(`Missing terminal session ${terminalId}`);
-        const next: TerminalSessionInfo = {
-          ...s,
-          status: "exited",
-          exitCode: 0,
-        };
-        sessions.set(terminalId, next);
-        return next;
-      },
-      restartTerminal: async (terminalId) => {
-        const s = sessions.get(terminalId);
-        if (!s) throw new Error(`Missing terminal session ${terminalId}`);
-        const next: TerminalSessionInfo = {
-          ...s,
-          status: "running",
-          exitCode: null,
-        };
-        sessions.set(terminalId, next);
-        return next;
-      },
-      clearTerminal: async () => {},
-      closeTerminal: async (terminalId) => {
-        closedIds.push(terminalId);
-        sessions.delete(terminalId);
+    installTestTransports({
+      agent: {
+        createTerminal: async (input) => {
+          createdInputs.push({ ...input });
+          const rootKey = input.worktreePath ?? "/repos/pamu";
+          const activeInRoot = [...sessions.values()].filter(
+            (s) =>
+              s.workspaceId === input.workspaceId &&
+              s.executionRootKey === rootKey &&
+              (s.status === "running" || s.status === "starting"),
+          ).length;
+          if (activeInRoot >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
+            throw createCommandFailure("terminal_execution_root_limit_reached");
+          }
+          const activeGlobal = [...sessions.values()].filter(
+            (s) => s.status === "running" || s.status === "starting",
+          ).length;
+          if (activeGlobal >= MAX_ACTIVE_TERMINALS_GLOBAL) {
+            throw createCommandFailure("terminal_global_limit_reached");
+          }
+          seq += 1;
+          const info: TerminalSessionInfo = {
+            terminalId: `term-${seq}`,
+            workspaceId: input.workspaceId,
+            worktreePath: input.worktreePath ?? null,
+            executionRootKey: rootKey,
+            cwd: rootKey,
+            shell: "/bin/bash",
+            label: input.label ?? `Pamu ${seq}`,
+            status: "running",
+            pid: 1000 + seq,
+            exitCode: null,
+            exitSignal: null,
+            cols: 80,
+            rows: 24,
+            error: null,
+            createdAt: seq,
+            updatedAt: seq,
+          };
+          sessions.set(info.terminalId, info);
+          return info;
+        },
+        listTerminals: async (workspaceId, worktreePath) => {
+          listCalls.push({ workspaceId, worktreePath });
+          const targetWt = worktreePath ?? null;
+          return [...sessions.values()].filter(
+            (s) =>
+              (!workspaceId || s.workspaceId === workspaceId) &&
+              s.worktreePath === targetWt,
+          );
+        },
+        stopTerminal: async (terminalId) => {
+          const s = sessions.get(terminalId);
+          if (!s) throw new Error(`Missing terminal session ${terminalId}`);
+          const next: TerminalSessionInfo = {
+            ...s,
+            status: "exited",
+            exitCode: 0,
+          };
+          sessions.set(terminalId, next);
+          return next;
+        },
+        restartTerminal: async (terminalId) => {
+          const s = sessions.get(terminalId);
+          if (!s) throw new Error(`Missing terminal session ${terminalId}`);
+          const next: TerminalSessionInfo = {
+            ...s,
+            status: "running",
+            exitCode: null,
+          };
+          sessions.set(terminalId, next);
+          return next;
+        },
+        clearTerminal: async () => {},
+        closeTerminal: async (terminalId) => {
+          closedIds.push(terminalId);
+          sessions.delete(terminalId);
+        },
       },
     });
+    const store = createTerminalStore();
 
     // Open drawer for main root -> spawns 1 tab in main root; create 3 more (reaches 4-tab root cap).
     await store.getState().openDrawerForRoot(mainRoot);
@@ -257,14 +260,17 @@ describe("ExecutionRoot integrated terminal isolation", () => {
       updatedAt: 2,
     };
 
-    const store = createTerminalStore({
-      createTerminal: async () => mainSession,
-      listTerminals: async () => [mainSession, leakedWorktreeSession],
-      stopTerminal: async () => mainSession,
-      restartTerminal: async () => mainSession,
-      clearTerminal: async () => {},
-      closeTerminal: async () => {},
+    installTestTransports({
+      agent: {
+        createTerminal: async () => mainSession,
+        listTerminals: async () => [mainSession, leakedWorktreeSession],
+        stopTerminal: async () => mainSession,
+        restartTerminal: async () => mainSession,
+        clearTerminal: async () => {},
+        closeTerminal: async () => {},
+      },
     });
+    const store = createTerminalStore();
 
     const synced = await store.getState().syncTerminalsForRoot(mainRoot);
     expect(synced.map((s) => s.terminalId)).toEqual(["term-main"]);
@@ -445,8 +451,8 @@ describe("ExecutionRoot integrated terminal isolation", () => {
     ).toBeDefined();
 
     // 3. Closing last tab deletes empty root slice, and syncing another root sweeps exited inactive slices.
-    const isolatedStore = createTerminalStore(
-      {
+    installTestTransports({
+      agent: {
         createTerminal: async () => exitedTab,
         listTerminals: async () => [],
         stopTerminal: async () => exitedTab,
@@ -454,33 +460,33 @@ describe("ExecutionRoot integrated terminal isolation", () => {
         clearTerminal: async () => {},
         closeTerminal: async () => {},
       },
-      {
-        byRoot: {
-          [wtRootA.rootKey]: {
-            tabs: [exitedTab],
-            activeTerminalId: "term-exited",
-            creating: false,
-            notice: null,
-            creationError: null,
-          },
-          [mainClean.rootKey]: {
-            tabs: [
-              {
-                ...exitedTab,
-                terminalId: "term-last",
-                worktreePath: null,
-                status: "running",
-                exitCode: null,
-              },
-            ],
-            activeTerminalId: "term-last",
-            creating: false,
-            notice: null,
-            creationError: null,
-          },
+    });
+    const isolatedStore = createTerminalStore({
+      byRoot: {
+        [wtRootA.rootKey]: {
+          tabs: [exitedTab],
+          activeTerminalId: "term-exited",
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+        [mainClean.rootKey]: {
+          tabs: [
+            {
+              ...exitedTab,
+              terminalId: "term-last",
+              worktreePath: null,
+              status: "running",
+              exitCode: null,
+            },
+          ],
+          activeTerminalId: "term-last",
+          creating: false,
+          notice: null,
+          creationError: null,
         },
       },
-    );
+    });
 
     isolatedStore
       .getState()

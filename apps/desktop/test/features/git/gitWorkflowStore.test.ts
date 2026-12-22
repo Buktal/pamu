@@ -17,14 +17,8 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/workspace/git/workspaceGitStore";
-import {
-  createGitWorkflowStore,
-  type GitWorkflowTransport,
-} from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
+import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import {
   buildExecutionRootKey,
   createExecutionRootTarget,
@@ -121,59 +115,59 @@ describe("gitWorkflowStore", () => {
     let activeBranch = "main";
     let listBranchCalls = 0;
 
-    const gitTransport: WorkspaceGitTransport = {
-      getGitStatus: async () => makeSnapshot(activeBranch),
-      getGitDiff: async ({ path, scope }) => ({
-        path,
-        scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async () => makeSnapshot(activeBranch),
-      unstageGitFiles: async () => makeSnapshot(activeBranch),
-    };
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async (): Promise<GitBranchListResult> => {
-        listBranchCalls += 1;
-        return {
-          available: true,
-          reason: null,
-          currentBranch: activeBranch,
-          detachedHead: false,
-          branches: [
-            {
-              name: "main",
-              isCurrent: activeBranch === "main",
-              headOid: "111",
-              lastCommitTimestamp: 200,
-            },
-            {
-              name: "feat/external",
-              isCurrent: activeBranch === "feat/external",
-              headOid: "222",
-              lastCommitTimestamp: 300,
-            },
-          ],
-        };
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => makeSnapshot(activeBranch),
+        getGitDiff: async ({ path, scope }) => ({
+          path,
+          scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
+        }),
+        stageGitFiles: async () => makeSnapshot(activeBranch),
+        unstageGitFiles: async () => makeSnapshot(activeBranch),
+        listGitBranches: async (): Promise<GitBranchListResult> => {
+          listBranchCalls += 1;
+          return {
+            available: true,
+            reason: null,
+            currentBranch: activeBranch,
+            detachedHead: false,
+            branches: [
+              {
+                name: "main",
+                isCurrent: activeBranch === "main",
+                headOid: "111",
+                lastCommitTimestamp: 200,
+              },
+              {
+                name: "feat/external",
+                isCurrent: activeBranch === "feat/external",
+                headOid: "222",
+                lastCommitTimestamp: 300,
+              },
+            ],
+          };
+        },
+        switchGitBranch: async () => {
+          throw new Error("not used");
+        },
+        createGitBranch: async () => {
+          throw new Error("not used");
+        },
+        commitGitChanges: async () => {
+          throw new Error("not used");
+        },
       },
-      switchGitBranch: async () => {
-        throw new Error("not used");
-      },
-      createGitBranch: async () => {
-        throw new Error("not used");
-      },
-      commitGitChanges: async () => {
-        throw new Error("not used");
-      },
-    };
+    });
 
-    const gitStore = createWorkspaceGitStore(gitTransport);
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore);
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
 
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
     await workflowStore.getState().loadBranches();
@@ -217,102 +211,101 @@ describe("gitWorkflowStore", () => {
     let commitPayload: GitCommitRequest | null = null;
     const notices: string[] = [];
 
-    const gitTransport: WorkspaceGitTransport = {
-      getGitStatus: async () =>
-        makeSnapshot(currentBranch, {
-          unstaged: committed
-            ? []
-            : [
-                makeEntry({
-                  path: "src/shared.ts",
-                  kind: "modified",
-                  additions: 9,
-                  deletions: 2,
-                }),
-              ],
+    installTestTransports({
+      agent: {
+        getGitStatus: async () =>
+          makeSnapshot(currentBranch, {
+            unstaged: committed
+              ? []
+              : [
+                  makeEntry({
+                    path: "src/shared.ts",
+                    kind: "modified",
+                    additions: 9,
+                    deletions: 2,
+                  }),
+                ],
+          }),
+        getGitDiff: async ({ path, scope }) => ({
+          path,
+          scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
         }),
-      getGitDiff: async ({ path, scope }) => ({
-        path,
-        scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async () => makeSnapshot(currentBranch),
-      unstageGitFiles: async () => makeSnapshot(currentBranch),
-    };
-
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async () => ({
-        available: true,
-        reason: null,
-        currentBranch,
-        detachedHead: false,
-        branches: [
-          {
-            name: "feat/wip",
-            isCurrent: currentBranch === "feat/wip",
-            headOid: "111",
-            lastCommitTimestamp: 200,
-          },
-          {
-            name: "main",
-            isCurrent: currentBranch === "main",
-            headOid: "222",
-            lastCommitTimestamp: 100,
-          },
-        ],
-      }),
-      switchGitBranch: async ({
-        branchName,
-      }): Promise<GitBranchMutationResult> => {
-        switchAttempts += 1;
-        if (!committed) {
+        stageGitFiles: async () => makeSnapshot(currentBranch),
+        unstageGitFiles: async () => makeSnapshot(currentBranch),
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch,
+          detachedHead: false,
+          branches: [
+            {
+              name: "feat/wip",
+              isCurrent: currentBranch === "feat/wip",
+              headOid: "111",
+              lastCommitTimestamp: 200,
+            },
+            {
+              name: "main",
+              isCurrent: currentBranch === "main",
+              headOid: "222",
+              lastCommitTimestamp: 100,
+            },
+          ],
+        }),
+        switchGitBranch: async ({
+          branchName,
+        }): Promise<GitBranchMutationResult> => {
+          switchAttempts += 1;
+          if (!committed) {
+            return {
+              ok: false,
+              kind: "tracked_changes_would_be_overwritten",
+              branchName,
+              created: false,
+              didChange: false,
+              affectedPaths: ["src/shared.ts"],
+              message: "Local changes would be overwritten",
+              detail: null,
+              summary: makeSnapshot(currentBranch).summary,
+            };
+          }
+          currentBranch = branchName;
           return {
-            ok: false,
-            kind: "tracked_changes_would_be_overwritten",
+            ok: true,
+            kind: "ok",
             branchName,
             created: false,
-            didChange: false,
-            affectedPaths: ["src/shared.ts"],
-            message: "Local changes would be overwritten",
+            didChange: true,
+            affectedPaths: [],
+            message: null,
             detail: null,
             summary: makeSnapshot(currentBranch).summary,
           };
-        }
-        currentBranch = branchName;
-        return {
-          ok: true,
-          kind: "ok",
-          branchName,
-          created: false,
-          didChange: true,
-          affectedPaths: [],
-          message: null,
-          detail: null,
-          summary: makeSnapshot(currentBranch).summary,
-        };
+        },
+        createGitBranch: async () => {
+          throw new Error("not used");
+        },
+        commitGitChanges: async (request): Promise<GitCommitResult> => {
+          commitPayload = request;
+          committed = true;
+          return {
+            commitOid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            branch: currentBranch,
+            summary: makeSnapshot(currentBranch).summary,
+          };
+        },
       },
-      createGitBranch: async () => {
-        throw new Error("not used");
-      },
-      commitGitChanges: async (request): Promise<GitCommitResult> => {
-        commitPayload = request;
-        committed = true;
-        return {
-          commitOid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          branch: currentBranch,
-          summary: makeSnapshot(currentBranch).summary,
-        };
-      },
-    };
+    });
 
-    const gitStore = createWorkspaceGitStore(gitTransport);
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore, {
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore, {
       onSuccessNotice: (key) => notices.push(key),
     });
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
@@ -365,78 +358,77 @@ describe("gitWorkflowStore", () => {
 
   test("preserves switch-assist commit draft on failure and reports localized error for non-overwrite blocks", async () => {
     const errors: Array<{ key: string | null; detail: string | null }> = [];
-    const gitTransport: WorkspaceGitTransport = {
-      getGitStatus: async () =>
-        makeSnapshot("feat/wip", {
-          unstaged: [makeEntry({ path: "src/a.ts", kind: "modified" })],
+    installTestTransports({
+      agent: {
+        getGitStatus: async () =>
+          makeSnapshot("feat/wip", {
+            unstaged: [makeEntry({ path: "src/a.ts", kind: "modified" })],
+          }),
+        getGitDiff: async ({ path, scope }) => ({
+          path,
+          scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
         }),
-      getGitDiff: async ({ path, scope }) => ({
-        path,
-        scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async () => makeSnapshot("feat/wip"),
-      unstageGitFiles: async () => makeSnapshot("feat/wip"),
-    };
-
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async () => ({
-        available: true,
-        reason: null,
-        currentBranch: "feat/wip",
-        detachedHead: false,
-        branches: [],
-      }),
-      switchGitBranch: async ({ branchName }) => {
-        if (branchName === "blocked-conflict") {
+        stageGitFiles: async () => makeSnapshot("feat/wip"),
+        unstageGitFiles: async () => makeSnapshot("feat/wip"),
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch: "feat/wip",
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: async ({ branchName }) => {
+          if (branchName === "blocked-conflict") {
+            return {
+              ok: false,
+              kind: "conflicts_present",
+              branchName,
+              created: false,
+              didChange: false,
+              affectedPaths: [],
+              message: "Conflicts present",
+              detail: null,
+              summary: makeSnapshot("feat/wip").summary,
+            };
+          }
           return {
             ok: false,
-            kind: "conflicts_present",
+            kind: "untracked_changes_would_be_overwritten",
             branchName,
             created: false,
             didChange: false,
-            affectedPaths: [],
-            message: "Conflicts present",
+            affectedPaths: ["src/a.ts"],
+            message: "Untracked overwrite",
             detail: null,
             summary: makeSnapshot("feat/wip").summary,
           };
-        }
-        return {
+        },
+        createGitBranch: async () => ({
           ok: false,
-          kind: "untracked_changes_would_be_overwritten",
-          branchName,
+          kind: "branch_already_exists",
+          branchName: "main",
           created: false,
           didChange: false,
-          affectedPaths: ["src/a.ts"],
-          message: "Untracked overwrite",
+          affectedPaths: [],
+          message: "Branch exists",
           detail: null,
           summary: makeSnapshot("feat/wip").summary,
-        };
+        }),
+        commitGitChanges: async () => {
+          throw new Error("pre-commit hook failed: lint error");
+        },
       },
-      createGitBranch: async () => ({
-        ok: false,
-        kind: "branch_already_exists",
-        branchName: "main",
-        created: false,
-        didChange: false,
-        affectedPaths: [],
-        message: "Branch exists",
-        detail: null,
-        summary: makeSnapshot("feat/wip").summary,
-      }),
-      commitGitChanges: async () => {
-        throw new Error("pre-commit hook failed: lint error");
-      },
-    };
+    });
 
-    const gitStore = createWorkspaceGitStore(gitTransport);
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore, {
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore, {
       onErrorFeedback: (key, detail) => errors.push({ key, detail }),
     });
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
@@ -514,40 +506,37 @@ describe("gitWorkflowStore", () => {
           byteLength: 0,
           limitBytes: 8 * 1024 * 1024,
         }),
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch: "main",
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: async () => {
+          throw new Error("not used");
+        },
+        createGitBranch: async () => {
+          throw new Error("not used");
+        },
+        commitGitChanges: async (request) => {
+          receivedRequests.push(request);
+          if (shouldFailCommit) {
+            throw new Error("husky pre-commit rejected");
+          }
+          return {
+            commitOid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            branch: "main",
+            summary: makeSnapshot("main").summary,
+          };
+        },
       },
     });
 
     const gitStore = createWorkspaceGitStore();
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-commit"));
 
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async () => ({
-        available: true,
-        reason: null,
-        currentBranch: "main",
-        detachedHead: false,
-        branches: [],
-      }),
-      switchGitBranch: async () => {
-        throw new Error("not used");
-      },
-      createGitBranch: async () => {
-        throw new Error("not used");
-      },
-      commitGitChanges: async (request) => {
-        receivedRequests.push(request);
-        if (shouldFailCommit) {
-          throw new Error("husky pre-commit rejected");
-        }
-        return {
-          commitOid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          branch: "main",
-          summary: makeSnapshot("main").summary,
-        };
-      },
-    };
-
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore);
+    const workflowStore = createGitWorkflowStore(gitStore);
 
     // Opening commit dialog with both staged & unstaged defaults includeUnstaged to false (stagedOnly).
     workflowStore.getState().openCommitDialog();
@@ -622,7 +611,7 @@ describe("gitWorkflowStore", () => {
     const gitStore = createWorkspaceGitStore();
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-busy"));
 
-    const workflowStore = createGitWorkflowStore(undefined, gitStore, {
+    const workflowStore = createGitWorkflowStore(gitStore, {
       onErrorFeedback: (key) => errors.push(key),
     });
 
@@ -668,93 +657,92 @@ describe("gitWorkflowStore", () => {
     let switchCalls = 0;
     let failSecondSwitch = true;
 
-    const gitTransport: WorkspaceGitTransport = {
-      getGitStatus: async () =>
-        makeSnapshot(currentBranch, {
-          unstaged: committed
-            ? []
-            : [makeEntry({ path: "src/shared.ts", kind: "modified" })],
+    installTestTransports({
+      agent: {
+        getGitStatus: async () =>
+          makeSnapshot(currentBranch, {
+            unstaged: committed
+              ? []
+              : [makeEntry({ path: "src/shared.ts", kind: "modified" })],
+          }),
+        getGitDiff: async ({ path, scope }) => ({
+          path,
+          scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
         }),
-      getGitDiff: async ({ path, scope }) => ({
-        path,
-        scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async () => makeSnapshot(currentBranch),
-      unstageGitFiles: async () => makeSnapshot(currentBranch),
-    };
-
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async () => ({
-        available: true,
-        reason: null,
-        currentBranch,
-        detachedHead: false,
-        branches: [],
-      }),
-      switchGitBranch: async ({ branchName }) => {
-        switchCalls += 1;
-        if (!committed) {
+        stageGitFiles: async () => makeSnapshot(currentBranch),
+        unstageGitFiles: async () => makeSnapshot(currentBranch),
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch,
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: async ({ branchName }) => {
+          switchCalls += 1;
+          if (!committed) {
+            return {
+              ok: false,
+              kind: "tracked_changes_would_be_overwritten",
+              branchName,
+              created: false,
+              didChange: false,
+              affectedPaths: ["src/shared.ts"],
+              message: "Local changes would be overwritten",
+              detail: null,
+              summary: makeSnapshot(currentBranch).summary,
+            };
+          }
+          if (failSecondSwitch) {
+            return {
+              ok: false,
+              kind: "branch_in_other_worktree",
+              branchName,
+              created: false,
+              didChange: false,
+              affectedPaths: [],
+              message: "Branch is checked out in another worktree",
+              detail: "fatal: 'main' is already used by worktree",
+              summary: makeSnapshot(currentBranch).summary,
+            };
+          }
+          currentBranch = branchName;
           return {
-            ok: false,
-            kind: "tracked_changes_would_be_overwritten",
+            ok: true,
+            kind: "ok",
             branchName,
             created: false,
-            didChange: false,
-            affectedPaths: ["src/shared.ts"],
-            message: "Local changes would be overwritten",
+            didChange: true,
+            affectedPaths: [],
+            message: null,
             detail: null,
             summary: makeSnapshot(currentBranch).summary,
           };
-        }
-        if (failSecondSwitch) {
+        },
+        createGitBranch: async () => {
+          throw new Error("not used");
+        },
+        commitGitChanges: async () => {
+          commitCalls += 1;
+          committed = true;
           return {
-            ok: false,
-            kind: "branch_in_other_worktree",
-            branchName,
-            created: false,
-            didChange: false,
-            affectedPaths: [],
-            message: "Branch is checked out in another worktree",
-            detail: "fatal: 'main' is already used by worktree",
+            commitOid: "cccccccccccccccccccccccccccccccccccccccc",
+            branch: currentBranch,
             summary: makeSnapshot(currentBranch).summary,
           };
-        }
-        currentBranch = branchName;
-        return {
-          ok: true,
-          kind: "ok",
-          branchName,
-          created: false,
-          didChange: true,
-          affectedPaths: [],
-          message: null,
-          detail: null,
-          summary: makeSnapshot(currentBranch).summary,
-        };
+        },
       },
-      createGitBranch: async () => {
-        throw new Error("not used");
-      },
-      commitGitChanges: async () => {
-        commitCalls += 1;
-        committed = true;
-        return {
-          commitOid: "cccccccccccccccccccccccccccccccccccccccc",
-          branch: currentBranch,
-          summary: makeSnapshot(currentBranch).summary,
-        };
-      },
-    };
+    });
 
-    const gitStore = createWorkspaceGitStore(gitTransport);
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore);
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
     await workflowStore.getState().requestSwitchBranch("main");
@@ -825,7 +813,7 @@ describe("gitWorkflowStore", () => {
     });
     const gitStore = createWorkspaceGitStore();
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-conflict"));
-    const workflowStore = createGitWorkflowStore(undefined, gitStore);
+    const workflowStore = createGitWorkflowStore(gitStore);
 
     workflowStore.getState().openCommitDialog();
     workflowStore.getState().setCommitMessage("fix: resolve");
@@ -859,29 +847,27 @@ describe("gitWorkflowStore", () => {
       summary: GitStatusSnapshot["summary"];
     }) => void;
 
-    const gitStore = createWorkspaceGitStore({
-      getGitStatus: async () => makeSnapshot("main"),
-      getGitDiff: async () => ({
-        path: "src/a.ts",
-        scope: "staged",
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async () => makeSnapshot("main"),
-      unstageGitFiles: async () => makeSnapshot("main"),
-      discardGitFiles: async () => makeSnapshot("main"),
-      stashPushGitChanges: async () => makeSnapshot("main"),
-      stashPopGitChanges: async () => makeSnapshot("main"),
-      fetchGitRemote: async () => makeSnapshot("main"),
-      pullGitRemote: async () => makeSnapshot("main"),
-    });
-    const workflowStore = createGitWorkflowStore(
-      {
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => makeSnapshot("main"),
+        getGitDiff: async () => ({
+          path: "src/a.ts",
+          scope: "staged",
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
+        }),
+        stageGitFiles: async () => makeSnapshot("main"),
+        unstageGitFiles: async () => makeSnapshot("main"),
+        discardGitFiles: async () => makeSnapshot("main"),
+        stashPushGitChanges: async () => makeSnapshot("main"),
+        stashPopGitChanges: async () => makeSnapshot("main"),
+        fetchGitRemote: async () => makeSnapshot("main"),
+        pullGitRemote: async () => makeSnapshot("main"),
         listGitBranches: async () => ({
           available: true,
           reason: null,
@@ -918,8 +904,9 @@ describe("gitWorkflowStore", () => {
           };
         },
       },
-      gitStore,
-    );
+    });
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-wf-lock"));
 
     const firstSwitch = workflowStore.getState().requestSwitchBranch("develop");

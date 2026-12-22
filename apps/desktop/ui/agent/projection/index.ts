@@ -23,7 +23,6 @@ export {
 export {
   createThreadProjectionStore,
   type ThreadProjectionStoreState,
-  type ThreadStreamTransport,
   threadProjectionStore,
   useThreadProjection,
   useTurnItemDetail,

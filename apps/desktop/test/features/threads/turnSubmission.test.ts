@@ -4,9 +4,19 @@
  * preservation, failure handoff idempotency, retry latching, and recovery continuation without DOM.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
-import type { TurnAttachmentMeta, WorkspaceReference } from "@pamu/contracts";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type {
+  TurnAttachmentMeta,
+  WorkspaceReference,
+  WorkspaceReferenceValidation,
+} from "@pamu/contracts";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import { threadProjectionStore } from "@/agent/projection";
+import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
@@ -22,10 +32,10 @@ import {
   TurnSubmitGuard,
   threadSubmitRegistry,
 } from "@/features/threads/submission/turnSubmitGuard";
-import { useDraftStore } from "@/state";
+import { useDraftStore, useSettingsStore } from "@/state";
 
 const DEFAULT_EXECUTION: TurnExecutionSettings = {
-  instanceId: "claude-work",
+  instanceId: "claude",
   permissionMode: "auto_edit",
   modelId: "claude-opus-4-6",
   reasoningEffort: "high",
@@ -49,6 +59,7 @@ const SAMPLE_REFERENCE: WorkspaceReference = {
 };
 
 afterEach(() => {
+  resetTestTransports();
   resetAppStateForTests();
   useComposerAttachmentStore.setState({ scopes: {}, scopeErrors: {} });
   threadSubmitRegistry.clear("thread-created-1");
@@ -58,16 +69,35 @@ describe("submitComposerTurn", () => {
   test("blocks concurrent double-submit during async reference validation without firing duplicate sends", async () => {
     const guard = new TurnSubmitGuard(() => "turn-dedup-1");
     let resolveValidation:
-      | ((value: { ok: true; references: WorkspaceReference[] }) => void)
+      | ((value: WorkspaceReferenceValidation[]) => void)
       | undefined;
     let validationCalls = 0;
     const sentTurns: string[] = [];
+
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: () => {
+          validationCalls += 1;
+          return new Promise<WorkspaceReferenceValidation[]>((resolve) => {
+            resolveValidation = resolve;
+          });
+        },
+        sendTurn: async ({ turnId }) => {
+          sentTurns.push(turnId);
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) =>
+          applySettingsPatch(useSettingsStore.getState().settings, patch),
+      },
+    });
 
     const runSubmit = () =>
       submitComposerTurn({
         canSubmit: true,
         guard,
         workspacePath: "/repo",
+        workspaceId: "ws-1",
         execution: DEFAULT_EXECUTION,
         readSnapshot: () => ({
           prompt: "Inspect main.rs",
@@ -83,19 +113,6 @@ describe("submitComposerTurn", () => {
         onInvalidReferences: () => {},
         onFailure: () => {},
         fallbackError: "send failed",
-        transport: {
-          ensureLatestHistoryTail: async () => {},
-          persistExecutionDefaults: async () => {},
-          validateReferences: () => {
-            validationCalls += 1;
-            return new Promise((resolve) => {
-              resolveValidation = resolve;
-            });
-          },
-          sendTurn: async ({ turnId }) => {
-            sentTurns.push(turnId);
-          },
-        },
       });
 
     const firstPromise = runSubmit();
@@ -118,17 +135,17 @@ describe("submitComposerTurn", () => {
       onDismissRecovery: () => {},
       onFailure: () => {},
       fallbackError: "send failed",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        persistExecutionDefaults: async () => {},
-        sendTurn: async ({ turnId }) => {
-          sentTurns.push(turnId);
-        },
-      },
     });
     expect(concurrentRetry).toBe(false);
 
-    resolveValidation?.({ ok: true, references: [SAMPLE_REFERENCE] });
+    resolveValidation?.([
+      {
+        relativePath: SAMPLE_REFERENCE.relativePath,
+        valid: true,
+        kind: "file",
+        issue: null,
+      },
+    ]);
     const firstResult = await firstPromise;
     expect(firstResult).toEqual({ status: "sent", threadId: "thread-1" });
     expect(sentTurns).toEqual(["turn-dedup-1"]);
@@ -137,6 +154,16 @@ describe("submitComposerTurn", () => {
   test("does not misreport a sent turn as failed when onAfterSuccess rejects", async () => {
     const guard = new TurnSubmitGuard(() => "turn-after-err");
     let failureCalled = false;
+
+    installTestTransports({
+      agent: {
+        sendTurn: async () => {},
+      },
+      shell: {
+        updateDesktopSettings: async (patch) =>
+          applySettingsPatch(useSettingsStore.getState().settings, patch),
+      },
+    });
 
     const result = await submitComposerTurn({
       canSubmit: true,
@@ -162,11 +189,6 @@ describe("submitComposerTurn", () => {
         throw new Error("Transient refresh failure");
       },
       fallbackError: "send failed",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        persistExecutionDefaults: async () => {},
-        sendTurn: async () => {},
-      },
     });
 
     expect(result).toEqual({ status: "sent", threadId: "thread-refresh-1" });
@@ -180,10 +202,36 @@ describe("submitComposerTurn", () => {
     let persistedDefaults = false;
     let invalidCountSeen = 0;
 
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async () => [
+          {
+            relativePath: SAMPLE_REFERENCE.relativePath,
+            valid: false,
+            kind: "file",
+            issue: "missing",
+          },
+        ],
+        sendTurn: async () => {
+          sendCalled = true;
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          persistedDefaults = true;
+          return applySettingsPatch(
+            useSettingsStore.getState().settings,
+            patch,
+          );
+        },
+      },
+    });
+
     const result = await submitComposerTurn({
       canSubmit: true,
       guard,
       workspacePath: "/repo",
+      workspaceId: "ws-1",
       execution: DEFAULT_EXECUTION,
       readSnapshot: () => ({
         prompt: "Check missing file",
@@ -204,26 +252,19 @@ describe("submitComposerTurn", () => {
       },
       onFailure: () => {},
       fallbackError: "send failed",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        persistExecutionDefaults: async () => {
-          persistedDefaults = true;
-        },
-        validateReferences: async () => ({
-          ok: false,
-          invalidCount: 1,
-          validations: [],
-        }),
-        sendTurn: async () => {
-          sendCalled = true;
-        },
-      },
     });
 
     expect(result).toEqual({
       status: "invalid_references",
       invalidCount: 1,
-      validations: [],
+      validations: [
+        {
+          relativePath: SAMPLE_REFERENCE.relativePath,
+          valid: false,
+          kind: "file",
+          issue: "missing",
+        },
+      ],
     });
     expect(invalidCountSeen).toBe(1);
     expect(threadCreated).toBe(false);
@@ -234,62 +275,105 @@ describe("submitComposerTurn", () => {
   test("re-attaches live history tail, persists execution defaults only on success, and invokes onAfterSuccess", async () => {
     const guard = new TurnSubmitGuard(() => "turn-ok-1");
     const events: string[] = [];
-    const persisted: TurnExecutionSettings[] = [];
+    let persistedCount = 0;
 
-    const result = await submitComposerTurn({
-      canSubmit: true,
-      guard,
-      workspacePath: "/repo",
-      execution: DEFAULT_EXECUTION,
-      readSnapshot: () => ({
-        prompt: "Summarize changes",
-        references: [],
-        richDraft: null,
-      }),
-      readReadyAttachments: () => [SAMPLE_ATTACHMENT],
-      applyReferenceValidations: () => 0,
-      resolveTargetThreadId: async () => "thread-42",
-      onSubmittingChange: (submitting) => {
-        events.push(`submitting:${submitting}`);
+    const projState = threadProjectionStore.getState();
+    const jumpSpy = spyOn(projState, "jumpToLatestHistory").mockImplementation(
+      async (threadId) => {
+        events.push(`tail:${threadId}`);
       },
-      onBeforeSend: (threadId) => {
-        events.push(`before:${threadId}`);
-      },
-      onSuccess: (threadId, hasAttachments) => {
-        events.push(`success:${threadId}:${hasAttachments}`);
-      },
-      onInvalidReferences: () => {},
-      onFailure: () => {},
-      onAfterSuccess: async (threadId) => {
-        events.push(`after:${threadId}`);
-      },
-      fallbackError: "send failed",
-      transport: {
-        ensureLatestHistoryTail: async (threadId) => {
-          events.push(`tail:${threadId}`);
+    );
+    threadProjectionStore.setState((prev) => ({
+      projections: {
+        ...prev.projections,
+        "thread-42": {
+          threadId: "thread-42",
+          snapshot: null,
+          status: "live",
+          error: null,
+          gapRecoveries: 0,
+          itemDetails: {},
+          itemDetailOrder: [],
+          hasNewerHistory: true,
+          newerCursor: null,
+          loadingOlder: false,
+          loadingNewer: false,
+          historyError: null,
+          anchoredTurnId: null,
+          anchorNonce: 0,
         },
+      },
+    }));
+
+    installTestTransports({
+      agent: {
         sendTurn: async (params) => {
           events.push(`send:${params.threadId}:${params.turnId}`);
           expect(params.input?.attachments).toEqual([SAMPLE_ATTACHMENT]);
           expect(params.input?.permissionMode).toBe("auto_edit");
         },
-        persistExecutionDefaults: async (execution) => {
-          persisted.push(execution);
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          persistedCount += 1;
+          return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
         },
       },
     });
 
-    expect(result).toEqual({ status: "sent", threadId: "thread-42" });
-    expect(events).toEqual([
-      "submitting:true",
-      "before:thread-42",
-      "tail:thread-42",
-      "send:thread-42:turn-ok-1",
-      "success:thread-42:true",
-      "after:thread-42",
-      "submitting:false",
-    ]);
-    expect(persisted).toEqual([DEFAULT_EXECUTION]);
+    try {
+      const result = await submitComposerTurn({
+        canSubmit: true,
+        guard,
+        workspacePath: "/repo",
+        execution: DEFAULT_EXECUTION,
+        readSnapshot: () => ({
+          prompt: "Summarize changes",
+          references: [],
+          richDraft: null,
+        }),
+        readReadyAttachments: () => [SAMPLE_ATTACHMENT],
+        applyReferenceValidations: () => 0,
+        resolveTargetThreadId: async () => "thread-42",
+        onSubmittingChange: (submitting) => {
+          events.push(`submitting:${submitting}`);
+        },
+        onBeforeSend: (threadId) => {
+          events.push(`before:${threadId}`);
+        },
+        onSuccess: (threadId, hasAttachments) => {
+          events.push(`success:${threadId}:${hasAttachments}`);
+        },
+        onInvalidReferences: () => {},
+        onFailure: () => {},
+        onAfterSuccess: async (threadId) => {
+          events.push(`after:${threadId}`);
+        },
+        fallbackError: "send failed",
+      });
+
+      expect(result).toEqual({ status: "sent", threadId: "thread-42" });
+      expect(events).toEqual([
+        "submitting:true",
+        "before:thread-42",
+        "tail:thread-42",
+        "send:thread-42:turn-ok-1",
+        "success:thread-42:true",
+        "after:thread-42",
+        "submitting:false",
+      ]);
+      expect(persistedCount).toBe(1);
+      expect(
+        useSettingsStore.getState().settings.providerInstances.claude,
+      ).toMatchObject({
+        lastPermissionMode: DEFAULT_EXECUTION.permissionMode,
+        lastModelId: DEFAULT_EXECUTION.modelId,
+        lastReasoningEffort: DEFAULT_EXECUTION.reasoningEffort,
+      });
+    } finally {
+      jumpSpy.mockRestore();
+      await threadProjectionStore.getState().evictThread("thread-42");
+    }
   });
 
   test("hands off failed Home submission to Thread stores and reuses exact turnId on retry", async () => {
@@ -326,6 +410,21 @@ describe("submitComposerTurn", () => {
       },
     });
 
+    installTestTransports({
+      agent: {
+        sendTurn: async ({ turnId }) => {
+          observedTurnIds.push(turnId);
+          throw new Error("Transient IPC disconnect");
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          persistedCount += 1;
+          return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
+        },
+      },
+    });
+
     const first = await submitComposerTurn({
       canSubmit: true,
       guard: homeGuard,
@@ -355,16 +454,6 @@ describe("submitComposerTurn", () => {
         }
       },
       fallbackError: "send failed",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        persistExecutionDefaults: async () => {
-          persistedCount += 1;
-        },
-        sendTurn: async ({ turnId }) => {
-          observedTurnIds.push(turnId);
-          throw new Error("Transient IPC disconnect");
-        },
-      },
     });
 
     expect(first).toEqual({
@@ -381,6 +470,20 @@ describe("submitComposerTurn", () => {
     expect(
       useComposerAttachmentStore.getState().scopes["thread-created-1"]?.length,
     ).toBe(1);
+
+    installTestTransports({
+      agent: {
+        sendTurn: async ({ turnId }) => {
+          observedTurnIds.push(turnId);
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          persistedCount += 1;
+          return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
+        },
+      },
+    });
 
     // Retry from ThreadView using the shared registry guard: exact same turnId is sent.
     const retry = await submitComposerTurn({
@@ -403,15 +506,6 @@ describe("submitComposerTurn", () => {
       onInvalidReferences: () => {},
       onFailure: () => {},
       fallbackError: "send failed",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        persistExecutionDefaults: async () => {
-          persistedCount += 1;
-        },
-        sendTurn: async ({ turnId }) => {
-          observedTurnIds.push(turnId);
-        },
-      },
     });
 
     expect(retry).toEqual({ status: "sent", threadId: "thread-created-1" });
@@ -425,7 +519,22 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
     const guard = new TurnSubmitGuard(() => "retry-turn-2");
     const latched: string[] = [];
     const dismissed: string[] = [];
-    const persisted: TurnExecutionSettings[] = [];
+    let persistedCount = 0;
+
+    installTestTransports({
+      agent: {
+        sendTurn: async ({ input, turnId }) => {
+          expect(input.prompt).toBe("Retry me");
+          expect(turnId).toBe("retry-turn-2");
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          persistedCount += 1;
+          return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
+        },
+      },
+    });
 
     const ok = await submitRetryTurn({
       canRetry: true,
@@ -441,22 +550,12 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
       onDismissRecovery: (id) => dismissed.push(id),
       onFailure: () => {},
       fallbackError: "send failed",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        sendTurn: async ({ input, turnId }) => {
-          expect(input.prompt).toBe("Retry me");
-          expect(turnId).toBe("retry-turn-2");
-        },
-        persistExecutionDefaults: async (execution) => {
-          persisted.push(execution);
-        },
-      },
     });
 
     expect(ok).toBe(true);
     expect(latched).toEqual(["failed-1"]);
     expect(dismissed).toEqual(["rec-1"]);
-    expect(persisted).toEqual([DEFAULT_EXECUTION]);
+    expect(persistedCount).toBe(1);
   });
 
   test("submits recovery continuation on latest tail, enforces synchronous double-submit lock, and reports failure without dismissing banner", async () => {
@@ -472,6 +571,18 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
       reason: "interrupted_by_restart",
     };
 
+    installTestTransports({
+      agent: {
+        sendTurn: async () => {
+          throw new Error("Provider offline");
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) =>
+          applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch),
+      },
+    });
+
     const failed = await submitRecoveryContinuation({
       canConfirm: true,
       guard,
@@ -483,13 +594,6 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
       onDismissRecovery: (id) => dismissed.push(id),
       onFailure: (message) => errors.push(message),
       fallbackError: "fallback",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        sendTurn: async () => {
-          throw new Error("Provider offline");
-        },
-        persistExecutionDefaults: async () => {},
-      },
     });
     expect(failed).toBe(false);
     expect(dismissed).toEqual([]);
@@ -497,6 +601,22 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
 
     let releaseSend: (() => void) | undefined;
     let sendCalls = 0;
+    installTestTransports({
+      agent: {
+        sendTurn: async ({ input }) => {
+          sendCalls += 1;
+          expect(input.prompt).toBe("Continue safely");
+          await new Promise<void>((resolve) => {
+            releaseSend = resolve;
+          });
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) =>
+          applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch),
+      },
+    });
+
     const firstConfirm = submitRecoveryContinuation({
       canConfirm: true,
       guard,
@@ -508,17 +628,6 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
       onDismissRecovery: (id) => dismissed.push(id),
       onFailure: (message) => errors.push(message),
       fallbackError: "fallback",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        sendTurn: async ({ input }) => {
-          sendCalls += 1;
-          expect(input.prompt).toBe("Continue safely");
-          await new Promise<void>((resolve) => {
-            releaseSend = resolve;
-          });
-        },
-        persistExecutionDefaults: async () => {},
-      },
     });
 
     // Same-frame second click before React commits `isConfirmingRecovery = true` is blocked synchronously.
@@ -533,13 +642,6 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
       onDismissRecovery: (id) => dismissed.push(id),
       onFailure: (message) => errors.push(message),
       fallbackError: "fallback",
-      transport: {
-        ensureLatestHistoryTail: async () => {},
-        sendTurn: async () => {
-          sendCalls += 1;
-        },
-        persistExecutionDefaults: async () => {},
-      },
     });
     expect(duplicateConfirm).toBe(false);
 

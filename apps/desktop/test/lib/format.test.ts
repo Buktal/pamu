@@ -3,7 +3,7 @@
  * `formatByteSize`, `utf8ByteLength`, `extractPathBasename`, and `isModKeyPressed`.
  */
 import { describe, expect, test } from "bun:test";
-import { extractPathBasename } from "@/features/workspace/workspacePath";
+import { extractPathBasename } from "@/lib/executionRoot";
 import { formatByteSize } from "@/lib/format";
 import { isModKeyPressed } from "@/lib/shortcuts";
 import { utf8ByteLength } from "@/lib/utils";

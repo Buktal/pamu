@@ -7,13 +7,7 @@
 import type { TurnItemDetail } from "@pamu/contracts";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import {
-  fetchThreadSnapshot,
-  getThreadHistoryAroundTurn,
-  getThreadHistoryPage,
-  getTurnItemDetail,
-  subscribeThread,
-} from "@/agent/client";
+import { subscribeThread } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
 import { upsertLruRecord } from "@/lib/utils";
 import {
@@ -36,15 +30,12 @@ import {
   loadCachedTurnItemDetail,
   type ProjectionStoreSession,
   type ProjectionStreamContext,
-  type ThreadStreamTransport,
 } from "./snapshotSync";
 import {
   createStreamDeltaBatcher,
   defaultStreamFrameScheduler,
   type StreamFrameScheduler,
 } from "./streamBatcher";
-
-export type { ThreadStreamTransport };
 
 export interface ActivateThreadOptions {
   anchorTurnId?: string | null;
@@ -161,7 +152,7 @@ async function openThreadSubscription(
   );
 
   try {
-    const handle = await ctx.transport.subscribeThread(threadId, (message) =>
+    const handle = await subscribeThread(threadId, (message) =>
       handleIncomingStreamMessage(ctx, threadId, expectedGen, message),
     );
     if (ctx.session.generation !== expectedGen) {
@@ -231,7 +222,6 @@ async function evictThreadProjection(
 
 // Assembles the Zustand state slice and actions bound to one projection store session.
 function buildProjectionStoreState(params: {
-  transport: ThreadStreamTransport;
   session: ProjectionStoreSession;
   maxCachedThreads: number;
   maxCachedItemDetailsPerThread: number;
@@ -240,7 +230,6 @@ function buildProjectionStoreState(params: {
   get: ProjectionStoreGet;
 }): ThreadProjectionStoreState {
   const {
-    transport,
     session,
     maxCachedThreads,
     maxCachedItemDetailsPerThread,
@@ -263,7 +252,6 @@ function buildProjectionStoreState(params: {
   });
 
   streamCtx = {
-    transport,
     session,
     deltaBatcher,
     getProjection: (threadId) => get().projections[threadId],
@@ -291,7 +279,6 @@ function buildProjectionStoreState(params: {
   };
 
   const historyActions = createProjectionHistoryActions({
-    transport,
     getGeneration: () => session.generation,
     getActiveThreadId: () => get().activeThreadId,
     getProjection: (threadId) => get().projections[threadId],
@@ -354,9 +341,8 @@ function buildProjectionStoreState(params: {
   };
 }
 
-// Creates an isolated read-only thread projection store bound to the given stream transport.
+// Creates an isolated read-only thread projection store backed by the active desktop transport.
 export function createThreadProjectionStore(
-  transport: ThreadStreamTransport,
   maxCachedThreads: number = MAX_CACHED_THREAD_PROJECTIONS,
   maxCachedItemDetailsPerThread: number = MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   options?: CreateThreadProjectionStoreOptions,
@@ -372,7 +358,6 @@ export function createThreadProjectionStore(
 
   return createStore<ThreadProjectionStoreState>((set, get) =>
     buildProjectionStoreState({
-      transport,
       session,
       maxCachedThreads,
       maxCachedItemDetailsPerThread,
@@ -383,17 +368,8 @@ export function createThreadProjectionStore(
   );
 }
 
-const defaultTransport: ThreadStreamTransport = {
-  subscribeThread,
-  fetchThreadSnapshot,
-  getThreadHistoryPage,
-  getThreadHistoryAroundTurn,
-  getTurnItemDetail,
-};
-
 /** Singleton read-only thread projection store shared across the desktop renderer. */
 export const threadProjectionStore = createThreadProjectionStore(
-  defaultTransport,
   MAX_CACHED_THREAD_PROJECTIONS,
 );
 

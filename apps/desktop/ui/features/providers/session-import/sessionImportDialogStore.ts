@@ -7,10 +7,7 @@
 
 import type {
   ImportNativeSessionItem,
-  ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
-  ListNativeSessionsRequest,
-  ListNativeSessionsResult,
   NativeSessionImportCandidate,
 } from "@pamu/contracts";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
@@ -36,16 +33,6 @@ export interface OpenNativeSessionImportOptions {
   workspacePath?: string | null;
   instanceId?: string | null;
   defaultScope?: SessionImportScope;
-}
-
-export interface SessionImportDialogDeps {
-  listNativeSessions: (
-    request: ListNativeSessionsRequest,
-  ) => Promise<ListNativeSessionsResult>;
-  importNativeSessions: (
-    request: ImportNativeSessionsRequest,
-  ) => Promise<ImportNativeSessionsResult>;
-  invalidateWorkspaceQueries: () => Promise<void>;
 }
 
 export interface SessionImportDialogState {
@@ -87,19 +74,16 @@ export interface SessionImportDialogState {
   reset: () => void;
 }
 
-const defaultDeps: SessionImportDialogDeps = {
-  listNativeSessions,
-  importNativeSessions,
-  invalidateWorkspaceQueries: async () => {
-    await Promise.all([
-      appQueryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
-      appQueryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
-      appQueryClient.invalidateQueries({
-        queryKey: ARCHIVED_THREADS_QUERY_KEY,
-      }),
-    ]);
-  },
-};
+// Invalidates workspace, active-thread, and archived-thread query caches after a native session import.
+async function invalidateWorkspaceQueries(): Promise<void> {
+  await Promise.all([
+    appQueryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
+    appQueryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
+    appQueryClient.invalidateQueries({
+      queryKey: ARCHIVED_THREADS_QUERY_KEY,
+    }),
+  ]);
+}
 
 // Returns the clean idle dialog slice shared across initial mount, close, and unit test reset.
 function createIdleSlice(): Pick<
@@ -156,7 +140,6 @@ function resolveScanWorkspacePath(
 
 // Executes one paginated scan call with sequence-based stale-response dropping.
 async function runScanRequest(params: {
-  deps: SessionImportDialogDeps;
   get: () => SessionImportDialogState;
   set: StoreApi<SessionImportDialogState>["setState"];
   seq: number;
@@ -164,7 +147,7 @@ async function runScanRequest(params: {
   cursor: string | null;
   append: boolean;
 }): Promise<void> {
-  const { deps, get, set, seq, getLatestSeq, cursor, append } = params;
+  const { get, set, seq, getLatestSeq, cursor, append } = params;
   const state = get();
   if (!state.selectedInstanceId) return;
 
@@ -183,7 +166,7 @@ async function runScanRequest(params: {
   );
 
   try {
-    const result = await deps.listNativeSessions({
+    const result = await listNativeSessions({
       instanceId: state.selectedInstanceId,
       workspacePath: resolveScanWorkspacePath(state),
       cursor,
@@ -212,13 +195,12 @@ async function runScanRequest(params: {
 
 // Executes one batch or single-copy import request and invalidates sidebar queries on any import.
 async function runImportItems(params: {
-  deps: SessionImportDialogDeps;
   get: () => SessionImportDialogState;
   set: StoreApi<SessionImportDialogState>["setState"];
   items: ImportNativeSessionItem[];
   copySessionId: string | null;
 }): Promise<ImportNativeSessionsResult | null> {
-  const { deps, get, set, items, copySessionId } = params;
+  const { get, set, items, copySessionId } = params;
   const state = get();
   if (!state.selectedInstanceId || items.length === 0 || state.importing) {
     return null;
@@ -232,12 +214,12 @@ async function runImportItems(params: {
   });
 
   try {
-    const result = await deps.importNativeSessions({
+    const result = await importNativeSessions({
       instanceId: state.selectedInstanceId,
       items,
     });
     if (hasImportedThreadsInReport(result)) {
-      await deps.invalidateWorkspaceQueries();
+      await invalidateWorkspaceQueries();
     }
     set({
       importing: false,
@@ -263,7 +245,6 @@ async function runImportItems(params: {
 }
 
 interface SessionImportStoreContext {
-  deps: SessionImportDialogDeps;
   get: () => SessionImportDialogState;
   set: StoreApi<SessionImportDialogState>["setState"];
   nextScanSeq: () => number;
@@ -277,7 +258,7 @@ function buildDialogLifecycleActions(
   SessionImportDialogState,
   "openDialog" | "closeDialog" | "selectInstance" | "setScope" | "reset"
 > {
-  const { deps, get, set, nextScanSeq, getLatestSeq } = ctx;
+  const { get, set, nextScanSeq, getLatestSeq } = ctx;
   return {
     // Opens the wizard, pre-scoping to the requested workspace when launched from a workspace menu.
     openDialog: (options = {}) => {
@@ -319,7 +300,6 @@ function buildDialogLifecycleActions(
         selectedIds: [],
       });
       await runScanRequest({
-        deps,
         get,
         set,
         seq,
@@ -338,7 +318,6 @@ function buildDialogLifecycleActions(
       const seq = nextScanSeq();
       set({ scope, report: null, importError: null, selectedIds: [] });
       await runScanRequest({
-        deps,
         get,
         set,
         seq,
@@ -418,14 +397,13 @@ function buildScanAndImportActions(
   | "importCandidateAsCopy"
   | "returnToList"
 > {
-  const { deps, get, set, nextScanSeq, getLatestSeq } = ctx;
+  const { get, set, nextScanSeq, getLatestSeq } = ctx;
   return {
     // Re-runs the first page scan for the active Provider instance and workspace scope.
     reload: async () => {
       if (get().importing || !get().selectedInstanceId) return;
       const seq = nextScanSeq();
       await runScanRequest({
-        deps,
         get,
         set,
         seq,
@@ -449,7 +427,6 @@ function buildScanAndImportActions(
       }
       const seq = nextScanSeq();
       await runScanRequest({
-        deps,
         get,
         set,
         seq,
@@ -470,7 +447,6 @@ function buildScanAndImportActions(
         scope: state.scope,
       });
       return runImportItems({
-        deps,
         get,
         set,
         items,
@@ -493,7 +469,6 @@ function buildScanAndImportActions(
         importAsCopy: true,
       };
       return runImportItems({
-        deps,
         get,
         set,
         items: [item],
@@ -510,15 +485,14 @@ function buildScanAndImportActions(
   };
 }
 
-// Creates an isolated Native Session Import dialog store with injectable transport and cache seams.
-export function createSessionImportDialogStore(
-  deps: SessionImportDialogDeps = defaultDeps,
-): UseBoundStore<StoreApi<SessionImportDialogState>> {
+// Creates an isolated Native Session Import dialog store backed by the shared desktop transport facade.
+export function createSessionImportDialogStore(): UseBoundStore<
+  StoreApi<SessionImportDialogState>
+> {
   let scanSeq = 0;
 
   return create<SessionImportDialogState>((set, get) => {
     const ctx: SessionImportStoreContext = {
-      deps,
       get,
       set,
       nextScanSeq: () => {

@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { exportDiagnosticBundle } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   AppDialogContent,
@@ -253,11 +252,7 @@ export function DiagnosticBundleDialog() {
   );
 
   const controller = useMemo(
-    () =>
-      createDiagnosticBundleController(
-        { exportBundle: exportDiagnosticBundle },
-        setDialogState,
-      ),
+    () => createDiagnosticBundleController(setDialogState),
     [],
   );
 

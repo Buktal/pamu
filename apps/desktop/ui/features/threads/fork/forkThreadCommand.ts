@@ -5,7 +5,6 @@
  */
 
 import type {
-  ForkThreadRequest,
   ForkThreadResult,
   ForkThreadTarget,
   Thread,
@@ -27,11 +26,6 @@ export interface ExecuteForkThreadParams {
   title?: string | null;
 }
 
-export interface ExecuteForkThreadDeps {
-  queryClient?: QueryClient;
-  forkThreadFn?: (request: ForkThreadRequest) => Promise<ForkThreadResult>;
-}
-
 // Inserts or updates a newly forked child thread at the head of the cached flat thread list.
 function upsertForkedThreadInCache(
   queryClient: QueryClient,
@@ -47,13 +41,10 @@ function upsertForkedThreadInCache(
 // Executes a native session fork, syncs TanStack Query state, switches to the child thread, and surfaces failures.
 export async function executeForkThread(
   params: ExecuteForkThreadParams,
-  deps?: ExecuteForkThreadDeps,
+  queryClient: QueryClient = appQueryClient,
 ): Promise<ForkThreadResult | null> {
-  const queryClient = deps?.queryClient ?? appQueryClient;
-  const invokeFork = deps?.forkThreadFn ?? forkThread;
-
   try {
-    const result = await invokeFork({
+    const result = await forkThread({
       sourceThreadId: params.sourceThreadId,
       upToTurnId: params.upToTurnId ?? null,
       target: params.target,

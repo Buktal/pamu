@@ -25,6 +25,7 @@ import {
   useWorkspaceCommandStore,
   WORKSPACES_QUERY_KEY,
 } from "@/features/workspace/workspaceCommands";
+import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import {
   getToastSnapshot,
   useDraftStore,
@@ -268,10 +269,10 @@ describe("workspaceCommands", () => {
       },
     });
 
-    const opened = await openWorkspaceWithPicker({
-      queryClient,
-      confirmWorkspaceTrust: async () => true,
-    });
+    const openPromise = openWorkspaceWithPicker({ queryClient });
+    await Promise.resolve();
+    useWorkspaceTrustStore.getState().respond(true);
+    const opened = await openPromise;
     expect(opened?.id).toBe("ws-3");
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-3");
 

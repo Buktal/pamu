@@ -3,12 +3,16 @@
  * slow-consumer `resyncRequired` re-attachment, drag resize throttling/dedup/flush/serialization,
  * exited scrollback preservation, clipboard/Ctrl+C/Ctrl+V key policies, and controlled link opening.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   TerminalSessionInfo,
   TerminalSnapshot,
   TerminalStreamEvent,
 } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import type { TerminalAttachmentHandle } from "@/agent/transport";
 import {
   evaluateTerminalKeyEvent,
@@ -17,9 +21,12 @@ import {
   type TerminalConnectionState,
   type TerminalTimerDriver,
   TerminalViewportController,
-  type TerminalViewportTransport,
   type XtermLike,
 } from "@/features/terminal/terminalViewportController";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 // Builds a deferred promise with external resolve/reject hooks for deterministic async tests.
 function createDeferred<T>() {
@@ -194,27 +201,28 @@ describe("TerminalViewportController", () => {
       truncated: false,
     };
 
-    const transport: TerminalViewportTransport = {
-      async attachTerminal(_terminalId, onEvent) {
-        listenerBox.pushEvent = onEvent;
-        onEvent({ type: "snapshot", snapshot });
-        return {
-          subscriptionId: "sub-1",
-          snapshot,
-          async detach() {},
-        };
+    installTestTransports({
+      agent: {
+        async attachTerminal(_terminalId, onEvent) {
+          listenerBox.pushEvent = onEvent;
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: "sub-1",
+            snapshot,
+            async detach() {},
+          };
+        },
+        async writeTerminal(params) {
+          writtenInputs.push(params);
+        },
+        async resizeTerminal() {
+          return snapshot.session;
+        },
       },
-      async writeTerminal(params) {
-        writtenInputs.push(params);
-      },
-      async resizeTerminal() {
-        return snapshot.session;
-      },
-    };
+    });
 
     const controller = new TerminalViewportController({
       term: fakeTerm.term,
-      transport,
     });
 
     await controller.attach("term-1");
@@ -262,35 +270,36 @@ describe("TerminalViewportController", () => {
       activeListener: ((event: TerminalStreamEvent) => void) | null;
     } = { activeListener: null };
 
-    const transport: TerminalViewportTransport = {
-      async attachTerminal(_terminalId, onEvent) {
-        attachCount += 1;
-        listenerBox.activeListener = onEvent;
-        const snapshot: TerminalSnapshot = {
-          session: makeSession(),
-          seq: attachCount * 10,
-          scrollback: `snapshot-${attachCount}`,
-          truncated: attachCount > 1,
-        };
-        onEvent({ type: "snapshot", snapshot });
-        const handle: TerminalAttachmentHandle = {
-          subscriptionId: `sub-${attachCount}`,
-          snapshot,
-          async detach() {
-            detachCount += 1;
-          },
-        };
-        return handle;
+    installTestTransports({
+      agent: {
+        async attachTerminal(_terminalId, onEvent) {
+          attachCount += 1;
+          listenerBox.activeListener = onEvent;
+          const snapshot: TerminalSnapshot = {
+            session: makeSession(),
+            seq: attachCount * 10,
+            scrollback: `snapshot-${attachCount}`,
+            truncated: attachCount > 1,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          const handle: TerminalAttachmentHandle = {
+            subscriptionId: `sub-${attachCount}`,
+            snapshot,
+            async detach() {
+              detachCount += 1;
+            },
+          };
+          return handle;
+        },
+        async writeTerminal() {},
+        async resizeTerminal() {
+          return makeSession();
+        },
       },
-      async writeTerminal() {},
-      async resizeTerminal() {
-        return makeSession();
-      },
-    };
+    });
 
     const controller = new TerminalViewportController({
       term: fakeTerm.term,
-      transport,
       onConnectionStateChange(state, detail) {
         states.push(state);
         if (detail?.droppedBytes !== undefined) {
@@ -331,33 +340,34 @@ describe("TerminalViewportController", () => {
       ReturnType<typeof createDeferred<TerminalSessionInfo>>
     > = [];
 
-    const transport: TerminalViewportTransport = {
-      async attachTerminal(_terminalId, onEvent) {
-        const snapshot: TerminalSnapshot = {
-          session: makeSession({ cols: 80, rows: 24 }),
-          seq: 1,
-          scrollback: "",
-          truncated: false,
-        };
-        onEvent({ type: "snapshot", snapshot });
-        return {
-          subscriptionId: "sub-resize",
-          snapshot,
-          async detach() {},
-        };
+    installTestTransports({
+      agent: {
+        async attachTerminal(_terminalId, onEvent) {
+          const snapshot: TerminalSnapshot = {
+            session: makeSession({ cols: 80, rows: 24 }),
+            seq: 1,
+            scrollback: "",
+            truncated: false,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: "sub-resize",
+            snapshot,
+            async detach() {},
+          };
+        },
+        async writeTerminal() {},
+        resizeTerminal(params) {
+          resizeCalls.push({ cols: params.cols, rows: params.rows });
+          const deferred = createDeferred<TerminalSessionInfo>();
+          deferreds.push(deferred);
+          return deferred.promise;
+        },
       },
-      async writeTerminal() {},
-      resizeTerminal(params) {
-        resizeCalls.push({ cols: params.cols, rows: params.rows });
-        const deferred = createDeferred<TerminalSessionInfo>();
-        deferreds.push(deferred);
-        return deferred.promise;
-      },
-    };
+    });
 
     const controller = new TerminalViewportController({
       term: fakeTerm.term,
-      transport,
       resizeThrottleMs: TERMINAL_RESIZE_THROTTLE_MS,
       timers: timers.driver,
     });
@@ -410,31 +420,32 @@ describe("TerminalViewportController", () => {
     let fitCallCount = 0;
     let currentDims = { cols: 80, rows: 24 };
 
-    const transport: TerminalViewportTransport = {
-      async attachTerminal(_terminalId, onEvent) {
-        const snapshot: TerminalSnapshot = {
-          session: makeSession({ cols: 80, rows: 24 }),
-          seq: 1,
-          scrollback: "",
-          truncated: false,
-        };
-        onEvent({ type: "snapshot", snapshot });
-        return {
-          subscriptionId: "sub-fit",
-          snapshot,
-          async detach() {},
-        };
+    installTestTransports({
+      agent: {
+        async attachTerminal(_terminalId, onEvent) {
+          const snapshot: TerminalSnapshot = {
+            session: makeSession({ cols: 80, rows: 24 }),
+            seq: 1,
+            scrollback: "",
+            truncated: false,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: "sub-fit",
+            snapshot,
+            async detach() {},
+          };
+        },
+        async writeTerminal() {},
+        async resizeTerminal(params) {
+          resizeCalls.push({ cols: params.cols, rows: params.rows });
+          return makeSession({ cols: params.cols, rows: params.rows });
+        },
       },
-      async writeTerminal() {},
-      async resizeTerminal(params) {
-        resizeCalls.push({ cols: params.cols, rows: params.rows });
-        return makeSession({ cols: params.cols, rows: params.rows });
-      },
-    };
+    });
 
     const controller = new TerminalViewportController({
       term: fakeTerm.term,
-      transport,
       fit: () => {
         fitCallCount += 1;
         return { ...currentDims };
@@ -487,33 +498,34 @@ describe("TerminalViewportController", () => {
       pushEvent: ((event: TerminalStreamEvent) => void) | null;
     } = { pushEvent: null };
 
-    const transport: TerminalViewportTransport = {
-      async attachTerminal(_terminalId, onEvent) {
-        listenerBox.pushEvent = onEvent;
-        const snapshot: TerminalSnapshot = {
-          session: makeSession(),
-          seq: 1,
-          scrollback: "test failed: assertion error\r\n",
-          truncated: false,
-        };
-        onEvent({ type: "snapshot", snapshot });
-        return {
-          subscriptionId: "sub-exit",
-          snapshot,
-          async detach() {},
-        };
+    installTestTransports({
+      agent: {
+        async attachTerminal(_terminalId, onEvent) {
+          listenerBox.pushEvent = onEvent;
+          const snapshot: TerminalSnapshot = {
+            session: makeSession(),
+            seq: 1,
+            scrollback: "test failed: assertion error\r\n",
+            truncated: false,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: "sub-exit",
+            snapshot,
+            async detach() {},
+          };
+        },
+        async writeTerminal(params) {
+          writtenInputs.push(params.data);
+        },
+        async resizeTerminal() {
+          return makeSession();
+        },
       },
-      async writeTerminal(params) {
-        writtenInputs.push(params.data);
-      },
-      async resizeTerminal() {
-        return makeSession();
-      },
-    };
+    });
 
     const controller = new TerminalViewportController({
       term: fakeTerm.term,
-      transport,
       onSessionChange: (session) => sessionUpdates.push(session),
     });
 
@@ -627,32 +639,33 @@ describe("TerminalViewportController", () => {
       deferred: ReturnType<typeof createDeferred<TerminalSessionInfo>>;
     }> = [];
 
-    const transport: TerminalViewportTransport = {
-      async attachTerminal(terminalId, onEvent) {
-        const snapshot: TerminalSnapshot = {
-          session: makeSession({ terminalId }),
-          seq: 1,
-          scrollback: "",
-          truncated: false,
-        };
-        onEvent({ type: "snapshot", snapshot });
-        return {
-          subscriptionId: `sub-${terminalId}`,
-          snapshot,
-          async detach() {},
-        };
+    installTestTransports({
+      agent: {
+        async attachTerminal(terminalId, onEvent) {
+          const snapshot: TerminalSnapshot = {
+            session: makeSession({ terminalId }),
+            seq: 1,
+            scrollback: "",
+            truncated: false,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: `sub-${terminalId}`,
+            snapshot,
+            async detach() {},
+          };
+        },
+        async writeTerminal() {},
+        resizeTerminal({ terminalId, cols, rows }) {
+          const deferred = createDeferred<TerminalSessionInfo>();
+          pendingResizes.push({ terminalId, cols, rows, deferred });
+          return deferred.promise;
+        },
       },
-      async writeTerminal() {},
-      resizeTerminal({ terminalId, cols, rows }) {
-        const deferred = createDeferred<TerminalSessionInfo>();
-        pendingResizes.push({ terminalId, cols, rows, deferred });
-        return deferred.promise;
-      },
-    };
+    });
 
     const controller = new TerminalViewportController({
       term: fakeTerm.term,
-      transport,
       timers: timers.driver,
     });
 

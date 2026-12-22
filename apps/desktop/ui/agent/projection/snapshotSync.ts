@@ -8,12 +8,13 @@ import type {
   ThreadSnapshot,
   TurnItemDetail,
 } from "@pamu/contracts";
-import type { ThreadSubscriptionHandle } from "@/agent/client";
-import { extractErrorMessage } from "@/i18n";
 import {
-  buildProjectionEntry,
-  type ProjectionHistoryTransport,
-} from "./historyActions";
+  fetchThreadSnapshot,
+  getTurnItemDetail,
+  type ThreadSubscriptionHandle,
+} from "@/agent/client";
+import { extractErrorMessage } from "@/i18n";
+import { buildProjectionEntry } from "./historyActions";
 import {
   applyStreamMessage,
   changeAffectsThreadMetadata,
@@ -30,18 +31,6 @@ import {
   type StreamEventMessage,
 } from "./streamBatcher";
 
-export interface ThreadStreamTransport extends ProjectionHistoryTransport {
-  subscribeThread: (
-    threadId: string,
-    onMessage: (message: StreamMessage) => void,
-  ) => Promise<ThreadSubscriptionHandle>;
-  getTurnItemDetail: (params: {
-    threadId: string;
-    turnId: string;
-    itemId: string;
-  }) => Promise<TurnItemDetail>;
-}
-
 export interface ProjectionStoreSession {
   generation: number;
   activeHandle: ThreadSubscriptionHandle | null;
@@ -56,7 +45,6 @@ export interface ProjectionStoreSession {
 }
 
 export interface ProjectionStreamContext {
-  transport: ThreadStreamTransport;
   session: ProjectionStoreSession;
   deltaBatcher: StreamDeltaBatcher;
   getProjection: (threadId: string) => ThreadProjection | undefined;
@@ -155,14 +143,14 @@ export async function fetchAndCommitMonotonicSnapshot(
     ctx.session.generation === expectedGen &&
     (options?.shouldCommit?.() ?? true);
 
-  let fetched = await ctx.transport.fetchThreadSnapshot(threadId);
+  let fetched = await fetchThreadSnapshot(threadId);
   if (!canCommit()) return null;
 
   flushPendingStreamDeltas(ctx, threadId);
   let prevProjection = ctx.getProjection(threadId);
   let current = prevProjection?.snapshot ?? null;
   if (options?.resetToLatest && current !== null && current.seq > fetched.seq) {
-    fetched = await ctx.transport.fetchThreadSnapshot(threadId);
+    fetched = await fetchThreadSnapshot(threadId);
     if (!canCommit()) return null;
     flushPendingStreamDeltas(ctx, threadId);
     prevProjection = ctx.getProjection(threadId);
@@ -467,7 +455,7 @@ export async function loadCachedTurnItemDetail(
   });
 
   try {
-    const detail = await ctx.transport.getTurnItemDetail({
+    const detail = await getTurnItemDetail({
       threadId,
       turnId,
       itemId,

@@ -9,13 +9,13 @@ import {
   type WorkspaceDirectoryListing,
 } from "@pamu/contracts";
 import {
+  type ExecutionRootTarget,
   type GitFileStatusKind,
   getAncestorDirs,
   getParentRelativeDir,
   joinWorkspaceAbsolutePath,
   normalizeRelativePath,
-} from "@/features/workspace/workspacePath";
-import type { ExecutionRootTarget } from "@/lib/executionRoot";
+} from "@/lib/executionRoot";
 
 export {
   type GitFileStatusKind,

@@ -3,7 +3,7 @@
  * Verifies snapshot replacement, strict seq continuity, structured TurnItem/plan/failure events,
  * on-demand item detail caching, gap recovery, 20-thread LRU eviction, and active subscription lifecycle.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   type ExecutionPlan,
   type HistoryPageDirection,
@@ -17,6 +17,10 @@ import {
   type TurnStatus,
 } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   appendHistoryPage,
   applyStreamDeltaBatch,
   applyStreamMessage,
@@ -27,9 +31,12 @@ import {
   providerNoticeKey,
   reconcileIncomingSnapshot,
   type StreamFrameScheduler,
-  type ThreadStreamTransport,
   turnItemDetailKey,
 } from "@/agent/projection";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 // Builds a minimal deterministic ThreadSnapshot fixture for projection tests.
 function makeSnapshot(
@@ -150,73 +157,74 @@ function createFakeTransport() {
   let failNextSubscribe: Error | null = null;
   let failNextDetail: Error | null = null;
 
-  const transport: ThreadStreamTransport = {
-    async subscribeThread(threadId, onMessage) {
-      subscribeCalls.push(threadId);
-      if (failNextSubscribe) {
-        const error = failNextSubscribe;
-        failNextSubscribe = null;
-        throw error;
-      }
-      listeners.set(threadId, onMessage);
-      const initial = snapshots.get(threadId);
-      if (initial) {
-        onMessage({ type: "snapshot", snapshot: initial });
-      }
-      return {
-        subscriptionId: `sub-${subscribeCalls.length}`,
-        async unsubscribe() {
-          unsubscribeCalls.push(threadId);
-          if (listeners.get(threadId) === onMessage) {
-            listeners.delete(threadId);
-          }
-        },
-      };
+  installTestTransports({
+    agent: {
+      async subscribeThread(threadId, onMessage) {
+        subscribeCalls.push(threadId);
+        if (failNextSubscribe) {
+          const error = failNextSubscribe;
+          failNextSubscribe = null;
+          throw error;
+        }
+        listeners.set(threadId, onMessage);
+        const initial = snapshots.get(threadId);
+        if (initial) {
+          onMessage({ type: "snapshot", snapshot: initial });
+        }
+        return {
+          subscriptionId: `sub-${subscribeCalls.length}`,
+          async unsubscribe() {
+            unsubscribeCalls.push(threadId);
+            if (listeners.get(threadId) === onMessage) {
+              listeners.delete(threadId);
+            }
+          },
+        };
+      },
+      async fetchThreadSnapshot(threadId) {
+        snapshotCalls.push(threadId);
+        const found = snapshots.get(threadId);
+        if (!found) {
+          throw new Error(`Missing snapshot for ${threadId}`);
+        }
+        return found;
+      },
+      async getThreadHistoryPage(params) {
+        historyPageCalls.push(params);
+        const key = `${params.threadId}:${params.direction ?? "older"}:${params.cursor}`;
+        const found = historyPages.get(key);
+        if (!found) {
+          throw new Error(`Missing history page for ${key}`);
+        }
+        return found;
+      },
+      async getThreadHistoryAroundTurn(params) {
+        anchorCalls.push(params);
+        const key = `${params.threadId}:${params.turnId}`;
+        const found = anchorPages.get(key);
+        if (!found) {
+          throw new Error(`Missing anchor page for ${key}`);
+        }
+        return found;
+      },
+      async getTurnItemDetail(params) {
+        detailCalls.push(params);
+        if (failNextDetail) {
+          const error = failNextDetail;
+          failNextDetail = null;
+          throw error;
+        }
+        const key = `${params.threadId}:${params.turnId}:${params.itemId}`;
+        const found = itemDetails.get(key);
+        if (!found) {
+          throw new Error(`Missing detail for ${key}`);
+        }
+        return found;
+      },
     },
-    async fetchThreadSnapshot(threadId) {
-      snapshotCalls.push(threadId);
-      const found = snapshots.get(threadId);
-      if (!found) {
-        throw new Error(`Missing snapshot for ${threadId}`);
-      }
-      return found;
-    },
-    async getThreadHistoryPage(params) {
-      historyPageCalls.push(params);
-      const key = `${params.threadId}:${params.direction ?? "older"}:${params.cursor}`;
-      const found = historyPages.get(key);
-      if (!found) {
-        throw new Error(`Missing history page for ${key}`);
-      }
-      return found;
-    },
-    async getThreadHistoryAroundTurn(params) {
-      anchorCalls.push(params);
-      const key = `${params.threadId}:${params.turnId}`;
-      const found = anchorPages.get(key);
-      if (!found) {
-        throw new Error(`Missing anchor page for ${key}`);
-      }
-      return found;
-    },
-    async getTurnItemDetail(params) {
-      detailCalls.push(params);
-      if (failNextDetail) {
-        const error = failNextDetail;
-        failNextDetail = null;
-        throw error;
-      }
-      const key = `${params.threadId}:${params.turnId}:${params.itemId}`;
-      const found = itemDetails.get(key);
-      if (!found) {
-        throw new Error(`Missing detail for ${key}`);
-      }
-      return found;
-    },
-  };
+  });
 
   return {
-    transport,
     subscribeCalls,
     unsubscribeCalls,
     snapshotCalls,
@@ -621,7 +629,7 @@ describe("ThreadProjectionStore", () => {
     const fake = createFakeTransport();
     fake.snapshots.set("t1", makeSnapshot("t1", 1, [makeTurn("u1", "hi")]));
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
     expect(store.getState().projections.t1?.status).toBe("live");
 
@@ -671,7 +679,7 @@ describe("ThreadProjectionStore", () => {
   test("handles backend lag recovery snapshot replacement seamlessly", async () => {
     const fake = createFakeTransport();
     fake.snapshots.set("t1", makeSnapshot("t1", 1, [makeTurn("u1", "hi")]));
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
 
     // Simulate Rust IPC pushing a fresh snapshot after broadcast::RecvError::Lagged.
@@ -708,7 +716,7 @@ describe("ThreadProjectionStore", () => {
     };
     fake.itemDetails.set("t1:u1:tool-1", fullDetail);
 
-    const store = createThreadProjectionStore(fake.transport, 20, 2);
+    const store = createThreadProjectionStore(20, 2);
     await store.getState().activateThread("t1");
 
     // First attempt fails -> error recorded, retry succeeds and caches.
@@ -797,7 +805,7 @@ describe("ThreadProjectionStore", () => {
       truncated: false,
     });
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t-1");
     await store.getState().loadTurnItemDetail("t-1", "u-1", "tool-1");
     expect(
@@ -830,7 +838,7 @@ describe("ThreadProjectionStore", () => {
     fake.snapshots.set("t1", makeSnapshot("t1", 2));
     fake.failNext(new Error("Runtime unavailable"));
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
     expect(store.getState().projections.t1?.status).toBe("error");
     expect(store.getState().projections.t1?.error).toContain(
@@ -847,43 +855,45 @@ describe("ThreadProjectionStore", () => {
     let fetchCount = 0;
     const listeners = new Map<string, (message: StreamMessage) => void>();
 
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        listeners.set(threadId, onMessage);
-        onMessage({
-          type: "snapshot",
-          snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
-        });
-        return {
-          subscriptionId: "sub-1",
-          async unsubscribe() {
-            listeners.delete(threadId);
-          },
-        };
-      },
-      async fetchThreadSnapshot(threadId) {
-        fetchCount += 1;
-        if (fetchCount === 1) {
-          return new Promise<ThreadSnapshot>((resolve) => {
-            firstFetch.resolve = resolve;
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          listeners.set(threadId, onMessage);
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
           });
-        }
-        return makeSnapshot(threadId, 8, [
-          makeTurn("u1", "hi", "done", "completed"),
-        ]);
+          return {
+            subscriptionId: "sub-1",
+            async unsubscribe() {
+              listeners.delete(threadId);
+            },
+          };
+        },
+        async fetchThreadSnapshot(threadId) {
+          fetchCount += 1;
+          if (fetchCount === 1) {
+            return new Promise<ThreadSnapshot>((resolve) => {
+              firstFetch.resolve = resolve;
+            });
+          }
+          return makeSnapshot(threadId, 8, [
+            makeTurn("u1", "hi", "done", "completed"),
+          ]);
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn() {
+          throw new Error("unused");
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn() {
-        throw new Error("unused");
-      },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
 
     // Trigger first gap at seq 4, then push a higher trailing event at seq 8 while recovery is in flight.
@@ -928,37 +938,39 @@ describe("ThreadProjectionStore", () => {
     const pendingFetch: { resolve?: (snap: ThreadSnapshot) => void } = {};
     const listeners = new Map<string, (message: StreamMessage) => void>();
 
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        listeners.set(threadId, onMessage);
-        onMessage({
-          type: "snapshot",
-          snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
-        });
-        return {
-          subscriptionId: "sub-1",
-          async unsubscribe() {
-            listeners.delete(threadId);
-          },
-        };
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          listeners.set(threadId, onMessage);
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
+          });
+          return {
+            subscriptionId: "sub-1",
+            async unsubscribe() {
+              listeners.delete(threadId);
+            },
+          };
+        },
+        async fetchThreadSnapshot() {
+          return new Promise<ThreadSnapshot>((resolve) => {
+            pendingFetch.resolve = resolve;
+          });
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn() {
+          throw new Error("unused");
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async fetchThreadSnapshot() {
-        return new Promise<ThreadSnapshot>((resolve) => {
-          pendingFetch.resolve = resolve;
-        });
-      },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn() {
-        throw new Error("unused");
-      },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
 
     // Trigger gap recovery.
@@ -998,44 +1010,48 @@ describe("ThreadProjectionStore", () => {
     let fetchedSnapshot = makeSnapshot("t1", 3, [
       makeTurn("u1", "hi", "", "interrupted"),
     ]);
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        onMessage({
-          type: "snapshot",
-          snapshot: {
-            ...makeSnapshot(threadId, 2, [makeTurn("u1", "hi", "", "running")]),
-            requests: [
-              {
-                id: "req-stale",
-                turnId: "u1",
-                kind: "approval",
-                title: "Bash",
-                detail: "{}",
-                options: [{ id: "allow", label: "Allow", description: null }],
-              },
-            ],
-          },
-        });
-        return {
-          subscriptionId: "sub-sync",
-          async unsubscribe() {},
-        };
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          onMessage({
+            type: "snapshot",
+            snapshot: {
+              ...makeSnapshot(threadId, 2, [
+                makeTurn("u1", "hi", "", "running"),
+              ]),
+              requests: [
+                {
+                  id: "req-stale",
+                  turnId: "u1",
+                  kind: "approval",
+                  title: "Bash",
+                  detail: "{}",
+                  options: [{ id: "allow", label: "Allow", description: null }],
+                },
+              ],
+            },
+          });
+          return {
+            subscriptionId: "sub-sync",
+            async unsubscribe() {},
+          };
+        },
+        async fetchThreadSnapshot() {
+          return fetchedSnapshot;
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn() {
+          throw new Error("unused");
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async fetchThreadSnapshot() {
-        return fetchedSnapshot;
-      },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn() {
-        throw new Error("unused");
-      },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
     expect(store.getState().projections.t1?.snapshot?.requests).toHaveLength(1);
 
@@ -1054,7 +1070,7 @@ describe("ThreadProjectionStore", () => {
     fake.snapshots.set("t1", makeSnapshot("t1", 2, [makeTurn("u1", "hi")]));
     fake.snapshots.set("t2", makeSnapshot("t2", 1, [makeTurn("u2", "keep")]));
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t2");
     await store.getState().activateThread("t1");
     expect(store.getState().activeThreadId).toBe("t1");
@@ -1097,7 +1113,7 @@ describe("ThreadProjectionStore", () => {
       anchorTurnId: null,
     });
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t-paged");
     expect(
       store.getState().projections["t-paged"]?.snapshot?.turns.map((t) => t.id),
@@ -1186,7 +1202,7 @@ describe("ThreadProjectionStore", () => {
       anchorTurnId: null,
     });
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t-anchor");
 
     const ok = await store
@@ -1285,7 +1301,7 @@ describe("ThreadProjectionStore", () => {
     );
     fake.snapshots.set("t-repeat", makeSnapshot("t-repeat", 5, turns));
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t-repeat");
     expect(store.getState().projections["t-repeat"]?.anchorNonce).toBe(0);
 
@@ -1420,50 +1436,55 @@ describe("ThreadProjectionStore", () => {
 describe("ThreadProjectionStore recovery and history concurrency guards", () => {
   test("jumpToLatestHistory performs one follow-up fetch when first response lags current detached seq and still resets detached tail if both fetches lag", async () => {
     let fetchAttempt = 0;
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        onMessage({
-          type: "snapshot",
-          snapshot: makeSnapshot(
-            threadId,
-            5,
-            [makeTurn("u-live", "latest")],
-            null,
-            null,
-            { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
-          ),
-        });
-        return { subscriptionId: "sub-1", async unsubscribe() {} };
+    let fetchOverride: ((threadId: string) => Promise<ThreadSnapshot>) | null =
+      null;
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(
+              threadId,
+              5,
+              [makeTurn("u-live", "latest")],
+              null,
+              null,
+              { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
+            ),
+          });
+          return { subscriptionId: "sub-1", async unsubscribe() {} };
+        },
+        async fetchThreadSnapshot(threadId) {
+          if (fetchOverride) return fetchOverride(threadId);
+          fetchAttempt += 1;
+          if (fetchAttempt === 1) {
+            return makeSnapshot(threadId, 3, [makeTurn("u-stale", "stale")]);
+          }
+          return makeSnapshot(threadId, 8, [makeTurn("u-latest", "latest")]);
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn(params) {
+          return {
+            threadId: params.threadId,
+            seq: 5,
+            turns: [makeTurn("u-old", "old", "1", "completed")],
+            olderCursor: null,
+            hasMoreHistory: false,
+            newerCursor: "c-next",
+            hasNewerHistory: true,
+            totalTurnCount: 10,
+            anchorTurnId: "u-old",
+          };
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async fetchThreadSnapshot(threadId) {
-        fetchAttempt += 1;
-        if (fetchAttempt === 1) {
-          return makeSnapshot(threadId, 3, [makeTurn("u-stale", "stale")]);
-        }
-        return makeSnapshot(threadId, 8, [makeTurn("u-latest", "latest")]);
-      },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn(params) {
-        return {
-          threadId: params.threadId,
-          seq: 5,
-          turns: [makeTurn("u-old", "old", "1", "completed")],
-          olderCursor: null,
-          hasMoreHistory: false,
-          newerCursor: "c-next",
-          hasNewerHistory: true,
-          totalTurnCount: 10,
-          anchorTurnId: "u-old",
-        };
-      },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
     await store.getState().loadHistoryAroundTurn("t1", "u-old");
     expect(store.getState().projections.t1?.hasNewerHistory).toBe(true);
@@ -1481,13 +1502,12 @@ describe("ThreadProjectionStore recovery and history concurrency guards", () => 
     await store.getState().loadHistoryAroundTurn("t1", "u-old");
     expect(store.getState().projections.t1?.hasNewerHistory).toBe(true);
     fetchAttempt = 0;
-    const prevSnapshotFetch = transport.fetchThreadSnapshot;
-    transport.fetchThreadSnapshot = async (threadId) => {
+    fetchOverride = async (threadId) => {
       fetchAttempt += 1;
       return makeSnapshot(threadId, 4, [makeTurn("u-reset", "reset")]);
     };
     await store.getState().jumpToLatestHistory("t1");
-    transport.fetchThreadSnapshot = prevSnapshotFetch;
+    fetchOverride = null;
     const resetEntry = store.getState().projections.t1;
     expect(fetchAttempt).toBe(2);
     expect(resetEntry?.snapshot?.seq).toBe(4);
@@ -1499,36 +1519,38 @@ describe("ThreadProjectionStore recovery and history concurrency guards", () => 
     let fetchCount = 0;
     const listeners = new Map<string, (message: StreamMessage) => void>();
 
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        listeners.set(threadId, onMessage);
-        onMessage({
-          type: "snapshot",
-          snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
-        });
-        return {
-          subscriptionId: "sub-1",
-          async unsubscribe() {
-            listeners.delete(threadId);
-          },
-        };
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          listeners.set(threadId, onMessage);
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
+          });
+          return {
+            subscriptionId: "sub-1",
+            async unsubscribe() {
+              listeners.delete(threadId);
+            },
+          };
+        },
+        async fetchThreadSnapshot(threadId) {
+          fetchCount += 1;
+          return makeSnapshot(threadId, 2, [makeTurn("u1", "hi")]);
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn() {
+          throw new Error("unused");
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async fetchThreadSnapshot(threadId) {
-        fetchCount += 1;
-        return makeSnapshot(threadId, 2, [makeTurn("u1", "hi")]);
-      },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn() {
-        throw new Error("unused");
-      },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
 
     // Emit gap far ahead of the lagging snapshot endpoint (seq 2 < 20).
@@ -1557,52 +1579,54 @@ describe("ThreadProjectionStore recovery and history concurrency guards", () => 
     let resolveSlowAnchor: ((page: ThreadHistoryPage) => void) | undefined;
     let anchorCallCount = 0;
 
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        onMessage({
-          type: "snapshot",
-          snapshot: makeSnapshot(
-            threadId,
-            1,
-            [makeTurn("u-live", "live")],
-            null,
-            null,
-            { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
-          ),
-        });
-        return { subscriptionId: "sub-1", async unsubscribe() {} };
-      },
-      async fetchThreadSnapshot(threadId) {
-        return makeSnapshot(threadId, 2, [makeTurn("u-newest", "newest")]);
-      },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn(params) {
-        anchorCallCount += 1;
-        if (anchorCallCount === 1) {
-          return new Promise<ThreadHistoryPage>((resolve) => {
-            resolveSlowAnchor = resolve;
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(
+              threadId,
+              1,
+              [makeTurn("u-live", "live")],
+              null,
+              null,
+              { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
+            ),
           });
-        }
-        return {
-          threadId: params.threadId,
-          seq: 2,
-          turns: [makeTurn(params.turnId, "newer-anchor")],
-          olderCursor: null,
-          hasMoreHistory: false,
-          newerCursor: "c-newer",
-          hasNewerHistory: true,
-          totalTurnCount: 10,
-          anchorTurnId: params.turnId,
-        };
+          return { subscriptionId: "sub-1", async unsubscribe() {} };
+        },
+        async fetchThreadSnapshot(threadId) {
+          return makeSnapshot(threadId, 2, [makeTurn("u-newest", "newest")]);
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn(params) {
+          anchorCallCount += 1;
+          if (anchorCallCount === 1) {
+            return new Promise<ThreadHistoryPage>((resolve) => {
+              resolveSlowAnchor = resolve;
+            });
+          }
+          return {
+            threadId: params.threadId,
+            seq: 2,
+            turns: [makeTurn(params.turnId, "newer-anchor")],
+            olderCursor: null,
+            hasMoreHistory: false,
+            newerCursor: "c-newer",
+            hasNewerHistory: true,
+            totalTurnCount: 10,
+            anchorTurnId: params.turnId,
+          };
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
 
     const stalePromise = store
@@ -1653,60 +1677,62 @@ describe("ThreadProjectionStore recovery and history concurrency guards", () => 
     const fetchResolvers: Array<(snap: ThreadSnapshot) => void> = [];
     let fetchCount = 0;
 
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        onMessage({
-          type: "snapshot",
-          snapshot:
-            threadId === "t1"
-              ? makeSnapshot(
-                  threadId,
-                  5,
-                  [makeTurn("u-live", "live")],
-                  null,
-                  null,
-                  {
-                    olderCursor: "c0",
-                    hasMoreHistory: true,
-                    totalTurnCount: 10,
-                  },
-                )
-              : makeSnapshot(threadId, 2, [makeTurn("u-t2", "t2")]),
-        });
-        return { subscriptionId: `sub-${threadId}`, async unsubscribe() {} };
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          onMessage({
+            type: "snapshot",
+            snapshot:
+              threadId === "t1"
+                ? makeSnapshot(
+                    threadId,
+                    5,
+                    [makeTurn("u-live", "live")],
+                    null,
+                    null,
+                    {
+                      olderCursor: "c0",
+                      hasMoreHistory: true,
+                      totalTurnCount: 10,
+                    },
+                  )
+                : makeSnapshot(threadId, 2, [makeTurn("u-t2", "t2")]),
+          });
+          return { subscriptionId: `sub-${threadId}`, async unsubscribe() {} };
+        },
+        async fetchThreadSnapshot() {
+          fetchCount += 1;
+          return new Promise<ThreadSnapshot>((resolve) => {
+            fetchResolvers.push(resolve);
+          });
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn(params) {
+          return {
+            threadId: params.threadId,
+            seq: 5,
+            turns: [
+              makeTurn(params.turnId, "anchored"),
+              makeTurn("u-cached", "cached"),
+            ],
+            olderCursor: null,
+            hasMoreHistory: false,
+            newerCursor: "c-newer",
+            hasNewerHistory: true,
+            totalTurnCount: 10,
+            anchorTurnId: params.turnId,
+          };
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async fetchThreadSnapshot() {
-        fetchCount += 1;
-        return new Promise<ThreadSnapshot>((resolve) => {
-          fetchResolvers.push(resolve);
-        });
-      },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn(params) {
-        return {
-          threadId: params.threadId,
-          seq: 5,
-          turns: [
-            makeTurn(params.turnId, "anchored"),
-            makeTurn("u-cached", "cached"),
-          ],
-          olderCursor: null,
-          hasMoreHistory: false,
-          newerCursor: "c-newer",
-          hasNewerHistory: true,
-          totalTurnCount: 10,
-          anchorTurnId: params.turnId,
-        };
-      },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
     // Case 1: slow jumpToLatestHistory is superseded by async loadHistoryAroundTurn.
-    const store = createThreadProjectionStore(transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("t1");
     await store.getState().loadHistoryAroundTurn("t1", "u-initial");
 
@@ -1774,41 +1800,43 @@ describe("ThreadProjectionStore recovery and history concurrency guards", () => 
     const anchorResolvers: Array<(page: ThreadHistoryPage) => void> = [];
     const listeners = new Map<string, (message: StreamMessage) => void>();
 
-    const transport: ThreadStreamTransport = {
-      async subscribeThread(threadId, onMessage) {
-        listeners.set(threadId, onMessage);
-        onMessage({
-          type: "snapshot",
-          snapshot: makeSnapshot(
-            threadId,
-            5,
-            [makeTurn("u-live", "live", "A", "running")],
-            null,
-            null,
-            { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
-          ),
-        });
-        return { subscriptionId: "sub-race", async unsubscribe() {} };
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          listeners.set(threadId, onMessage);
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(
+              threadId,
+              5,
+              [makeTurn("u-live", "live", "A", "running")],
+              null,
+              null,
+              { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
+            ),
+          });
+          return { subscriptionId: "sub-race", async unsubscribe() {} };
+        },
+        async fetchThreadSnapshot() {
+          return new Promise<ThreadSnapshot>((resolve, reject) => {
+            fetchResolvers.push({ resolve, reject });
+          });
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn() {
+          return new Promise<ThreadHistoryPage>((resolve) => {
+            anchorResolvers.push(resolve);
+          });
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
       },
-      async fetchThreadSnapshot() {
-        return new Promise<ThreadSnapshot>((resolve, reject) => {
-          fetchResolvers.push({ resolve, reject });
-        });
-      },
-      async getThreadHistoryPage() {
-        throw new Error("unused");
-      },
-      async getThreadHistoryAroundTurn() {
-        return new Promise<ThreadHistoryPage>((resolve) => {
-          anchorResolvers.push(resolve);
-        });
-      },
-      async getTurnItemDetail() {
-        throw new Error("unused");
-      },
-    };
+    });
 
-    const store = createThreadProjectionStore(transport, undefined, undefined, {
+    const store = createThreadProjectionStore(undefined, undefined, {
       frameScheduler: manual.scheduler,
     });
     await store.getState().activateThread("t1");
@@ -2179,14 +2207,9 @@ describe("Streaming delta batching and frame coalescing", () => {
       ]),
     );
 
-    const store = createThreadProjectionStore(
-      fake.transport,
-      undefined,
-      undefined,
-      {
-        frameScheduler: manual.scheduler,
-      },
-    );
+    const store = createThreadProjectionStore(undefined, undefined, {
+      frameScheduler: manual.scheduler,
+    });
     await store.getState().activateThread("t-fast");
 
     let notifyCount = 0;
@@ -2277,14 +2300,9 @@ describe("Streaming delta batching and frame coalescing", () => {
       makeSnapshot("t-flush", 1, [makeTurn("u1", "Run tool", "", "running")]),
     );
 
-    const store = createThreadProjectionStore(
-      fake.transport,
-      undefined,
-      undefined,
-      {
-        frameScheduler: manual.scheduler,
-      },
-    );
+    const store = createThreadProjectionStore(undefined, undefined, {
+      frameScheduler: manual.scheduler,
+    });
     await store.getState().activateThread("t-flush");
 
     let notifyCount = 0;
@@ -2391,14 +2409,9 @@ describe("Streaming delta batching and frame coalescing", () => {
       makeSnapshot("t-2", 1, [makeTurn("u2", "other", "done", "completed")]),
     );
 
-    const store = createThreadProjectionStore(
-      fake.transport,
-      undefined,
-      undefined,
-      {
-        frameScheduler: manual.scheduler,
-      },
-    );
+    const store = createThreadProjectionStore(undefined, undefined, {
+      frameScheduler: manual.scheduler,
+    });
     await store.getState().activateThread("t-1");
 
     fake.push("t-1", {
@@ -2479,12 +2492,9 @@ describe("Streaming delta batching and frame coalescing", () => {
       makeSnapshot("t-cap", 1, [makeTurn("u1", "Stream flood", "", "running")]),
     );
 
-    const store = createThreadProjectionStore(
-      fake.transport,
-      undefined,
-      undefined,
-      { frameScheduler: manual.scheduler },
-    );
+    const store = createThreadProjectionStore(undefined, undefined, {
+      frameScheduler: manual.scheduler,
+    });
     await store.getState().activateThread("t-cap");
 
     let notifyCount = 0;

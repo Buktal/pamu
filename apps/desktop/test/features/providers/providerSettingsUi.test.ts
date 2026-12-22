@@ -50,11 +50,13 @@ import { shouldShowAcpAuthPanel } from "@/features/providers";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
   compileCreateInstanceInput,
-  compileUpdateInstanceInput,
   createInstanceFormDraft,
+  validateAddInstanceDraft,
+} from "@/features/providers/config/providerFieldSchema";
+import {
+  compileUpdateInstanceInput,
   isInstanceDraftDirty,
   persistDraftBeforeAction,
-  validateAddInstanceDraft,
 } from "@/features/providers/config/providerFormModel";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialogBody } from "@/features/providers/dialogs/DeleteProviderInstanceDialog";

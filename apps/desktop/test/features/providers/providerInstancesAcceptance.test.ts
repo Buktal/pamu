@@ -32,7 +32,7 @@ import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigFo
 import {
   compileCreateInstanceInput,
   createInstanceFormDraft,
-} from "@/features/providers/config/providerFormModel";
+} from "@/features/providers/config/providerFieldSchema";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import {
   ALL_PROVIDER_IDS,

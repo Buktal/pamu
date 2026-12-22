@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { getTerminalShellInfo, pickTerminalShell } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   FieldContent,
@@ -240,17 +239,7 @@ export function TerminalShellSettingRowView({
 export function TerminalShellSettingRow() {
   const savedShell = useSettingsStore((state) => state.settings.terminalShell);
 
-  const controller = useMemo(
-    () =>
-      createTerminalShellSettingController({
-        getSavedShell: () => useSettingsStore.getState().settings.terminalShell,
-        saveShell: (shell) =>
-          useSettingsStore.getState().setTerminalShell(shell),
-        getTerminalShellInfo,
-        pickTerminalShell,
-      }),
-    [],
-  );
+  const controller = useMemo(() => createTerminalShellSettingController(), []);
 
   const state = useSyncExternalStore(
     controller.subscribe,

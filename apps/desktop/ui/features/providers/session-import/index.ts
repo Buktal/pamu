@@ -12,7 +12,6 @@ export { NativeSessionImportReportView } from "./NativeSessionImportReportView";
 export {
   createSessionImportDialogStore,
   openNativeSessionImportDialog,
-  type SessionImportDialogDeps,
   useSessionImportDialogStore,
 } from "./sessionImportDialogStore";
 export {

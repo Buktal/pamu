@@ -55,9 +55,8 @@ export const WORKSPACES_QUERY_KEY = ["workspaces"] as const;
 export const THREADS_QUERY_KEY = ["threads"] as const;
 export const ARCHIVED_THREADS_QUERY_KEY = ["archived-threads"] as const;
 
-export interface WorkspaceCommandDeps {
+export interface WorkspaceCommandOptions {
   queryClient?: QueryClient;
-  confirmWorkspaceTrust?: (path: string) => Promise<boolean>;
 }
 
 export interface CreateWorkspaceThreadParams {
@@ -107,8 +106,8 @@ async function runWorkspaceCommand<T>(
 }
 
 // Resolves the target QueryClient, defaulting to the shared application singleton.
-function resolveQueryClient(deps?: WorkspaceCommandDeps): QueryClient {
-  return deps?.queryClient ?? appQueryClient;
+function resolveQueryClient(options?: WorkspaceCommandOptions): QueryClient {
+  return options?.queryClient ?? appQueryClient;
 }
 
 // Keeps `activeWorkspaceId` pointing to a valid recent workspace whenever the workspace list changes.
@@ -131,15 +130,8 @@ export function reconcileActiveWorkspaceSelection(
 }
 
 // Selects a relocated workspace after its directory has been updated.
-export function selectRelocatedWorkspace(
-  workspaceId: string,
-  deps?: {
-    selectWorkspace?: (id: string | null) => void;
-  },
-): boolean {
-  const select =
-    deps?.selectWorkspace ?? useNavigationStore.getState().selectWorkspace;
-  select(workspaceId);
+export function selectRelocatedWorkspace(workspaceId: string): boolean {
+  useNavigationStore.getState().selectWorkspace(workspaceId);
   return true;
 }
 
@@ -183,15 +175,13 @@ async function invalidateWorkspaceThreadQueries(
 // Opens the native OS folder dialog, prompts the non-persistent Layer 1 workspace-trust confirmation,
 // registers the selected directory only on explicit confirm, and guards dirty workspace switches.
 export async function openWorkspaceWithPicker(
-  deps?: WorkspaceCommandDeps,
+  options?: WorkspaceCommandOptions,
 ): Promise<Workspace | null> {
-  const queryClient = resolveQueryClient(deps);
+  const queryClient = resolveQueryClient(options);
   return runWorkspaceCommand("errors.pickWorkspaceFailed", async () => {
     const picked = await pickWorkspaceDirectory();
     if (!picked) return null;
-    const confirmTrust =
-      deps?.confirmWorkspaceTrust ?? requestWorkspaceTrustConfirmation;
-    const confirmed = await confirmTrust(picked);
+    const confirmed = await requestWorkspaceTrustConfirmation(picked);
     if (!confirmed) return null;
     try {
       const registered = await registerWorkspace(picked);
@@ -208,7 +198,7 @@ export async function openWorkspaceWithPicker(
 // Opens the native OS folder dialog to relocate a moved workspace without losing its threads.
 export async function relocateWorkspaceWithPicker(
   workspaceId: string,
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<Workspace | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.relocateWorkspaceFailed", async () => {
@@ -224,7 +214,7 @@ export async function relocateWorkspaceWithPicker(
 // Removes an empty workspace from the recent list, closes its previews, and clears active selection.
 export async function removeEmptyWorkspace(
   workspaceId: string,
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<boolean> {
   const queryClient = resolveQueryClient(deps);
   const result = await runWorkspaceCommand(
@@ -249,7 +239,7 @@ export async function removeEmptyWorkspace(
 // Creates a new thread bound to the specified workspace and provider instance configuration.
 export async function createWorkspaceThread(
   params: CreateWorkspaceThreadParams,
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.createThreadFailed", async () => {
@@ -300,7 +290,7 @@ export async function createWorkspaceThread(
 export async function renameWorkspaceThread(
   threadId: string,
   title: string,
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.renameThreadFailed", async () => {
@@ -314,7 +304,7 @@ export async function renameWorkspaceThread(
 export async function toggleThreadPinned(
   threadId: string,
   pinned: boolean,
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.pinThreadFailed", async () => {
@@ -327,7 +317,7 @@ export async function toggleThreadPinned(
 // Archives an idle thread, purges renderer caches, advances active focus, and invalidates workspace/thread queries.
 export async function archiveWorkspaceThread(
   thread: Thread,
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.archiveThreadFailed", async () => {
@@ -341,7 +331,7 @@ export async function archiveWorkspaceThread(
 // Restores an archived thread back to its workspace's active thread list and syncs its snapshot if open.
 export async function restoreWorkspaceThread(
   threadId: string,
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<Thread | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.restoreThreadFailed", async () => {
@@ -389,7 +379,7 @@ function notifyKeptWorktreeAfterDelete(
 // Permanently deletes a local thread, optionally removes its exclusive managed worktree, cleans up caches.
 export async function deleteWorkspaceThread(
   thread: Thread,
-  deps?: WorkspaceCommandDeps & { options?: DeleteThreadOptions },
+  deps?: WorkspaceCommandOptions & { options?: DeleteThreadOptions },
 ): Promise<DeleteThreadResult | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
@@ -420,7 +410,7 @@ export async function deleteWorkspaceThread(
 // Permanently deletes a batch of archived threads, cleans up renderer caches, and resets active view if deleted.
 export async function deleteArchivedWorkspaceThreads(
   threadIds: string[],
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<BatchDeleteThreadsResult | null> {
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
@@ -440,7 +430,7 @@ export async function deleteArchivedWorkspaceThreads(
 
 // Re-checks workspace availability, Git branch state, thread lists from the host.
 export async function refreshWorkspaces(
-  deps?: WorkspaceCommandDeps,
+  deps?: WorkspaceCommandOptions,
 ): Promise<void> {
   await invalidateWorkspaceThreadQueries(resolveQueryClient(deps));
 }

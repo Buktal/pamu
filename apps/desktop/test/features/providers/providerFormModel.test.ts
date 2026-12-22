@@ -11,12 +11,14 @@ import {
 } from "@/features/providers/config";
 import {
   compileCreateInstanceInput,
-  compileEnvVarPatches,
-  compileSecretFieldPatch,
-  compileUpdateInstanceInput,
   createInstanceFormDraft,
   validateAddInstanceDraft,
+} from "@/features/providers/config/providerFieldSchema";
+import {
+  compileEnvVarPatches,
+  compileUpdateInstanceInput,
 } from "@/features/providers/config/providerFormModel";
+import { compileSecretFieldPatch } from "@/features/providers/config/SecretField";
 import { MAX_PROVIDER_INSTANCES } from "@/features/providers/providerDescriptorUi";
 
 describe("SecretFieldPatch zero-plaintext-echo invariant", () => {

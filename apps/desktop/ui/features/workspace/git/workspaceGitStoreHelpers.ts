@@ -12,52 +12,6 @@ import type { ExecutionRootTarget } from "@/lib/executionRoot";
 
 export type GitDiffViewStyle = "unified" | "split";
 
-export interface WorkspaceGitTransport {
-  getGitStatus: (
-    workspaceId: string,
-    worktreePath?: string | null,
-  ) => Promise<GitStatusSnapshot>;
-  getGitDiff: (params: {
-    workspaceId: string;
-    path: string;
-    scope: GitDiffScope;
-    worktreePath?: string | null;
-  }) => Promise<GitDiffResult>;
-  stageGitFiles: (params: {
-    workspaceId: string;
-    paths: string[];
-    worktreePath?: string | null;
-  }) => Promise<GitStatusSnapshot>;
-  unstageGitFiles: (params: {
-    workspaceId: string;
-    paths: string[];
-    worktreePath?: string | null;
-  }) => Promise<GitStatusSnapshot>;
-  discardGitFiles?: (params: {
-    workspaceId: string;
-    paths: string[];
-    worktreePath?: string | null;
-  }) => Promise<GitStatusSnapshot>;
-  stashPushGitChanges?: (params: {
-    workspaceId: string;
-    message?: string | null;
-    includeUntracked?: boolean;
-    worktreePath?: string | null;
-  }) => Promise<GitStatusSnapshot>;
-  stashPopGitChanges?: (params: {
-    workspaceId: string;
-    worktreePath?: string | null;
-  }) => Promise<GitStatusSnapshot>;
-  fetchGitRemote?: (params: {
-    workspaceId: string;
-    worktreePath?: string | null;
-  }) => Promise<GitStatusSnapshot>;
-  pullGitRemote?: (params: {
-    workspaceId: string;
-    worktreePath?: string | null;
-  }) => Promise<GitStatusSnapshot>;
-}
-
 export interface WorkspaceGitDataState {
   workspaceId: string | null;
   worktreePath: string | null;

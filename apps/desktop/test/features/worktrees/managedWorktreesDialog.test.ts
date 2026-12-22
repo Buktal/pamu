@@ -9,7 +9,7 @@
  * - `WorkspaceSidebarGroup` `...` menu shows "Manage Worktrees" only for available local Git workspaces
  * - Custom events `"pamu:open-manage-worktrees"` and `"pamu:start-thread-in-worktree"`
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type {
   ManagedWorktreeInfo,
   ManagedWorktreeListResult,
@@ -21,6 +21,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
@@ -35,6 +39,8 @@ import {
 } from "@/features/workspace/worktree-manage";
 import i18n from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { appQueryClient } from "@/lib/queryClient";
+import { useWorkbenchSyncStore } from "@/state";
 
 // Builds one deterministic ManagedWorktreeInfo fixture with targeted overrides.
 function makeWorktree(
@@ -122,6 +128,7 @@ async function renderInLocale(
 }
 
 afterEach(() => {
+  resetTestTransports();
   resetAppStateForTests();
   useWorkspaceFilePreviewStore.setState({ byRoot: {} });
 });
@@ -131,65 +138,73 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     const clean = makeWorktree({ bucket: "1111aaaa" });
     let items = [clean];
     const removeCalls: RemoveManagedWorktreeRequest[] = [];
-    const closedRootKeys: string[] = [];
-    let invalidatedCount = 0;
+    const closeSpy = spyOn(
+      useWorkspaceFilePreviewStore.getState(),
+      "closeExecutionRootTabs",
+    );
+    const invalidateSpy = spyOn(appQueryClient, "invalidateQueries");
 
-    const store = createManagedWorktreesDialogStore({
-      listManagedWorktrees: async () => makeListResult(items),
-      removeManagedWorktree: async (req) => {
-        removeCalls.push(req);
-        items = [];
-        return {
-          status: "removed",
-          worktreePath: req.worktreePath,
-          branchPreserved: clean.branch,
-          deletedBranch: null,
-          failureCode: null,
-          errorMessage: null,
-          blockers: [],
-          dirty: null,
-          locked: false,
-          lockReason: null,
-          hasSubmodules: false,
-        };
-      },
-      pruneManagedWorktrees: async () => ({
-        workspaceId: "ws-1",
-        prunedCount: 0,
-      }),
-      closeExecutionRootTabs: (rootKey) => {
-        closedRootKeys.push(rootKey);
-      },
-      invalidateWorkspaceQueries: async () => {
-        invalidatedCount += 1;
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult(items),
+        removeManagedWorktree: async (req) => {
+          removeCalls.push(req);
+          items = [];
+          return {
+            status: "removed",
+            worktreePath: req.worktreePath,
+            branchPreserved: clean.branch,
+            deletedBranch: null,
+            failureCode: null,
+            errorMessage: null,
+            blockers: [],
+            dirty: null,
+            locked: false,
+            lockReason: null,
+            hasSubmodules: false,
+          };
+        },
+        pruneManagedWorktrees: async () => ({
+          workspaceId: "ws-1",
+          prunedCount: 0,
+        }),
       },
     });
 
-    await store.getState().openDialog("ws-1");
-    expect(store.getState().open).toBe(true);
-    expect(store.getState().list?.worktrees).toHaveLength(1);
+    try {
+      const store = createManagedWorktreesDialogStore();
 
-    store.getState().requestRemove(clean);
-    expect(store.getState().confirmTarget?.worktree.path).toBe(clean.path);
-    expect(store.getState().confirmTarget?.deleteMergedBranch).toBe(false);
-    store.getState().setDeleteMergedBranch(true);
-    expect(store.getState().confirmTarget?.deleteMergedBranch).toBe(true);
-    store.getState().setDeleteMergedBranch(false);
+      await store.getState().openDialog("ws-1");
+      expect(store.getState().open).toBe(true);
+      expect(store.getState().list?.worktrees).toHaveLength(1);
 
-    const removed = await store.getState().confirmRemove();
-    expect(removed).toBe(true);
-    expect(removeCalls).toEqual([
-      {
-        workspaceId: "ws-1",
-        worktreePath: clean.path,
-        force: false,
-        deleteMergedBranch: false,
-      },
-    ]);
-    expect(store.getState().confirmTarget).toBeNull();
-    expect(store.getState().list?.worktrees).toHaveLength(0);
-    expect(closedRootKeys).toEqual([buildExecutionRootKey("ws-1", clean.path)]);
-    expect(invalidatedCount).toBe(1);
+      store.getState().requestRemove(clean);
+      expect(store.getState().confirmTarget?.worktree.path).toBe(clean.path);
+      expect(store.getState().confirmTarget?.deleteMergedBranch).toBe(false);
+      store.getState().setDeleteMergedBranch(true);
+      expect(store.getState().confirmTarget?.deleteMergedBranch).toBe(true);
+      store.getState().setDeleteMergedBranch(false);
+
+      const removed = await store.getState().confirmRemove();
+      expect(removed).toBe(true);
+      expect(removeCalls).toEqual([
+        {
+          workspaceId: "ws-1",
+          worktreePath: clean.path,
+          force: false,
+          deleteMergedBranch: false,
+        },
+      ]);
+      expect(store.getState().confirmTarget).toBeNull();
+      expect(store.getState().list?.worktrees).toHaveLength(0);
+      expect(closeSpy).toHaveBeenCalledWith(
+        buildExecutionRootKey("ws-1", clean.path),
+      );
+      expect(invalidateSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      closeSpy.mockRestore();
+      invalidateSpy.mockRestore();
+    }
   });
 
   test("refreshes active thread snapshot immediately after removing a worktree and allows removing missing+locked entries", async () => {
@@ -252,43 +267,42 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     );
     expect(unlockedRowHtml).toContain('data-testid="managed-worktree-prune"');
 
-    // Removing a worktree refreshes active thread projection snapshot so ThreadView flips read-only in place.
-    const syncedRoots: Array<{ workspaceId: string; worktreePath: string }> =
-      [];
-    const store = createManagedWorktreesDialogStore({
-      listManagedWorktrees: async () => makeListResult([missingLocked]),
-      removeManagedWorktree: async (req) => ({
-        status: "removed",
-        worktreePath: req.worktreePath,
-        branchPreserved: missingLocked.branch,
-        deletedBranch: null,
-        failureCode: null,
-        errorMessage: null,
-        blockers: [],
-        dirty: null,
-        locked: false,
-        lockReason: null,
-        hasSubmodules: false,
-      }),
-      pruneManagedWorktrees: async () => ({
-        workspaceId: "ws-1",
-        prunedCount: 0,
-      }),
-      closeExecutionRootTabs: () => {},
-      invalidateWorkspaceQueries: async () => {},
-      syncRemovedWorktreeActiveThread: async (workspaceId, worktreePath) => {
-        syncedRoots.push({ workspaceId, worktreePath });
+    // Removing a worktree notifies execution-root removal and succeeds for missing+locked entries.
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult([missingLocked]),
+        removeManagedWorktree: async (req) => ({
+          status: "removed",
+          worktreePath: req.worktreePath,
+          branchPreserved: missingLocked.branch,
+          deletedBranch: null,
+          failureCode: null,
+          errorMessage: null,
+          blockers: [],
+          dirty: null,
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+        }),
+        pruneManagedWorktrees: async () => ({
+          workspaceId: "ws-1",
+          prunedCount: 0,
+        }),
       },
     });
+    const store = createManagedWorktreesDialogStore();
 
     await store.getState().openDialog("ws-1");
     store.getState().requestRemove(missingLocked);
     store.getState().setForceConfirmed(true);
     const removed = await store.getState().confirmRemove();
     expect(removed).toBe(true);
-    expect(syncedRoots).toEqual([
-      { workspaceId: "ws-1", worktreePath: missingLocked.path },
-    ]);
+    expect(
+      useWorkbenchSyncStore.getState().lastExecutionRootRemoved,
+    ).toMatchObject({
+      workspaceId: "ws-1",
+      worktreePath: missingLocked.path,
+    });
   });
 
   test("default production store transitions active ThreadView projection to executionRootAvailable=false in place on worktree removal", async () => {
@@ -429,19 +443,20 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       hasSubmodules: false,
     };
 
-    const store = createManagedWorktreesDialogStore({
-      listManagedWorktrees: async () => makeListResult([dirty]),
-      removeManagedWorktree: async (req) => {
-        removeCalls.push(req);
-        return nextResult;
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult([dirty]),
+        removeManagedWorktree: async (req) => {
+          removeCalls.push(req);
+          return nextResult;
+        },
+        pruneManagedWorktrees: async () => ({
+          workspaceId: "ws-1",
+          prunedCount: 0,
+        }),
       },
-      pruneManagedWorktrees: async () => ({
-        workspaceId: "ws-1",
-        prunedCount: 0,
-      }),
-      closeExecutionRootTabs: () => {},
-      invalidateWorkspaceQueries: async () => {},
     });
+    const store = createManagedWorktreesDialogStore();
 
     await store.getState().openDialog("ws-1");
     store.getState().requestRemove(dirty);
@@ -525,19 +540,20 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     let items = [missing];
     let pruneCount = 0;
 
-    const store = createManagedWorktreesDialogStore({
-      listManagedWorktrees: async () => makeListResult(items),
-      removeManagedWorktree: async () => {
-        throw new Error("unexpected remove");
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult(items),
+        removeManagedWorktree: async () => {
+          throw new Error("unexpected remove");
+        },
+        pruneManagedWorktrees: async (workspaceId) => {
+          pruneCount += 1;
+          items = [];
+          return { workspaceId, prunedCount: 1 };
+        },
       },
-      pruneManagedWorktrees: async (workspaceId) => {
-        pruneCount += 1;
-        items = [];
-        return { workspaceId, prunedCount: 1 };
-      },
-      closeExecutionRootTabs: () => {},
-      invalidateWorkspaceQueries: async () => {},
     });
+    const store = createManagedWorktreesDialogStore();
 
     await store.getState().openDialog("ws-1");
     const pruned = await store.getState().pruneWorktree(missing);
@@ -549,19 +565,20 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
   test("blocks closing dialog or confirm modal while removal is in flight", async () => {
     const target = makeWorktree({ bucket: "5555eeee" });
     let resolveRemove!: (result: RemoveManagedWorktreeResult) => void;
-    const store = createManagedWorktreesDialogStore({
-      listManagedWorktrees: async () => makeListResult([target]),
-      removeManagedWorktree: () =>
-        new Promise<RemoveManagedWorktreeResult>((resolve) => {
-          resolveRemove = resolve;
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async () => makeListResult([target]),
+        removeManagedWorktree: () =>
+          new Promise<RemoveManagedWorktreeResult>((resolve) => {
+            resolveRemove = resolve;
+          }),
+        pruneManagedWorktrees: async () => ({
+          workspaceId: "ws-1",
+          prunedCount: 0,
         }),
-      pruneManagedWorktrees: async () => ({
-        workspaceId: "ws-1",
-        prunedCount: 0,
-      }),
-      closeExecutionRootTabs: () => {},
-      invalidateWorkspaceQueries: async () => {},
+      },
     });
+    const store = createManagedWorktreesDialogStore();
 
     await store.getState().openDialog("ws-1");
     store.getState().requestRemove(target);

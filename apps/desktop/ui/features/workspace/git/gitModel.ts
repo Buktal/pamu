@@ -23,12 +23,10 @@ import {
   resolveCodeViewTokenizeMaxLength,
 } from "@/components/code-view/codeViewModel";
 import {
-  type GitFileStatusKind,
-  normalizeRelativePath,
-} from "@/features/workspace/workspacePath";
-import {
   type ExecutionRootTarget,
+  type GitFileStatusKind,
   normalizeExecutionRootPathKey,
+  normalizeRelativePath,
   normalizeWorktreePath,
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";

@@ -17,10 +17,10 @@ import {
   createWorkspaceExternalChangeSubscription,
   type WorkspaceExternalSignalSources,
 } from "@/features/workspace/workspaceExternalChange";
-import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
 import {
   type ExecutionRootContext,
   type ExecutionRootTarget,
+  type GitFileStatusKind,
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
 import { appToast } from "@/state";

@@ -54,18 +54,6 @@ export interface HandoffFailedHomeSubmissionParams {
   errorMessage: string;
 }
 
-export interface TurnSubmissionTransport {
-  sendTurn: (params: {
-    threadId: string;
-    turnId: string;
-    input: TurnInput;
-  }) => Promise<void>;
-  ensureLatestHistoryTail: (threadId: string) => Promise<void>;
-  validateReferences: typeof validateReferencesBeforeSubmit;
-  persistExecutionDefaults: (execution: TurnExecutionSettings) => Promise<void>;
-  createTurnId: () => string;
-}
-
 export type SubmitComposerTurnResult =
   | { status: "blocked" }
   | { status: "empty" }
@@ -110,7 +98,6 @@ export interface SubmitComposerTurnParams {
   ) => void;
   onAfterSuccess?: (threadId: string) => Promise<void> | void;
   fallbackError: string;
-  transport?: Partial<TurnSubmissionTransport>;
 }
 
 export interface SubmitRetryTurnParams {
@@ -127,7 +114,6 @@ export interface SubmitRetryTurnParams {
   onDismissRecovery: (turnId: string) => void;
   onFailure: (message: string) => void;
   fallbackError: string;
-  transport?: Partial<TurnSubmissionTransport>;
 }
 
 export interface SubmitRecoveryContinuationParams {
@@ -141,7 +127,6 @@ export interface SubmitRecoveryContinuationParams {
   onDismissRecovery: (turnId: string) => void;
   onFailure: (message: string) => void;
   fallbackError: string;
-  transport?: Partial<TurnSubmissionTransport>;
 }
 
 // Reads a consistent prompt, reference list, and rich draft payload from a live Lexical handle with store fallbacks.
@@ -206,38 +191,18 @@ export function handoffFailedHomeSubmission({
   drafts.setThreadSendError(threadId, errorMessage);
 }
 
-// Resolves production defaults with optional per-call test overrides for headless transport seams.
-function resolveTransport(
-  overrides?: Partial<TurnSubmissionTransport>,
-): TurnSubmissionTransport {
-  return {
-    sendTurn: overrides?.sendTurn ?? sendTurn,
-    ensureLatestHistoryTail:
-      overrides?.ensureLatestHistoryTail ?? ensureLatestHistoryTail,
-    validateReferences:
-      overrides?.validateReferences ?? validateReferencesBeforeSubmit,
-    persistExecutionDefaults:
-      overrides?.persistExecutionDefaults ?? persistTurnExecutionDefaults,
-    createTurnId: overrides?.createTurnId ?? (() => crypto.randomUUID()),
-  };
-}
-
 // Re-attaches to the live history tail before sending a turn so new output streams visibly.
-async function sendTurnOnLatestTail(
-  transport: TurnSubmissionTransport,
-  params: {
-    threadId: string;
-    turnId: string;
-    input: TurnInput;
-  },
-): Promise<void> {
-  await transport.ensureLatestHistoryTail(params.threadId);
-  await transport.sendTurn(params);
+async function sendTurnOnLatestTail(params: {
+  threadId: string;
+  turnId: string;
+  input: TurnInput;
+}): Promise<void> {
+  await ensureLatestHistoryTail(params.threadId);
+  await sendTurn(params);
 }
 
 // Validates structured `@` workspace references when present, notifying the caller on invalid items.
 async function validateSubmissionReferences(
-  transport: TurnSubmissionTransport,
   params: SubmitComposerTurnParams,
   references: WorkspaceReference[],
 ): Promise<
@@ -249,7 +214,7 @@ async function validateSubmissionReferences(
     }
 > {
   if (references.length === 0) return { ok: true, references: [] };
-  const validation = await transport.validateReferences({
+  const validation = await validateReferencesBeforeSubmit({
     workspaceId: params.workspaceId ?? null,
     worktreePath: params.worktreePath ?? null,
     references,
@@ -300,11 +265,9 @@ export async function submitComposerTurn(
     return { status: "in_flight" };
   }
 
-  const transport = resolveTransport(params.transport);
   params.onSubmittingChange(true);
   try {
     const validated = await validateSubmissionReferences(
-      transport,
       params,
       snapshot.references,
     );
@@ -327,7 +290,7 @@ export async function submitComposerTurn(
       allowEmptyPrompt: hasAttachments || validated.references.length > 0,
       fromPreparation: true,
       send: (sendParams) =>
-        sendTurnOnLatestTail(transport, {
+        sendTurnOnLatestTail({
           threadId: sendParams.threadId,
           turnId: sendParams.turnId,
           input: {
@@ -343,7 +306,7 @@ export async function submitComposerTurn(
       onBeforeSend: () => params.onBeforeSend(threadId),
       onSuccess: () => {
         params.onSuccess(threadId, hasAttachments);
-        void transport.persistExecutionDefaults(params.execution);
+        void persistTurnExecutionDefaults(params.execution);
       },
       onFailure: (message, submission) => {
         failureMessage = message;
@@ -385,13 +348,12 @@ export async function submitRetryTurn(
   params: SubmitRetryTurnParams,
 ): Promise<boolean> {
   if (!params.canRetry) return false;
-  const transport = resolveTransport(params.transport);
   return dispatchIdempotentTurn({
     guard: params.guard,
     threadId: params.threadId,
     readDraft: () => params.failedPrompt,
     send: (sendParams) =>
-      sendTurnOnLatestTail(transport, {
+      sendTurnOnLatestTail({
         threadId: sendParams.threadId,
         turnId: sendParams.turnId,
         input: {
@@ -408,7 +370,7 @@ export async function submitRetryTurn(
     onSuccess: () => {
       // Latch the retried turnId BEFORE unlocking submitGuard so rapid clicks before turnAdded cannot fire a duplicate turn.
       params.onLatchRetriedTurn(params.failedTurnId);
-      void transport.persistExecutionDefaults(params.execution);
+      void persistTurnExecutionDefaults(params.execution);
       if (params.pendingRecoveryTurnId) {
         params.onDismissRecovery(params.pendingRecoveryTurnId);
       }
@@ -426,13 +388,12 @@ export async function submitRecoveryContinuation(
   // Acquire synchronous per-thread lock so same-frame double-clicks or Enter cannot fire two continuation turns.
   if (!params.guard.tryEnterPreparation()) return false;
 
-  const transport = resolveTransport(params.transport);
   params.onConfirmingChange(true);
   params.onBeforeSend();
   try {
-    await sendTurnOnLatestTail(transport, {
+    await sendTurnOnLatestTail({
       threadId: params.threadId,
-      turnId: transport.createTurnId(),
+      turnId: crypto.randomUUID(),
       input: {
         prompt: params.pendingRecovery.resumePrompt,
         attachments: [],
@@ -442,7 +403,7 @@ export async function submitRecoveryContinuation(
         reasoningEffort: params.execution.reasoningEffort,
       },
     });
-    void transport.persistExecutionDefaults(params.execution);
+    void persistTurnExecutionDefaults(params.execution);
     params.onDismissRecovery(params.pendingRecovery.turnId);
     return true;
   } catch (error) {

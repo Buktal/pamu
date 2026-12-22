@@ -36,8 +36,10 @@ import { useWorkspaceFileTree } from "@/features/workspace/file-tree/useWorkspac
 import { WorkspaceFileSearchBar } from "@/features/workspace/file-tree/WorkspaceFileSearchBar";
 import { WorkspaceFileTree } from "@/features/workspace/file-tree/WorkspaceFileTree";
 import { WorkspaceGrepPanel } from "@/features/workspace/file-tree/WorkspaceGrepPanel";
-import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
-import type { ExecutionRootContext } from "@/lib/executionRoot";
+import type {
+  ExecutionRootContext,
+  GitFileStatusKind,
+} from "@/lib/executionRoot";
 import { appToast, useDraftStore, useWorkbenchSyncStore } from "@/state";
 import { useWideSplitPane } from "./useWideSplitPane";
 import { useWorkspacePathActions } from "./useWorkspacePathActions";

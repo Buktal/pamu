@@ -11,7 +11,6 @@ import type { TranslationKey } from "@/i18n";
 import {
   ALL_PROVIDER_IDS,
   BUILTIN_PROVIDER_IDS,
-  type BuiltinProviderId,
   buildInstanceProviderSettings,
   createDefaultProviderConfig,
   DEFAULT_PROVIDER_ACCENT_COLOR,
@@ -25,7 +24,6 @@ import {
 export {
   ALL_PROVIDER_IDS,
   BUILTIN_PROVIDER_IDS,
-  type BuiltinProviderId,
   buildInstanceProviderSettings,
   createDefaultProviderConfig,
   isBuiltinProviderId,

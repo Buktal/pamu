@@ -24,6 +24,7 @@ import { resetTestTransports } from "#test/support/transportHarness";
 import {
   isDesktopHost,
   listenEvent,
+  setTauriBridgeOverride,
   type TauriChannel,
   unwrapCommand,
 } from "@/agent/bridge";
@@ -349,5 +350,88 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
         },
       },
     ]);
+  });
+
+  test("decodes listenEvent and window control rejections into CommandFailure", async () => {
+    const fake = installFakeTauriBridge();
+    // Override the window port with failing methods to verify every shell window control decodes rejections.
+    setTauriBridgeOverride({
+      ...fake.bridge,
+      getCurrentWindow: () => ({
+        minimize: () =>
+          Promise.reject({
+            code: "host_command_failed",
+            message: "minimize denied",
+            errorId: "err-win-1",
+          }),
+        toggleMaximize: () =>
+          Promise.reject({
+            code: "host_command_failed",
+            message: "maximize denied",
+            errorId: "err-win-2",
+          }),
+        isMaximized: () =>
+          Promise.reject({
+            code: "host_command_failed",
+            message: "isMaximized denied",
+            errorId: "err-win-3",
+          }),
+        close: () =>
+          Promise.reject({
+            code: "host_command_failed",
+            message: "close denied",
+            errorId: "err-win-4",
+          }),
+        onResized: () => Promise.reject(new Error("resize listen failed")),
+        onDragDropEvent: () =>
+          Promise.reject({
+            code: "host_command_failed",
+            message: "drag-drop denied",
+            errorId: "err-win-5",
+          }),
+      }),
+    });
+
+    for (const [fn, expectedId] of [
+      [() => minimizeWindow(), "err-win-1"],
+      [() => toggleMaximizeWindow(), "err-win-2"],
+      [() => closeWindow(), "err-win-4"],
+      [() => subscribeWindowMaximized(() => {}), "err-win-3"],
+      [() => subscribeDragDrop(() => {}), "err-win-5"],
+    ] as const) {
+      let caught: unknown = null;
+      try {
+        await fn();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(CommandFailure);
+      expect((caught as CommandFailure).code).toBe("host_command_failed");
+      expect((caught as CommandFailure).errorId).toBe(expectedId);
+    }
+
+    // Force `@tauri-apps/api/event` listen failure to verify `listenEvent` decodes into `CommandFailure`.
+    const { mockIPC } = await import("@tauri-apps/api/mocks");
+    mockIPC((cmd) => {
+      if (cmd === "plugin:event|listen") {
+        throw {
+          code: "subscription_state_unavailable",
+          message: "event bus offline",
+          errorId: "err-evt-1",
+        };
+      }
+      return undefined;
+    });
+    let listenError: unknown = null;
+    try {
+      await listenEvent(MENU_ACTION_EVENT, () => {});
+    } catch (error) {
+      listenError = error;
+    }
+    expect(listenError).toBeInstanceOf(CommandFailure);
+    expect((listenError as CommandFailure).code).toBe(
+      "subscription_state_unavailable",
+    );
+    expect((listenError as CommandFailure).errorId).toBe("err-evt-1");
   });
 });

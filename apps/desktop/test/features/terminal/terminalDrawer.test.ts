@@ -19,7 +19,6 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { attachTerminal, resizeTerminal, writeTerminal } from "@/agent/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TitleBar } from "@/features/shell/titlebar/TitleBar";
 import { TerminalDrawer } from "@/features/terminal/TerminalDrawer";
@@ -139,7 +138,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           label: idx === 0 ? "Pamu" : `Pamu ${idx + 1}`,
         }),
     );
-    const store = createTerminalStore(undefined, {
+    const store = createTerminalStore({
       drawerOpen: true,
       byRoot: {
         [SAMPLE_ROOT.rootKey]: {
@@ -171,7 +170,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
   });
 
   test("renders exited status with exact exitCode, Restart/Clear/Close controls, and preserves viewport host", () => {
-    const store = createTerminalStore(undefined, {
+    const store = createTerminalStore({
       drawerOpen: true,
       byRoot: {
         [SAMPLE_ROOT.rootKey]: {
@@ -207,7 +206,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
   });
 
   test("renders start-failure creation error with actionable message and retry entry", () => {
-    const store = createTerminalStore(undefined, {
+    const store = createTerminalStore({
       drawerOpen: true,
       byRoot: {
         [SAMPLE_ROOT.rootKey]: {
@@ -232,7 +231,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
   });
 
   test("renders write-too-large notice, retryable create-error notice with existing tabs, and non-nested accessible tab buttons", () => {
-    const store = createTerminalStore(undefined, {
+    const store = createTerminalStore({
       drawerOpen: true,
       byRoot: {
         [SAMPLE_ROOT.rootKey]: {
@@ -263,7 +262,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
     expect(tabButtonMatch).not.toBeNull();
     expect(tabButtonMatch?.[0].slice(1)).not.toContain("<button");
 
-    const retryableStore = createTerminalStore(undefined, {
+    const retryableStore = createTerminalStore({
       drawerOpen: true,
       byRoot: {
         [SAMPLE_ROOT.rootKey]: {
@@ -395,7 +394,6 @@ describe("scripted transport end-to-end terminal store + viewport controller flo
 
     const controller = new TerminalViewportController({
       term: fakeTerm,
-      transport: { attachTerminal, writeTerminal, resizeTerminal },
       onSessionChange: (session) =>
         useTerminalStore.getState().applySessionUpdate(session),
       onConnectionStateChange: (state) => connectionStates.push(state),

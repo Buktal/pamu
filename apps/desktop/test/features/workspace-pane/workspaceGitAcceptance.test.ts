@@ -47,16 +47,10 @@ import {
   revealPathInTreeState,
 } from "@/features/workspace/file-tree/fileTreeModel";
 import { classifyGitDiffView } from "@/features/workspace/git/gitModel";
-import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/workspace/git/workspaceGitStore";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { isGitWorkflowAvailable } from "@/features/workspace/git-workflow/gitWorkflowModel";
-import {
-  createGitWorkflowStore,
-  type GitWorkflowTransport,
-} from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import {
   buildExecutionRootKey,
   createExecutionRootTarget,
@@ -379,31 +373,33 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Git Diff", () =>
       ],
     });
 
-    const transport: WorkspaceGitTransport = {
-      getGitStatus: async () => snapshot,
-      getGitDiff: async ({ path, scope }) => {
-        if (path === "src/slow.ts" && scope === "unstaged") {
-          return slowUnstaged.promise;
-        }
-        if (path === "src/error-stale.ts") {
-          return slowReject.promise;
-        }
-        return makeDiffResult(path, scope, {
-          patch: [
-            `diff --git a/${path} b/${path}`,
-            `--- a/${path}`,
-            `+++ b/${path}`,
-            "@@ -1 +1 @@",
-            `-old-${revisionTag}`,
-            `+new-${revisionTag}-${scope}`,
-          ].join("\n"),
-        });
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => snapshot,
+        getGitDiff: async ({ path, scope }) => {
+          if (path === "src/slow.ts" && scope === "unstaged") {
+            return slowUnstaged.promise;
+          }
+          if (path === "src/error-stale.ts") {
+            return slowReject.promise;
+          }
+          return makeDiffResult(path, scope, {
+            patch: [
+              `diff --git a/${path} b/${path}`,
+              `--- a/${path}`,
+              `+++ b/${path}`,
+              "@@ -1 +1 @@",
+              `-old-${revisionTag}`,
+              `+new-${revisionTag}-${scope}`,
+            ].join("\n"),
+          });
+        },
+        stageGitFiles: async () => snapshot,
+        unstageGitFiles: async () => snapshot,
       },
-      stageGitFiles: async () => snapshot,
-      unstageGitFiles: async () => snapshot,
-    };
+    });
 
-    const store = createWorkspaceGitStore(transport);
+    const store = createWorkspaceGitStore();
 
     // 1. Interrupted via rapid file switching + late reject while in flight.
     const bindPromise = store.getState().bindExecutionRoot(mainRoot("ws-diff"));
@@ -656,11 +652,27 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
       agent: {
         getGitStatus: async () => leaseSnapshot,
         getGitDiff: async ({ path, scope }) => makeDiffResult(path, scope),
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch: "main",
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: async () => {
+          throw new Error("must not invoke switch while write lease is busy");
+        },
+        createGitBranch: async () => {
+          throw new Error("must not invoke create while write lease is busy");
+        },
+        commitGitChanges: async () => {
+          throw new Error("must not invoke commit while write lease is busy");
+        },
       },
     });
 
     const writeLease = createWorkspaceWriteLeaseStore();
-    const gitStore = createWorkspaceGitStore(undefined, 48, writeLease);
+    const gitStore = createWorkspaceGitStore(48, writeLease);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-lease"));
 
     // Reads remain available.
@@ -675,25 +687,7 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
 
     // Branch switch, branch creation, and local commit are blocked.
     const errors: Array<string | null> = [];
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async () => ({
-        available: true,
-        reason: null,
-        currentBranch: "main",
-        detachedHead: false,
-        branches: [],
-      }),
-      switchGitBranch: async () => {
-        throw new Error("must not invoke switch while write lease is busy");
-      },
-      createGitBranch: async () => {
-        throw new Error("must not invoke create while write lease is busy");
-      },
-      commitGitChanges: async () => {
-        throw new Error("must not invoke commit while write lease is busy");
-      },
-    };
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore, {
+    const workflowStore = createGitWorkflowStore(gitStore, {
       onErrorFeedback: (key) => errors.push(key),
     });
 

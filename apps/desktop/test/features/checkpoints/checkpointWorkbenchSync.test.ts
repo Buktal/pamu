@@ -4,15 +4,21 @@ import type { GitStatusSnapshot, WorkspaceFilePreview } from "@pamu/contracts";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
-import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
-import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
+import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
+import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import {
   resolvePreviewRootKeyForExecutionRoot,
   syncWorkbenchAfterCheckpointMutation,
 } from "@/features/workspace/pane/checkpointWorkbenchSync";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
-afterEach(resetAppStateForTests);
+afterEach(() => {
+  resetAppStateForTests();
+  useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs("ws-1");
+  workspaceGitStore.getState().reset();
+  workspaceFileSyncStore.setState({ tree: null, refresh: null });
+});
 
 function textPreview(
   relativePath: string,
@@ -91,28 +97,20 @@ test("checkpoint mutations reload affected previews, retain skipped tabs, and re
     ]),
   );
   const reads: string[] = [];
-  const previewStore = createWorkspaceFilePreviewStore({
-    readPreview: async ({ relativePath }) => {
-      reads.push(relativePath);
-      const preview = disk.get(relativePath);
-      if (!preview)
-        throw new CommandFailure({
-          code: "workspace_entry_not_found",
-          errorId: "ERR-NF",
-          message: "File no longer exists",
-        });
-      return preview;
-    },
-  });
-  for (const relativePath of disk.keys())
-    await previewStore.getState().openFileTab({ ...target, relativePath });
-  previewStore
-    .getState()
-    .setTabViewMode(target.rootKey, "src/changed.ts", "source");
-  previewStore.getState().toggleTabWrapLines(target.rootKey, "src/changed.ts");
   let gitReads = 0;
   installTestTransports({
     agent: {
+      readWorkspaceFilePreview: async ({ relativePath }) => {
+        reads.push(relativePath);
+        const preview = disk.get(relativePath);
+        if (!preview)
+          throw new CommandFailure({
+            code: "workspace_entry_not_found",
+            errorId: "ERR-NF",
+            message: "File no longer exists",
+          });
+        return preview;
+      },
       getGitStatus: async () => {
         gitReads += 1;
         return gitSnapshot(
@@ -123,19 +121,25 @@ test("checkpoint mutations reload affected previews, retain skipped tabs, and re
       },
     },
   });
-  const gitStore = createWorkspaceGitStore();
-  await gitStore.getState().bindExecutionRoot(target);
+  for (const relativePath of disk.keys())
+    await useWorkspaceFilePreviewStore
+      .getState()
+      .openFileTab({ ...target, relativePath });
+  useWorkspaceFilePreviewStore
+    .getState()
+    .setTabViewMode(target.rootKey, "src/changed.ts", "source");
+  useWorkspaceFilePreviewStore
+    .getState()
+    .toggleTabWrapLines(target.rootKey, "src/changed.ts");
+  await workspaceGitStore.getState().bindExecutionRoot(target);
   disk.set("src/changed.ts", textPreview("src/changed.ts", "before turn"));
   disk.delete("src/deleted.ts");
-  const notifications: unknown[] = [];
   await syncWorkbenchAfterCheckpointMutation({
     executionRoot: target.executionRootKey,
     affectedPaths: ["src/changed.ts", "src/deleted.ts"],
-    previewStore,
-    gitStore,
-    notifyFileTreeDirsFn: (event) => notifications.push(event),
   });
-  const tabs = previewStore.getState().byRoot[target.rootKey].tabs;
+  const tabs =
+    useWorkspaceFilePreviewStore.getState().byRoot[target.rootKey].tabs;
   expect(
     tabs.find((tab) => tab.relativePath === "src/changed.ts"),
   ).toMatchObject({
@@ -154,14 +158,12 @@ test("checkpoint mutations reload affected previews, retain skipped tabs, and re
   });
   expect(reads.filter((path) => path === "src/skipped.ts")).toHaveLength(1);
   expect(gitReads).toBe(2);
-  expect(gitStore.getState().status?.unstaged).toEqual([]);
-  expect(notifications).toEqual([
-    {
-      executionRoot: "/repo/pamu",
-      rootKey: target.rootKey,
-      relativeDirs: ["src"],
-    },
-  ]);
+  expect(workspaceGitStore.getState().status?.unstaged).toEqual([]);
+  expect(workspaceFileSyncStore.getState().refresh).toMatchObject({
+    rootKey: target.rootKey,
+    relativeDirs: ["src"],
+    refreshPreviews: false,
+  });
 });
 
 test("checkpoint mutations leave sibling execution-root previews and Git state intact", async () => {
@@ -174,27 +176,16 @@ test("checkpoint mutations leave sibling execution-root previews and Git state i
     worktreePath: "D:\\Worktrees\\Pamu",
   });
   const reads: Array<string | null> = [];
-  const previewStore = createWorkspaceFilePreviewStore({
-    readPreview: async (request) => {
-      reads.push(request.worktreePath);
-      return textPreview(request.relativePath, request.worktreePath ?? "main");
-    },
-  });
-  await previewStore
-    .getState()
-    .openFileTab({ ...main, relativePath: "same.ts" });
-  await previewStore
-    .getState()
-    .openFileTab({ ...worktree, relativePath: "same.ts" });
-  expect(
-    resolvePreviewRootKeyForExecutionRoot(
-      previewStore.getState().byRoot,
-      "d:/repo/pamu",
-    ),
-  ).toBe(main.rootKey);
   let gitReads = 0;
   installTestTransports({
     agent: {
+      readWorkspaceFilePreview: async (request) => {
+        reads.push(request.worktreePath ?? null);
+        return textPreview(
+          request.relativePath,
+          request.worktreePath ?? "main",
+        );
+      },
       getGitStatus: async () => {
         gitReads += 1;
         return {
@@ -204,20 +195,30 @@ test("checkpoint mutations leave sibling execution-root previews and Git state i
       },
     },
   });
-  const gitStore = createWorkspaceGitStore();
-  await gitStore.getState().bindExecutionRoot(worktree);
+  await useWorkspaceFilePreviewStore
+    .getState()
+    .openFileTab({ ...main, relativePath: "same.ts" });
+  await useWorkspaceFilePreviewStore
+    .getState()
+    .openFileTab({ ...worktree, relativePath: "same.ts" });
+  expect(
+    resolvePreviewRootKeyForExecutionRoot(
+      useWorkspaceFilePreviewStore.getState().byRoot,
+      "d:/repo/pamu",
+    ),
+  ).toBe(main.rootKey);
+  await workspaceGitStore.getState().bindExecutionRoot(worktree);
   await syncWorkbenchAfterCheckpointMutation({
     executionRoot: main.executionRootKey,
     affectedPaths: ["same.ts"],
-    previewStore,
-    gitStore,
     refreshFileTree: false,
   });
   expect(reads).toEqual([null, worktree.worktreePath, null]);
   expect(gitReads).toBe(1);
-  expect(gitStore.getState().rootKey).toBe(worktree.rootKey);
+  expect(workspaceGitStore.getState().rootKey).toBe(worktree.rootKey);
   expect(
-    previewStore.getState().byRoot[worktree.rootKey].tabs[0].status,
+    useWorkspaceFilePreviewStore.getState().byRoot[worktree.rootKey].tabs[0]
+      .status,
   ).toMatchObject({
     kind: "ready",
     preview: { content: worktree.worktreePath },

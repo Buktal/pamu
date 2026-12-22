@@ -17,15 +17,6 @@ import {
 } from "./providerFieldSchema";
 import { compileSecretFieldPatch } from "./SecretField";
 
-export {
-  compileCreateInstanceInput,
-  createInstanceFormDraft,
-  type EnvVarDraftRow,
-  type ProviderInstanceFormDraft,
-  validateAddInstanceDraft,
-} from "./providerFieldSchema";
-export { compileSecretFieldPatch } from "./SecretField";
-
 // Compiles UI env-var draft rows into ProviderEnvVarPatch[] with strict redaction for sensitive entries.
 export function compileEnvVarPatches(
   rows: readonly EnvVarDraftRow[],

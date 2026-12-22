@@ -4,16 +4,24 @@
  * and external attachment routing policy.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   WorkspaceReference,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   extractDroppedPathsFromTransfer,
   routeComposerDrop,
   shouldInterceptHtmlDrop,
 } from "@/features/threads/composer/composerDropRouter";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 describe("extractDroppedPathsFromTransfer", () => {
   test("extracts non-comment URIs from text/uri-list and ignores text/plain fallback when URIs exist", () => {
@@ -50,6 +58,24 @@ describe("routeComposerDrop", () => {
     let appliedValidations: readonly WorkspaceReferenceValidation[] = [];
     const enqueued: string[] = [];
 
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async () => [
+          {
+            relativePath: "src",
+            valid: true,
+            kind: "directory",
+            issue: null,
+          },
+          {
+            relativePath: "missing.ts",
+            valid: false,
+            kind: "file",
+            issue: "missing",
+          },
+        ],
+      },
+    });
     const outcome = await routeComposerDrop(
       {
         kind: "paths",
@@ -65,20 +91,6 @@ describe("routeComposerDrop", () => {
         },
         enqueueLocalPaths: (paths) => enqueued.push(...paths),
         stageBrowserFiles: () => {},
-        validateReferences: async () => [
-          {
-            relativePath: "src",
-            valid: true,
-            kind: "directory",
-            issue: null,
-          },
-          {
-            relativePath: "missing.ts",
-            valid: false,
-            kind: "file",
-            issue: "missing",
-          },
-        ],
       },
     );
 
@@ -94,6 +106,13 @@ describe("routeComposerDrop", () => {
 
   test("falls back to inserting raw candidates when Rust validation throws", async () => {
     const inserted: WorkspaceReference[] = [];
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async () => {
+          throw new Error("IPC busy");
+        },
+      },
+    });
     const outcome = await routeComposerDrop(
       { kind: "paths", paths: ["/repo/src/lib.rs"] },
       {
@@ -103,9 +122,6 @@ describe("routeComposerDrop", () => {
         applyReferenceValidations: () => 0,
         enqueueLocalPaths: () => {},
         stageBrowserFiles: () => {},
-        validateReferences: async () => {
-          throw new Error("IPC busy");
-        },
       },
     );
 
@@ -120,6 +136,18 @@ describe("routeComposerDrop", () => {
     const inserted: WorkspaceReference[] = [];
     const staged: File[] = [];
 
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async () => [
+          {
+            relativePath: "docs/guide.md",
+            valid: true,
+            kind: "file",
+            issue: null,
+          },
+        ],
+      },
+    });
     const outcome = await routeComposerDrop(
       {
         kind: "transfer",
@@ -135,14 +163,6 @@ describe("routeComposerDrop", () => {
         stageBrowserFiles: (files) => {
           staged.push(...files);
         },
-        validateReferences: async () => [
-          {
-            relativePath: "docs/guide.md",
-            valid: true,
-            kind: "file",
-            issue: null,
-          },
-        ],
       },
     );
 
@@ -202,6 +222,17 @@ describe("routeComposerDrop", () => {
       path: "/outside/photo.png",
     });
 
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async ({ references }) =>
+          references.map((ref) => ({
+            relativePath: ref.relativePath,
+            valid: true,
+            kind: "file" as const,
+            issue: null,
+          })),
+      },
+    });
     const outcome = await routeComposerDrop(
       {
         kind: "transfer",
@@ -221,13 +252,6 @@ describe("routeComposerDrop", () => {
         stageBrowserFiles: (files) => {
           staged.push(...files);
         },
-        validateReferences: async ({ references }) =>
-          references.map((ref) => ({
-            relativePath: ref.relativePath,
-            valid: true,
-            kind: "file" as const,
-            issue: null,
-          })),
       },
     );
 
@@ -264,6 +288,18 @@ describe("routeComposerDrop", () => {
     // While a turn is streaming, attachments are disabled but workspace `@` reference drops remain active.
     const inserted: WorkspaceReference[] = [];
     const enqueued: string[] = [];
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async () => [
+          {
+            relativePath: "src/main.rs",
+            valid: true,
+            kind: "file",
+            issue: null,
+          },
+        ],
+      },
+    });
     const outcome = await routeComposerDrop(
       {
         kind: "paths",
@@ -277,14 +313,6 @@ describe("routeComposerDrop", () => {
         applyReferenceValidations: () => 0,
         enqueueLocalPaths: (paths) => enqueued.push(...paths),
         stageBrowserFiles: () => {},
-        validateReferences: async () => [
-          {
-            relativePath: "src/main.rs",
-            valid: true,
-            kind: "file",
-            issue: null,
-          },
-        ],
       },
     );
     expect(inserted).toEqual([

@@ -6,17 +6,19 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { GitChangedEvent, GitStatusSnapshot } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
 import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
-import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/workspace/git/workspaceGitStore";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { appToast, getToastSnapshot } from "@/state";
 
 afterEach(() => {
+  resetTestTransports();
   appToast.dismissAll();
 });
 
@@ -72,29 +74,30 @@ describe("createWorkspaceGitSyncController", () => {
     } = { focus: null, turn: null, gitEvent: null };
     let disposedCount = 0;
 
-    const transport: WorkspaceGitTransport = {
-      getGitStatus: async (workspaceId) => {
-        statusCalls += 1;
-        return makeSnapshot(workspaceId, leaseBusy);
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId) => {
+          statusCalls += 1;
+          return makeSnapshot(workspaceId, leaseBusy);
+        },
+        getGitDiff: async ({ path, scope }) => ({
+          path,
+          scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
+        }),
+        stageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+        unstageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
       },
-      getGitDiff: async ({ path, scope }) => ({
-        path,
-        scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
-      unstageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
-    };
+    });
 
     const writeLeaseStore = createWorkspaceWriteLeaseStore();
     const gitStore = createWorkspaceGitStore(
-      transport,
       MAX_CACHED_GIT_DIFFS,
       writeLeaseStore,
     );
@@ -196,22 +199,25 @@ describe("createWorkspaceGitSyncController", () => {
     const watchedIds: Array<string | null> = [];
     let subscribedExternal = false;
 
-    const gitStore = createWorkspaceGitStore({
-      getGitStatus: async (workspaceId) => makeSnapshot(workspaceId),
-      getGitDiff: async ({ path, scope }) => ({
-        path,
-        scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
-      unstageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId) => makeSnapshot(workspaceId),
+        getGitDiff: async ({ path, scope }) => ({
+          path,
+          scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
+        }),
+        stageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+        unstageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+      },
     });
+    const gitStore = createWorkspaceGitStore();
 
     const nullController = createWorkspaceGitSyncController({
       executionRoot: null,
@@ -270,22 +276,25 @@ describe("createWorkspaceGitSyncController", () => {
   });
 
   test("surfaces gitWatchFailed toast when watchGit rejects on an active execution root", async () => {
-    const gitStore = createWorkspaceGitStore({
-      getGitStatus: async (workspaceId) => makeSnapshot(workspaceId),
-      getGitDiff: async ({ path, scope }) => ({
-        path,
-        scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8 * 1024 * 1024,
-      }),
-      stageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
-      unstageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId) => makeSnapshot(workspaceId),
+        getGitDiff: async ({ path, scope }) => ({
+          path,
+          scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8 * 1024 * 1024,
+        }),
+        stageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+        unstageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+      },
     });
+    const gitStore = createWorkspaceGitStore();
 
     const controller = createWorkspaceGitSyncController({
       executionRoot: createExecutionRootTarget({

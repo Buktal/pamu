@@ -233,22 +233,16 @@ describe("turnWorkModel two-level grouping and folding", () => {
     expect(view.segments[0]?.kind).toBe("activity_group");
   });
 
-  test("synthesizes assistant_text for legacy plain-text turns with empty items array", () => {
+  test("returns empty segments when a turn has an empty items array", () => {
     const turn = makeTurn({
       status: "completed",
-      response: "Legacy reply",
+      response: "",
       items: [],
     });
 
     const view = buildTurnWorkPresentation(turn);
     expect(view.workFold).toBeNull();
-    expect(view.segments).toEqual([
-      {
-        kind: "assistant_text",
-        id: "legacy:turn-1",
-        text: "Legacy reply",
-      },
-    ]);
+    expect(view.segments).toEqual([]);
   });
 });
 

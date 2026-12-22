@@ -6,16 +6,21 @@
  * - Sequential ancestor reveal, file selection callback, and mid-reveal workspace-switch cancellation
  * - Manual `refreshAll`, silent watcher/focus refresh pruning removed subtrees, error recovery, and `dispose()`
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   WorkspaceDirectoryEntry,
   WorkspaceDirectoryListing,
 } from "@pamu/contracts";
 import {
-  createWorkspaceFileTreeController,
-  type WorkspaceFileTreeTransport,
-} from "@/features/workspace/file-tree/workspaceFileTreeController";
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import { createWorkspaceFileTreeController } from "@/features/workspace/file-tree/workspaceFileTreeController";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 // Builds a main-directory execution root descriptor for workspace file tree tests.
 function mainRoot(workspaceId: string) {
@@ -74,20 +79,23 @@ describe("workspaceFileTreeController — headless directory-loading state machi
     const ws1Child = createDeferred<WorkspaceDirectoryListing>();
     const rechecked: string[] = [];
 
-    const transport: WorkspaceFileTreeTransport = {
-      listWorkspaceDirectory: async ({ workspaceId, relativeDir }) => {
-        if (workspaceId === "ws-1" && relativeDir === null) {
-          return ws1Root.promise;
-        }
-        if (workspaceId === "ws-1" && relativeDir === "src") {
-          return ws1Child.promise;
-        }
-        return makeListing(relativeDir ?? "", [makeEntry("README.md", "file")]);
+    installTestTransports({
+      agent: {
+        listWorkspaceDirectory: async ({ workspaceId, relativeDir }) => {
+          if (workspaceId === "ws-1" && relativeDir === null) {
+            return ws1Root.promise;
+          }
+          if (workspaceId === "ws-1" && relativeDir === "src") {
+            return ws1Child.promise;
+          }
+          return makeListing(relativeDir ?? "", [
+            makeEntry("README.md", "file"),
+          ]);
+        },
       },
-    };
+    });
 
     const controller = createWorkspaceFileTreeController({
-      transport,
       onRefreshPreviews: (rootKey) => {
         rechecked.push(rootKey);
       },
@@ -123,20 +131,22 @@ describe("workspaceFileTreeController — headless directory-loading state machi
     const fastSecond = createDeferred<WorkspaceDirectoryListing>();
     let srcCalls = 0;
 
-    const transport: WorkspaceFileTreeTransport = {
-      listWorkspaceDirectory: async ({ relativeDir }) => {
-        if (relativeDir === null) {
-          return makeListing("", [makeEntry("src", "directory")]);
-        }
-        if (relativeDir === "src") {
-          srcCalls += 1;
-          return srcCalls === 1 ? slowFirst.promise : fastSecond.promise;
-        }
-        return makeListing(relativeDir, []);
+    installTestTransports({
+      agent: {
+        listWorkspaceDirectory: async ({ relativeDir }) => {
+          if (relativeDir === null) {
+            return makeListing("", [makeEntry("src", "directory")]);
+          }
+          if (relativeDir === "src") {
+            srcCalls += 1;
+            return srcCalls === 1 ? slowFirst.promise : fastSecond.promise;
+          }
+          return makeListing(relativeDir ?? "", []);
+        },
       },
-    };
+    });
 
-    const controller = createWorkspaceFileTreeController({ transport });
+    const controller = createWorkspaceFileTreeController();
     const root1 = mainRoot("ws-1");
     await controller.getState().bindExecutionRoot(root1);
 
@@ -166,18 +176,22 @@ describe("workspaceFileTreeController — headless directory-loading state machi
     const fetchedDirs: Array<string | null> = [];
     const expandedNotified: string[] = [];
 
-    const transport: WorkspaceFileTreeTransport = {
-      listWorkspaceDirectory: async ({ relativeDir }) => {
-        fetchedDirs.push(relativeDir);
-        if (relativeDir === null) {
-          return makeListing("", [makeEntry("src", "directory")]);
-        }
-        return makeListing(relativeDir, [makeEntry("src/index.ts", "file")]);
+    installTestTransports({
+      agent: {
+        listWorkspaceDirectory: async ({ relativeDir }) => {
+          const normalizedDir = relativeDir ?? null;
+          fetchedDirs.push(normalizedDir);
+          if (normalizedDir === null) {
+            return makeListing("", [makeEntry("src", "directory")]);
+          }
+          return makeListing(normalizedDir, [
+            makeEntry("src/index.ts", "file"),
+          ]);
+        },
       },
-    };
+    });
 
     const controller = createWorkspaceFileTreeController({
-      transport,
       onExpandedDirsChanged: (rootKey) => expandedNotified.push(rootKey),
     });
 
@@ -223,19 +237,20 @@ describe("workspaceFileTreeController — headless directory-loading state machi
       ]),
     };
 
-    const transport: WorkspaceFileTreeTransport = {
-      listWorkspaceDirectory: async ({ relativeDir }) => {
-        loadOrder.push(relativeDir);
-        const key = relativeDir ?? "";
-        if (blockDeepNested && key === "apps/ui") {
-          return slowNested.promise;
-        }
-        return listings[key] ?? makeListing(key, []);
+    installTestTransports({
+      agent: {
+        listWorkspaceDirectory: async ({ relativeDir }) => {
+          loadOrder.push(relativeDir ?? null);
+          const key = relativeDir ?? "";
+          if (blockDeepNested && key === "apps/ui") {
+            return slowNested.promise;
+          }
+          return listings[key] ?? makeListing(key, []);
+        },
       },
-    };
+    });
 
     const controller = createWorkspaceFileTreeController({
-      transport,
       onSelectFile: (path) => selectedFiles.push(path),
     });
 
@@ -304,22 +319,22 @@ describe("workspaceFileTreeController — headless directory-loading state machi
     const recheckedWorkspaces: string[] = [];
     const expandedChangedCalls: string[] = [];
 
-    const transport: WorkspaceFileTreeTransport = {
-      listWorkspaceDirectory: async ({ relativeDir }) => {
-        if (relativeDir === null) {
-          return makeListing("", rootEntries);
-        }
-        if (relativeDir === "docs" && shouldFailDocs) {
-          throw new Error("Permission denied");
-        }
-        return makeListing(relativeDir, [
-          makeEntry(`${relativeDir}/file.ts`, "file"),
-        ]);
+    installTestTransports({
+      agent: {
+        listWorkspaceDirectory: async ({ relativeDir }) => {
+          if (relativeDir === null) {
+            return makeListing("", rootEntries);
+          }
+          if (relativeDir === "docs" && shouldFailDocs) {
+            throw new Error("Permission denied");
+          }
+          const dir = relativeDir ?? "";
+          return makeListing(dir, [makeEntry(`${dir}/file.ts`, "file")]);
+        },
       },
-    };
+    });
 
     const controller = createWorkspaceFileTreeController({
-      transport,
       onFilesRefreshed: () => {
         filesRefreshedCount += 1;
       },
@@ -377,11 +392,12 @@ describe("workspaceFileTreeController — headless directory-loading state machi
 
     // `dispose()` cancels any subsequent in-flight response.
     const afterDispose = createDeferred<WorkspaceDirectoryListing>();
-    const disposableController = createWorkspaceFileTreeController({
-      transport: {
+    installTestTransports({
+      agent: {
         listWorkspaceDirectory: async () => afterDispose.promise,
       },
     });
+    const disposableController = createWorkspaceFileTreeController();
     const pendingBind = disposableController
       .getState()
       .bindExecutionRoot(mainRoot("ws-x"));

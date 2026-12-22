@@ -19,7 +19,7 @@ import {
   createDefaultBuiltinInstances,
   DEFAULT_DESKTOP_SETTINGS,
 } from "@/agent/shell";
-import { compileCreateInstanceInput } from "@/features/providers/config/providerFormModel";
+import { compileCreateInstanceInput } from "@/features/providers/config/providerFieldSchema";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import {

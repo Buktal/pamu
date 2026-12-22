@@ -4,7 +4,7 @@
  * explicit `forceRefresh`, branch-switch invalidation, `gitWorkflowStore` PR sync callback,
  * create-dialog prepare/submit/failure-preservation lifecycle, and reverse linked-thread loading.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   type BranchPullRequestStatus,
   type CreatePullRequestResult,
@@ -15,15 +15,17 @@ import {
   type ThreadPullRequestLink,
 } from "@pamu/contracts";
 import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
+import type { AgentTransport } from "@/agent/transport";
 import {
   createPullRequestStore,
   getExecutionRootPullRequestSlice,
   getThreadPullRequestLinksSlice,
-  isPullRequestDialogOpen,
   MAX_CACHED_PR_THREADS,
-  type PullRequestStoreTransport,
-  pullRequestStore,
 } from "@/features/workspace/pull-requests";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 
@@ -116,22 +118,27 @@ function makePrepare(
   };
 }
 
-// Builds a default no-op transport overridden per test.
-function makeTransport(
-  overrides: Partial<PullRequestStoreTransport> = {},
-): PullRequestStoreTransport {
-  return {
-    getBranchPullRequestStatus: async () => makeBranchStatus(),
-    preparePullRequest: async () => makePrepare(),
-    createPullRequest: async () => ({
-      outcome: "created",
-      pullRequest: makePr(),
-    }),
-    listThreadPullRequests: async () => [],
-    listPullRequestLinkedThreads: async () => [],
-    ...overrides,
-  };
+// Installs default PR agent transport overrides for a test case.
+function installPrTransport(overrides: Partial<AgentTransport> = {}) {
+  return installTestTransports({
+    agent: {
+      getBranchPullRequestStatus: async () => makeBranchStatus(),
+      preparePullRequest: async () => makePrepare(),
+      createPullRequest: async () => ({
+        outcome: "created",
+        pullRequest: makePr(),
+      }),
+      listThreadPullRequests: async () => [],
+      listPullRequestLinkedThreads: async () => [],
+      ...overrides,
+    },
+  });
 }
+
+afterEach(() => {
+  resetTestTransports();
+  resetPullRequestStoreForTests();
+});
 
 describe("createPullRequestStore", () => {
   test("isolates PR snapshots per ExecutionRoot and discards late stale responses from previous root", async () => {
@@ -139,22 +146,20 @@ describe("createPullRequestStore", () => {
     const wtPr = makePr({ number: 202, headBranch: "wt/feature" });
     const syncedPrs: Array<PullRequestSnapshot | null> = [];
 
-    const store = createPullRequestStore(
-      makeTransport({
-        getBranchPullRequestStatus: async (req) => {
-          if (!req.worktreePath) {
-            return slowMain.promise;
-          }
-          return makeBranchStatus({
-            currentBranch: "wt/feature",
-            pullRequest: wtPr,
-          });
-        },
-      }),
-      {
-        onActiveBranchPullRequestChange: (pr) => syncedPrs.push(pr),
+    installPrTransport({
+      getBranchPullRequestStatus: async (req) => {
+        if (!req.worktreePath) {
+          return slowMain.promise;
+        }
+        return makeBranchStatus({
+          currentBranch: "wt/feature",
+          pullRequest: wtPr,
+        });
       },
-    );
+    });
+    const store = createPullRequestStore({
+      onActiveBranchPullRequestChange: (pr) => syncedPrs.push(pr),
+    });
 
     const mainKey = buildExecutionRootKey("ws-1", null);
     const wtKey = buildExecutionRootKey("ws-1", "/worktrees/wt-a");
@@ -212,17 +217,15 @@ describe("createPullRequestStore", () => {
     let nowMs = 1_000_000;
     const calls: boolean[] = [];
 
-    const store = createPullRequestStore(
-      makeTransport({
-        getBranchPullRequestStatus: async (req) => {
-          calls.push(req.forceRefresh ?? false);
-          return makeBranchStatus({
-            pullRequest: makePr({ number: 100 + calls.length }),
-          });
-        },
-      }),
-      { now: () => nowMs },
-    );
+    installPrTransport({
+      getBranchPullRequestStatus: async (req) => {
+        calls.push(req.forceRefresh ?? false);
+        return makeBranchStatus({
+          pullRequest: makePr({ number: 100 + calls.length }),
+        });
+      },
+    });
+    const store = createPullRequestStore({ now: () => nowMs });
 
     const rootKey = buildExecutionRootKey("ws-1", null);
     store.getState().syncExecutionRoot({
@@ -261,16 +264,16 @@ describe("createPullRequestStore", () => {
 
   test("invalidates cached PR snapshot and clears active PR badge when branch switches on the same root", async () => {
     const synced: Array<PullRequestSnapshot | null> = [];
-    const store = createPullRequestStore(
-      makeTransport({
-        getBranchPullRequestStatus: async () =>
-          makeBranchStatus({
-            currentBranch: "feat/branch-a",
-            pullRequest: makePr({ number: 301, headBranch: "feat/branch-a" }),
-          }),
-      }),
-      { onActiveBranchPullRequestChange: (pr) => synced.push(pr) },
-    );
+    installPrTransport({
+      getBranchPullRequestStatus: async () =>
+        makeBranchStatus({
+          currentBranch: "feat/branch-a",
+          pullRequest: makePr({ number: 301, headBranch: "feat/branch-a" }),
+        }),
+    });
+    const store = createPullRequestStore({
+      onActiveBranchPullRequestChange: (pr) => synced.push(pr),
+    });
 
     const rootKey = buildExecutionRootKey("ws-1", null);
     store.getState().syncExecutionRoot({
@@ -334,18 +337,18 @@ describe("createPullRequestStore", () => {
     let capturedBase = "";
     const synced: Array<PullRequestSnapshot | null> = [];
 
-    const store = createPullRequestStore(
-      makeTransport({
-        preparePullRequest: async () => makePrepare(),
-        createPullRequest: async (req) => {
-          capturedDraft = req.draft;
-          capturedBase = req.baseBranch;
-          return createDeferredResult.promise;
-        },
-        listPullRequestLinkedThreads: async () => linkedFixture,
-      }),
-      { onActiveBranchPullRequestChange: (pr) => synced.push(pr) },
-    );
+    installPrTransport({
+      preparePullRequest: async () => makePrepare(),
+      createPullRequest: async (req) => {
+        capturedDraft = req.draft;
+        capturedBase = req.baseBranch;
+        return createDeferredResult.promise;
+      },
+      listPullRequestLinkedThreads: async () => linkedFixture,
+    });
+    const store = createPullRequestStore({
+      onActiveBranchPullRequestChange: (pr) => synced.push(pr),
+    });
 
     const rootKey = buildExecutionRootKey("ws-1", null);
     store.getState().syncExecutionRoot({
@@ -397,18 +400,17 @@ describe("createPullRequestStore", () => {
   });
 
   test("preserves create form draft and surfaces structured failure code/errorId on create error", async () => {
-    const store = createPullRequestStore(
-      makeTransport({
-        preparePullRequest: async () => makePrepare(),
-        createPullRequest: async () => {
-          throw new CommandFailure({
-            code: "pull_request_permission_denied",
-            errorId: "err-pr-perm-42",
-            message: "Permission denied",
-          });
-        },
-      }),
-    );
+    installPrTransport({
+      preparePullRequest: async () => makePrepare(),
+      createPullRequest: async () => {
+        throw new CommandFailure({
+          code: "pull_request_permission_denied",
+          errorId: "err-pr-perm-42",
+          message: "Permission denied",
+        });
+      },
+    });
+    const store = createPullRequestStore();
 
     const rootKey = buildExecutionRootKey("ws-1", null);
     store.getState().syncExecutionRoot({
@@ -436,15 +438,6 @@ describe("createPullRequestStore", () => {
     expect(store.getState().createErrorId).toBe("err-pr-perm-42");
   });
 
-  test("exposes singleton isPullRequestDialogOpen predicate for shell modal registration", () => {
-    resetPullRequestStoreForTests();
-    expect(isPullRequestDialogOpen()).toBe(false);
-    pullRequestStore.setState({ dialogOpen: true });
-    expect(isPullRequestDialogOpen()).toBe(true);
-    resetPullRequestStoreForTests();
-    expect(isPullRequestDialogOpen()).toBe(false);
-  });
-
   test("loads forward thread PR links, discards stale responses, bounds cache at MAX_CACHED_PR_THREADS, and auto-refreshes after PR creation", async () => {
     const makeLink = (
       threadId: string,
@@ -469,28 +462,27 @@ describe("createPullRequestStore", () => {
 
     const slowFirst = createDeferred<ThreadPullRequestLink[]>();
     let callCount = 0;
-    const store = createPullRequestStore(
-      makeTransport({
-        preparePullRequest: async () => makePrepare(),
-        createPullRequest: async () => ({
-          outcome: "created",
-          pullRequest: makePr({ number: 701 }),
-        }),
-        listThreadPullRequests: async (threadId) => {
-          callCount += 1;
-          if (threadId === "t-race" && callCount === 1) {
-            return slowFirst.promise;
-          }
-          if (threadId === "t-err") {
-            throw new Error("SQLite read failed");
-          }
-          if (threadId === "t-create") {
-            return [makeLink("t-create", 701)];
-          }
-          return [makeLink(threadId, 42)];
-        },
+    installPrTransport({
+      preparePullRequest: async () => makePrepare(),
+      createPullRequest: async () => ({
+        outcome: "created",
+        pullRequest: makePr({ number: 701 }),
       }),
-    );
+      listThreadPullRequests: async (threadId) => {
+        callCount += 1;
+        if (threadId === "t-race" && callCount === 1) {
+          return slowFirst.promise;
+        }
+        if (threadId === "t-err") {
+          throw new Error("SQLite read failed");
+        }
+        if (threadId === "t-create") {
+          return [makeLink("t-create", 701)];
+        }
+        return [makeLink(threadId, 42)];
+      },
+    });
+    const store = createPullRequestStore();
 
     // Stale in-flight response for `t-race` must not overwrite newer result.
     const firstReq = store.getState().loadThreadPullRequests("t-race");

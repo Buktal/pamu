@@ -7,12 +7,9 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
-  cancelGitPush,
   commitGitChanges,
   createGitBranch,
   listGitBranches,
-  previewGitPush,
-  pushGitBranch,
   switchGitBranch,
 } from "@/agent/client";
 import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
@@ -40,7 +37,6 @@ import {
   EMPTY_SWITCH_ASSIST_STATE,
   type GitWorkflowCallbacks,
   type GitWorkflowStoreState,
-  type GitWorkflowTransport,
   INITIAL_GIT_WORKFLOW_STATE,
 } from "./gitWorkflowState";
 import { createSwitchAssistActions } from "./gitWorkflowSwitchAssist";
@@ -48,24 +44,12 @@ import { createSwitchAssistActions } from "./gitWorkflowSwitchAssist";
 export type {
   GitWorkflowCallbacks,
   GitWorkflowStoreState,
-  GitWorkflowTransport,
   SwitchAssistStep,
 } from "./gitWorkflowState";
-
-const defaultTransport: GitWorkflowTransport = {
-  listGitBranches,
-  switchGitBranch,
-  createGitBranch,
-  commitGitChanges,
-  previewGitPush,
-  pushGitBranch,
-  cancelGitPush,
-};
 
 interface WorkflowRuntimeContext {
   set: StoreApi<GitWorkflowStoreState>["setState"];
   get: StoreApi<GitWorkflowStoreState>["getState"];
-  transport: GitWorkflowTransport;
   gitStore: StoreApi<WorkspaceGitStoreState>;
   activeExecutionRoot: () => {
     workspaceId: string;
@@ -145,10 +129,7 @@ async function executeLoadBranches(
   ctx.set({ loadingBranches: true, branchesError: null });
 
   try {
-    const result = await ctx.transport.listGitBranches(
-      root.workspaceId,
-      root.worktreePath,
-    );
+    const result = await listGitBranches(root.workspaceId, root.worktreePath);
     if (
       ctx.gens.workspace !== expectedWsGen ||
       ctx.gens.branchRequest !== expectedBranchGen
@@ -199,7 +180,7 @@ async function executeRequestSwitchBranch(
   ctx.set({ mutationPending: true });
 
   try {
-    const result = await ctx.transport.switchGitBranch({
+    const result = await switchGitBranch({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       branchName: trimmedTarget,
@@ -307,7 +288,7 @@ async function executeSubmitCreateBranch(
   });
 
   try {
-    const result = await ctx.transport.createGitBranch({
+    const result = await createGitBranch({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       branchName: trimmedName,
@@ -392,7 +373,7 @@ async function executeSubmitCommit(
   });
 
   try {
-    const result = await ctx.transport.commitGitChanges({
+    const result = await commitGitChanges({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       message: state.commitMessageDraft,
@@ -513,7 +494,6 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
 
 // Creates an isolated Git workflow store coordinating branch operations, switch-assist recovery, and local commits.
 export function createGitWorkflowStore(
-  transport: GitWorkflowTransport = defaultTransport,
   gitStore: StoreApi<WorkspaceGitStoreState> = workspaceGitStore,
   initialCallbacks: GitWorkflowCallbacks = {},
 ) {
@@ -538,17 +518,15 @@ export function createGitWorkflowStore(
     const ctx: WorkflowRuntimeContext = {
       set,
       get,
-      transport,
       gitStore,
       activeExecutionRoot,
       gens,
       getCallbacks: () => callbacks,
     };
 
-    const sharedSliceDeps = {
+    const sharedSliceContext = {
       set,
       get,
-      transport,
       gitStore,
       activeExecutionRoot,
       getWorkspaceGen: () => gens.workspace,
@@ -557,8 +535,8 @@ export function createGitWorkflowStore(
 
     return {
       ...INITIAL_GIT_WORKFLOW_STATE,
-      ...createSwitchAssistActions(sharedSliceDeps),
-      ...createPushWorkflowActions(sharedSliceDeps),
+      ...createSwitchAssistActions(sharedSliceContext),
+      ...createPushWorkflowActions(sharedSliceContext),
       ...createWorkflowDialogControlActions(ctx),
 
       // Attaches host-level feedback and query-invalidation callbacks without recreating the store.

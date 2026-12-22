@@ -3,7 +3,7 @@
  * Verifies snapshot hydration, in-place `turnCheckpointUpdated` deltas, detached-tail handling,
  * anchor/collapse-state preservation, and gap-recovery consistency.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   HistoryPageDirection,
   StreamMessage,
@@ -15,10 +15,13 @@ import type {
   TurnStatus,
 } from "@pamu/contracts";
 import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
   applyStreamMessage,
   createThreadProjectionStore,
   reconcileIncomingSnapshot,
-  type ThreadStreamTransport,
 } from "@/agent/projection";
 
 // Builds a minimal TurnCheckpointSummary fixture for projection tests.
@@ -144,51 +147,52 @@ function makeSnapshot(
   };
 }
 
-// Creates a controllable fake stream transport for checkpoint projection store tests.
-function createFakeTransport() {
+// Installs a controllable fake stream transport for checkpoint projection store tests.
+function installFakeProjectionTransport() {
   const listeners = new Map<string, (message: StreamMessage) => void>();
   const snapshots = new Map<string, ThreadSnapshot>();
   const snapshotCalls: string[] = [];
 
-  const transport: ThreadStreamTransport = {
-    async subscribeThread(threadId, onMessage) {
-      listeners.set(threadId, onMessage);
-      const initial = snapshots.get(threadId);
-      if (initial) {
-        onMessage({ type: "snapshot", snapshot: initial });
-      }
-      return {
-        subscriptionId: `sub-${threadId}`,
-        async unsubscribe() {
-          if (listeners.get(threadId) === onMessage) {
-            listeners.delete(threadId);
-          }
-        },
-      };
+  installTestTransports({
+    agent: {
+      async subscribeThread(threadId, onMessage) {
+        listeners.set(threadId, onMessage);
+        const initial = snapshots.get(threadId);
+        if (initial) {
+          onMessage({ type: "snapshot", snapshot: initial });
+        }
+        return {
+          subscriptionId: `sub-${threadId}`,
+          async unsubscribe() {
+            if (listeners.get(threadId) === onMessage) {
+              listeners.delete(threadId);
+            }
+          },
+        };
+      },
+      async fetchThreadSnapshot(threadId) {
+        snapshotCalls.push(threadId);
+        const found = snapshots.get(threadId);
+        if (!found) throw new Error(`Missing snapshot for ${threadId}`);
+        return found;
+      },
+      async getThreadHistoryPage(_params: {
+        threadId: string;
+        cursor: string;
+        direction?: HistoryPageDirection;
+      }): Promise<ThreadHistoryPage> {
+        throw new Error("Unused in checkpoint projection tests");
+      },
+      async getThreadHistoryAroundTurn(): Promise<ThreadHistoryPage> {
+        throw new Error("Unused in checkpoint projection tests");
+      },
+      async getTurnItemDetail(): Promise<TurnItemDetail> {
+        throw new Error("Unused in checkpoint projection tests");
+      },
     },
-    async fetchThreadSnapshot(threadId) {
-      snapshotCalls.push(threadId);
-      const found = snapshots.get(threadId);
-      if (!found) throw new Error(`Missing snapshot for ${threadId}`);
-      return found;
-    },
-    async getThreadHistoryPage(_params: {
-      threadId: string;
-      cursor: string;
-      direction?: HistoryPageDirection;
-    }): Promise<ThreadHistoryPage> {
-      throw new Error("Unused in checkpoint projection tests");
-    },
-    async getThreadHistoryAroundTurn(): Promise<ThreadHistoryPage> {
-      throw new Error("Unused in checkpoint projection tests");
-    },
-    async getTurnItemDetail(): Promise<TurnItemDetail> {
-      throw new Error("Unused in checkpoint projection tests");
-    },
-  };
+  });
 
   return {
-    transport,
     snapshots,
     snapshotCalls,
     push(threadId: string, message: StreamMessage) {
@@ -196,6 +200,10 @@ function createFakeTransport() {
     },
   };
 }
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 describe("checkpoint projection reducer and store", () => {
   test("applies turnCheckpointUpdated in place without mutating sibling turns or triggering gap on detached tail", () => {
@@ -272,7 +280,7 @@ describe("checkpoint projection reducer and store", () => {
   });
 
   test("updates turn checkpoints in store without disturbing anchor state or sidebar metadata", async () => {
-    const fake = createFakeTransport();
+    const fake = installFakeProjectionTransport();
     const initialCheckpoint = makeCheckpoint("turn-1", { status: "ready" });
     fake.snapshots.set(
       "thread-1",
@@ -282,7 +290,7 @@ describe("checkpoint projection reducer and store", () => {
       ]),
     );
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     const metadataNotifications: string[] = [];
     const unsubscribeMeta = store
       .getState()
@@ -322,7 +330,7 @@ describe("checkpoint projection reducer and store", () => {
   });
 
   test("reconciles checkpoints consistently across seq-gap recovery and prefix overlap", async () => {
-    const fake = createFakeTransport();
+    const fake = installFakeProjectionTransport();
     const olderTurn = makeTurn("turn-0", "completed", makeCheckpoint("turn-0"));
     const sharedTurn = makeTurn("turn-1", "completed", null);
     fake.snapshots.set(
@@ -334,7 +342,7 @@ describe("checkpoint projection reducer and store", () => {
       }),
     );
 
-    const store = createThreadProjectionStore(fake.transport);
+    const store = createThreadProjectionStore();
     await store.getState().activateThread("thread-1");
 
     // Prepare authoritative snapshot at seq 8 with updated checkpoint.

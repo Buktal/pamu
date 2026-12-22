@@ -3,13 +3,8 @@
  */
 import type {
   GitBranchListResult,
-  GitBranchMutationResult,
-  GitCommitRequest,
-  GitCommitResult,
-  GitPushBranchRequest,
   GitPushBranchResult,
   GitPushPreview,
-  GitPushPreviewRequest,
   PullRequestSnapshot,
 } from "@pamu/contracts";
 import type { TranslationKey, TranslationParams } from "@/i18n";
@@ -23,30 +18,6 @@ import type {
 } from "./gitWorkflowModel";
 
 export type SwitchAssistStep = "blocked" | "commit" | "retry-switch";
-
-export interface GitWorkflowTransport {
-  listGitBranches: (
-    workspaceId: string,
-    worktreePath?: string | null,
-  ) => Promise<GitBranchListResult>;
-  switchGitBranch: (params: {
-    workspaceId: string;
-    branchName: string;
-    worktreePath?: string | null;
-  }) => Promise<GitBranchMutationResult>;
-  createGitBranch: (params: {
-    workspaceId: string;
-    branchName: string;
-    startPoint?: string | null;
-    worktreePath?: string | null;
-  }) => Promise<GitBranchMutationResult>;
-  commitGitChanges: (request: GitCommitRequest) => Promise<GitCommitResult>;
-  previewGitPush?: (request: GitPushPreviewRequest) => Promise<GitPushPreview>;
-  pushGitBranch?: (
-    request: GitPushBranchRequest,
-  ) => Promise<GitPushBranchResult>;
-  cancelGitPush?: (operationId: string) => Promise<boolean>;
-}
 
 export interface GitWorkflowCallbacks {
   onSuccessNotice?: (

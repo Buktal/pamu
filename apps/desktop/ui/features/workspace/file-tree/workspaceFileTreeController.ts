@@ -3,10 +3,7 @@
  * Owns execution-root-switch generation cancellation, per-directory monotonic request versioning,
  * lazy expand/collapse, manual & watcher-driven refresh with pruning, and sequential ancestor reveal.
  */
-import type {
-  WorkspaceDirectoryListing,
-  WorkspaceFileEntry,
-} from "@pamu/contracts";
+import type { WorkspaceFileEntry } from "@pamu/contracts";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { listWorkspaceDirectory } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
@@ -29,14 +26,6 @@ export interface RevealTarget {
   nonce: number;
 }
 
-export interface WorkspaceFileTreeTransport {
-  listWorkspaceDirectory(params: {
-    workspaceId: string;
-    relativeDir: string | null;
-    worktreePath?: string | null;
-  }): Promise<WorkspaceDirectoryListing>;
-}
-
 export interface WorkspaceFileTreeControllerCallbacks {
   onSelectFile?: (relativePath: string) => void;
   onFilesRefreshed?: () => void;
@@ -46,7 +35,6 @@ export interface WorkspaceFileTreeControllerCallbacks {
 
 export interface WorkspaceFileTreeControllerOptions
   extends WorkspaceFileTreeControllerCallbacks {
-  transport?: WorkspaceFileTreeTransport;
   initialExecutionRoot?: Pick<
     ExecutionRootTarget,
     "workspaceId" | "worktreePath" | "rootKey"
@@ -102,16 +90,11 @@ type BoundTreeRoot = Pick<
 interface FileTreeControllerContext {
   set: StoreApi<WorkspaceFileTreeControllerState>["setState"];
   get: StoreApi<WorkspaceFileTreeControllerState>["getState"];
-  transport: WorkspaceFileTreeTransport;
   dirRequestVersion: Map<string, number>;
   getGeneration: () => number;
   bumpGeneration: () => number;
   resolveCallbacks: () => WorkspaceFileTreeControllerCallbacks;
 }
-
-const defaultTransport: WorkspaceFileTreeTransport = {
-  listWorkspaceDirectory,
-};
 
 // Resolves the currently bound execution root target from tree state, or null when unbound.
 function getCurrentBoundRoot(
@@ -149,7 +132,7 @@ function createLoadDirectoryAction(
     }
 
     try {
-      const listing = await ctx.transport.listWorkspaceDirectory({
+      const listing = await listWorkspaceDirectory({
         workspaceId: targetRoot.workspaceId,
         worktreePath: targetRoot.worktreePath,
         relativeDir: dir.length > 0 ? dir : null,
@@ -377,7 +360,6 @@ function createSelectionAndRevealActions(
 export function createWorkspaceFileTreeController(
   options: WorkspaceFileTreeControllerOptions = {},
 ): WorkspaceFileTreeController {
-  const transport = options.transport ?? defaultTransport;
   let generation = 0;
   const dirRequestVersion = new Map<string, number>();
 
@@ -389,7 +371,6 @@ export function createWorkspaceFileTreeController(
     const ctx: FileTreeControllerContext = {
       set,
       get,
-      transport,
       dirRequestVersion,
       getGeneration: () => generation,
       bumpGeneration: () => {

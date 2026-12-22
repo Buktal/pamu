@@ -20,8 +20,6 @@ import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
   getDesktopSettings,
-  getTerminalShellInfo,
-  pickTerminalShell,
 } from "@/agent/shell";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { GeneralSettingsSection } from "@/features/settings/SettingsView";
@@ -241,12 +239,7 @@ describe("settingsStore.setTerminalShell optimistic update and rollback", () => 
 describe("createTerminalShellSettingController", () => {
   // Creates a controller wired directly to the real settingsStore + scoped ShellTransport seam.
   function createWiredController() {
-    return createTerminalShellSettingController({
-      getSavedShell: () => useSettingsStore.getState().settings.terminalShell,
-      saveShell: (shell) => useSettingsStore.getState().setTerminalShell(shell),
-      getTerminalShellInfo,
-      pickTerminalShell,
-    });
+    return createTerminalShellSettingController();
   }
 
   test("loads auto-detected shell info, saves custom shell, and resets back to auto-detect", async () => {
@@ -326,15 +319,15 @@ describe("createTerminalShellSettingController", () => {
 
   test("blocks invalid inputs at client boundary without firing save IPC and preserves saved shell", async () => {
     let saveCalls = 0;
-    const controller = createTerminalShellSettingController({
-      getSavedShell: () => "pwsh",
-      saveShell: async () => {
-        saveCalls += 1;
-        return true;
-      },
-      getTerminalShellInfo,
-      pickTerminalShell,
+    const harness = installTerminalShellTestHarness({
+      initialTerminalShell: "pwsh",
     });
+    harness.setUpdateOverride(async (patch) => {
+      saveCalls += 1;
+      return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
+    });
+    useSettingsStore.setState({ settings: await getDesktopSettings() });
+    const controller = createTerminalShellSettingController();
     controller.syncSavedShell("pwsh");
 
     // Over 1,024 chars rejected without IPC write

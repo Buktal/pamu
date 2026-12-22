@@ -5,7 +5,7 @@
  * - `createWorkspaceGitSyncController` (`watchWorkspaceGit` + `onGitChanged` root scoping)
  * - `createGitWorkflowStore` (branches, switch, create, commit forwarding `worktreePath`)
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   GitBranchListResult,
   GitBranchMutationResult,
@@ -17,7 +17,11 @@ import type {
   Thread,
   Turn,
 } from "@pamu/contracts";
-import { createEventChannel } from "#test/support/transportHarness";
+import {
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import type { ThreadProjection } from "@/agent/projection";
 import { hasActiveMutatingTurnForExecutionRoot } from "@/features/workspace/git/gitModel";
 import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
@@ -177,6 +181,10 @@ function makeSnapshot(
   };
 }
 
+afterEach(() => {
+  resetTestTransports();
+});
+
 describe("ExecutionRoot Git & Write Lease isolation", () => {
   test("write lease isolates mutating turns strictly by physical execution root within the same workspace", () => {
     const mainRoot = createExecutionRootTarget({
@@ -259,50 +267,53 @@ describe("ExecutionRoot Git & Write Lease isolation", () => {
       paths: string[];
     }> = [];
 
-    const gitStore = createWorkspaceGitStore({
-      getGitStatus: async (workspaceId, worktreePath) => {
-        statusCalls.push({ workspaceId, worktreePath });
-        return makeSnapshot(
-          workspaceId,
-          worktreePath ?? null,
-          worktreePath ? "pamu/a" : "main",
-          worktreePath ? "src/wt.ts" : "src/main.ts",
-        );
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId, worktreePath) => {
+          statusCalls.push({ workspaceId, worktreePath });
+          return makeSnapshot(
+            workspaceId,
+            worktreePath ?? null,
+            worktreePath ? "pamu/a" : "main",
+            worktreePath ? "src/wt.ts" : "src/main.ts",
+          );
+        },
+        getGitDiff: async (params): Promise<GitDiffResult> => {
+          diffCalls.push({
+            workspaceId: params.workspaceId,
+            worktreePath: params.worktreePath,
+            path: params.path,
+          });
+          return {
+            path: params.path,
+            scope: params.scope,
+            patch: "@@ -1 +1 @@\n-a\n+b\n",
+            oldContent: "a\n",
+            newContent: "b\n",
+            isBinary: false,
+            truncated: false,
+            byteLength: 20,
+            limitBytes: 8_388_608,
+          };
+        },
+        stageGitFiles: async (params) => {
+          stageCalls.push({ ...params });
+          return makeSnapshot(
+            params.workspaceId,
+            params.worktreePath ?? null,
+            params.worktreePath ? "pamu/a" : "main",
+            params.worktreePath ? "src/wt.ts" : "src/main.ts",
+          );
+        },
+        unstageGitFiles: async (params) =>
+          makeSnapshot(
+            params.workspaceId,
+            params.worktreePath ?? null,
+            params.worktreePath ? "pamu/a" : "main",
+          ),
       },
-      getGitDiff: async (params): Promise<GitDiffResult> => {
-        diffCalls.push({
-          workspaceId: params.workspaceId,
-          worktreePath: params.worktreePath,
-          path: params.path,
-        });
-        return {
-          path: params.path,
-          scope: params.scope,
-          patch: "@@ -1 +1 @@\n-a\n+b\n",
-          oldContent: "a\n",
-          newContent: "b\n",
-          isBinary: false,
-          truncated: false,
-          byteLength: 20,
-          limitBytes: 8_388_608,
-        };
-      },
-      stageGitFiles: async (params) => {
-        stageCalls.push({ ...params });
-        return makeSnapshot(
-          params.workspaceId,
-          params.worktreePath ?? null,
-          params.worktreePath ? "pamu/a" : "main",
-          params.worktreePath ? "src/wt.ts" : "src/main.ts",
-        );
-      },
-      unstageGitFiles: async (params) =>
-        makeSnapshot(
-          params.workspaceId,
-          params.worktreePath ?? null,
-          params.worktreePath ? "pamu/a" : "main",
-        ),
     });
+    const gitStore = createWorkspaceGitStore();
 
     await gitStore.getState().bindExecutionRoot(mainRoot);
     expect(gitStore.getState().status?.summary.currentBranch).toBe("main");
@@ -366,76 +377,37 @@ describe("ExecutionRoot Git & Write Lease isolation", () => {
     const gitChannel = createEventChannel<GitChangedEvent>();
     let metadataRefreshCount = 0;
 
-    const gitStore = createWorkspaceGitStore({
-      getGitStatus: async (workspaceId, worktreePath) =>
-        makeSnapshot(workspaceId, worktreePath ?? null, "pamu/a"),
-      getGitDiff: async (params) => ({
-        path: params.path,
-        scope: params.scope,
-        patch: "",
-        oldContent: null,
-        newContent: null,
-        isBinary: false,
-        truncated: false,
-        byteLength: 0,
-        limitBytes: 8_388_608,
-      }),
-      stageGitFiles: async (params) =>
-        makeSnapshot(params.workspaceId, params.worktreePath ?? null, "pamu/a"),
-      unstageGitFiles: async (params) =>
-        makeSnapshot(params.workspaceId, params.worktreePath ?? null, "pamu/a"),
-    });
-
-    const controller = createWorkspaceGitSyncController({
-      executionRoot: wtRootA,
-      gitStore,
-      watchGit: async (workspaceId, worktreePath) => {
-        watchCalls.push({ workspaceId, worktreePath });
-      },
-      externalSources: {
-        subscribeWatcher: gitChannel.subscribe,
-        subscribeWindowFocus: () => () => {},
-        subscribeTurnMetadata: () => () => {},
-      },
-      onWorkspaceMetadataChanged: () => {
-        metadataRefreshCount += 1;
-      },
-    });
-
-    await controller.start();
-    expect(watchCalls).toEqual([
-      { workspaceId: "ws-1", worktreePath: "/wt/a/pamu" },
-    ]);
-
-    // Sibling worktree event is ignored by sync controller.
-    gitChannel.emit({
-      workspaceId: "ws-1",
-      worktreePath: null,
-      executionRootKey: "/repos/pamu",
-      repoRoot: "/repos/pamu",
-      currentBranch: "main",
-      detachedHead: false,
-      revision: 1,
-    });
-    expect(metadataRefreshCount).toBe(0);
-
-    gitChannel.emit({
-      workspaceId: "ws-1",
-      worktreePath: "/wt/a/pamu",
-      executionRootKey: "/wt/a/pamu",
-      repoRoot: "/wt/a/pamu",
-      currentBranch: "pamu/a",
-      detachedHead: false,
-      revision: 2,
-    });
-    expect(metadataRefreshCount).toBe(1);
-
-    // Workflow store forwards worktreePath on branch list, switch, create, and commit.
     const branchListCalls: Array<string | null | undefined> = [];
     const switchCalls: Array<string | null | undefined> = [];
     const commitRequests: GitCommitRequest[] = [];
-    const workflow = createGitWorkflowStore(
-      {
+
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId, worktreePath) =>
+          makeSnapshot(workspaceId, worktreePath ?? null, "pamu/a"),
+        getGitDiff: async (params) => ({
+          path: params.path,
+          scope: params.scope,
+          patch: "",
+          oldContent: null,
+          newContent: null,
+          isBinary: false,
+          truncated: false,
+          byteLength: 0,
+          limitBytes: 8_388_608,
+        }),
+        stageGitFiles: async (params) =>
+          makeSnapshot(
+            params.workspaceId,
+            params.worktreePath ?? null,
+            "pamu/a",
+          ),
+        unstageGitFiles: async (params) =>
+          makeSnapshot(
+            params.workspaceId,
+            params.worktreePath ?? null,
+            "pamu/a",
+          ),
         listGitBranches: async (
           _wsId,
           wtPath,
@@ -492,8 +464,55 @@ describe("ExecutionRoot Git & Write Lease isolation", () => {
           };
         },
       },
+    });
+    const gitStore = createWorkspaceGitStore();
+
+    const controller = createWorkspaceGitSyncController({
+      executionRoot: wtRootA,
       gitStore,
-    );
+      watchGit: async (workspaceId, worktreePath) => {
+        watchCalls.push({ workspaceId, worktreePath });
+      },
+      externalSources: {
+        subscribeWatcher: gitChannel.subscribe,
+        subscribeWindowFocus: () => () => {},
+        subscribeTurnMetadata: () => () => {},
+      },
+      onWorkspaceMetadataChanged: () => {
+        metadataRefreshCount += 1;
+      },
+    });
+
+    await controller.start();
+    expect(watchCalls).toEqual([
+      { workspaceId: "ws-1", worktreePath: "/wt/a/pamu" },
+    ]);
+
+    // Sibling worktree event is ignored by sync controller.
+    gitChannel.emit({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      executionRootKey: "/repos/pamu",
+      repoRoot: "/repos/pamu",
+      currentBranch: "main",
+      detachedHead: false,
+      revision: 1,
+    });
+    expect(metadataRefreshCount).toBe(0);
+
+    gitChannel.emit({
+      workspaceId: "ws-1",
+      worktreePath: "/wt/a/pamu",
+      executionRootKey: "/wt/a/pamu",
+      repoRoot: "/wt/a/pamu",
+      currentBranch: "pamu/a",
+      detachedHead: false,
+      revision: 2,
+    });
+    expect(metadataRefreshCount).toBe(1);
+
+    // Workflow store forwards worktreePath on branch list, switch, create, and commit.
+    const workflow = createGitWorkflowStore(gitStore);
 
     workflow.getState().syncWorkspaceGitSnapshot({
       workspaceId: "ws-1",

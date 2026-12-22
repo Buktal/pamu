@@ -2,12 +2,21 @@
  * TDD tests verifying ExecutionRoot forwarding across Composer `@` reference validation,
  * drag-drop path resolution, and headless turn submission.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { WorkspaceReference } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import { routeComposerDrop } from "@/features/threads/composer/composerDropRouter";
 import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import { submitComposerTurn } from "@/features/threads/submission/turnSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 describe("ExecutionRoot composer @ reference & drop forwarding", () => {
   test("validateReferencesBeforeSubmit forwards workspaceId and worktreePath", async () => {
@@ -50,6 +59,23 @@ describe("ExecutionRoot composer @ reference & drop forwarding", () => {
     const inserted: WorkspaceReference[] = [];
     const enqueued: string[] = [];
 
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async (params) => {
+          validatedCalls.push({
+            workspaceId: params.workspaceId,
+            worktreePath: params.worktreePath,
+          });
+          return params.references.map((ref) => ({
+            relativePath: ref.relativePath,
+            valid: true,
+            kind: "file",
+            issue: null,
+          }));
+        },
+      },
+    });
+
     await routeComposerDrop(
       {
         kind: "paths",
@@ -62,18 +88,6 @@ describe("ExecutionRoot composer @ reference & drop forwarding", () => {
         insertWorkspaceReference: (ref) => inserted.push(ref),
         enqueueLocalPaths: (paths) => enqueued.push(...paths),
         stageBrowserFiles: () => {},
-        validateReferences: async (params) => {
-          validatedCalls.push({
-            workspaceId: params.workspaceId,
-            worktreePath: params.worktreePath,
-          });
-          return params.references.map((ref) => ({
-            relativePath: ref.relativePath,
-            valid: true,
-            kind: "file",
-            issue: null,
-          }));
-        },
       },
     );
 
@@ -93,6 +107,28 @@ describe("ExecutionRoot composer @ reference & drop forwarding", () => {
       workspaceId: string | null | undefined;
       worktreePath?: string | null;
     }> = [];
+
+    installTestTransports({
+      agent: {
+        sendTurn: async () => {},
+        validateWorkspaceReferences: async (params) => {
+          received.push({
+            workspaceId: params.workspaceId,
+            worktreePath: params.worktreePath,
+          });
+          return params.references.map((ref) => ({
+            relativePath: ref.relativePath,
+            valid: true,
+            kind: "file",
+            issue: null,
+          }));
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) =>
+          applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch),
+      },
+    });
 
     const outcome = await submitComposerTurn({
       canSubmit: true,
@@ -122,19 +158,6 @@ describe("ExecutionRoot composer @ reference & drop forwarding", () => {
       onInvalidReferences: () => {},
       onFailure: () => {},
       fallbackError: "send failed",
-      transport: {
-        sendTurn: async () => {},
-        ensureLatestHistoryTail: async () => {},
-        persistExecutionDefaults: async () => {},
-        createTurnId: () => "turn-1",
-        validateReferences: async (params) => {
-          received.push({
-            workspaceId: params.workspaceId,
-            worktreePath: params.worktreePath,
-          });
-          return { ok: true, references: [...params.references] };
-        },
-      },
     });
 
     expect(outcome).toEqual({ status: "sent", threadId: "thread-wt-a" });

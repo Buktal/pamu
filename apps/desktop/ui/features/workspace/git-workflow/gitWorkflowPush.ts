@@ -6,9 +6,10 @@
 import type { GitPushBranchResult, GitPushPreview } from "@pamu/contracts";
 import type { StoreApi } from "zustand/vanilla";
 import {
-  cancelGitPush as defaultCancelGitPush,
-  previewGitPush as defaultPreviewGitPush,
-  pushGitBranch as defaultPushGitBranch,
+  cancelGitPush,
+  commitGitChanges,
+  previewGitPush,
+  pushGitBranch,
 } from "@/agent/client";
 import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
 import type { WorkspaceGitStoreState } from "@/features/workspace/git/workspaceGitStore";
@@ -25,13 +26,11 @@ import {
   EMPTY_PUSH_STATE,
   type GitWorkflowCallbacks,
   type GitWorkflowStoreState,
-  type GitWorkflowTransport,
 } from "./gitWorkflowState";
 
-export interface PushActionBuilderDeps {
+export interface PushActionBuilderContext {
   set: StoreApi<GitWorkflowStoreState>["setState"];
   get: StoreApi<GitWorkflowStoreState>["getState"];
-  transport: GitWorkflowTransport;
   gitStore: StoreApi<WorkspaceGitStoreState>;
   activeExecutionRoot: () => {
     workspaceId: string;
@@ -41,10 +40,7 @@ export interface PushActionBuilderDeps {
   getCallbacks: () => GitWorkflowCallbacks;
 }
 
-interface PushRuntimeContext extends PushActionBuilderDeps {
-  previewPushRpc: NonNullable<GitWorkflowTransport["previewGitPush"]>;
-  pushBranchRpc: NonNullable<GitWorkflowTransport["pushGitBranch"]>;
-  cancelPushRpc: NonNullable<GitWorkflowTransport["cancelGitPush"]>;
+interface PushRuntimeContext extends PushActionBuilderContext {
   bumpPreviewGen: () => number;
   getPreviewGen: () => number;
 }
@@ -133,7 +129,7 @@ async function fetchPushPreview(
   });
 
   try {
-    const preview = await ctx.previewPushRpc({
+    const preview = await previewGitPush({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       remoteOverride: remoteOverride ?? null,
@@ -187,7 +183,7 @@ async function resolvePostCommitPreview(
 
   let preview: GitPushPreview;
   try {
-    preview = await ctx.previewPushRpc({
+    preview = await previewGitPush({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       remoteOverride: null,
@@ -276,7 +272,7 @@ async function executePostCommitPush(
   });
 
   try {
-    const pushResult = await ctx.pushBranchRpc({
+    const pushResult = await pushGitBranch({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       operationId,
@@ -368,7 +364,7 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
   });
 
   try {
-    const result = await ctx.pushBranchRpc({
+    const result = await pushGitBranch({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       operationId,
@@ -465,7 +461,7 @@ async function executeSubmitCommitAndPush(
   let commitOid: string;
   let committedBranch: string | null;
   try {
-    const commitResult = await ctx.transport.commitGitChanges({
+    const commitResult = await commitGitChanges({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       message: state.commitMessageDraft,
@@ -540,14 +536,11 @@ async function executeRetryCommitPush(
 }
 
 // Builds the push dialog and "Commit & Push" actions bound to `gitWorkflowStore`.
-export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
+export function createPushWorkflowActions(context: PushActionBuilderContext) {
   let pushPreviewGen = 0;
 
   const ctx: PushRuntimeContext = {
-    ...deps,
-    previewPushRpc: deps.transport.previewGitPush ?? defaultPreviewGitPush,
-    pushBranchRpc: deps.transport.pushGitBranch ?? defaultPushGitBranch,
-    cancelPushRpc: deps.transport.cancelGitPush ?? defaultCancelGitPush,
+    ...context,
     bumpPreviewGen: () => {
       pushPreviewGen += 1;
       return pushPreviewGen;
@@ -634,7 +627,7 @@ export function createPushWorkflowActions(deps: PushActionBuilderDeps) {
       }
       ctx.set({ cancellingPush: true });
       try {
-        return await ctx.cancelPushRpc(state.activePushOperationId);
+        return await cancelGitPush(state.activePushOperationId);
       } catch {
         ctx.set({ cancellingPush: false });
         return false;

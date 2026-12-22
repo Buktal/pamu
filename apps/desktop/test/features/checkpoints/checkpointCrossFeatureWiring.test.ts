@@ -27,10 +27,7 @@ import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
-import {
-  createThreadProjectionStore,
-  type ThreadStreamTransport,
-} from "@/agent/projection";
+import { createThreadProjectionStore } from "@/agent/projection";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -40,9 +37,10 @@ import {
   openCheckpointRestoreDialog,
   TurnCheckpointCard,
 } from "@/features/threads/checkpoints";
-import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
-import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
+import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
+import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
+import "@/features/workspace/pane";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { isBlockingModalOpen } from "@/state";
@@ -277,13 +275,16 @@ function makeGitStatus(unstagedPaths: string[]): GitStatusSnapshot {
   };
 }
 
-// Creates a minimal controllable thread projection transport emitting initial snapshot and deltas.
-function createFakeProjectionTransport(initial: ThreadSnapshot) {
+// Creates controllable stream handlers emitting initial snapshot and deltas via DesktopTransport.
+function createFakeProjectionStream(initial: ThreadSnapshot) {
   let listener: ((message: StreamMessage) => void) | null = null;
   let latest = initial;
 
-  const transport: ThreadStreamTransport = {
-    async subscribeThread(_threadId, onMessage) {
+  return {
+    async subscribeThread(
+      _threadId: string,
+      onMessage: (message: StreamMessage) => void,
+    ) {
       listener = onMessage;
       onMessage({ type: "snapshot", snapshot: latest });
       return {
@@ -296,19 +297,6 @@ function createFakeProjectionTransport(initial: ThreadSnapshot) {
     async fetchThreadSnapshot() {
       return latest;
     },
-    async getThreadHistoryPage() {
-      throw new Error("Unused");
-    },
-    async getThreadHistoryAroundTurn() {
-      throw new Error("Unused");
-    },
-    async getTurnItemDetail() {
-      throw new Error("Unused");
-    },
-  };
-
-  return {
-    transport,
     push(message: StreamMessage) {
       if (message.type === "snapshot") {
         latest = message.snapshot;
@@ -335,13 +323,16 @@ async function renderWithProviders(
 
 afterEach(async () => {
   checkpointRestoreDialogStore.getState().reset();
+  useWorkspaceFilePreviewStore.setState({ byRoot: {}, activeRootKey: null });
+  workspaceGitStore.getState().reset();
+  workspaceFileSyncStore.setState({ tree: null, refresh: null });
   resetAppStateForTests();
   await i18n.changeLanguage("zh-CN");
 });
 
 describe("Cross-feature Checkpoint UI wiring", () => {
   test("executes TurnCheckpointCard -> RestoreDialog preview & inline CodeView diff -> selective safe restore -> preview/Git sync -> partially_restored card", async () => {
-    // 1. Seed simulated workspace disk, fileEditorStore (clean, created, dirty tabs), and workspaceGitStore.
+    // 1. Seed simulated workspace disk, preview store, Git store, and thread projection stream.
     const disk = new Map<string, WorkspaceFilePreview | "deleted">([
       [
         "src/clean.ts",
@@ -365,35 +356,6 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       ],
     ]);
 
-    const previewStore = createWorkspaceFilePreviewStore({
-      readPreview: async ({ relativePath }) => {
-        const entry = disk.get(relativePath);
-        if (!entry || entry === "deleted") {
-          throw new CommandFailure({
-            code: "workspace_entry_not_found",
-            errorId: "PAMU-ERR-NF",
-            message: "File deleted on disk",
-          });
-        }
-        return entry;
-      },
-    });
-
-    for (const relPath of [
-      "src/clean.ts",
-      "src/created.ts",
-      "src/secondary-conflict.ts",
-    ]) {
-      await previewStore.getState().openFileTab({
-        ...createExecutionRootTarget({
-          workspaceId: "ws-1",
-          workspacePath: EXEC_ROOT,
-          executionPath: EXEC_ROOT,
-        }),
-        relativePath: relPath,
-      });
-    }
-
     let gitRefreshCount = 0;
     let currentUnstaged = [
       "src/clean.ts",
@@ -401,68 +363,51 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       "src/ext-conflict.ts",
       "src/secondary-conflict.ts",
     ];
-    const gitStore = createWorkspaceGitStore({
-      getGitStatus: async () => {
-        gitRefreshCount += 1;
-        return makeGitStatus(currentUnstaged);
-      },
-      getGitDiff: async () => {
-        throw new Error("Unused");
-      },
-      stageGitFiles: async () => makeGitStatus(currentUnstaged),
-      unstageGitFiles: async () => makeGitStatus(currentUnstaged),
-    });
-    await gitStore.getState().bindExecutionRoot({
-      workspaceId: "ws-1",
-      worktreePath: null,
-      rootKey: ROOT_KEY,
-      executionRootKey: EXEC_ROOT,
-    });
-    expect(gitRefreshCount).toBe(1);
-
-    // 2. Wire thread projection store with an initial `ready` checkpoint turn.
     const initialCheckpoint = makeCheckpointSummary("ready");
-    const fakeProj = createFakeProjectionTransport(
+    const fakeProj = createFakeProjectionStream(
       makeSnapshot(1, initialCheckpoint),
     );
-    const projectionStore = createThreadProjectionStore(fakeProj.transport);
-    await projectionStore.getState().activateThread(THREAD_ID);
-
-    // Render `TurnCheckpointCard` before restore -> Restore button is enabled and card shows ready state.
-    const readyCardHtml = await renderWithProviders(
-      "en-US",
-      createElement(TurnCheckpointCard, {
-        threadId: THREAD_ID,
-        turnId: TURN_ID,
-        turnStatus: "completed",
-        checkpoint:
-          projectionStore.getState().projections[THREAD_ID]?.snapshot?.turns[0]
-            ?.checkpoint,
-        restoreContext: {
-          activeTurnStatus: null,
-          hasPendingInteraction: false,
-          writeLeaseBusy: false,
-          workspaceMissing: false,
-          worktreeMissing: false,
-        },
-      }),
-    );
-    expect(readyCardHtml).toContain('data-checkpoint-status="ready"');
-    expect(readyCardHtml).toContain(
-      'data-testid="turn-checkpoint-restore-button"',
-    );
-    expect(readyCardHtml).not.toContain(
-      'data-testid="turn-checkpoint-restore-disabled-trigger"',
-    );
-
-    // 3. Wire DesktopTransport stubs for preview, inline diff, and selective restore.
     const previewRequests: PreviewCheckpointRestoreRequest[] = [];
     const diffRequests: CheckpointDiffRequest[] = [];
     const restoreRequests: RestoreCheckpointRequest[] = [];
     const notifiedTreeDirs: string[][] = [];
+    const unsubscribeTreeEvents = workspaceFileSyncStore.subscribe(
+      (state, prev) => {
+        if (
+          state.refresh &&
+          state.refresh !== prev.refresh &&
+          state.refresh.rootKey === ROOT_KEY &&
+          state.refresh.relativeDirs
+        ) {
+          notifiedTreeDirs.push([...state.refresh.relativeDirs]);
+        }
+      },
+    );
 
     const restoreTransport = installTestTransports({
       agent: {
+        readWorkspaceFilePreview: async ({ relativePath }) => {
+          const entry = disk.get(relativePath);
+          if (!entry || entry === "deleted") {
+            throw new CommandFailure({
+              code: "workspace_entry_not_found",
+              errorId: "PAMU-ERR-NF",
+              message: "File deleted on disk",
+            });
+          }
+          return entry;
+        },
+        getGitStatus: async () => {
+          gitRefreshCount += 1;
+          return makeGitStatus(currentUnstaged);
+        },
+        getGitDiff: async () => {
+          throw new Error("Unused");
+        },
+        stageGitFiles: async () => makeGitStatus(currentUnstaged),
+        unstageGitFiles: async () => makeGitStatus(currentUnstaged),
+        subscribeThread: fakeProj.subscribeThread,
+        fetchThreadSnapshot: fakeProj.fetchThreadSnapshot,
         previewCheckpointRestore: async (req) => {
           previewRequests.push(req);
           const preview: CheckpointRestorePreview = {
@@ -588,19 +533,63 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       shell: {},
     });
 
-    const dialogStore = createCheckpointRestoreDialogStore({
-      syncWorkbench: (params) =>
-        syncWorkbenchAfterCheckpointMutation({
-          ...params,
-          previewStore,
-          gitStore,
-          notifyFileTreeDirsFn: (evt) => {
-            notifiedTreeDirs.push([...evt.relativeDirs]);
-          },
-        }),
-    });
+    const projectionStore = createThreadProjectionStore();
+    const dialogStore = createCheckpointRestoreDialogStore();
 
     try {
+      for (const relPath of [
+        "src/clean.ts",
+        "src/created.ts",
+        "src/secondary-conflict.ts",
+      ]) {
+        await useWorkspaceFilePreviewStore.getState().openFileTab({
+          ...createExecutionRootTarget({
+            workspaceId: "ws-1",
+            workspacePath: EXEC_ROOT,
+            executionPath: EXEC_ROOT,
+          }),
+          relativePath: relPath,
+        });
+      }
+
+      await workspaceGitStore.getState().bindExecutionRoot({
+        workspaceId: "ws-1",
+        worktreePath: null,
+        rootKey: ROOT_KEY,
+        executionRootKey: EXEC_ROOT,
+      });
+      expect(gitRefreshCount).toBe(1);
+
+      // 2. Wire thread projection store with an initial `ready` checkpoint turn.
+      await projectionStore.getState().activateThread(THREAD_ID);
+
+      // Render `TurnCheckpointCard` before restore -> Restore button is enabled and card shows ready state.
+      const readyCardHtml = await renderWithProviders(
+        "en-US",
+        createElement(TurnCheckpointCard, {
+          threadId: THREAD_ID,
+          turnId: TURN_ID,
+          turnStatus: "completed",
+          checkpoint:
+            projectionStore.getState().projections[THREAD_ID]?.snapshot
+              ?.turns[0]?.checkpoint,
+          restoreContext: {
+            activeTurnStatus: null,
+            hasPendingInteraction: false,
+            writeLeaseBusy: false,
+            workspaceMissing: false,
+            worktreeMissing: false,
+          },
+        }),
+      );
+      expect(readyCardHtml).toContain('data-checkpoint-status="ready"');
+      expect(readyCardHtml).toContain(
+        'data-testid="turn-checkpoint-restore-button"',
+      );
+      expect(readyCardHtml).not.toContain(
+        'data-testid="turn-checkpoint-restore-disabled-trigger"',
+      );
+
       // Verify singleton modal predicate wiring matches `TurnCheckpointCard`'s Restore action.
       expect(isBlockingModalOpen()).toBe(false);
       openCheckpointRestoreDialog({
@@ -692,6 +681,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
 
       // 5. Submit selective safe restore (preserving conflict & dirty tab).
       const restoreResult = await dialogStore.getState().submitRestore();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(restoreResult?.status).toBe("partially_restored");
       expect(restoreRequests).toHaveLength(1);
       expect(restoreRequests[0]?.selectedPaths).toEqual([
@@ -701,9 +691,9 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       expect(restoreRequests[0]?.allowOverwriteConflicts).toBe(false);
       expect(dialogStore.getState().open).toBe(false);
 
-      // Verify `fileEditorStore`: clean tab reloaded silently, created tab marked missing, dirty tab preserved!
+      // Verify preview store: clean tab reloaded silently, created tab marked missing, conflict tab preserved!
       const tabsAfterRestore =
-        previewStore.getState().byRoot[ROOT_KEY]?.tabs ?? [];
+        useWorkspaceFilePreviewStore.getState().byRoot[ROOT_KEY]?.tabs ?? [];
       const tabByPath = new Map(
         tabsAfterRestore.map((tab) => [tab.relativePath, tab]),
       );
@@ -718,10 +708,9 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       });
       // Verify `workspaceGitStore` refreshed immediately and file tree notified.
       expect(gitRefreshCount).toBe(2);
-      expect(gitStore.getState().status?.unstaged.map((u) => u.path)).toEqual([
-        "src/ext-conflict.ts",
-        "src/secondary-conflict.ts",
-      ]);
+      expect(
+        workspaceGitStore.getState().status?.unstaged.map((u) => u.path),
+      ).toEqual(["src/ext-conflict.ts", "src/secondary-conflict.ts"]);
       expect(notifiedTreeDirs).toEqual([["src"]]);
 
       // Verify `TurnCheckpointCard` reflects the projected `partially_restored` status.
@@ -746,6 +735,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       );
       expect(partialCardHtml).toContain("Partially restored");
     } finally {
+      unsubscribeTreeEvents();
       restoreTransport();
       await projectionStore.getState().activateThread(null);
     }

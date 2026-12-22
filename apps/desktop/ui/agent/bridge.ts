@@ -201,6 +201,15 @@ export async function unwrapVoidCommand(
   await unwrapCommand(call);
 }
 
+// Executes one host promise (event subscription or window control) and decodes rejections into `CommandFailure`.
+export async function unwrapHostPromise<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    throw decodeCommandFailure(error);
+  }
+}
+
 // Subscribes to one typed in-process Rust host event through the generated `tauri-specta` event binding.
 export function listenEvent<K extends HostEventName>(
   event: K,
@@ -211,7 +220,7 @@ export function listenEvent<K extends HostEventName>(
       handler: (payload: HostEventMap[P]) => void,
     ) => Promise<UnlistenFn>;
   } = HOST_EVENT_LISTENERS;
-  return listeners[event](onPayload);
+  return unwrapHostPromise(() => listeners[event](onPayload));
 }
 
 // Creates a typed streaming channel compatible with `tauri-specta` `Channel<T>` command parameters.

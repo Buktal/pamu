@@ -16,20 +16,16 @@ import type {
 } from "@pamu/contracts";
 import {
   createCommandFailure,
+  installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/workspace/git/workspaceGitStore";
+import type { AgentTransport } from "@/agent/transport";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import {
   formatPushFailureDetails,
   shouldShowComposerGitPill,
 } from "@/features/workspace/git-workflow/gitPushModel";
-import {
-  createGitWorkflowStore,
-  type GitWorkflowTransport,
-} from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
@@ -137,26 +133,30 @@ function makePreview(overrides: Partial<GitPushPreview> = {}): GitPushPreview {
   };
 }
 
-// Creates a minimal WorkspaceGitTransport backed by a mutable status getter.
-function makeGitTransport(
+// Installs combined Git status and push workflow agent transport overrides.
+function installPushTestTransport(
   getStatus: () => GitStatusSnapshot,
-): WorkspaceGitTransport {
-  return {
-    getGitStatus: async () => getStatus(),
-    getGitDiff: async ({ path, scope }) => ({
-      path,
-      scope,
-      patch: "",
-      oldContent: null,
-      newContent: null,
-      isBinary: false,
-      truncated: false,
-      byteLength: 0,
-      limitBytes: 8 * 1024 * 1024,
-    }),
-    stageGitFiles: async () => getStatus(),
-    unstageGitFiles: async () => getStatus(),
-  };
+  overrides: Partial<AgentTransport>,
+) {
+  return installTestTransports({
+    agent: {
+      getGitStatus: async () => getStatus(),
+      getGitDiff: async ({ path, scope }) => ({
+        path,
+        scope,
+        patch: "",
+        oldContent: null,
+        newContent: null,
+        isBinary: false,
+        truncated: false,
+        byteLength: 0,
+        limitBytes: 8 * 1024 * 1024,
+      }),
+      stageGitFiles: async () => getStatus(),
+      unstageGitFiles: async () => getStatus(),
+      ...overrides,
+    },
+  });
 }
 
 afterEach(() => {
@@ -170,7 +170,7 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     const notices: string[] = [];
     let currentSnapshot = makeSnapshot({ branch: "main", aheadCount: 1 });
 
-    const workflowTransport: GitWorkflowTransport = {
+    installPushTestTransport(() => currentSnapshot, {
       listGitBranches: async () => ({
         available: true,
         reason: null,
@@ -220,12 +220,10 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
         };
       },
       cancelGitPush: async () => true,
-    };
+    });
 
-    const gitStore = createWorkspaceGitStore(
-      makeGitTransport(() => currentSnapshot),
-    );
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore, {
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore, {
       onSuccessNotice: (key) => notices.push(key),
     });
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
@@ -265,7 +263,7 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     } = { resolve: null };
     const snapshot = makeSnapshot();
 
-    const workflowTransport: GitWorkflowTransport = {
+    installPushTestTransport(() => snapshot, {
       listGitBranches: async () => ({
         available: true,
         reason: null,
@@ -291,10 +289,10 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
         cancelledIds.push(operationId);
         return true;
       },
-    };
+    });
 
-    const gitStore = createWorkspaceGitStore(makeGitTransport(() => snapshot));
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore);
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
     await workflowStore.getState().openPushDialog();
@@ -344,53 +342,53 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     let committed = false;
     let pushCalls = 0;
 
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async () => ({
-        available: true,
-        reason: null,
-        currentBranch: "main",
-        detachedHead: false,
-        branches: [],
-      }),
-      switchGitBranch: async () => {
-        throw new Error("not used");
-      },
-      createGitBranch: async () => {
-        throw new Error("not used");
-      },
-      commitGitChanges: async () => {
-        committed = true;
-        return {
-          commitOid: "1234567890abcdef1234567890abcdef12345678",
-          branch: "main",
-          summary: makeSnapshot({ branch: "main", aheadCount: 1 }).summary,
-        };
-      },
-      previewGitPush: async () =>
-        makePreview({
-          localBranch: "main",
-          targetBranch: "main",
-          isDefaultBranch: true,
-          defaultBranch: "main",
-          aheadCount: 1,
-        }),
-      pushGitBranch: async () => {
-        pushCalls += 1;
-        throw new Error("should not push default branch directly");
-      },
-      cancelGitPush: async () => true,
-    };
-
-    const gitStore = createWorkspaceGitStore(
-      makeGitTransport(() =>
+    installPushTestTransport(
+      () =>
         makeSnapshot({
           branch: "main",
           staged: committed ? [] : [makeEntry("src/main.ts")],
           aheadCount: committed ? 1 : 0,
         }),
-      ),
+      {
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch: "main",
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: async () => {
+          throw new Error("not used");
+        },
+        createGitBranch: async () => {
+          throw new Error("not used");
+        },
+        commitGitChanges: async () => {
+          committed = true;
+          return {
+            commitOid: "1234567890abcdef1234567890abcdef12345678",
+            branch: "main",
+            summary: makeSnapshot({ branch: "main", aheadCount: 1 }).summary,
+          };
+        },
+        previewGitPush: async () =>
+          makePreview({
+            localBranch: "main",
+            targetBranch: "main",
+            isDefaultBranch: true,
+            defaultBranch: "main",
+            aheadCount: 1,
+          }),
+        pushGitBranch: async () => {
+          pushCalls += 1;
+          throw new Error("should not push default branch directly");
+        },
+        cancelGitPush: async () => true,
+      },
     );
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore);
+
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
     workflowStore.getState().openCommitDialog();
@@ -411,74 +409,76 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     let pushAttempt = 0;
     let committed = false;
 
-    const workflowTransport: GitWorkflowTransport = {
-      listGitBranches: async () => ({
-        available: true,
-        reason: null,
-        currentBranch: "feat/push",
-        detachedHead: false,
-        branches: [],
-      }),
-      switchGitBranch: async () => {
-        throw new Error("not used");
-      },
-      createGitBranch: async () => {
-        throw new Error("not used");
-      },
-      commitGitChanges: async (request) => {
-        commitCalls.push(request);
-        committed = true;
-        return {
-          commitOid: "deadbeef1234567890abcdef1234567890abcdef",
-          branch: "feat/push",
-          summary: makeSnapshot({ branch: "feat/push", aheadCount: 1 }).summary,
-        };
-      },
-      previewGitPush: async () =>
-        makePreview({
-          localBranch: "feat/push",
-          targetBranch: "feat/push",
-          isDefaultBranch: false,
-          aheadCount: 1,
-        }),
-      pushGitBranch: async (request) => {
-        pushAttempt += 1;
-        if (pushAttempt === 1) {
-          throw createCommandFailure(
-            "git_push_auth_failed",
-            "Authentication failed",
-            "err-auth-42",
-          );
-        }
-        return {
-          ok: true,
-          operationId: request.operationId ?? "op-retry",
-          failureKind: null,
-          remoteName: "origin",
-          remoteUrl: "https://github.com/Buktal/pamu.git",
-          localBranch: "feat/push",
-          targetBranch: "feat/push",
-          upstreamBranch: "origin/feat/push",
-          setUpstream: false,
-          outputExcerpt: null,
-          outputTruncated: false,
-          message: null,
-          summary: makeSnapshot({ branch: "feat/push", aheadCount: 0 }).summary,
-        };
-      },
-      cancelGitPush: async () => true,
-    };
-
-    const gitStore = createWorkspaceGitStore(
-      makeGitTransport(() =>
+    installPushTestTransport(
+      () =>
         makeSnapshot({
           branch: "feat/push",
           staged: committed ? [] : [makeEntry("src/feature.ts")],
           aheadCount: committed ? 1 : 0,
         }),
-      ),
+      {
+        listGitBranches: async () => ({
+          available: true,
+          reason: null,
+          currentBranch: "feat/push",
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: async () => {
+          throw new Error("not used");
+        },
+        createGitBranch: async () => {
+          throw new Error("not used");
+        },
+        commitGitChanges: async (request) => {
+          commitCalls.push(request);
+          committed = true;
+          return {
+            commitOid: "deadbeef1234567890abcdef1234567890abcdef",
+            branch: "feat/push",
+            summary: makeSnapshot({ branch: "feat/push", aheadCount: 1 })
+              .summary,
+          };
+        },
+        previewGitPush: async () =>
+          makePreview({
+            localBranch: "feat/push",
+            targetBranch: "feat/push",
+            isDefaultBranch: false,
+            aheadCount: 1,
+          }),
+        pushGitBranch: async (request) => {
+          pushAttempt += 1;
+          if (pushAttempt === 1) {
+            throw createCommandFailure(
+              "git_push_auth_failed",
+              "Authentication failed",
+              "err-auth-42",
+            );
+          }
+          return {
+            ok: true,
+            operationId: request.operationId ?? "op-retry",
+            failureKind: null,
+            remoteName: "origin",
+            remoteUrl: "https://github.com/Buktal/pamu.git",
+            localBranch: "feat/push",
+            targetBranch: "feat/push",
+            upstreamBranch: "origin/feat/push",
+            setUpstream: false,
+            outputExcerpt: null,
+            outputTruncated: false,
+            message: null,
+            summary: makeSnapshot({ branch: "feat/push", aheadCount: 0 })
+              .summary,
+          };
+        },
+        cancelGitPush: async () => true,
+      },
     );
-    const workflowStore = createGitWorkflowStore(workflowTransport, gitStore);
+
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
     workflowStore.getState().openCommitDialog();

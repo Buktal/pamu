@@ -7,7 +7,12 @@ import {
   MAX_WORKTREE_DIRECTORY_CHARS,
   type ManagedWorktreeRootsInfo,
 } from "@pamu/contracts";
-import { normalizePathInput } from "@/agent/shell";
+import {
+  getWorktreesDirectoryInfo,
+  normalizePathInput,
+  pickWorkspaceDirectory,
+} from "@/agent/shell";
+import { useSettingsStore } from "@/state";
 
 export type WorktreesDirectoryValidationErrorReason =
   | "controlChars"
@@ -48,13 +53,6 @@ export interface WorktreesDirectorySettingState {
   info: ManagedWorktreeRootsInfo | null;
   errorKey: WorktreesDirectoryErrorKey | null;
   savedNotice: boolean;
-}
-
-export interface WorktreesDirectorySettingDeps {
-  getSavedDirectory: () => string | null;
-  saveDirectory: (directory: string | null) => Promise<boolean>;
-  getWorktreesDirectoryInfo: () => Promise<ManagedWorktreeRootsInfo>;
-  pickWorktreesDirectory: () => Promise<string | null>;
 }
 
 export interface WorktreesDirectorySettingController {
@@ -211,7 +209,6 @@ function buildSaveFailurePatch(
 
 // Handles native folder picking, client validation, and immediate persistence for one picked directory.
 async function runBrowseFlow(params: {
-  deps: WorktreesDirectorySettingDeps;
   getState: () => WorktreesDirectorySettingState;
   updateState: (partial: Partial<WorktreesDirectorySettingState>) => void;
   commitValue: (
@@ -219,13 +216,13 @@ async function runBrowseFlow(params: {
     nextDraftOnSuccess: string,
   ) => Promise<boolean>;
 }): Promise<boolean> {
-  const { deps, getState, updateState, commitValue } = params;
+  const { getState, updateState, commitValue } = params;
   if (getState().saving || getState().picking) return false;
   updateState({ picking: true, errorKey: null, savedNotice: false });
 
   let picked: string | null = null;
   try {
-    picked = await deps.pickWorktreesDirectory();
+    picked = await pickWorkspaceDirectory();
   } catch {
     updateState({
       picking: false,
@@ -258,25 +255,19 @@ async function runBrowseFlow(params: {
 
 // Persists one validated worktree directory override, syncing draft/saved state and refreshing host root info.
 async function runCommitValidatedValue(params: {
-  deps: WorktreesDirectorySettingDeps;
   getState: () => WorktreesDirectorySettingState;
   updateState: (partial: Partial<WorktreesDirectorySettingState>) => void;
   refreshInfo: () => Promise<ManagedWorktreeRootsInfo | null>;
   value: string | null;
   nextDraftOnSuccess: string;
 }): Promise<boolean> {
-  const {
-    deps,
-    getState,
-    updateState,
-    refreshInfo,
-    value,
-    nextDraftOnSuccess,
-  } = params;
+  const { getState, updateState, refreshInfo, value, nextDraftOnSuccess } =
+    params;
   updateState({ saving: true, errorKey: null, savedNotice: false });
   try {
-    const ok = await deps.saveDirectory(value);
-    const currentSaved = deps.getSavedDirectory();
+    const ok = await useSettingsStore.getState().setWorktreesDirectory(value);
+    const currentSaved =
+      useSettingsStore.getState().settings.worktreesDirectory;
     if (!ok) {
       updateState(buildSaveFailurePatch(getState().draft, currentSaved));
       return false;
@@ -293,17 +284,20 @@ async function runCommitValidatedValue(params: {
     return true;
   } catch {
     updateState(
-      buildSaveFailurePatch(getState().draft, deps.getSavedDirectory()),
+      buildSaveFailurePatch(
+        getState().draft,
+        useSettingsStore.getState().settings.worktreesDirectory,
+      ),
     );
     return false;
   }
 }
 
 // Creates a framework-agnostic controller coordinating directory validation, native picking, save/rollback, and info refresh.
-export function createWorktreesDirectorySettingController(
-  deps: WorktreesDirectorySettingDeps,
-): WorktreesDirectorySettingController {
-  let state = createInitialState(deps.getSavedDirectory());
+export function createWorktreesDirectorySettingController(): WorktreesDirectorySettingController {
+  let state = createInitialState(
+    useSettingsStore.getState().settings.worktreesDirectory,
+  );
   let infoRequestSeq = 0;
   const listeners = new Set<() => void>();
 
@@ -322,7 +316,7 @@ export function createWorktreesDirectorySettingController(
     const seq = ++infoRequestSeq;
     updateState({ loadingInfo: true });
     try {
-      const info = await deps.getWorktreesDirectoryInfo();
+      const info = await getWorktreesDirectoryInfo();
       if (seq === infoRequestSeq) {
         updateState({ info, loadingInfo: false });
       }
@@ -341,7 +335,6 @@ export function createWorktreesDirectorySettingController(
     nextDraftOnSuccess: string,
   ): Promise<boolean> =>
     runCommitValidatedValue({
-      deps,
       getState: () => state,
       updateState,
       refreshInfo,
@@ -384,7 +377,6 @@ export function createWorktreesDirectorySettingController(
     },
     browse: () =>
       runBrowseFlow({
-        deps,
         getState: () => state,
         updateState,
         commitValue: commitValidatedValue,

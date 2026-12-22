@@ -1,16 +1,12 @@
 /**
- * Shared state types, transport interfaces, and initial snapshots for `pullRequestStore`.
+ * Shared state types, store options, and initial snapshots for `pullRequestStore`.
  */
 import type {
   BranchPullRequestStatus,
-  BranchPullRequestStatusRequest,
   CommandFailureCode,
-  CreatePullRequestRequest,
   CreatePullRequestResult,
-  PreparePullRequestRequest,
   PreparePullRequestResult,
   PullRequestLinkedThread,
-  PullRequestLinkedThreadsRequest,
   PullRequestSnapshot,
   ThreadPullRequestLink,
 } from "@pamu/contracts";
@@ -21,25 +17,7 @@ export const MAX_CACHED_PR_ROOTS = 32;
 /** Maximum cached per-thread linked PR lists kept in memory (LRU eviction). */
 export const MAX_CACHED_PR_THREADS = 64;
 
-export interface PullRequestStoreTransport {
-  getBranchPullRequestStatus: (
-    request: BranchPullRequestStatusRequest,
-  ) => Promise<BranchPullRequestStatus>;
-  preparePullRequest: (
-    request: PreparePullRequestRequest,
-  ) => Promise<PreparePullRequestResult>;
-  createPullRequest: (
-    request: CreatePullRequestRequest,
-  ) => Promise<CreatePullRequestResult>;
-  listThreadPullRequests: (
-    threadId: string,
-  ) => Promise<ThreadPullRequestLink[]>;
-  listPullRequestLinkedThreads: (
-    request: PullRequestLinkedThreadsRequest,
-  ) => Promise<PullRequestLinkedThread[]>;
-}
-
-export interface PullRequestStoreDeps {
+export interface PullRequestStoreOptions {
   now?: () => number;
   onActiveBranchPullRequestChange?: (pr: PullRequestSnapshot | null) => void;
   onPullRequestCreated?: (result: CreatePullRequestResult) => void;

@@ -2,11 +2,19 @@
  * TDD tests verifying ExecutionRoot isolation for the headless file-tree controller,
  * external directory watcher synchronization, and cross-pane file-tree reveal queue.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { WorkspaceDirectoryListing } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { createFileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
 import { createWorkspaceFileTreeController } from "@/features/workspace/file-tree/workspaceFileTreeController";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 describe("ExecutionRoot file tree & external directory sync isolation", () => {
   test("forwards worktreePath on directory loads and discards stale responses when switching worktrees in the same workspace", async () => {
@@ -29,10 +37,14 @@ describe("ExecutionRoot file tree & external directory sync isolation", () => {
     }> = [];
     const recheckedRoots: string[] = [];
 
-    const controller = createWorkspaceFileTreeController({
-      transport: {
+    installTestTransports({
+      agent: {
         listWorkspaceDirectory: async (params) => {
-          calls.push({ ...params });
+          calls.push({
+            workspaceId: params.workspaceId,
+            worktreePath: params.worktreePath,
+            relativeDir: params.relativeDir ?? null,
+          });
           if (!params.worktreePath) {
             return new Promise<WorkspaceDirectoryListing>((resolve) => {
               resolveMainRoot = resolve;
@@ -56,6 +68,9 @@ describe("ExecutionRoot file tree & external directory sync isolation", () => {
           };
         },
       },
+    });
+
+    const controller = createWorkspaceFileTreeController({
       onRefreshPreviews: (rootKey) => {
         recheckedRoots.push(rootKey);
       },

@@ -29,9 +29,7 @@ export {
   createPullRequestStore,
   getExecutionRootPullRequestSlice,
   getThreadPullRequestLinksSlice,
-  isPullRequestDialogOpen,
   MAX_CACHED_PR_THREADS,
-  type PullRequestStoreTransport,
   pullRequestStore,
   usePullRequestStore,
 } from "./pullRequestStore";
