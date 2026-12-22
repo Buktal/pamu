@@ -1,4 +1,4 @@
-//! Persisted desktop shell settings and partial update patch contracts (schema v5).
+//! Persisted desktop shell settings and partial update patch contracts (schema v1).
 //! Shared between the Tauri host settings store and the desktop frontend via `@pamu/contracts`.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::double_option;
 
 /// Current settings schema version supported by this desktop build.
-pub const CURRENT_SETTINGS_VERSION: u32 = 5;
+pub const CURRENT_SETTINGS_VERSION: u32 = 1;
 
 /// Default WebView UI zoom percentage (100% = 1.0x).
 pub const DEFAULT_UI_ZOOM_PERCENT: u16 = 100;
@@ -45,21 +45,6 @@ pub const MAX_DISABLED_USER_SKILLS: usize = 256;
 
 /// Maximum character length for a persisted external editor identifier or custom command path.
 pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
-
-/// Returns the default UI zoom percentage for `serde(default)` deserialization.
-const fn default_ui_zoom_percent() -> u16 {
-    DEFAULT_UI_ZOOM_PERCENT
-}
-
-/// Returns the default UI font size in CSS pixels for `serde(default)` deserialization.
-const fn default_ui_font_size() -> u16 {
-    DEFAULT_UI_FONT_SIZE
-}
-
-/// Returns the default code font size in CSS pixels for `serde(default)` deserialization.
-const fn default_code_font_size() -> u16 {
-    DEFAULT_CODE_FONT_SIZE
-}
 
 /// Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -156,7 +141,7 @@ pub struct WindowState {
     pub maximized: bool,
 }
 
-/// Versioned desktop shell preferences stored in `settings.json` (schema v5).
+/// Versioned desktop shell preferences stored in `settings.json` (schema v1).
 /// Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -173,19 +158,12 @@ pub struct DesktopSettings {
     pub worktrees_directory: Option<String>,
     pub previous_worktrees_directories: Vec<String>,
     pub external_mcp_servers: BTreeMap<String, ExternalMcpServerConfig>,
-    #[serde(default)]
     pub close_to_tray: bool,
-    #[serde(default = "default_ui_zoom_percent")]
     pub ui_zoom_percent: u16,
-    #[serde(default = "default_ui_font_size")]
     pub ui_font_size: u16,
-    #[serde(default = "default_code_font_size")]
     pub code_font_size: u16,
-    #[serde(default)]
     pub preferred_external_editor: Option<String>,
-    #[serde(default)]
     pub outbound_proxy: OutboundProxySettings,
-    #[serde(default)]
     pub disabled_user_skills: Vec<String>,
 }
 

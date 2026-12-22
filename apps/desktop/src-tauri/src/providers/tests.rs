@@ -139,7 +139,7 @@ mod instances_tests {
         // Built-in default instances cannot be deleted.
         assert!(delete_instance(&settings, &secrets, "claude").is_err());
 
-        // Deleting custom instance removes all owned secret files.
+        // Deleting custom instance removes all owned vault entries.
         let owned_refs = created.owned_secret_refs();
         assert_eq!(owned_refs.len(), 2);
         delete_instance(&settings, &secrets, "opencode-remote").unwrap();
@@ -687,9 +687,13 @@ mod instances_tests {
             keyring.clone(),
         ));
 
-        // Seed secrets.enc then drop the master key from the OS keyring.
+        // Seed secrets.enc then drop the master key from the OS keyring and reopen a cold store.
         let _ = secrets.put_new("existing-secret").unwrap();
         keyring.clear_key();
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            keyring.clone(),
+        ));
 
         let err = update_instance(
             &settings,
@@ -714,6 +718,187 @@ mod instances_tests {
         )
         .unwrap_err();
         assert_eq!(err.code, CommandFailureCode::CredentialVaultUnreadable);
+    }
+
+    /// Verifies 5-secret provider create hits keyring & `secrets.enc` once, case-only env rename
+    /// (`api_key` -> `API_KEY`) with `Keep` preserves the existing `sec_*` ref, and settings write
+    /// failure rolls back all 5 newly minted vault entries cleanly.
+    #[test]
+    fn batch_create_case_rename_keep_and_settings_failure_rollback_work_atomically() {
+        use crate::host_store::{secrets::MasterKeyProvider, tests::CountingMasterKeyProvider};
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let counter = CountingMasterKeyProvider::wrapping(keyring);
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            counter.clone() as Arc<dyn MasterKeyProvider>,
+        ));
+
+        let created = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("agy-five-secrets".into()),
+                driver: ProviderDriverKind::Antigravity,
+                display_name: "Antigravity Five".into(),
+                accent_color: None,
+                enabled: true,
+                environment: vec![
+                    ProviderEnvVarPatch {
+                        name: "api_key".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-case-rename-secret".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_2".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-secret-2".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_3".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-secret-3".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_4".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-secret-4".into(),
+                        }),
+                    },
+                ],
+                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                }),
+                api_key: Some(SecretFieldPatch::Set {
+                    value: "AIza-primary-key-5".into(),
+                }),
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(created.owned_secret_refs().len(), 5);
+        assert_eq!(counter.load_count(), 1);
+        assert_eq!(counter.store_count(), 1);
+        assert_eq!(secrets.vault_write_count(), 1);
+
+        let original_case_ref = created
+            .environment
+            .iter()
+            .find(|e| e.name == "api_key")
+            .and_then(|e| e.secret_ref.clone())
+            .expect("api_key secret_ref must exist");
+
+        // Renaming `api_key` -> `API_KEY` with `Keep` must preserve the existing `sec_*` ref.
+        let renamed = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: created.id.clone(),
+                display_name: None,
+                accent_color: None,
+                enabled: None,
+                environment: Some(vec![
+                    ProviderEnvVarPatch {
+                        name: "API_KEY".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_2".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_3".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_4".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                ]),
+                config: None,
+                api_key: Some(SecretFieldPatch::Keep),
+                server_password: None,
+            },
+        )
+        .unwrap();
+        let preserved_entry = renamed
+            .environment
+            .iter()
+            .find(|e| e.name == "API_KEY")
+            .expect("API_KEY entry must exist");
+        assert_eq!(
+            preserved_entry.secret_ref.as_deref(),
+            Some(original_case_ref.as_str())
+        );
+        assert_eq!(
+            secrets.get(&original_case_ref).unwrap().as_deref(),
+            Some("env-case-rename-secret")
+        );
+        // Zero new vault writes occurred because every slot was `Keep`.
+        assert_eq!(secrets.vault_write_count(), 1);
+
+        // Simulate settings.json persistence failure and confirm all 5 minted refs roll back.
+        let settings_path = dir.path().join("settings.json");
+        fs::remove_file(&settings_path).unwrap();
+        fs::create_dir(&settings_path).unwrap();
+        let failed = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("agy-must-rollback".into()),
+                driver: ProviderDriverKind::Antigravity,
+                display_name: "Rollback".into(),
+                accent_color: None,
+                enabled: true,
+                environment: (1..=4)
+                    .map(|idx| ProviderEnvVarPatch {
+                        name: format!("ROLLBACK_ENV_{idx}"),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: format!("rollback-secret-{idx}"),
+                        }),
+                    })
+                    .collect(),
+                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                }),
+                api_key: Some(SecretFieldPatch::Set {
+                    value: "AIza-rollback-5".into(),
+                }),
+                server_password: None,
+            },
+        );
+        assert!(failed.is_err());
+        assert_eq!(
+            secrets.collect_all_secret_values().len(),
+            5,
+            "all 5 minted refs from failed create_instance must be rolled back"
+        );
+        fs::remove_dir(&settings_path).unwrap();
     }
 }
 

@@ -166,7 +166,7 @@ mod native_storage_failure_tests {
             Some(LanguagePreference::EnUs)
         );
 
-        std::fs::write(&settings_path, r#"{"version": 5, "language": "zh-cn"}"#).unwrap();
+        std::fs::write(&settings_path, r#"{"version": 1, "language": "zh-cn"}"#).unwrap();
         assert_eq!(
             peek_persisted_language(dir.path()),
             Some(LanguagePreference::ZhCn)

@@ -131,7 +131,7 @@ fn packaging_kind_label(kind: DesktopUpdatePackagingKind) -> &'static str {
     }
 }
 
-/// Projects `DesktopSettings` (schema v5) into the whitelisted `DiagnosticSettingsSnapshot` structure.
+/// Projects `DesktopSettings` (schema v1) into the whitelisted `DiagnosticSettingsSnapshot` structure.
 pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticSettingsSnapshot {
     DiagnosticSettingsSnapshot {
         version: settings.version,

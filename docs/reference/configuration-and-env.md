@@ -25,13 +25,13 @@
 | `PAMU_XTASK_BIN`            | 可执行文件路径              | 覆盖发布脚本调用的预编译 `xtask` 二进制路径                  |
 | `PAMU_WORKSPACE_ROOT`       | 由 `.cargo/config.toml` 设  | Cargo 测试定位仓根的单源路径锚点                             |
 
-## `settings.json` 字段（schema v5）
+## `settings.json` 字段（schema v1）
 
-来源：`core/runtime/src/host_contracts/settings.rs`。仅接受 `version: 5`；不存放明文凭据（敏感字段仅存 `sec_*` 引用）。
+来源：`core/runtime/src/host_contracts/settings.rs`。仅接受 `version: 1`；不存放明文凭据（敏感字段仅存 `sec_*` 引用）。
 
 | 字段（camelCase）              | 类型                                                               | 默认值 / 约束                                          |
 | ------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------ |
-| `version`                      | `number`                                                           | `5`                                                    |
+| `version`                      | `number`                                                           | `1`                                                    |
 | `theme`                        | `"system" \| "light" \| "dark"`                                    | `"system"`                                             |
 | `language`                     | `"system" \| "zh-cn" \| "en-us"`                                   | `"system"`                                             |
 | `window`                       | `{ width, height, x, y, maximized } \| null`                       | `null`（宿主独占维护）                                 |

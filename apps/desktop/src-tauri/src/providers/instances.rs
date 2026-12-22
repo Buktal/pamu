@@ -1,8 +1,9 @@
 //! Multi-instance provider management service, `DesktopInstanceResolver` implementation of
 //! `ProviderInstanceResolver`, and host Tauri IPC commands for instance CRUD.
 //!
-//! Guarantees 1:1 `secretRef` ownership per instance, rollback of newly written secret files
-//! if settings persistence fails, and zero plaintext secret exposure in settings or IPC responses.
+//! Guarantees 1:1 `secretRef` ownership per instance, single-batch atomic vault writes with
+//! rollback of newly minted `sec_*` entries if settings persistence fails, and zero plaintext
+//! secret exposure in settings or IPC responses.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -17,14 +18,14 @@ use pamu_provider_api::{
 use tauri::State;
 
 use super::instance_patches::{
-    apply_driver_secret_patches, apply_env_patches, generate_instance_id,
-    preserve_driver_secret_refs,
+    generate_instance_id, preserve_driver_secret_refs, stage_driver_secret_patches,
 };
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host::DesktopHost,
     host_store::{
-        secrets::{InstanceSecretStore, SecretHydrator, SecretStoreError},
+        secret_patches::{SecretPatchError, stage_env_patches},
+        secrets::{InstanceSecretStore, SecretBatchPatch, SecretHydrator, SecretStoreError},
         settings::{DesktopSettings, SettingsError, SettingsStore},
     },
 };
@@ -60,30 +61,6 @@ struct HydratedInstanceSecrets {
 }
 
 impl DesktopInstanceResolver {
-    /// Collects all stored secret references referenced by an instance's environment and driver config.
-    fn collect_instance_secret_refs(instance: &ProviderInstanceConfig) -> Vec<String> {
-        let mut refs: Vec<String> = instance
-            .environment
-            .iter()
-            .filter(|entry| entry.sensitive)
-            .filter_map(|entry| entry.secret_ref.clone())
-            .collect();
-        match &instance.config {
-            ProviderDriverConfig::Antigravity(cfg) => {
-                if let Some(secret_ref) = &cfg.api_key_secret_ref {
-                    refs.push(secret_ref.clone());
-                }
-            }
-            ProviderDriverConfig::OpenCode(cfg) => {
-                if let Some(secret_ref) = &cfg.server_password_secret_ref {
-                    refs.push(secret_ref.clone());
-                }
-            }
-            _ => {}
-        }
-        refs
-    }
-
     /// Hydrates environment entries and driver secrets, failing closed if any `sec_*` ref is missing.
     fn hydrate_instance_secrets(
         instance: &ProviderInstanceConfig,
@@ -137,7 +114,7 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             .get(instance_id)
             .ok_or_else(|| InstanceResolveError::NotFound(instance_id.to_string()))?;
 
-        let secret_refs = Self::collect_instance_secret_refs(instance);
+        let secret_refs = instance.owned_secret_refs();
         let secret_map = if secret_refs.is_empty() {
             std::collections::HashMap::new()
         } else {
@@ -325,8 +302,23 @@ impl From<SecretStoreError> for ProviderInstanceStoreError {
     }
 }
 
-/// Creates a new provider instance, storing any sensitive fields in `InstanceSecretStore`
-/// and rolling back written secret files if settings validation or persistence fails.
+impl From<SecretPatchError> for ProviderInstanceStoreError {
+    /// Converts a shared secret patch validation or vault staging error into a provider store error.
+    fn from(error: SecretPatchError) -> Self {
+        match error {
+            SecretPatchError::InvalidEnvVarName(name) => {
+                Self::invalid(format!("环境变量名无效：{name}"))
+            }
+            SecretPatchError::InvalidHeaderName(name) => {
+                Self::invalid(format!("HTTP 请求头名称无效：{name}"))
+            }
+            SecretPatchError::Store(err) => err.into(),
+        }
+    }
+}
+
+/// Creates a new provider instance, storing all sensitive fields in `InstanceSecretStore` in a
+/// single atomic batch and rolling back minted vault entries if settings persistence fails.
 pub fn create_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
@@ -365,51 +357,34 @@ pub fn create_instance(
         None => generate_instance_id(input.driver.as_str(), &snapshot.provider_instances),
     };
 
-    let mut newly_written_refs = Vec::new();
-    let build_result = (|| -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
-        let mut config = input.config.without_secret_refs();
-        apply_driver_secret_patches(
-            &mut config,
-            input.api_key,
-            input.server_password,
-            secrets,
-            &mut newly_written_refs,
-            &mut Vec::new(),
-        )?;
-        let environment = apply_env_patches(
-            &[],
-            input.environment,
-            secrets,
-            &mut newly_written_refs,
-            &mut Vec::new(),
-        )?;
-        let record = ProviderInstanceConfig {
-            id: id.clone(),
-            driver: input.driver,
-            display_name,
-            accent_color: input
-                .accent_color
-                .or_else(|| Some(input.driver.default_accent_color())),
-            enabled: input.enabled,
-            builtin_default: false,
-            environment,
-            config,
-            last_permission_mode: None,
-            last_model_id: None,
-            last_reasoning_effort: None,
-        };
-        validate_provider_instance_config(&record).map_err(ProviderInstanceStoreError::invalid)?;
-        Ok(record)
-    })();
-
-    let record = match build_result {
-        Ok(record) => record,
-        Err(error) => {
-            let _ = secrets.delete_many(&newly_written_refs);
-            return Err(error);
-        }
+    let mut batch = SecretBatchPatch::default();
+    let mut config = input.config.without_secret_refs();
+    stage_driver_secret_patches(
+        &mut config,
+        input.api_key,
+        input.server_password,
+        &mut batch,
+        &mut Vec::new(),
+    )?;
+    let environment = stage_env_patches(&[], input.environment, &mut batch, &mut Vec::new())?;
+    let record = ProviderInstanceConfig {
+        id: id.clone(),
+        driver: input.driver,
+        display_name,
+        accent_color: input
+            .accent_color
+            .or_else(|| Some(input.driver.default_accent_color())),
+        enabled: input.enabled,
+        builtin_default: false,
+        environment,
+        config,
+        last_permission_mode: None,
+        last_model_id: None,
+        last_reasoning_effort: None,
     };
+    validate_provider_instance_config(&record).map_err(ProviderInstanceStoreError::invalid)?;
 
+    let commit = secrets.apply_batch(batch)?;
     let persist =
         settings.try_update::<ProviderInstanceConfig, ProviderInstanceStoreError>(|current| {
             if current.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
@@ -430,7 +405,7 @@ pub fn create_instance(
     match persist {
         Ok((_, saved)) => Ok(saved),
         Err(error) => {
-            let _ = secrets.delete_many(&newly_written_refs);
+            let _ = secrets.rollback_minted(&commit);
             Err(error)
         }
     }
@@ -450,64 +425,50 @@ pub fn update_instance(
         .cloned()
         .ok_or_else(|| ProviderInstanceStoreError::not_found(&input.id))?;
 
-    let mut newly_written_refs = Vec::new();
+    let mut batch = SecretBatchPatch::default();
     let mut obsolete_refs = Vec::new();
-
-    let build_result = (|| -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
-        let mut next = existing.clone();
-        if let Some(name) = input.display_name {
-            next.display_name = name.trim().to_string();
+    let mut updated = existing.clone();
+    if let Some(name) = input.display_name {
+        updated.display_name = name.trim().to_string();
+    }
+    if let Some(accent) = input.accent_color {
+        updated.accent_color = accent;
+    }
+    if let Some(enabled) = input.enabled {
+        updated.enabled = enabled;
+    }
+    if let Some(incoming_config) = input.config {
+        if incoming_config.driver() != existing.driver {
+            return Err(ProviderInstanceStoreError::invalid(
+                "不能更改已有实例的驱动类型",
+            ));
         }
-        if let Some(accent) = input.accent_color {
-            next.accent_color = accent;
-        }
-        if let Some(enabled) = input.enabled {
-            next.enabled = enabled;
-        }
-        if let Some(incoming_config) = input.config {
-            if incoming_config.driver() != existing.driver {
-                return Err(ProviderInstanceStoreError::invalid(
-                    "不能更改已有实例的驱动类型",
-                ));
-            }
-            next.config = preserve_driver_secret_refs(&existing.config, incoming_config);
-        }
-        apply_driver_secret_patches(
-            &mut next.config,
-            input.api_key,
-            input.server_password,
-            secrets,
-            &mut newly_written_refs,
+        updated.config = preserve_driver_secret_refs(&existing.config, incoming_config);
+    }
+    stage_driver_secret_patches(
+        &mut updated.config,
+        input.api_key,
+        input.server_password,
+        &mut batch,
+        &mut obsolete_refs,
+    )?;
+    if let Some(env_patches) = input.environment {
+        updated.environment = stage_env_patches(
+            &existing.environment,
+            env_patches,
+            &mut batch,
             &mut obsolete_refs,
         )?;
-        if let Some(env_patches) = input.environment {
-            next.environment = apply_env_patches(
-                &existing.environment,
-                env_patches,
-                secrets,
-                &mut newly_written_refs,
-                &mut obsolete_refs,
-            )?;
-        }
-        validate_provider_instance_config(&next).map_err(ProviderInstanceStoreError::invalid)?;
-        Ok(next)
-    })();
+    }
+    validate_provider_instance_config(&updated).map_err(ProviderInstanceStoreError::invalid)?;
 
-    let updated = match build_result {
-        Ok(record) => record,
-        Err(error) => {
-            let _ = secrets.delete_many(&newly_written_refs);
-            return Err(error);
-        }
-    };
-
-    let mut updated = updated;
+    let commit = secrets.apply_batch(batch)?;
     let persist =
         settings.try_update::<ProviderInstanceConfig, ProviderInstanceStoreError>(|current| {
             let Some(latest) = current.provider_instances.get(&updated.id) else {
                 return Err(ProviderInstanceStoreError::not_found(&updated.id));
             };
-            // Preserve runtime-updated turn defaults that may have committed concurrently outside `lock_mutation`.
+            // Preserve runtime-updated turn defaults that may have committed concurrently.
             updated.last_permission_mode = latest.last_permission_mode;
             updated.last_model_id = latest.last_model_id.clone();
             updated.last_reasoning_effort = latest.last_reasoning_effort.clone();
@@ -519,18 +480,18 @@ pub fn update_instance(
 
     match persist {
         Ok((_, saved)) => {
-            // Only remove replaced/cleared secret files after settings.json commits cleanly.
+            // Only remove replaced/cleared vault entries after settings.json commits cleanly.
             let _ = secrets.delete_many(&obsolete_refs);
             Ok(saved)
         }
         Err(error) => {
-            let _ = secrets.delete_many(&newly_written_refs);
+            let _ = secrets.rollback_minted(&commit);
             Err(error)
         }
     }
 }
 
-/// Deletes a non-default provider instance and cleans up all secret files owned by that instance.
+/// Deletes a non-default provider instance and removes all `sec_*` vault entries it owned.
 pub fn delete_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
@@ -558,6 +519,19 @@ pub fn delete_instance(
     Ok(())
 }
 
+/// Runs a blocking provider store operation on Tokio's blocking pool and maps failures uniformly.
+async fn run_blocking_provider_op<T: Send + 'static>(
+    summary: &'static str,
+    op: impl FnOnce() -> Result<T, ProviderInstanceStoreError> + Send + 'static,
+) -> HostResult<T> {
+    let result = tokio::task::spawn_blocking(op).await.map_err(|_| {
+        HostCommandError::host(CommandFailureCode::IoError, stage::PROVIDER, summary)
+    })?;
+    result.map_err(|err| {
+        HostCommandError::host_with_message(err.code, stage::PROVIDER, summary, err.message)
+    })
+}
+
 /// Creates a new provider instance, storing sensitive fields in `InstanceSecretStore`.
 #[tauri::command]
 pub async fn shell_create_provider_instance(
@@ -566,14 +540,12 @@ pub async fn shell_create_provider_instance(
     input: CreateProviderInstanceInput,
 ) -> HostResult<ProviderInstanceConfig> {
     let services = host.require_services()?;
-    let created = create_instance(&services.settings, &services.secrets, input).map_err(|err| {
-        HostCommandError::host_with_message(
-            err.code,
-            stage::PROVIDER,
-            "创建 Provider 实例失败",
-            err.message,
-        )
-    })?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
+    let created = run_blocking_provider_op("创建 Provider 实例失败", move || {
+        create_instance(&settings, &secrets, input)
+    })
+    .await?;
     services
         .runtime
         .invalidate_provider_catalog(Some(&created.id))
@@ -589,14 +561,12 @@ pub async fn shell_update_provider_instance(
     input: UpdateProviderInstanceInput,
 ) -> HostResult<ProviderInstanceConfig> {
     let services = host.require_services()?;
-    let updated = update_instance(&services.settings, &services.secrets, input).map_err(|err| {
-        HostCommandError::host_with_message(
-            err.code,
-            stage::PROVIDER,
-            "更新 Provider 实例失败",
-            err.message,
-        )
-    })?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
+    let updated = run_blocking_provider_op("更新 Provider 实例失败", move || {
+        update_instance(&settings, &secrets, input)
+    })
+    .await?;
     services
         .runtime
         .invalidate_provider_catalog(Some(&updated.id))
@@ -604,7 +574,7 @@ pub async fn shell_update_provider_instance(
     Ok(updated)
 }
 
-/// Deletes a custom provider instance, removes its owned secret files, and invalidates its catalog cache.
+/// Deletes a custom provider instance, removes its owned vault entries, and invalidates its catalog cache.
 #[tauri::command]
 pub async fn shell_delete_provider_instance(
     _main: MainWindow,
@@ -612,14 +582,13 @@ pub async fn shell_delete_provider_instance(
     instance_id: String,
 ) -> HostResult<()> {
     let services = host.require_services()?;
-    delete_instance(&services.settings, &services.secrets, &instance_id).map_err(|err| {
-        HostCommandError::host_with_message(
-            err.code,
-            stage::PROVIDER,
-            "删除 Provider 实例失败",
-            err.message,
-        )
-    })?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
+    let target_id = instance_id.clone();
+    run_blocking_provider_op("删除 Provider 实例失败", move || {
+        delete_instance(&settings, &secrets, &target_id)
+    })
+    .await?;
     services
         .runtime
         .invalidate_provider_catalog(Some(&instance_id))
@@ -653,18 +622,15 @@ pub fn set_default_instance(
 
 /// Sets or clears the default active provider instance identifier in desktop settings.
 #[tauri::command]
-pub fn shell_set_default_provider_instance(
+pub async fn shell_set_default_provider_instance(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     instance_id: Option<String>,
 ) -> HostResult<DesktopSettings> {
     let services = host.require_services()?;
-    set_default_instance(&services.settings, instance_id).map_err(|err| {
-        HostCommandError::host_with_message(
-            err.code,
-            stage::PROVIDER,
-            "设置默认 Provider 实例失败",
-            err.message,
-        )
+    let settings = Arc::clone(&services.settings);
+    run_blocking_provider_op("设置默认 Provider 实例失败", move || {
+        set_default_instance(&settings, instance_id)
     })
+    .await
 }

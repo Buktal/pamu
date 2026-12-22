@@ -1,8 +1,9 @@
-//! User-level external MCP configuration CRUD backed by `SettingsStore` (v5) + `InstanceSecretStore`
+//! User-level external MCP configuration CRUD backed by `SettingsStore` (v1) + `InstanceSecretStore`
 //! and the desktop host `DesktopExternalMcpResolver` implementation of `ExternalMcpResolver`.
 //!
-//! Enforces the 64-server upper bound with transactional rollback of newly written `sec_*` files,
-//! strict 1:1 `sec_*` ownership across create/update/clone/delete, and zero plaintext exposure.
+//! Enforces the 64-server upper bound with single-batch atomic vault writes and rollback of newly
+//! minted `sec_*` entries, strict 1:1 `sec_*` ownership across create/update/clone/delete, and zero
+//! plaintext exposure.
 
 use std::sync::Arc;
 
@@ -19,9 +20,13 @@ use zeroize::Zeroizing;
 
 use super::{
     external_mcp_patches::{
-        apply_transport_patch, clone_transport_secrets, generate_server_id, resolve_new_server_id,
+        generate_server_id, prune_missing_cloned_refs, resolve_new_server_id,
+        stage_clone_transport_secrets, stage_transport_patch,
     },
-    secrets::{InstanceSecretStore, SecretHydrator, SecretStoreError, push_unique_secret},
+    secret_patches::SecretPatchError,
+    secrets::{
+        InstanceSecretStore, SecretBatchPatch, SecretHydrator, SecretStoreError, push_unique_secret,
+    },
     settings::{SettingsError, SettingsStore},
 };
 
@@ -53,6 +58,23 @@ impl From<SecretStoreError> for ExternalMcpStoreError {
     /// Converts a `SecretStoreError` preserving its exact `CommandFailureCode` (including `CredentialVaultUnreadable`).
     fn from(error: SecretStoreError) -> Self {
         Self::new(error.code(), error.summary())
+    }
+}
+
+impl From<SecretPatchError> for ExternalMcpStoreError {
+    /// Converts a shared secret patch validation or vault staging error into an external MCP error.
+    fn from(error: SecretPatchError) -> Self {
+        match error {
+            SecretPatchError::InvalidEnvVarName(name) => Self::new(
+                CommandFailureCode::ExternalMcpInvalidConfig,
+                format!("环境变量名无效：{name}"),
+            ),
+            SecretPatchError::InvalidHeaderName(name) => Self::new(
+                CommandFailureCode::ExternalMcpInvalidConfig,
+                format!("HTTP 请求头名称无效：{name}"),
+            ),
+            SecretPatchError::Store(err) => err.into(),
+        }
     }
 }
 
@@ -119,7 +141,7 @@ pub fn list_user_external_mcp_servers(settings: &SettingsStore) -> Vec<ExternalM
 }
 
 /// Creates a user-level external MCP server, storing sensitive values in `InstanceSecretStore`
-/// and rolling back newly written `sec_*` files if the 64-server cap or validation fails.
+/// in one atomic batch and rolling back newly minted `sec_*` entries if persistence fails.
 pub fn create_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
@@ -139,35 +161,19 @@ fn create_user_external_mcp_server_locked(
     let name = input.name.trim().to_string();
     let id = resolve_new_server_id(input.id.as_deref(), &name, &snapshot.external_mcp_servers)?;
 
-    let mut newly_written = Vec::new();
-    let build_result = (|| -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
-        let transport = apply_transport_patch(
-            None,
-            input.transport,
-            secrets,
-            &mut newly_written,
-            &mut Vec::new(),
-        )?;
-        let config = ExternalMcpServerConfig {
-            id,
-            name,
-            enabled: input.enabled,
-            transport,
-        };
-        validate_external_mcp_config(&config).map_err(|msg| {
-            ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
-        })?;
-        Ok(config)
-    })();
-
-    let record = match build_result {
-        Ok(record) => record,
-        Err(error) => {
-            let _ = secrets.delete_many(&newly_written);
-            return Err(error);
-        }
+    let mut batch = SecretBatchPatch::default();
+    let transport = stage_transport_patch(None, input.transport, &mut batch, &mut Vec::new())?;
+    let record = ExternalMcpServerConfig {
+        id,
+        name,
+        enabled: input.enabled,
+        transport,
     };
+    validate_external_mcp_config(&record).map_err(|msg| {
+        ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
+    })?;
 
+    let commit = secrets.apply_batch(batch)?;
     let persist =
         settings.try_update::<ExternalMcpServerConfig, ExternalMcpStoreError>(|current| {
             if current.external_mcp_servers.len() >= MAX_USER_EXTERNAL_MCP_SERVERS {
@@ -188,14 +194,14 @@ fn create_user_external_mcp_server_locked(
     match persist {
         Ok((_, saved)) => Ok(saved),
         Err(error) => {
-            let _ = secrets.delete_many(&newly_written);
+            let _ = secrets.rollback_minted(&commit);
             Err(error)
         }
     }
 }
 
 /// Updates an existing user-level external MCP server with 3-state secret patch semantics.
-/// Rolls back newly written `sec_*` files on failure and deletes obsolete ones only after commit.
+/// Rolls back newly minted `sec_*` entries on failure and deletes obsolete ones only after commit.
 pub fn update_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
@@ -223,40 +229,28 @@ fn update_user_external_mcp_server_locked(
             )
         })?;
 
-    let mut newly_written = Vec::new();
+    let mut batch = SecretBatchPatch::default();
     let mut obsolete = Vec::new();
+    let mut updated = existing.clone();
+    if let Some(name) = input.name {
+        updated.name = name.trim().to_string();
+    }
+    if let Some(enabled) = input.enabled {
+        updated.enabled = enabled;
+    }
+    if let Some(transport_input) = input.transport {
+        updated.transport = stage_transport_patch(
+            Some(&existing.transport),
+            transport_input,
+            &mut batch,
+            &mut obsolete,
+        )?;
+    }
+    validate_external_mcp_config(&updated).map_err(|msg| {
+        ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
+    })?;
 
-    let build_result = (|| -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
-        let mut next = existing.clone();
-        if let Some(name) = input.name {
-            next.name = name.trim().to_string();
-        }
-        if let Some(enabled) = input.enabled {
-            next.enabled = enabled;
-        }
-        if let Some(transport_input) = input.transport {
-            next.transport = apply_transport_patch(
-                Some(&existing.transport),
-                transport_input,
-                secrets,
-                &mut newly_written,
-                &mut obsolete,
-            )?;
-        }
-        validate_external_mcp_config(&next).map_err(|msg| {
-            ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
-        })?;
-        Ok(next)
-    })();
-
-    let updated = match build_result {
-        Ok(record) => record,
-        Err(error) => {
-            let _ = secrets.delete_many(&newly_written);
-            return Err(error);
-        }
-    };
-
+    let commit = secrets.apply_batch(batch)?;
     let persist =
         settings.try_update::<ExternalMcpServerConfig, ExternalMcpStoreError>(|current| {
             if !current.external_mcp_servers.contains_key(&updated.id) {
@@ -277,7 +271,7 @@ fn update_user_external_mcp_server_locked(
             Ok(saved)
         }
         Err(error) => {
-            let _ = secrets.delete_many(&newly_written);
+            let _ = secrets.rollback_minted(&commit);
             Err(error)
         }
     }
@@ -327,8 +321,8 @@ pub fn import_user_external_mcp_server(
     }
 }
 
-/// Clones an existing user-level external MCP server into a new entry with fresh 1:1 `sec_*` copies.
-/// Rolls back all copied secret files if the 64-server cap or persistence fails.
+/// Clones an existing user-level external MCP server into a new entry with fresh 1:1 `sec_*` copies
+/// written in a single atomic vault batch. Rolls back minted vault entries if persistence fails.
 pub fn clone_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
@@ -356,29 +350,19 @@ pub fn clone_user_external_mcp_server(
         .unwrap_or_else(|| format!("{} Copy", source.name));
     let cloned_id = generate_server_id(&cloned_name, &snapshot.external_mcp_servers);
 
-    let mut newly_written = Vec::new();
-    let cloned_transport =
-        match clone_transport_secrets(&source.transport, secrets, &mut newly_written) {
-            Ok(transport) => transport,
-            Err(error) => {
-                let _ = secrets.delete_many(&newly_written);
-                return Err(error);
-            }
-        };
-
-    let record = ExternalMcpServerConfig {
+    let mut batch = SecretBatchPatch::default();
+    let mut record = ExternalMcpServerConfig {
         id: cloned_id,
         name: cloned_name,
         enabled: source.enabled,
-        transport: cloned_transport,
+        transport: stage_clone_transport_secrets(&source.transport, &mut batch)?,
     };
-    if let Err(msg) = validate_external_mcp_config(&record) {
-        let _ = secrets.delete_many(&newly_written);
-        return Err(ExternalMcpStoreError::new(
-            CommandFailureCode::ExternalMcpInvalidConfig,
-            msg,
-        ));
-    }
+    validate_external_mcp_config(&record).map_err(|msg| {
+        ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
+    })?;
+
+    let commit = secrets.apply_batch(batch)?;
+    prune_missing_cloned_refs(&mut record.transport, &commit.missing_clone_dests);
 
     let persist =
         settings.try_update::<ExternalMcpServerConfig, ExternalMcpStoreError>(|current| {
@@ -400,13 +384,13 @@ pub fn clone_user_external_mcp_server(
     match persist {
         Ok((_, saved)) => Ok(saved),
         Err(error) => {
-            let _ = secrets.delete_many(&newly_written);
+            let _ = secrets.rollback_minted(&commit);
             Err(error)
         }
     }
 }
 
-/// Deletes a user-level external MCP server and removes all `sec_*` secret files it owned.
+/// Deletes a user-level external MCP server and removes all `sec_*` vault entries it owned.
 pub fn delete_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,

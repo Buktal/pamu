@@ -6,7 +6,7 @@ import type {
   ProviderDriverKind,
 } from "./bindings";
 
-export const CURRENT_SETTINGS_VERSION = 5;
+export const CURRENT_SETTINGS_VERSION = 1;
 export const DEFAULT_UI_ZOOM_PERCENT = 100;
 export const MIN_UI_ZOOM_PERCENT = 80;
 export const MAX_UI_ZOOM_PERCENT = 150;

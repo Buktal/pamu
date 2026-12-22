@@ -1,4 +1,4 @@
-//! Manages versioned desktop shell settings persisted in `settings.json` (schema v5).
+//! Manages versioned desktop shell settings persisted in `settings.json` (schema v1).
 //! Loading splits into read-only inspection and commit so startup can gate both stores before mutating disk.
 //! Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
 
@@ -43,7 +43,6 @@ pub(super) const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 /// All variants expose controlled summaries without dynamic filesystem payloads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SettingsError {
-    ObsoleteVersion,
     UnsupportedVersion,
     InstanceLimitReached,
     ExternalMcpLimitReached,
@@ -56,7 +55,7 @@ impl SettingsError {
     /// Maps this settings failure exhaustively to its stable `CommandFailureCode`.
     pub const fn code(&self) -> pamu_agent_runtime::CommandFailureCode {
         match self {
-            Self::ObsoleteVersion | Self::UnsupportedVersion => {
+            Self::UnsupportedVersion => {
                 pamu_agent_runtime::CommandFailureCode::UnsupportedDataVersion
             }
             Self::InstanceLimitReached => {
@@ -76,7 +75,6 @@ impl SettingsError {
     /// Returns a controlled summary suitable for diagnostics and native startup prompts.
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::ObsoleteVersion => "Pamu 设置版本已停用，请先重置设置文件后重试",
             Self::UnsupportedVersion => UNSUPPORTED_DATA_VERSION_SUMMARY,
             Self::InstanceLimitReached => "Provider 实例数量已达上限（最多 64 个）",
             Self::ExternalMcpLimitReached => "用户级外部 MCP 数量已达上限（最多 64 个）",
@@ -106,7 +104,6 @@ enum ReadOutcome {
 /// Produced without side effects so callers can gate startup before mutating disk.
 enum ParsedSettings {
     Ready(Box<DesktopSettings>),
-    ObsoleteVersion,
     UnsupportedVersion,
     Corrupt,
 }
@@ -267,7 +264,6 @@ fn inspect_path(path: &Path) -> Result<PendingAction, SettingsError> {
     };
     match parse_current_settings(value) {
         ParsedSettings::Ready(settings) => Ok(PendingAction::Ready(settings)),
-        ParsedSettings::ObsoleteVersion => Err(SettingsError::ObsoleteVersion),
         ParsedSettings::UnsupportedVersion => Err(SettingsError::UnsupportedVersion),
         ParsedSettings::Corrupt => Ok(PendingAction::QuarantineCorrupt),
     }
@@ -314,10 +310,6 @@ fn parse_current_settings(value: Value) -> ParsedSettings {
     }
     if version > u64::from(CURRENT_SETTINGS_VERSION) {
         return ParsedSettings::UnsupportedVersion;
-    }
-
-    if version < u64::from(CURRENT_SETTINGS_VERSION) {
-        return ParsedSettings::ObsoleteVersion;
     }
 
     let Ok(mut settings) = serde_json::from_value::<DesktopSettings>(value) else {

@@ -50,7 +50,11 @@ export const commands = {
 	/** Returns the current persisted desktop shell settings to the main WebView. */
 	shellGetSettings: (options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_settings", undefined, options)),
-	/** Persists a settings patch atomically and updates native window theme, zoom, and outbound proxy immediately. */
+	/**
+	 * Persists a settings patch atomically off the async runtime thread, validating and applying any
+	 * outbound proxy update before touching `settings.json`, then updates native window state and
+	 * invalidates provider catalog caches when provider configuration changes.
+	 */
 	shellUpdateSettings: (patch: DesktopSettingsPatch, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_settings", { patch }, options)),
 	/** Returns resolved default terminal shell precedence info (env override, setting, and auto-detect). */
@@ -107,7 +111,7 @@ export const commands = {
 	/** Updates an existing provider instance with 3-state secret handling and invalidates its catalog cache. */
 	shellUpdateProviderInstance: (input: UpdateProviderInstanceInput, options?: InvokeOptions) =>
 		typedError<ProviderInstanceConfig, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_provider_instance", { input }, options)),
-	/** Deletes a custom provider instance, removes its owned secret files, and invalidates its catalog cache. */
+	/** Deletes a custom provider instance, removes its owned vault entries, and invalidates its catalog cache. */
 	shellDeleteProviderInstance: (instanceId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_delete_provider_instance", { instanceId }, options)),
 	/** Sets or clears the default active provider instance identifier in desktop settings. */
@@ -174,7 +178,7 @@ export const commands = {
 	shellCloneExternalMcpServer: (serverId: string, newName: string | null, options?: InvokeOptions) =>
 		typedError<ExternalMcpServerConfig, CommandFailureEnvelope>(__TAURI_INVOKE("shell_clone_external_mcp_server", { serverId, newName }, options)),
 	/**
-	 * Deletes a user-level external MCP server, cleans up all owned `sec_*` secret files, and
+	 * Deletes a user-level external MCP server, cleans up all owned `sec_*` vault entries, and
 	 * immediately terminates any active router sessions / upstream stdio processes referencing it.
 	 */
 	shellDeleteExternalMcpServer: (serverId: string, options?: InvokeOptions) =>
@@ -1127,7 +1131,7 @@ export type DeleteThreadResult = {
 };
 
 /**
- *  Versioned desktop shell preferences stored in `settings.json` (schema v5).
+ *  Versioned desktop shell preferences stored in `settings.json` (schema v1).
  *  Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
  */
 export type DesktopSettings = {

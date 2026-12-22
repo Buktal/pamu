@@ -83,10 +83,10 @@ mod diagnostics_bundle_tests {
         assert!(pi_snap.contains("[REDACTED]"));
     }
 
-    /// Verifies `build_settings_snapshot` captures every non-sensitive `settings.json` v5 field
+    /// Verifies `build_settings_snapshot` captures every non-sensitive `settings.json` v1 field
     /// without exposing any `sec_*` references or provider secrets.
     #[test]
-    fn settings_snapshot_includes_all_v5_fields_without_secret_refs() {
+    fn settings_snapshot_includes_all_v1_fields_without_secret_refs() {
         let settings = DesktopSettings {
             close_to_tray: true,
             ui_zoom_percent: 120,
@@ -103,7 +103,7 @@ mod diagnostics_bundle_tests {
         };
 
         let snap = build_settings_snapshot(&settings);
-        assert_eq!(snap.version, 5);
+        assert_eq!(snap.version, 1);
         assert!(snap.close_to_tray);
         assert_eq!(snap.ui_zoom_percent, 120);
         assert_eq!(snap.preferred_external_editor.as_deref(), Some("code"));

@@ -100,7 +100,7 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
     const withSeed = applySettingsPatch(withPath, {
       providerDefaults: { provider: "codex", lastPermissionMode: "auto_edit" },
     });
-    expect(withSeed.version).toBe(5);
+    expect(withSeed.version).toBe(1);
     expect(resolveProviderSeedPermissionMode(withSeed, "codex")).toBe(
       "auto_edit",
     );

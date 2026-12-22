@@ -322,8 +322,8 @@ describe("settingsStore provider execution defaults persistence and reset-to-Def
     expect(reloaded.providerInstances.codex?.lastModelId).toBeNull();
     expect(reloaded.providerInstances.codex?.lastReasoningEffort).toBeNull();
 
-    // Verify v5 default built-in instances seed the 5 built-ins and never seed `acp`.
-    expect(DEFAULT_DESKTOP_SETTINGS.version).toBe(5);
+    // Verify v1 default built-in instances seed the 5 built-ins and never seed `acp`.
+    expect(DEFAULT_DESKTOP_SETTINGS.version).toBe(1);
     expect(
       Object.keys(DEFAULT_DESKTOP_SETTINGS.providerInstances).sort(),
     ).toEqual(["antigravity", "claude", "codex", "opencode", "pi"]);

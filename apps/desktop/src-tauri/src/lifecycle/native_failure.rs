@@ -603,9 +603,6 @@ pub(super) fn classify_host_io_open_failure(
 /// Maps `SettingsError` to its controlled English native dialog summary.
 fn settings_error_summary_en(error: &SettingsError) -> &'static str {
     match error {
-        SettingsError::ObsoleteVersion => {
-            "Pamu settings use an obsolete version. Reset the settings file and try again."
-        }
         SettingsError::UnsupportedVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }

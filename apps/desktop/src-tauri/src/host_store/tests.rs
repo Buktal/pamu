@@ -334,10 +334,10 @@ mod settings_tests {
         }
     }
 
-    /// Rejects every retired settings version without rewriting or quarantining the original file.
+    /// Rejects every higher settings version (including retired pre-1.0 v5 files) without modifying originals.
     #[test]
-    fn rejects_retired_settings_versions_without_modifying_originals() {
-        for version in 1..CURRENT_SETTINGS_VERSION {
+    fn rejects_higher_settings_versions_without_modifying_originals() {
+        for version in [2u32, 5, 99] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(SETTINGS_FILE_NAME);
             let settings = DesktopSettings {
@@ -348,9 +348,10 @@ mod settings_tests {
             fs::write(&path, &original).unwrap();
 
             let error = match SettingsStore::load(dir.path()) {
-                Ok(_) => panic!("retired settings version {version} must be rejected"),
+                Ok(_) => panic!("unsupported settings version {version} must be rejected"),
                 Err(error) => error,
             };
+            assert_eq!(error, SettingsError::UnsupportedVersion);
             assert_eq!(
                 error.code(),
                 pamu_agent_runtime::CommandFailureCode::UnsupportedDataVersion
@@ -417,13 +418,19 @@ mod settings_tests {
         assert!(path.exists());
     }
 
-    /// Quarantines current settings missing required fields while preserving the original bytes.
+    /// Quarantines current v1 settings missing required non-nullable fields while preserving original bytes.
     #[test]
     fn quarantines_current_settings_with_missing_required_fields() {
         for field in [
             "autoCheckUpdates",
             "previousWorktreesDirectories",
             "externalMcpServers",
+            "closeToTray",
+            "uiZoomPercent",
+            "uiFontSize",
+            "codeFontSize",
+            "outboundProxy",
+            "disabledUserSkills",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(SETTINGS_FILE_NAME);
@@ -766,6 +773,90 @@ mod secrets_tests {
         }
     }
 
+    /// Test-only counting wrapper over `InMemoryMasterKeyProvider` recording keyring calls.
+    pub(crate) struct CountingMasterKeyProvider {
+        inner: Arc<InMemoryMasterKeyProvider>,
+        loads: std::sync::atomic::AtomicUsize,
+        stores: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CountingMasterKeyProvider {
+        pub(crate) fn wrapping(inner: Arc<InMemoryMasterKeyProvider>) -> Arc<Self> {
+            Arc::new(Self {
+                inner,
+                loads: std::sync::atomic::AtomicUsize::new(0),
+                stores: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+
+        pub(crate) fn load_count(&self) -> usize {
+            self.loads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        pub(crate) fn store_count(&self) -> usize {
+            self.stores.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl MasterKeyProvider for CountingMasterKeyProvider {
+        fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+            self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.load_key()
+        }
+
+        fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
+            self.stores
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.store_key(key)
+        }
+
+        fn delete_key(&self) -> Result<(), SecretStoreError> {
+            self.inner.delete_key()
+        }
+    }
+
+    impl InstanceSecretStore {
+        /// Returns the exact number of atomic `secrets.enc` disk writes executed by this handle.
+        pub(crate) fn vault_write_count(&self) -> u64 {
+            self.vault_writes.load(std::sync::atomic::Ordering::Acquire)
+        }
+
+        /// Test convenience wrapper allocating a fresh `sec_*` ref via `apply_batch`.
+        pub(crate) fn put_new(&self, value: &str) -> Result<String, SecretStoreError> {
+            let mut batch = SecretBatchPatch::default();
+            let secret_ref = batch.stage_put(value)?;
+            self.apply_batch(batch)?;
+            Ok(secret_ref)
+        }
+
+        /// Test convenience wrapper overwriting a validated `sec_*` ref via `apply_batch`.
+        pub(crate) fn put_ref(
+            &self,
+            secret_ref: &str,
+            value: &str,
+        ) -> Result<(), SecretStoreError> {
+            if !is_valid_secret_ref(secret_ref) {
+                return Err(SecretStoreError::InvalidRef);
+            }
+            if value.len() > MAX_SECRET_VALUE_BYTES {
+                return Err(SecretStoreError::ValueTooLarge);
+            }
+            let mut batch = SecretBatchPatch::default();
+            batch.puts.push((
+                secret_ref.to_string(),
+                zeroize::Zeroizing::new(value.to_string()),
+            ));
+            self.apply_batch(batch)?;
+            Ok(())
+        }
+
+        /// Test convenience wrapper decrypting a single `sec_*` ref via `get_many`.
+        pub(crate) fn get(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
+            let map = self.get_many(&[secret_ref.to_string()])?;
+            Ok(map.get(secret_ref).map(|v| (**v).clone()))
+        }
+    }
+
     impl MasterKeyProvider for InMemoryMasterKeyProvider {
         fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
             if *self
@@ -962,12 +1053,14 @@ mod secrets_tests {
         let original_bytes = fs::read(&vault_path).unwrap();
 
         keyring.clear_key();
+        // A reopened cold store (process restart) must fail closed when the master key is absent.
+        let reopened = InstanceSecretStore::with_key_provider(dir.path(), keyring.clone());
         assert_eq!(
-            store.get(&secret_ref),
+            reopened.get(&secret_ref),
             Err(SecretStoreError::MissingMasterKey)
         );
         assert_eq!(
-            store.put_ref(&secret_ref, "overwrite-attempt"),
+            reopened.put_ref(&secret_ref, "overwrite-attempt"),
             Err(SecretStoreError::MissingMasterKey)
         );
         assert_eq!(fs::read(&vault_path).unwrap(), original_bytes);
@@ -977,7 +1070,7 @@ mod secrets_tests {
         // `CredentialVaultUnreadable` so the frontend renders vault-reset recovery guidance.
         let mcp_err = crate::host_store::external_mcp::create_user_external_mcp_server(
             &settings,
-            &store,
+            &reopened,
             pamu_provider_api::CreateExternalMcpServerInput {
                 id: Some("locked-mcp".into()),
                 name: "Locked MCP".into(),
@@ -1185,7 +1278,7 @@ mod secrets_tests {
     }
 }
 
-pub(crate) use self::secrets_tests::InMemoryMasterKeyProvider;
+pub(crate) use self::secrets_tests::{CountingMasterKeyProvider, InMemoryMasterKeyProvider};
 
 mod external_mcp_store_tests {
     use std::{fs, sync::Arc};
@@ -1684,5 +1777,124 @@ mod external_mcp_store_tests {
         let raw_settings = fs::read_to_string(dir.path().join("settings.json")).unwrap();
         assert!(!raw_settings.contains("secret-v2"));
         assert!(!raw_settings.contains("secret-v3"));
+    }
+
+    /// Verifies creating and cloning a 5-secret external MCP server each hit `MasterKeyProvider::load_key`
+    /// and `secrets.enc` atomic write strictly once, `reset_vault` evicts the cached key, and a simulated
+    /// `settings.json` persistence failure rolls back all 5 newly minted `sec_*` entries cleanly.
+    #[test]
+    fn batch_create_clone_and_rollback_with_five_secrets_hit_keyring_and_vault_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let create_counter = super::CountingMasterKeyProvider::wrapping(keyring.clone());
+        let create_secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            create_counter.clone() as Arc<dyn super::super::secrets::MasterKeyProvider>,
+        );
+
+        let five_slot_input = |id: &str, name: &str, prefix: &str| CreateExternalMcpServerInput {
+            id: Some(id.into()),
+            name: name.into(),
+            enabled: true,
+            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
+                url: "https://mcp.example.com/v1".into(),
+                headers: (1..=4)
+                    .map(|idx| ExternalMcpHeaderPatch {
+                        name: format!("X-Secret-{idx}"),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: format!("{prefix}-hdr-secret-val-{idx}"),
+                        }),
+                    })
+                    .collect(),
+                auth: ExternalMcpAuthPatch::Bearer {
+                    token: SecretFieldPatch::Set {
+                        value: format!("{prefix}-bearer-secret-val-5"),
+                    },
+                },
+            }),
+        };
+
+        // 1. Create with 5 sensitive slots -> strictly 1 load_key, 1 store_key, 1 secrets.enc write.
+        let created = create_user_external_mcp_server(
+            &settings,
+            &create_secrets,
+            five_slot_input("five-slot-mcp", "Five Slot MCP", "orig"),
+        )
+        .unwrap();
+        assert_eq!(created.owned_secret_refs().len(), 5);
+        assert_eq!(create_counter.load_count(), 1);
+        assert_eq!(create_counter.store_count(), 1);
+        assert_eq!(create_secrets.vault_write_count(), 1);
+        assert_eq!(count_secret_entries(&create_secrets), 5);
+
+        // Subsequent reads reuse the in-memory cached master key without touching keyring again.
+        assert_eq!(create_counter.load_count(), 1);
+
+        // 2. Clone on a fresh cold InstanceSecretStore -> strictly 1 load_key, 0 store_key, 1 secrets.enc write.
+        let clone_counter = super::CountingMasterKeyProvider::wrapping(keyring.clone());
+        let clone_secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            clone_counter.clone() as Arc<dyn super::super::secrets::MasterKeyProvider>,
+        );
+        let cloned = clone_user_external_mcp_server(
+            &settings,
+            &clone_secrets,
+            &created.id,
+            Some("Five Slot Cloned".into()),
+        )
+        .unwrap();
+        assert_eq!(cloned.owned_secret_refs().len(), 5);
+        assert_eq!(clone_counter.load_count(), 1);
+        assert_eq!(clone_counter.store_count(), 0);
+        assert_eq!(clone_secrets.vault_write_count(), 1);
+        // `collect_all_secret_values` deduplicates identical secret strings, while all 10 refs are distinct.
+        let all_ten_refs: Vec<String> = created
+            .owned_secret_refs()
+            .into_iter()
+            .chain(cloned.owned_secret_refs())
+            .collect();
+        assert_eq!(clone_secrets.get_many(&all_ten_refs).unwrap().len(), 10);
+        assert_eq!(count_secret_entries(&clone_secrets), 5);
+        for (orig_ref, cloned_ref) in created
+            .owned_secret_refs()
+            .iter()
+            .zip(cloned.owned_secret_refs().iter())
+        {
+            assert_ne!(orig_ref, cloned_ref);
+            assert_eq!(
+                clone_secrets.get(orig_ref).unwrap(),
+                clone_secrets.get(cloned_ref).unwrap()
+            );
+        }
+
+        // 3. Simulate settings.json write failure by replacing settings.json with a directory.
+        let settings_path = dir.path().join("settings.json");
+        fs::remove_file(&settings_path).unwrap();
+        fs::create_dir(&settings_path).unwrap();
+        let failed = create_user_external_mcp_server(
+            &settings,
+            &clone_secrets,
+            five_slot_input("must-rollback", "Must Rollback", "rollback"),
+        );
+        assert!(failed.is_err());
+        assert_eq!(
+            count_secret_entries(&clone_secrets),
+            5,
+            "all 5 minted sec_* refs must be rolled back on settings.json write failure"
+        );
+        fs::remove_dir(&settings_path).unwrap();
+
+        // 4. reset_vault must clear the in-memory cached master key so next write generates & stores a new key.
+        assert!(clone_secrets.reset_vault().unwrap());
+        let after_reset_ref = clone_secrets.put_new("post-reset-secret").unwrap();
+        assert_eq!(clone_counter.load_count(), 2);
+        assert_eq!(clone_counter.store_count(), 1);
+        assert_eq!(
+            clone_secrets.get(&after_reset_ref).unwrap().as_deref(),
+            Some("post-reset-secret")
+        );
     }
 }

@@ -313,7 +313,8 @@ mod shell_tests {
                 provider: " codex ".into(),
                 executable_path: Some(r#"  "C:\Tools\codex.exe"  "#.into()),
             },
-        );
+        )
+        .unwrap();
         assert_eq!(
             settings
                 .provider_instances
@@ -328,7 +329,8 @@ mod shell_tests {
                 provider: "codex".into(),
                 executable_path: Some("   ".into()),
             },
-        );
+        )
+        .unwrap();
         assert_eq!(
             settings
                 .provider_instances
@@ -348,7 +350,8 @@ mod shell_tests {
             r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"auto_edit","lastModelId":"o3","lastReasoningEffort":"high"}}"#,
         )
         .unwrap();
-        apply_provider_defaults_patch(&mut settings, save_patch.provider_defaults.unwrap());
+        apply_provider_defaults_patch(&mut settings, save_patch.provider_defaults.unwrap())
+            .unwrap();
         let saved = settings.provider_instances.get("codex").unwrap();
         assert_eq!(saved.last_permission_mode, Some(PermissionMode::AutoEdit));
         assert_eq!(saved.last_model_id.as_deref(), Some("o3"));
@@ -359,7 +362,8 @@ mod shell_tests {
             r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"ask"}}"#,
         )
         .unwrap();
-        apply_provider_defaults_patch(&mut settings, partial_patch.provider_defaults.unwrap());
+        apply_provider_defaults_patch(&mut settings, partial_patch.provider_defaults.unwrap())
+            .unwrap();
         let preserved = settings.provider_instances.get("codex").unwrap();
         assert_eq!(preserved.last_permission_mode, Some(PermissionMode::Ask));
         assert_eq!(preserved.last_model_id.as_deref(), Some("o3"));
@@ -370,7 +374,8 @@ mod shell_tests {
             r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"ask","lastModelId":null,"lastReasoningEffort":null}}"#,
         )
         .unwrap();
-        apply_provider_defaults_patch(&mut settings, reset_patch.provider_defaults.unwrap());
+        apply_provider_defaults_patch(&mut settings, reset_patch.provider_defaults.unwrap())
+            .unwrap();
         let cleared = settings.provider_instances.get("codex").unwrap();
         assert_eq!(cleared.last_permission_mode, Some(PermissionMode::Ask));
         assert_eq!(cleared.last_model_id, None);
@@ -670,6 +675,149 @@ mod shell_tests {
             serde_json::from_str(r#"{"autoCheckUpdates":true}"#).unwrap();
         apply_desktop_settings_patch(&mut settings, enable_patch).unwrap();
         assert!(settings.auto_check_updates);
+    }
+
+    /// Verifies `commit_desktop_settings_patch_with_proxy` validates and builds any outbound proxy
+    /// BEFORE touching `settings.json`, never echoing raw proxy URLs on failure.
+    #[test]
+    fn commit_settings_patch_aborts_before_disk_write_when_proxy_build_fails() {
+        use std::fs;
+
+        use pamu_agent_runtime::{
+            CommandFailureCode,
+            host_contracts::{OutboundProxyMode, OutboundProxySettings},
+        };
+
+        use super::super::shell::settings_ops::{
+            commit_desktop_settings_patch, commit_desktop_settings_patch_with_proxy,
+        };
+        use crate::host_store::settings::{SETTINGS_FILE_NAME, SettingsStore};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        store
+            .update(|s| s.theme = crate::host_store::settings::ThemePreference::Light)
+            .unwrap();
+        let settings_path = dir.path().join(SETTINGS_FILE_NAME);
+        let original_bytes = fs::read(&settings_path).unwrap();
+
+        // 1. Embedded credentials in proxy URL are rejected before disk write and never echoed.
+        let cred_url = "http://alice:supersecret@127.0.0.1:8080";
+        let cred_err = commit_desktop_settings_patch(
+            &store,
+            DesktopSettingsPatch {
+                theme: Some(crate::host_store::settings::ThemePreference::Dark),
+                outbound_proxy: Some(OutboundProxySettings {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some(cred_url.into()),
+                    no_proxy: None,
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .err()
+        .expect("credential-embedded proxy URL must fail");
+        assert_eq!(
+            cred_err.envelope().code,
+            CommandFailureCode::InvalidSettings
+        );
+        assert!(!cred_err.envelope().message.contains("supersecret"));
+        assert!(!cred_err.envelope().message.contains("127.0.0.1:8080"));
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+        assert_eq!(
+            store.current().theme,
+            crate::host_store::settings::ThemePreference::Light
+        );
+
+        // 2. Simulated HTTP client builder failure aborts BEFORE modifying settings.json or memory.
+        let build_err = commit_desktop_settings_patch_with_proxy(
+            &store,
+            DesktopSettingsPatch {
+                theme: Some(crate::host_store::settings::ThemePreference::Dark),
+                outbound_proxy: Some(OutboundProxySettings {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some("http://127.0.0.1:7890".into()),
+                    no_proxy: Some("localhost".into()),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+            |_| Err("simulated reqwest proxy client build failure".into()),
+        )
+        .err()
+        .expect("proxy build failure must abort settings commit");
+        assert_eq!(
+            build_err.envelope().code,
+            CommandFailureCode::InvalidSettings
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+        assert_eq!(
+            store.current().outbound_proxy.mode,
+            OutboundProxyMode::System
+        );
+        assert_eq!(
+            store.current().theme,
+            crate::host_store::settings::ThemePreference::Light
+        );
+    }
+
+    /// Verifies `commit_desktop_settings_patch` rejects unknown `defaultProviderInstanceId` and
+    /// `providerDefaults` targets under `lock_mutation()` and reports catalog invalidation scope.
+    #[test]
+    fn commit_settings_patch_validates_provider_targets_and_reports_invalidation() {
+        use std::fs;
+
+        use pamu_agent_runtime::CommandFailureCode;
+
+        use super::super::shell::settings_ops::commit_desktop_settings_patch;
+        use crate::host_store::settings::{SETTINGS_FILE_NAME, SettingsStore};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        store.update(|_| {}).unwrap();
+        let settings_path = dir.path().join(SETTINGS_FILE_NAME);
+        let original_bytes = fs::read(&settings_path).unwrap();
+
+        let unknown_default = commit_desktop_settings_patch(
+            &store,
+            DesktopSettingsPatch {
+                default_provider_instance_id: Some("does-not-exist".into()),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .err()
+        .expect("unknown default provider instance must be rejected");
+        assert_eq!(
+            unknown_default.envelope().code,
+            CommandFailureCode::ProviderInstanceNotFound
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+
+        let unknown_defaults_patch: DesktopSettingsPatch = serde_json::from_str(
+            r#"{"providerDefaults":{"provider":"missing-instance","lastModelId":"o3"}}"#,
+        )
+        .unwrap();
+        let unknown_defaults = commit_desktop_settings_patch(&store, unknown_defaults_patch)
+            .err()
+            .expect("unknown providerDefaults target must be rejected");
+        assert_eq!(
+            unknown_defaults.envelope().code,
+            CommandFailureCode::ProviderInstanceNotFound
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+
+        let ok_commit = commit_desktop_settings_patch(
+            &store,
+            DesktopSettingsPatch {
+                default_provider_instance_id: Some("codex".into()),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ok_commit.updated.default_provider_instance_id.as_deref(),
+            Some("codex")
+        );
+        assert_eq!(ok_commit.catalog_invalidation, Some(Some("codex".into())));
     }
 }
 
@@ -1114,16 +1262,6 @@ mod ipc_glue_and_state_injection_tests {
             _f: F,
         ) {
         }
-        fn check_sync_state_1<
-            'a,
-            S: Send + Sync + 'static,
-            A,
-            R,
-            F: Fn(MainWindow, State<'a, S>, A) -> HostResult<R>,
-        >(
-            _f: F,
-        ) {
-        }
         fn check_sync_5<A, B, C, D, E, R, F: Fn(MainWindow, A, B, C, D, E) -> HostResult<R>>(
             _f: F,
         ) {
@@ -1159,7 +1297,7 @@ mod ipc_glue_and_state_injection_tests {
         check_sync_state_0::<DesktopHost, Vec<ReconciledTurn>, _>(shell_startup_recovery);
         check_sync_state_0::<DesktopHost, (), _>(shell_open_log_dir);
         check_sync_1::<String, (), _>(shell_open_provider_docs);
-        check_sync_state_1::<DesktopHost, Option<String>, DesktopSettings, _>(
+        check_async_state_1::<DesktopHost, Option<String>, DesktopSettings, _, _>(
             shell_set_default_provider_instance,
         );
         check_sync_5::<bool, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>, bool, _>(
