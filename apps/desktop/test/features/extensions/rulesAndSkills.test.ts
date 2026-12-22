@@ -9,6 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   installTestTransports,
@@ -30,7 +31,6 @@ import {
 import i18n from "@/i18n";
 import { formatInsertedSkillToken, rankComposerSkills } from "@/lib/skillUtils";
 import {
-  getToastSnapshot,
   resolveExistingWorkspaceId,
   useLayoutStore,
   useNavigationStore,
@@ -282,28 +282,29 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
         },
       },
     });
-    await openWorkspaceExtensionFile({
-      workspaceId: "ws-1",
-      relativePath: "AGENTS.md",
-    });
-    expect(getToastSnapshot().latestError).toBe(
-      "Cannot open workspace file\nERR-OPEN",
-    );
+    const toast = createToastCapture();
+    try {
+      await openWorkspaceExtensionFile({
+        workspaceId: "ws-1",
+        relativePath: "AGENTS.md",
+      });
+      expect(toast.latestError()).toBe("Cannot open workspace file\nERR-OPEN");
 
-    installTestTransports({
-      shell: {
-        openInExternalEditor: async () => {
-          throw new Error("");
+      installTestTransports({
+        shell: {
+          openInExternalEditor: async () => {
+            throw new Error("");
+          },
         },
-      },
-    });
-    await openWorkspaceExtensionFile({
-      workspaceId: "ws-1",
-      relativePath: "CLAUDE.md",
-    });
-    expect(getToastSnapshot().latestErrorKey).toBe(
-      "errors.openExternalEditorFailed",
-    );
+      });
+      await openWorkspaceExtensionFile({
+        workspaceId: "ws-1",
+        relativePath: "CLAUDE.md",
+      });
+      expect(toast.latestErrorKey()).toBe("errors.openExternalEditorFailed");
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("indexes External MCP and Rules & Skills in Settings sidebar search", async () => {

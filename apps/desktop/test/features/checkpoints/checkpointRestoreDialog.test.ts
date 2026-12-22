@@ -367,7 +367,7 @@ describe("CheckpointRestoreDialogBody", () => {
     );
   });
 
-  test("checkpointRestoreDialogStore.open synchronizes automatically with isBlockingModalOpen", () => {
+  test("checkpointRestoreDialogStore.openDialog updates open state without duplicating OverlayModalScope", () => {
     expect(isBlockingModalOpen()).toBe(false);
     checkpointRestoreDialogStore.getState().openDialog({
       threadId: "thread-1",
@@ -389,8 +389,9 @@ describe("CheckpointRestoreDialogBody", () => {
       },
       executionRoot: "/repo/pamu",
     });
-    expect(isBlockingModalOpen()).toBe(true);
-    checkpointRestoreDialogStore.getState().closeDialog();
+    expect(checkpointRestoreDialogStore.getState().open).toBe(true);
     expect(isBlockingModalOpen()).toBe(false);
+    checkpointRestoreDialogStore.getState().closeDialog();
+    expect(checkpointRestoreDialogStore.getState().open).toBe(false);
   });
 });

@@ -17,6 +17,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   installTestTransports,
   resetTestTransports,
@@ -38,7 +39,6 @@ import { THREADS_QUERY_KEY } from "@/features/workspace";
 import i18n from "@/i18n";
 import {
   appToast,
-  getToastSnapshot,
   useNavigationStore,
   useThreadNavigationStore,
 } from "@/state";
@@ -396,17 +396,22 @@ describe("executeForkThread command seam", () => {
         },
       },
     });
-    const result = await executeForkThread(
-      {
-        sourceThreadId: "th-parent",
-        target: "current_root",
-      },
-      queryClient,
-    );
+    const toast = createToastCapture();
+    try {
+      const result = await executeForkThread(
+        {
+          sourceThreadId: "th-parent",
+          target: "current_root",
+        },
+        queryClient,
+      );
 
-    expect(result).toBeNull();
-    expect(useNavigationStore.getState().activeThreadId).toBe("th-parent");
-    expect(getToastSnapshot().latestError).toContain("fork failed on backend");
+      expect(result).toBeNull();
+      expect(useNavigationStore.getState().activeThreadId).toBe("th-parent");
+      expect(toast.latestError()).toContain("fork failed on backend");
+    } finally {
+      toast.dispose();
+    }
   });
 });
 

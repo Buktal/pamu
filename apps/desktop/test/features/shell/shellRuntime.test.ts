@@ -5,12 +5,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { RuntimeExitSummary } from "@pamu/contracts";
 import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import {
+  resetTerminalStoreForTests,
+  startShellLifecycleForTests,
+  stopShellLifecycleForTests,
+} from "#test/support/resetAppState";
 import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
 import {
   createEventChannel,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { threadProjectionStore } from "@/agent/projection";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   registerGlobalShellShortcuts,
@@ -18,17 +24,24 @@ import {
   subscribeSettingsLanguageSync,
 } from "@/features/shell/lifecycle/shellRuntime";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
+import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { pullRequestStore } from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
+import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { createShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
   useDialogStore,
+  useDraftStore,
   useLayoutStore,
   useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
+  useThreadActivityStore,
+  useWorkbenchSyncStore,
 } from "@/state";
 
 // Builds a minimal KeyboardEvent-like object tracking `preventDefault()` calls.
@@ -53,10 +66,17 @@ function keyEvent(
 }
 
 afterEach(() => {
+  stopShellLifecycleForTests();
   resetTestTransports();
   resetUpdaterStoreForTesting();
   useDialogStore.getState().reset();
-  useTerminalStore.getState().resetForTests();
+  useDraftStore.getState().reset();
+  useWorkbenchSyncStore.getState().reset();
+  useThreadActivityStore.getState().reset();
+  useComposerAttachmentStore.getState().resetAll();
+  workspaceWriteLeaseStore.getState().reset();
+  threadProjectionStore.setState({ projections: {} });
+  resetTerminalStoreForTests();
   gitWorkflowStore.setState({
     createBranchOpen: false,
     commitDialogOpen: false,
@@ -183,45 +203,111 @@ describe("registerGlobalShellShortcuts", () => {
   });
 });
 
-describe("declarative feature modal scopes & subscribeHostMenuActions", () => {
-  test("observes updater, exit, and git-workflow modals via isBlockingModalOpen", () => {
+describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuActions", () => {
+  test("feature stores do not duplicate modal scopes at import time; OverlayModalScope owns modal blocking", () => {
     expect(isBlockingModalOpen()).toBe(false);
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
 
+    // Toggling headless feature dialog flags must not register duplicate store-layer modal scopes.
     useUpdaterStore.setState({ dialogOpen: true });
-    expect(isBlockingModalOpen()).toBe(true);
-    useUpdaterStore.setState({ dialogOpen: false });
-    expect(isBlockingModalOpen()).toBe(false);
-
+    gitWorkflowStore.setState({ commitDialogOpen: true, pushDialogOpen: true });
+    pullRequestStore.setState({ dialogOpen: true });
     useLifecycleStore.getState().openExitPrompt({
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
       activeGitDeliveries: [],
       activeCompactions: [],
-
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
       activeTerminals: [],
       activeLocalGitWrites: [],
     });
-    expect(isBlockingModalOpen()).toBe(true);
-    useLifecycleStore.setState({ exitPrompt: null });
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
     expect(isBlockingModalOpen()).toBe(false);
 
-    gitWorkflowStore.setState({ commitDialogOpen: true });
+    // Single OverlayModalScope registration controls blocking state cleanly.
+    useDialogStore.getState().enterModalScope("overlay-dialog:modal-1");
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(1);
     expect(isBlockingModalOpen()).toBe(true);
-    gitWorkflowStore.setState({ commitDialogOpen: false });
+    useDialogStore.getState().leaveModalScope("overlay-dialog:modal-1");
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
     expect(isBlockingModalOpen()).toBe(false);
+  });
 
-    gitWorkflowStore.setState({ pushDialogOpen: true });
-    expect(isBlockingModalOpen()).toBe(true);
-    gitWorkflowStore.setState({ pushDialogOpen: false });
-    expect(isBlockingModalOpen()).toBe(false);
+  test("bootShellLifecycle wires cross-store bridges cleanly and stops all reactions after dispose", () => {
+    // 1. Before bootShellLifecycle(), store mutations cause zero cross-store side effects.
+    useUpdaterStore.setState((prev) => ({
+      state: {
+        ...prev.state,
+        currentVersion: "1.2.3",
+        packagingKind: "nsis",
+      },
+    }));
+    expect(useWorkbenchSyncStore.getState().hostUpdateMetadata).toEqual({
+      currentVersion: null,
+      packagingKind: null,
+    });
 
-    pullRequestStore.setState({ dialogOpen: true });
-    expect(isBlockingModalOpen()).toBe(true);
-    pullRequestStore.setState({ dialogOpen: false });
-    expect(isBlockingModalOpen()).toBe(false);
+    useQuestionDraftStore.getState().setQuestionDraft("t-pre", "req-pre", {
+      q1: { mode: "choices", optionIds: ["a"], text: "" },
+    });
+    useDraftStore.getState().clearThreadEphemeralState("t-pre");
+    expect(useQuestionDraftStore.getState().drafts["req-pre"]).toBeDefined();
+
+    // 2. Booting the coordinator syncs initial updater metadata and wires all cross-store bridges.
+    const dispose = startShellLifecycleForTests();
+    expect(useWorkbenchSyncStore.getState().hostUpdateMetadata).toEqual({
+      currentVersion: "1.2.3",
+      packagingKind: "nsis",
+    });
+
+    // Draft clear fans out to thread UI state, composer attachments, and thread activity.
+    useThreadActivityStore.setState({
+      unreadOutcomeByThreadId: { "t-boot": "completed" },
+      unreadOrder: ["t-boot"],
+    });
+    useDraftStore.getState().clearThreadEphemeralState("t-pre");
+    expect(useQuestionDraftStore.getState().drafts["req-pre"]).toBeUndefined();
+    useDraftStore.getState().clearThreadEphemeralState("t-boot");
+    expect(
+      useThreadActivityStore.getState().unreadOutcomeByThreadId["t-boot"],
+    ).toBeUndefined();
+
+    // Execution-root removal signal prunes terminal slices cleanly.
+    const root = createExecutionRootTarget({
+      workspaceId: "ws-life",
+      workspacePath: "/repos/life",
+    });
+    useTerminalStore.setState({
+      byRoot: {
+        [root.rootKey]: {
+          tabs: [],
+          activeTerminalId: null,
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+      },
+    });
+    useWorkbenchSyncStore
+      .getState()
+      .notifyExecutionRootRemoved({ workspaceId: "ws-life" });
+    expect(useTerminalStore.getState().byRoot[root.rootKey]).toBeUndefined();
+
+    // 3. After dispose(), subsequent mutations no longer trigger cross-store reactions.
+    dispose();
+    useUpdaterStore.setState((prev) => ({
+      state: {
+        ...prev.state,
+        currentVersion: "9.9.9",
+        packagingKind: "dmg",
+      },
+    }));
+    expect(useWorkbenchSyncStore.getState().hostUpdateMetadata).toEqual({
+      currentVersion: "1.2.3",
+      packagingKind: "nsis",
+    });
   });
 
   test("routes native menu actions to navigation, dialog, and layout stores and stops after dispose", async () => {
@@ -298,6 +384,44 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
     settlingChannel.emit(undefined);
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();
     expect(useLifecycleStore.getState().exitSettling).toBe(false);
+  });
+
+  test("rolls back fulfilled exit-prompt listener and disables active guard when subscribeExitSettling rejects", async () => {
+    const promptChannel = createEventChannel<RuntimeExitSummary>();
+    let promptUnlistenCalls = 0;
+    installTestTransports({
+      shell: {
+        subscribeExitPrompt: async (listener) => {
+          const unlisten = await promptChannel.subscribe(listener);
+          return () => {
+            promptUnlistenCalls += 1;
+            unlisten();
+          };
+        },
+        subscribeExitSettling: async () => {
+          throw new Error("exit settling channel unavailable");
+        },
+      },
+    });
+
+    await expect(useLifecycleStore.getState().subscribe()).rejects.toThrow(
+      "exit settling channel unavailable",
+    );
+    expect(promptUnlistenCalls).toBe(1);
+
+    // Even if a late event fires after rollback, the deactivated listener ignores it.
+    promptChannel.emit({
+      shuttingDown: false,
+      activeTurns: [],
+      pendingInteractions: [],
+      activeGitDeliveries: [],
+      activeCompactions: [],
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+    });
+    expect(useLifecycleStore.getState().exitPrompt).toBeNull();
   });
 });
 

@@ -71,21 +71,11 @@ interface QueuedToastEntry {
   data: AppToastData;
 }
 
-export interface ToastSnapshot {
-  latestNotice: string | null;
-  latestError: string | null;
-  latestErrorKey: NoticeErrorKey | null;
-  queuedCount: number;
-}
-
 // Single global Base UI toast manager consumed by `<AppToaster>`.
 export const appToastManager = Toast.createToastManager<AppToastData>();
 
 let hostMounted = false;
 const startupQueue: QueuedToastEntry[] = [];
-let latestNotice: string | null = null;
-let latestError: string | null = null;
-let latestErrorKey: NoticeErrorKey | null = null;
 
 // Normalizes structured command failures into plain serializable envelopes without retaining raw thrown objects.
 function extractFailureEnvelope(
@@ -154,16 +144,6 @@ export function unmountToastHost(): void {
   hostMounted = false;
 }
 
-// Returns the latest emitted notice/error metadata and pending startup buffer count.
-export function getToastSnapshot(): ToastSnapshot {
-  return {
-    latestNotice,
-    latestError,
-    latestErrorKey,
-    queuedCount: startupQueue.length,
-  };
-}
-
 // Emits one toned toast with optional action and timeout when `message` is non-empty.
 function emitTonedToast(
   tone: AppToastTone,
@@ -175,12 +155,6 @@ function emitTonedToast(
   const defaultTimeout =
     tone === "error" ? TOAST_ERROR_TIMEOUT_MS : TOAST_DEFAULT_TIMEOUT_MS;
   const timeout = options?.timeout ?? defaultTimeout;
-  if (tone === "error") {
-    latestError = trimmed;
-    latestErrorKey = null;
-  } else {
-    latestNotice = trimmed;
-  }
   enqueueOrEmit({
     description: trimmed,
     timeout,
@@ -216,8 +190,6 @@ export const appToast = {
 
   // Emits a recoverable error toast resolved from a localized static error key.
   errorKey(key: NoticeErrorKey): void {
-    latestError = null;
-    latestErrorKey = key;
     enqueueOrEmit({
       description: "",
       timeout: TOAST_ERROR_TIMEOUT_MS,
@@ -229,8 +201,6 @@ export const appToast = {
   errorFromUnknown(error: unknown, fallbackKey: NoticeErrorKey): void {
     const failureEnvelope = extractFailureEnvelope(error);
     const plain = extractPlainErrorMessage(error);
-    latestError = plain;
-    latestErrorKey = plain ? null : fallbackKey;
     enqueueOrEmit({
       description: plain ?? "",
       timeout: TOAST_ERROR_TIMEOUT_MS,
@@ -245,9 +215,6 @@ export const appToast = {
   // Dismisses all active toasts and clears buffered startup notifications.
   dismissAll(): void {
     startupQueue.length = 0;
-    latestNotice = null;
-    latestError = null;
-    latestErrorKey = null;
     appToastManager.close();
   },
 };

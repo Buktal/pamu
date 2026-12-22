@@ -13,7 +13,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { listProviderCatalog } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
-import { clearAppQueryClient, useSafeQueryClient } from "@/lib/queryClient";
+import { useSafeQueryClient } from "@/lib/queryClient";
 
 const EMPTY_CATALOG_SNAPSHOT: ProviderCatalogSnapshot = {
   models: [],
@@ -92,11 +92,6 @@ function mergeCatalogSnapshots(
     stale: next.stale,
     error: next.error,
   };
-}
-
-// Clears cached provider catalog entries on the fallback QueryClient (used by unit tests between cases).
-export function clearRendererCatalogCache(): void {
-  clearAppQueryClient();
 }
 
 export interface UseProviderCatalogParams {

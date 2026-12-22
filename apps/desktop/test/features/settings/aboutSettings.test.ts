@@ -14,6 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   installTestTransports,
@@ -33,7 +34,6 @@ import { AboutDialogBody } from "@/features/shell/titlebar/AboutDialog";
 import i18n from "@/i18n";
 import {
   appToast,
-  getToastSnapshot,
   type SettingsSection,
   useDialogStore,
   useNavigationStore,
@@ -128,15 +128,20 @@ describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () 
     expect((await getDesktopSettings()).autoCheckUpdates).toBe(false);
 
     // 2. Host failure observes optimistic true, then rolls back to false with errorKey.
-    shouldFail = true;
+    const toast = createToastCapture();
+    try {
+      shouldFail = true;
 
-    const failedOn = await useSettingsStore
-      .getState()
-      .setAutoCheckUpdates(true);
-    expect(sawOptimisticValue).toBe(true);
-    expect(failedOn).toBe(false);
-    expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
-    expect(getToastSnapshot().latestError).toContain("read-only filesystem");
+      const failedOn = await useSettingsStore
+        .getState()
+        .setAutoCheckUpdates(true);
+      expect(sawOptimisticValue).toBe(true);
+      expect(failedOn).toBe(false);
+      expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
+      expect(toast.latestError()).toContain("read-only filesystem");
+    } finally {
+      toast.dispose();
+    }
   });
 });
 

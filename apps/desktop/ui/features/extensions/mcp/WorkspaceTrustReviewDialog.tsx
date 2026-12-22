@@ -23,7 +23,6 @@ import {
   AppDialogTitle,
 } from "@/components/Overlays";
 import { Dialog } from "@/components/ui/dialog";
-import { useModalScope } from "@/state";
 
 export interface WorkspaceTrustReviewDialogBodyProps {
   servers: readonly McpServerState[];
@@ -275,7 +274,6 @@ export function WorkspaceTrustReviewDialog({
   onClose,
   ...bodyProps
 }: WorkspaceTrustReviewDialogProps) {
-  useModalScope("workspace-trust-review", open);
   return (
     <Dialog
       open={open}

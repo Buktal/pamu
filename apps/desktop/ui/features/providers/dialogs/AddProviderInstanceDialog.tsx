@@ -47,7 +47,6 @@ import {
 } from "@/features/providers/providerDescriptorUi";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
-import { useModalScope } from "@/state";
 
 export interface AddProviderInstanceDialogProps {
   open: boolean;
@@ -348,7 +347,6 @@ export function AddProviderInstanceDialog({
   onCreate,
 }: AddProviderInstanceDialogProps) {
   const { t } = useTranslation();
-  useModalScope("add-provider-instance", open);
   const [draft, setDraft] = useState<AddInstanceDraft>(() =>
     createInitialAddDraft("claude"),
   );

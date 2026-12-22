@@ -24,7 +24,10 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  resetAppStateForTests,
+  startShellLifecycleForTests,
+} from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import { createThreadProjectionStore } from "@/agent/projection";
@@ -40,7 +43,6 @@ import {
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import "@/features/workspace/pane";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { isBlockingModalOpen } from "@/state";
@@ -357,6 +359,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
     ]);
 
     let gitRefreshCount = 0;
+    startShellLifecycleForTests();
     let currentUnstaged = [
       "src/clean.ts",
       "src/created.ts",
@@ -590,7 +593,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
         'data-testid="turn-checkpoint-restore-disabled-trigger"',
       );
 
-      // Verify singleton modal predicate wiring matches `TurnCheckpointCard`'s Restore action.
+      // Verify `openCheckpointRestoreDialog` opens the singleton store cleanly without duplicating OverlayModalScope.
       expect(isBlockingModalOpen()).toBe(false);
       openCheckpointRestoreDialog({
         threadId: THREAD_ID,
@@ -598,9 +601,10 @@ describe("Cross-feature Checkpoint UI wiring", () => {
         checkpoint: initialCheckpoint,
         executionRoot: EXEC_ROOT,
       });
-      expect(isBlockingModalOpen()).toBe(true);
-      checkpointRestoreDialogStore.getState().closeDialog();
+      expect(checkpointRestoreDialogStore.getState().open).toBe(true);
       expect(isBlockingModalOpen()).toBe(false);
+      checkpointRestoreDialogStore.getState().closeDialog();
+      expect(checkpointRestoreDialogStore.getState().open).toBe(false);
 
       // 4. Open restore dialog store, load preview (collecting dirty paths from `fileEditorStore`),
       //    and inspect the external conflict file with inline `<CodeView type="diff" />`.

@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { GitChangedEvent, GitStatusSnapshot } from "@pamu/contracts";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   installTestTransports,
   resetTestTransports,
@@ -15,7 +16,7 @@ import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWo
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import { appToast, getToastSnapshot } from "@/state";
+import { appToast } from "@/state";
 
 afterEach(() => {
   resetTestTransports();
@@ -312,9 +313,14 @@ describe("createWorkspaceGitSyncController", () => {
       },
     });
 
-    await controller.start();
-    await Promise.resolve();
-    expect(getToastSnapshot().latestErrorKey).toBe("errors.gitWatchFailed");
-    controller.dispose();
+    const toast = createToastCapture();
+    try {
+      await controller.start();
+      await Promise.resolve();
+      expect(toast.latestErrorKey()).toBe("errors.gitWatchFailed");
+    } finally {
+      toast.dispose();
+      controller.dispose();
+    }
   });
 });

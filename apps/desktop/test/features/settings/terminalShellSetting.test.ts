@@ -11,6 +11,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   installTestTransports,
@@ -30,7 +31,7 @@ import {
   validateTerminalShellInput,
 } from "@/features/settings/terminalShellSetting";
 import i18n from "@/i18n";
-import { appToast, getToastSnapshot, useSettingsStore } from "@/state";
+import { appToast, useSettingsStore } from "@/state";
 
 // Installs a per-test ShellTransport harness backed by local settings and shell-info state.
 function installTerminalShellTestHarness(options?: {
@@ -211,21 +212,26 @@ describe("settingsStore.setTerminalShell optimistic update and rollback", () => 
     );
 
     // 2. Host failure during optimistic update rolls back to previous saved value and records errorKey
-    let sawOptimisticValue: string | null | undefined;
-    harness.setUpdateOverride(async () => {
-      sawOptimisticValue = useSettingsStore.getState().settings.terminalShell;
-      throw createCommandFailure("settings_io_error", "disk full");
-    });
+    const toast = createToastCapture();
+    try {
+      let sawOptimisticValue: string | null | undefined;
+      harness.setUpdateOverride(async () => {
+        sawOptimisticValue = useSettingsStore.getState().settings.terminalShell;
+        throw createCommandFailure("settings_io_error", "disk full");
+      });
 
-    const failedOk = await useSettingsStore
-      .getState()
-      .setTerminalShell("/bin/zsh");
-    expect(sawOptimisticValue).toBe("/bin/zsh");
-    expect(failedOk).toBe(false);
-    expect(useSettingsStore.getState().settings.terminalShell).toBe(
-      "C:\\Program Files\\Git\\bin\\bash.exe",
-    );
-    expect(getToastSnapshot().latestError).toContain("disk full");
+      const failedOk = await useSettingsStore
+        .getState()
+        .setTerminalShell("/bin/zsh");
+      expect(sawOptimisticValue).toBe("/bin/zsh");
+      expect(failedOk).toBe(false);
+      expect(useSettingsStore.getState().settings.terminalShell).toBe(
+        "C:\\Program Files\\Git\\bin\\bash.exe",
+      );
+      expect(toast.latestError()).toContain("disk full");
+    } finally {
+      toast.dispose();
+    }
 
     // 3. Clearing back to automatic platform detection persists null
     harness.setUpdateOverride(null);

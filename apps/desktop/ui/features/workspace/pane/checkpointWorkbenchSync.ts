@@ -15,7 +15,6 @@ import {
   getParentRelativeDir,
   normalizeExecutionRootPathKey,
 } from "@/lib/executionRoot";
-import { useWorkbenchSyncStore } from "@/state";
 
 export interface SyncWorkbenchAfterCheckpointParams {
   executionRoot: string;
@@ -95,14 +94,3 @@ export async function syncWorkbenchAfterCheckpointMutation(
   const relativeDirs = collectAffectedParentDirs(params.affectedPaths);
   if (targetRootKey) refreshWorkspaceFiles(targetRootKey, relativeDirs, false);
 }
-
-useWorkbenchSyncStore.subscribe((state, prev) => {
-  const signal = state.lastCheckpointMutation;
-  if (signal && signal !== prev.lastCheckpointMutation) {
-    void syncWorkbenchAfterCheckpointMutation({
-      executionRoot: signal.executionRoot,
-      affectedPaths: signal.affectedPaths,
-      refreshFileTree: signal.refreshFileTree,
-    });
-  }
-});

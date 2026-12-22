@@ -22,11 +22,11 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
   createCommandFailure,
   createEventChannel,
   installTestTransports,
-  resetTestTransports,
 } from "#test/support/transportHarness";
 import { listTerminals, writeTerminal } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
@@ -222,8 +222,7 @@ async function renderInLocale(
 }
 
 afterEach(async () => {
-  useTerminalStore.getState().resetForTests();
-  resetTestTransports();
+  resetAppStateForTests();
   await i18n.changeLanguage("zh-CN");
 });
 

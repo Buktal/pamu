@@ -18,14 +18,10 @@ import {
   writeTerminal,
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
-import {
-  buildExecutionRootKey,
-  normalizeWorktreePath,
-} from "@/lib/executionRoot";
-import {
-  type TerminalCommandLaunchRequest,
-  type TerminalExecutionRootRef,
-  useWorkbenchSyncStore,
+import { buildExecutionRootKey } from "@/lib/executionRoot";
+import type {
+  TerminalCommandLaunchRequest,
+  TerminalExecutionRootRef,
 } from "@/state";
 import {
   allocateNextTabLabel,
@@ -119,7 +115,6 @@ export interface TerminalStoreState {
   clearCreationError: (rootKey: string) => void;
   pruneExecutionRoot: (rootKey: string) => void;
   pruneWorkspaceRoots: (workspaceId: string) => void;
-  resetForTests: () => void;
 }
 
 const PersistedTerminalDrawerSchema = z.object({
@@ -407,7 +402,6 @@ function buildSessionStateActions(
   | "clearCreationError"
   | "pruneExecutionRoot"
   | "pruneWorkspaceRoots"
-  | "resetForTests"
 > {
   const { set, updateRoot } = ctx;
   return {
@@ -498,16 +492,6 @@ function buildSessionStateActions(
           ...(nextByRoot ? { byRoot: nextByRoot } : {}),
           ...(clearTarget ? { commandTargetRoot: null } : {}),
         };
-      });
-    },
-
-    // Resets in-memory terminal store state cleanly between unit tests.
-    resetForTests: () => {
-      set({
-        drawerOpen: false,
-        drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,
-        commandTargetRoot: null,
-        byRoot: {},
       });
     },
   };
@@ -609,23 +593,3 @@ export async function dispatchPendingTerminalCommand(
     store.reportWriteError(req.root.rootKey, error);
   }
 }
-
-useWorkbenchSyncStore.subscribe((state, prev) => {
-  const req = state.pendingTerminalCommand;
-  if (req && req !== prev.pendingTerminalCommand) {
-    useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
-    void dispatchPendingTerminalCommand(req);
-  }
-  const removed = state.lastExecutionRootRemoved;
-  if (removed && removed !== prev.lastExecutionRootRemoved) {
-    const terminal = useTerminalStore.getState();
-    const worktreePath = normalizeWorktreePath(removed.worktreePath);
-    if (worktreePath) {
-      terminal.pruneExecutionRoot(
-        buildExecutionRootKey(removed.workspaceId, worktreePath),
-      );
-    } else {
-      terminal.pruneWorkspaceRoots(removed.workspaceId);
-    }
-  }
-});

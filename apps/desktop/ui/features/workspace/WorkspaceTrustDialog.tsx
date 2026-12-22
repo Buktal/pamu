@@ -9,14 +9,11 @@ import { type KeyboardEvent, type RefObject, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { useModalScope } from "@/state";
+  AppDialogContent,
+  AppDialogDescription,
+  AppDialogTitle,
+} from "@/components/Overlays";
+import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { useWorkspaceTrustStore } from "./workspaceTrustStore";
 
 export interface WorkspaceTrustDialogBodyProps {
@@ -62,11 +59,13 @@ export function WorkspaceTrustDialogBody({
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warning-surface text-warning-surface-foreground">
             <ShieldAlert className="size-4" aria-hidden="true" />
           </span>
-          <DialogTitle>{t("extensions.workspaceTrust.title")}</DialogTitle>
+          <AppDialogTitle>
+            {t("extensions.workspaceTrust.title")}
+          </AppDialogTitle>
         </div>
-        <DialogDescription>
+        <AppDialogDescription>
           {t("extensions.workspaceTrust.description")}
-        </DialogDescription>
+        </AppDialogDescription>
       </DialogHeader>
 
       <div className="flex flex-col gap-2">
@@ -116,7 +115,6 @@ export function WorkspaceTrustDialog() {
   const pending = useWorkspaceTrustStore((state) => state.pending);
   const respond = useWorkspaceTrustStore((state) => state.respond);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
-  useModalScope("workspace-trust", Boolean(pending));
 
   return (
     <Dialog
@@ -127,7 +125,7 @@ export function WorkspaceTrustDialog() {
         }
       }}
     >
-      <DialogContent
+      <AppDialogContent
         className="sm:max-w-md"
         initialFocus={cancelButtonRef}
         onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
@@ -142,7 +140,7 @@ export function WorkspaceTrustDialog() {
             onConfirm={() => respond(true)}
           />
         )}
-      </DialogContent>
+      </AppDialogContent>
     </Dialog>
   );
 }

@@ -124,11 +124,11 @@ describe("Cross-feature Worktree UI wiring", () => {
       expect(state.workspaceId).toBe("ws-repo-1");
       expect(listedWorkspaceIds).toEqual(["ws-repo-1"]);
       expect(state.list?.worktrees.map((item) => item.path)).toEqual([wt.path]);
-      expect(isBlockingModalOpen()).toBe(true);
-
-      // Closing dialog releases modal predicate cleanly.
-      state.closeDialog();
       expect(isBlockingModalOpen()).toBe(false);
+
+      // Closing dialog resets open flag cleanly.
+      state.closeDialog();
+      expect(useManagedWorktreesDialogStore.getState().open).toBe(false);
     } finally {
       disposeDialogListener();
     }

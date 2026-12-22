@@ -30,7 +30,7 @@ import type { SearchTargetHighlight } from "@/features/threads/timeline/timeline
 import type { TranslationKey } from "@/i18n";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { openBugReport, useModalScope } from "@/state";
+import { openBugReport } from "@/state";
 import { formatFailureDiagnosticsText } from "./turnFailureModel";
 
 /** Localized category labels indexed exhaustively by FailureCategory. */
@@ -169,7 +169,6 @@ function TurnFailureDetailModal({
   onCopyDiagnostics: () => void;
 }) {
   const { t } = useTranslation();
-  useModalScope("turn-failure-detail", open);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

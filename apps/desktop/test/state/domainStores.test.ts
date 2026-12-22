@@ -7,6 +7,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopSettings } from "@pamu/contracts";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import {
+  startShellLifecycleForTests,
+  stopShellLifecycleForTests,
+} from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
+import {
   createCommandFailure,
   installTestTransports,
   resetTestTransports,
@@ -24,7 +29,6 @@ import {
   clampSidePaneSize,
   DEFAULT_SIDE_PANE_SIZE,
   DRAFT_PERSIST_DEBOUNCE_MS,
-  getToastSnapshot,
   MAX_SIDE_PANE_SIZE,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
@@ -387,63 +391,73 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
   });
 
   test("clearThreadEphemeralState advances lastClearedThread signal and clears subscribed feature UI state", () => {
-    useDraftStore.getState().setThreadDraft("t-clean", "draft text");
-    useQuestionDraftStore.getState().setQuestionDraft("t-clean", "req-1", {
-      q1: { mode: "choices", optionIds: ["yes"], text: "" },
-    });
+    startShellLifecycleForTests();
+    try {
+      useDraftStore.getState().setThreadDraft("t-clean", "draft text");
+      useQuestionDraftStore.getState().setQuestionDraft("t-clean", "req-1", {
+        q1: { mode: "choices", optionIds: ["yes"], text: "" },
+      });
 
-    useDraftStore.getState().clearThreadEphemeralState("t-clean");
+      useDraftStore.getState().clearThreadEphemeralState("t-clean");
 
-    expect(useDraftStore.getState().threadDrafts["t-clean"]).toBeUndefined();
-    expect(useDraftStore.getState().lastClearedThread?.threadId).toBe(
-      "t-clean",
-    );
-    expect(useQuestionDraftStore.getState().drafts["req-1"]).toBeUndefined();
+      expect(useDraftStore.getState().threadDrafts["t-clean"]).toBeUndefined();
+      expect(useDraftStore.getState().lastClearedThread?.threadId).toBe(
+        "t-clean",
+      );
+      expect(useQuestionDraftStore.getState().drafts["req-1"]).toBeUndefined();
+    } finally {
+      stopShellLifecycleForTests();
+    }
   });
 
   test("serializes concurrent adjustUiZoom and cycleTheme mutations in FIFO order and falls back on empty failure messages", async () => {
+    const toast = createToastCapture();
     let persisted: DesktopSettings = DEFAULT_DESKTOP_SETTINGS;
     const sentZoomPatches: number[] = [];
     const sentThemes: Array<DesktopSettings["theme"]> = [];
     let failNextSaveWithEmptyError = false;
 
-    installTestTransports({
-      shell: {
-        updateDesktopSettings: async (patch) => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          if (failNextSaveWithEmptyError) {
-            throw new Error("");
-          }
-          if (patch.uiZoomPercent != null) {
-            sentZoomPatches.push(patch.uiZoomPercent);
-          }
-          if (patch.theme != null) {
-            sentThemes.push(patch.theme);
-          }
-          persisted = applySettingsPatch(persisted, patch);
-          return persisted;
+    try {
+      installTestTransports({
+        shell: {
+          updateDesktopSettings: async (patch) => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            if (failNextSaveWithEmptyError) {
+              throw new Error("");
+            }
+            if (patch.uiZoomPercent != null) {
+              sentZoomPatches.push(patch.uiZoomPercent);
+            }
+            if (patch.theme != null) {
+              sentThemes.push(patch.theme);
+            }
+            persisted = applySettingsPatch(persisted, patch);
+            return persisted;
+          },
         },
-      },
-    });
+      });
 
-    await Promise.all([
-      useSettingsStore.getState().adjustUiZoom(10),
-      useSettingsStore.getState().adjustUiZoom(10),
-    ]);
-    expect(sentZoomPatches).toEqual([110, 120]);
-    expect(useSettingsStore.getState().settings.uiZoomPercent).toBe(120);
+      await Promise.all([
+        useSettingsStore.getState().adjustUiZoom(10),
+        useSettingsStore.getState().adjustUiZoom(10),
+      ]);
+      expect(sentZoomPatches).toEqual([110, 120]);
+      expect(useSettingsStore.getState().settings.uiZoomPercent).toBe(120);
 
-    await Promise.all([
-      useSettingsStore.getState().cycleTheme(),
-      useSettingsStore.getState().cycleTheme(),
-    ]);
-    expect(sentThemes).toEqual(["light", "dark"]);
-    expect(useSettingsStore.getState().settings.theme).toBe("dark");
+      await Promise.all([
+        useSettingsStore.getState().cycleTheme(),
+        useSettingsStore.getState().cycleTheme(),
+      ]);
+      expect(sentThemes).toEqual(["light", "dark"]);
+      expect(useSettingsStore.getState().settings.theme).toBe("dark");
 
-    failNextSaveWithEmptyError = true;
-    const failed = await useSettingsStore.getState().adjustUiZoom(10);
-    expect(failed).toBe(false);
-    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
+      failNextSaveWithEmptyError = true;
+      const failed = await useSettingsStore.getState().adjustUiZoom(10);
+      expect(failed).toBe(false);
+      expect(toast.latestErrorKey()).toBe("errors.saveSettingsFailed");
+    } finally {
+      toast.dispose();
+    }
   });
 });
 
@@ -454,6 +468,11 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     const fakeBridge = installFakeTauriBridge();
     const events: string[] = [];
     installTestTransports({
+      shell: {
+        confirmAppExit: async () => {
+          events.push("confirmExit");
+        },
+      },
       agent: {
         upsertComposerDraft: async (input) => {
           await new Promise((resolve) => setTimeout(resolve, 10));
@@ -482,11 +501,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       await useDraftStore.getState().flushThreadDraft("t-flush-1");
       expect(events).toEqual(["upsert:t-flush-1:first unsent"]);
 
-      await useLifecycleStore.getState().confirmExit({
-        confirmHostExitFn: async () => {
-          events.push("confirmExit");
-        },
-      });
+      await useLifecycleStore.getState().confirmExit();
       expect(events).toEqual([
         "upsert:t-flush-1:first unsent",
         "upsert:t-flush-2:second unsent",
@@ -501,6 +516,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
 
   test("surfaces draft read and write failures visibly and ignores thread_not_found on delete", async () => {
     const fakeBridge = installFakeTauriBridge();
+    const toast = createToastCapture();
     let failGet = true;
     const failUpsert = true;
     let deleteError: unknown = createCommandFailure("thread_not_found");
@@ -545,7 +561,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
         key: "errors.loadDraftFailed",
         detail: expect.stringContaining("read locked"),
       });
-      expect(getToastSnapshot().latestError).toContain("read locked");
+      expect(toast.latestError()).toContain("read locked");
 
       appToast.dismissAll();
       failGet = false;
@@ -562,7 +578,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
           detail: null,
         },
       );
-      expect(getToastSnapshot().latestErrorKey).toBe("errors.saveDraftFailed");
+      expect(toast.latestErrorKey()).toBe("errors.saveDraftFailed");
 
       // Repeated failing saves on the same thread keep persistent status without spamming toasts.
       appToast.dismissAll();
@@ -571,23 +587,24 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       expect(
         useDraftStore.getState().threadDraftErrors["t-err-write"]?.key,
       ).toBe("errors.saveDraftFailed");
-      expect(getToastSnapshot().latestErrorKey).toBeNull();
+      expect(toast.latestErrorKey()).toBeNull();
 
       // Clearing an already-deleted thread ignores `thread_not_found`, whereas `database_error` surfaces.
       appToast.dismissAll();
       useDraftStore.getState().clearThreadEphemeralState("t-err-write");
       await new Promise((r) => setTimeout(r, 10));
-      expect(getToastSnapshot().latestErrorKey).toBeNull();
-      expect(getToastSnapshot().latestError).toBeNull();
+      expect(toast.latestErrorKey()).toBeNull();
+      expect(toast.latestError()).toBeNull();
 
       deleteError = new Error("");
       useDraftStore.getState().clearThreadEphemeralState("t-err-write");
       await new Promise((r) => setTimeout(r, 10));
-      expect(getToastSnapshot().latestErrorKey).toBe("errors.saveDraftFailed");
+      expect(toast.latestErrorKey()).toBe("errors.saveDraftFailed");
       expect(
         useDraftStore.getState().threadDraftErrors["t-err-write"]?.key,
       ).toBe("errors.saveDraftFailed");
     } finally {
+      toast.dispose();
       useDraftStore.getState().reset();
       fakeBridge.restore();
     }

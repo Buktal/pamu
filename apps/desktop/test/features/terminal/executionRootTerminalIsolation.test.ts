@@ -13,7 +13,10 @@ import {
   type TerminalSessionInfo,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
-import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  resetAppStateForTests,
+  startShellLifecycleForTests,
+} from "#test/support/resetAppState";
 import {
   createCommandFailure,
   installTestTransports,
@@ -30,7 +33,6 @@ import {
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 afterEach(() => {
-  useTerminalStore.getState().resetForTests();
   resetAppStateForTests();
 });
 
@@ -322,6 +324,7 @@ describe("ExecutionRoot integrated terminal isolation", () => {
     };
 
     // 1. Seed production terminalStore with main + worktree + sibling roots and remove worktree via deleteWorkspaceThread.
+    startShellLifecycleForTests();
     useTerminalStore.setState({
       byRoot: {
         [wtRootA.rootKey]: {

@@ -31,8 +31,8 @@ import {
   useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
-  useThreadActivityStore,
 } from "@/state";
+import { bootShellLifecycle } from "./shellLifecycleCoordinator";
 import {
   attachAsyncSubscription,
   startThreadActivityCoordinator,
@@ -186,6 +186,7 @@ export function useShellRuntime(params: {
       asyncDisposers,
     );
 
+    const stopShellLifecycle = bootShellLifecycle();
     const stopThemeSync = subscribeSettingsThemeSync();
     const stopLanguageSync = subscribeSettingsLanguageSync();
     const stopMenu = subscribeHostMenuActions();
@@ -200,16 +201,6 @@ export function useShellRuntime(params: {
           queryKey: ARCHIVED_THREADS_QUERY_KEY,
         });
       },
-    });
-    const stopDeletedActivityClear = useDraftStore.subscribe((next, prev) => {
-      if (
-        next.lastClearedThread &&
-        next.lastClearedThread !== prev.lastClearedThread
-      ) {
-        useThreadActivityStore
-          .getState()
-          .clearThreadActivity(next.lastClearedThread.threadId);
-      }
     });
     const handleFlushAllDrafts = () => {
       void useDraftStore.getState().flushAllPendingDrafts();
@@ -228,11 +219,11 @@ export function useShellRuntime(params: {
     return () => {
       active = false;
       for (const dispose of asyncDisposers) dispose();
+      stopShellLifecycle();
       stopThemeSync();
       stopLanguageSync();
       stopMenu();
       stopActivityCoordinator();
-      stopDeletedActivityClear();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);
       stopShortcuts();

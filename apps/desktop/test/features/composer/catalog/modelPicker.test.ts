@@ -37,11 +37,9 @@ import {
   resolveEffectiveReasoningEffort,
   resolveProviderSeedExecutionSettings,
 } from "@/features/threads/composer-catalog/modelCatalogUtils";
-import {
-  buildProviderCatalogQueryKey,
-  clearRendererCatalogCache,
-} from "@/features/threads/composer-catalog/useProviderCatalog";
+import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import i18n from "@/i18n";
+import { clearAppQueryClient } from "@/lib/queryClient";
 
 const SAMPLE_MODELS: readonly ModelInfo[] = [
   {
@@ -75,7 +73,7 @@ const SAMPLE_MODELS: readonly ModelInfo[] = [
 
 afterEach(() => {
   resetTestTransports();
-  clearRendererCatalogCache();
+  clearAppQueryClient();
 });
 
 describe("modelCatalogUtils filtering, effort resolution, cycling, and seed inheritance", () => {

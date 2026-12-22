@@ -22,7 +22,6 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useModalScope } from "@/state";
 import {
   buildCreateExternalMcpInput,
   buildExternalMcpFormKey,
@@ -590,7 +589,6 @@ export function ExternalMcpFormDialog({
   onSubmitUpdate,
   onClose,
 }: ExternalMcpFormDialogProps) {
-  useModalScope("external-mcp-form", open);
   const initialDraft = useMemo(
     () =>
       editingConfig

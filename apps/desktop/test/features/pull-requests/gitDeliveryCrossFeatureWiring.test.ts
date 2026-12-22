@@ -31,6 +31,7 @@ import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
 import { createExitSummary } from "#test/support/runtimeFixtures";
+import { createToastCapture } from "#test/support/toastCapture";
 import { installTestTransports } from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -58,12 +59,7 @@ import {
 } from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import {
-  appToast,
-  getToastSnapshot,
-  useLayoutStore,
-  useNavigationStore,
-} from "@/state";
+import { appToast, useLayoutStore, useNavigationStore } from "@/state";
 
 const NOOP = () => {};
 const WORKSPACE_ID = "ws-delivery-wiring";
@@ -827,19 +823,26 @@ describe("Git remote delivery cross-feature wiring", () => {
     expect(pullRequestStore.getState().dialogOpen).toBe(true);
     expect(pullRequestStore.getState().prepareResult?.ready).toBe(true);
 
-    pullRequestStore.getState().setCallbacks({
-      onPullRequestCreated: (result) => {
-        appToast.success(`Created PR #${result.pullRequest.number}`);
-      },
-    });
-    pullRequestStore.getState().setDraft(true);
-    pullRequestStore.getState().setTitle("feat: end-to-end remote delivery");
-    const created = await pullRequestStore.getState().submitCreatePullRequest();
-    expect(created).toBe(true);
-    expect(createPrRequests).toHaveLength(1);
-    expect(createPrRequests[0].draft).toBe(true);
-    expect(createPrRequests[0].threadId).toBe(THREAD_AUTHOR_ID);
-    expect(getToastSnapshot().latestNotice).toContain("#115");
+    const toast = createToastCapture();
+    try {
+      pullRequestStore.getState().setCallbacks({
+        onPullRequestCreated: (result) => {
+          appToast.success(`Created PR #${result.pullRequest.number}`);
+        },
+      });
+      pullRequestStore.getState().setDraft(true);
+      pullRequestStore.getState().setTitle("feat: end-to-end remote delivery");
+      const created = await pullRequestStore
+        .getState()
+        .submitCreatePullRequest();
+      expect(created).toBe(true);
+      expect(createPrRequests).toHaveLength(1);
+      expect(createPrRequests[0].draft).toBe(true);
+      expect(createPrRequests[0].threadId).toBe(THREAD_AUTHOR_ID);
+      expect(toast.latestNotice()).toContain("#115");
+    } finally {
+      toast.dispose();
+    }
 
     // 4. Re-opening `GitPullRequestDialog` when an open PR now exists renders existing PR continuation card.
     await pullRequestStore.getState().openCreatePullRequestDialog();

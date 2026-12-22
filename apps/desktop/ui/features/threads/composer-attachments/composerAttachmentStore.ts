@@ -8,7 +8,6 @@ import { create } from "zustand";
 import { cancelStagedAttachment, stageAttachment } from "@/agent/client";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
-import { useDraftStore } from "@/state";
 import {
   basenameFromPath,
   type ComposerAttachmentItem,
@@ -125,11 +124,6 @@ function cleanupEvictedItems(evicted: EvictedScopeItem[]): void {
   for (const scopeKey of evictedScopes) {
     protectedStagedIdsByScope.delete(scopeKey);
   }
-}
-
-// Reports the current number of scopes with active in-flight staging (exposed for upper-bound tests).
-export function getActiveStagingScopeCount(): number {
-  return activeStagingByScope.size;
 }
 
 // Sets or deletes a scope error entry while keeping `scopeErrors` bounded to MAX_CACHED_THREADS.
@@ -668,15 +662,3 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
     },
   }),
 );
-
-// Automatically clears staged attachments whenever a thread's ephemeral draft state is purged.
-useDraftStore.subscribe((state, prev) => {
-  if (
-    state.lastClearedThread &&
-    state.lastClearedThread !== prev.lastClearedThread
-  ) {
-    useComposerAttachmentStore
-      .getState()
-      .clearScope(state.lastClearedThread.threadId, { cancelRemote: true });
-  }
-});

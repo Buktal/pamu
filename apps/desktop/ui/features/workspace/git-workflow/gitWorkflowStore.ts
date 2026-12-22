@@ -22,7 +22,6 @@ import {
   buildExecutionRootKey,
   normalizeWorktreePath,
 } from "@/lib/executionRoot";
-import { useDialogStore } from "@/state";
 import {
   buildSwitchAssistContext,
   evaluateCommitSubmitGuard,
@@ -570,15 +569,6 @@ export function createGitWorkflowStore(
 
 /** Singleton Git workflow store shared across TitleBar, Composer Changes Pill, Changes Pane, and GitWorkflowHost. */
 export const gitWorkflowStore = createGitWorkflowStore();
-
-gitWorkflowStore.subscribe((git) => {
-  const open =
-    git.createBranchOpen ||
-    git.commitDialogOpen ||
-    git.pushDialogOpen ||
-    (git.switchAssistStep !== null && git.switchAssistContext !== null);
-  useDialogStore.getState().setModalScope("git-workflow-dialogs", open);
-});
 
 // React selector hook bound to the shared singleton `gitWorkflowStore`.
 export function useGitWorkflowStore<T>(

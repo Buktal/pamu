@@ -15,7 +15,6 @@ import {
   subscribeExitPrompt,
   subscribeExitSettling,
 } from "@/agent/shell";
-import { useDialogStore } from "./dialogStore";
 import { useDraftStore } from "./draftStore";
 import { appToast } from "./toast";
 
@@ -49,11 +48,6 @@ function recordBoundedDismissal(
   return { order: nextOrder, entries: nextEntries };
 }
 
-export interface ExitActionOverrides {
-  confirmHostExitFn?: () => Promise<void>;
-  cancelHostExitFn?: () => Promise<void>;
-}
-
 interface LifecycleStoreState {
   exitPrompt: RuntimeExitSummary | null;
   exitSettling: boolean;
@@ -68,8 +62,8 @@ interface LifecycleStoreState {
   openExitPrompt: (summary: RuntimeExitSummary) => void;
   markExitSettling: () => void;
   clearExitSettling: () => void;
-  cancelExit: (overrides?: ExitActionOverrides) => Promise<void>;
-  confirmExit: (overrides?: ExitActionOverrides) => Promise<void>;
+  cancelExit: () => Promise<void>;
+  confirmExit: () => Promise<void>;
   dismissRecoveryTurn: (turnId: string) => void;
   dismissProviderNotice: (threadId: string, noticeKey: string) => void;
 }
@@ -96,7 +90,7 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   },
   subscribe: async () => {
     let active = true;
-    const unlisteners = await Promise.all([
+    const results = await Promise.allSettled([
       subscribeExitPrompt((summary) => {
         if (active) get().openExitPrompt(summary);
       }),
@@ -104,6 +98,22 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
         if (active) get().markExitSettling();
       }),
     ]);
+    const unlisteners: Array<() => void> = [];
+    let firstError: unknown = null;
+    let failed = false;
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        unlisteners.push(result.value);
+      } else if (!failed) {
+        failed = true;
+        firstError = result.reason;
+      }
+    }
+    if (failed) {
+      active = false;
+      for (const dispose of unlisteners) dispose();
+      throw firstError;
+    }
     return () => {
       active = false;
       for (const dispose of unlisteners) dispose();
@@ -129,16 +139,16 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
         ? { ...state.exitPrompt, shuttingDown: false }
         : null,
     })),
-  cancelExit: async (overrides) => {
+  cancelExit: async () => {
     if (get().exitSettling) return;
     try {
-      await (overrides?.cancelHostExitFn ?? cancelAppExit)();
+      await cancelAppExit();
       set({ exitPrompt: null });
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
   },
-  confirmExit: async (overrides) => {
+  confirmExit: async () => {
     if (get().exitSettling) return;
     set((state) => ({
       exitSettling: true,
@@ -148,7 +158,7 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
     }));
     try {
       await useDraftStore.getState().flushAllPendingDrafts();
-      await (overrides?.confirmHostExitFn ?? confirmAppExit)();
+      await confirmAppExit();
     } catch (error) {
       get().clearExitSettling();
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
@@ -183,9 +193,3 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
       };
     }),
 }));
-
-useLifecycleStore.subscribe((state) => {
-  useDialogStore
-    .getState()
-    .setModalScope("exit-confirm-dialog", state.exitPrompt !== null);
-});

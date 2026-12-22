@@ -2,7 +2,7 @@
  * Stateful container for Settings -> Data & Stats -> Usage Stats.
  * Uses `@tanstack/react-query` for dashboard & runtime-status queries, manages origin filtering,
  * date range, dual tabs (`app-usage | runtime-status`), pricing sync, external CLI scanning,
- * instance re-probing, and `ConfirmDialog` + `useModalScope`-protected local usage reset.
+ * instance re-probing, and `ConfirmDialog`-protected local usage reset.
  */
 import type {
   PricingSyncStatus,
@@ -44,7 +44,6 @@ import {
 import {
   resolveExistingWorkspaceId,
   type UsageSettingsTab,
-  useModalScope,
   useNavigationStore,
   useWorkspacesQuery,
 } from "@/state";
@@ -253,8 +252,6 @@ export function UsageStatsSection() {
     workspaceId,
     workspaces,
   );
-
-  useModalScope("usage-reset-confirm", resetDialogOpen);
 
   const dashboardQuery = useQuery({
     queryKey: ["usage", "dashboard", dateRange, effectiveWorkspaceId],

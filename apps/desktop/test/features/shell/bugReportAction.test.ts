@@ -18,6 +18,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
 import {
+  startShellLifecycleForTests,
+  stopShellLifecycleForTests,
+} from "#test/support/resetAppState";
+import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
@@ -42,6 +46,7 @@ import {
   openBugReport,
   useDialogStore,
   useSettingsStore,
+  useWorkbenchSyncStore,
 } from "@/state";
 
 type AnyElement = ReactElement<Record<string, unknown>>;
@@ -155,11 +160,14 @@ function seedHostMetadata(
       ...updateOverrides,
     },
   });
+  startShellLifecycleForTests();
 }
 
 afterEach(() => {
+  stopShellLifecycleForTests();
   resetTestTransports();
   resetUpdaterStoreForTesting();
+  useWorkbenchSyncStore.getState().reset();
   useSettingsStore.setState({
     hostInfo: { version: "0.1.0", platform: "windows", logDir: null },
   });

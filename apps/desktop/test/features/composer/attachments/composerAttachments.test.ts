@@ -38,7 +38,6 @@ import {
 } from "@/features/threads/composer-attachments/attachmentModel";
 import { ComposerDropOverlay } from "@/features/threads/composer-attachments/ComposerDropOverlay";
 import {
-  getActiveStagingScopeCount,
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
@@ -391,11 +390,14 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
     }
     await flushAsync(40);
 
-    // Every completed scope must be deleted from activeStagingByScope (no empty Set leaks).
-    expect(getActiveStagingScopeCount()).toBe(0);
+    // Every retained scope must have settled cleanly with zero remaining in-flight staging items.
+    const state = useComposerAttachmentStore.getState();
+    const pendingItems = Object.values(state.scopes)
+      .flat()
+      .filter((item) => item.status === "staging" || item.status === "queued");
+    expect(pendingItems).toHaveLength(0);
 
     // Evicted scopes must also be pruned from scopeErrors so both maps stay <= MAX_CACHED_THREADS.
-    const state = useComposerAttachmentStore.getState();
     expect(Object.keys(state.scopes).length).toBeLessThanOrEqual(
       MAX_CACHED_THREADS,
     );
@@ -462,7 +464,13 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
       useComposerAttachmentStore.getState().scopes["thread-live-handoff"] ?? [];
     expect(moved).toHaveLength(3);
     expect(moved.every((item) => item.status === "ready")).toBe(true);
-    expect(getActiveStagingScopeCount()).toBe(0);
+    expect(
+      Object.values(useComposerAttachmentStore.getState().scopes)
+        .flat()
+        .filter(
+          (item) => item.status === "staging" || item.status === "queued",
+        ),
+    ).toHaveLength(0);
   });
 
   test("removes an in-flight handed-off item cleanly, frees slot to pump queued items, and clears fromScope error", async () => {
@@ -546,7 +554,13 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
     expect(finalItems[0]?.fileName).toBe("fresh.txt");
     expect(finalItems[0]?.status).toBe("ready");
     expect(cancelledIds.length).toBeGreaterThanOrEqual(1);
-    expect(getActiveStagingScopeCount()).toBe(0);
+    expect(
+      Object.values(useComposerAttachmentStore.getState().scopes)
+        .flat()
+        .filter(
+          (item) => item.status === "staging" || item.status === "queued",
+        ),
+    ).toHaveLength(0);
   });
 
   test("cancels staged backend temp files when LRU eviction drops oldest attachment scopes", async () => {

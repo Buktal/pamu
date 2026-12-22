@@ -310,6 +310,35 @@ describe("components/ composition layer", () => {
     );
     expect(closedConfirmHtml).toBe("");
     expect(isBlockingModalOpen()).toBe(false);
+
+    // Opening AppDialogContent / AppAlertDialogContent mounts strictly one OverlayModalScope child.
+    const dialogEl = AppDialogContent({ children: "Body" });
+    const dialogChildren = Array.isArray(dialogEl.props.children)
+      ? dialogEl.props.children
+      : [dialogEl.props.children];
+    const overlayScopeCountInDialog = dialogChildren.filter(
+      (child: unknown) =>
+        child &&
+        typeof child === "object" &&
+        "type" in child &&
+        typeof child.type === "function" &&
+        child.type.name === "OverlayModalScope",
+    ).length;
+    expect(overlayScopeCountInDialog).toBe(1);
+
+    const alertEl = AppAlertDialogContent({ children: "Alert Body" });
+    const alertChildren = Array.isArray(alertEl.props.children)
+      ? alertEl.props.children
+      : [alertEl.props.children];
+    const overlayScopeCountInAlert = alertChildren.filter(
+      (child: unknown) =>
+        child &&
+        typeof child === "object" &&
+        "type" in child &&
+        typeof child.type === "function" &&
+        child.type.name === "OverlayModalScope",
+    ).length;
+    expect(overlayScopeCountInAlert).toBe(1);
   });
 
   test("shell icons, SmoothCollapsible, RollingTriggerLabel, ToggleSwitch sizing, and arrowless overlays render cleanly", () => {

@@ -28,6 +28,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   createEventChannel,
@@ -81,7 +82,7 @@ import { deriveProviderReadiness } from "@/features/providers/status/providerRea
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import i18n from "@/i18n";
 import { DEFAULT_PROVIDER_ACCENT_COLOR } from "@/lib/providerDescriptors";
-import { getToastSnapshot, useSettingsStore } from "@/state";
+import { useSettingsStore } from "@/state";
 
 // Applies a 3-state secret patch (keep/set/clear) to an opaque secret reference without echoing plaintext.
 function applySecretRefPatch(
@@ -447,22 +448,27 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     ).toHaveLength(MAX_PROVIDER_INSTANCES);
 
     // Attempting 65th instance is rejected cleanly without mutating the 64 stored instances
-    const rejected = await store.createProviderInstance(
-      compileCreateInstanceInput({
-        providerKind: "claude",
-        displayName: "Claude #65",
-        accentColor: "rose",
-        homePath: "",
-        serverUrl: "",
-        commandPath: "",
-        commandArgs: [],
-      }),
-    );
-    expect(rejected).toBeNull();
-    expect(
-      Object.keys(useSettingsStore.getState().settings.providerInstances),
-    ).toHaveLength(MAX_PROVIDER_INSTANCES);
-    expect(getToastSnapshot().latestError).toContain("64");
+    const toast = createToastCapture();
+    try {
+      const rejected = await store.createProviderInstance(
+        compileCreateInstanceInput({
+          providerKind: "claude",
+          displayName: "Claude #65",
+          accentColor: "rose",
+          homePath: "",
+          serverUrl: "",
+          commandPath: "",
+          commandArgs: [],
+        }),
+      );
+      expect(rejected).toBeNull();
+      expect(
+        Object.keys(useSettingsStore.getState().settings.providerInstances),
+      ).toHaveLength(MAX_PROVIDER_INSTANCES);
+      expect(toast.latestError()).toContain("64");
+    } finally {
+      toast.dispose();
+    }
 
     // Dialog body renders explicit limit warning and disables submit button at 64 instances
     const dialogHtml = renderToStaticMarkup(

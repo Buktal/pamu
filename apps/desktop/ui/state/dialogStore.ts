@@ -1,7 +1,7 @@
 /**
  * Dedicated Zustand store owning shell-level modal dialog open flags and the unified
  * blocking-modal scope set used by the shortcut system.
- * Feature modal stores synchronize their open state into `activeModalScopes` via `setModalScope`,
+ * Mounted dialog overlays register into `activeModalScopes` via `<OverlayModalScope />` (`useModalScope`),
  * eliminating DOM sniffing and global mutable predicate callback registries.
  */
 

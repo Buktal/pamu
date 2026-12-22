@@ -8,6 +8,9 @@ import {
   DEFAULT_DESKTOP_SETTINGS,
 } from "@/agent/desktopSettingsModel";
 import { useExtensionUnreadStore } from "@/features/extensions";
+import { bootShellLifecycle } from "@/features/shell/lifecycle";
+import { useTerminalStore } from "@/features/terminal/terminalStore";
+import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
 import { useFollowupQueueStore } from "@/features/threads/submission";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import {
@@ -26,9 +29,42 @@ import {
 } from "@/state";
 import { resetTestTransports } from "./transportHarness";
 
+let stopTestShellLifecycle: (() => void) | null = null;
+
+// Boots the shell lifecycle coordinator once for integration tests and tracks its cleanup disposer.
+export function startShellLifecycleForTests(): () => void {
+  stopTestShellLifecycle?.();
+  const stop = bootShellLifecycle();
+  stopTestShellLifecycle = stop;
+  return () => {
+    stop();
+    if (stopTestShellLifecycle === stop) {
+      stopTestShellLifecycle = null;
+    }
+  };
+}
+
+// Disposes any shell lifecycle coordinator active in the current test case.
+export function stopShellLifecycleForTests(): void {
+  stopTestShellLifecycle?.();
+  stopTestShellLifecycle = null;
+}
+
+// Restores the singleton integrated terminal store to its clean default in-memory state for tests.
+export function resetTerminalStoreForTests(): void {
+  useTerminalStore.setState({
+    drawerOpen: false,
+    drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,
+    commandTargetRoot: null,
+    byRoot: {},
+  });
+}
+
 // Clears per-test transport overrides and restores hydrated default application stores.
 export function resetAppStateForTests(): void {
+  stopShellLifecycleForTests();
   resetTestTransports();
+  resetTerminalStoreForTests();
   useSettingsStore.setState({
     hydrated: true,
     hostInfo: INITIAL_HOST_INFO,

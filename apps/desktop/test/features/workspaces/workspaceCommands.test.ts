@@ -7,7 +7,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import "@/i18n";
 import type { Thread, Workspace } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
-import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  resetAppStateForTests,
+  startShellLifecycleForTests,
+} from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import { installTestTransports } from "#test/support/transportHarness";
 import { threadSubmitRegistry } from "@/features/threads";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
@@ -26,12 +30,7 @@ import {
   WORKSPACES_QUERY_KEY,
 } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
-import {
-  getToastSnapshot,
-  useDraftStore,
-  useNavigationStore,
-  useSettingsStore,
-} from "@/state";
+import { useDraftStore, useNavigationStore, useSettingsStore } from "@/state";
 
 // Creates a minimal Workspace fixture for headless command tests.
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -169,6 +168,7 @@ describe("workspaceCommands", () => {
   });
 
   test("archives and deletes active threads by purging ephemeral state and selecting the next fallback thread", async () => {
+    startShellLifecycleForTests();
     const queryClient = new QueryClient();
     const t1 = makeThread({ id: "t-1", updatedAt: 2_000 });
     const t2 = makeThread({ id: "t-2", updatedAt: 1_000 });
@@ -238,10 +238,15 @@ describe("workspaceCommands", () => {
       },
     });
 
-    const restored = await restoreWorkspaceThread("t-fail", { queryClient });
-    expect(restored).toBeNull();
-    expect(useWorkspaceCommandStore.getState().pendingCount).toBe(0);
-    expect(getToastSnapshot().latestError).toContain("PMU-9999");
+    const toast = createToastCapture();
+    try {
+      const restored = await restoreWorkspaceThread("t-fail", { queryClient });
+      expect(restored).toBeNull();
+      expect(useWorkspaceCommandStore.getState().pendingCount).toBe(0);
+      expect(toast.latestError()).toContain("PMU-9999");
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("opens, removes, and reconciles workspaces cleanly", async () => {

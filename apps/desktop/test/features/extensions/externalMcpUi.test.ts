@@ -18,6 +18,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import { createDefaultBuiltinInstances } from "@/agent/shell";
 import { Dialog } from "@/components/ui/dialog";
 import {
@@ -40,7 +41,6 @@ import {
   WorkspaceTrustReviewDialogBody,
 } from "@/features/extensions";
 import i18n from "@/i18n";
-import { getToastSnapshot } from "@/state";
 
 afterEach(() => {
   resetAppStateForTests();
@@ -480,18 +480,21 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       buildExternalMcpFormKey(true, serverA1),
     );
 
-    const busyTransitions: boolean[] = [];
-    const ok = await runMcpBusyMutation(
-      (nextBusy) => busyTransitions.push(nextBusy),
-      async () => {
-        throw new Error("MCP storage write failed");
-      },
-    );
-    expect(ok).toBe(false);
-    expect(busyTransitions).toEqual([true, false]);
-    expect(getToastSnapshot().latestError).toContain(
-      "MCP storage write failed",
-    );
+    const toast = createToastCapture();
+    try {
+      const busyTransitions: boolean[] = [];
+      const ok = await runMcpBusyMutation(
+        (nextBusy) => busyTransitions.push(nextBusy),
+        async () => {
+          throw new Error("MCP storage write failed");
+        },
+      );
+      expect(ok).toBe(false);
+      expect(busyTransitions).toEqual([true, false]);
+      expect(toast.latestError()).toContain("MCP storage write failed");
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("renders Native MCP one-click import trigger, conflict rename/overwrite dialog, and redacted secret prompts", async () => {

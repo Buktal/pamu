@@ -13,11 +13,11 @@ import {
   type TerminalStreamEvent,
   type Workspace,
 } from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
   createCommandFailure,
   createEventChannel,
   installTestTransports,
-  resetTestTransports,
 } from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TitleBar } from "@/features/shell/titlebar/TitleBar";
@@ -87,8 +87,7 @@ function renderMarkup(element: ReturnType<typeof createElement>): string {
 }
 
 afterEach(() => {
-  useTerminalStore.getState().resetForTests();
-  resetTestTransports();
+  resetAppStateForTests();
 });
 
 describe("TitleBar & TerminalDrawer rendered states", () => {

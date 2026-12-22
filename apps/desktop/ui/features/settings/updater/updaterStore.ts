@@ -13,12 +13,7 @@ import {
   subscribeUpdateState,
 } from "@/agent/shell";
 import { extractErrorMessage } from "@/i18n";
-import {
-  useDialogStore,
-  useDraftStore,
-  useLifecycleStore,
-  useWorkbenchSyncStore,
-} from "@/state";
+import { useDraftStore, useLifecycleStore } from "@/state";
 import { isUpdateDialogLocked } from "./updaterFormat";
 
 export interface PendingUpdateInstallConfirmation {
@@ -225,11 +220,3 @@ export const useUpdaterStore = create<UpdaterStoreState>((set, get) => ({
   clearPendingInstallConfirmation: () =>
     set({ pendingInstallConfirmation: null }),
 }));
-
-useUpdaterStore.subscribe((store) => {
-  useDialogStore.getState().setModalScope("updater-dialog", store.dialogOpen);
-  useWorkbenchSyncStore.getState().setHostUpdateMetadata({
-    currentVersion: store.state.currentVersion || null,
-    packagingKind: store.state.packagingKind,
-  });
-});

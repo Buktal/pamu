@@ -76,7 +76,6 @@ export {
   type AppToastTone,
   appToast,
   appToastManager,
-  getToastSnapshot,
   MAX_STARTUP_TOAST_QUEUE,
   mountToastHost,
   type NoticeErrorKey,

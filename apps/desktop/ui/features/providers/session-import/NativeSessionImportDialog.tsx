@@ -34,7 +34,6 @@ import {
   useProviderInstances,
 } from "@/features/providers";
 import {
-  useModalScope,
   useNavigationStore,
   useThreadsQuery,
   useWorkspacesQuery,
@@ -636,8 +635,6 @@ export function NativeSessionImportDialog() {
   const { threads } = useThreadsQuery();
   const selectThread = useNavigationStore((nav) => nav.selectThread);
   const setActiveView = useNavigationStore((nav) => nav.setActiveView);
-
-  useModalScope("native-session-import", state.open);
 
   const eligibleInstances = useMemo(
     () => filterEligibleImportInstances(instances),

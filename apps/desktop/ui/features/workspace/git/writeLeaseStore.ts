@@ -41,11 +41,13 @@ export interface CreateWorkspaceWriteLeaseStoreOptions {
   projectionStore?: StoreApi<
     Pick<ThreadProjectionStoreState, "projections">
   > | null;
+  /** Optional lazy reader used on `bindExecutionRoot` when live subscriptions are coordinated externally. */
+  getProjections?: () => Readonly<Record<string, ThreadProjection>>;
 }
 
-type ProjectionStoreRef = StoreApi<
-  Pick<ThreadProjectionStoreState, "projections">
-> | null;
+type ProjectionsReader =
+  | (() => Readonly<Record<string, ThreadProjection>>)
+  | null;
 
 const INITIAL_WRITE_LEASE_STATE: WorkspaceWriteLeaseDataState = {
   executionRoot: null,
@@ -72,7 +74,7 @@ function computeBusy(state: {
 function createBindExecutionRootAction(
   set: StoreApi<WorkspaceWriteLeaseStoreState>["setState"],
   get: StoreApi<WorkspaceWriteLeaseStoreState>["getState"],
-  projectionStore: ProjectionStoreRef,
+  readProjections: ProjectionsReader,
 ): WorkspaceWriteLeaseStoreState["bindExecutionRoot"] {
   return (executionRoot) => {
     const current = get();
@@ -84,11 +86,8 @@ function createBindExecutionRootAction(
     const nextMutationBlocked = rootChanged
       ? false
       : current.mutationWriteLeaseBlocked;
-    const nextActiveTurn = projectionStore
-      ? hasActiveMutatingTurnForExecutionRoot(
-          projectionStore.getState().projections,
-          executionRoot,
-        )
+    const nextActiveTurn = readProjections
+      ? hasActiveMutatingTurnForExecutionRoot(readProjections(), executionRoot)
       : rootChanged
         ? false
         : current.activeMutatingTurn;
@@ -232,11 +231,14 @@ export function createWorkspaceWriteLeaseStore(
   options: CreateWorkspaceWriteLeaseStoreOptions = {},
 ) {
   const projectionStore = options.projectionStore ?? null;
+  const readProjections: ProjectionsReader =
+    options.getProjections ??
+    (projectionStore ? () => projectionStore.getState().projections : null);
   let unsubscribeProjections: (() => void) | null = null;
 
   const store = createStore<WorkspaceWriteLeaseStoreState>((set, get) => ({
     ...INITIAL_WRITE_LEASE_STATE,
-    bindExecutionRoot: createBindExecutionRootAction(set, get, projectionStore),
+    bindExecutionRoot: createBindExecutionRootAction(set, get, readProjections),
     ...createLeaseSyncActions(set, get),
 
     // Detaches the live projection subscription (primarily for test cleanup).
@@ -260,9 +262,9 @@ export function createWorkspaceWriteLeaseStore(
   return store;
 }
 
-/** Singleton reactive write-lease store subscribed to live Agent thread projections. */
+/** Singleton reactive write-lease store synced to live Agent thread projections by `ShellLifecycleCoordinator`. */
 export const workspaceWriteLeaseStore = createWorkspaceWriteLeaseStore({
-  projectionStore: threadProjectionStore,
+  getProjections: () => threadProjectionStore.getState().projections,
 });
 
 // React selector hook bound to the shared singleton `workspaceWriteLeaseStore`.

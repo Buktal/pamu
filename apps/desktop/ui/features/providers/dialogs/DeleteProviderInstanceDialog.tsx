@@ -11,7 +11,6 @@ import { Button } from "@/components/Button";
 import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
-import { useModalScope } from "@/state";
 
 export interface DeleteProviderInstanceDialogProps {
   instance: ProviderInstanceConfig | null;
@@ -105,7 +104,6 @@ export function DeleteProviderInstanceDialog({
   onConfirm,
 }: DeleteProviderInstanceDialogProps) {
   const { t } = useTranslation();
-  useModalScope("delete-provider-instance", instance !== null);
   const [deleting, setDeleting] = useState(false);
 
   // Executes confirmed deletion and closes the dialog once complete.

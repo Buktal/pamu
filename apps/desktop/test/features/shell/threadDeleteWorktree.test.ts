@@ -19,6 +19,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import { installTestTransports } from "#test/support/transportHarness";
 import {
   buildDeleteThreadOptions,
@@ -32,7 +33,7 @@ import {
   buildExecutionRootKey,
   createExecutionRootTarget,
 } from "@/lib/executionRoot";
-import { appToast, getToastSnapshot } from "@/state";
+import { appToast } from "@/state";
 
 // Builds one minimal thread record bound to a managed worktree for delete-dialog tests.
 function makeWorktreeThread(overrides: Partial<Thread> = {}): Thread {
@@ -336,22 +337,27 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     });
 
     const queryClient = new QueryClient();
-    const result = await deleteWorkspaceThread(thread, {
-      queryClient,
-      options: { removeWorktree: true, forceRemoveWorktree: false },
-    });
-
-    expect(result?.worktreeRemoval?.status).toBe("removed");
-    expect(receivedCalls).toEqual([
-      {
-        threadId: thread.id,
+    const toast = createToastCapture();
+    try {
+      const result = await deleteWorkspaceThread(thread, {
+        queryClient,
         options: { removeWorktree: true, forceRemoveWorktree: false },
-      },
-    ]);
-    expect(
-      useWorkspaceFilePreviewStore.getState().byRoot[rootKey],
-    ).toBeUndefined();
-    expect(getToastSnapshot().latestError).toBeNull();
+      });
+
+      expect(result?.worktreeRemoval?.status).toBe("removed");
+      expect(receivedCalls).toEqual([
+        {
+          threadId: thread.id,
+          options: { removeWorktree: true, forceRemoveWorktree: false },
+        },
+      ]);
+      expect(
+        useWorkspaceFilePreviewStore.getState().byRoot[rootKey],
+      ).toBeUndefined();
+      expect(toast.latestError()).toBeNull();
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("deleteWorkspaceThread preserves preview tabs and emits localized error toast when worktree removal is blocked, requires_force, or failed", async () => {
@@ -448,19 +454,24 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
         },
       });
 
-      const queryClient = new QueryClient();
-      const result = await deleteWorkspaceThread(thread, {
-        queryClient,
-        options: { removeWorktree: true, forceRemoveWorktree: false },
-      });
+      const toast = createToastCapture();
+      try {
+        const queryClient = new QueryClient();
+        const result = await deleteWorkspaceThread(thread, {
+          queryClient,
+          options: { removeWorktree: true, forceRemoveWorktree: false },
+        });
 
-      expect(result?.worktreeRemoval?.status).toBe(testCase.removal.status);
-      expect(
-        useWorkspaceFilePreviewStore.getState().byRoot[rootKey],
-      ).toBeDefined();
-      const latestError = getToastSnapshot().latestError;
-      expect(latestError).toBeTruthy();
-      expect(latestError ?? "").toContain(testCase.expectedSnippet);
+        expect(result?.worktreeRemoval?.status).toBe(testCase.removal.status);
+        expect(
+          useWorkspaceFilePreviewStore.getState().byRoot[rootKey],
+        ).toBeDefined();
+        const latestError = toast.latestError();
+        expect(latestError).toBeTruthy();
+        expect(latestError ?? "").toContain(testCase.expectedSnippet);
+      } finally {
+        toast.dispose();
+      }
     }
   });
 });
