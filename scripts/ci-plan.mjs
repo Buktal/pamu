@@ -39,6 +39,7 @@ const RUST_LINT_TASKS = [
   "workspace:cargo-deny",
   "workspace:cargo-shear",
   "workspace:rust-deps",
+  "workspace:rust-check-prod",
   "workspace:rust-clippy",
 ];
 

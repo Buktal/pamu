@@ -180,6 +180,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     ]) {
       const affected = queryMoonAffected([adapterFile]);
       expect(affected.tasks).toContain("workspace:rust-fmt");
+      expect(affected.tasks).toContain("workspace:rust-check-prod");
       expect(affected.tasks).toContain("workspace:rust-clippy");
       expect(affected.tasks).toContain("workspace:rust-test");
       expect(affected.tasks).toContain("scripts:test");

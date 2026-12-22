@@ -209,7 +209,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: ghcr.io/buktal/pamu-ci:latest@sha256:d5cfc44b73efc1af19010ba14bb9395912d872a92a48982d166572c7dab006af
+      image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
       options: --init
       credentials:
         username: ${{ github.actor }}
@@ -229,7 +229,7 @@ jobs:
           cache-bin: false
           cache-on-failure: false
       - name: Run Rust formatting, dependency audit, and Clippy via moon
-        run: moon run workspace:rust-fmt workspace:rust-deps workspace:rust-clippy
+        run: moon run workspace:rust-fmt workspace:rust-deps workspace:rust-check-prod workspace:rust-clippy
 
   rust-test:
     name: Rust Workspace Tests & Contracts
@@ -243,7 +243,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: ghcr.io/buktal/pamu-ci:latest@sha256:d5cfc44b73efc1af19010ba14bb9395912d872a92a48982d166572c7dab006af
+      image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
       options: --init
       credentials:
         username: ${{ github.actor }}

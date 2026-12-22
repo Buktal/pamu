@@ -220,7 +220,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: ghcr.io/buktal/pamu-ci:latest@sha256:d5cfc44b73efc1af19010ba14bb9395912d872a92a48982d166572c7dab006af
+      image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
       options: --init
       credentials:
         username: ${{ github.actor }}
@@ -308,9 +308,9 @@ jobs:
       matrix:
         include:
           - ubuntu: "24.04"
-            image: ghcr.io/buktal/pamu-smoke:ubuntu-24.04@sha256:55a1116237caa903656ad50adad8be35c0a8afb7fc3daef67aec8930dccbb7aa
+            image: ghcr.io/buktal/pamu-smoke:ubuntu-24.04@sha256:323a1a9d3d1823cdf6ce6fd7f7fc291d13053af94a57280f8095706075056c50
           - ubuntu: "26.04"
-            image: ghcr.io/buktal/pamu-smoke:ubuntu-26.04@sha256:619cd7d34362284f3dfc9258419b3b27f760e718ccd620ad660772e255d68447
+            image: ghcr.io/buktal/pamu-smoke:ubuntu-26.04@sha256:f78bd05fcdd94abd1cb7e04ed3e3af881c90002a8fcbb7ccc82f63abf51a66bc
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

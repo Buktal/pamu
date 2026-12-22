@@ -379,6 +379,23 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
+  rust-check-prod:
+    description: "Verify production Rust library and binary targets compile without dev-dependency feature unification."
+    command: "cargo check --locked --workspace --lib --bins --keep-going"
+    deps:
+      - "rust-clippy-prep"
+    inputs:
+      - "@group(rustSources)"
+      - "moon.yml"
+      - ".moon/**/*"
+      - "docker/ci.Dockerfile"
+      - "packages/claude-bridge/src/**/*"
+      - "packages/claude-bridge/package.json"
+    options:
+      mutex: "cargo"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   rust-clippy:
     description: "Run single-pass workspace Clippy across all targets with warnings denied."
     command: "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings"
@@ -471,6 +488,7 @@ tasks:
       - "claude-bridge:test"
       - "desktop:test"
       - "scripts:test"
+      - "rust-check-prod"
       - "rust-clippy"
       - "rust-test"
     inputs: []

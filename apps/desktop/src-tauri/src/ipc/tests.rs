@@ -536,7 +536,7 @@ fn collect_tauri_command_names(dir: &Path, out: &mut BTreeSet<String>) {
 /// and verifies command completeness, event parity, error envelopes, and zero `MainWindow` leakage.
 #[test]
 fn export_contracts() {
-    let builder = ipc_builder();
+    let builder = ipc_builder().dangerously_cast_bigints_to_number();
     let dir = contracts_dir();
     let bindings_path = dir.join("bindings.ts");
     let constants_path = dir.join("constants.ts");

@@ -14,7 +14,6 @@ pub fn ipc_builder() -> Builder<Wry> {
     Builder::<Wry>::new()
         .error_handling(ErrorHandlingMode::Result)
         .disable_serde_phases()
-        .dangerously_cast_bigints_to_number()
         .typ::<ProviderCatalog>()
         .typ::<ProviderCommand>()
         .typ::<ProviderEvent>()
