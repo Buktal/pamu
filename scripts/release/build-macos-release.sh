@@ -50,7 +50,7 @@ fi
 
 (
   cd apps/desktop
-  bun run tauri build \
+  cargo tauri build \
     --config src-tauri/tauri.prebuilt.conf.json \
     --target "$target" \
     -- --locked

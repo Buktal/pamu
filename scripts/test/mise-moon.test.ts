@@ -49,7 +49,7 @@ async function queryMoonAffected(
 }
 
 describe("mise + moon toolchain lock and task orchestration invariants", () => {
-  test("mise.toml pins all required tools and aligns with rust-toolchain.toml, ci.Dockerfile, and install-git-cliff action", () => {
+  test("mise.toml and mise.lock pin all required tools and align with rust-toolchain.toml and ci.Dockerfile", () => {
     const miseToml = parseToml(
       readFileSync(join(REPO_ROOT, "mise.toml"), "utf8"),
     ) as { tools?: Record<string, unknown> };
@@ -65,6 +65,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "cargo-deny",
       "github:Boshen/cargo-shear",
       "git-cliff",
+      "tauri-cli",
       "actionlint",
       "shellcheck",
       "zizmor",
@@ -74,6 +75,8 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
         `Missing tool in mise.toml: ${requiredTool}`,
       ).toBeDefined();
     }
+    expect(String(tools.node)).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(existsSync(join(REPO_ROOT, "mise.lock"))).toBe(true);
 
     const rustToolchain = parseToml(
       readFileSync(join(REPO_ROOT, "rust-toolchain.toml"), "utf8"),
@@ -83,18 +86,21 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       typeof miseRust === "string" ? miseRust : miseRust.version;
     expect(miseRustVersion).toBe(rustToolchain.toolchain?.channel);
 
-    const installGitCliff = readFileSync(
-      join(REPO_ROOT, ".github", "actions", "install-git-cliff", "action.yml"),
-      "utf8",
-    );
-    const gitCliffMatch = installGitCliff.match(/GIT_CLIFF_VERSION="([^"]+)"/);
-    expect(gitCliffMatch?.[1]).toBe(String(tools["git-cliff"]));
+    expect(
+      existsSync(join(REPO_ROOT, ".github", "actions", "install-git-cliff")),
+    ).toBe(false);
 
     const dockerfile = readFileSync(
       join(REPO_ROOT, "docker", "ci.Dockerfile"),
       "utf8",
     );
-    expect(dockerfile).toContain("COPY mise.toml /tmp/mise.toml");
+    expect(dockerfile).toContain("FROM ubuntu:24.04@sha256:");
+    expect(dockerfile).toContain(
+      "COPY mise.toml mise.lock rust-toolchain.toml",
+    );
+    expect(dockerfile).toContain("MISE_LOCKED=1");
+    expect(dockerfile).toContain("sha256sum -c -");
+    expect(dockerfile).not.toMatch(/curl\s+[^|\r\n]+\|\s*(?:sh|bash)\b/);
     expect(dockerfile).not.toContain("ARG BUN_VERSION=");
     expect(dockerfile).not.toContain("ARG NEXTEST_VERSION=");
   });
@@ -135,7 +141,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "utf8",
     );
     expect(ciWorkflow).not.toContain("dorny/paths-filter");
-    expect(ciWorkflow).toContain("jdx/mise-action@");
+    expect(ciWorkflow).toContain("uses: ./.github/actions/setup-toolchain");
     expect(ciWorkflow).toContain("moon query affected --downstream deep");
     expect(ciWorkflow).toContain(
       'moon ci --downstream none --base "$BASE_SHA"',

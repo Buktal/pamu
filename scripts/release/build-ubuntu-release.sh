@@ -10,7 +10,7 @@ test -s apps/desktop/.stage/providers/claude-bridge.mjs
 
 (
   cd apps/desktop
-  bun run tauri build \
+  cargo tauri build \
     --config src-tauri/tauri.prebuilt.conf.json \
     --target "$target" \
     -- --locked

@@ -166,7 +166,7 @@ describe("GitHub Issue Templates", () => {
 });
 
 describe("cliff.toml release notes wiring", () => {
-  test("release.yml and publish-release.sh invoke xtask generate-release-notes with SHA-256-verified git-cliff", () => {
+  test("release.yml and publish-release.sh invoke xtask generate-release-notes with locked mise git-cliff", () => {
     expect(
       existsSync(
         join(REPO_ROOT, "scripts", "release", "build-release-notes.mjs"),
@@ -177,19 +177,10 @@ describe("cliff.toml release notes wiring", () => {
         join(REPO_ROOT, "scripts", "release", "generate-release-notes.mjs"),
       ),
     ).toBe(false);
+    expect(
+      existsSync(join(REPO_ROOT, ".github", "actions", "install-git-cliff")),
+    ).toBe(false);
     expect(existsSync(CLIFF_CONFIG_PATH)).toBe(true);
-
-    const installActionPath = join(
-      REPO_ROOT,
-      ".github",
-      "actions",
-      "install-git-cliff",
-      "action.yml",
-    );
-    expect(existsSync(installActionPath)).toBe(true);
-    const installAction = readFileSync(installActionPath, "utf8");
-    expect(installAction).toContain("GIT_CLIFF_SHA256");
-    expect(installAction).toContain("sha256sum -c -");
 
     const releaseWorkflow = readFileSync(
       join(REPO_ROOT, ".github", "workflows", "release.yml"),
@@ -209,9 +200,9 @@ describe("cliff.toml release notes wiring", () => {
     );
     expect(releaseWorkflow).not.toContain("build-release-notes.mjs");
     expect(releaseWorkflow).not.toContain("generate-release-notes.mjs");
-    expect(releaseWorkflow).toContain(
-      "uses: ./.github/actions/install-git-cliff",
-    );
+    expect(releaseWorkflow).not.toContain("install-git-cliff");
+    expect(releaseWorkflow).toContain('mise-tools: "git-cliff"');
+    expect(releaseWorkflow).toContain('mise-cache: "false"');
     expect(releaseWorkflow).toContain(
       "bash scripts/release/publish-release.sh prepare",
     );

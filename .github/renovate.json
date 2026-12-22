@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "schedule": ["before 06:00 on monday"],
+  "minimumReleaseAge": "3 days",
   "customManagers": [
     {
       "customType": "regex",
@@ -21,12 +22,13 @@
       "pinDigests": true
     },
     {
-      "description": "Automatically refresh the pinned GHCR CI and Ubuntu smoke container digests.",
+      "description": "Group pinned mise toolchain updates into a single weekly PR.",
+      "matchManagers": ["mise"],
+      "groupName": "Toolchain (mise)"
+    },
+    {
+      "description": "Automatically refresh pinned container base and GHCR image digests.",
       "matchDatasources": ["docker"],
-      "matchPackageNames": [
-        "ghcr.io/buktal/pamu-ci",
-        "ghcr.io/buktal/pamu-smoke"
-      ],
       "pinDigests": true,
       "automerge": false
     }

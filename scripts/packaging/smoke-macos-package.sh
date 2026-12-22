@@ -5,6 +5,10 @@ set -euo pipefail
 shopt -s nullglob
 
 architecture="$1"
+xtask_bin=""
+if [[ "${2:-}" == "--xtask-bin" ]]; then
+  xtask_bin="${3:?--xtask-bin requires a path}"
+fi
 workspace="$PWD"
 cd desktop-package
 shasum -a 256 -c SHA256SUMS
@@ -143,7 +147,11 @@ echo "Pamu opened its local database and confirmed UI readiness through Launch S
 stop_application
 
 for fixture in current higher-version corrupt; do
-  cargo run --manifest-path "$workspace/Cargo.toml" --locked --quiet --package xtask -- seed-smoke-db "$database" "$fixture"
+  if [[ -n "$xtask_bin" ]]; then
+    "$xtask_bin" seed-smoke-db "$database" "$fixture"
+  else
+    cargo run --manifest-path "$workspace/Cargo.toml" --locked --quiet --package xtask -- seed-smoke-db "$database" "$fixture"
+  fi
   before=$(shasum -a 256 "$database")
   expected=ready
   if [[ "$fixture" != current ]]; then expected=failure; fi

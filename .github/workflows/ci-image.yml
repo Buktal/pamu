@@ -9,6 +9,7 @@ on:
       - "docker/smoke.Dockerfile"
       - "docker/smoke.Dockerfile.dockerignore"
       - "mise.toml"
+      - "mise.lock"
       - "rust-toolchain.toml"
       - "scripts/packaging/install-ubuntu-build-dependencies.sh"
       - ".github/workflows/ci-image.yml"
@@ -19,6 +20,7 @@ on:
       - "docker/smoke.Dockerfile"
       - "docker/smoke.Dockerfile.dockerignore"
       - "mise.toml"
+      - "mise.lock"
       - "rust-toolchain.toml"
       - "scripts/packaging/install-ubuntu-build-dependencies.sh"
       - ".github/workflows/ci-image.yml"
@@ -73,8 +75,8 @@ jobs:
           tags: |
             ${{ steps.meta.outputs.image }}:latest
             ${{ steps.meta.outputs.image }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
+          cache-from: type=gha,scope=pamu-ci
+          cache-to: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=pamu-ci' || '' }}
 
   build-and-push-smoke:
     name: Build & publish GHCR Ubuntu ${{ matrix.ubuntu }} smoke image

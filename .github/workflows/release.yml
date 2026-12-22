@@ -19,8 +19,11 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -42,16 +45,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Read Rust toolchain version
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+      - uses: ./.github/actions/setup-toolchain
         with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          rust: "true"
       - name: Build xtask release verifier
         timeout-minutes: 5
         run: cargo build --locked --package xtask --no-default-features
@@ -151,29 +147,12 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun node"
-          cache: false
-      - name: Read Rust toolchain version
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: release-${{ matrix.target }}
-          cache-on-failure: false
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
+          mise-tools: "tauri-cli"
+          mise-cache: "false"
+          rust: "true"
+          rust-targets: ${{ matrix.target }}
       - name: Download shared frontend and bridge assets
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         timeout-minutes: 5
@@ -260,14 +239,10 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          key: release-x86_64-unknown-linux-gnu
-          cache-bin: false
-          cache-on-failure: false
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
+          mise-tools: "tauri-cli"
+          mise-cache: "false"
       - name: Download shared frontend and bridge assets
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         timeout-minutes: 5
@@ -300,29 +275,24 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Read Rust toolchain version
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+      - uses: ./.github/actions/setup-toolchain
         with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          mise-tools: "git-cliff"
+          mise-cache: "false"
+          rust: "true"
       - name: Build xtask release tooling
         timeout-minutes: 5
         run: |
           cargo build --locked --package xtask --no-default-features
           echo "PAMU_XTASK_BIN=${PWD}/target/debug/xtask" >> "$GITHUB_ENV"
-      - name: Install git-cliff for release notes
-        uses: ./.github/actions/install-git-cliff
       - name: Download platform release bundles
         timeout-minutes: 5
         env:
@@ -344,6 +314,10 @@ jobs:
           RELEASE_PUB_DATE: ${{ needs.preflight.outputs.pub_date }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: bash scripts/release/publish-release.sh prepare
+      - name: Attest release artifact build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-publish/*
       - name: Publish GitHub Release
         timeout-minutes: 5
         env:

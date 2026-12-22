@@ -6,7 +6,8 @@
 param(
     [Parameter(Mandatory)]
     [string]$SetupPath,
-    [switch]$RequireMissingWebView2
+    [switch]$RequireMissingWebView2,
+    [string]$XtaskBin = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -181,7 +182,11 @@ try {
 
     # Exercise the supported baseline and both original-file protection paths.
     foreach ($fixture in @('current', 'higher-version', 'corrupt')) {
-        & cargo run --locked --quiet --package xtask -- seed-smoke-db $database $fixture
+        if ($XtaskBin) {
+            & $XtaskBin seed-smoke-db $database $fixture
+        } else {
+            & cargo run --locked --quiet --package xtask -- seed-smoke-db $database $fixture
+        }
         if ($LASTEXITCODE -ne 0) {
             throw "Failed to seed $fixture smoke database (exit $LASTEXITCODE)."
         }

@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -34,15 +38,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "node moon"
+          mise-tools: "node moon"
       - name: Query affected tasks from moon graph
         id: affected
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
@@ -50,10 +54,10 @@ jobs:
           base_sha=""
           if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]]; then
             base_sha="$PR_BASE_SHA"
+          elif [[ "$EVENT_NAME" == "merge_group" && -n "$MERGE_GROUP_BASE_SHA" ]]; then
+            base_sha="$MERGE_GROUP_BASE_SHA"
           elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
             base_sha="$PUSH_BEFORE_SHA"
-          elif git rev-parse -q --verify HEAD~1 >/dev/null; then
-            base_sha="$(git rev-parse HEAD~1)"
           fi
 
           if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
@@ -62,7 +66,7 @@ jobs:
           fi
 
           diff_range="${base_sha}...${HEAD_SHA}"
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+          if [[ "$EVENT_NAME" == "push" ]]; then
             diff_range="${base_sha}..${HEAD_SHA}"
           fi
 
@@ -83,10 +87,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun moon actionlint shellcheck zizmor"
+          mise-tools: "bun moon actionlint shellcheck zizmor"
       - name: Install SHA-256-verified PSScriptAnalyzer module
         uses: ./.github/actions/install-psscriptanalyzer
       - name: Run workflow syntax, security, and script lint audits via moon
@@ -106,10 +109,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun node moon"
+          mise-tools: "bun node moon"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -136,10 +138,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun node moon ast-grep"
+          mise-tools: "bun node moon ast-grep"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -154,15 +155,16 @@ jobs:
         with:
           path: |
             .moon/cache/outputs
+            .moon/cache/hashes
             .cache
             packages/contracts/.cache
             apps/desktop/.cache
             packages/claude-bridge/.cache
             scripts/.cache
-          key: tsc-moon-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
+          key: tsc-moon-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
-            tsc-moon-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
-            tsc-moon-v1-${{ runner.os }}-
+            tsc-moon-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
+            tsc-moon-v2-${{ runner.os }}-
       - name: Run affected frontend, static, and script verification via moon
         env:
           BASE_SHA: ${{ needs.plan.outputs.base_sha }}
@@ -202,10 +204,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "moon cargo-deny github:Boshen/cargo-shear"
+          mise-tools: "cargo-deny github:Boshen/cargo-shear"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-rust-lint-v3
@@ -236,10 +237,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "moon git-cliff"
+          mise-tools: "git-cliff"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -300,17 +300,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Read Rust toolchain version
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+      - uses: ./.github/actions/setup-toolchain
         with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          components: clippy
+          rust: "true"
+          rust-components: "clippy"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-clippy-${{ matrix.platform }}-v3

@@ -192,27 +192,36 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(releaseWorkflow).toContain("PAMU_ENABLE_MAC_SIGN");
     expect(releaseWorkflow).toContain("TAURI_SIGNING_PRIVATE_KEY");
     expect(releaseWorkflow).toContain("check-release-signing");
+    expect(releaseWorkflow).toContain("actions/attest-build-provenance@");
+    expect(releaseWorkflow).toContain("inputs.tag || github.ref_name");
+    expect(releaseWorkflow).toContain('CARGO_INCREMENTAL: "0"');
     expect(releaseWorkflow).not.toContain(".mjs");
     expect(releaseWorkflow).not.toContain('--notes "Pamu ');
     expect(releaseWorkflow).not.toContain("actions/cache@");
+    expect(releaseWorkflow).not.toContain("Swatinem/rust-cache@");
     expect(releaseWorkflow).not.toContain("macos-15-intel");
     expect(releaseWorkflow).not.toContain("tauri-apps/tauri-action");
 
     expect(winReleaseScript).toContain("Get-AuthenticodeSignature");
     expect(winReleaseScript).toContain("TimeStamperCertificate");
     expect(winReleaseScript).toContain("SignerCertificate.Subject");
+    expect(winReleaseScript).toContain("artifact-signing-cli");
     expect(winReleaseScript).toContain(
-      "cargo install --locked trusted-signing-cli",
+      "Get-FileHash -LiteralPath $signingCliPath -Algorithm SHA256",
     );
+    expect(winReleaseScript).not.toContain("trusted-signing-cli");
+    expect(winReleaseScript).toContain("& cargo tauri @tauriArgs");
     expect(winReleaseScript).toContain("src-tauri/tauri.prebuilt.conf.json");
     expect(winReleaseScript).not.toContain("??");
 
     expect(macReleaseScript).toContain(
       "scripts/packaging/doctor-macos-release.sh",
     );
+    expect(macReleaseScript).toContain("cargo tauri build");
     expect(macReleaseScript).toContain("--expected-arch");
     expect(macReleaseScript).toContain("--tarball");
     expect(macReleaseScript).toContain("src-tauri/tauri.prebuilt.conf.json");
+    expect(ubuntuReleaseScript).toContain("cargo tauri build");
     expect(ubuntuReleaseScript).toContain("src-tauri/tauri.prebuilt.conf.json");
 
     const prebuiltConf = JSON.parse(
@@ -311,12 +320,9 @@ describe("workflows, packaging config, and release docs invariants", () => {
       ),
     ).toBe(true);
 
-    // preflight & publish run pure xtask with zero Bun/Node installs or rust-cache.
-    for (const jobId of ["preflight", "publish"]) {
+    // All four release jobs stay free of bun install, actions/cache, and Swatinem/rust-cache.
+    for (const jobId of ["preflight", "build", "build-ubuntu", "publish"]) {
       const job = parsedRelease.jobs[jobId];
-      expect(
-        job?.steps?.some((step) => step.uses?.startsWith("jdx/mise-action@")),
-      ).toBe(false);
       expect(
         job?.steps?.some((step) =>
           step.run?.includes("bun install --frozen-lockfile"),
@@ -327,20 +333,17 @@ describe("workflows, packaging config, and release docs invariants", () => {
           step.uses?.startsWith("Swatinem/rust-cache@"),
         ),
       ).toBe(false);
-    }
-    for (const jobId of ["build", "build-ubuntu"]) {
-      const job = parsedRelease.jobs[jobId];
-      expect(
-        job?.steps?.some((step) =>
-          step.run?.includes("bun install --frozen-lockfile"),
-        ),
-      ).toBe(true);
       for (const step of job?.steps ?? []) {
-        if (step.uses?.startsWith("jdx/mise-action@")) {
-          expect(step.with?.cache).toBe(false);
+        if (
+          step.uses === "./.github/actions/setup-toolchain" &&
+          step.with?.["mise-tools"]
+        ) {
+          expect(step.with?.["mise-cache"]).toBe("false");
         }
       }
     }
+    expect(parsedRelease.jobs.publish?.permissions?.["id-token"]).toBe("write");
+    expect(parsedRelease.jobs.publish?.permissions?.attestations).toBe("write");
     expect(
       parsedRelease.jobs.preflight?.steps?.some((step) =>
         step.run?.includes("xtask check-release-signing"),
@@ -358,11 +361,6 @@ describe("workflows, packaging config, and release docs invariants", () => {
       /^ghcr\.io\/buktal\/pamu-ci:latest@sha256:[0-9a-f]{64}$/,
     );
     expect(releaseUbuntu?.container?.options).toContain("--init");
-    expect(
-      releaseUbuntu?.steps?.find((step) =>
-        step.uses?.startsWith("Swatinem/rust-cache@"),
-      )?.with?.["cache-bin"],
-    ).toBe(false);
     const releaseMacX64 =
       parsedRelease.jobs.build?.strategy?.matrix?.include?.find(
         (entry) => entry.platform === "macos-x64",
@@ -371,15 +369,23 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(releaseMacX64?.target).toBe("x86_64-apple-darwin");
   });
 
-  test("ci.yml keeps frontend and docs free of Rust/xtask/git-cliff and desktop-packages uses xtask", () => {
+  test("ci.yml keeps frontend and docs free of Rust/xtask/git-cliff and desktop-packages uses package-desktop-app", () => {
+    const zizmorConfig = readFileSync(
+      join(REPO_ROOT, ".github", "zizmor.yml"),
+      "utf8",
+    );
+    expect(zizmorConfig).not.toContain("cache-poisoning");
+
     const desktopPackagesRaw = readFileSync(
       join(REPO_ROOT, ".github", "workflows", "desktop-packages.yml"),
       "utf8",
     );
     expect(desktopPackagesRaw).not.toContain("macos-15-intel");
     expect(desktopPackagesRaw).not.toContain("collect-desktop-package.mjs");
-    expect(desktopPackagesRaw).toContain("collect-desktop-package");
-    expect(desktopPackagesRaw).toContain("src-tauri/tauri.prebuilt.conf.json");
+    expect(desktopPackagesRaw).toContain(
+      "./.github/actions/package-desktop-app",
+    );
+    expect(desktopPackagesRaw).toContain('CARGO_INCREMENTAL: "0"');
     expect(desktopPackagesRaw).not.toContain(
       '{"build":{"beforeBuildCommand":""}}',
     );
@@ -416,6 +422,13 @@ describe("workflows, packaging config, and release docs invariants", () => {
           step.with?.["use-cache"] === "true",
       ),
     ).toBe(true);
+    for (const jobId of ["package", "package-ubuntu"]) {
+      expect(
+        parsedDesktopPackages.jobs[jobId]?.steps?.some((step) =>
+          step.run?.includes("bun install"),
+        ),
+      ).toBe(false);
+    }
     const pkgMacX64 =
       parsedDesktopPackages.jobs.package?.strategy?.matrix?.include?.find(
         (entry) => entry.platform === "macos-x64",
@@ -446,9 +459,14 @@ describe("workflows, packaging config, and release docs invariants", () => {
       );
     }
 
-    const ciWorkflow = Bun.YAML.parse(
-      readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8"),
-    ) as {
+    const ciRaw = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "ci.yml"),
+      "utf8",
+    );
+    expect(ciRaw).toContain("merge_group:");
+    expect(ciRaw).toContain('CARGO_INCREMENTAL: "0"');
+    expect(ciRaw).not.toContain("HEAD~1");
+    const ciWorkflow = Bun.YAML.parse(ciRaw) as {
       jobs: Record<
         string,
         {
@@ -479,17 +497,26 @@ describe("workflows, packaging config, and release docs invariants", () => {
             step.run?.includes("PAMU_XTASK_BIN="),
         ),
       ).toBe(false);
-      const miseStep = job?.steps?.find((step) =>
-        step.uses?.startsWith("jdx/mise-action@"),
+      const toolchainStep = job?.steps?.find(
+        (step) => step.uses === "./.github/actions/setup-toolchain",
       );
-      expect(String(miseStep?.with?.install_args ?? "")).not.toContain(
+      expect(String(toolchainStep?.with?.["mise-tools"] ?? "")).not.toContain(
         "git-cliff",
       );
     }
-    const rustTestMise = ciWorkflow.jobs["rust-test"]?.steps?.find((step) =>
-      step.uses?.startsWith("jdx/mise-action@"),
+    const rustLintToolchain = ciWorkflow.jobs["rust-lint"]?.steps?.find(
+      (step) => step.uses === "./.github/actions/setup-toolchain",
     );
-    expect(String(rustTestMise?.with?.install_args ?? "")).toContain(
+    expect(String(rustLintToolchain?.with?.["mise-tools"] ?? "")).not.toContain(
+      "moon",
+    );
+    const rustTestToolchain = ciWorkflow.jobs["rust-test"]?.steps?.find(
+      (step) => step.uses === "./.github/actions/setup-toolchain",
+    );
+    expect(String(rustTestToolchain?.with?.["mise-tools"] ?? "")).not.toContain(
+      "moon",
+    );
+    expect(String(rustTestToolchain?.with?.["mise-tools"] ?? "")).toContain(
       "git-cliff",
     );
     for (const jobId of ["rust-lint", "rust-test"]) {
@@ -550,6 +577,8 @@ describe("workflows, packaging config, and release docs invariants", () => {
       "utf8",
     );
     expect(smokeDockerfile).toContain("ARG UBUNTU_RELEASE=24.04");
+    expect(smokeDockerfile).toContain("FROM ubuntu:24.04@sha256:");
+    expect(smokeDockerfile).toContain("FROM ubuntu:26.04@sha256:");
     expect(smokeDockerfile).toContain("libwebkit2gtk-4.1-0");
     expect(smokeDockerfile).toContain("xdotool");
     expect(smokeDockerfile).toContain("xvfb");

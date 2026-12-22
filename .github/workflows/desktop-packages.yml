@@ -13,6 +13,7 @@ on:
       - "apps/desktop/vite.config.ts"
       - "packages/claude-bridge/**"
       - "mise.toml"
+      - "mise.lock"
       - ".moon/**"
       - "rust-toolchain.toml"
       - "apps/desktop/src-tauri/Cargo.toml"
@@ -25,6 +26,7 @@ on:
       - "scripts/build-claude-bridge.ts"
       - "scripts/packaging/**"
       - "xtask/**"
+      - ".github/actions/package-desktop-app/**"
       - ".github/workflows/desktop-packages.yml"
   pull_request:
     paths:
@@ -37,6 +39,7 @@ on:
       - "apps/desktop/vite.config.ts"
       - "packages/claude-bridge/**"
       - "mise.toml"
+      - "mise.lock"
       - ".moon/**"
       - "rust-toolchain.toml"
       - "apps/desktop/src-tauri/Cargo.toml"
@@ -49,6 +52,7 @@ on:
       - "scripts/build-claude-bridge.ts"
       - "scripts/packaging/**"
       - "xtask/**"
+      - ".github/actions/package-desktop-app/**"
       - ".github/workflows/desktop-packages.yml"
   schedule:
     # Nightly full four-platform packaging smoke build at 20:00 UTC (04:00 UTC+8).
@@ -57,6 +61,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
 
 concurrency:
   group: desktop-packages-${{ github.ref }}
@@ -98,6 +105,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
       - name: Build and upload shared frontend & Claude bridge assets
         uses: ./.github/actions/build-frontend-assets
         with:
@@ -118,86 +132,58 @@ jobs:
             runner: windows-2025
             target: x86_64-pc-windows-msvc
             format: nsis
+            host_xtask: "false"
           - platform: macos-arm64
             runner: macos-15
             target: aarch64-apple-darwin
             format: dmg
             architecture: arm64
+            host_xtask: "false"
           - platform: macos-x64
             runner: macos-15
             target: x86_64-apple-darwin
             format: dmg
             architecture: x86_64
+            host_xtask: "true"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun node"
-      - name: Read Rust toolchain version
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: ${{ matrix.target }}
+          mise-tools: "tauri-cli"
+          rust: "true"
+          rust-targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: package-${{ matrix.target }}-v2
           cache-on-failure: false
-      - name: Restore Bun package cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Build and collect desktop package
+        uses: ./.github/actions/package-desktop-app
         with:
-          path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v1-${{ runner.os }}-
-      - name: Install JavaScript dependencies
+          artifact-name: frontend-assets-${{ github.sha }}
+          target: ${{ matrix.target }}
+          formats: ${{ matrix.format }}
+          host-xtask: ${{ matrix.host_xtask }}
+      - name: Build release xtask for smoke fixtures (Windows)
+        if: runner.os == 'Windows'
         timeout-minutes: 5
-        run: bun install --frozen-lockfile
-      - name: Download shared frontend and bridge assets
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
-        timeout-minutes: 5
-        with:
-          name: frontend-assets-${{ github.sha }}
-          path: apps/desktop
-      - name: Verify prebuilt frontend and bridge assets
-        shell: bash
-        run: |
-          test -s apps/desktop/dist/index.html
-          test -s apps/desktop/.stage/providers/claude-bridge.mjs
-      - name: Build native package
-        working-directory: apps/desktop
-        timeout-minutes: 25
-        shell: bash
-        run: >
-          bun run tauri build
-          --config src-tauri/tauri.ci.conf.json
-          --config src-tauri/tauri.prebuilt.conf.json
-          --target ${{ matrix.target }}
-          -- --locked
-      - name: Verify locked dependencies
-        run: git diff --exit-code -- Cargo.lock bun.lock
-      - name: Record package and checksum
-        timeout-minutes: 3
-        run: cargo run --locked --quiet --package xtask --no-default-features -- collect-desktop-package ${{ matrix.target }} ${{ matrix.format }}
+        run: cargo build --locked --release --target ${{ matrix.target }} --package xtask
       - name: Install and start on Windows
         if: runner.os == 'Windows'
         timeout-minutes: 10
         shell: pwsh
         run: |
           $build = Get-Content -LiteralPath desktop-package/build.json -Raw | ConvertFrom-Json
-          & scripts/packaging/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact)
+          & scripts/packaging/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact) -XtaskBin "target/${{ matrix.target }}/release/xtask.exe"
+      - name: Build release xtask for smoke fixtures (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: cargo build --locked --release --package xtask
       - name: Open the installed macOS app and verify target architecture
         if: runner.os == 'macOS'
         timeout-minutes: 10
-        run: bash scripts/packaging/smoke-macos-package.sh ${{ matrix.architecture }}
+        run: bash scripts/packaging/smoke-macos-package.sh ${{ matrix.architecture }} --xtask-bin "${PWD}/target/release/xtask"
       - name: Upload platform package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         timeout-minutes: 5
@@ -229,58 +215,28 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          mise-tools: "tauri-cli"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: package-x86_64-unknown-linux-gnu-v2
           cache-bin: false
           cache-on-failure: false
-      - name: Restore Bun package cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Build and collect Ubuntu desktop packages
+        uses: ./.github/actions/package-desktop-app
         with:
-          path: ~/.bun/install/cache
-          key: bun-v1-container-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v1-container-${{ runner.os }}-
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
-      - name: Download shared frontend and bridge assets
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
-        timeout-minutes: 5
-        with:
-          name: frontend-assets-${{ github.sha }}
-          path: apps/desktop
-      - name: Verify prebuilt frontend and bridge assets
-        run: |
-          test -s apps/desktop/dist/index.html
-          test -s apps/desktop/.stage/providers/claude-bridge.mjs
-      - name: Build Ubuntu .deb and .AppImage packages
-        working-directory: apps/desktop
-        timeout-minutes: 25
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: >
-          bun run tauri build
-          --config src-tauri/tauri.ci.conf.json
-          --config src-tauri/tauri.prebuilt.conf.json
-          --target x86_64-unknown-linux-gnu
-          -- --locked
-      - name: Verify locked dependencies
-        run: git diff --exit-code -- Cargo.lock bun.lock
-      - name: Record package and checksum
-        timeout-minutes: 3
-        run: |
-          cargo run --locked --quiet --package xtask --no-default-features -- collect-desktop-package x86_64-unknown-linux-gnu deb,appimage
-          shopt -s nullglob
-          appimages=(desktop-package/*.AppImage)
-          test "${#appimages[@]}" -eq 1
-          test -x "${appimages[0]}"
+          artifact-name: frontend-assets-${{ github.sha }}
+          target: x86_64-unknown-linux-gnu
+          formats: deb,appimage
+          check-appimage-exec: "true"
       - name: Seed Ubuntu startup smoke fixtures
         timeout-minutes: 5
         run: |
           mkdir -p startup-fixtures
+          cargo build --locked --release --target x86_64-unknown-linux-gnu --package xtask
           for fixture in current higher-version corrupt; do
-            cargo run --locked --quiet --package xtask -- seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture"
+            ./target/x86_64-unknown-linux-gnu/release/xtask seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture"
           done
       - name: Upload Ubuntu package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

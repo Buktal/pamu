@@ -36,9 +36,10 @@ $signEnabled = (([string]$env:PAMU_ENABLE_WINDOWS_SIGN).Trim()) -eq '1'
 $pfxPath = $null
 $importedThumbprint = $null
 $signConfigPath = $null
+$signingCliPath = $null
 
 try {
-    $tauriArgs = @('run', 'tauri', 'build', '--config', 'src-tauri/tauri.prebuilt.conf.json', '--target', $Target)
+    $tauriArgs = @('build', '--config', 'src-tauri/tauri.prebuilt.conf.json', '--target', $Target)
 
     if ($signEnabled) {
         $windowsConfig = @{
@@ -55,13 +56,16 @@ try {
         } elseif ($env:WINDOWS_CERT_THUMBPRINT) {
             $windowsConfig.certificateThumbprint = $env:WINDOWS_CERT_THUMBPRINT.Trim()
         } else {
-            if (-not (Get-Command trusted-signing-cli -ErrorAction SilentlyContinue)) {
-                cargo install --locked trusted-signing-cli
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Failed to install trusted-signing-cli (exit code $LASTEXITCODE)"
-                }
+            $signingCliVersion = '0.12.0'
+            $signingCliSha256 = 'dd6fa95a0367cbd32ea520037c3df72d1ed8f523a5b07883b0c2a4034e918a53'
+            $signingCliPath = Join-Path $env:RUNNER_TEMP 'artifact-signing-cli.exe'
+            $signingCliUrl = "https://github.com/Levminer/artifact-signing-cli/releases/download/${signingCliVersion}/artifact-signing-cli.exe"
+            Invoke-WebRequest -Uri $signingCliUrl -OutFile $signingCliPath -UseBasicParsing
+            $actualSha256 = (Get-FileHash -LiteralPath $signingCliPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualSha256 -ne $signingCliSha256) {
+                throw "artifact-signing-cli SHA-256 mismatch: expected $signingCliSha256, got $actualSha256"
             }
-            $windowsConfig.signCommand = "trusted-signing-cli -e `"$($env:AZURE_TRUSTED_SIGNING_ENDPOINT)`" -a `"$($env:AZURE_TRUSTED_SIGNING_ACCOUNT_NAME)`" -c `"$($env:AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME)`" %1"
+            $windowsConfig.signCommand = "`"$signingCliPath`" -e `"$($env:AZURE_TRUSTED_SIGNING_ENDPOINT)`" -a `"$($env:AZURE_TRUSTED_SIGNING_ACCOUNT_NAME)`" -c `"$($env:AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME)`" %1"
         }
 
         $signConfigPath = Join-Path $env:RUNNER_TEMP 'tauri-windows-sign.json'
@@ -73,7 +77,7 @@ try {
     $tauriArgs += @('--', '--locked')
     Push-Location apps/desktop
     try {
-        & bun @tauriArgs
+        & cargo tauri @tauriArgs
         if ($LASTEXITCODE -ne 0) {
             throw "tauri build failed with exit code $LASTEXITCODE"
         }
@@ -126,5 +130,8 @@ try {
     }
     if ($signConfigPath -and (Test-Path -LiteralPath $signConfigPath)) {
         Remove-Item -LiteralPath $signConfigPath -Force
+    }
+    if ($signingCliPath -and (Test-Path -LiteralPath $signingCliPath)) {
+        Remove-Item -LiteralPath $signingCliPath -Force
     }
 }

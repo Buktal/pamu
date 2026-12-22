@@ -1,0 +1,76 @@
+name: Package desktop app
+description: Downloads prebuilt frontend/bridge assets, runs `cargo tauri build`, verifies lockfiles, and collects installers via release xtask.
+inputs:
+  artifact-name:
+    description: Shared frontend/bridge artifact name to download.
+    required: true
+  target:
+    description: Rust target triple to compile and collect.
+    required: true
+  formats:
+    description: Comma-separated bundle format(s) (`nsis`, `dmg`, `deb,appimage`).
+    required: true
+  extra-config:
+    description: Extra Tauri config JSON path relative to `apps/desktop`.
+    required: false
+    default: "src-tauri/tauri.ci.conf.json"
+  check-appimage-exec:
+    description: Assert collected AppImage carries POSIX executable bit before upload.
+    required: false
+    default: "false"
+  host-xtask:
+    description: Build and run xtask on the host target instead of `inputs.target` (for cross-compiled macOS x64).
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Download shared frontend and bridge assets
+      uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: apps/desktop
+    - name: Verify prebuilt frontend and bridge assets
+      shell: bash
+      run: |
+        test -s apps/desktop/dist/index.html
+        test -s apps/desktop/.stage/providers/claude-bridge.mjs
+    - name: Build native package
+      working-directory: apps/desktop
+      shell: bash
+      env:
+        APPIMAGE_EXTRACT_AND_RUN: "1"
+        EXTRA_CONFIG: ${{ inputs.extra-config }}
+        RUST_TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        cargo tauri build \
+          --config "$EXTRA_CONFIG" \
+          --config src-tauri/tauri.prebuilt.conf.json \
+          --target "$RUST_TARGET" \
+          -- --locked
+    - name: Verify locked dependencies
+      shell: bash
+      run: git diff --exit-code -- Cargo.lock bun.lock
+    - name: Record package and checksum
+      shell: bash
+      env:
+        RUST_TARGET: ${{ inputs.target }}
+        BUNDLE_FORMATS: ${{ inputs.formats }}
+        CHECK_APPIMAGE_EXEC: ${{ inputs.check-appimage-exec }}
+        HOST_XTASK: ${{ inputs.host-xtask }}
+      run: |
+        set -euo pipefail
+        if [[ "$HOST_XTASK" == "true" ]]; then
+          cargo build --locked --release --package xtask --no-default-features
+          ./target/release/xtask collect-desktop-package "$RUST_TARGET" "$BUNDLE_FORMATS"
+        else
+          cargo build --locked --release --target "$RUST_TARGET" --package xtask --no-default-features
+          "./target/${RUST_TARGET}/release/xtask" collect-desktop-package "$RUST_TARGET" "$BUNDLE_FORMATS"
+        fi
+        if [[ "$CHECK_APPIMAGE_EXEC" == "true" ]]; then
+          shopt -s nullglob
+          appimages=(desktop-package/*.AppImage)
+          test "${#appimages[@]}" -eq 1
+          test -x "${appimages[0]}"
+        fi

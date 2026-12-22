@@ -9,6 +9,7 @@ fileGroups:
     - "moon.yml"
     - ".moon/**/*"
     - "mise.toml"
+    - "mise.lock"
     - ".config/lefthook.yml"
     - "commitlint.config.mjs"
     - "sgconfig.yml"
@@ -314,6 +315,7 @@ tasks:
     inputs:
       - ".github/**/*"
       - "mise.toml"
+      - "mise.lock"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true
@@ -321,10 +323,11 @@ tasks:
 
   zizmor:
     description: "Run offline GitHub Actions security audit via zizmor."
-    command: "zizmor --offline .github/workflows"
+    command: "zizmor --offline .github"
     inputs:
       - ".github/**/*"
       - "mise.toml"
+      - "mise.lock"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true
