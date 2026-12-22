@@ -3,13 +3,12 @@
 
 use std::time::Duration;
 
-use pamu_provider_api::ProviderCommand;
+use pamu_provider_api::{Interaction, InteractionRequest, ProviderCommand, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
     model::{
-        ActiveTurnSummary, Interaction, InteractionRequest, PendingInteractionKind,
-        PendingInteractionSummary, RuntimeExitSummary, TurnStatus,
+        ActiveTurnSummary, PendingInteractionKind, PendingInteractionSummary, RuntimeExitSummary,
     },
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
     support::now_epoch_millis,
@@ -165,84 +164,27 @@ impl AgentRuntime {
         }
     }
 
-    /// Reads registered host exit providers outside the state lock and populates `summary`.
+    /// Queries all sealed `ExitBlockerSource` instances outside the state lock and populates `summary`.
     fn populate_external_exit_entries(
         &self,
         summary: &mut RuntimeExitSummary,
         workspace_names: &std::collections::HashMap<Uuid, String>,
     ) {
-        summary.active_worktree_creations = self
-            .inner
-            .worktree_exit_provider
-            .read()
-            .expect("lock poisoned")
-            .as_ref()
-            .map(|provider| provider.active_worktree_creations())
-            .unwrap_or_default();
-
-        summary.active_checkpoint_restores = self
-            .inner
-            .checkpoint_exit_provider
-            .read()
-            .expect("lock poisoned")
-            .as_ref()
-            .map(|provider| provider.active_checkpoint_restores())
-            .unwrap_or_default();
-
-        summary.active_git_deliveries = self
-            .inner
-            .git_delivery_exit_provider
-            .read()
-            .expect("lock poisoned")
-            .as_ref()
-            .map(|provider| provider.active_git_deliveries())
-            .unwrap_or_default();
-
-        let mut active_local_git_writes = self
-            .inner
-            .local_git_write_exit_provider
-            .read()
-            .expect("lock poisoned")
-            .as_ref()
-            .map(|provider| provider.active_local_git_writes())
-            .unwrap_or_default();
-        for item in &mut active_local_git_writes {
+        if let Some(bindings) = self.inner.sibling_bindings.get() {
+            for source in &bindings.exit_blocker_sources {
+                source.collect_blockers(summary);
+            }
+        }
+        for item in &mut summary.active_local_git_writes {
             if item.workspace_name.is_none() {
                 item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
             }
         }
-        summary.active_local_git_writes = active_local_git_writes;
-
-        let mut active_terminals = self
-            .inner
-            .terminal_exit_provider
-            .read()
-            .expect("lock poisoned")
-            .as_ref()
-            .map(|provider| provider.active_terminals())
-            .unwrap_or_default();
-        for item in &mut active_terminals {
+        for item in &mut summary.active_terminals {
             if item.workspace_name.is_none() {
                 item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
             }
         }
-        summary.active_terminals = active_terminals;
-
-        let (active_mcp_servers, active_mcp_tool_calls) = self
-            .inner
-            .external_mcp_exit_provider
-            .read()
-            .expect("lock poisoned")
-            .as_ref()
-            .map(|provider| {
-                (
-                    provider.active_mcp_servers(),
-                    provider.active_mcp_tool_calls(),
-                )
-            })
-            .unwrap_or_default();
-        summary.active_mcp_servers = active_mcp_servers;
-        summary.active_mcp_tool_calls = active_mcp_tool_calls;
     }
 
     /// Summarizes all currently active/queued turns and pending interaction requests across live connections.
@@ -276,10 +218,8 @@ impl AgentRuntime {
             active_checkpoint_restores: Vec::new(),
             active_git_deliveries: Vec::new(),
             active_compactions,
-            active_mcp_servers: 0,
             active_terminals: Vec::new(),
             active_local_git_writes: Vec::new(),
-            active_mcp_tool_calls: Vec::new(),
         };
         self.populate_external_exit_entries(&mut summary, &workspace_names);
         summary
@@ -402,7 +342,7 @@ impl AgentRuntime {
 
         // Run sibling shutdown hooks after `shutting_down = true` so no new mutations or watches can slip in.
         self.run_shutdown_hooks().await;
-        self.inner.external_mcp_router.shutdown().await;
+        self.inner.extensions.shutdown().await;
 
         let graceful = Self::await_graceful_connection_shutdown(connections).await;
         let forced_turns = {
@@ -410,7 +350,7 @@ impl AgentRuntime {
             Self::force_settle_remaining_turns_on_shutdown(&mut state)
         };
 
-        self.inner.flush_quota_cache_on_shutdown().await;
+        self.inner.usage.flush_quota_cache_on_shutdown().await;
 
         ShutdownOutcome {
             graceful: graceful && forced_turns == 0,

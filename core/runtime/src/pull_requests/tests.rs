@@ -491,8 +491,7 @@ mod service_and_cache_tests {
     }
 
     use crate::{
-        CommandFailureCode, PullRequestError, RuntimeError, RuntimeServices,
-        RuntimeServicesOptions,
+        CommandFailureCode, PullRequestError, RuntimeError, RuntimeServicesOptions,
         model::CreateThread,
         pull_requests::{
             BranchPullRequestStatusRequest, CreateProviderPullRequestParams,
@@ -838,12 +837,13 @@ mod service_and_cache_tests {
     async fn pull_request_service_covers_prepare_create_cache_backoff_and_linked_threads() {
         let (root, work) = setup_github_repo("https://github.com/Buktal/pamu.git");
         let fake_provider = Arc::new(FakePullRequestProvider::default());
-        let services = RuntimeServices::open_with_pull_request_provider(
-            &root.path().join("agent.sqlite3"),
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
             [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
-            fake_provider.clone(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(fake_provider.clone())
+        .build_services()
         .unwrap();
         let ws = services
             .runtime
@@ -1285,12 +1285,13 @@ mod service_and_cache_tests {
         ghe_pr.repository_key = "org/service".into();
         *fake_provider.branch_pr_result.lock().unwrap() = Ok(Some(ghe_pr));
 
-        let services = RuntimeServices::open_with_pull_request_provider(
-            &root.path().join("agent.sqlite3"),
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
             [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
-            fake_provider.clone(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(fake_provider.clone())
+        .build_services()
         .unwrap();
         let ws = services
             .runtime
@@ -1399,12 +1400,13 @@ mod service_and_cache_tests {
     async fn post_push_hook_invalidates_both_fetch_and_push_urls_and_local_and_target_branches() {
         let (root, _work) = setup_github_repo("https://github.com/Buktal/pamu.git");
         let fake_provider = Arc::new(FakePullRequestProvider::default());
-        let services = RuntimeServices::open_with_pull_request_provider(
-            &root.path().join("agent.sqlite3"),
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
             [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
-            fake_provider.clone(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(fake_provider.clone())
+        .build_services()
         .unwrap();
 
         let clock_ms = Arc::new(AtomicI64::new(6_000_000));

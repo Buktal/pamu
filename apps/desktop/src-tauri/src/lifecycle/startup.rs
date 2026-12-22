@@ -21,7 +21,8 @@ use pamu_agent_runtime::host_contracts::{
 };
 use pamu_agent_runtime::{
     CommandFailureCode, GitService, ManagedWorktreeRootsProvider, ManagedWorktreeService,
-    RuntimeServices, WorkspaceFilesService, default_worktrees_directory, diagnostics,
+    RuntimeBuilder, RuntimeServices, WorkspaceFilesService, default_worktrees_directory,
+    diagnostics,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, path::BaseDirectory};
 use uuid::Uuid;
@@ -280,21 +281,15 @@ pub(super) fn open_storage_at(
         settings_slot.clone(),
         secrets.clone(),
     ));
-    let services = RuntimeServices::open_with_resolver(
-        &data.join(DATABASE_FILE_NAME),
-        builtin_adapters(bridge),
-        resolver.clone(),
-    )
-    .map_err(classify_runtime_open_failure)?;
-    services
-        .runtime
-        .set_external_mcp_resolver(external_mcp_resolver);
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(DesktopManagedWorktreeRootsProvider {
+    let services = RuntimeBuilder::new(data.join(DATABASE_FILE_NAME), builtin_adapters(bridge))
+        .instance_resolver(resolver.clone())
+        .external_mcp_resolver(external_mcp_resolver)
+        .worktree_roots_provider(Arc::new(DesktopManagedWorktreeRootsProvider {
             data_dir: data.to_path_buf(),
             settings: settings_slot.clone(),
-        }));
+        }))
+        .build_services()
+        .map_err(classify_runtime_open_failure)?;
     let settings = Arc::new(
         pending_settings
             .commit()

@@ -23,11 +23,6 @@ export type ActiveGitDeliverySummary = { operationId: string, kind: GitDeliveryK
 export type ActiveLocalGitWriteSummary = { operationId: string, workspaceId: string, workspaceName: string | null, kind: LocalGitWriteKind, detail: string | null, };
 
 /**
- * Summary of one in-flight external MCP tool invocation blocking silent desktop exit.
- */
-export type ActiveMcpToolCallSummary = { callId: string, serverId: string, serverName: string, toolName: string, };
-
-/**
  * Summary of one active interactive terminal session blocking silent desktop exit.
  */
 export type ActiveTerminalSummary = { terminalId: string, workspaceId: string, workspaceName: string | null, title: string, shell: string, };
@@ -753,10 +748,9 @@ export type RevokeWorkspaceExtensionTrustRequest = { workspaceId: string, worktr
 /**
  * Snapshot of active turns, pending interactions, active terminal
  * sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
- * deliveries, context compactions, and in-flight MCP tool calls queried by
- * the desktop exit and update barriers.
+ * deliveries, and context compactions queried by the desktop exit and update barriers.
  */
-export type RuntimeExitSummary = { shuttingDown: boolean, activeTurns: Array<ActiveTurnSummary>, pendingInteractions: Array<PendingInteractionSummary>, activeWorktreeCreations: Array<ActiveWorktreeCreationSummary>, activeCheckpointRestores: Array<ActiveCheckpointRestoreSummary>, activeGitDeliveries: Array<ActiveGitDeliverySummary>, activeCompactions: Array<ActiveCompactionSummary>, activeMcpServers: number, activeTerminals: Array<ActiveTerminalSummary>, activeLocalGitWrites: Array<ActiveLocalGitWriteSummary>, activeMcpToolCalls: Array<ActiveMcpToolCallSummary>, };
+export type RuntimeExitSummary = { shuttingDown: boolean, activeTurns: Array<ActiveTurnSummary>, pendingInteractions: Array<PendingInteractionSummary>, activeWorktreeCreations: Array<ActiveWorktreeCreationSummary>, activeCheckpointRestores: Array<ActiveCheckpointRestoreSummary>, activeGitDeliveries: Array<ActiveGitDeliverySummary>, activeCompactions: Array<ActiveCompactionSummary>, activeTerminals: Array<ActiveTerminalSummary>, activeLocalGitWrites: Array<ActiveLocalGitWriteSummary>, };
 
 /**
  * Most recent structured turn failure observed on a provider instance for Runtime Status display.
@@ -849,7 +843,7 @@ export type TerminalStatus = "starting" | "running" | "exited" | "error";
  */
 export type TerminalStreamEvent = { "type": "snapshot", snapshot: TerminalSnapshot, } | { "type": "output", terminalId: string, seq: number, data: string, } | { "type": "stateChanged", session: TerminalSessionInfo, seq: number, } | { "type": "resyncRequired", terminalId: string, seq: number, droppedBytes: number, } | { "type": "cleared", terminalId: string, seq: number, } | { "type": "closed", terminalId: string, seq: number, };
 
-export type Thread = { id: string, workspaceId: string | null, workspace: string, worktreePath: string | null, worktreeBranch: string | null, executionRootAvailable: boolean, provider: ProviderLaunchSpec, instanceId: string, instanceDisplayName: string | null, instanceAccentColor: ProviderAccentColor | null, instanceDeleted: boolean, title: string | null, titleLocked: boolean, nativeSession: string | null, forkedFromThreadId: string | null, forkedFromTurnId: string | null, forkedFromTurnOrdinal: number | null, importedFromNative: boolean, importSourceProvider: string | null, importHistoryTruncated: boolean, importedAt: number | null, contextUsage: ContextUsage | null, contextUsagePending: boolean, permissionMode: PermissionMode, modelId: string | null, reasoningEffort: string | null, pinnedAt: number | null, archivedAt: number | null, createdAt: number, updatedAt: number, };
+export type Thread = { id: string, workspaceId: string | null, workspace: string, worktreePath: string | null, worktreeBranch: string | null, executionRootAvailable: boolean, provider: ProviderLaunchSpec, instanceId: string, instanceDisplayName: string | null, instanceAccentColor: ProviderAccentColor | null, instanceDeleted: boolean, title: string | null, titleLocked: boolean, nativeSession: string | null, forkedFromThreadId: string | null, forkedFromTurnId: string | null, forkedFromTurnOrdinal: number | null, importSourceProvider: string | null, importHistoryTruncated: boolean, importedAt: number | null, contextUsage: ContextUsage | null, contextUsagePending: boolean, permissionMode: PermissionMode, modelId: string | null, reasoningEffort: string | null, pinnedAt: number | null, archivedAt: number | null, createdAt: number, updatedAt: number, };
 
 export type ThreadChange = { "type": "turnAdded", turn: Turn, } | { "type": "textDelta", turnId: string, itemId: string, text: string, } | { "type": "turnItemUpserted", turnId: string, item: TurnItem, } | { "type": "turnItemDelta", turnId: string, itemId: string, field: TurnItemDeltaField, text: string, spans?: Array<AnsiSpan>, replace: boolean, truncated: boolean, } | { "type": "planUpdated", plan: ExecutionPlan, } | { "type": "turnState", turnId: string, status: TurnStatus, queue: TurnQueueSummary | null, error: string | null, failure: FailureDetail | null, completedAt: number | null, } | { "type": "interactionOpened", request: InteractionRequest, } | { "type": "interactionClosed", requestId: string, } | { "type": "threadMetadataUpdated", title: string | null, titleLocked: boolean, pinnedAt: number | null, archivedAt: number | null, permissionMode: PermissionMode, modelId: string | null, reasoningEffort: string | null, } | { "type": "capabilitiesUpdated", capabilities: ProviderCapabilities, } | { "type": "providerNotice", turnId: string | null, notice: ProviderNotice, } | { "type": "turnCheckpointUpdated", turnId: string, checkpoint: TurnCheckpointSummary | null, } | { "type": "contextUsageUpdated", usage: ContextUsage | null, pending: boolean, } | { "type": "providerBindingUpdated", provider: ProviderLaunchSpec, instanceId: string, instanceDisplayName: string | null, instanceAccentColor: ProviderAccentColor | null, instanceDeleted: boolean, nativeSession: string | null, };
 

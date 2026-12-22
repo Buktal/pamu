@@ -19,18 +19,15 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, HISTORY_PAGE_MAX_TURNS, RuntimeOptions, RuntimeServices, RuntimeServicesOptions,
-    SUBSCRIPTION_BUFFER_CAPACITY, StaticManagedWorktreeRoots, StreamingConfig, TerminalPolicy,
-    ThreadSearchQuery,
-    model::{
-        CreateThread, HistoryPageDirection, PermissionMode, ProviderAuthStatus,
-        ProviderCapabilities, ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
-    },
+    HISTORY_PAGE_MAX_TURNS, RuntimeOptions, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY,
+    StaticManagedWorktreeRoots, StreamingConfig, TerminalPolicy, ThreadSearchQuery,
+    model::{CreateThread, HistoryPageDirection},
     terminal::CreateTerminalInput,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext, ToolKind,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, ToolKind, TurnStatus,
 };
 use rusqlite::{Connection, params};
 use tokio::sync::{Notify, broadcast, mpsc, watch};
@@ -253,7 +250,12 @@ async fn soak_long_session_pagination_fts5_search_and_backpressure_resync() {
     // then bulk-seed 204 newer turns so turn #0 sits on the older page (> HISTORY_PAGE_MAX_TURNS).
     let (thread_a, thread_b) = {
         let adapter = Arc::new(SoakProviderAdapter::new());
-        let runtime = AgentRuntime::open(&db_path, [adapter as Arc<dyn ProviderAdapter>]).unwrap();
+        let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+            &db_path,
+            [adapter as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
         let a = new_thread(&runtime, &ws_a, "soak-fixture").await;
         let b = new_thread(&runtime, &ws_b, "soak-fixture").await;
         let earliest_turn = Uuid::new_v4();
@@ -279,17 +281,18 @@ async fn soak_long_session_pagination_fts5_search_and_backpressure_resync() {
 
     // Phase 2: reopen, verify bounded pagination + FTS5 search + 512/513 live burst lag recovery.
     let adapter = Arc::new(SoakProviderAdapter::new());
-    let runtime = AgentRuntime::open_with_options(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [adapter.clone() as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            streaming: StreamingConfig {
-                batch_interval: Duration::from_millis(5),
-                ..StreamingConfig::default()
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        streaming: StreamingConfig {
+            batch_interval: Duration::from_millis(5),
+            ..StreamingConfig::default()
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
 
     let latest_snap = runtime.snapshot(thread_a).await.unwrap();
@@ -409,20 +412,19 @@ async fn soak_concurrent_worktrees_terminals_and_restart_reconciliation() {
     let wt2_str = wt2_canon.to_string_lossy().into_owned();
 
     let adapter = Arc::new(SoakProviderAdapter::new());
-    let services = RuntimeServices::open_with_options(
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [adapter.clone() as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions {
-            terminal: TerminalPolicy::default(),
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        terminal: TerminalPolicy::default(),
+        ..RuntimeServicesOptions::default()
+    })
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        worktrees_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            worktrees_root.clone()
-        ])));
 
     let workspace = services
         .runtime
@@ -560,7 +562,9 @@ async fn soak_concurrent_worktrees_terminals_and_restart_reconciliation() {
         .unwrap();
     }
 
-    let reopened = AgentRuntime::open(&db_path, []).unwrap();
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     let snap = reopened.snapshot(t1).await.unwrap();
     let reconciled = snap
         .turns

@@ -14,11 +14,8 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode,
-    model::{
-        CompactionTrigger, ContextUsage, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderStatus, ThreadChange, TurnStatus,
-    },
+    CommandFailureCode,
+    model::ThreadChange,
     session_ops::{
         CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffStrategy,
         ForkThreadRequest, ForkThreadTarget, ImportNativeSessionsRequest,
@@ -26,8 +23,9 @@ use pamu_agent_runtime::{
     },
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    CompactionTrigger, ContextUsage, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+    ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -144,7 +142,10 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
     std::fs::create_dir_all(&workspace).unwrap();
 
     let providers: Vec<Arc<dyn ProviderAdapter>> = vec![SessionOpsTestAdapter::new()];
-    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), providers).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), providers)
+            .build()
+            .unwrap();
 
     let thread_id = new_thread(&runtime, &workspace, "fake").await;
     let mut subscription = runtime.subscribe(thread_id).await.unwrap();

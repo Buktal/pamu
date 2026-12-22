@@ -6,13 +6,13 @@ use uuid::Uuid;
 
 use pamu_agent_runtime::{
     ExecutionRoot,
-    model::WorkspaceReference,
     workspace_files::{
         WorkspaceDirectoryListing, WorkspaceFilePreview, WorkspaceFileSearchResponse,
         WorkspaceFilesService, WorkspaceGrepRequest, WorkspaceGrepResponse,
         WorkspaceReferenceValidation,
     },
 };
+use pamu_provider_api::WorkspaceReference;
 
 use super::{HostCommandError, HostResult, MainWindow};
 

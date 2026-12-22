@@ -10,13 +10,10 @@ use std::{
 };
 
 use pamu_adapter_pi::PiAdapter;
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{CreateThread, TurnStatus},
-};
+use pamu_agent_runtime::{AgentRuntime, model::CreateThread};
 use pamu_provider_api::{
     PermissionMode, PiInstanceConfig, ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec,
-    ProviderStatus, ResolvedProviderLaunch, ResolvedRuntimeContext,
+    ProviderStatus, ResolvedProviderLaunch, ResolvedRuntimeContext, TurnStatus,
 };
 use pamu_runtime_testing::{crash_scenarios, protocol_round_trip, reopen_runtime, send_complete};
 use serde_json::Value;
@@ -152,7 +149,9 @@ async fn validates_launch_args_and_forwards_custom_args_and_env() {
     // 3. Real AgentRuntime forwards validated launch_args and hydrated environment into spawned Pi.
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("runtime.sqlite3");
-    let runtime = AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone()])
+        .build()
+        .unwrap();
     let thread = runtime
         .create_thread(CreateThread {
             workspace: dir.path().into(),
@@ -275,7 +274,9 @@ async fn discovers_catalog_and_hot_switches_models_and_compact() {
 
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("runtime.sqlite3");
-    let runtime = AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone()])
+        .build()
+        .unwrap();
     let settings = pi_settings(
         None,
         vec![
@@ -436,7 +437,9 @@ async fn streams_reasoning_tool_calls_attachments_and_structured_failures() {
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("runtime.sqlite3");
-    let services = pamu_agent_runtime::RuntimeServices::open(&db, [adapter]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter])
+        .build_services()
+        .unwrap();
     let runtime = services.runtime;
     let settings = pi_settings(None, vec![], vec![]);
 
@@ -874,7 +877,9 @@ async fn embedded_extension_enforces_all_four_permission_modes() {
         .expect("expected symlink or Windows junction to outside dir");
 
     let db = outer.path().join("runtime.sqlite3");
-    let runtime = AgentRuntime::open(&db, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter])
+        .build()
+        .unwrap();
     let settings = pi_settings(None, vec![], vec![]);
 
     let thread = runtime
@@ -1055,7 +1060,9 @@ async fn preserves_native_session_file_across_restarts_and_fails_when_missing() 
     let db = dir.path().join("runtime.sqlite3");
     let settings = pi_settings(None, vec![], vec![]);
 
-    let runtime = AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone()])
+        .build()
+        .unwrap();
     let thread = runtime
         .create_thread(CreateThread {
             workspace: dir.path().into(),
@@ -1183,7 +1190,9 @@ async fn pi_compact_with_attachment_sends_prompt_preserving_attachments() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
-    let services = pamu_agent_runtime::RuntimeServices::open(&db, [adapter]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter])
+        .build_services()
+        .unwrap();
     let runtime = services.runtime;
 
     let thread = runtime
@@ -1298,8 +1307,10 @@ async fn pi_model_catalog_refresh_failure_emits_notice_and_rejects_ambiguous_mul
         },
     ));
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
-    let runtime =
-        pamu_agent_runtime::AgentRuntime::open_with_resolver(&db, [adapter], resolver).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter])
+        .instance_resolver(resolver)
+        .build()
+        .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
@@ -1385,8 +1396,10 @@ async fn pi_turn2_catalog_failure_refuses_unlisted_multi_slash_even_after_prior_
         },
     ));
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
-    let runtime =
-        pamu_agent_runtime::AgentRuntime::open_with_resolver(&db, [adapter], resolver).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter])
+        .instance_resolver(resolver)
+        .build()
+        .unwrap();
 
     // Turn 1: live catalog refresh succeeds for a known multi-slash model.
     let thread = runtime

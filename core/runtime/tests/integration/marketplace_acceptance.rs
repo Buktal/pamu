@@ -13,7 +13,6 @@ use std::{fs, io::Read, path::Path, sync::Arc};
 
 use common::wait_turn_terminal;
 use pamu_agent_runtime::{
-    AgentRuntime,
     diagnostics_bundle::{
         DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
         DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
@@ -24,17 +23,16 @@ use pamu_agent_runtime::{
         MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY,
     },
     marketplace::{parse_and_validate_registry_for_targets, registry_executable_candidates},
-    model::{
-        AcpDistributionKind, AcpInstanceConfig, AcpSourceKind, CreateThread,
-        MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderDriverConfig, ProviderInstanceResolver, ProviderLaunchSpec,
-        ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, TurnInput, TurnStatus,
-    },
+    model::CreateThread,
     redaction::REDACTED_MARKER,
 };
 use pamu_provider_api::{
-    AcpAuthMethodInfo, AcpAuthMethodKind, ProviderAdapter, ProviderCommand, ProviderEvent,
-    ProviderFuture, ProviderSession, SessionContext,
+    AcpAuthMethodInfo, AcpAuthMethodKind, AcpDistributionKind, AcpInstanceConfig, AcpSourceKind,
+    MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderDriverConfig,
+    ProviderEvent, ProviderFuture, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext, TurnInput,
+    TurnStatus,
 };
 use tempfile::tempdir;
 use tokio::sync::mpsc;
@@ -357,11 +355,12 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
     let resolver = Arc::new(AcpSecretResolver {
         data_dir: dir.path().to_path_buf(),
     });
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         vec![Arc::new(LeakingAcpMockAdapter) as Arc<dyn ProviderAdapter>],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .expect("open runtime");
 
     // 1. Auth error from ACP adapter must scrub the env_var secret cleanly.

@@ -4,13 +4,13 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock, Weak},
+    sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
 };
 
 use pamu_provider_api::{
-    ExternalMcpResolver, PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand,
-    ProviderNotice, ProviderUnavailableKind, ResolvedExternalMcpServer, ResolvedProviderLaunch,
-    SubagentStatus, TurnInput, WorkspaceSessionTrustPolicy,
+    FailureDetail, InteractionRequest, PermissionMode, ProviderAdapter, ProviderCapabilities,
+    ProviderCommand, ProviderNotice, ResolvedExternalMcpServer, ResolvedProviderLaunch,
+    SubagentStatus, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
@@ -21,93 +21,54 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     attachments::AttachmentManager,
-    extensions::{
-        DiscoveredProjectRules, DiscoveredSkills, ExternalMcpExitSummaryProvider, ExternalMcpRouter,
-    },
-    git::LocalGitWriteExitSummaryProvider,
-    model::{
-        FailureDetail, InteractionRequest, ReconciledTurn, Thread, ThreadChange, ThreadEvent,
-        ThreadSnapshot, TurnQueueSummary, TurnStatus,
-    },
-    pull_requests::GitDeliveryExitSummaryProvider,
-    storage::{HistoryPagePolicy, SearchPolicy, StoreHandle, TurnCheckpoint},
+    extensions::ExtensionsCoordinator,
+    model::{ReconciledTurn, Thread, ThreadChange, ThreadEvent, ThreadSnapshot, TurnQueueSummary},
+    storage::{HistoryPagePolicy, StoreHandle, TurnCheckpoint},
     support::now_epoch_millis,
-    terminal::TerminalExitSummaryProvider,
-    turn::live::{LiveTurnState, StreamingConfig},
-    usage::{
-        PricingCatalogService, PricingResolver, PricingSyncStatus, QuotaWindowSlot,
-        RuntimeInstanceFailureSummary, UsagePolicy,
-    },
-    worktrees::{WorktreeExitSummaryProvider, WorktreeRemovalGate},
+    turn::live::LiveTurnState,
+    usage::UsageCoordinator,
+    workspace::ManagedWorktreeRootsProvider,
+    worktrees::WorktreeRemovalGate,
 };
 
 use super::{
+    RuntimeOptions,
     catalog::ProviderCatalogCache,
-    compaction::{CompactionPolicy, CompactionRegistry},
+    compaction::CompactionRegistry,
     connection::{ProbePreemptionCoordinator, teardown_provider_connection},
-    fork::ForkPolicy,
-    hooks::{CheckpointExitSummaryProvider, CheckpointLifecycleHook, LifecycleHooks},
-    import::ImportPolicy,
+    hooks::{CheckpointLifecycleHook, SiblingBindings},
     resolver::RuntimeInstanceResolver,
     session_ops::PendingHandoff,
     write_lease::WriteLeaseRegistry,
 };
 
-/// Cached readiness snapshot captured whenever `probe_instance` or `probe` runs.
-#[derive(Clone, Debug)]
-pub(super) struct CachedInstanceProbe {
-    pub available: bool,
-    pub unavailable_kind: Option<ProviderUnavailableKind>,
-    pub status_message: Option<String>,
-    pub capabilities: Option<ProviderCapabilities>,
-    pub config_fingerprint: Option<String>,
-    pub probed_at_ms: i64,
-}
-
 /// Shared immutable and mutex-guarded state backing cloned `AgentRuntime` handles.
 pub(super) struct RuntimeInner {
-    pub tokio_handle: std::sync::OnceLock<tokio::runtime::Handle>,
+    pub tokio_handle: OnceLock<tokio::runtime::Handle>,
     pub providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
     pub instance_resolver: Arc<dyn RuntimeInstanceResolver>,
-    pub external_mcp_resolver: StdRwLock<Arc<dyn ExternalMcpResolver>>,
-    pub external_mcp_router: Arc<ExternalMcpRouter>,
-    pub worktree_roots_provider: StdRwLock<Arc<dyn crate::workspace::ManagedWorktreeRootsProvider>>,
-    pub worktree_removal_gate: StdRwLock<Arc<WorktreeRemovalGate>>,
-    pub worktree_exit_provider: StdRwLock<Option<Arc<dyn WorktreeExitSummaryProvider>>>,
-    pub checkpoint_exit_provider: StdRwLock<Option<Arc<dyn CheckpointExitSummaryProvider>>>,
-    pub git_delivery_exit_provider: StdRwLock<Option<Arc<dyn GitDeliveryExitSummaryProvider>>>,
-    pub local_git_write_exit_provider: StdRwLock<Option<Arc<dyn LocalGitWriteExitSummaryProvider>>>,
-    pub terminal_exit_provider: StdRwLock<Option<Arc<dyn TerminalExitSummaryProvider>>>,
-    pub external_mcp_exit_provider: StdRwLock<Option<Arc<dyn ExternalMcpExitSummaryProvider>>>,
-    pub checkpoint_hook: StdRwLock<Option<Arc<dyn CheckpointLifecycleHook>>>,
+    pub worktree_roots_provider: Arc<dyn ManagedWorktreeRootsProvider>,
+    pub worktree_removal_gate: Arc<WorktreeRemovalGate>,
+    pub sibling_bindings: OnceLock<SiblingBindings>,
+    pub usage: Arc<UsageCoordinator>,
+    pub extensions: Arc<ExtensionsCoordinator>,
+    pub catalog_cache: StdMutex<ProviderCatalogCache>,
     pub reconciled_turns: Vec<ReconciledTurn>,
-    pub streaming: StreamingConfig,
-    pub compaction: CompactionPolicy,
-    pub fork: ForkPolicy,
-    pub import: ImportPolicy,
-    pub usage_policy: UsagePolicy,
-    pub pricing_service: StdRwLock<Arc<PricingCatalogService>>,
-    pub pricing_resolver: StdRwLock<Arc<dyn PricingResolver>>,
-    pub pricing_auto_refresh: std::sync::atomic::AtomicBool,
-    pub pricing_status: StdRwLock<PricingSyncStatus>,
-    pub usage_rollup_in_flight: std::sync::atomic::AtomicBool,
-    pub instance_probes: StdRwLock<HashMap<String, CachedInstanceProbe>>,
-    pub instance_failures: StdRwLock<HashMap<String, RuntimeInstanceFailureSummary>>,
-    pub instance_quota_windows: StdRwLock<HashMap<String, Vec<QuotaWindowSlot>>>,
-    pub quota_cache_path: Option<std::path::PathBuf>,
-    pub quota_disk_write_lock: Arc<StdMutex<()>>,
-    pub quota_cache_dirty: std::sync::atomic::AtomicBool,
-    pub quota_persist_scheduled: std::sync::atomic::AtomicBool,
-    pub quota_push_throttle: StdMutex<HashMap<String, QuotaPushThrottle>>,
-    pub quota_events_tx: tokio::sync::broadcast::Sender<crate::usage::RuntimeQuotaUpdatedEvent>,
+    pub options: RuntimeOptions,
     pub thread_activity_tx: broadcast::Sender<crate::host_contracts::ThreadActivityEvent>,
     pub store: StoreHandle,
-    pub history_page: HistoryPagePolicy,
-    pub search: SearchPolicy,
     pub attachments: AttachmentManager,
     pub probe_coordinator: Arc<ProbePreemptionCoordinator>,
-    pub lifecycle_hooks: StdMutex<LifecycleHooks>,
     pub state: Mutex<State>,
+}
+
+impl RuntimeInner {
+    /// Returns the sealed checkpoint lifecycle hook, if registered during runtime assembly.
+    pub(in crate::runtime) fn checkpoint_hook(&self) -> Option<Arc<dyn CheckpointLifecycleHook>> {
+        self.sibling_bindings
+            .get()
+            .and_then(|bindings| bindings.checkpoint_hook.clone())
+    }
 }
 
 /// Mutable runtime state guarded by `RuntimeInner::state`.
@@ -124,21 +85,10 @@ pub(super) struct State {
     pub pending_handoffs: HashMap<Uuid, PendingHandoff>,
     pub in_flight_handoffs: HashMap<Uuid, (Uuid, PendingHandoff)>,
     pub confirmed_handoff_ids: lru::LruCache<Uuid, ()>,
-    pub catalog_cache: ProviderCatalogCache,
-    pub extensions_discovery_cache:
-        lru::LruCache<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>,
     pub thread_seqs: HashMap<Uuid, i64>,
     pub subscriptions: HashMap<Uuid, broadcast::Sender<ThreadEvent>>,
     pub deleting_threads: HashSet<Uuid>,
     pub shutting_down: bool,
-}
-
-/// Per-instance throttle state for coalesced trailing-edge quota update pushes and disk flushes.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct QuotaPushThrottle {
-    pub last_sent: std::time::Instant,
-    pub trailing_scheduled: bool,
-    pub generation: u64,
 }
 
 /// Upper bound on deduplicated diagnostic notices retained per live provider connection.
@@ -445,7 +395,6 @@ impl State {
             let now_ms = now_epoch_millis();
             let checkpoint = TurnCheckpoint {
                 turn_id,
-                response: "",
                 status,
                 error: error.as_deref(),
                 failure: failure.as_ref(),
@@ -540,7 +489,8 @@ impl State {
         external_mcp_fingerprint: String,
     ) -> Result<bool, RuntimeError> {
         self.consume_pending_handoff_for_dispatch(thread_id, turn_id, &mut input);
-        let workspace_trust = self.resolve_workspace_trust_policy_with_mcps(
+        let workspace_trust = crate::extensions::resolve_workspace_trust_policy_with_mcps(
+            &self.store,
             record.workspace_id,
             record.execution_root(),
             external_mcp_servers,

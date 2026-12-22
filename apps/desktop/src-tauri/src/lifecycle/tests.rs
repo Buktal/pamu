@@ -1077,7 +1077,6 @@ mod exit_tests {
                 active_checkpoint_restores: Vec::new(),
                 active_git_deliveries: Vec::new(),
                 active_compactions: Vec::new(),
-                active_mcp_servers: 0,
                 ..RuntimeExitSummary::default()
             },
             true,
@@ -1122,7 +1121,6 @@ mod exit_tests {
                 active_checkpoint_restores: vec![restore.clone()],
                 active_git_deliveries: Vec::new(),
                 active_compactions: Vec::new(),
-                active_mcp_servers: 0,
                 ..RuntimeExitSummary::default()
             },
             true,
@@ -1169,7 +1167,6 @@ mod exit_tests {
                 active_checkpoint_restores: Vec::new(),
                 active_git_deliveries: vec![delivery.clone()],
                 active_compactions: Vec::new(),
-                active_mcp_servers: 0,
                 ..RuntimeExitSummary::default()
             },
             true,
@@ -1194,26 +1191,19 @@ mod exit_tests {
         );
     }
 
-    // Verifies complete exit barrier prompts on active terminals, local Git writes, and in-flight MCP
-    // tool calls, while exiting immediately when only idle MCP servers exist.
+    // Verifies complete exit barrier prompts on active terminals and local Git writes, while
+    // exiting immediately when no active blockers are present.
     #[test]
-    fn exit_coordinator_handles_complete_blockers_and_ignores_idle_mcp_servers() {
+    fn exit_coordinator_handles_complete_blockers_and_allows_idle_exit() {
         use pamu_agent_runtime::model::{
-            ActiveLocalGitWriteSummary, ActiveMcpToolCallSummary, ActiveTerminalSummary,
-            LocalGitWriteKind,
+            ActiveLocalGitWriteSummary, ActiveTerminalSummary, LocalGitWriteKind,
         };
 
         let coordinator = ExitCoordinator::default();
 
-        // Idle connected MCP servers alone MUST NOT trigger confirmation.
+        // Empty exit summary MUST NOT trigger confirmation.
         assert_eq!(
-            coordinator.evaluate_exit_request(
-                RuntimeExitSummary {
-                    active_mcp_servers: 4,
-                    ..RuntimeExitSummary::default()
-                },
-                true,
-            ),
+            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
         );
 
@@ -1252,25 +1242,6 @@ mod exit_tests {
                 true,
             ),
             ExitRequestDecision::Prompt(summary) if summary.active_local_git_writes.len() == 1
-        ));
-        coordinator.cancel_prompt();
-
-        let mcp_call = ActiveMcpToolCallSummary {
-            call_id: "call-1".into(),
-            server_id: "srv-1".into(),
-            server_name: "github".into(),
-            tool_name: "search".into(),
-        };
-        assert!(matches!(
-            coordinator.evaluate_exit_request(
-                RuntimeExitSummary {
-                    active_mcp_servers: 1,
-                    active_mcp_tool_calls: vec![mcp_call],
-                    ..RuntimeExitSummary::default()
-                },
-                true,
-            ),
-            ExitRequestDecision::Prompt(summary) if summary.active_mcp_tool_calls.len() == 1
         ));
         coordinator.cancel_prompt();
     }

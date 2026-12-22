@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use pamu_agent_runtime::{
     AgentRuntime,
-    model::{CreateThread, ProviderLaunchSpec, Turn, TurnInput, TurnStatus},
+    model::{CreateThread, Turn},
     session_ops::{ForkThreadRequest, ForkThreadTarget},
     usage::{UsageDashboardQuery, UsageDateRange},
 };
 use pamu_provider_api::{
     CostConfidence, FailureCategory, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
     ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure, ProviderFuture,
-    ProviderSession, ProviderStatus, SessionContext, TurnUsageReport,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, TurnInput, TurnStatus,
+    TurnUsageReport,
 };
 use tempfile::tempdir;
 use tokio::sync::mpsc;
@@ -208,10 +209,11 @@ async fn live_turns_ingest_usage_idempotently_preserve_partial_on_interrupt_and_
     std::fs::create_dir_all(&ws).expect("mkdir");
     let db_path = dir.path().join("agent.sqlite3");
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(LiveUsageStubProvider) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .expect("open runtime");
 
     let thread = runtime

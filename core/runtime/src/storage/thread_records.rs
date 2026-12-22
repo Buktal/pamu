@@ -3,16 +3,16 @@
 
 use std::path::Path;
 
+use pamu_provider_api::{
+    ContextUsage, PermissionMode, ProviderAccentColor, ProviderDriverConfig, ProviderLaunchSpec,
+};
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::SessionOpsError,
-    model::{
-        ContextUsage, PermissionMode, ProviderAccentColor, ProviderDriverConfig,
-        ProviderLaunchSpec, Thread,
-    },
+    model::Thread,
     workspace::{CanonicalWorkspace, normalize_identity_key},
 };
 
@@ -316,7 +316,7 @@ impl Store {
         let tx = self.write_tx()?;
         let row: Option<(Option<String>, String)> = tx
             .query_row(
-                "SELECT native_session, COALESCE(instance_id, provider) FROM threads WHERE id = ?",
+                "SELECT native_session, instance_id FROM threads WHERE id = ?",
                 [thread_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -408,7 +408,6 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         forked_from_turn_ordinal: row
             .get::<_, Option<i64>>("forked_from_turn_ordinal")?
             .map(|value| value.max(0) as u32),
-        imported_from_native: imported_at.is_some(),
         import_source_provider: row.get("import_source_provider")?,
         import_history_truncated: row.get::<_, i64>("import_history_truncated")? != 0,
         imported_at,

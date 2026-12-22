@@ -15,19 +15,17 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnItem, TurnStatus,
-    },
+    model::{CreateThread, TurnItem},
     session_ops::{
         CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffStatus,
         ContextHandoffStrategy, ProviderSwitchPreviewRequest,
     },
 };
 use pamu_provider_api::{
-    CompactionTrigger, ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture,
-    ProviderInstanceResolver, ProviderSession, ResolvedProviderInstance, SessionContext,
-    ToolCallStatus, ToolKind, TurnInput,
+    CompactionTrigger, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+    ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance, SessionContext,
+    ToolCallStatus, ToolKind, TurnInput, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -364,11 +362,12 @@ async fn same_continuation_identity_reuses_session_without_handoff() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("claude-b", "claude", "Claude B");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [claude.clone() as Arc<dyn ProviderAdapter>],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
@@ -451,14 +450,15 @@ async fn cross_provider_full_summary_inline_handoff_and_fresh_return_binding() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
@@ -617,14 +617,15 @@ async fn fresh_start_active_turn_guard_and_zombie_rescue() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver.clone(),
     )
+    .instance_resolver(resolver.clone())
+    .build()
     .unwrap();
 
     let thread = runtime
@@ -752,14 +753,15 @@ async fn deterministic_handoff_enforces_64kib_6kib_512b_and_anchoring() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
@@ -840,14 +842,15 @@ async fn cross_provider_handoff_survives_restart_and_prepends_on_first_turn() {
     let thread_id;
     let handoff_id;
     {
-        let runtime = AgentRuntime::open_with_resolver(
+        let runtime = pamu_agent_runtime::RuntimeBuilder::new(
             &db_path,
             [
                 claude.clone() as Arc<dyn ProviderAdapter>,
                 opencode.clone() as Arc<dyn ProviderAdapter>,
             ],
-            resolver.clone(),
         )
+        .instance_resolver(resolver.clone())
+        .build()
         .unwrap();
 
         let thread = runtime
@@ -886,14 +889,15 @@ async fn cross_provider_handoff_survives_restart_and_prepends_on_first_turn() {
     }
 
     // Reopen runtime cold from SQLite; first OpenCode turn must hydrate and deliver the pending handoff.
-    let reopened = AgentRuntime::open_with_resolver(
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
     run_turn(&reopened, thread_id, "After restart prompt").await;
     reopened.shutdown().await;
@@ -929,14 +933,15 @@ async fn first_dispatch_failure_before_bind_restages_pending_handoff_for_retry()
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
@@ -1028,14 +1033,15 @@ async fn subsequent_switch_supersedes_unconsumed_pending_handoff_to_failed() {
     resolver.add("opencode-a", "opencode", "OpenCode A");
     resolver.add("claude-b", "claude", "Claude B");
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
@@ -1135,14 +1141,15 @@ async fn commit_provider_switch_rolls_back_binding_when_handoff_insert_fails() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime

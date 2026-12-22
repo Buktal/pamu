@@ -9,7 +9,7 @@ use std::{
 
 use pamu_provider_api::{
     ProviderAdapter, ProviderCommand, ProviderEvent, ProviderNotice, ProviderSession,
-    SessionContext, SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus,
+    SessionContext, SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus, TurnStatus,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     checkpoints::TurnCheckpointSummary,
-    model::{ThreadChange, TurnStatus},
+    model::ThreadChange,
     redaction::redact_secrets_with_values,
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
     support::now_epoch_millis,
@@ -387,7 +387,7 @@ async fn forward_messages(
                         }
                         _ => Vec::new(),
                     };
-                    let streaming = runtime_arc.streaming;
+                    let streaming = runtime_arc.options.streaming;
                     let mut state = runtime_arc.state.lock().await;
                     if let Err(error) =
                         state.receive(runtime, streaming, thread_id, generation, event)

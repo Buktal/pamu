@@ -17,7 +17,13 @@ mod failure {
             "HTTP 401 unauthorized with Bearer secret_token_abcdef123\n{}",
             "x".repeat(MAX_STRUCTURED_ITEM_BYTES + 2048)
         );
-        let detail = build_failure_detail(None, Some(&huge_detail), "Provider 轮次失败", error_id);
+        let detail = build_failure_detail_with_secrets(
+            None,
+            Some(&huge_detail),
+            "Provider 轮次失败",
+            error_id,
+            &[],
+        );
         assert_eq!(detail.category, FailureCategory::Auth);
         assert!(!detail.retryable);
         assert_eq!(detail.error_id, error_id);
@@ -30,11 +36,12 @@ mod failure {
 
         // Exact at-limit summary (1024 bytes) stays inline without generating raw_detail.
         let at_limit_summary = "s".repeat(MAX_FAILURE_SUMMARY_BYTES);
-        let at_limit = build_failure_detail(
+        let at_limit = build_failure_detail_with_secrets(
             None,
             Some(&at_limit_summary),
             DEFAULT_TURN_FAILURE_SUMMARY,
             error_id,
+            &[],
         );
         assert_eq!(at_limit.summary.len(), MAX_FAILURE_SUMMARY_BYTES);
         assert_eq!(at_limit.raw_detail, None);

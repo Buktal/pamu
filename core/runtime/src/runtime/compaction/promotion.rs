@@ -2,11 +2,11 @@
 
 use std::sync::{Arc, Weak};
 
-use pamu_provider_api::{ProviderAdapter, ResolvedProviderLaunch, WorkspaceBinding};
+use pamu_provider_api::{ProviderAdapter, ResolvedProviderLaunch, TurnStatus, WorkspaceBinding};
 use uuid::Uuid;
 
 use crate::{
-    model::{Thread, ThreadChange, Turn, TurnStatus},
+    model::{Thread, ThreadChange, Turn},
     runtime::{
         hooks::CheckpointLifecycleHook,
         state::{RuntimeInner, State},
@@ -171,11 +171,8 @@ pub(super) async fn finish_promoted_compaction_dispatch(
         .as_ref()
         .map(|rec| inner.instance_resolver.resolve_for_turn(rec));
     let prepared_mcps = match (&record, &resolved) {
-        (Some(rec), Some(Ok(_))) => {
-            crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(&inner, rec)
-                .await
-        }
-        _ => crate::runtime::commands::extensions::PreparedSessionMcps::default(),
+        (Some(rec), Some(Ok(_))) => inner.extensions.prepare_session_mcp_servers(rec).await,
+        _ => crate::extensions::PreparedSessionMcps::default(),
     };
 
     let mut state = inner.state.lock().await;
@@ -240,7 +237,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
             external_mcp_fingerprint: prepared_mcps.fingerprint,
             trigger: queued.trigger,
             custom_instructions: queued.custom_instructions,
-            timeout: inner.compaction.timeout,
+            timeout: inner.options.compaction.timeout,
         },
     );
     for notice in prepared_mcps.notices {
@@ -282,11 +279,10 @@ async fn dispatch_promoted_post_compaction_turn(
         } else {
             false
         };
-    let prepared_mcps = crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(
-        &inner,
-        &prepared.record,
-    )
-    .await;
+    let prepared_mcps = inner
+        .extensions
+        .prepare_session_mcp_servers(&prepared.record)
+        .await;
     let mut state = inner.state.lock().await;
     let still_starting = !state.shutting_down
         && !state.deleting_threads.contains(&thread_id)
@@ -496,7 +492,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
         return;
     };
     let resolved = inner.instance_resolver.resolve_for_turn(&record);
-    let checkpoint_hook = inner.checkpoint_hook.read().expect("lock poisoned").clone();
+    let checkpoint_hook = inner.checkpoint_hook();
 
     let Some(prepared) = prepare_promoted_post_compaction_turn(
         &inner,

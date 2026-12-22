@@ -23,13 +23,12 @@ use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
     diagnostics::{self, UNSUPPORTED_DATA_VERSION_SUMMARY, stage},
     is_valid_terminal_shell, is_valid_worktrees_directory, managed_worktree_roots_union,
-    model::{
-        MAX_PROVIDER_INSTANCES, default_builtin_instances, is_valid_instance_id,
-        validate_provider_instance_config,
-    },
     normalize_and_validate_worktrees_directory, normalize_identity_key,
 };
-use pamu_provider_api::validate_external_mcp_config;
+use pamu_provider_api::{
+    MAX_PROVIDER_INSTANCES, default_builtin_instances, is_valid_instance_id,
+    validate_external_mcp_config, validate_provider_instance_config,
+};
 use serde_json::Value;
 use uuid::Uuid;
 

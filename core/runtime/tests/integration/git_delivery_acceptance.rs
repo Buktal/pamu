@@ -50,12 +50,9 @@ use pamu_agent_runtime::{
     CommandFailureCode, ExecutionRoot, GH_CLI_MAX_CONCURRENCY, GIT_PUSH_MAX_OUTPUT_BYTES,
     GIT_PUSH_PREVIEW_MAX_COMMITS, GitError, GitHubCliProvider, GitPushBounds, PR_CACHE_MAX_ENTRIES,
     PR_CACHE_TTL_MS, PullRequestError, PullRequestProvider, PullRequestService, RuntimeError,
-    RuntimeServices, RuntimeServicesOptions, StaticManagedWorktreeRoots,
+    RuntimeServicesOptions, StaticManagedWorktreeRoots,
     git::{GitCommitRequest, GitDiffScope, classify_git_push_failure},
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
-    },
+    model::CreateThread,
     pull_requests::{
         BranchPullRequestStatusRequest, CreateProviderPullRequestParams, CreatePullRequestOutcome,
         CreatePullRequestRequest, GhBinaryPolicy, GhCliRunner, GitDeliveryKind,
@@ -70,8 +67,9 @@ use pamu_agent_runtime::{
     worktrees::ThreadWorktreeStrategy,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -747,12 +745,13 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
 
     let adapter =
         WritingAgentAdapter::new("src/delivered.rs", "pub fn delivered() -> bool { true }\n");
-    let services = RuntimeServices::open_with_pull_request_provider(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions::default(),
-        stub_gh.provider(),
     )
+    .services_options(RuntimeServicesOptions::default())
+    .pull_request_provider(stub_gh.provider())
+    .build_services()
     .unwrap();
 
     let ws = services
@@ -1007,12 +1006,13 @@ async fn failure_classification_redaction_and_continuation_matrix() {
         init_repo_with_bare_remote(dir.path(), Some("https://github.com/Buktal/pamu.git"));
 
     let stub_gh = StubGhCli::install(dir.path());
-    let services = RuntimeServices::open_with_pull_request_provider(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         Vec::<Arc<dyn ProviderAdapter>>::new(),
-        RuntimeServicesOptions::default(),
-        stub_gh.provider(),
     )
+    .services_options(RuntimeServicesOptions::default())
+    .pull_request_provider(stub_gh.provider())
+    .build_services()
     .unwrap();
 
     let ws = services
@@ -1388,10 +1388,11 @@ async fn interrupted_push_cancellation_and_timeout() {
         ),
     );
 
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         Vec::<Arc<dyn ProviderAdapter>>::new(),
     )
+    .build_services()
     .unwrap();
     let ws = services
         .runtime
@@ -1563,10 +1564,11 @@ async fn push_preview_commit_ceiling_50_and_51() {
 
     fast_import_commits(&work, "feat/commit-cap", GIT_PUSH_PREVIEW_MAX_COMMITS);
 
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         Vec::<Arc<dyn ProviderAdapter>>::new(),
     )
+    .build_services()
     .unwrap();
     let ws = services
         .runtime
@@ -1621,10 +1623,11 @@ async fn push_output_ceiling_2mib_and_overflow_with_redaction() {
     let (_bare, work) = init_repo_with_bare_remote(dir.path(), None);
     run_git(&work, &["checkout", "-b", "feat/output-cap"]);
 
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         Vec::<Arc<dyn ProviderAdapter>>::new(),
     )
+    .build_services()
     .unwrap();
     let ws = services
         .runtime
@@ -1848,10 +1851,11 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
 
     let provider = ScriptedPrProvider::new(1000);
     let clock_ms = Arc::new(AtomicI64::new(10_000_000));
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         Vec::<Arc<dyn ProviderAdapter>>::new(),
     )
+    .build_services()
     .unwrap();
     let pr_service = PullRequestService::with_cache_config(
         services.runtime.clone(),
@@ -2084,10 +2088,11 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
     let provider = ScriptedPrProvider::new(200);
     let clock_ms = Arc::new(AtomicI64::new(50_000_000));
     let adapter = WritingAgentAdapter::new("noop.txt", "noop\n");
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .build_services()
     .unwrap();
     let pr_service = PullRequestService::with_cache_config(
         services.runtime.clone(),
@@ -2202,16 +2207,15 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
     let managed_root = dir.path().join("managed-worktrees");
 
     let adapter = WritingAgentAdapter::new("unused.txt", "unused\n");
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     let ws = services
         .runtime

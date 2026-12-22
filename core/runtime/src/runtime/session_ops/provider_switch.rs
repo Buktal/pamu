@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use pamu_provider_api::{
-    ProviderAdapter, ResolvedProviderInstance, ResolvedProviderLaunch, TurnInput,
+    ProviderAdapter, ResolvedProviderInstance, ResolvedProviderLaunch, TurnInput, TurnStatus,
 };
 use uuid::Uuid;
 
@@ -20,6 +20,7 @@ use crate::{
     session_ops::{
         CommitProviderSwitchRequest, CommitProviderSwitchResult, ContextHandoffStatus,
         ContextHandoffStrategy, ProviderSwitchPreview, ProviderSwitchPreviewRequest,
+        ThreadContextHandoffRecord,
     },
     storage::{ApplyProviderSwitchInput, NewContextHandoffInput},
     support::now_epoch_millis,
@@ -161,8 +162,11 @@ fn compute_switch_plan(
             .with_reader_sync(|store| store.load_full_thread_for_export(thread_id))?;
         let catalog_key =
             build_catalog_cache_key(&target_resolved.runtime_launch, &record.workspace);
-        let target_context_window = state
+        let target_context_window = runtime
+            .inner
             .catalog_cache
+            .lock()
+            .expect("lock poisoned")
             .lookup_model_context_window(&catalog_key, target_model_id)
             .and_then(|window| u32::try_from(window).ok());
         build_deterministic_handoff(&export.turns, 0, target_context_window)
@@ -277,8 +281,39 @@ fn build_handoff_turn_item(pending: &PendingHandoff) -> TurnItem {
 }
 
 impl AgentRuntime {
+    /// Lists all persisted cross-provider context handoff audit records for a thread, newest first.
+    pub async fn list_thread_context_handoffs(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<Vec<ThreadContextHandoffRecord>, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
+            .store
+            .read(move |store| store.list_thread_context_handoffs(thread_id))
+            .await
+    }
+
+    /// Loads one persisted cross-provider context handoff record including its verbatim carried text.
+    pub async fn get_thread_context_handoff(
+        &self,
+        thread_id: Uuid,
+        handoff_id: Uuid,
+    ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
+            .store
+            .read(move |store| store.get_thread_context_handoff(thread_id, handoff_id))
+            .await
+    }
+
     /// Non-destructively previews routing strategy and carried/omitted turn counts before switching providers.
-    pub(in crate::runtime) async fn preview_provider_switch_impl(
+    pub async fn preview_provider_switch(
         &self,
         request: ProviderSwitchPreviewRequest,
     ) -> Result<ProviderSwitchPreview, RuntimeError> {
@@ -308,7 +343,7 @@ impl AgentRuntime {
     }
 
     /// Atomically commits a provider switch + handoff row in one transaction, then tears down the old connection.
-    pub(in crate::runtime) async fn commit_provider_switch_impl(
+    pub async fn commit_provider_switch(
         &self,
         request: CommitProviderSwitchRequest,
     ) -> Result<CommitProviderSwitchResult, RuntimeError> {
@@ -515,12 +550,12 @@ impl State {
         &mut self,
         thread_id: Uuid,
         turn_id: Uuid,
-        status: crate::model::TurnStatus,
+        status: TurnStatus,
     ) {
         let Some(pending) = self.take_matching_in_flight_handoff(thread_id, turn_id) else {
             return;
         };
-        if status == crate::model::TurnStatus::Completed {
+        if status == TurnStatus::Completed {
             let now_ms = now_epoch_millis();
             if let Err(err) = self.store.with_writer_sync(|store| {
                 store.update_context_handoff_status(

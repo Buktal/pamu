@@ -4,13 +4,11 @@
 
 use std::{collections::HashSet, path::Path};
 
+use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError,
-    model::{Thread, TurnStatus},
-    support::now_epoch_millis,
-    workspace::normalize_identity_key,
+    RuntimeError, model::Thread, support::now_epoch_millis, workspace::normalize_identity_key,
 };
 
 use super::{AgentRuntime, connection, state::State};

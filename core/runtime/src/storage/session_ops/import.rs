@@ -4,7 +4,8 @@
 //! `TurnItem::ToolCall` summaries and zero checkpoints, and FTS5 search indexing.
 
 use pamu_provider_api::{
-    ImportedToolSummary, ImportedTurnRecord, ToolCallStatus, classify_tool_kind,
+    ImportedToolSummary, ImportedTurnRecord, ProviderAccentColor, ToolCallStatus, TurnStatus,
+    classify_tool_kind,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
@@ -12,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     error::{RuntimeCoreError, SessionOpsError},
-    model::{ProviderAccentColor, Thread, TurnItem, TurnStatus},
+    model::{Thread, TurnItem},
     session_ops::TurnKind,
     storage::{
         Store,
@@ -349,8 +350,7 @@ fn insert_imported_turns_in_tx(
         }
 
         upsert_turn_doc_index(tx, thread.id, turn_id, DOC_KIND_PROMPT, &imported.prompt)?;
-        let assistant_text =
-            extract_assistant_text_for_turn(tx, thread.id, turn_id, &imported.response)?;
+        let assistant_text = extract_assistant_text_for_turn(tx, thread.id, turn_id)?;
         upsert_turn_doc_index(tx, thread.id, turn_id, DOC_KIND_ASSISTANT, &assistant_text)?;
     }
     Ok(())

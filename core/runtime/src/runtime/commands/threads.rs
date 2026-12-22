@@ -174,7 +174,6 @@ impl AgentRuntime {
             forked_from_thread_id: None,
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,
-            imported_from_native: false,
             import_source_provider: None,
             import_history_truncated: false,
             imported_at: None,
@@ -211,7 +210,7 @@ impl AgentRuntime {
         &self,
         query: ThreadSearchQuery,
     ) -> Result<ThreadSearchResponse, RuntimeError> {
-        let policy = self.inner.search;
+        let policy = self.inner.options.search;
         self.inner
             .store
             .read(move |store| store.search_threads_with_policy(&query, policy))
@@ -256,7 +255,7 @@ impl AgentRuntime {
                 notices,
             )
         };
-        let policy = self.inner.history_page;
+        let policy = self.inner.options.history_page;
         let mut snapshot = self
             .inner
             .store
@@ -308,7 +307,7 @@ impl AgentRuntime {
                 .map(LiveTurnState::to_snapshot_turn);
             (seq, live_turn)
         };
-        let policy = self.inner.history_page;
+        let policy = self.inner.options.history_page;
         self.inner
             .store
             .read(move |store| {
@@ -340,7 +339,7 @@ impl AgentRuntime {
                 .map(LiveTurnState::to_snapshot_turn);
             (seq, live_turn)
         };
-        let policy = self.inner.history_page;
+        let policy = self.inner.options.history_page;
         self.inner
             .store
             .read(move |store| {

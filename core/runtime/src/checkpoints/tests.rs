@@ -585,15 +585,13 @@ mod service_tests {
         provider: Arc<ScriptedCheckpointProvider>,
         checkpoint: CheckpointPolicy,
     ) -> RuntimeServices {
-        RuntimeServices::open_with_options(
-            db_path,
-            [provider as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions {
+        crate::RuntimeBuilder::new(db_path, [provider as Arc<dyn ProviderAdapter>])
+            .services_options(RuntimeServicesOptions {
                 checkpoint,
                 ..RuntimeServicesOptions::default()
-            },
-        )
-        .unwrap()
+            })
+            .build_services()
+            .unwrap()
     }
 
     /// Creates a thread bound to `workspace` with `permission_mode`.

@@ -18,14 +18,14 @@ use common::{next_change, wait_turn_terminal};
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeError,
     export::ThreadExportFormat,
-    model::{CreateThread, ThreadChange, TurnStatus},
+    model::{CreateThread, ThreadChange},
 };
 use pamu_provider_api::{
     ClaudeInstanceConfig, ModelInfo, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus,
     ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderDescription,
     ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
     ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession,
-    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext,
+    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext, TurnStatus,
     compute_config_fingerprint,
 };
 use tokio::sync::mpsc;
@@ -319,12 +319,11 @@ async fn deleted_instance_threads_stay_readable_secrets_are_scrubbed_and_capabil
     );
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open_with_resolver(
-        &db,
-        [adapter.clone() as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
 
     // 1. Create thread bound to `claude-work` and verify snapshot fields & zero leaked secrets.
     let thread = runtime
@@ -522,12 +521,11 @@ async fn catalog_cache_isolates_instances_and_invalidates_on_config_fingerprint_
     );
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open_with_resolver(
-        &db,
-        [adapter.clone() as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
 
     // First query for instance A and instance B must each trigger a separate probe.
     let cat_a = runtime
@@ -581,7 +579,10 @@ async fn default_runtime_resolves_registered_providers_via_default_instance_reso
     let db = dir.path().join("runtime.sqlite3");
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open(&db, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
 
     assert!(matches!(
         runtime.probe_instance("claude").await.unwrap(),
@@ -683,12 +684,11 @@ async fn resolver_calls_in_send_turn_and_snapshot_do_not_hold_runtime_state_lock
     });
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open_with_resolver(
-        &db,
-        [adapter as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
     let _ = resolver.runtime_slot.set(runtime.clone());
 
     let thread = runtime

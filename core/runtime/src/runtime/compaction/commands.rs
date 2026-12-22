@@ -1,13 +1,14 @@
 //! Public compaction command entry points (`compact_thread_impl`, `cancel_thread_compaction_impl`),
 //! precondition validation, and compaction turn persistence helpers.
 
-use pamu_provider_api::CompactionTrigger;
+use pamu_provider_api::{CompactionTrigger, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::{RuntimeCoreError, SessionOpsError},
-    model::{Thread, ThreadChange, Turn, TurnItem, TurnStatus},
+    host_contracts::ThreadActivityStatus,
+    model::{Thread, ThreadChange, Turn, TurnItem},
     runtime::{AgentRuntime, state::State},
     session_ops::{CompactThreadRequest, CompactThreadResult, CompactionStatus, TurnKind},
     storage::TurnCheckpoint,
@@ -93,7 +94,6 @@ fn insert_compaction_turn(
     let persisted_items = vec![(0_i64, item)];
     let checkpoint = TurnCheckpoint {
         turn_id,
-        response: "",
         status,
         error: None,
         failure: None,
@@ -113,7 +113,7 @@ fn insert_compaction_turn(
         thread_id,
         crate::runtime::activity::WorkspaceHint::Known(record.workspace_id),
         Some(turn_id),
-        crate::ThreadActivityStatus::Running,
+        ThreadActivityStatus::Running,
         None,
     );
     Ok(turn)
@@ -232,7 +232,7 @@ fn start_immediate_compaction_turn(
 
 impl AgentRuntime {
     /// Triggers manual or queued context compaction on an existing thread.
-    pub(in crate::runtime) async fn compact_thread_impl(
+    pub async fn compact_thread(
         &self,
         request: CompactThreadRequest,
     ) -> Result<CompactThreadResult, RuntimeError> {
@@ -310,7 +310,7 @@ impl AgentRuntime {
                 external_mcp_fingerprint: prepared_mcps.fingerprint,
                 trigger: request.trigger,
                 custom_instructions,
-                timeout: self.inner.compaction.timeout,
+                timeout: self.inner.options.compaction.timeout,
             },
             tokens_before,
         )?;
@@ -321,10 +321,7 @@ impl AgentRuntime {
     }
 
     /// Cancels an active or queued context compaction on `thread_id`.
-    pub(in crate::runtime) async fn cancel_thread_compaction_impl(
-        &self,
-        thread_id: Uuid,
-    ) -> Result<(), RuntimeError> {
+    pub async fn cancel_thread_compaction(&self, thread_id: Uuid) -> Result<(), RuntimeError> {
         let active_turn_id = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;

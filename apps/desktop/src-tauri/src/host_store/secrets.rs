@@ -21,9 +21,9 @@ use chacha20poly1305::{
 use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::{self, stage},
-    model::{SECRET_REF_PREFIX, is_valid_secret_ref},
 };
 use pamu_platform::fs_atomic::rename_with_retry;
+use pamu_provider_api::{SECRET_REF_PREFIX, is_valid_secret_ref};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;

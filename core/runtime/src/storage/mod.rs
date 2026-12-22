@@ -5,7 +5,7 @@
 
 mod backup;
 mod checkpoints;
-mod drafts;
+pub(crate) mod drafts;
 mod extensions;
 mod handle;
 mod history;
@@ -13,11 +13,11 @@ mod pull_requests;
 mod recovery;
 mod schema;
 mod search_index;
-mod search_query;
-mod search_types;
+pub(crate) mod search_query;
+pub(crate) mod search_types;
 mod session_ops;
 mod thread_records;
-mod threads;
+pub(crate) mod threads;
 mod turns;
 mod usage;
 mod workspaces;
@@ -35,38 +35,34 @@ use uuid::Uuid;
 use crate::{RuntimeError, model::ReconciledTurn};
 
 pub use self::backup::{
-    BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
-    ORPHAN_TEMP_MAX_AGE, StorageFailureKind, StorageOpenFailure, backups_dir_for_data_dir,
+    BACKUP_TEMP_PREFIX, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, ORPHAN_TEMP_MAX_AGE,
+    StorageFailureKind, StorageOpenFailure, backups_dir_for_data_dir,
     create_database_snapshot_from_conn, prune_backups, sweep_orphan_backup_temps,
 };
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
-pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
 pub(crate) use self::handle::StoreHandle;
 pub(crate) use self::history::LiveTurnOverlay;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::recovery::{
-    MAX_RESTORE_SNAPSHOT_BYTES, PreparedDatabaseRestore, ReplaceDatabaseOutcome,
-    ValidatedSnapshotInfo, prepare_database_restore, quarantine_database_files,
-    validate_restore_snapshot,
+    prepare_database_restore, quarantine_database_files, validate_restore_snapshot,
 };
 pub use self::schema::{
     CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
     INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
 };
 pub use self::search_query::{
-    SEARCH_CANDIDATE_LIMIT, SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
-    SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS, SearchPolicy,
+    SEARCH_CANDIDATE_LIMIT, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS, SEARCH_SHORT_SCAN_LIMIT,
+    SEARCH_SNIPPET_MAX_CHARS, SearchPolicy,
 };
 pub use self::search_types::{
-    ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
-    ThreadSearchResponse,
+    ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse,
 };
 pub(crate) use self::session_ops::{
     ApplyProviderSwitchInput, NewContextHandoffInput, PersistForkedThreadInput,
     PersistImportedThreadInput, PersistImportedThreadOutcome,
 };
+pub use self::threads::MAX_THREAD_TITLE_CHARS;
 pub(crate) use self::threads::normalize_and_validate_title;
-pub use self::threads::{AUTO_THREAD_TITLE_MAX_CHARS, MAX_THREAD_TITLE_CHARS};
 pub(crate) use self::turns::{FullThreadExportRecord, TurnCheckpoint};
 pub use self::usage::{NewUsageRecordInput, UsageRollupOutcome};
 pub(crate) use self::workspaces::StoredWorkspace;

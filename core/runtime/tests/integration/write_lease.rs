@@ -16,14 +16,12 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, RuntimeError,
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, ThreadChange, TurnStatus,
-    },
+    model::{CreateThread, ThreadChange},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -234,10 +232,11 @@ async fn read_only_turns_run_concurrently_on_same_workspace() {
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let (adapter, mut started_rx) = ControlledLeaseAdapter::new();
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let thread_a = create_thread_with_mode(&runtime, &repo, PermissionMode::ReadOnly).await;
@@ -289,10 +288,11 @@ async fn mutating_turns_serialize_fifo_across_path_aliases_and_allow_read_only()
     let alias_path = alias_sub.join("..");
 
     let (adapter, mut started_rx) = ControlledLeaseAdapter::new();
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let thread_1 = create_thread_with_mode(&runtime, &repo, PermissionMode::Ask).await;
@@ -448,10 +448,11 @@ async fn queued_turn_interrupt_archive_delete_and_shutdown_lifecycle() {
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let (adapter, mut started_rx) = ControlledLeaseAdapter::new();
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let holder_thread = create_thread_with_mode(&runtime, &repo, PermissionMode::Ask).await;
@@ -684,10 +685,11 @@ async fn delete_thread_waits_for_provider_teardown_before_promoting_next_writer(
 
     let (adapter, mut started_rx, teardown_entered_rx, teardown_release_tx) =
         SlowTeardownLeaseAdapter::new();
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let holder_thread = create_thread_with_mode(&runtime, &repo, PermissionMode::Ask).await;

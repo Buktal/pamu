@@ -8,15 +8,12 @@ mod service {
     use pamu_provider_api::{
         PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
         ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
-        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
+        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
     };
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
-    use crate::{
-        RuntimeServices, RuntimeServicesOptions,
-        model::{CreateThread, TurnStatus},
-    };
+    use crate::{RuntimeBuilder, RuntimeServicesOptions, model::CreateThread};
 
     /// Minimal test provider signaling immediately when a turn starts and finishing cleanly.
     struct NotifyStartAdapter {
@@ -120,11 +117,12 @@ mod service {
         init_temp_repo(repo_dir.path());
 
         let (adapter, mut started_rx) = NotifyStartAdapter::new();
-        let services = RuntimeServices::open_with_options(
-            &db_dir.path().join("agent.sqlite3"),
+        let services = RuntimeBuilder::new(
+            db_dir.path().join("agent.sqlite3"),
             vec![adapter as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .build_services()
         .unwrap();
 
         let lib_ws = services
@@ -752,12 +750,10 @@ mod remote_push_tests {
 
     /// Opens `RuntimeServices` in `dir` and registers `work` as a workspace, returning `(services, workspace_id)`.
     async fn open_services_with_workspace(dir: &Path, work: &Path) -> (RuntimeServices, Uuid) {
-        let services = RuntimeServices::open_with_options(
-            &dir.join("agent.sqlite3"),
-            [],
-            RuntimeServicesOptions::default(),
-        )
-        .unwrap();
+        let services = crate::RuntimeBuilder::new(dir.join("agent.sqlite3"), [])
+            .services_options(RuntimeServicesOptions::default())
+            .build_services()
+            .unwrap();
         let ws = services
             .runtime
             .register_workspace(work.to_path_buf())

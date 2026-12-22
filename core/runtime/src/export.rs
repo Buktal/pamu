@@ -3,13 +3,14 @@
 
 use std::fmt::Write;
 
+use pamu_provider_api::{ExecutionPlan, PlanStepStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{CONTRACTS_FILE, ExecutionPlan, PlanStepStatus, Thread, Turn, TurnItem},
+    model::{CONTRACTS_FILE, Thread, Turn, TurnItem},
     storage::FullThreadExportRecord,
 };
 

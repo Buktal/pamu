@@ -5,24 +5,13 @@
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
-use crate::{RuntimeError, error::RuntimeCoreError, storage::Store};
+use crate::{RuntimeError, error::RuntimeCoreError, model::ComposerDraftRecord, storage::Store};
 
 /// Maximum UTF-8 byte footprint allowed for one persisted composer draft (`256 KiB`).
 pub const COMPOSER_DRAFT_MAX_BYTES: usize = 256 * 1024;
 
 /// Maximum number of per-thread drafts retained in `composer_drafts` before LRU eviction.
 pub const MAX_COMPOSER_DRAFTS: usize = 64;
-
-/// Persisted composer draft row for one thread.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoredComposerDraft {
-    pub thread_id: Uuid,
-    pub text: String,
-    pub rich_doc_json: Option<String>,
-    pub references_json: Option<String>,
-    pub truncated: bool,
-    pub updated_at: i64,
-}
 
 /// Truncates `raw` on a valid UTF-8 scalar boundary not exceeding `max_bytes`.
 fn truncate_utf8_to_bytes(raw: &str, max_bytes: usize) -> (&str, bool) {
@@ -67,7 +56,7 @@ impl Store {
     pub fn get_composer_draft(
         &self,
         thread_id: Uuid,
-    ) -> Result<Option<StoredComposerDraft>, RuntimeError> {
+    ) -> Result<Option<ComposerDraftRecord>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
             "SELECT thread_id, text, rich_doc_json, references_json, truncated, updated_at
              FROM composer_drafts
@@ -86,7 +75,7 @@ impl Store {
         rich_doc_json: Option<&str>,
         references_json: Option<&str>,
         updated_at: i64,
-    ) -> Result<StoredComposerDraft, RuntimeError> {
+    ) -> Result<ComposerDraftRecord, RuntimeError> {
         let (bounded_text, kept_rich, kept_refs, truncated) =
             sanitize_draft_payload(text, rich_doc_json, references_json);
         let tx = self.write_tx()?;
@@ -122,7 +111,7 @@ impl Store {
         evict_excess_composer_drafts(&tx)?;
         tx.commit()?;
 
-        Ok(StoredComposerDraft {
+        Ok(ComposerDraftRecord {
             thread_id,
             text: bounded_text.to_string(),
             rich_doc_json: kept_rich.map(str::to_string),
@@ -159,9 +148,9 @@ fn evict_excess_composer_drafts(tx: &rusqlite::Transaction<'_>) -> Result<(), ru
     Ok(())
 }
 
-/// Decodes one `composer_drafts` query row into `StoredComposerDraft`.
-fn read_composer_draft(row: &Row<'_>) -> rusqlite::Result<StoredComposerDraft> {
-    Ok(StoredComposerDraft {
+/// Decodes one `composer_drafts` query row into `ComposerDraftRecord`.
+fn read_composer_draft(row: &Row<'_>) -> rusqlite::Result<ComposerDraftRecord> {
+    Ok(ComposerDraftRecord {
         thread_id: row.get(0)?,
         text: row.get(1)?,
         rich_doc_json: row.get(2)?,

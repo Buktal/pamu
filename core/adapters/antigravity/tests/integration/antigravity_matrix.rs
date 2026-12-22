@@ -19,16 +19,17 @@ use pamu_adapter_antigravity as antigravity;
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeServices, ThreadSubscription,
     attachments::StageAttachmentInput,
-    model::{CreateThread, InteractionRequest, ThreadChange, Turn, TurnItem},
+    model::{CreateThread, ThreadChange, Turn, TurnItem},
 };
 use pamu_provider_api::{
     AntigravityAuthMethod, AntigravityInstanceConfig, ExternalMcpAuthConfig,
     ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
     ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
-    HydratedExternalMcpTransport, Interaction, InteractionReply, PermissionMode, ProviderAdapter,
-    ProviderDriverConfig, ProviderLaunchSpec, QuestionAnswer, ResolvedExternalMcpServer,
-    ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext, ToolCallStatus,
-    TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
+    HydratedExternalMcpTransport, Interaction, InteractionReply, InteractionRequest,
+    PermissionMode, ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec, QuestionAnswer,
+    ResolvedExternalMcpServer, ResolvedProviderInstance, ResolvedProviderLaunch,
+    ResolvedRuntimeContext, ToolCallStatus, TurnAttachmentDelivery, TurnAttachmentMeta,
+    TurnAttachmentSource, TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{MapInstanceResolver, next_change, send_complete};
 use uuid::Uuid;
@@ -94,11 +95,12 @@ fn open_antigravity_services(
     let workspace = dir.join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     let (settings, resolved) = make_antigravity_instance(&data_dir, exe, instance_id, extra_env);
-    let services = RuntimeServices::open_with_resolver(
-        &dir.join("matrix.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.join("matrix.sqlite3"),
         [Arc::new(antigravity::adapter()) as Arc<dyn ProviderAdapter>],
-        Arc::new(MapInstanceResolver::single(resolved)),
     )
+    .instance_resolver(Arc::new(MapInstanceResolver::single(resolved)))
+    .build_services()
     .unwrap();
     (services, settings, workspace)
 }
@@ -709,8 +711,11 @@ impl ExternalMcpResolver for StaticExternalMcpResolver {
 async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refresh() {
     let dir = tempfile::tempdir().unwrap();
     let exe = copy_agy_fixture(dir.path(), "agy-mcp-quota.js");
-    let (services, settings, workspace) =
-        open_antigravity_services(dir.path(), &exe, "agy-mcp", Vec::new());
+    let data_dir = dir.path().join("data");
+    let workspace = dir.path().join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let (settings, resolved_instance) =
+        make_antigravity_instance(&data_dir, &exe, "agy-mcp", Vec::new());
 
     let stdio_cfg = ExternalMcpServerConfig {
         id: "local-tools".into(),
@@ -765,7 +770,14 @@ async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refres
             },
         ],
     });
-    services.runtime.set_external_mcp_resolver(mcp_resolver);
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("matrix.sqlite3"),
+        [Arc::new(antigravity::adapter()) as Arc<dyn ProviderAdapter>],
+    )
+    .instance_resolver(Arc::new(MapInstanceResolver::single(resolved_instance)))
+    .external_mcp_resolver(mcp_resolver)
+    .build_services()
+    .unwrap();
 
     // 1. Direct external MCP passthrough on `session/new`.
     let thread = create_antigravity_thread(

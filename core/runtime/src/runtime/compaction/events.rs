@@ -1,11 +1,11 @@
 //! Structured compaction `ProviderEvent` projection onto active live turns and `context_usage_pending`.
 
-use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent};
+use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{ThreadChange, TurnStatus},
+    model::ThreadChange,
     runtime::state::{ActiveTurn, State},
     session_ops::CompactionStatus,
 };

@@ -283,10 +283,8 @@ mod entry_tests {
 }
 
 mod shell_tests {
-    use pamu_agent_runtime::{
-        host_contracts::{DesktopSettingsPatch, ProviderPathPatch},
-        model::PermissionMode,
-    };
+    use pamu_agent_runtime::host_contracts::{DesktopSettingsPatch, ProviderPathPatch};
+    use pamu_provider_api::PermissionMode;
 
     #[cfg(windows)]
     use super::super::shell::external_editor::{
@@ -949,7 +947,7 @@ mod ipc_glue_and_state_injection_tests {
 
     use pamu_agent_runtime::{
         AgentRuntime, AttachmentService, CommandFailureCode, ExecutionRoot, ManagedWorktreeService,
-        PullRequestService, RuntimeServices, WorkspaceFilesService,
+        PullRequestService, WorkspaceFilesService,
         attachments::StageAttachmentInput,
         export::{ThreadExportFormat, ThreadExportResult},
         model::{CreateThread, ReconciledTurn},
@@ -1219,10 +1217,11 @@ mod ipc_glue_and_state_injection_tests {
 
         // 1. `shell_startup_recovery`: cold-start reopen after an unclean exit reconciles unfinished turns.
         let (crashed_thread_id, crashed_turn_id) = {
-            let crash_services = RuntimeServices::open(
+            let crash_services = pamu_agent_runtime::RuntimeBuilder::new(
                 &db_path,
                 [Arc::new(StubAdapter::hanging()) as Arc<dyn ProviderAdapter>],
             )
+            .build_services()
             .unwrap();
             assert!(crash_services.runtime.reconciled_turns().is_empty());
             let crashed_thread = crash_services
@@ -1250,10 +1249,11 @@ mod ipc_glue_and_state_injection_tests {
             (crashed_thread.id, turn_id)
         };
 
-        let services = RuntimeServices::open(
+        let services = pamu_agent_runtime::RuntimeBuilder::new(
             &db_path,
             [Arc::new(StubAdapter::failing()) as Arc<dyn ProviderAdapter>],
         )
+        .build_services()
         .unwrap();
         assert_eq!(
             services.runtime.reconciled_turns(),

@@ -7,15 +7,13 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeError, SUBSCRIPTION_BUFFER_CAPACITY,
-    model::{
-        CreateThread, Interaction, InteractionOption, InteractionReply, InteractionRequest,
-        ProviderCapabilities, ProviderDescription, ProviderLaunchSpec, ProviderStatus,
-        ThreadChange, ToolCallStatus, ToolKind, Turn, TurnItem, TurnStatus,
-    },
+    model::{CreateThread, ThreadChange, Turn, TurnItem},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderAdapter,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, ToolCallStatus, ToolKind,
+    TurnStatus,
 };
 use tokio::{
     sync::{broadcast, mpsc},
@@ -173,7 +171,9 @@ async fn complete_turn(output: &mpsc::Sender<ProviderEvent>, turn_id: Uuid, text
 fn runtime_at(path: &Path) -> AgentRuntime {
     let first: Arc<dyn ProviderAdapter> = Arc::new(ReplayAdapter("first"));
     let second: Arc<dyn ProviderAdapter> = Arc::new(ReplayAdapter("second"));
-    AgentRuntime::open(path, [first, second]).unwrap()
+    pamu_agent_runtime::RuntimeBuilder::new(path, [first, second])
+        .build()
+        .unwrap()
 }
 
 async fn send_complete(
@@ -367,7 +367,10 @@ async fn workspace_registration_deduplication_and_relocation() {
     std::fs::write(git_repo.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
     std::fs::create_dir_all(&plain_dir).unwrap();
 
-    let runtime = AgentRuntime::open(&db, [Arc::new(ReplayAdapter("codex")) as _]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [Arc::new(ReplayAdapter("codex")) as _])
+            .build()
+            .unwrap();
 
     let ws_git = runtime.register_workspace(git_repo.clone()).await.unwrap();
     assert!(ws_git.available);
@@ -578,10 +581,11 @@ async fn wait_for_first_turn_completed(runtime: &AgentRuntime, thread_id: Uuid) 
 #[tokio::test]
 async fn subscription_buffer_exact_512_and_513_lag_snapshot_recovery() {
     let folder = tempfile::tempdir().unwrap();
-    let runtime = AgentRuntime::open(
-        &folder.path().join("burst.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("burst.sqlite3"),
         [Arc::new(BurstDeltaAdapter) as _],
     )
+    .build()
     .unwrap();
 
     // Exact boundary: 1 TurnAdded + 1 TurnStarted + (512 - 3) TextDelta + 1 TurnFinished = 512 events.

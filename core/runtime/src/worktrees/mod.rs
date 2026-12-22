@@ -47,9 +47,3 @@ impl Default for WorktreePolicy {
         }
     }
 }
-
-/// Runtime-internal provider supplying active worktree creation summaries to `AgentRuntime::exit_summary`.
-pub(crate) trait WorktreeExitSummaryProvider: Send + Sync {
-    /// Returns summaries of all currently active (`Creating`) managed worktree operations.
-    fn active_worktree_creations(&self) -> Vec<ActiveWorktreeCreationSummary>;
-}

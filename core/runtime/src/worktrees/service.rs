@@ -17,11 +17,12 @@ use crate::{
     error::WorktreeError,
     extensions::{WorkspaceExtensionKind, WorkspaceExtensionTrustStatus},
     git::{GitBinaryPolicy, cli::GitCli},
+    model::{ExitBlockerSource, RuntimeExitSummary},
     workspace::{normalize_identity_key, verify_linked_git_worktree},
 };
 
 use super::{
-    WorktreeExitSummaryProvider, WorktreePolicy,
+    WorktreePolicy,
     bootstrap::{copy_worktree_included_files, discover_worktree_setup_hook},
     creation::{
         ActiveCreationRegistry, CreationCancelHandle, WorktreeAddSpec, allocate_bucket_dir,
@@ -33,9 +34,9 @@ use super::{
     },
     removal_gate::WorktreeRemovalGate,
     types::{
-        ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
-        ManagedWorktreeHealth, ManagedWorktreeInfo, WorktreeCreationPhase,
-        WorktreeCreationProgressEvent, WorktreeCreationRecord, WorktreeSetupHookInfo,
+        CreateManagedWorktreeRequest, CreateManagedWorktreeResult, ManagedWorktreeHealth,
+        ManagedWorktreeInfo, WorktreeCreationPhase, WorktreeCreationProgressEvent,
+        WorktreeCreationRecord, WorktreeSetupHookInfo,
     },
 };
 
@@ -73,21 +74,23 @@ struct AdmittedCreationContext<'a> {
     cancel: &'a CreationCancelHandle,
 }
 
-/// Weak `WorktreeExitSummaryProvider` bridging `AgentRuntime::exit_summary` to `ManagedWorktreeService`
+/// Weak `ExitBlockerSource` bridging `AgentRuntime::exit_summary` to `ManagedWorktreeService`
 /// without creating a strong ownership cycle.
 struct ServiceExitSummaryProvider {
     weak: Weak<ManagedWorktreeInner>,
 }
 
-impl WorktreeExitSummaryProvider for ServiceExitSummaryProvider {
-    /// Returns exit-barrier summaries for all currently active worktree creations.
-    fn active_worktree_creations(&self) -> Vec<ActiveWorktreeCreationSummary> {
+impl ExitBlockerSource for ServiceExitSummaryProvider {
+    /// Appends exit-barrier summaries for all currently active worktree creations.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
         let Some(inner) = self.weak.upgrade() else {
-            return Vec::new();
+            return;
         };
-        inner.creations.active_exit_summaries(&|workspace_id| {
-            inner.runtime.cached_workspace_name_sync(workspace_id)
-        })
+        summary
+            .active_worktree_creations
+            .extend(inner.creations.active_exit_summaries(&|workspace_id| {
+                inner.runtime.cached_workspace_name_sync(workspace_id)
+            }));
     }
 }
 
@@ -116,8 +119,8 @@ impl ManagedWorktreeService {
         }
     }
 
-    /// Returns a weak exit-summary provider reporting active creations to `AgentRuntime::exit_summary`.
-    pub(crate) fn weak_exit_summary_provider(&self) -> Arc<dyn WorktreeExitSummaryProvider> {
+    /// Returns a weak exit-blocker source reporting active creations to `AgentRuntime::exit_summary`.
+    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
         Arc::new(ServiceExitSummaryProvider {
             weak: Arc::downgrade(&self.inner),
         })

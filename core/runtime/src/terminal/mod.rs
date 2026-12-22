@@ -13,7 +13,6 @@ mod shell;
 #[cfg(test)]
 mod tests;
 pub use backpressure::TerminalSubscription;
-pub(crate) use manager::TerminalExitSummaryProvider;
 pub use manager::TerminalManager;
 pub use model::{
     CreateTerminalInput, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINAL_SHELL_CHARS,

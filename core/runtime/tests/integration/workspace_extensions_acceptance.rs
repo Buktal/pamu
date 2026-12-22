@@ -23,14 +23,13 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
+    DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
     DiagnosticSettingsSnapshot, default_worktrees_directory,
     extensions::{
-        ExternalMcpExitSummaryProvider, GetWorkspaceExtensionsRequest,
-        GrantWorkspaceExtensionTrustRequest, McpFailureKind, McpFailureStage, McpServerSource,
-        McpServerStatus, ProbeExternalMcpRequest, RevokeWorkspaceExtensionTrustRequest,
-        StderrRingBuffer, TrustWorkspaceExtensionItem, WorkspaceExtensionKind,
-        WorkspaceExtensionTrustStatus,
+        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpFailureKind,
+        McpFailureStage, McpServerSource, McpServerStatus, ProbeExternalMcpRequest,
+        RevokeWorkspaceExtensionTrustRequest, StderrRingBuffer, TrustWorkspaceExtensionItem,
+        WorkspaceExtensionKind, WorkspaceExtensionTrustStatus,
     },
     model::CreateThread,
 };
@@ -318,7 +317,11 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
     )
     .unwrap();
 
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
+    let mcp_resolver = crate::common::MutableExternalMcpResolver::new_default();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .external_mcp_resolver(mcp_resolver.clone())
+        .build()
+        .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
 
     let snapshot = runtime
@@ -437,7 +440,7 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
             },
         );
     }
-    runtime.set_external_mcp_resolver(Arc::new(TestMcpResolver {
+    mcp_resolver.replace(Arc::new(TestMcpResolver {
         configs,
         hydrated,
         secrets: vec![],
@@ -475,9 +478,15 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
         started.elapsed()
     );
 
-    // 6. Clean shutdown reclaims every spawned stdio child process.
+    // 6. Clean shutdown clears every cached probe state.
     runtime.shutdown().await;
-    assert_eq!(runtime.external_mcp_router().active_mcp_servers(), 0);
+    assert!(
+        runtime
+            .external_mcp_router()
+            .diagnostic_snapshots()
+            .await
+            .is_empty()
+    );
 }
 
 /// Verifies the complete workspace-extensions cross-feature E2E loop from untrusted Git workspace through
@@ -546,7 +555,12 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
     );
 
     let (provider, seen_prompts, seen_policies) = RecordingProvider::new();
-    let runtime = AgentRuntime::open(&db_path, [provider as Arc<dyn ProviderAdapter>]).unwrap();
+    let mcp_resolver = crate::common::MutableExternalMcpResolver::new_default();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [provider as Arc<dyn ProviderAdapter>])
+            .external_mcp_resolver(mcp_resolver.clone())
+            .build()
+            .unwrap();
     let workspace = runtime.register_workspace(repo_dir.clone()).await.unwrap();
 
     // 1. Untrusted workspace: passive discovery finds rule, skill, and untrusted `.mcp.json` (redacted preview!).
@@ -794,7 +808,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             secret_values: vec![secret_env_val.into()],
         },
     );
-    runtime.set_external_mcp_resolver(Arc::new(TestMcpResolver {
+    mcp_resolver.replace(Arc::new(TestMcpResolver {
         configs: vec![ExternalMcpServerConfig {
             id: "broken-env".into(),
             name: "broken-env".into(),

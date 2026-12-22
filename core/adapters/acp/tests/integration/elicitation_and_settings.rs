@@ -5,18 +5,16 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 use pamu_adapter_acp::AcpAdapter;
 use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{
-        CreateThread, Interaction, InteractionReply, PermissionMode, ProviderLaunchSpec,
-        ProviderNotice, QuestionAnswer, ThreadChange, TurnItem, TurnStatus,
-    },
+    model::{CreateThread, ThreadChange, TurnItem},
     session_ops::{CompactThreadRequest, CompactionStatus, ForkThreadRequest, ForkThreadTarget},
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, CompactionTrigger, ExternalMcpAuthConfig,
     ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
     ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
-    HydratedExternalMcpTransport, ProviderAdapter, ProviderDriverConfig, ResolvedExternalMcpServer,
+    HydratedExternalMcpTransport, Interaction, InteractionReply, PermissionMode, ProviderAdapter,
+    ProviderDriverConfig, ProviderLaunchSpec, ProviderNotice, QuestionAnswer,
+    ResolvedExternalMcpServer, TurnStatus,
 };
 use pamu_runtime_testing::{next_change, send_complete};
 use tokio::time::timeout;
@@ -105,7 +103,9 @@ async fn acp_live_and_fork_send_full_client_initialize_capabilities() {
     let record_flag = format!("--record-init={}", record_file.display());
 
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(20);
 
     let thread = runtime
@@ -176,10 +176,11 @@ async fn acp_handles_standard_form_elicitation_and_declines_url_mode() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &database,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let limit = Duration::from_secs(20);
 
@@ -314,7 +315,9 @@ async fn acp_compaction_syncs_thread_model_and_permission_mode_on_fresh_session(
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(20);
 
     let thread = runtime
@@ -441,10 +444,11 @@ async fn acp_explicit_hot_switch_rejection_and_timeout_fail_turn_explicitly() {
         let workspace = folder.path().to_path_buf();
         let database = folder.path().join(format!("runtime-{idx}.sqlite3"));
         join_set.spawn(async move {
-            let runtime = AgentRuntime::open(
+            let runtime = pamu_agent_runtime::RuntimeBuilder::new(
                 &database,
                 [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
             )
+            .build()
             .unwrap();
             let thread = runtime
                 .create_thread(CreateThread {
@@ -488,12 +492,11 @@ async fn acp_emits_visible_notice_for_unsupported_http_and_sse_external_mcp() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &database,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
-    .unwrap();
-    runtime.set_external_mcp_resolver(Arc::new(TestExternalMcpResolver {
+    .external_mcp_resolver(Arc::new(TestExternalMcpResolver {
         configs: vec![
             ExternalMcpServerConfig {
                 id: "m1".into(),
@@ -518,7 +521,9 @@ async fn acp_emits_visible_notice_for_unsupported_http_and_sse_external_mcp() {
                 }),
             },
         ],
-    }));
+    }))
+    .build()
+    .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {

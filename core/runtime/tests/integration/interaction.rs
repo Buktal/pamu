@@ -12,16 +12,11 @@ use std::{
     time::Duration,
 };
 
-use pamu_agent_runtime::{
-    AgentRuntime, INTERRUPT_DEADLINE, RuntimeError,
-    model::{
-        Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderCapabilities,
-        ProviderDescription, ProviderStatus, Question, QuestionAnswer, ThreadChange, TurnStatus,
-    },
-};
+use pamu_agent_runtime::{INTERRUPT_DEADLINE, RuntimeError, model::ThreadChange};
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderAdapter,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    ProviderSession, ProviderStatus, Question, QuestionAnswer, SessionContext, TurnStatus,
 };
 use tokio::{sync::mpsc, time::advance};
 use uuid::Uuid;
@@ -295,10 +290,11 @@ fn summarize_reply(reply: InteractionReply) -> String {
 async fn question_interaction_validates_multi_question_replies_and_duplicate_clicks() {
     let folder = tempfile::tempdir().unwrap();
     let (adapter, _) = InteractionReplayAdapter::new();
-    let runtime = AgentRuntime::open(
-        &folder.path().join("questions.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("questions.sqlite3"),
         [Arc::new(adapter) as _],
     )
+    .build()
     .unwrap();
     let thread = new_thread(&runtime, folder.path(), "interaction-replay").await;
     let mut sub = runtime.subscribe(thread).await.unwrap();
@@ -465,10 +461,11 @@ async fn question_interaction_validates_multi_question_replies_and_duplicate_cli
 async fn snapshot_preserves_fifo_interaction_queue_order() {
     let folder = tempfile::tempdir().unwrap();
     let (adapter, _) = InteractionReplayAdapter::new();
-    let runtime = AgentRuntime::open(
-        &folder.path().join("fifo.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("fifo.sqlite3"),
         [Arc::new(adapter) as _],
     )
+    .build()
     .unwrap();
     let thread = new_thread(&runtime, folder.path(), "interaction-replay").await;
     let mut sub = runtime.subscribe(thread).await.unwrap();
@@ -494,10 +491,11 @@ async fn snapshot_preserves_fifo_interaction_queue_order() {
 async fn interrupt_watchdog_settles_unresponsive_provider_at_deadline() {
     let folder = tempfile::tempdir().unwrap();
     let (adapter, shutdowns) = InteractionReplayAdapter::new();
-    let runtime = AgentRuntime::open(
-        &folder.path().join("watchdog.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("watchdog.sqlite3"),
         [Arc::new(adapter) as _],
     )
+    .build()
     .unwrap();
     let thread = new_thread(&runtime, folder.path(), "interaction-replay").await;
     let mut sub = runtime.subscribe(thread).await.unwrap();

@@ -3,13 +3,14 @@
 //! subagents, queue state, and checkpoints), appends the terminal `TurnItem::ForkNotice` item, and
 //! updates the FTS5 search index inside a single transaction.
 
+use pamu_provider_api::{ProviderAccentColor, TurnStatus};
 use rusqlite::params;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::{RuntimeCoreError, SessionOpsError},
-    model::{ProviderAccentColor, Thread, Turn, TurnItem, TurnStatus},
+    model::{Thread, Turn, TurnItem},
     session_ops::TurnKind,
     storage::{
         Store,
@@ -246,8 +247,7 @@ fn insert_forked_turns_in_tx(
         }
 
         upsert_turn_doc_index(tx, child.id, turn.id, DOC_KIND_PROMPT, &turn.prompt)?;
-        let assistant_text =
-            extract_assistant_text_for_turn(tx, child.id, turn.id, &turn.response)?;
+        let assistant_text = extract_assistant_text_for_turn(tx, child.id, turn.id)?;
         upsert_turn_doc_index(tx, child.id, turn.id, DOC_KIND_ASSISTANT, &assistant_text)?;
     }
     Ok(())

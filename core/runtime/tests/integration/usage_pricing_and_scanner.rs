@@ -12,7 +12,7 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, DEFAULT_PRICING_CATALOG_URL, NewUsageRecordInput, PRICING_CATALOG_MAX_BYTES,
+    DEFAULT_PRICING_CATALOG_URL, NewUsageRecordInput, PRICING_CATALOG_MAX_BYTES,
     usage::{
         MODEL_PRICING_CACHE_FILENAME, PricingCatalogService, PricingResolver, UsageDashboardQuery,
         UsageDateRange, UsageTokenBuckets, parse_models_dev_pricing_json,
@@ -128,7 +128,6 @@ async fn pricing_catalog_syncs_models_dev_atomically_upgrades_history_enforces_c
     })
     .await;
 
-    let runtime = AgentRuntime::open(&db_path, []).expect("open runtime");
     let service = Arc::new(PricingCatalogService::with_config(
         cache_path.clone(),
         url,
@@ -137,7 +136,10 @@ async fn pricing_catalog_syncs_models_dev_atomically_upgrades_history_enforces_c
         60_000,
         Duration::from_secs(5),
     ));
-    runtime.set_pricing_catalog_service(Arc::clone(&service));
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .pricing_catalog_service(Arc::clone(&service))
+        .build()
+        .expect("open runtime");
 
     let now_ms = 1_760_000_000_000_i64;
     // Historical unpriced turn BEFORE catalog sync -> `unknown` (never $0).
@@ -333,7 +335,9 @@ async fn workspace_id_aggregation_and_indexed_timestamp_range_queries() {
     std::fs::create_dir_all(&ws_a_dir).unwrap();
     std::fs::create_dir_all(&ws_b_dir).unwrap();
 
-    let runtime = AgentRuntime::open(&db_path, []).expect("open runtime");
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .expect("open runtime");
     let ws_a = runtime.register_workspace(ws_a_dir).await.unwrap();
     let ws_b = runtime.register_workspace(ws_b_dir).await.unwrap();
 

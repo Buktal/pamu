@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{ProviderCatalogSnapshot, ProviderDescription, ProviderLaunchSpec, ProviderStatus},
+use pamu_agent_runtime::AgentRuntime;
+use pamu_provider_api::{
+    ProviderCatalogSnapshot, ProviderDescription, ProviderLaunchSpec, ProviderStatus,
 };
 use tauri::State;
 

@@ -31,7 +31,7 @@ use crate::{
     workspace::{CanonicalWorkspace, canonicalize_local_workspace},
 };
 
-use super::AgentRuntime;
+use crate::runtime::AgentRuntime;
 
 /// Prefix framing cumulative runtime scan progress around opaque adapter pagination cursors.
 const RUNTIME_SCAN_CURSOR_PREFIX: &str = "pamu:scan:";
@@ -232,7 +232,6 @@ fn build_imported_thread_model(
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
-        imported_from_native: true,
         import_source_provider: Some(resolved.runtime_launch.spec.provider.clone()),
         import_history_truncated: false,
         imported_at: Some(now_ms),
@@ -316,13 +315,13 @@ impl AgentRuntime {
     /// Scans discoverable external native sessions for `request.instance_id` with bounded cursor
     /// pagination (100/page, 500 max total, 30s wall-clock timeout) and enriches every candidate
     /// with dual-table local ownership and live external lock status.
-    pub(in crate::runtime) async fn list_native_sessions_impl(
+    pub async fn list_native_sessions(
         &self,
         request: ListNativeSessionsRequest,
     ) -> Result<ListNativeSessionsResult, RuntimeError> {
         self.ensure_not_shutting_down().await?;
         let (resolved, adapter) = self.resolve_import_instance(&request.instance_id)?;
-        let policy = self.inner.import;
+        let policy = self.inner.options.import;
 
         let (scanned_before, inner_cursor) = decode_runtime_cursor(request.cursor.as_deref());
         let max_total = policy.max_scan_total.max(1);
@@ -404,7 +403,7 @@ impl AgentRuntime {
     /// Serially imports selected external native sessions into Pamu threads while enforcing dual
     /// deduplication, external process lock checks, `import_as_copy` cloning, permission clamping,
     /// and bounded read-only history truncation.
-    pub(in crate::runtime) async fn import_native_sessions_impl(
+    pub async fn import_native_sessions(
         &self,
         request: ImportNativeSessionsRequest,
     ) -> Result<ImportNativeSessionsResult, RuntimeError> {
@@ -483,7 +482,7 @@ impl AgentRuntime {
             item.workspace_path.clone(),
             resolved.runtime_launch.clone(),
         );
-        let lock_status = match timeout(self.inner.import.scan_timeout, lock_future).await {
+        let lock_status = match timeout(self.inner.options.import.scan_timeout, lock_future).await {
             Ok(res) => res.unwrap_or(ExternalSessionLockStatus::Free),
             Err(_) => {
                 return Ok(Some(failed_outcome(
@@ -516,7 +515,7 @@ impl AgentRuntime {
             workspace_path,
             resolved.runtime_launch.clone(),
         );
-        match timeout(self.inner.import.scan_timeout, future).await {
+        match timeout(self.inner.options.import.scan_timeout, future).await {
             Ok(Ok(history)) => Ok(history),
             Ok(Err(op_err)) => {
                 let (code, msg) =
@@ -559,7 +558,7 @@ impl AgentRuntime {
             },
             resolved.runtime_launch.clone(),
         );
-        let cloned = match timeout(self.inner.fork.native_timeout, fork_future).await {
+        let cloned = match timeout(self.inner.options.fork.native_timeout, fork_future).await {
             Ok(Ok(res)) => res,
             Ok(Err(op_err)) => {
                 let (code, msg) =
@@ -679,8 +678,8 @@ impl AgentRuntime {
                         canonical_workspace: target_workspace.canonical_workspace,
                         imported_turns: history.turns,
                         adapter_truncated: history.truncated,
-                        max_turns: self.inner.import.max_import_turns,
-                        max_bytes: self.inner.import.max_import_bytes,
+                        max_turns: self.inner.options.import.max_import_turns,
+                        max_bytes: self.inner.options.import.max_import_bytes,
                     },
                     now_ms,
                 )

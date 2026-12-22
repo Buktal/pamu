@@ -7,14 +7,12 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use pamu_adapter_acp::AcpAdapter;
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{CreateThread, InteractionReply, PermissionMode, ThreadChange, TurnInput, TurnStatus},
-};
+use pamu_agent_runtime::model::{CreateThread, ThreadChange};
 use pamu_provider_api::{
-    AcpAuthMethodKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind, ProviderAdapter,
-    ProviderAuthStatus, ProviderDriverConfig, ProviderLaunchSpec, ProviderStatus,
-    ProviderUnavailableKind, ResolvedProviderLaunch, ResolvedRuntimeContext,
+    AcpAuthMethodKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind, InteractionReply,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderDriverConfig, ProviderLaunchSpec,
+    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, ResolvedRuntimeContext,
+    TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{next_change, send_complete};
 use tempfile::tempdir;
@@ -179,10 +177,11 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
         ..ProviderLaunchSpec::default()
     };
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .expect("open runtime");
     let thread = runtime
         .create_thread(CreateThread {
@@ -301,10 +300,11 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
     runtime.shutdown().await;
     drop(runtime);
 
-    let reopened = AgentRuntime::open(
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .expect("reopen runtime");
     let turn4 = send_complete(&reopened, thread.id, Uuid::new_v4(), "after-restart", limit).await;
     assert_eq!(turn4.status, TurnStatus::Completed, "{:?}", turn4.error);

@@ -8,7 +8,7 @@ use std::{
 
 use pamu_provider_api::{
     CompactionTrigger, PermissionMode, ProviderAdapter, ProviderCommand, ResolvedProviderLaunch,
-    ResolvedRuntimeContext, SessionContext, WorkspaceSessionTrustPolicy,
+    ResolvedRuntimeContext, SessionContext, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{Thread, ThreadChange, TurnStatus},
+    model::{Thread, ThreadChange},
     runtime::{
         connection::{
             ConnectionTask, run_connection, stop_watchdog_after, teardown_provider_connection,
@@ -141,7 +141,8 @@ impl State {
         external_mcp_servers: Vec<pamu_provider_api::ResolvedExternalMcpServer>,
         external_mcp_fingerprint: String,
     ) -> Uuid {
-        let workspace_trust = self.resolve_workspace_trust_policy_with_mcps(
+        let workspace_trust = crate::extensions::resolve_workspace_trust_policy_with_mcps(
+            &self.store,
             record.workspace_id,
             record.execution_root(),
             external_mcp_servers,
@@ -342,7 +343,7 @@ async fn compaction_timeout_watchdog(
             thread_id,
             generation,
             turn_id,
-            inner.compaction.interrupt_watchdog,
+            inner.options.compaction.interrupt_watchdog,
         ));
     }
 }

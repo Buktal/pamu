@@ -6,12 +6,18 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS, ThreadSubscription,
-    model::{CreateThread, ProviderLaunchSpec, ThreadChange, Turn, TurnItem, TurnStatus},
+    AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS,
+    ManagedWorktreeRootsProvider, StaticManagedWorktreeRoots, ThreadSubscription,
+    model::{CreateThread, ThreadChange, Turn, TurnItem},
+};
+use pamu_provider_api::{
+    DefaultExternalMcpResolver, ExternalMcpResolver, ExternalMcpServerConfig, ProviderLaunchSpec,
+    ResolvedExternalMcpServer, TurnStatus,
 };
 use rusqlite::{Connection, params};
 use tokio::time::timeout;
@@ -388,4 +394,81 @@ pub fn clone_template_repo_with_bare_remote(
     };
     fs::write(&config_path, updated).unwrap();
     (bare, work)
+}
+
+/// Test-only dynamic `ManagedWorktreeRootsProvider` supporting mid-test root migration via `replace`.
+pub struct MutableWorktreeRoots {
+    inner: RwLock<StaticManagedWorktreeRoots>,
+}
+
+impl MutableWorktreeRoots {
+    /// Creates a dynamic worktree roots provider initialized with `initial`.
+    pub fn new(initial: StaticManagedWorktreeRoots) -> Arc<Self> {
+        Arc::new(Self {
+            inner: RwLock::new(initial),
+        })
+    }
+
+    /// Replaces the active managed worktree roots snapshot in place.
+    pub fn replace(&self, next: StaticManagedWorktreeRoots) {
+        *self.inner.write().expect("lock poisoned") = next;
+    }
+}
+
+impl ManagedWorktreeRootsProvider for MutableWorktreeRoots {
+    fn managed_worktree_roots(&self) -> Vec<PathBuf> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .managed_worktree_roots()
+    }
+
+    fn active_worktree_root(&self) -> Option<PathBuf> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .active_worktree_root()
+    }
+}
+
+/// Test-only dynamic `ExternalMcpResolver` allowing a test to swap resolver state mid-test.
+pub struct MutableExternalMcpResolver {
+    inner: RwLock<Arc<dyn ExternalMcpResolver>>,
+}
+
+impl MutableExternalMcpResolver {
+    /// Creates a dynamic external MCP resolver initialized with `DefaultExternalMcpResolver`.
+    pub fn new_default() -> Arc<Self> {
+        Arc::new(Self {
+            inner: RwLock::new(Arc::new(DefaultExternalMcpResolver)),
+        })
+    }
+
+    /// Replaces the backing `ExternalMcpResolver` in place.
+    pub fn replace(&self, next: Arc<dyn ExternalMcpResolver>) {
+        *self.inner.write().expect("lock poisoned") = next;
+    }
+}
+
+impl ExternalMcpResolver for MutableExternalMcpResolver {
+    fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+        self.inner.read().expect("lock poisoned").list_configs()
+    }
+
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, pamu_provider_api::ExternalMcpResolveError> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .resolve_for_connection(server_id)
+    }
+
+    fn collect_active_secret_values(&self) -> Vec<String> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .collect_active_secret_values()
+    }
 }

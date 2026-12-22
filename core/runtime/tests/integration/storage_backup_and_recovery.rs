@@ -22,7 +22,8 @@ use tempfile::tempdir;
 
 /// Seeds a valid current-version database by opening `AgentRuntime` once and closing it.
 fn seed_current_database(path: &Path) {
-    let rt = pamu_agent_runtime::AgentRuntime::open(path, std::iter::empty())
+    let rt = pamu_agent_runtime::RuntimeBuilder::new(path, std::iter::empty())
+        .build()
         .expect("open fresh runtime");
     drop(rt);
 }
@@ -122,7 +123,9 @@ async fn snapshot_export_preserves_owned_data_and_accepts_external_destinations(
     fs::create_dir_all(&data_dir).unwrap();
     fs::create_dir_all(root.path().join("external")).unwrap();
     let database = data_dir.join("agent.sqlite3");
-    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [])
+        .build()
+        .unwrap();
     fs::write(data_dir.join("settings.json"), b"retained settings").unwrap();
     fs::write(data_dir.join("secrets.enc"), b"retained credentials").unwrap();
     for target in [
@@ -168,8 +171,9 @@ async fn snapshot_export_preserves_owned_data_and_accepts_external_destinations(
 async fn snapshot_export_rejects_shutdown_and_released_handles() {
     let data = tempdir().unwrap();
     let exports = tempdir().unwrap();
-    let runtime =
-        pamu_agent_runtime::AgentRuntime::open(&data.path().join("agent.sqlite3"), []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(data.path().join("agent.sqlite3"), [])
+        .build()
+        .unwrap();
     let target = exports.path().join("snapshot.sqlite3");
     runtime.shutdown().await;
     let error = runtime.export_database_snapshot(&target).await.unwrap_err();
@@ -204,8 +208,9 @@ async fn snapshot_export_rejects_directory_aliases_into_owned_data() {
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink(&data_dir, &alias).unwrap();
-    let runtime =
-        pamu_agent_runtime::AgentRuntime::open(&data_dir.join("agent.sqlite3"), []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(data_dir.join("agent.sqlite3"), [])
+        .build()
+        .unwrap();
     fs::write(data_dir.join("settings.json"), b"retained settings").unwrap();
     assert!(
         runtime
@@ -230,7 +235,8 @@ fn startup_rejects_a_populated_unversioned_database_without_modifying_it() {
         connection.execute_batch("CREATE TABLE retained_data(value TEXT); INSERT INTO retained_data VALUES ('retained');").unwrap();
     }
     let original = fs::read(&database).unwrap();
-    let error = pamu_agent_runtime::AgentRuntime::open(&database, std::iter::empty())
+    let error = pamu_agent_runtime::RuntimeBuilder::new(&database, std::iter::empty())
+        .build()
         .err()
         .expect("an unversioned populated database must not acquire new baseline tables");
     assert_eq!(error.code(), CommandFailureCode::CorruptDatabase);
@@ -251,7 +257,8 @@ fn startup_rejects_an_incomplete_baseline_without_modifying_it() {
             .unwrap();
     }
     let original = fs::read(&database).unwrap();
-    let error = pamu_agent_runtime::AgentRuntime::open(&database, std::iter::empty())
+    let error = pamu_agent_runtime::RuntimeBuilder::new(&database, std::iter::empty())
+        .build()
         .err()
         .expect("a current version alone cannot validate an incomplete database");
     assert_eq!(error.code(), CommandFailureCode::CorruptDatabase);
@@ -360,7 +367,9 @@ async fn prepared_restore_owns_its_snapshot_until_cold_replacement() {
     seed_current_database(&database_path);
     let workspace_path = dir.path().join("snapshot-workspace");
     fs::create_dir_all(&workspace_path).unwrap();
-    let source = pamu_agent_runtime::AgentRuntime::open(&source_path, std::iter::empty()).unwrap();
+    let source = pamu_agent_runtime::RuntimeBuilder::new(&source_path, std::iter::empty())
+        .build()
+        .unwrap();
     let workspace = source.register_workspace(workspace_path).await.unwrap();
     source.shutdown().await;
     source.release_storage_handles().await.unwrap();
@@ -372,8 +381,9 @@ async fn prepared_restore_owns_its_snapshot_until_cold_replacement() {
         .commit()
         .expect("prepared snapshot must own the restore input");
     assert!(outcome.quarantined_original.unwrap().is_file());
-    let restored =
-        pamu_agent_runtime::AgentRuntime::open(&database_path, std::iter::empty()).unwrap();
+    let restored = pamu_agent_runtime::RuntimeBuilder::new(&database_path, std::iter::empty())
+        .build()
+        .unwrap();
     let workspaces = restored.workspaces().await.unwrap();
     assert_eq!(workspaces.len(), 1);
     assert_eq!(workspaces[0].id, workspace.id);
@@ -492,7 +502,8 @@ fn startup_classifies_higher_version_corrupt_and_locked_databases() {
         conn.pragma_update(None, "user_version", 999)
             .expect("set future version");
     }
-    let err = pamu_agent_runtime::AgentRuntime::open(&higher_path, std::iter::empty())
+    let err = pamu_agent_runtime::RuntimeBuilder::new(&higher_path, std::iter::empty())
+        .build()
         .err()
         .expect("future version rejected");
     assert_eq!(err.code(), CommandFailureCode::UnsupportedDataVersion);
@@ -507,7 +518,8 @@ fn startup_classifies_higher_version_corrupt_and_locked_databases() {
     // 2. CorruptDatabase (garbage bytes)
     let corrupt_path = dir.path().join("corrupt.sqlite3");
     fs::write(&corrupt_path, b"not-a-valid-sqlite-database-at-all").expect("write garbage");
-    let err = pamu_agent_runtime::AgentRuntime::open(&corrupt_path, std::iter::empty())
+    let err = pamu_agent_runtime::RuntimeBuilder::new(&corrupt_path, std::iter::empty())
+        .build()
         .err()
         .expect("corrupt db rejected");
     assert_eq!(err.code(), CommandFailureCode::CorruptDatabase);
@@ -643,7 +655,8 @@ fn restore_validation_and_cold_replacement_quarantine_original_and_preserve_sett
         .expect("cold replace from snapshot");
     assert!(outcome.pre_restore_backup.is_some());
     assert!(outcome.quarantined_original.is_some());
-    let reopened = pamu_agent_runtime::AgentRuntime::open(&db_path, std::iter::empty())
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(&db_path, std::iter::empty())
+        .build()
         .expect("reopen restored db");
     drop(reopened);
 }
@@ -658,7 +671,9 @@ async fn concurrent_wal_reads_succeed_during_active_write_lock_and_release_frees
     fs::create_dir_all(&ws2).unwrap();
 
     let runtime = std::sync::Arc::new(
-        pamu_agent_runtime::AgentRuntime::open(&db_path, std::iter::empty()).expect("open runtime"),
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, std::iter::empty())
+            .build()
+            .expect("open runtime"),
     );
     let first = runtime.register_workspace(ws1).await.expect("register ws1");
 

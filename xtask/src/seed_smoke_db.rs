@@ -11,13 +11,13 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CURRENT_SCHEMA_VERSION,
-    model::{CreateThread, ProviderLaunchSpec, ThreadChange, TurnStatus, UpsertComposerDraftInput},
+    CURRENT_SCHEMA_VERSION, RuntimeBuilder,
+    model::{CreateThread, ThreadChange, UpsertComposerDraftInput},
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderSession,
-    ProviderStatus, ResolvedProviderLaunch, SessionContext,
+    ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+    ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
 };
 use rusqlite::Connection;
 use tokio::sync::mpsc;
@@ -139,7 +139,8 @@ async fn populate_via_agent_runtime(
     workspace_dir: &Path,
 ) -> Result<(), String> {
     let adapters: Vec<Arc<dyn ProviderAdapter>> = vec![Arc::new(SmokeSeedAdapter)];
-    let runtime = AgentRuntime::open(output_path, adapters)
+    let runtime = RuntimeBuilder::new(output_path, adapters)
+        .build()
         .map_err(|err| format!("Failed to open AgentRuntime for smoke seeding: {err}"))?;
 
     let seed_result = async {

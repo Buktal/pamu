@@ -98,18 +98,23 @@ fn export_snapshot_rejects_nonexistent_dotdot_symlink_into_data_dir() {
 
 use std::{collections::HashMap, path::PathBuf};
 
+use pamu_provider_api::{
+    ExecutionPlan, InteractionRequest, PermissionMode, PlanStep, PlanStepStatus,
+    ProviderLaunchSpec, ToolCallStatus, ToolKind, TurnStatus,
+};
 use rusqlite::OptionalExtension;
 
-use super::{workspaces::MAX_WORKSPACES, *};
+use super::{
+    drafts::store::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
+    search_types::ThreadSearchHit,
+    workspaces::MAX_WORKSPACES,
+    *,
+};
 
 /// SQLite `PRAGMA auto_vacuum` numeric value representing `INCREMENTAL` mode.
 const SQLITE_AUTO_VACUUM_INCREMENTAL: i64 = 2;
 use crate::{
-    model::{
-        ExecutionPlan, InteractionRequest, PermissionMode, PlanStep, PlanStepStatus,
-        ProviderLaunchSpec, Thread, ThreadSnapshot, ToolCallStatus, ToolKind, Turn, TurnItem,
-        TurnItemDetail, TurnStatus,
-    },
+    model::{Thread, ThreadSnapshot, Turn, TurnItem, TurnItemDetail},
     turn::terminal::{
         MAX_SNAPSHOT_PREVIEW_BYTES, MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES,
     },
@@ -145,7 +150,6 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
-        imported_from_native: false,
         import_source_provider: None,
         import_history_truncated: false,
         imported_at: None,
@@ -385,7 +389,6 @@ fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -537,7 +540,6 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "All green",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -1984,7 +1986,6 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
                 thread.id,
                 &TurnCheckpoint {
                     turn_id,
-                    response: "",
                     status: TurnStatus::Running,
                     error: None,
                     failure: None,
@@ -2165,7 +2166,6 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -2406,7 +2406,6 @@ fn snapshot_page_skips_stale_live_turn_when_db_advanced_or_terminal() {
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "persisted final reply",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -2513,7 +2512,6 @@ fn search_assistant_bodies_isolated_by_thread_id() {
                 thread.id,
                 &TurnCheckpoint {
                     turn_id,
-                    response: body,
                     status: TurnStatus::Completed,
                     error: None,
                     failure: None,

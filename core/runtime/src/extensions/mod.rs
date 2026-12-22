@@ -2,10 +2,12 @@
 //! & overrides, external MCP status/probe contracts, declaration digests, and resolver-backed scrubbing.
 
 mod contracts;
+mod coordinator;
 mod digest;
 pub mod mcp_router;
 mod project_trust;
 pub mod rules;
+mod session_mcp;
 pub mod skills;
 pub mod workspace_mcp;
 
@@ -13,7 +15,7 @@ pub mod workspace_mcp;
 mod tests;
 
 pub use contracts::{
-    ExtensionDiscoveryDiagnostic, ExternalMcpExitSummaryProvider, GetWorkspaceExtensionsRequest,
+    ExtensionDiscoveryDiagnostic, GetWorkspaceExtensionsRequest,
     GrantWorkspaceExtensionTrustRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
     McpConflictState, McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpProbeResult,
     McpServerSource, McpServerState, McpServerStatus, McpToolSummary,
@@ -24,6 +26,7 @@ pub use contracts::{
     WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
     WorkspaceExtensionsSnapshot, WorkspaceNativeConfigNotice,
 };
+pub use coordinator::{ExtensionsCoordinator, MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES};
 pub use digest::{
     compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };
@@ -42,6 +45,7 @@ pub use mcp_router::{
 };
 pub use project_trust::{compute_workspace_project_config_digest, discover_native_config_notices};
 pub use rules::{DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules};
+pub(crate) use session_mcp::{PreparedSessionMcps, resolve_workspace_trust_policy_with_mcps};
 pub use skills::{
     DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, append_provider_native_skills_bounded,
     discover_skills,

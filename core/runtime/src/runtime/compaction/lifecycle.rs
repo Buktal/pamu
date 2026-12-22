@@ -3,12 +3,13 @@
 
 use std::collections::VecDeque;
 
-use pamu_provider_api::TurnInput;
+use pamu_provider_api::{TurnInput, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{Thread, ThreadChange, Turn, TurnItem, TurnStatus},
+    host_contracts::ThreadActivityStatus,
+    model::{Thread, ThreadChange, Turn, TurnItem},
     runtime::state::State,
     session_ops::{ActiveCompactionSummary, CompactionStatus, TurnKind},
     storage::{INTERRUPTED_UNSTARTED_BY_EXIT_REASON, TurnCheckpoint},
@@ -65,7 +66,6 @@ impl State {
         let items = vec![(0_i64, item)];
         let checkpoint = TurnCheckpoint {
             turn_id: compaction_turn_id,
-            response: "",
             status: TurnStatus::Interrupted,
             error: reason.as_deref(),
             failure: None,
@@ -79,7 +79,7 @@ impl State {
         self.emit_thread_settled_or_running(
             thread_id,
             Some(compaction_turn_id),
-            crate::ThreadActivityStatus::Interrupted,
+            ThreadActivityStatus::Interrupted,
             Some(now_ms),
         );
         Ok(())
@@ -189,7 +189,7 @@ impl State {
             thread_id,
             crate::runtime::activity::WorkspaceHint::Known(record.workspace_id),
             Some(turn_id),
-            crate::ThreadActivityStatus::Running,
+            ThreadActivityStatus::Running,
             None,
         );
         Ok(())
@@ -221,7 +221,6 @@ impl State {
         )?;
         let checkpoint = TurnCheckpoint {
             turn_id,
-            response: "",
             status: TurnStatus::Interrupted,
             error: None,
             failure: None,
@@ -235,7 +234,7 @@ impl State {
         self.emit_thread_settled_or_running(
             thread_id,
             Some(turn_id),
-            crate::ThreadActivityStatus::Interrupted,
+            ThreadActivityStatus::Interrupted,
             Some(now_ms),
         );
         Ok(true)

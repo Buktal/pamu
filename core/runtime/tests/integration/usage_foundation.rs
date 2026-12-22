@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pamu_agent_runtime::{
     AgentRuntime, NewUsageRecordInput, RuntimeOptions,
-    model::{CreateThread, ProviderLaunchSpec},
+    model::CreateThread,
     usage::{
         PricingResolver, ResolvedRecordCost, UsageDashboardQuery, UsageDateRange, UsagePolicy,
         UsageTokenBuckets,
@@ -14,7 +14,7 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     CostConfidence, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-    ProviderFuture, ProviderSession, ProviderStatus, SessionContext,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext,
 };
 use tempfile::tempdir;
 use uuid::Uuid;
@@ -113,13 +113,25 @@ fn open_runtime(
     std::path::PathBuf,
     std::path::PathBuf,
 ) {
+    open_runtime_with_pricing(usage, None)
+}
+
+fn open_runtime_with_pricing(
+    usage: UsagePolicy,
+    pricing: Option<Arc<dyn PricingResolver>>,
+) -> (
+    tempfile::TempDir,
+    AgentRuntime,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
     let dir = tempdir().expect("tempdir");
     let ws1 = dir.path().join("workspace-1");
     let ws2 = dir.path().join("workspace-2");
     std::fs::create_dir_all(&ws1).expect("create workspace 1");
     std::fs::create_dir_all(&ws2).expect("create workspace 2");
     let db_path = dir.path().join("agent.sqlite3");
-    let runtime = AgentRuntime::open_with_options(
+    let mut builder = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             Arc::new(StubProvider::new("claude", "Claude Code"))
@@ -127,19 +139,24 @@ fn open_runtime(
             Arc::new(StubProvider::new("codex", "Codex"))
                 as Arc<dyn pamu_provider_api::ProviderAdapter>,
         ],
-        RuntimeOptions {
-            usage,
-            ..RuntimeOptions::default()
-        },
     )
-    .expect("open runtime");
+    .runtime_options(RuntimeOptions {
+        usage,
+        ..RuntimeOptions::default()
+    });
+    if let Some(resolver) = pricing {
+        builder = builder.pricing_resolver(resolver);
+    }
+    let runtime = builder.build().expect("open runtime");
     (dir, runtime, ws1, ws2)
 }
 
 #[tokio::test]
 async fn idempotent_turn_dedup_workspace_filter_and_cross_view_reconciliation() {
-    let (_dir, runtime, ws1, ws2) = open_runtime(UsagePolicy::default());
-    runtime.set_pricing_resolver(Arc::new(StaticPricingResolver));
+    let (_dir, runtime, ws1, ws2) = open_runtime_with_pricing(
+        UsagePolicy::default(),
+        Some(Arc::new(StaticPricingResolver)),
+    );
 
     let thread1 = runtime
         .create_thread(CreateThread {
@@ -402,8 +419,8 @@ async fn midnight_aligned_rollup_conserves_exact_nanodollars_and_workspace_scope
         raw_max_rows: 3,
         thread_ranking_limit: 100,
     };
-    let (_dir, runtime, ws1, _) = open_runtime(policy);
-    runtime.set_pricing_resolver(Arc::new(StaticPricingResolver));
+    let (_dir, runtime, ws1, _) =
+        open_runtime_with_pricing(policy, Some(Arc::new(StaticPricingResolver)));
     let workspace = runtime.register_workspace(ws1).await.expect("register ws");
 
     let day_ms = 86_400_000_i64;
@@ -586,11 +603,12 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
     let ws_dir = dir.path().join("ws");
     std::fs::create_dir_all(&ws_dir).unwrap();
 
-    let runtime = AgentRuntime::open_with_options(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
         [Arc::new(QuotaStubProvider) as Arc<dyn ProviderAdapter>],
-        RuntimeOptions::default(),
     )
+    .runtime_options(RuntimeOptions::default())
+    .build()
     .unwrap();
 
     // Subscribe before probe so we verify live broadcast delivery too.
@@ -678,11 +696,12 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
     drop(sub);
     drop(runtime);
 
-    let reopened = AgentRuntime::open_with_options(
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
         [Arc::new(QuotaStubProvider) as Arc<dyn ProviderAdapter>],
-        RuntimeOptions::default(),
     )
+    .runtime_options(RuntimeOptions::default())
+    .build()
     .unwrap();
     let restored = reopened.get_runtime_status().await.unwrap();
     assert_eq!(restored.instances[0].quota_windows.len(), 2);
@@ -699,7 +718,9 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
 fn usage_queries_hit_btree_indexes_without_full_table_scan() {
     let dir = tempdir().expect("tempdir");
     let db = dir.path().join("agent.sqlite3");
-    let _rt = AgentRuntime::open(&db, std::iter::empty()).expect("open runtime");
+    let _rt = pamu_agent_runtime::RuntimeBuilder::new(&db, std::iter::empty())
+        .build()
+        .expect("open runtime");
     let conn = rusqlite::Connection::open(&db).expect("open sqlite");
 
     let queries = [
@@ -760,19 +781,17 @@ async fn relocate_workspace_merges_usage_daily_rollups_into_surviving_workspace(
     std::fs::create_dir_all(&ws_a_dir).unwrap();
     std::fs::create_dir_all(&ws_b_dir).unwrap();
 
-    let runtime = AgentRuntime::open_with_options(
-        &db,
-        std::iter::empty(),
-        RuntimeOptions {
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, std::iter::empty())
+        .runtime_options(RuntimeOptions {
             usage: UsagePolicy {
                 raw_retention_days: 1,
                 raw_max_rows: 100,
                 ..UsagePolicy::default()
             },
             ..RuntimeOptions::default()
-        },
-    )
-    .expect("open runtime");
+        })
+        .build()
+        .expect("open runtime");
     let ws_a = runtime.register_workspace(ws_a_dir).await.unwrap();
     let ws_b = runtime.register_workspace(ws_b_dir.clone()).await.unwrap();
 

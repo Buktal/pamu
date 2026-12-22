@@ -11,16 +11,14 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime,
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, ThreadChange, TurnItem,
-        TurnStatus,
-    },
+    model::{CreateThread, ThreadChange, TurnItem},
 };
 use pamu_provider_api::{
-    Interaction, InteractionOption, InteractionRequest, ProviderAdapter, ProviderCommand,
-    ProviderEvent, ProviderFuture, ProviderSession, SessionContext, SubagentItemDelta,
-    SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus, TurnInput,
+    Interaction, InteractionOption, InteractionRequest, PermissionMode, ProviderAdapter,
+    ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext,
+    SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus,
+    TurnInput, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -199,10 +197,11 @@ async fn subagent_eight_state_lifecycle_idle_reuse_bubbled_approval_and_cancel()
     std::fs::create_dir_all(&workspace).unwrap();
 
     let adapter = Arc::new(SubagentMockAdapter::new("mock-sub", true));
-    let runtime = AgentRuntime::open(
-        &temp.path().join("db.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("db.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread_id = create_test_thread(&runtime, workspace, "mock-sub").await;
     let mut sub = runtime.subscribe(thread_id).await.unwrap().events;
@@ -492,10 +491,11 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
     std::fs::create_dir_all(&workspace).unwrap();
 
     let adapter = Arc::new(SubagentMockAdapter::new("mock-keepalive", true));
-    let runtime = AgentRuntime::open(
-        &temp.path().join("db.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("db.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread_id = create_test_thread(&runtime, workspace, "mock-keepalive").await;
 
@@ -676,8 +676,12 @@ async fn subagent_summary_truncates_large_previews_and_reconciles_on_restart() {
     let db_path = temp.path().join("bounds.sqlite3");
 
     let adapter = Arc::new(SubagentMockAdapter::new("mock-bounds", false));
-    let runtime =
-        AgentRuntime::open(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [adapter.clone() as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .unwrap();
     let thread_id = create_test_thread(&runtime, workspace, "mock-bounds").await;
 
     let turn_id = Uuid::new_v4();
@@ -738,10 +742,11 @@ async fn subagent_summary_truncates_large_previews_and_reconciles_on_restart() {
 
     // Drop runtime without clean turn finish and reopen SQLite -> crash reconciliation settles sa-crash -> Interrupted.
     drop(runtime);
-    let reopened = AgentRuntime::open(
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(SubagentMockAdapter::new("mock-bounds", false)) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let after_restart = reopened.snapshot(thread_id).await.unwrap();
     let crash_card = after_restart
@@ -769,10 +774,11 @@ async fn individual_subagent_cancel_dispatches_cancel_command_and_converges_with
     std::fs::create_dir_all(&workspace).unwrap();
 
     let adapter = Arc::new(SubagentMockAdapter::new("mock-cancel-ok", true));
-    let runtime = AgentRuntime::open(
-        &temp.path().join("db.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("db.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread_id = create_test_thread(&runtime, workspace, "mock-cancel-ok").await;
 
@@ -953,13 +959,14 @@ async fn individual_subagent_cancel_rejects_unsupported_provider_and_non_cancell
     // Case 1: Provider declares `subagent_cancel: false`.
     let unsupported_adapter = Arc::new(SubagentMockAdapter::new("mock-no-cancel", false));
     let cancellable_adapter = Arc::new(SubagentMockAdapter::new("mock-mixed-cancel", true));
-    let runtime = AgentRuntime::open(
-        &temp.path().join("db.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("db.sqlite3"),
         [
             unsupported_adapter.clone() as Arc<dyn ProviderAdapter>,
             cancellable_adapter.clone() as Arc<dyn ProviderAdapter>,
         ],
     )
+    .build()
     .unwrap();
 
     let t1 = create_test_thread(&runtime, ws1, "mock-no-cancel").await;

@@ -24,14 +24,11 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, CompactionPolicy, RuntimeOptions, RuntimeServices,
+    AgentRuntime, CommandFailureCode, CompactionPolicy, RuntimeOptions,
     checkpoints::{
         CheckpointRestoreScope, PreviewCheckpointRestoreRequest, RestoreCheckpointRequest,
     },
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnItem, TurnStatus,
-    },
+    model::{CreateThread, TurnItem},
     session_ops::{
         CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffStatus,
         ContextHandoffStrategy, ForkThreadRequest, ForkThreadTarget, ImportNativeSessionItem,
@@ -43,9 +40,11 @@ use pamu_provider_api::{
     CompactionTrigger, ContextUsage, ForkNativeSessionRequest, ForkNativeSessionResult,
     ImportedTurnRecord, Interaction, InteractionOption, InteractionReply, InteractionRequest,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
-    NativeSessionSummary, ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture,
-    ProviderInstanceResolver, ProviderSession, ResolvedProviderInstance, SessionContext,
-    SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus, TurnInput,
+    NativeSessionSummary, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ResolvedProviderInstance, SessionContext, SubagentLifecycleUpdate, SubagentOrigin,
+    SubagentStatus, TurnInput, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -580,14 +579,15 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let services = RuntimeServices::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build_services()
     .unwrap();
     let runtime = services.runtime.clone();
     let checkpoints = services.checkpoints.clone();
@@ -620,7 +620,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     assert_eq!(imported.imported_count, 1);
     assert!(imported.outcomes[0].permission_clamped);
     let thread = imported.outcomes[0].thread.clone().unwrap();
-    assert!(thread.imported_from_native);
+    assert!(thread.imported_at.is_some());
     assert_eq!(thread.import_source_provider.as_deref(), Some("claude"));
     assert_eq!(thread.permission_mode, PermissionMode::Ask);
     assert_eq!(thread.native_session.as_deref(), Some("ext-claude-1"));
@@ -880,18 +880,19 @@ async fn session_ops_compaction_boundary_matrix() {
     let resolver = Arc::new(AcceptanceResolver::new());
     resolver.add("inst-1", "claude", "Inst 1");
 
-    let runtime = AgentRuntime::open_with_options_and_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [claude.clone() as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            compaction: CompactionPolicy {
-                timeout: Duration::from_millis(120),
-                interrupt_watchdog: Duration::from_millis(80),
-            },
-            ..RuntimeOptions::default()
-        },
-        resolver,
     )
+    .runtime_options(RuntimeOptions {
+        compaction: CompactionPolicy {
+            timeout: Duration::from_millis(120),
+            interrupt_watchdog: Duration::from_millis(80),
+        },
+        ..RuntimeOptions::default()
+    })
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime

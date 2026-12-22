@@ -26,7 +26,6 @@ pub use checks::{
 };
 pub(crate) use delivery_registry::{
     ActiveGitDeliveryEntry, ActiveGitDeliveryGuard, ActiveGitDeliveryRegistry,
-    GitDeliveryExitSummaryProvider,
 };
 pub use github_cli::{
     GhAuthAccount, GhAuthStatus, GhBinaryPolicy, GhCliRunner, GhCommandOutput,

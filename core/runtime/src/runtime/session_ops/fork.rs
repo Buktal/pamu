@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_provider_api::{
     ForkNativeSessionRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
-    ProviderLaunchSpec, ResolvedProviderInstance, WorkspaceBinding,
+    ProviderLaunchSpec, ResolvedProviderInstance, TurnStatus, WorkspaceBinding,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     error::{RuntimeCoreError, SessionOpsError},
-    model::{Thread, Turn, TurnItem, TurnStatus},
+    model::{Thread, Turn, TurnItem},
     session_ops::{
         ForkThreadRequest, ForkThreadResult, ForkThreadTarget, THREAD_FORK_NATIVE_TIMEOUT_MS,
         TurnKind,
@@ -23,7 +23,7 @@ use crate::{
     support::now_epoch_millis,
 };
 
-use super::AgentRuntime;
+use crate::runtime::AgentRuntime;
 
 /// Configurable timeout policy governing native provider session fork calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,7 +281,6 @@ fn build_forked_child_records(
         forked_from_thread_id: Some(plan.source_thread.id),
         forked_from_turn_id: plan.source_turn_id,
         forked_from_turn_ordinal: plan.source_turn_ordinal,
-        imported_from_native: false,
         import_source_provider: None,
         import_history_truncated: false,
         imported_at: None,
@@ -435,7 +434,8 @@ impl AgentRuntime {
         let fork_future = plan
             .target_adapter
             .fork_native_session(native_request, plan.target_instance.runtime_launch.clone());
-        let native_result = match timeout(self.inner.fork.native_timeout, fork_future).await {
+        let native_result = match timeout(self.inner.options.fork.native_timeout, fork_future).await
+        {
             Ok(Ok(res)) => res,
             Ok(Err(op_err)) => {
                 return Err(map_native_fork_error(
@@ -448,7 +448,7 @@ impl AgentRuntime {
                 return Err(RuntimeError::SessionOps(SessionOpsError::ForkTimeout(
                     format!(
                         "原生会话分叉超过 {} 秒上限",
-                        self.inner.fork.native_timeout.as_secs().max(1)
+                        self.inner.options.fork.native_timeout.as_secs().max(1)
                     ),
                 )));
             }
@@ -510,7 +510,7 @@ impl AgentRuntime {
 
     /// Directly executes a `CurrentRoot` thread fork on `AgentRuntime` (callers requesting
     /// `ForkThreadTarget::NewWorktree` must route through `ManagedWorktreeService::fork_thread`).
-    pub(in crate::runtime) async fn fork_thread_impl(
+    pub async fn fork_thread(
         &self,
         request: ForkThreadRequest,
     ) -> Result<ForkThreadResult, RuntimeError> {

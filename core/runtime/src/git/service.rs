@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     GitError, RuntimeError,
-    model::{ActiveLocalGitWriteSummary, LocalGitWriteKind},
+    model::{ActiveLocalGitWriteSummary, ExitBlockerSource, LocalGitWriteKind, RuntimeExitSummary},
     pull_requests::{
         ActiveGitDeliveryRegistry, GitPushBranchRequest, GitPushBranchResult, GitPushPreview,
         GitPushPreviewRequest,
@@ -28,8 +28,7 @@ use super::{
     cli::{GitBinaryPolicy, GitCli},
     commit, diff,
     lease::{
-        ActiveLocalGitWriteGuard, ExternalWriteLeaseGuard, GitWriteLeaseGate,
-        LocalGitWriteExitSummaryProvider, NoopWriteLeaseGate,
+        ActiveLocalGitWriteGuard, ExternalWriteLeaseGuard, GitWriteLeaseGate, NoopWriteLeaseGate,
     },
     remote,
     remote_push::{self, GitPushBounds, PushInvalidationTargets},
@@ -59,11 +58,11 @@ fn task_failed(task: &'static str) -> RuntimeError {
 /// Weak adapter bridging `GitService` into `AgentRuntime` without forming an ownership cycle.
 struct WeakLocalGitWriteExitProvider(Weak<GitServiceInner>);
 
-impl LocalGitWriteExitSummaryProvider for WeakLocalGitWriteExitProvider {
-    /// Returns a deterministically sorted snapshot of in-flight local Git writes.
-    fn active_local_git_writes(&self) -> Vec<ActiveLocalGitWriteSummary> {
+impl ExitBlockerSource for WeakLocalGitWriteExitProvider {
+    /// Appends a deterministically sorted snapshot of in-flight local Git writes.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
         let Some(inner) = self.0.upgrade() else {
-            return Vec::new();
+            return;
         };
         let mut items: Vec<_> = inner
             .active_writes
@@ -73,7 +72,7 @@ impl LocalGitWriteExitSummaryProvider for WeakLocalGitWriteExitProvider {
             .cloned()
             .collect();
         items.sort_by(|a, b| a.operation_id.cmp(&b.operation_id));
-        items
+        summary.active_local_git_writes.extend(items);
     }
 }
 
@@ -333,8 +332,8 @@ impl GitService {
         .await
     }
 
-    /// Returns a weak exit summary provider exposing in-flight local Git writes without retaining a cycle.
-    pub(crate) fn weak_exit_summary_provider(&self) -> Arc<dyn LocalGitWriteExitSummaryProvider> {
+    /// Returns a weak exit-blocker source exposing in-flight local Git writes without retaining a cycle.
+    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
         Arc::new(WeakLocalGitWriteExitProvider(Arc::downgrade(&self.inner)))
     }
 

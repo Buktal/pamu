@@ -9,16 +9,13 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode,
-    diagnostics::stage,
-    model::{
-        CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES,
-        ProviderDriverConfig, ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec,
-        ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext,
-        UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_instance_id,
-        validate_provider_instance_config,
-    },
+use pamu_agent_runtime::{AgentRuntime, CommandFailureCode, diagnostics::stage};
+use pamu_provider_api::{
+    CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES,
+    ProviderDriverConfig, ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec,
+    ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext,
+    UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_instance_id,
+    validate_provider_instance_config,
 };
 use tauri::Manager;
 

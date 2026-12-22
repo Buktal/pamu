@@ -39,7 +39,7 @@ describe("Data and storage", () => {
   });
 
   test("restores the selected path only after confirmation and stays locked until restart", async () => {
-    const summary = createExitSummary({ activeMcpServers: 3 });
+    const summary = createExitSummary();
     const requests: unknown[] = [];
     installTestTransports({
       shell: {

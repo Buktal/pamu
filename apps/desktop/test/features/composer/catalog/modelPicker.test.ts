@@ -169,7 +169,6 @@ describe("per-thread model & effort isolation and catalog client transport", () 
             forkedFromThreadId: null,
             forkedFromTurnId: null,
             forkedFromTurnOrdinal: null,
-            importedFromNative: false,
             importSourceProvider: null,
             importHistoryTruncated: false,
             importedAt: null,

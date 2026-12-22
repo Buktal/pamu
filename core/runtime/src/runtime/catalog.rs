@@ -21,12 +21,14 @@ use pamu_provider_api::{
 
 use crate::{
     RuntimeError,
-    extensions::{DiscoveredSkills, append_provider_native_skills_bounded},
     support::now_epoch_millis,
     workspace::{canonicalize_local_workspace, identity_key_for_stored_path},
 };
 
 use super::AgentRuntime;
+
+/// Maximum number of provider-instance catalog buckets retained in memory simultaneously.
+pub const MAX_CATALOG_PROVIDER_BUCKETS: usize = MAX_PROVIDER_INSTANCES;
 
 /// Maximum number of workspace catalogs retained in memory per provider instance.
 pub const MAX_CATALOG_WORKSPACES_PER_PROVIDER: usize = 16;
@@ -37,14 +39,16 @@ pub const DEFAULT_CATALOG_TTL: Duration = Duration::from_secs(5 * 60);
 /// Configurable cache bounds for `ProviderCatalogCache`, injectable via `RuntimeOptions` in tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CatalogCachePolicy {
+    pub max_provider_buckets: usize,
     pub max_workspaces_per_provider: usize,
     pub ttl: Duration,
 }
 
 impl Default for CatalogCachePolicy {
-    /// Builds production catalog cache bounds (16 workspaces per provider, 5-minute TTL).
+    /// Builds production catalog cache bounds (64 provider buckets, 16 workspaces per provider, 5-minute TTL).
     fn default() -> Self {
         Self {
+            max_provider_buckets: MAX_CATALOG_PROVIDER_BUCKETS,
             max_workspaces_per_provider: MAX_CATALOG_WORKSPACES_PER_PROVIDER,
             ttl: DEFAULT_CATALOG_TTL,
         }
@@ -99,7 +103,7 @@ impl CachedCatalogEntry {
 }
 
 /// Per-provider LRU bucket capping cached workspaces at `max_workspaces_per_provider`.
-struct ProviderCatalogBucket {
+pub(super) struct ProviderCatalogBucket {
     entries: LruCache<String, CachedCatalogEntry>,
 }
 
@@ -113,20 +117,22 @@ impl ProviderCatalogBucket {
     }
 }
 
-/// Bounded in-memory catalog cache owned by runtime `State`, with disk-seed hydration per instance.
+/// Bounded in-memory catalog cache owned under its own lock on `RuntimeInner`, with disk-seed hydration per instance.
 pub(super) struct ProviderCatalogCache {
     policy: CatalogCachePolicy,
-    buckets: HashMap<String, ProviderCatalogBucket>,
+    pub(super) buckets: LruCache<String, ProviderCatalogBucket>,
     pub(super) hydrated_by_instance: HashMap<String, CachedCatalogEntry>,
     pub(super) disk_seeded_instances: HashSet<String>,
 }
 
 impl ProviderCatalogCache {
-    /// Initializes an empty catalog cache enforcing `policy`.
+    /// Initializes an empty catalog cache enforcing `policy` on both outer provider buckets and inner workspaces.
     pub(super) fn new(policy: CatalogCachePolicy) -> Self {
+        let bucket_cap = NonZeroUsize::new(policy.max_provider_buckets.max(1))
+            .expect("provider bucket cap must be non-zero");
         Self {
             policy,
-            buckets: HashMap::new(),
+            buckets: LruCache::new(bucket_cap),
             hydrated_by_instance: HashMap::new(),
             disk_seeded_instances: HashSet::new(),
         }
@@ -241,7 +247,7 @@ impl ProviderCatalogCache {
                 .and_then(|model| model.context_window)
                 .filter(|window| *window > 0)
         };
-        if let Some(bucket) = self.buckets.get(&key.provider_instance_key) {
+        if let Some(bucket) = self.buckets.peek(&key.provider_instance_key) {
             if let Some(entry) = bucket.entries.peek(&key.workspace_identity_key)
                 && let Some(window) = find_in_models(&entry.models)
             {
@@ -329,10 +335,16 @@ impl ProviderCatalogCache {
         let now_ms = now_epoch_millis();
         let max_entries = self.policy.max_workspaces_per_provider;
         let ttl = self.policy.ttl;
+        if !self.buckets.contains(&key.provider_instance_key) {
+            self.buckets.put(
+                key.provider_instance_key.clone(),
+                ProviderCatalogBucket::new(max_entries),
+            );
+        }
         let bucket = self
             .buckets
-            .entry(key.provider_instance_key.clone())
-            .or_insert_with(|| ProviderCatalogBucket::new(max_entries));
+            .get_mut(&key.provider_instance_key)
+            .expect("provider catalog bucket inserted above");
 
         let mut entry = bucket
             .entries
@@ -450,7 +462,15 @@ impl ProviderCatalogCache {
         match instance_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(target) => {
                 let prefix = format!("{}|", target.to_ascii_lowercase());
-                self.buckets.retain(|key, _| !key.starts_with(&prefix));
+                let keys_to_remove: Vec<String> = self
+                    .buckets
+                    .iter()
+                    .filter(|(key, _)| key.starts_with(&prefix))
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in keys_to_remove {
+                    self.buckets.pop(&key);
+                }
                 self.hydrated_by_instance
                     .retain(|key, _| !key.starts_with(&prefix));
                 self.disk_seeded_instances
@@ -623,21 +643,18 @@ impl AgentRuntime {
                 continue;
             };
             let key = provider_instance_key(&normalized);
-            let mut state = self.inner.state.lock().await;
-            let _ = state
-                .catalog_cache
-                .hydrate_instance_catalog(key, disk_catalog);
+            let mut cache = self.inner.catalog_cache.lock().expect("lock poisoned");
+            let _ = cache.hydrate_instance_catalog(key, disk_catalog);
         }
     }
 
     /// Invalidates cached provider catalogs and cached probe capabilities for one `instance_id` (or all when `None`).
     pub async fn invalidate_provider_catalog(&self, instance_id: Option<&str>) {
-        self.inner.invalidate_probe_capabilities(instance_id);
+        self.inner.usage.invalidate_probe_capabilities(instance_id);
         self.inner
-            .state
-            .lock()
-            .await
             .catalog_cache
+            .lock()
+            .expect("lock poisoned")
             .invalidate(instance_id);
     }
 
@@ -689,48 +706,43 @@ impl AgentRuntime {
         let key = build_catalog_cache_key(&normalized, &resolved_workspace);
 
         if !force_refresh {
-            let mut state = self.inner.state.lock().await;
-            if let Some(cached) = state.catalog_cache.get_fresh(&key) {
-                return Ok(cached);
-            }
-            let check_disk = !state
-                .catalog_cache
-                .has_disk_seed(&key.provider_instance_key);
-            if check_disk {
-                state
-                    .catalog_cache
-                    .mark_disk_seeded(&key.provider_instance_key);
-                drop(state);
-                if let Some(disk_catalog) = adapter.load_cached_catalog(&normalized) {
-                    let mut state = self.inner.state.lock().await;
-                    if let Some(seeded) = state
-                        .catalog_cache
-                        .hydrate_instance_catalog(key.provider_instance_key.clone(), disk_catalog)
-                    {
-                        return Ok(seeded);
-                    }
+            let check_disk = {
+                let mut cache = self.inner.catalog_cache.lock().expect("lock poisoned");
+                if let Some(cached) = cache.get_fresh(&key) {
+                    return Ok(cached);
+                }
+                let needs_seed = !cache.has_disk_seed(&key.provider_instance_key);
+                if needs_seed {
+                    cache.mark_disk_seeded(&key.provider_instance_key);
+                }
+                needs_seed
+            };
+            if check_disk && let Some(disk_catalog) = adapter.load_cached_catalog(&normalized) {
+                let mut cache = self.inner.catalog_cache.lock().expect("lock poisoned");
+                if let Some(seeded) =
+                    cache.hydrate_instance_catalog(key.provider_instance_key.clone(), disk_catalog)
+                {
+                    return Ok(seeded);
                 }
             }
         }
 
-        // Release the runtime mutex while probing the external provider CLI so active turns stay responsive.
+        // Probe external provider CLIs outside the catalog lock so active turns and reads stay responsive.
         let secret_values = normalized.runtime.secret_values.clone();
         let normalized_for_cache = normalized.clone();
         let probe_result = adapter.list_catalog(resolved_workspace, normalized).await;
         let has_disk_cache =
             probe_result.is_ok() && adapter.load_cached_catalog(&normalized_for_cache).is_some();
 
-        let mut state = self.inner.state.lock().await;
+        let mut cache = self.inner.catalog_cache.lock().expect("lock poisoned");
         let snapshot = match probe_result {
-            Ok(catalog) => state
-                .catalog_cache
-                .record_probe_success(&key, catalog, has_disk_cache),
+            Ok(catalog) => cache.record_probe_success(&key, catalog, has_disk_cache),
             Err(error) => {
                 let scrubbed = crate::redaction::redact_secrets_with_values(
                     &error.to_string(),
                     &secret_values,
                 );
-                state.catalog_cache.record_probe_error(&key, scrubbed)
+                cache.record_probe_error(&key, scrubbed)
             }
         };
         Ok(snapshot)
@@ -762,32 +774,20 @@ impl AgentRuntime {
         }
     }
 
-    /// Overlays passive cached or disk-hydrated provider-native slash commands onto `skills_res`.
-    pub(in crate::runtime) async fn overlay_catalog_native_skills(
+    /// Reads cached or disk-hydrated provider-native slash commands for passive extension discovery.
+    pub(in crate::runtime) fn lookup_catalog_native_commands(
         &self,
         instance_id: Option<&str>,
         spec: Option<&ProviderLaunchSpec>,
         execution_path: Option<&Path>,
-        workspace_id: Option<uuid::Uuid>,
-        active_driver: Option<&str>,
-        skills_res: &mut DiscoveredSkills,
-    ) {
+    ) -> Vec<SlashCommandInfo> {
         let Some(instance_id) = instance_id else {
-            return;
+            return Vec::new();
         };
-        let commands = {
-            let state = self.inner.state.lock().await;
-            state
-                .catalog_cache
-                .lookup_slash_commands(instance_id, spec, execution_path)
-        };
-        if !commands.is_empty() {
-            append_provider_native_skills_bounded(
-                skills_res,
-                &commands,
-                active_driver,
-                workspace_id,
-            );
-        }
+        self.inner
+            .catalog_cache
+            .lock()
+            .expect("lock poisoned")
+            .lookup_slash_commands(instance_id, spec, execution_path)
     }
 }

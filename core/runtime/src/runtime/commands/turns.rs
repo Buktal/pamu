@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ResolvedProviderLaunch, TurnInput, WorkspaceBinding,
+    InteractionReply, ProviderAdapter, ProviderCommand, ResolvedProviderLaunch, TurnInput,
+    TurnStatus, WorkspaceBinding,
 };
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{InteractionReply, Thread, ThreadChange, Turn, TurnStatus},
+    host_contracts::ThreadActivityStatus,
+    model::{Thread, ThreadChange, Turn},
     runtime::state::State,
     support::now_epoch_millis,
     turn::live::LiveTurnState,
@@ -148,7 +150,7 @@ fn persist_turn_with_lease_rollback(
         thread_id,
         crate::runtime::activity::WorkspaceHint::Known(record.workspace_id),
         Some(turn_id),
-        crate::ThreadActivityStatus::Running,
+        ThreadActivityStatus::Running,
         None,
     );
     Ok(initial_status)
@@ -447,7 +449,7 @@ impl AgentRuntime {
                 thread_id,
                 generation,
                 turn_id,
-                self.inner.compaction.interrupt_watchdog,
+                self.inner.options.compaction.interrupt_watchdog,
             ));
         } else {
             tokio::spawn(stop_watchdog(

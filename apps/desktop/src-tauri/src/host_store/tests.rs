@@ -155,12 +155,10 @@ mod data_reset_tests {
 mod settings_tests {
     use std::fs;
 
-    use pamu_agent_runtime::{
-        host_contracts::{OutboundProxyMode, OutboundProxySettings},
-        model::{
-            AcpInstanceConfig, AcpSourceKind, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES,
-            ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
-        },
+    use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
+    use pamu_provider_api::{
+        AcpInstanceConfig, AcpSourceKind, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES,
+        ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
     };
 
     use super::super::settings::*;
@@ -743,7 +741,7 @@ mod secrets_tests {
         sync::{Arc, Mutex},
     };
 
-    use pamu_agent_runtime::model::is_valid_secret_ref;
+    use pamu_provider_api::is_valid_secret_ref;
 
     use super::super::secrets::*;
 
@@ -1013,7 +1011,7 @@ mod secrets_tests {
                 if let Some(instance) = cfg.provider_instances.get_mut("claude") {
                     instance
                         .environment
-                        .push(pamu_agent_runtime::model::ProviderEnvVarEntry {
+                        .push(pamu_provider_api::ProviderEnvVarEntry {
                             name: "ANTHROPIC_API_KEY".to_string(),
                             sensitive: true,
                             value: None,

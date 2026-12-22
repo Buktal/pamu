@@ -1,5 +1,5 @@
 //! Active turn execution state, turn-item preview projection, ANSI terminal normalization,
-//! credential-redacted failure construction, and legacy plain-text turn hydration.
+//! and credential-redacted failure construction.
 
 mod delta;
 pub(crate) mod failure;
@@ -9,36 +9,21 @@ pub(crate) mod terminal;
 
 #[cfg(test)]
 mod tests;
-use uuid::Uuid;
 
-use crate::{
-    diagnostics::ERROR_ID_PREFIX,
-    model::{FailureDetail, ToolCallStatus, Turn, TurnItem, TurnItemDetail, TurnStatus},
-    redaction::redact_secrets,
-};
+use crate::model::{Turn, TurnItem, TurnItemDetail};
+use pamu_provider_api::ToolCallStatus;
 
-use self::{
-    failure::{DEFAULT_TURN_FAILURE_SUMMARY, build_failure_detail},
-    terminal::{
-        MAX_SNAPSHOT_PREVIEW_BYTES, spans_plain_text, truncate_optional_head, truncate_spans_tail,
-        truncate_utf8_head,
-    },
+use self::terminal::{
+    MAX_SNAPSHOT_PREVIEW_BYTES, spans_plain_text, truncate_optional_head, truncate_spans_tail,
+    truncate_utf8_head,
 };
 
 pub(crate) use self::failure::MAX_FAILURE_SUMMARY_BYTES;
-pub use self::live::{STREAM_BATCH_INTERVAL, STREAM_CHECKPOINT_INTERVAL, StreamingConfig};
-pub use self::terminal::{
-    MAX_SNAPSHOT_PREVIEW_BYTES as SNAPSHOT_PREVIEW_BYTES_LIMIT, MAX_STRUCTURED_ITEM_BYTES,
-    MAX_TOOL_OUTPUT_BYTES, truncate_utf8_head as truncate_utf8_head_str,
-};
-
-/// Returns the deterministic item identifier synthesized for a legacy plain-text turn response.
-pub(crate) fn legacy_text_item_id(turn_id: Uuid) -> String {
-    format!("legacy-text-{turn_id}")
-}
+pub use self::live::StreamingConfig;
+pub use self::terminal::truncate_utf8_head as truncate_utf8_head_str;
 
 /// Hydrates a persisted turn's items and reconstructs `response` from persisted `AssistantText` items.
-pub(crate) fn hydrate_turn_items(turn: &mut Turn, mut items: Vec<TurnItem>) {
+pub(crate) fn hydrate_turn_items(turn: &mut Turn, items: Vec<TurnItem>) {
     if turn.response.is_empty() {
         let mut combined = String::new();
         for item in &items {
@@ -47,18 +32,6 @@ pub(crate) fn hydrate_turn_items(turn: &mut Turn, mut items: Vec<TurnItem>) {
             }
         }
         turn.response = combined;
-    } else if items.is_empty() {
-        items.push(TurnItem::AssistantText {
-            id: legacy_text_item_id(turn.id),
-            text: turn.response.clone(),
-            created_at: turn.started_at,
-        });
-    }
-    if turn.status == TurnStatus::Failed
-        && turn.failure.is_none()
-        && let Some(error_text) = turn.error.as_deref()
-    {
-        turn.failure = Some(synthesize_legacy_failure_detail(turn.id, error_text));
     }
     turn.items = items;
 }
@@ -165,23 +138,6 @@ pub(crate) fn extract_item_detail(item: &TurnItem) -> Option<TurnItemDetail> {
         | TurnItem::ForkNotice { .. }
         | TurnItem::SubagentSummary { .. } => None,
     }
-}
-
-/// Synthesizes a structured `FailureDetail` for legacy failed turns lacking `failure_json`.
-pub(crate) fn synthesize_legacy_failure_detail(turn_id: Uuid, error_text: &str) -> FailureDetail {
-    let (body, error_id) = match error_text.rsplit_once(ERROR_ID_PREFIX) {
-        Some((prefix, id_part)) => match Uuid::parse_str(id_part.trim()) {
-            Ok(parsed) => (prefix, parsed),
-            Err(_) => (error_text, turn_id),
-        },
-        None => (error_text, turn_id),
-    };
-    build_failure_detail(
-        None,
-        Some(&redact_secrets(body)),
-        DEFAULT_TURN_FAILURE_SUMMARY,
-        error_id,
-    )
 }
 
 /// Builds a `<= 4 KiB` UTF-8-safe tail preview for tool output text and structured ANSI spans.

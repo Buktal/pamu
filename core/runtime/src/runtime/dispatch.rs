@@ -4,12 +4,14 @@
 
 use std::sync::Weak;
 
-use pamu_provider_api::{ProviderEvent, ProviderFailure, ProviderNotice};
+use pamu_provider_api::{
+    FailureDetail, ProviderEvent, ProviderFailure, ProviderNotice, TurnStatus,
+};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError, diagnostics,
-    model::{ThreadChange, TurnItem, TurnStatus},
+    model::{ThreadChange, TurnItem},
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
     support::now_epoch_millis,
     turn::{
@@ -169,9 +171,14 @@ impl State {
                 models,
                 slash_commands,
             } => {
-                if let Some(conn) = self.connections.get(&thread_id) {
+                if let Some(conn) = self.connections.get(&thread_id)
+                    && let Some(inner) = self.weak_inner.upgrade()
+                {
                     let key = build_catalog_cache_key(&conn.provider_launch, &conn.workspace);
-                    self.catalog_cache
+                    inner
+                        .catalog_cache
+                        .lock()
+                        .expect("lock poisoned")
                         .merge_live_update(&key, models, slash_commands);
                 }
                 Ok(None)
@@ -182,9 +189,13 @@ impl State {
                     conn.supports_hot_switch_model = capabilities.hot_switch_model;
                     conn.supports_hot_switch_permission = capabilities.hot_switch_permission;
                     if let Some(inner) = self.weak_inner.upgrade() {
-                        inner.record_negotiated_probe_capabilities(
-                            &conn.provider_launch,
+                        let instance_key = conn.provider_launch.effective_instance_id().to_string();
+                        let fingerprint =
+                            super::catalog::effective_config_fingerprint(&conn.provider_launch);
+                        inner.usage.record_negotiated_probe_capabilities(
+                            instance_key,
                             capabilities,
+                            fingerprint,
                         );
                     }
                 }
@@ -215,7 +226,7 @@ impl State {
                 Ok(None)
             }
             ProviderEvent::TurnUsageRecorded { turn_id, usage } => {
-                self.record_live_turn_usage(thread_id, turn_id, usage, now_epoch_millis())?;
+                self.record_live_turn_usage_event(thread_id, turn_id, usage, now_epoch_millis())?;
                 Ok(None)
             }
             ProviderEvent::QuotaWindowsUpdated { windows } => {
@@ -224,7 +235,11 @@ impl State {
                     && let Ok(thread_record) =
                         self.store.with_reader_sync(|store| store.thread(thread_id))
                 {
-                    inner.record_instance_quota_windows(&thread_record.instance_id, windows, false);
+                    inner.usage.record_instance_quota_windows(
+                        &thread_record.instance_id,
+                        windows,
+                        false,
+                    );
                 }
                 Ok(None)
             }
@@ -530,7 +545,7 @@ impl State {
         status: TurnStatus,
         error: &mut Option<String>,
         provider_failure: Option<ProviderFailure>,
-    ) -> (Option<Uuid>, Option<crate::model::FailureDetail>) {
+    ) -> (Option<Uuid>, Option<FailureDetail>) {
         let error_id = (status == TurnStatus::Failed).then(|| {
             diagnostics::failure(diagnostics::stage::PROVIDER, DEFAULT_TURN_FAILURE_SUMMARY)
         });
@@ -553,12 +568,77 @@ impl State {
         (Some(id), Some(detail))
     }
 
+    /// Resolves observed model/start timestamp for a live turn usage event and delegates persistence to `UsageCoordinator`.
+    fn record_live_turn_usage_event(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        usage: pamu_provider_api::TurnUsageReport,
+        now_ms: i64,
+    ) -> Result<(), RuntimeError> {
+        if usage.is_empty() || self.deleting_threads.contains(&thread_id) {
+            return Ok(());
+        }
+        let thread = self
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))?;
+        let observed_model = usage
+            .model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                self.live_turns
+                    .get(&thread_id)
+                    .filter(|live| live.turn_id() == turn_id)
+                    .and_then(|live| live.model_id().map(str::to_string))
+            })
+            .or_else(|| thread.model_id.clone());
+        if let Some(model_id) = observed_model.as_deref() {
+            let _ = self
+                .store
+                .with_writer_sync(|store| store.set_turn_model_id(thread_id, turn_id, model_id));
+            if let Some(live) = self
+                .live_turns
+                .get_mut(&thread_id)
+                .filter(|live| live.turn_id() == turn_id)
+            {
+                live.set_model_id(Some(model_id.to_string()));
+            }
+        }
+        let started_at = self
+            .live_turns
+            .get(&thread_id)
+            .filter(|live| live.turn_id() == turn_id)
+            .map(|live| live.started_at())
+            .or_else(|| {
+                self.store
+                    .with_reader_sync(|store| store.turn(thread_id, turn_id))
+                    .ok()
+                    .flatten()
+                    .map(|turn| turn.started_at)
+            })
+            .unwrap_or(now_ms);
+        if let Some(inner) = self.weak_inner.upgrade() {
+            inner.usage.record_live_turn_usage(
+                thread,
+                turn_id,
+                observed_model,
+                started_at,
+                usage,
+                now_ms,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Updates bounded per-instance passive failure diagnostics when a turn settles.
     fn record_instance_finish_failure(
         &self,
         thread_id: Uuid,
         status: TurnStatus,
-        failure_detail: Option<&crate::model::FailureDetail>,
+        failure_detail: Option<&pamu_provider_api::FailureDetail>,
         now_ms: i64,
     ) {
         let Some(inner) = self.weak_inner.upgrade() else {
@@ -567,34 +647,13 @@ impl State {
         let Ok(thread_record) = self.store.with_reader_sync(|store| store.thread(thread_id)) else {
             return;
         };
-        let mut failures = inner.instance_failures.write().expect("lock poisoned");
-        if let Some(detail) = failure_detail {
-            if !failures.contains_key(&thread_record.instance_id)
-                && failures.len() >= crate::model::MAX_PROVIDER_INSTANCES
-                && let Some(oldest_key) = failures
-                    .iter()
-                    .min_by_key(|(_, summary)| summary.occurred_at_ms)
-                    .map(|(k, _)| k.clone())
-            {
-                failures.remove(&oldest_key);
-            }
-            failures.insert(
-                thread_record.instance_id,
-                crate::usage::RuntimeInstanceFailureSummary {
-                    category: detail.category,
-                    code: detail.code.clone(),
-                    summary: detail.summary.clone(),
-                    error_id: detail.error_id,
-                    retryable: detail.retryable,
-                    reset_at_ms: detail.reset_at_ms,
-                    retry_after_ms: detail.retry_after_ms,
-                    occurred_at_ms: now_ms,
-                    thread_id: Some(thread_id),
-                },
-            );
-        } else if status == TurnStatus::Completed {
-            failures.remove(&thread_record.instance_id);
-        }
+        inner.usage.record_instance_finish_failure(
+            thread_record.instance_id,
+            thread_id,
+            status,
+            failure_detail,
+            now_ms,
+        );
     }
 
     /// Flushes queued deltas, settles open items, builds redacted failure detail when failed,
@@ -680,86 +739,5 @@ impl State {
                 "无法保存轮次终态",
             );
         })
-    }
-
-    /// Checks whether an active turn about to settle needs an off-lock post-turn `after` checkpoint
-    /// capture (or timeout-backoff recovery probe) before terminal `TurnState` and write-lease release.
-    pub(super) fn prepare_post_turn_checkpoint(
-        &self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        status: TurnStatus,
-    ) -> Option<std::sync::Arc<dyn super::hooks::CheckpointLifecycleHook>> {
-        if !status.is_terminal() || self.shutting_down || self.deleting_threads.contains(&thread_id)
-        {
-            return None;
-        }
-        let inner = self.weak_inner.upgrade()?;
-        let hook = inner
-            .checkpoint_hook
-            .read()
-            .expect("lock poisoned")
-            .clone()?;
-        let record = self
-            .store
-            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
-            .ok()
-            .flatten()?;
-        let should_run = match record.status {
-            crate::checkpoints::CheckpointStatus::Capturing => true,
-            crate::checkpoints::CheckpointStatus::SkippedTimeout => {
-                hook.is_execution_root_in_timeout_backoff(&record.execution_root)
-            }
-            _ => false,
-        };
-        should_run.then_some(hook)
-    }
-
-    /// Returns the checkpoint hook when `turn_id` still holds an unfinalized `capturing` row after
-    /// `finish` (e.g. immediate dispatch failure or shutdown) so its orphaned `before` ref can be cleaned.
-    fn orphaned_before_checkpoint_hook(
-        &self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-    ) -> Option<std::sync::Arc<dyn super::hooks::CheckpointLifecycleHook>> {
-        if self.deleting_threads.contains(&thread_id) {
-            return None;
-        }
-        let record = self
-            .store
-            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
-            .ok()
-            .flatten()?;
-        if record.status != crate::checkpoints::CheckpointStatus::Capturing {
-            return None;
-        }
-        let inner = self.weak_inner.upgrade()?;
-        inner.checkpoint_hook.read().expect("lock poisoned").clone()
-    }
-
-    /// Broadcasts deferred post-turn `TurnCheckpointUpdated` summaries right after terminal `TurnState`
-    /// and write-lease release so subscribers never see a checkpoint before the turn settles.
-    pub(super) fn broadcast_turn_checkpoints(
-        &mut self,
-        thread_id: Uuid,
-        updates: Vec<(Uuid, crate::checkpoints::TurnCheckpointSummary)>,
-    ) {
-        if updates.is_empty() || self.deleting_threads.contains(&thread_id) {
-            return;
-        }
-        let now_ms = now_epoch_millis();
-        for (turn_id, summary) in updates {
-            if let Ok(seq) = self.broadcast_change(
-                thread_id,
-                ThreadChange::TurnCheckpointUpdated {
-                    turn_id,
-                    checkpoint: Some(Box::new(summary)),
-                },
-            ) {
-                let _ = self
-                    .store
-                    .with_writer_sync(|store| store.persist_seq_only(thread_id, seq, now_ms));
-            }
-        }
     }
 }

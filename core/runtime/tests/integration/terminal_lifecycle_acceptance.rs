@@ -27,15 +27,13 @@ use pamu_agent_runtime::{
     TERMINAL_MAX_WRITE_BYTES, TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
     TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy,
     TerminalSubscription,
-    model::{
-        ProviderAuthStatus, ProviderCapabilities, ProviderDescription, ProviderStatus,
-        ThreadChange, TurnStatus,
-    },
+    model::ThreadChange,
     terminal::{CreateTerminalInput, TerminalStatus, TerminalStreamEvent},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    SessionContext, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -60,15 +58,13 @@ fn open_services(
     providers: Vec<Arc<dyn ProviderAdapter>>,
     terminal: TerminalPolicy,
 ) -> RuntimeServices {
-    RuntimeServices::open_with_options(
-        &db_dir.join("agent.sqlite3"),
-        providers,
-        RuntimeServicesOptions {
+    pamu_agent_runtime::RuntimeBuilder::new(db_dir.join("agent.sqlite3"), providers)
+        .services_options(RuntimeServicesOptions {
             terminal,
             ..RuntimeServicesOptions::default()
-        },
-    )
-    .expect("runtime services must open cleanly")
+        })
+        .build_services()
+        .expect("runtime services must open cleanly")
 }
 
 /// Builds a standard `CreateTerminalInput` targeting `workspace_id` using the deterministic test shell.

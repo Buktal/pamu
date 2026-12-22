@@ -1,11 +1,10 @@
 //! Streaming delta coalescing queue and live turn item intake (assistant text, bounded reasoning,
 //! and terminal-normalized tool calls).
 
+use pamu_provider_api::{ToolCallStatus, ToolKind};
 use uuid::Uuid;
 
-use crate::model::{
-    AnsiSpan, ThreadChange, ToolCallStatus, ToolKind, TurnItem, TurnItemDeltaField,
-};
+use crate::model::{AnsiSpan, ThreadChange, TurnItem, TurnItemDeltaField};
 
 use super::{
     failure::redact_secrets,

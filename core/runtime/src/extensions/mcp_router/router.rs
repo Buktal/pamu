@@ -8,7 +8,7 @@
 use std::{
     num::NonZeroUsize,
     path::Path,
-    sync::{Arc, RwLock as StdRwLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -23,8 +23,8 @@ use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 use crate::extensions::{
-    ExternalMcpExitSummaryProvider, McpFailureDiagnostic, McpFailureStage, McpProbeResult,
-    McpServerState, McpServerStatus, McpToolSummary, WorkspaceMcpDeclaration,
+    McpFailureDiagnostic, McpFailureStage, McpProbeResult, McpServerState, McpServerStatus,
+    McpToolSummary, WorkspaceMcpDeclaration,
 };
 
 use super::probe::{hydrated_transport_kind, probe_server_with_rmcp, resolve_server_for_connect};
@@ -66,7 +66,7 @@ pub struct DiagnosticExternalMcpSnapshot {
 /// Host-side external MCP probe coordinator owned by `AgentRuntime`.
 /// Never binds any local HTTP port or keeps resident upstream MCP processes alive.
 pub struct ExternalMcpRouter {
-    resolver: StdRwLock<Arc<dyn ExternalMcpResolver>>,
+    resolver: Arc<dyn ExternalMcpResolver>,
     probe_semaphore: Arc<Semaphore>,
     cache: Mutex<LruCache<ProbeCacheKey, CachedProbeEntry>>,
 }
@@ -77,21 +77,15 @@ impl ExternalMcpRouter {
         let cap = NonZeroUsize::new(MAX_MCP_PROBE_CACHE_ENTRIES)
             .expect("MCP probe cache capacity must be non-zero");
         Arc::new(Self {
-            resolver: StdRwLock::new(resolver),
+            resolver,
             probe_semaphore: Arc::new(Semaphore::new(EXTERNAL_MCP_PROBE_MAX_CONCURRENCY)),
             cache: Mutex::new(LruCache::new(cap)),
         })
     }
 
-    /// Replaces the `ExternalMcpResolver` used for in-memory secret hydration and redaction.
-    pub fn set_resolver(&self, resolver: Arc<dyn ExternalMcpResolver>) {
-        let mut guard = self.resolver.write().expect("lock poisoned");
-        *guard = resolver;
-    }
-
-    /// Returns a cloned handle to the current `ExternalMcpResolver`.
+    /// Returns a cloned handle to the configured `ExternalMcpResolver`.
     pub fn resolver(&self) -> Arc<dyn ExternalMcpResolver> {
-        self.resolver.read().expect("lock poisoned").clone()
+        Arc::clone(&self.resolver)
     }
 
     /// Clears cached probe results for revoked workspace MCP declarations inside `workspace_id`.
@@ -370,14 +364,6 @@ impl ExternalMcpRouter {
                 last_diagnostic: Some(diagnostic),
             },
         );
-    }
-}
-
-impl ExternalMcpExitSummaryProvider for ExternalMcpRouter {
-    /// Returns zero because external MCP servers run natively inside provider sessions without
-    /// any host-side resident proxy processes.
-    fn active_mcp_servers(&self) -> usize {
-        0
     }
 }
 

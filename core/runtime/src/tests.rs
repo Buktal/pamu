@@ -170,10 +170,6 @@ fn storage_errors_map_to_stable_codes_and_sanitized_summaries() {
             CommandFailureCode::InvalidHistoryCursor,
         ),
         (
-            StorageError::DatabaseInUse.into(),
-            CommandFailureCode::DatabaseInUse,
-        ),
-        (
             StorageError::UnsupportedDatabaseVersion.into(),
             CommandFailureCode::UnsupportedDataVersion,
         ),

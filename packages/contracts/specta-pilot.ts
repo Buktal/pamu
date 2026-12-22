@@ -209,14 +209,6 @@ export type ActiveLocalGitWriteSummary_Serialize = {
 	detail: string | null,
 };
 
-/**  Summary of one in-flight external MCP tool invocation blocking silent desktop exit. */
-export type ActiveMcpToolCallSummary = {
-	callId: string,
-	serverId: string,
-	serverName: string,
-	toolName: string,
-};
-
 /**  Summary of one active interactive terminal session blocking silent desktop exit. */
 export type ActiveTerminalSummary = ActiveTerminalSummary_Serialize | ActiveTerminalSummary_Deserialize;
 
@@ -919,16 +911,14 @@ export type Question_Serialize = {
 /**
  *  Snapshot of active turns, pending interactions, active terminal
  *  sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
- *  deliveries, context compactions, and in-flight MCP tool calls queried by
- *  the desktop exit and update barriers.
+ *  deliveries, and context compactions queried by the desktop exit and update barriers.
  */
 export type RuntimeExitSummary = RuntimeExitSummary_Serialize | RuntimeExitSummary_Deserialize;
 
 /**
  *  Snapshot of active turns, pending interactions, active terminal
  *  sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
- *  deliveries, context compactions, and in-flight MCP tool calls queried by
- *  the desktop exit and update barriers.
+ *  deliveries, and context compactions queried by the desktop exit and update barriers.
  */
 export type RuntimeExitSummary_Deserialize = {
 	shuttingDown: boolean,
@@ -938,17 +928,14 @@ export type RuntimeExitSummary_Deserialize = {
 	activeCheckpointRestores: ActiveCheckpointRestoreSummary_Deserialize[],
 	activeGitDeliveries: ActiveGitDeliverySummary_Deserialize[],
 	activeCompactions: ActiveCompactionSummary_Deserialize[],
-	activeMcpServers: number,
 	activeTerminals: ActiveTerminalSummary_Deserialize[],
 	activeLocalGitWrites: ActiveLocalGitWriteSummary_Deserialize[],
-	activeMcpToolCalls: ActiveMcpToolCallSummary[],
 };
 
 /**
  *  Snapshot of active turns, pending interactions, active terminal
  *  sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
- *  deliveries, context compactions, and in-flight MCP tool calls queried by
- *  the desktop exit and update barriers.
+ *  deliveries, and context compactions queried by the desktop exit and update barriers.
  */
 export type RuntimeExitSummary_Serialize = {
 	shuttingDown: boolean,
@@ -958,10 +945,8 @@ export type RuntimeExitSummary_Serialize = {
 	activeCheckpointRestores: ActiveCheckpointRestoreSummary_Serialize[],
 	activeGitDeliveries: ActiveGitDeliverySummary_Serialize[],
 	activeCompactions: ActiveCompactionSummary_Serialize[],
-	activeMcpServers: number,
 	activeTerminals: ActiveTerminalSummary_Serialize[],
 	activeLocalGitWrites: ActiveLocalGitWriteSummary_Serialize[],
-	activeMcpToolCalls: ActiveMcpToolCallSummary[],
 };
 
 /**  Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI. */
@@ -1175,7 +1160,6 @@ export type Thread_Deserialize = {
 	forkedFromThreadId?: string | null,
 	forkedFromTurnId?: string | null,
 	forkedFromTurnOrdinal?: number | null,
-	importedFromNative?: boolean,
 	importSourceProvider?: string | null,
 	importHistoryTruncated?: boolean,
 	importedAt?: number | null,
@@ -1208,7 +1192,6 @@ export type Thread_Serialize = {
 	forkedFromThreadId: string | null,
 	forkedFromTurnId: string | null,
 	forkedFromTurnOrdinal: number | null,
-	importedFromNative: boolean,
 	importSourceProvider: string | null,
 	importHistoryTruncated: boolean,
 	importedAt: number | null,

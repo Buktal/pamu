@@ -15,16 +15,11 @@ use std::{
     time::Duration,
 };
 
-use pamu_agent_runtime::{
-    AgentRuntime, CatalogCachePolicy, RuntimeOptions,
-    model::{
-        ModelInfo, ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderLaunchSpec,
-        ProviderStatus, SlashCommandInfo, SlashCommandSource, ThreadChange, TurnStatus,
-    },
-};
+use pamu_agent_runtime::{CatalogCachePolicy, RuntimeOptions, model::ThreadChange};
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    ModelInfo, ProviderAdapter, ProviderCapabilities, ProviderCatalog, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, SlashCommandInfo, SlashCommandSource, TurnStatus,
 };
 use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
@@ -251,7 +246,10 @@ async fn catalog_is_on_demand_cached_and_preserves_stale_data_on_error_or_empty(
     adapter.push_catalog_response(Err("CLI timed out".into()));
     adapter.push_catalog_response(Ok(ProviderCatalog::default()));
 
-    let runtime = AgentRuntime::open(&db, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
     // Cold startup must NEVER invoke list_catalog.
     assert_eq!(adapter.probe_count(), 0);
 
@@ -317,18 +315,18 @@ async fn catalog_cache_evicts_oldest_workspace_past_max_bound() {
         }));
     }
 
-    let runtime = AgentRuntime::open_with_options(
-        &db,
-        [adapter.clone() as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            catalog: CatalogCachePolicy {
-                max_workspaces_per_provider: 16,
-                ttl: Duration::from_secs(300),
-            },
-            ..RuntimeOptions::default()
-        },
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .runtime_options(RuntimeOptions {
+                catalog: CatalogCachePolicy {
+                    max_workspaces_per_provider: 16,
+                    ttl: Duration::from_secs(300),
+                    ..CatalogCachePolicy::default()
+                },
+                ..RuntimeOptions::default()
+            })
+            .build()
+            .unwrap();
     let settings = ProviderLaunchSpec::new("mock-lru");
 
     let mut workspaces = Vec::new();
@@ -387,7 +385,10 @@ async fn apply_on_next_turn_and_restart_resume_preserve_native_session_and_threa
         ))),
     });
 
-    let runtime = AgentRuntime::open(&db, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
     let thread_a = new_thread(&runtime, &ws, "mock-no-hot").await;
     let thread_b = new_thread(&runtime, &ws, "mock-no-hot").await;
     let mut sub_a = runtime.subscribe(thread_a).await.unwrap();

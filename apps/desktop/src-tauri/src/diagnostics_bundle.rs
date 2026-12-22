@@ -11,12 +11,10 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder,
     DiagnosticBundleInput, DiagnosticBundleWriteSummary, DiagnosticProviderEnvSnapshot,
-    DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
-    diagnostics::stage,
-    format_suggested_file_name,
-    model::{ProviderDriverConfig, ProviderInstanceConfig},
-    updater::DesktopUpdatePackagingKind,
+    DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot, diagnostics::stage,
+    format_suggested_file_name, updater::DesktopUpdatePackagingKind,
 };
+use pamu_provider_api::{ProviderDriverConfig, ProviderInstanceConfig};
 use tauri::{AppHandle, Manager};
 
 use crate::{

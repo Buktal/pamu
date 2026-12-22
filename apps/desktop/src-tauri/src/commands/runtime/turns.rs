@@ -5,10 +5,10 @@ use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
     diagnostics::stage,
     model::{
-        HistoryPageDirection, InteractionReply, StreamMessage, ThreadHistoryPage, ThreadSnapshot,
-        TurnInput, TurnItemDetail,
+        HistoryPageDirection, StreamMessage, ThreadHistoryPage, ThreadSnapshot, TurnItemDetail,
     },
 };
+use pamu_provider_api::{InteractionReply, TurnInput};
 use tauri::{State, ipc::Channel};
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;

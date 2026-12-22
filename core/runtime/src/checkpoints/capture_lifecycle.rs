@@ -8,12 +8,12 @@ use std::{
     sync::Arc,
 };
 
+use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::CheckpointError,
-    model::TurnStatus,
     storage::{StoredCheckpointRef, StoredTurnCheckpoint},
     support::now_epoch_millis,
     workspace::normalize_identity_key,

@@ -13,13 +13,11 @@ use std::{
 use pamu_adapters::{
     CodexAuthFileFingerprint, fingerprint_codex_auth_file, resolve_codex_auth_file_path,
 };
+use pamu_agent_runtime::AgentRuntime;
 pub use pamu_agent_runtime::host_contracts::{
     PROVIDER_AUTH_CHANGED_EVENT, ProviderAuthChangedEvent as ProviderAuthChangedPayload,
 };
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{ProviderDriverKind, ProviderLaunchSpec},
-};
+use pamu_provider_api::{ProviderDriverKind, ProviderLaunchSpec};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
 

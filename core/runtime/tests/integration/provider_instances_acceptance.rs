@@ -27,21 +27,19 @@ use std::{
 
 use common::{next_change, wait_turn_terminal};
 use pamu_agent_runtime::{
-    AgentRuntime, INTERRUPTED_BY_RESTART_REASON, RuntimeError,
+    INTERRUPTED_BY_RESTART_REASON, RuntimeError,
     export::ThreadExportFormat,
-    model::{
-        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
-        BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig, CreateThread, MAX_PROVIDER_INSTANCES,
-        ModelInfo, OpenCodeInstanceConfig, ProviderAccentColor, ProviderAuthStatus,
-        ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderDriverConfig,
-        ProviderDriverKind, ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec,
-        ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX,
-        ThreadChange, TurnStatus, compute_config_fingerprint, default_builtin_instances,
-    },
+    model::{CreateThread, ThreadChange},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
+    BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES, ModelInfo,
+    OpenCodeInstanceConfig, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderDescription,
+    ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
+    ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX,
+    SessionContext, TurnStatus, compute_config_fingerprint, default_builtin_instances,
 };
 use rusqlite::Connection;
 use tokio::sync::{mpsc, oneshot};
@@ -502,7 +500,10 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
         claude_adapter.clone(),
         agy_adapter.clone(),
     ];
-    let runtime = AgentRuntime::open_with_resolver(&db_path, adapters, resolver.clone()).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, adapters)
+        .instance_resolver(resolver.clone())
+        .build()
+        .unwrap();
 
     // 1. Normal: create thread on `opencode-secure`, verify dynamic capabilities and clean turn completion.
     let secure_thread = runtime
@@ -675,12 +676,11 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
 
     // Reopen runtime: unfinished turn reconciles cleanly while preserving instance binding & display snapshot.
     let (oc_reopen, _) = ProviderFixtureAdapter::new("opencode");
-    let reopened = AgentRuntime::open_with_resolver(
-        &db_path,
-        [oc_reopen as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let reopened =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [oc_reopen as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
     let reopened_snap = reopened.snapshot(secure_thread.id).await.unwrap();
     assert_eq!(reopened_snap.thread.instance_id, "opencode-secure");
     assert_eq!(
@@ -764,9 +764,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     }
     let before_bytes = fs::read(&future_db).unwrap();
     let (dummy_adapter, _) = ProviderFixtureAdapter::new("claude");
-    let open_err = AgentRuntime::open(&future_db, [dummy_adapter as Arc<dyn ProviderAdapter>])
-        .err()
-        .expect("future SQLite schema version must be rejected");
+    let open_err = pamu_agent_runtime::RuntimeBuilder::new(
+        &future_db,
+        [dummy_adapter as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .err()
+    .expect("future SQLite schema version must be rejected");
     assert!(
         matches!(
             open_err,

@@ -7,11 +7,12 @@ use pamu_agent_runtime::{
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
         ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview,
-        ComposerDraftRecord, CreateThread, DeleteThreadResult, PermissionMode, Thread,
-        ThreadDeletePreview, UpsertComposerDraftInput,
+        ComposerDraftRecord, CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview,
+        UpsertComposerDraftInput,
     },
     worktrees::DeleteThreadOptions,
 };
+use pamu_provider_api::PermissionMode;
 use tauri::State;
 use uuid::Uuid;
 

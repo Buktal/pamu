@@ -32,14 +32,15 @@ fn nl() -> &'static str {
 
 /// Opens a fresh `RuntimeServices` bundle backed by a temporary SQLite database with custom terminal policy.
 fn open_services(db_dir: &Path, terminal_policy: TerminalPolicy) -> RuntimeServices {
-    RuntimeServices::open_with_options(
-        &db_dir.join("agent.sqlite3"),
+    pamu_agent_runtime::RuntimeBuilder::new(
+        db_dir.join("agent.sqlite3"),
         Vec::<Arc<dyn pamu_provider_api::ProviderAdapter>>::new(),
-        RuntimeServicesOptions {
-            terminal: terminal_policy,
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        terminal: terminal_policy,
+        ..RuntimeServicesOptions::default()
+    })
+    .build_services()
     .expect("runtime services must open cleanly")
 }
 
@@ -921,8 +922,12 @@ async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
         started_tx,
         release_rx: std::sync::Mutex::new(Some(release_rx)),
     });
-    let services =
-        RuntimeServices::open(&db_dir.path().join("agent.sqlite3"), vec![provider]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        db_dir.path().join("agent.sqlite3"),
+        vec![provider],
+    )
+    .build_services()
+    .unwrap();
     let workspace = services
         .runtime
         .register_workspace(ws_dir.path().to_path_buf())

@@ -41,15 +41,13 @@ use pamu_agent_runtime::{
         PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, TurnCheckpointSummary,
         after_ref_name, before_ref_name, thread_ref_prefix,
     },
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
-    },
+    model::CreateThread,
     worktrees::ThreadWorktreeStrategy,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -282,14 +280,15 @@ fn open_services(
     adapter: &Arc<ScriptedCheckpointAdapter>,
     checkpoint_policy: CheckpointPolicy,
 ) -> RuntimeServices {
-    RuntimeServices::open_with_options(
+    pamu_agent_runtime::RuntimeBuilder::new(
         db_path,
         [Arc::clone(adapter) as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions {
-            checkpoint: checkpoint_policy,
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        checkpoint: checkpoint_policy,
+        ..RuntimeServicesOptions::default()
+    })
+    .build_services()
     .expect("open RuntimeServices")
 }
 
@@ -1303,16 +1302,19 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
     let managed_root = dir.path().join("managed_worktrees");
 
     let (adapter, mut started_rx) = ScriptedCheckpointAdapter::new();
-    let services = open_services(
-        &dir.path().join("agent.sqlite3"),
-        &adapter,
-        CheckpointPolicy::default(),
-    );
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .services_options(RuntimeServicesOptions {
+        checkpoint: CheckpointPolicy::default(),
+        ..RuntimeServicesOptions::default()
+    })
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
+    .unwrap();
 
     // 1. Non-Git directory honestly records `non_git` and never initializes `.git`.
     let non_git_thread = services

@@ -15,13 +15,10 @@ use pamu_adapters::antigravity::{
     self, AntigravityAuthController, AntigravityAuthEvent, AntigravityLoginTimeouts,
 };
 pub use pamu_agent_runtime::host_contracts::{ANTIGRAVITY_AUTH_EVENT, AntigravityLoginStartResult};
-use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode,
-    diagnostics::stage,
-    model::{
-        InstanceResolveError, MAX_PROVIDER_INSTANCES, ProviderAuthStatus, ProviderCatalogSnapshot,
-        ProviderInstanceResolver, ResolvedProviderLaunch,
-    },
+use pamu_agent_runtime::{AgentRuntime, CommandFailureCode, diagnostics::stage};
+use pamu_provider_api::{
+    InstanceResolveError, MAX_PROVIDER_INSTANCES, ProviderAuthStatus, ProviderCatalogSnapshot,
+    ProviderInstanceResolver, ResolvedProviderLaunch,
 };
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;

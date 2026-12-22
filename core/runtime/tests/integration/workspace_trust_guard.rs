@@ -231,10 +231,11 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
     .unwrap();
 
     let (adapter, observed) = SpyTrustAdapter::new("claude");
-    let runtime = AgentRuntime::open(
-        &data_dir.join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        data_dir.join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
 
@@ -461,12 +462,11 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
     .unwrap();
 
     let (ag_adapter, observed) = SpyTrustAdapter::new("antigravity");
-    let runtime = AgentRuntime::open_with_resolver(
-        &db_path,
-        [ag_adapter as Arc<dyn ProviderAdapter>],
-        Arc::new(RemoteOpenCodeResolver),
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [ag_adapter as Arc<dyn ProviderAdapter>])
+            .instance_resolver(Arc::new(RemoteOpenCodeResolver))
+            .build()
+            .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
 
     let ag_snap = runtime

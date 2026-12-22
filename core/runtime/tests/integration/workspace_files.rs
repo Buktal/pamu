@@ -9,16 +9,13 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    ExecutionRoot, RuntimeError, RuntimeServices, WorkspaceFilesService, WorkspaceRoots,
-    model::{
-        PermissionMode, ProviderCapabilities, ProviderDescription, ProviderStatus, TurnInput,
-        TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
-    },
+    ExecutionRoot, RuntimeError, WorkspaceFilesService, WorkspaceRoots,
     workspace_files::WorkspaceReferenceIssue,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand, ProviderDescription,
+    ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus, SessionContext, TurnInput,
+    TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -191,10 +188,11 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
     fs::write(workspace.join("src/main.rs"), "fn main() {}").unwrap();
 
     let (adapter, received) = RecordingAdapter::new("fake");
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .build_services()
     .unwrap();
     let runtime = &services.runtime;
     let thread_id = new_thread(runtime, &workspace, "fake").await;

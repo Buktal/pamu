@@ -5,19 +5,17 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use pamu_adapter_claude::ClaudeAdapter;
 use pamu_agent_runtime::{
-    INTERRUPTED_BY_EXIT_REASON, RuntimeError, RuntimeServices,
+    INTERRUPTED_BY_EXIT_REASON, RuntimeError,
     attachments::{StageAttachmentInput, StagedAttachment},
-    model::{
-        CreateThread, Interaction, InteractionReply, ThreadChange, TurnAttachmentDelivery,
-        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnItem,
-    },
+    model::{CreateThread, ThreadChange, TurnItem},
     session_ops::CompactThreadRequest,
 };
 use pamu_provider_api::{
-    CompactionTrigger, FailureCategory, PermissionMode, PlanStepStatus, ProviderAdapter,
-    ProviderCommand, ProviderEvent, ProviderLaunchSpec, ProviderNotice, ResolvedProviderLaunch,
-    SessionContext, SubagentStatus, ToolCallStatus, ToolKind, TurnStatus,
-    WorkspaceSessionTrustPolicy,
+    CompactionTrigger, FailureCategory, Interaction, InteractionReply, PermissionMode,
+    PlanStepStatus, ProviderAdapter, ProviderCommand, ProviderEvent, ProviderLaunchSpec,
+    ProviderNotice, ResolvedProviderLaunch, SessionContext, SubagentStatus, ToolCallStatus,
+    ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput,
+    TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{new_thread, protocol_round_trip, reopen_runtime, send_complete};
 use tokio::time::timeout;
@@ -46,7 +44,9 @@ async fn claude_replays_structured_events_subagent_filtering_and_failures() {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
-    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let thread = runtime
         .create_thread(CreateThread {
             workspace: folder.path().into(),
@@ -225,7 +225,9 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge.clone()));
-    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(25);
 
     // 1. Thread starts in `read_only`: inspect CLI flags and verify Write is hard-denied with zero approval UI.
@@ -407,7 +409,9 @@ async fn claude_discovers_catalog_switches_model_effort_and_passes_slash_command
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
-    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build_services()
+        .unwrap();
     let runtime = services.runtime;
     let limit = Duration::from_secs(25);
     let settings = ProviderLaunchSpec {
@@ -520,7 +524,9 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
-    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build_services()
+        .unwrap();
     let runtime = services.runtime;
     let limit = Duration::from_secs(25);
 
@@ -760,7 +766,9 @@ async fn claude_streams_and_restores_the_native_session() {
     let database = folder.path().join("runtime.sqlite3");
     let bridge = crate::claude_bridge_path();
     let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
-    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude.clone()]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [claude.clone()])
+        .build()
+        .unwrap();
     let thread = new_thread(&runtime, folder.path(), "claude").await;
     let limit = Duration::from_secs(90);
     let first = send_complete(
@@ -814,7 +822,9 @@ async fn claude_handles_real_tool_approval_and_interrupt() {
     let database = folder.path().join("runtime.sqlite3");
     let bridge = crate::claude_bridge_path();
     let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
-    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [claude])
+        .build()
+        .unwrap();
     let thread = new_thread(&runtime, folder.path(), "claude").await;
     let mut sub = runtime.subscribe(thread).await.unwrap();
     let limit = Duration::from_secs(90);
@@ -962,7 +972,9 @@ async fn claude_exit_while_pending_approval_reclaims_and_resumes_after_restart()
     let limit = Duration::from_secs(90);
 
     let (thread, stale_request_id, bound_session) = {
-        let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude.clone()]).unwrap();
+        let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [claude.clone()])
+            .build()
+            .unwrap();
         let thread = new_thread(&runtime, folder.path(), "claude").await;
 
         let setup = send_complete(
@@ -1105,9 +1117,10 @@ async fn claude_live_session_isolates_config_dir_and_env() {
     ));
 
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
-    let runtime =
-        pamu_agent_runtime::AgentRuntime::open_with_resolver(&database, [adapter], resolver)
-            .unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .instance_resolver(resolver)
+        .build()
+        .unwrap();
     let thread = runtime
         .create_thread(CreateThread {
             workspace: folder.path().into(),
@@ -1259,7 +1272,9 @@ async fn claude_idle_settings_change_and_reopen_apply_updated_policy_on_compact_
     let db_dir = tempfile::tempdir().unwrap();
     let db = db_dir.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
-    let runtime = pamu_agent_runtime::AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone()])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(25);
 
     let thread = runtime

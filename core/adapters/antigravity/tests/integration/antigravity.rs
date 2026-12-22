@@ -13,7 +13,7 @@ use std::{
 };
 
 use pamu_adapter_antigravity as antigravity;
-use pamu_agent_runtime::{AgentRuntime, model::CreateThread};
+use pamu_agent_runtime::model::CreateThread;
 use pamu_provider_api::{
     AntigravityAuthMethod, AntigravityInstanceConfig, PermissionMode, ProviderAdapter,
     ProviderAuthStatus, ProviderDriverConfig, ProviderLaunchSpec, ProviderStatus,
@@ -201,12 +201,10 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
     );
 
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(antigravity::adapter());
-    let runtime = AgentRuntime::open_with_resolver(
-        &database,
-        [adapter],
-        Arc::new(MapInstanceResolver::from_map(instances)),
-    )
-    .unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .instance_resolver(Arc::new(MapInstanceResolver::from_map(instances)))
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(25);
 
     let t_personal = runtime
@@ -435,11 +433,12 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
             runtime_launch: ro_settings,
         },
     );
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &database,
         [Arc::new(antigravity::adapter()) as Arc<dyn ProviderAdapter>],
-        Arc::new(MapInstanceResolver::from_map(instances)),
     )
+    .instance_resolver(Arc::new(MapInstanceResolver::from_map(instances)))
+    .build()
     .unwrap();
     let ro_thread = runtime
         .create_thread(CreateThread {

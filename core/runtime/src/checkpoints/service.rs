@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use pamu_provider_api::TurnStatus;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -17,8 +18,8 @@ use crate::{
     AgentRuntime, RuntimeError,
     error::{CheckpointError, StorageError},
     git::{GitBinaryPolicy, GitWriteLeaseGate, cli::GitCli},
-    model::TurnStatus,
-    runtime::{CheckpointExitSummaryProvider, CheckpointHookFuture, CheckpointLifecycleHook},
+    model::{ExitBlockerSource, RuntimeExitSummary},
+    runtime::{CheckpointHookFuture, CheckpointLifecycleHook},
     storage::StoredCheckpointRef,
     workspace::normalize_identity_key,
     worktrees::WorktreeRemovalGate,
@@ -190,20 +191,22 @@ pub struct CheckpointService {
     pub(super) inner: Arc<CheckpointServiceInner>,
 }
 
-/// Weak `CheckpointExitSummaryProvider` bridging `AgentRuntime::exit_summary` to `CheckpointService`.
+/// Weak `ExitBlockerSource` bridging `AgentRuntime::exit_summary` to `CheckpointService`.
 struct ServiceExitProvider {
     weak: Weak<CheckpointServiceInner>,
 }
 
-impl CheckpointExitSummaryProvider for ServiceExitProvider {
-    /// Returns exit-barrier summaries for all in-flight checkpoint restores and rollbacks.
-    fn active_checkpoint_restores(&self) -> Vec<ActiveCheckpointRestoreSummary> {
+impl ExitBlockerSource for ServiceExitProvider {
+    /// Appends exit-barrier summaries for all in-flight checkpoint restores and rollbacks.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
         let Some(inner) = self.weak.upgrade() else {
-            return Vec::new();
+            return;
         };
-        inner
-            .active_restores
-            .exit_summaries(|thread_id| inner.runtime.cached_thread_title_sync(thread_id))
+        summary.active_checkpoint_restores.extend(
+            inner
+                .active_restores
+                .exit_summaries(|thread_id| inner.runtime.cached_thread_title_sync(thread_id)),
+        );
     }
 }
 
@@ -343,8 +346,8 @@ impl CheckpointService {
         }
     }
 
-    /// Returns a weak exit-summary provider reporting in-flight restores to `AgentRuntime::exit_summary`.
-    pub(crate) fn weak_exit_summary_provider(&self) -> Arc<dyn CheckpointExitSummaryProvider> {
+    /// Returns a weak exit-blocker source reporting in-flight restores to `AgentRuntime::exit_summary`.
+    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
         Arc::new(ServiceExitProvider {
             weak: Arc::downgrade(&self.inner),
         })

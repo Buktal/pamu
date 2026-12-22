@@ -20,23 +20,20 @@ use std::{
 
 use pamu_adapter_opencode::OpenCodeAdapter;
 use pamu_agent_runtime::{
-    AgentRuntime, RuntimeServices,
+    AgentRuntime,
     attachments::StageAttachmentInput,
-    model::{
-        CreateThread, FailureCategory, InstanceResolveError, Interaction, InteractionReply,
-        OpenCodeInstanceConfig, PermissionMode, PlanStepStatus, ProviderAccentColor,
-        ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderInstanceResolver,
-        ProviderLaunchSpec, ProviderStatus, ResolvedProviderInstance, ResolvedProviderLaunch,
-        ResolvedRuntimeContext, SlashCommandSource, ThreadChange, ToolCallStatus, ToolKind,
-        TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnItem,
-        TurnStatus,
-    },
+    model::{CreateThread, ThreadChange, TurnItem},
 };
 use pamu_platform::process;
 use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, HydratedExternalMcpTransport, ProviderAdapter,
-    ProviderCommand, ProviderEvent, ProviderNotice, ResolvedExternalMcpServer, SessionContext,
-    WorkspaceSessionTrustPolicy,
+    CompactionTrigger, ContextUsage, FailureCategory, HydratedExternalMcpTransport,
+    InstanceResolveError, Interaction, InteractionReply, OpenCodeInstanceConfig, PermissionMode,
+    PlanStepStatus, ProviderAccentColor, ProviderAdapter, ProviderCommand,
+    ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderEvent, ProviderInstanceResolver,
+    ProviderLaunchSpec, ProviderNotice, ProviderStatus, ResolvedExternalMcpServer,
+    ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext, SessionContext,
+    SlashCommandSource, ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta,
+    TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{crash_scenarios, next_change, protocol_round_trip, send_complete};
 use tokio::{
@@ -428,11 +425,12 @@ async fn shares_single_local_server_across_threads_and_isolates_instances() {
         Vec::new(),
     );
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread_a1 = runtime
@@ -531,11 +529,12 @@ async fn connects_to_remote_v2_server_with_basic_auth_and_remote_workspace() {
         vec![password.into()],
     );
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     // Non-existent local path must be accepted because OpenCode remote uses Remote workspace binding.
@@ -603,10 +602,11 @@ async fn connects_to_remote_v2_server_with_basic_auth_and_remote_workspace() {
 #[tokio::test]
 async fn streams_reasoning_tools_plan_and_structured_failures() {
     let dir = tempfile::tempdir().unwrap();
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let mut provider = ProviderLaunchSpec::new("opencode");
@@ -762,10 +762,11 @@ async fn streams_reasoning_tools_plan_and_structured_failures() {
 #[tokio::test]
 async fn supports_model_hot_switch_slash_commands_and_attachments() {
     let dir = tempfile::tempdir().unwrap();
-    let services = RuntimeServices::open(
-        &dir.path().join("runtime.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
     )
+    .build_services()
     .unwrap();
     let runtime = services.runtime;
 
@@ -951,10 +952,11 @@ async fn enforces_four_tier_permission_modes_and_hot_switching() {
     )
     .unwrap();
 
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let mut provider = ProviderLaunchSpec::new("opencode");

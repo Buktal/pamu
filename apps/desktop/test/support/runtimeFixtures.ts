@@ -13,10 +13,8 @@ export function createExitSummary(
     activeCheckpointRestores: [],
     activeGitDeliveries: [],
     activeCompactions: [],
-    activeMcpServers: 0,
     activeTerminals: [],
     activeLocalGitWrites: [],
-    activeMcpToolCalls: [],
     ...overrides,
   };
 }

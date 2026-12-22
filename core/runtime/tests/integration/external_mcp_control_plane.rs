@@ -24,7 +24,7 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
+    DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
     DiagnosticSettingsSnapshot, ExtensionsError, RuntimeError,
     extensions::{
         GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpConflictState,
@@ -403,11 +403,13 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
 
     let (spy_provider, captured_policies) = CapturingMcpProvider::new();
     let providers: Vec<Arc<dyn ProviderAdapter>> = vec![spy_provider];
-    let runtime = AgentRuntime::open(&db_path, providers).unwrap();
-    runtime.set_external_mcp_resolver(resolver);
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, providers)
+        .external_mcp_resolver(resolver)
+        .build()
+        .unwrap();
     let ws = runtime.register_workspace(ws_dir.clone()).await.unwrap();
 
-    // 1. Passive read never launches servers and reports zero resident processes.
+    // 1. Passive read never launches servers and reports zero exit blockers.
     let snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(ws.id),
@@ -417,7 +419,7 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
         })
         .await
         .unwrap();
-    assert_eq!(runtime.exit_summary().await.active_mcp_servers, 0);
+    assert!(runtime.exit_summary().await.active_turns.is_empty());
     let ws_item = snap
         .mcp_servers
         .iter()
@@ -486,8 +488,8 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
     );
     assert_eq!(http_probe.tool_count, 1);
     assert_eq!(http_probe.tools[0].name, "echo");
-    // Probes are strictly on-demand and tear down immediately -> zero resident upstream servers.
-    assert_eq!(runtime.exit_summary().await.active_mcp_servers, 0);
+    // Probes are strictly on-demand and tear down immediately -> zero exit blockers.
+    assert!(runtime.exit_summary().await.active_turns.is_empty());
 
     // 4. Live turn passes both servers natively under their original names with a non-empty hash.
     let thread = runtime
@@ -765,8 +767,10 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
     }
 
     let resolver = MemoryMcpResolver::new(configs, resolved, vec![UPSTREAM_SECRET_VALUE.into()]);
-    let runtime = AgentRuntime::open(&db_path, vec![]).unwrap();
-    runtime.set_external_mcp_resolver(resolver);
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, vec![])
+        .external_mcp_resolver(resolver)
+        .build()
+        .unwrap();
 
     // 1. Structured failure diagnostics & same-origin SSE rejection.
     let res_cmd = runtime
@@ -1156,8 +1160,10 @@ async fn graded_fail_closed_excludes_broken_mcp_and_surfaces_diagnostic() {
         setup_graded_fail_closed_fixture(tmp.path()).await;
 
     let providers: Vec<Arc<dyn ProviderAdapter>> = vec![spy_provider];
-    let runtime = AgentRuntime::open(&db_path, providers).unwrap();
-    runtime.set_external_mcp_resolver(resolver);
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, providers)
+        .external_mcp_resolver(resolver)
+        .build()
+        .unwrap();
     let ws = runtime.register_workspace(ws_dir.clone()).await.unwrap();
 
     let initial_snap = runtime

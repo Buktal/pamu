@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use pamu_agent_runtime::model::{
+use pamu_provider_api::{
     ProviderDriverConfig, ProviderEnvVarEntry, ProviderEnvVarPatch, ProviderInstanceConfig,
     SecretFieldPatch, is_valid_env_var_name,
 };

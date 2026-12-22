@@ -24,16 +24,13 @@ use pamu_agent_runtime::{
     RuntimeError, RuntimeServices, RuntimeServicesOptions, WORKSPACE_DIR_MAX_ENTRIES,
     WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
     git::{GitCommitRequest, GitDiffScope, GitUnavailableReason},
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
-        WorkspaceReferenceKind,
-    },
+    model::CreateThread,
     workspace_files::WorkspaceFilePreview,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus, WorkspaceReferenceKind,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -72,7 +69,9 @@ fn open_services(
     providers: Vec<Arc<dyn ProviderAdapter>>,
     options: RuntimeServicesOptions,
 ) -> RuntimeServices {
-    RuntimeServices::open_with_options(&db_dir.join("agent.sqlite3"), providers, options)
+    pamu_agent_runtime::RuntimeBuilder::new(db_dir.join("agent.sqlite3"), providers)
+        .services_options(options)
+        .build_services()
         .expect("open test runtime services")
 }
 

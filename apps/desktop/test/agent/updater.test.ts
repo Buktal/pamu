@@ -101,8 +101,6 @@ describe("updater transport seam", () => {
                 activeCheckpointRestores: [],
                 activeTerminals: [],
                 activeLocalGitWrites: [],
-                activeMcpToolCalls: [],
-                activeMcpServers: 0,
               },
             };
           }

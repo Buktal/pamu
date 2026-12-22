@@ -7,19 +7,17 @@ use std::{
     time::Duration,
 };
 
+use pamu_provider_api::{
+    CompactionTrigger, ContextUsage, ExecutionPlan, FailureDetail, PermissionMode, PlanStep,
+    SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus, TurnAttachmentMeta,
+    TurnStatus, WorkspaceReference,
+};
 use uuid::Uuid;
 
 use crate::{
-    model::{
-        ExecutionPlan, FailureDetail, PermissionMode, PlanStep, ThreadChange, ToolCallStatus, Turn,
-        TurnAttachmentMeta, TurnItem, TurnItemDetail, TurnQueueSummary, TurnStatus,
-        WorkspaceReference,
-    },
+    model::{ThreadChange, Turn, TurnItem, TurnItemDetail, TurnQueueSummary},
     session_ops::{CompactionStatus, TurnKind},
     storage::TurnCheckpoint,
-};
-use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus,
 };
 
 use super::{
@@ -541,7 +539,6 @@ impl LiveTurnState {
     pub fn as_checkpoint<'a>(&'a self, dirty_items: &'a [(i64, TurnItem)]) -> TurnCheckpoint<'a> {
         TurnCheckpoint {
             turn_id: self.turn_id,
-            response: &self.response,
             status: self.status,
             error: self.error.as_deref(),
             failure: self.failure.as_ref(),

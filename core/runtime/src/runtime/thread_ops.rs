@@ -4,14 +4,16 @@
 
 use std::{collections::HashSet, sync::Weak};
 
+use pamu_provider_api::PermissionMode;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
+    host_contracts::ThreadActivityStatus,
     model::{
         ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview,
-        ComposerDraftRecord, DeleteThreadResult, PermissionMode, Thread, ThreadChange,
-        ThreadDeletePreview, UpsertComposerDraftInput,
+        ComposerDraftRecord, DeleteThreadResult, Thread, ThreadChange, ThreadDeletePreview,
+        UpsertComposerDraftInput,
     },
     storage::normalize_and_validate_title,
     support::now_epoch_millis,
@@ -92,19 +94,10 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<Option<ComposerDraftRecord>, RuntimeError> {
-        let stored = self
-            .inner
+        self.inner
             .store
             .read(move |store| store.get_composer_draft(thread_id))
-            .await?;
-        Ok(stored.map(|draft| ComposerDraftRecord {
-            thread_id: draft.thread_id,
-            text: draft.text,
-            rich_doc_json: draft.rich_doc_json,
-            references_json: draft.references_json,
-            truncated: draft.truncated,
-            updated_at: draft.updated_at,
-        }))
+            .await
     }
 
     /// Upserts a bounded per-thread composer draft into SQLite (256 KiB cap, 64-thread LRU).
@@ -113,8 +106,7 @@ impl AgentRuntime {
         input: UpsertComposerDraftInput,
     ) -> Result<ComposerDraftRecord, RuntimeError> {
         let now = now_epoch_millis();
-        let stored = self
-            .inner
+        self.inner
             .store
             .write(move |store| {
                 store.upsert_composer_draft(
@@ -125,15 +117,7 @@ impl AgentRuntime {
                     now,
                 )
             })
-            .await?;
-        Ok(ComposerDraftRecord {
-            thread_id: stored.thread_id,
-            text: stored.text,
-            rich_doc_json: stored.rich_doc_json,
-            references_json: stored.references_json,
-            truncated: stored.truncated,
-            updated_at: stored.updated_at,
-        })
+            .await
     }
 
     /// Removes any persisted composer draft for `thread_id`.
@@ -576,7 +560,7 @@ impl AgentRuntime {
                 thread_id,
                 crate::runtime::activity::WorkspaceHint::Known(workspace_id),
                 None,
-                crate::ThreadActivityStatus::Idle,
+                ThreadActivityStatus::Idle,
                 None,
             );
 

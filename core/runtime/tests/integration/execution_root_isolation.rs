@@ -19,19 +19,16 @@ use std::{
 
 use pamu_agent_runtime::{
     CommandFailureCode, ExecutionRoot, MAX_TERMINALS_PER_EXECUTION_ROOT, RuntimeCoreError,
-    RuntimeError, RuntimeServices, RuntimeServicesOptions, StaticManagedWorktreeRoots,
-    TerminalPolicy,
+    RuntimeError, RuntimeServicesOptions, StaticManagedWorktreeRoots, TerminalPolicy,
     git::{GitCommitRequest, GitDiffScope},
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnStatus,
-    },
+    model::CreateThread,
     terminal::CreateTerminalInput,
     workspace_files::WorkspaceFilePreview,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext, WorkspaceReference, WorkspaceReferenceKind,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -256,24 +253,20 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
     fs::write(repo.join("main-only.txt"), "main only\n").unwrap();
     fs::write(wt_managed_canonical.join("wt-only.txt"), "worktree only\n").unwrap();
 
-    let services = RuntimeServices::open_with_options(
-        &dir.path().join("runtime.sqlite3"),
-        [],
-        RuntimeServicesOptions {
+    let services = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("runtime.sqlite3"), [])
+        .services_options(RuntimeServicesOptions {
             terminal: TerminalPolicy {
                 max_per_execution_root: 2,
                 max_global_active: 8,
                 ..TerminalPolicy::default()
             },
             ..RuntimeServicesOptions::default()
-        },
-    )
-    .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        })
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
             managed_root.clone()
-        ])));
+        ])))
+        .build_services()
+        .unwrap();
 
     let workspace = services
         .runtime
@@ -647,16 +640,15 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
     fs::write(wt_b_canon.join("b.txt"), "b\n").unwrap();
 
     let (adapter, mut started_rx) = WorktreeLeaseAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("runtime.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     // Creating worktree threads registers ONLY the owning workspace, never the worktree paths.
     let thread_a1 = services

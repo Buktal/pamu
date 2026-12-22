@@ -25,19 +25,14 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
     MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
-    RuntimeError, RuntimeServices,
-    attachments::StageAttachmentInput,
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderLaunchSpec, ProviderStatus, TurnAttachmentDelivery,
-        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceReference,
-        WorkspaceReferenceKind,
-    },
+    RuntimeError, attachments::StageAttachmentInput, model::CreateThread,
     workspace_files::WorkspaceReferenceIssue,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnAttachmentDelivery, TurnAttachmentMeta,
+    TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -308,9 +303,12 @@ async fn composer_attachments_four_class_acceptance_matrix() {
     // Provider with 28 MiB inline cap (< 50 MiB) matching Claude Code budget.
     let (adapter, _rx) =
         ComposerFixtureAdapter::new("composer-attach", Some(28 * 1024 * 1024), false);
-    let services =
-        RuntimeServices::open(&db_path, [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>])
-            .unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .build_services()
+    .unwrap();
     let thread = create_bound_thread(
         &services.runtime,
         &workspace,
@@ -621,10 +619,11 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
     let created_escape_link = create_dir_link(&escape_link, &outside);
 
     let (adapter, _) = ComposerFixtureAdapter::new("composer-ref", None, false);
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .build_services()
     .unwrap();
     let thread = create_bound_thread(
         &services.runtime,
@@ -824,10 +823,11 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
 
     // Part 1: Concurrent read_only + FIFO write serialization across path alias & case variant + cancel + shutdown.
     let (adapter1, mut started_rx1) = ComposerFixtureAdapter::new("composer-lease", None, true);
-    let runtime1 = AgentRuntime::open(
+    let runtime1 = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::clone(&adapter1) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let ro_a =
@@ -952,10 +952,11 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
 
     // Part 2: Crash-restart reconciliation of a persisted `Queued` turn (drop without `shutdown()`).
     let (adapter2, mut started_rx2) = ComposerFixtureAdapter::new("composer-lease", None, true);
-    let runtime2 = AgentRuntime::open(
+    let runtime2 = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::clone(&adapter2) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let crash_holder =
         create_bound_thread(&runtime2, &repo, "composer-lease", PermissionMode::Ask).await;
@@ -992,10 +993,11 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
 
     // Reopen runtime: startup reconciliation must settle the `Queued` turn to Interrupted with restart reason.
     let (adapter3, _started_rx3) = ComposerFixtureAdapter::new("composer-lease", None, false);
-    let runtime3 = AgentRuntime::open(
+    let runtime3 = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::clone(&adapter3) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let reconciled = runtime3.reconciled_turns();
     assert!(

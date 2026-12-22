@@ -1,12 +1,13 @@
 //! Non-sensitive global thread activity broadcast channel, workspace-hint resolution,
 //! and interaction-open activity synchronization across background and queued turns.
 
+use pamu_provider_api::{InteractionRequest, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     host_contracts::{ThreadActivityEvent, ThreadActivityStatus},
-    model::{InteractionRequest, ThreadChange, TurnStatus},
+    model::ThreadChange,
     turn::live::LiveTurnState,
 };
 

@@ -26,20 +26,15 @@ impl DesktopInstanceResolver {
 mod instances_tests {
     use std::fs;
 
-    use pamu_agent_runtime::model::{
-        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
-        OpenCodeInstanceConfig, ProviderAccentColor, ProviderDriverKind, ProviderEnvVarPatch,
-        SecretFieldPatch,
-    };
-
     use std::sync::Arc;
 
-    use pamu_agent_runtime::{
-        CommandFailureCode,
-        model::{
-            CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, ProviderDriverConfig,
-            ProviderInstanceConfig, ProviderInstanceResolver, UpdateProviderInstanceInput,
-        },
+    use pamu_agent_runtime::CommandFailureCode;
+    use pamu_provider_api::{
+        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
+        CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, OpenCodeInstanceConfig,
+        ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarPatch,
+        ProviderInstanceConfig, ProviderInstanceResolver, SecretFieldPatch,
+        UpdateProviderInstanceInput,
     };
 
     use super::super::instances::*;
@@ -596,11 +591,12 @@ mod instances_tests {
 
         let ws_dir = dir.join("ws");
         fs::create_dir_all(&ws_dir).unwrap();
-        let services = pamu_agent_runtime::RuntimeServices::open_with_resolver(
-            &dir.join("agent.sqlite3"),
+        let services = pamu_agent_runtime::RuntimeBuilder::new(
+            dir.join("agent.sqlite3"),
             [Arc::new(NoopOpenCodeAdapter) as Arc<dyn pamu_provider_api::ProviderAdapter>],
-            resolver,
         )
+        .instance_resolver(resolver)
+        .build_services()
         .unwrap();
         let runtime = services.runtime;
         runtime.register_workspace(ws_dir.clone()).await.unwrap();
@@ -730,7 +726,7 @@ mod antigravity_auth_tests {
     use std::sync::Arc;
 
     use pamu_adapters::antigravity::AntigravityAuthEvent;
-    use pamu_agent_runtime::model::ProviderAuthStatus;
+    use pamu_provider_api::ProviderAuthStatus;
 
     use super::super::{antigravity_auth::*, instances::DesktopInstanceResolver};
     use crate::host_store::{

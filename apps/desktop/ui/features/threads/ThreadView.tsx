@@ -554,7 +554,7 @@ export function ThreadView({
         />
       )}
 
-      {projectedThread.importedFromNative && (
+      {projectedThread.importedAt !== null && (
         <ImportedThreadOriginBanner
           thread={projectedThread}
           providerLabel={providerLabel}

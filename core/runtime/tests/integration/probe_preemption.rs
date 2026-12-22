@@ -9,15 +9,12 @@ use std::{
     time::Duration,
 };
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{CreateThread, PermissionMode, ProviderStatus, TurnInput},
-};
+use pamu_agent_runtime::model::CreateThread;
 use pamu_provider_api::{
-    ModelInfo, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
-    ProviderLaunchSpec, ProviderSession, ResolvedProviderInstance, ResolvedRuntimeContext,
-    SessionContext,
+    ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+    ProviderCatalog, ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
+    ResolvedRuntimeContext, SessionContext, TurnInput,
 };
 use tempfile::tempdir;
 use tokio::sync::{Notify, mpsc};
@@ -195,14 +192,13 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
         auth_should_fail_with_secret: Arc::new(AtomicBool::new(true)),
     });
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &db,
-        [adapter.clone() as Arc<dyn ProviderAdapter>],
-        Arc::new(SingleSecretResolver {
-            secret: secret.into(),
-        }),
-    )
-    .expect("open runtime");
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .instance_resolver(Arc::new(SingleSecretResolver {
+                secret: secret.into(),
+            }))
+            .build()
+            .expect("open runtime");
 
     let thread = runtime
         .create_thread(CreateThread {

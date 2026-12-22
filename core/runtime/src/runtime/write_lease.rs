@@ -8,11 +8,11 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use pamu_provider_api::{TurnInput, WorkspaceBinding};
+use pamu_provider_api::{TurnInput, TurnStatus, WorkspaceBinding};
 use uuid::Uuid;
 
 use crate::{
-    model::{Thread, ThreadChange, TurnQueueBlocker, TurnQueueSummary, TurnStatus},
+    model::{Thread, ThreadChange, TurnQueueBlocker, TurnQueueSummary},
     workspace::identity_key_for_stored_path,
 };
 
@@ -508,7 +508,7 @@ pub(super) async fn finish_promoted_turn_dispatch(
     let Some(inner) = weak_inner.upgrade() else {
         return;
     };
-    let checkpoint_hook = inner.checkpoint_hook.read().expect("lock poisoned").clone();
+    let checkpoint_hook = inner.checkpoint_hook();
     let mut guard = PreDispatchTurnGuard::new(
         weak_inner,
         next.thread_id,
@@ -526,10 +526,8 @@ pub(super) async fn finish_promoted_turn_dispatch(
     )
     .await;
     let prepared_mcps = match resolved.as_ref() {
-        Ok(_) => {
-            super::commands::extensions::prepare_session_mcp_servers_inner(&inner, &record).await
-        }
-        Err(_) => super::commands::extensions::PreparedSessionMcps::default(),
+        Ok(_) => inner.extensions.prepare_session_mcp_servers(&record).await,
+        Err(_) => crate::extensions::PreparedSessionMcps::default(),
     };
     let mut state = inner.state.lock().await;
     let still_starting = !state.shutting_down

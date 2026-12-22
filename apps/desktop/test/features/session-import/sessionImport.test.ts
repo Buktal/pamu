@@ -189,7 +189,6 @@ function makeImportedThread(overrides: Partial<Thread> = {}): Thread {
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
-    importedFromNative: true,
     importSourceProvider: null,
     importHistoryTruncated: false,
     importedAt: NOW_MS,

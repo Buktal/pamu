@@ -4,20 +4,19 @@
 
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
+use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     attachments::{AttachmentGateFuture, AttachmentManager, AttachmentWriteGate},
-    checkpoints::{ActiveCheckpointRestoreSummary, CheckpointStatus, TurnCheckpointSummary},
+    checkpoints::{CheckpointStatus, TurnCheckpointSummary},
     git::{
         ExternalLeaseReleaser, ExternalWriteLeaseGuard, GitWriteLeaseGate, LeaseAcquireFuture,
         LeaseBoolFuture, LeaseCheckFuture, LeaseReleaseFuture,
     },
-    model::{ThreadChange, TurnStatus},
-    pull_requests::{
-        GitDeliveryExitSummaryProvider, PullRequestLinkedThread, ThreadPullRequestLink,
-    },
+    model::{ExitBlockerSource, ThreadChange},
+    pull_requests::{PullRequestLinkedThread, ThreadPullRequestLink},
     storage::{StoredCheckpointRef, StoredTurnCheckpoint},
     support::now_epoch_millis,
     workspace::{
@@ -26,7 +25,18 @@ use crate::{
     },
 };
 
-use super::{AgentRuntime, state::RuntimeInner, write_lease::lease_key_for_thread};
+use super::{
+    AgentRuntime,
+    state::{RuntimeInner, State},
+    write_lease::lease_key_for_thread,
+};
+
+/// Immutable sibling bindings sealed once during `RuntimeBuilder::build` or `build_services`.
+pub(super) struct SiblingBindings {
+    pub exit_blocker_sources: Vec<Arc<dyn ExitBlockerSource>>,
+    pub checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
+    pub lifecycle_hooks: LifecycleHooks,
+}
 
 /// Boxed async shutdown hook registered by a sibling service.
 pub(super) type ShutdownHook =
@@ -37,8 +47,7 @@ pub(super) type WorkspaceRemovedHook =
     Arc<dyn Fn(Uuid) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 /// Registry of weak sibling callbacks invoked by `AgentRuntime` during shutdown and workspace removal.
-/// Populated strictly once at composition time in `RuntimeServices::open_with_options_and_resolver`
-/// (bounded to the fixed sibling set: currently 3 shutdown hooks and 1 workspace-removed hook).
+/// Populated strictly once at composition time inside `RuntimeBuilder::build_services`.
 #[derive(Default)]
 pub(super) struct LifecycleHooks {
     shutdown: Vec<ShutdownHook>,
@@ -144,11 +153,7 @@ async fn resolve_runtime_execution_root(
             Ok((main_path, is_known))
         })
         .await?;
-    let managed_roots = inner
-        .worktree_roots_provider
-        .read()
-        .expect("lock poisoned")
-        .managed_worktree_roots();
+    let managed_roots = inner.worktree_roots_provider.managed_worktree_roots();
     tokio::task::spawn_blocking(move || {
         resolve_validated_execution_root(
             target.workspace_id,
@@ -309,96 +314,30 @@ impl AgentRuntime {
         self.inner.attachments.clone()
     }
 
-    /// Registers a weak async shutdown hook invoked after `shutting_down` is armed in `AgentRuntime::shutdown`.
-    pub(super) fn register_shutdown_hook(&self, hook: ShutdownHook) {
-        self.inner
-            .lifecycle_hooks
-            .lock()
-            .expect("lock poisoned")
-            .push_shutdown(hook);
-    }
-
-    /// Registers a weak async hook invoked after `AgentRuntime::remove_workspace` deletes a workspace.
-    pub(super) fn register_workspace_removed_hook(&self, hook: WorkspaceRemovedHook) {
-        self.inner
-            .lifecycle_hooks
-            .lock()
-            .expect("lock poisoned")
-            .push_workspace_removed(hook);
-    }
-
-    /// Invokes every registered sibling shutdown hook without holding `lifecycle_hooks` across `.await`.
+    /// Invokes every registered sibling shutdown hook without holding locks across `.await`.
     pub(super) async fn run_shutdown_hooks(&self) {
         let hooks = self
             .inner
-            .lifecycle_hooks
-            .lock()
-            .expect("lock poisoned")
-            .snapshot_shutdown();
+            .sibling_bindings
+            .get()
+            .map(|bindings| bindings.lifecycle_hooks.snapshot_shutdown())
+            .unwrap_or_default();
         for hook in hooks {
             hook().await;
         }
     }
 
-    /// Invokes every registered sibling workspace-removed hook without holding `lifecycle_hooks` across `.await`.
+    /// Invokes every registered sibling workspace-removed hook without holding locks across `.await`.
     pub(super) async fn run_workspace_removed_hooks(&self, workspace_id: Uuid) {
         let hooks = self
             .inner
-            .lifecycle_hooks
-            .lock()
-            .expect("lock poisoned")
-            .snapshot_workspace_removed();
+            .sibling_bindings
+            .get()
+            .map(|bindings| bindings.lifecycle_hooks.snapshot_workspace_removed())
+            .unwrap_or_default();
         for hook in hooks {
             hook(workspace_id).await;
         }
-    }
-
-    /// Installs the weak provider supplying active checkpoint restore summaries to `exit_summary()`.
-    pub(crate) fn set_checkpoint_exit_provider(
-        &self,
-        provider: Arc<dyn CheckpointExitSummaryProvider>,
-    ) {
-        *self
-            .inner
-            .checkpoint_exit_provider
-            .write()
-            .expect("lock poisoned") = Some(provider);
-    }
-
-    /// Installs the weak provider supplying active remote Git delivery summaries to `exit_summary()`.
-    pub(crate) fn set_git_delivery_exit_provider(
-        &self,
-        provider: Arc<dyn GitDeliveryExitSummaryProvider>,
-    ) {
-        *self
-            .inner
-            .git_delivery_exit_provider
-            .write()
-            .expect("lock poisoned") = Some(provider);
-    }
-
-    /// Installs the weak provider supplying in-flight local Git write summaries to `exit_summary()`.
-    pub(crate) fn set_local_git_write_exit_provider(
-        &self,
-        provider: Arc<dyn crate::git::LocalGitWriteExitSummaryProvider>,
-    ) {
-        *self
-            .inner
-            .local_git_write_exit_provider
-            .write()
-            .expect("lock poisoned") = Some(provider);
-    }
-
-    /// Installs the weak provider supplying running terminal session summaries to `exit_summary()`.
-    pub(crate) fn set_terminal_exit_provider(
-        &self,
-        provider: Arc<dyn crate::terminal::TerminalExitSummaryProvider>,
-    ) {
-        *self
-            .inner
-            .terminal_exit_provider
-            .write()
-            .expect("lock poisoned") = Some(provider);
     }
 
     /// Upserts one persisted thread-to-pull-request link for a visible local thread.
@@ -465,20 +404,11 @@ impl AgentRuntime {
         Ok(linked)
     }
 
-    /// Installs the weak checkpoint lifecycle hook invoked at turn boundaries and thread/workspace deletions.
-    pub(crate) fn set_checkpoint_lifecycle_hook(&self, hook: Arc<dyn CheckpointLifecycleHook>) {
-        *self.inner.checkpoint_hook.write().expect("lock poisoned") = Some(hook);
-    }
-
-    /// Clones the currently installed checkpoint lifecycle hook, if any.
+    /// Clones the sealed checkpoint lifecycle hook, if registered during runtime assembly.
     pub(in crate::runtime) fn checkpoint_lifecycle_hook(
         &self,
     ) -> Option<Arc<dyn CheckpointLifecycleHook>> {
-        self.inner
-            .checkpoint_hook
-            .read()
-            .expect("lock poisoned")
-            .clone()
+        self.inner.checkpoint_hook()
     }
 
     /// Persists one `turn_checkpoints` record and broadcasts `ThreadChange::TurnCheckpointUpdated`.
@@ -664,12 +594,6 @@ pub(crate) struct ThreadCheckpointGuards {
     pub write_lease_busy: bool,
 }
 
-/// Runtime-internal provider supplying active checkpoint restore summaries to `AgentRuntime::exit_summary`.
-pub(crate) trait CheckpointExitSummaryProvider: Send + Sync {
-    /// Returns summaries of all currently executing checkpoint restore or rollback operations.
-    fn active_checkpoint_restores(&self) -> Vec<ActiveCheckpointRestoreSummary>;
-}
-
 /// Boxed `Send` future alias used by `CheckpointLifecycleHook` callbacks.
 pub(crate) type CheckpointHookFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -715,4 +639,83 @@ pub(crate) trait CheckpointLifecycleHook: Send + Sync {
 
     /// Returns whether any checkpoint restore or rollback currently targets `execution_root_key`.
     fn has_active_restore_for_execution_root(&self, execution_root_key: &str) -> bool;
+}
+
+impl State {
+    /// Checks whether an active turn about to settle needs an off-lock post-turn `after` checkpoint
+    /// capture (or timeout-backoff recovery probe) before terminal `TurnState` and write-lease release.
+    pub(super) fn prepare_post_turn_checkpoint(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        status: TurnStatus,
+    ) -> Option<Arc<dyn CheckpointLifecycleHook>> {
+        if !status.is_terminal() || self.shutting_down || self.deleting_threads.contains(&thread_id)
+        {
+            return None;
+        }
+        let inner = self.weak_inner.upgrade()?;
+        let hook = inner.checkpoint_hook()?;
+        let record = self
+            .store
+            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
+            .ok()
+            .flatten()?;
+        let should_run = match record.status {
+            CheckpointStatus::Capturing => true,
+            CheckpointStatus::SkippedTimeout => {
+                hook.is_execution_root_in_timeout_backoff(&record.execution_root)
+            }
+            _ => false,
+        };
+        should_run.then_some(hook)
+    }
+
+    /// Returns the checkpoint hook when `turn_id` still holds an unfinalized `capturing` row after
+    /// `finish` (e.g. immediate dispatch failure or shutdown) so its orphaned `before` ref can be cleaned.
+    pub(super) fn orphaned_before_checkpoint_hook(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) -> Option<Arc<dyn CheckpointLifecycleHook>> {
+        if self.deleting_threads.contains(&thread_id) {
+            return None;
+        }
+        let record = self
+            .store
+            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
+            .ok()
+            .flatten()?;
+        if record.status != CheckpointStatus::Capturing {
+            return None;
+        }
+        let inner = self.weak_inner.upgrade()?;
+        inner.checkpoint_hook()
+    }
+
+    /// Broadcasts deferred post-turn `TurnCheckpointUpdated` summaries right after terminal `TurnState`
+    /// and write-lease release so subscribers never see a checkpoint before the turn settles.
+    pub(super) fn broadcast_turn_checkpoints(
+        &mut self,
+        thread_id: Uuid,
+        updates: Vec<(Uuid, TurnCheckpointSummary)>,
+    ) {
+        if updates.is_empty() || self.deleting_threads.contains(&thread_id) {
+            return;
+        }
+        let now_ms = now_epoch_millis();
+        for (turn_id, summary) in updates {
+            if let Ok(seq) = self.broadcast_change(
+                thread_id,
+                ThreadChange::TurnCheckpointUpdated {
+                    turn_id,
+                    checkpoint: Some(Box::new(summary)),
+                },
+            ) {
+                let _ = self
+                    .store
+                    .with_writer_sync(|store| store.persist_seq_only(thread_id, seq, now_ms));
+            }
+        }
+    }
 }

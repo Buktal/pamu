@@ -26,10 +26,8 @@ function makeBaseSummary(
     pendingInteractions: [],
     activeGitDeliveries: [],
     activeCompactions: [],
-    activeMcpServers: 0,
     activeTerminals: [],
     activeLocalGitWrites: [],
-    activeMcpToolCalls: [],
     activeWorktreeCreations: [],
     activeCheckpointRestores: [],
 
@@ -57,9 +55,11 @@ afterEach(async () => {
 });
 
 describe("Complete exit barrier", () => {
-  test("idle connected MCP servers alone do not require exit confirmation, while all 4 new active blockers do", () => {
-    const idleMcp = makeBaseSummary({ activeMcpServers: 3 });
-    expect(countPendingExitBarrierItems(createExitSummary(idleMcp))).toBe(0);
+  test("empty summary allows silent exit, while active terminal and local git write blockers require confirmation", () => {
+    const emptySummary = makeBaseSummary();
+    expect(countPendingExitBarrierItems(createExitSummary(emptySummary))).toBe(
+      0,
+    );
 
     expect(
       countPendingExitBarrierItems(
@@ -96,26 +96,9 @@ describe("Complete exit barrier", () => {
         ),
       ),
     ).toBeGreaterThan(0);
-
-    expect(
-      countPendingExitBarrierItems(
-        createExitSummary(
-          makeBaseSummary({
-            activeMcpToolCalls: [
-              {
-                callId: "call-1",
-                serverId: "mcp-1",
-                serverName: "github",
-                toolName: "create_issue",
-              },
-            ],
-          }),
-        ),
-      ),
-    ).toBeGreaterThan(0);
   });
 
-  test("ExitConfirmDialogBody and UpdateStatusDialogBody render all 3 extra blocker sections in zh-CN and en-US", async () => {
+  test("ExitConfirmDialogBody and UpdateStatusDialogBody render active terminal and local git write sections in zh-CN and en-US", async () => {
     const summary = makeBaseSummary({
       activeTerminals: [
         {
@@ -135,14 +118,6 @@ describe("Complete exit barrier", () => {
           detail: "feat/exit-barrier",
         },
       ],
-      activeMcpToolCalls: [
-        {
-          callId: "mcp-call-1",
-          serverId: "srv-1",
-          serverName: "postgres",
-          toolName: "query",
-        },
-      ],
     });
 
     const noop = () => {};
@@ -159,8 +134,6 @@ describe("Complete exit barrier", () => {
     expect(zhHtml).toContain("dev-server");
     expect(zhHtml).toContain('data-testid="exit-local-git-writes-section"');
     expect(zhHtml).toContain("feat/exit-barrier");
-    expect(zhHtml).toContain('data-testid="exit-mcp-tool-calls-section"');
-    expect(zhHtml).toContain("postgres");
 
     const updateState: DesktopUpdateState = {
       ...createInitialUpdateState(),
@@ -191,6 +164,5 @@ describe("Complete exit barrier", () => {
     expect(enUpdateHtml).toContain(
       'data-testid="exit-local-git-writes-section"',
     );
-    expect(enUpdateHtml).toContain('data-testid="exit-mcp-tool-calls-section"');
   });
 });

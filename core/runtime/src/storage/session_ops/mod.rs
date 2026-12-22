@@ -5,15 +5,15 @@
 mod fork;
 pub(in crate::storage) mod handoffs;
 mod import;
-mod schema;
 
+use pamu_provider_api::{ContextUsage, ProviderAccentColor, ProviderLaunchSpec};
 use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::RuntimeCoreError,
-    model::{ContextUsage, ProviderAccentColor, ProviderLaunchSpec, Thread},
+    model::Thread,
     session_ops::{ContextHandoffStrategy, ThreadContextHandoffRecord},
     storage::{Store, advance_thread_seq_preserving_recency},
 };
@@ -21,7 +21,6 @@ use crate::{
 pub(crate) use self::fork::PersistForkedThreadInput;
 pub(crate) use self::handoffs::NewContextHandoffInput;
 pub(crate) use self::import::{PersistImportedThreadInput, PersistImportedThreadOutcome};
-pub(crate) use self::schema::reconcile_interrupted_subagents;
 
 /// Ownership match returned by querying `(instance_id, native_session)` across persisted threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
