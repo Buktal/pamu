@@ -480,6 +480,8 @@ fn build_static_payloads(
             .collect(),
         close_to_tray: input.settings.close_to_tray,
         ui_zoom_percent: input.settings.ui_zoom_percent,
+        ui_font_size: input.settings.ui_font_size,
+        code_font_size: input.settings.code_font_size,
         preferred_external_editor: redactor.redact_optional_text(
             input.settings.preferred_external_editor.as_deref(),
             counters,

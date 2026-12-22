@@ -313,6 +313,8 @@ pub fn execute_shutdown(app: AppHandle) {
                         "退出总预算到期，强制结束宿主进程"
                     },
                 );
+                clear_run_marker(&watchdog_app);
+                super::tray::remove_system_tray(&watchdog_app);
                 tauri_plugin_single_instance::destroy(&watchdog_app);
                 log::logger().flush();
                 std::process::exit(0);
@@ -324,6 +326,7 @@ pub fn execute_shutdown(app: AppHandle) {
         settle_host_resources_bounded(&app, EXIT_TOTAL_BUDGET).await;
         settled.cancel();
 
+        super::tray::remove_system_tray(&app);
         app.state::<DesktopHost>().exit.mark_ready_to_exit();
         diagnostics::info(stage::EXIT, "安全退出结算完成");
         log::logger().flush();
@@ -331,21 +334,44 @@ pub fn execute_shutdown(app: AppHandle) {
     });
 }
 
-/// Persists main window geometry and settles all host resources once under `budget`,
-/// falling back to forced child reclamation and RunMarker cleanup if the budget expires.
+/// Clears the active run marker idempotently, logging a diagnostic failure if removal errors.
+fn clear_run_marker(app: &AppHandle) {
+    let host = app.state::<DesktopHost>();
+    if let Some(marker) = host
+        .services()
+        .and_then(|services| services.run_marker.as_ref())
+        && marker.finish().is_err()
+    {
+        diagnostics::failure(stage::EXIT, "无法清除本次运行标记");
+    }
+}
+
+/// Persists main window geometry on the main thread and settles all host resources once under `budget`.
 pub(crate) async fn settle_host_resources_bounded(app: &AppHandle, budget: Duration) {
+    settle_host_resources_bounded_inner(app, budget, true).await;
+}
+
+/// Settles all host resources once under `budget`, optionally scheduling window persistence on the
+/// main thread (disabled when the caller already persists synchronously on the main thread).
+async fn settle_host_resources_bounded_inner(
+    app: &AppHandle,
+    budget: Duration,
+    schedule_window_save: bool,
+) {
     let host = app.state::<DesktopHost>();
     if host.exit.is_host_settled() {
         return;
     }
 
     let settlement = async {
-        let flush_host = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(window) = flush_host.get_webview_window(MAIN_WINDOW) {
-                persist_current_window_state(&window);
-            }
-        });
+        if schedule_window_save {
+            let flush_host = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = flush_host.get_webview_window(MAIN_WINDOW) {
+                    persist_current_window_state(&window);
+                }
+            });
+        }
         settle_and_reclaim_host_resources(app).await;
     };
     if tokio::time::timeout(budget, host.exit.settle_host_once(settlement))
@@ -361,13 +387,7 @@ pub(crate) async fn settle_host_resources_bounded(app: &AppHandle, budget: Durat
                 "退出结算总预算到期，已跳过剩余等待"
             },
         );
-        if let Some(marker) = host
-            .services()
-            .and_then(|services| services.run_marker.as_ref())
-            && marker.finish().is_err()
-        {
-            diagnostics::failure(stage::EXIT, "无法清除本次运行标记");
-        }
+        clear_run_marker(app);
         log::logger().flush();
         host.exit.mark_host_settled();
     }
@@ -398,13 +418,7 @@ pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
         diagnostics::info(stage::EXIT, "已回收残留的受管子进程树");
     }
 
-    if let Some(marker) = host
-        .services()
-        .and_then(|services| services.run_marker.as_ref())
-        && marker.finish().is_err()
-    {
-        diagnostics::failure(stage::EXIT, "无法清除本次运行标记");
-    }
+    clear_run_marker(app);
 }
 
 /// Performs synchronous safety-net cleanup if `RunEvent::Exit` fires without going through `execute_shutdown`.
@@ -412,8 +426,17 @@ pub fn finalize_on_host_exit(app: &AppHandle) {
     let host = app.state::<DesktopHost>();
     if !host.exit.is_ready_to_exit() && !host.exit.is_host_settled() {
         host.exit.begin_shutdown();
-        tauri::async_runtime::block_on(settle_host_resources_bounded(app, EXIT_TOTAL_BUDGET));
+        // Persist window geometry synchronously on the main thread before `block_on` blocks the event loop.
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            persist_current_window_state(&window);
+        }
+        tauri::async_runtime::block_on(settle_host_resources_bounded_inner(
+            app,
+            EXIT_TOTAL_BUDGET,
+            false,
+        ));
     }
+    super::tray::remove_system_tray(app);
     diagnostics::info(stage::EXIT, "Pamu 进程已退出");
     log::logger().flush();
 }
@@ -435,8 +458,9 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
         // Wait briefly for any in-flight cold restore/reset commit so we never tear down mid-rename.
         let _data_guard =
             tokio::time::timeout(SESSION_END_DATA_ACTION_WAIT, host.exit.data_action.lock()).await;
-        settle_host_resources_bounded(app, SESSION_END_BUDGET).await;
+        settle_host_resources_bounded_inner(app, SESSION_END_BUDGET, false).await;
     });
+    super::tray::remove_system_tray(app);
     host.exit.mark_ready_to_exit();
     tauri_plugin_single_instance::destroy(app);
     log::logger().flush();
@@ -445,12 +469,13 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
 
 const RESTART_DELAY: Duration = Duration::from_millis(120);
 
-/// Flushes logs, releases the single-instance lock, marks ready to exit, and either exits or restarts.
+/// Flushes logs, removes tray icon, releases the single-instance lock, marks ready to exit, and exits or restarts.
 pub(crate) fn schedule_host_transition(app: &AppHandle, exit_only: bool) {
     let host = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(RESTART_DELAY).await;
         log::logger().flush();
+        super::tray::remove_system_tray(&host);
         tauri_plugin_single_instance::destroy(&host);
         allow_immediate_exit(&host);
         if exit_only {

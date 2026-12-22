@@ -181,11 +181,12 @@ impl StartupStorageFailure {
     }
 
     /// Returns whether the failed database may be quarantined before a fresh restart.
-    fn supports_rebuild(&self) -> bool {
+    /// Only `CorruptDatabase` permits quarantine/rebuild; `DatabaseLocked` never mutates files.
+    pub(super) fn supports_rebuild(&self) -> bool {
         matches!(
             self,
             Self::Database {
-                kind: StorageFailureKind::CorruptDatabase | StorageFailureKind::DatabaseLocked,
+                kind: StorageFailureKind::CorruptDatabase,
                 ..
             }
         )

@@ -1,14 +1,14 @@
 //! Thin Tauri IPC command handlers for desktop startup readiness, UI failure reporting,
-//! unified safe-exit confirmation/settlement, and startup turn recovery.
+//! unified safe-exit confirmation/settlement, and startup recovery reporting.
 
-use pamu_agent_runtime::{host_contracts::UiFailure, model::ReconciledTurn};
+use pamu_agent_runtime::host_contracts::{StartupRecoveryState, UiFailure};
 use tauri::State;
 use uuid::Uuid;
 
 use super::{HostResult, MainWindow};
 use crate::{
     host::DesktopHost,
-    lifecycle::{exit, startup},
+    lifecycle::{exit, run_marker::RunMarker, startup},
 };
 
 /// Acknowledges the first React render and its round trip to the desktop host.
@@ -44,14 +44,25 @@ pub fn shell_confirm_exit(main: MainWindow) -> HostResult<()> {
     Ok(())
 }
 
-/// Returns turns reconciled from unfinished states to `interrupted` when this run opened SQLite.
+/// Collects startup recovery state (reconciled interrupted turns + optional unclean exit info).
+pub(crate) fn collect_startup_recovery(host: &DesktopHost) -> StartupRecoveryState {
+    host.services()
+        .map(|services| StartupRecoveryState {
+            reconciled_turns: services.runtime.reconciled_turns(),
+            unclean_exit: services
+                .run_marker
+                .as_ref()
+                .and_then(RunMarker::unclean_exit),
+        })
+        .unwrap_or_default()
+}
+
+/// Returns startup recovery metadata combining reconciled interrupted turns and any unclean
+/// previous host exit detected from a leftover `RunMarker`.
 #[tauri::command]
 pub fn shell_startup_recovery(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
-) -> HostResult<Vec<ReconciledTurn>> {
-    Ok(host
-        .services()
-        .map(|services| services.runtime.reconciled_turns())
-        .unwrap_or_default())
+) -> HostResult<StartupRecoveryState> {
+    Ok(collect_startup_recovery(&host))
 }

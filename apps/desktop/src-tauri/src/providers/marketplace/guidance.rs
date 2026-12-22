@@ -33,30 +33,38 @@ impl TargetPlatform {
     }
 }
 
-/// Returns the static description and official website URL for each built-in first-class provider.
-pub fn builtin_marketplace_metadata(driver: BuiltinDriver) -> (&'static str, &'static str) {
+/// Single source of truth for official provider documentation URLs shared by shell links and marketplace.
+pub(crate) const fn builtin_provider_docs_url(driver: BuiltinDriver) -> &'static str {
     match driver {
-        BuiltinDriver::Claude => (
-            "Anthropic 官方编程智能体 CLI，支持原生 SDK 桥接与完整会话操作。",
-            "https://docs.anthropic.com/en/docs/claude-code",
-        ),
-        BuiltinDriver::Codex => (
-            "OpenAI 官方编程智能体 CLI，支持 app-server 协议、多账号目录隔离与上下文注入。",
-            "https://github.com/openai/codex",
-        ),
-        BuiltinDriver::Antigravity => (
-            "Google Antigravity 专属 ACP 集成，支持隔离账号与多方式应用内认证。",
-            "https://antigravity.google",
-        ),
-        BuiltinDriver::OpenCode => (
-            "OpenCode 2.x 原生 HTTP/SSE 集成，支持本机托管与远端服务连接。",
-            "https://opencode.ai",
-        ),
-        BuiltinDriver::Pi => (
-            "Pi 编程智能体 RPC 集成，内置权限审批扩展与原生会话恢复。",
-            "https://github.com/badlogic/pi-mono",
-        ),
+        BuiltinDriver::Claude => "https://docs.anthropic.com/en/docs/claude-code/overview",
+        BuiltinDriver::Codex => "https://developers.openai.com/codex/cli",
+        BuiltinDriver::Antigravity => "https://antigravity.google/docs/cli/acp",
+        BuiltinDriver::OpenCode => "https://opencode.ai/docs",
+        BuiltinDriver::Pi => "https://github.com/badlogic/pi-mono",
     }
+}
+
+/// Resolves the allowlisted official documentation URL for a provider identifier, or `None` if unknown.
+pub(crate) fn allowlisted_provider_docs_url(provider_id: &str) -> Option<&'static str> {
+    BuiltinDriver::parse(provider_id)
+        .ok()
+        .map(builtin_provider_docs_url)
+}
+
+/// Returns the static description and official documentation URL for each built-in first-class provider.
+pub fn builtin_marketplace_metadata(driver: BuiltinDriver) -> (&'static str, &'static str) {
+    let description = match driver {
+        BuiltinDriver::Claude => "Anthropic 官方编程智能体 CLI，支持原生 SDK 桥接与完整会话操作。",
+        BuiltinDriver::Codex => {
+            "OpenAI 官方编程智能体 CLI，支持 app-server 协议、多账号目录隔离与上下文注入。"
+        }
+        BuiltinDriver::Antigravity => {
+            "Google Antigravity 专属 ACP 集成，支持隔离账号与多方式应用内认证。"
+        }
+        BuiltinDriver::OpenCode => "OpenCode 2.x 原生 HTTP/SSE 集成，支持本机托管与远端服务连接。",
+        BuiltinDriver::Pi => "Pi 编程智能体 RPC 集成，内置权限审批扩展与原生会话恢复。",
+    };
+    (description, builtin_provider_docs_url(driver))
 }
 
 /// Builds read-only official-channel command guidance for one of the 5 built-in providers.
@@ -301,10 +309,12 @@ pub fn build_registry_guidance(
     }
 }
 
-/// Reports whether an ACP Registry entry exposes an official CLI install command (vs website-only binary).
+/// Reports whether an ACP Registry entry exposes an official CLI install command matching
+/// [`build_registry_guidance`]'s preferred distribution branch (vs website-only binary).
 pub fn registry_has_cli_command(entry: &AcpRegistryEntry) -> bool {
-    matches!(
-        entry.preferred_distribution,
-        Some(AcpDistributionKind::Npx) | Some(AcpDistributionKind::Uvx)
-    ) && (entry.distribution.npx.is_some() || entry.distribution.uvx.is_some())
+    match entry.preferred_distribution {
+        Some(AcpDistributionKind::Npx) => entry.distribution.npx.is_some(),
+        Some(AcpDistributionKind::Uvx) => entry.distribution.uvx.is_some(),
+        Some(AcpDistributionKind::Binary) | None => false,
+    }
 }

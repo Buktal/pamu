@@ -23,9 +23,12 @@ export const commands = {
 	/** Confirms exit from the confirmation dialog and starts bounded 15-second shutdown. */
 	shellConfirmExit: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_confirm_exit", undefined, options)),
-	/** Returns turns reconciled from unfinished states to `interrupted` when this run opened SQLite. */
+	/**
+	 * Returns startup recovery metadata combining reconciled interrupted turns and any unclean
+	 * previous host exit detected from a leftover `RunMarker`.
+	 */
 	shellStartupRecovery: (options?: InvokeOptions) =>
-		typedError<ReconciledTurn[], CommandFailureEnvelope>(__TAURI_INVOKE("shell_startup_recovery", undefined, options)),
+		typedError<StartupRecoveryState, CommandFailureEnvelope>(__TAURI_INVOKE("shell_startup_recovery", undefined, options)),
 	/** Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs. */
 	shellGetPendingExitSummary: (options?: InvokeOptions) =>
 		typedError<RuntimeExitSummary, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_pending_exit_summary", undefined, options)),
@@ -2656,6 +2659,15 @@ export type StagedAttachment = {
 	thumbnailDataUrl: string | null,
 };
 
+/**
+ *  Startup recovery summary returned by `shell_startup_recovery`, combining turns reconciled
+ *  during SQLite open with any unclean previous exit detected from the host `RunMarker`.
+ */
+export type StartupRecoveryState = {
+	reconciledTurns: ReconciledTurn[],
+	uncleanExit: UncleanExitInfo | null,
+};
+
 /**  Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI. */
 export type StreamMessage = { type: "snapshot"; snapshot: ThreadSnapshot } | {
 	type: "event",
@@ -3109,6 +3121,11 @@ export type TurnUsageReport = {
  *  Only categories cross IPC so exception messages and stacks stay out of local diagnostics.
  */
 export type UiFailure = "render" | "recoverable" | "script" | "unhandled_rejection";
+
+/**  Metadata describing an unclean previous host exit detected from a leftover `RunMarker`. */
+export type UncleanExitInfo = {
+	previousRunId: string,
+};
 
 /**  Payload accepted by desktop IPC to update an existing user-level external MCP server. */
 export type UpdateExternalMcpServerInput = {

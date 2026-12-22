@@ -19,7 +19,10 @@ use tauri::{AppHandle, Manager};
 use crate::{
     commands::{HostCommandError, HostResult},
     host::DesktopHost,
-    host_store::settings::{DesktopSettings, LanguagePreference, ThemePreference},
+    host_store::{
+        secrets::InstanceSecretStore,
+        settings::{DesktopSettings, LanguagePreference, ThemePreference},
+    },
     updater::detect_packaging,
 };
 
@@ -100,12 +103,10 @@ pub(crate) async fn export_host_diagnostic_bundle(
     };
 
     tokio::task::spawn_blocking(move || {
-        // Collect keyring secrets on the blocking pool; `DiagnosticBundleInput` and
-        // `BundleRedactor` zeroize `known_secrets` on drop after export.
-        input.known_secrets = secret_store
-            .map(|store| store.collect_all_secret_values())
-            .unwrap_or_default();
-        DiagnosticBundleBuilder::write_to_file(input, &target_path)
+        // Collect keyring secrets on the blocking pool; fail closed if `secrets.enc` exists but
+        // cannot be decrypted so unredacted logs are never exported silently.
+        input.known_secrets = collect_known_secrets_for_diagnostics(secret_store.as_deref())?;
+        DiagnosticBundleBuilder::write_to_file(input, &target_path).map_err(HostCommandError::from)
     })
     .await
     .map_err(|_| {
@@ -116,7 +117,24 @@ pub(crate) async fn export_host_diagnostic_bundle(
             "无法导出诊断包",
         )
     })?
-    .map_err(HostCommandError::from)
+}
+
+/// Collects transient secrets for diagnostic redaction, failing closed whenever `secrets.enc`
+/// exists on disk but is unreadable (missing master key, corrupt ciphertext, or unavailable keyring).
+pub(crate) fn collect_known_secrets_for_diagnostics(
+    secret_store: Option<&InstanceSecretStore>,
+) -> HostResult<Vec<String>> {
+    let Some(store) = secret_store else {
+        return Ok(Vec::new());
+    };
+    store.try_collect_all_secret_values().map_err(|err| {
+        HostCommandError::host_with_message(
+            err.code(),
+            stage::DIAGNOSTICS,
+            "本地凭据库不可读，已拒绝导出诊断包以避免泄露未脱敏凭据",
+            err.summary(),
+        )
+    })
 }
 
 /// Maps the shared updater `DesktopUpdatePackagingKind` classifier into the `environment.json` string label.
@@ -156,6 +174,8 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
         previous_worktrees_directories: settings.previous_worktrees_directories.clone(),
         close_to_tray: settings.close_to_tray,
         ui_zoom_percent: settings.ui_zoom_percent,
+        ui_font_size: settings.ui_font_size,
+        code_font_size: settings.code_font_size,
         preferred_external_editor: settings.preferred_external_editor.clone(),
         outbound_proxy_mode: settings.outbound_proxy.mode,
         outbound_proxy_custom_url: settings.outbound_proxy.custom_url.clone(),
@@ -163,6 +183,18 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
         disabled_user_skills: settings.disabled_user_skills.clone(),
         provider_instance_count: settings.provider_instances.len(),
         external_mcp_server_count: settings.external_mcp_servers.len(),
+    }
+}
+
+/// Parses shell-quoted Pi `launch_args` via `shlex::split` and masks secret-bearing flag values.
+/// Fails closed to a single `[REDACTED]` placeholder when unbalanced quotes prevent safe tokenization.
+fn redact_pi_launch_args(raw: &str) -> Vec<String> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    match shlex::split(raw) {
+        Some(tokens) => redact_launch_arg_tokens(tokens),
+        None => vec!["[REDACTED]".to_string()],
     }
 }
 
@@ -241,7 +273,7 @@ pub(crate) fn build_provider_snapshot(
         ProviderDriverConfig::Pi(cfg) => {
             executable_path = cfg.binary_path.clone();
             if let Some(args) = &cfg.launch_args {
-                launch_args = redact_launch_arg_tokens(args.split_whitespace().map(str::to_string));
+                launch_args = redact_pi_launch_args(args);
             }
             custom_models = cfg.custom_models.clone();
         }

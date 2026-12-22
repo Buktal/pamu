@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::policy::*;
 use super::service::*;
+use super::state::*;
 
 fn idle_data(packaging: PackagingCapabilities) -> UpdaterData {
     UpdaterData::new("0.1.0".into(), packaging, false, None, None)
@@ -516,5 +517,119 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
         })
         .unwrap()
         .is_some()
+    );
+}
+
+// Verifies pre-install manifest re-check blocks withdrawn/superseded versions and clears cached bytes,
+// while transient offline/network errors allow offline install of already Ed25519-verified payloads.
+#[test]
+fn pre_install_reverify_blocks_withdrawn_version_and_clears_verified_cache() {
+    let mut data = idle_data(nsis_packaging());
+    data.apply_check_available(
+        sample_release("0.2.0", "https://example.com/pamu-0.2.0.exe"),
+        None,
+        "2026-12-23T00:00:00Z".into(),
+    );
+    data.apply_download_complete("0.2.0".into(), vec![1, 2, 3, 4]);
+    assert!(data.verified_bytes_for("0.2.0").is_some());
+
+    // Same version still advertised -> proceed.
+    assert_eq!(
+        evaluate_pre_install_reverify("0.2.0", Ok(Some("0.2.0"))),
+        PreInstallReverifyDecision::Proceed
+    );
+    // Transient network error / 5s timeout -> proceed using already verified payload.
+    assert_eq!(
+        evaluate_pre_install_reverify("0.2.0", Err(())),
+        PreInstallReverifyDecision::Proceed
+    );
+    // Superseded version -> abort old install.
+    assert_eq!(
+        evaluate_pre_install_reverify("0.2.0", Ok(Some("0.2.1"))),
+        PreInstallReverifyDecision::Superseded {
+            advertised_version: "0.2.1".into(),
+        }
+    );
+    // Withdrawn version (no update advertised) -> abort and clear verified cache.
+    assert_eq!(
+        evaluate_pre_install_reverify("0.2.0", Ok(None)),
+        PreInstallReverifyDecision::Withdrawn
+    );
+    data.apply_check_no_update("2026-12-23T00:01:00Z".into());
+    assert!(data.verified_bytes_for("0.2.0").is_none());
+    assert_eq!(data.state.status, DesktopUpdateStatus::UpToDate);
+    assert_eq!(data.state.downloaded_version, None);
+}
+
+// Verifies `.deb` download URL preserves custom manifest URL when `PAMU_UPDATE_ENDPOINT` is overridden.
+#[test]
+fn deb_download_url_preserves_custom_endpoint_when_overridden() {
+    let deb_pkg = PackagingCapabilities {
+        kind: DesktopUpdatePackagingKind::Deb,
+        in_app_update_supported: false,
+    };
+    let custom_url = "https://updates.internal.example/pamu_0.2.0_amd64.deb";
+
+    let mut overridden = UpdaterData::new("0.1.0".into(), deb_pkg, true, None, None);
+    overridden.apply_check_available(
+        sample_release("0.2.0", custom_url),
+        None,
+        "2026-12-23T00:00:00Z".into(),
+    );
+    assert_eq!(overridden.state.download_url.as_deref(), Some(custom_url));
+
+    let mut default_ep = UpdaterData::new("0.1.0".into(), deb_pkg, false, None, None);
+    default_ep.apply_check_available(
+        sample_release("0.2.0", custom_url),
+        None,
+        "2026-12-23T00:00:00Z".into(),
+    );
+    assert!(
+        default_ep
+            .state
+            .download_url
+            .as_deref()
+            .is_some_and(|u| u.ends_with("/tag/v0.2.0"))
+    );
+}
+
+// Verifies native install-failure dialog renders pure English (zero CJK) under English locale.
+#[test]
+fn install_failure_dialog_renders_bilingual_title_and_body() {
+    let (en_title, en_body) =
+        format_install_failure_dialog(true, Some("中文错误消息不应混入"), Some("err-en-1"));
+    assert_eq!(en_title, "Pamu Update Failed");
+    assert!(en_body.contains("Error ID: err-en-1"));
+    assert!(
+        !en_title
+            .chars()
+            .chain(en_body.chars())
+            .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+        "unexpected CJK characters in English updater dialog: {en_title} / {en_body}"
+    );
+
+    let (zh_title, zh_body) =
+        format_install_failure_dialog(false, Some("安装包校验失败"), Some("err-zh-1"));
+    assert_eq!(zh_title, "Pamu 更新安装失败");
+    assert!(zh_body.contains("安装包校验失败"));
+    assert!(zh_body.contains("错误编号：err-zh-1"));
+}
+
+// Verifies `ExitCoordinator::try_begin_data_action()` enforces mutual exclusion between
+// concurrent update install settlement and data export/restore/reset operations.
+#[test]
+fn update_install_and_data_action_share_exit_coordinator_mutual_exclusion() {
+    let coordinator = crate::lifecycle::exit::ExitCoordinator::default();
+    let update_guard = coordinator
+        .try_begin_data_action()
+        .expect("initial data action / update install guard should succeed");
+    assert!(
+        coordinator.try_begin_data_action().is_none(),
+        "concurrent data action must be rejected while update install holds the guard"
+    );
+    drop(update_guard);
+    assert!(
+        coordinator.try_begin_data_action().is_some(),
+        "guard must release cleanly after install abort or drop"
     );
 }

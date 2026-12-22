@@ -38,7 +38,7 @@ pub use settings::{
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, ProviderAuthChangedEvent,
-    ThreadActivityEvent, ThreadActivityStatus, UiFailure,
+    StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus, UiFailure, UncleanExitInfo,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,

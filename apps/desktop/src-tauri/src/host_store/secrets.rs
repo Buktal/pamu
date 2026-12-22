@@ -443,18 +443,19 @@ impl InstanceSecretStore {
         Ok(removed)
     }
 
-    /// Transiently collects all non-empty stored secret values exclusively for diagnostic scrubbing.
-    pub fn collect_all_secret_values(&self) -> Vec<String> {
+    /// Transiently collects all non-empty stored secret values for diagnostic scrubbing, failing
+    /// closed whenever `secrets.enc` exists on disk but cannot be decrypted.
+    pub fn try_collect_all_secret_values(&self) -> Result<Vec<String>, SecretStoreError> {
         let mut state = self.state.lock().expect("secret store lock poisoned");
-        let Ok(Some((_, mut vault))) = self.read_existing_vault_locked(&mut state) else {
-            return Vec::new();
+        let Some((_, mut vault)) = self.read_existing_vault_locked(&mut state)? else {
+            return Ok(Vec::new());
         };
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
         let mut values = Vec::new();
         for value in std::mem::take(&mut vault.secrets).into_values() {
             push_unique_secret(&mut seen, &mut values, Zeroizing::new(value));
         }
-        values
+        Ok(values)
     }
 
     /// Loads an existing vault (failing closed if the master key is missing) or creates and caches a new key.

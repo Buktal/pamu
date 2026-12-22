@@ -1,17 +1,12 @@
 //! Primary window construction, pre-paint theme injection, navigation guard, native macOS menu,
 //! and multi-monitor window bounds restoration and debounced persistence.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use tauri::{
     AppHandle, Manager, Theme, WebviewWindow, WebviewWindowBuilder, WindowEvent, window::Color,
 };
+use tokio::sync::Notify;
 
 use super::exit::{WindowCloseBehavior, classify_window_close, request_exit};
 use crate::{
@@ -601,13 +596,51 @@ pub fn available_monitor_rects(app: &AppHandle) -> Vec<MonitorRect> {
     order_monitor_rects(primary, available)
 }
 
-/// Persists debounced window geometry on move/resize and routes close requests through the exit barrier.
+/// Persists debounced window geometry on move/resize via a single resettable timer task and
+/// routes close requests through the unified exit barrier.
 pub fn attach_window_state_listener(window: &WebviewWindow) {
-    let generation = Arc::new(AtomicU64::new(0));
+    let debounce_notify = Arc::new(Notify::new());
+    let worker_notify = Arc::clone(&debounce_notify);
+    let worker_win = window.clone();
+    let host = window.app_handle().state::<DesktopHost>();
+    let shutdown = host.exit.shutdown_token();
+    host.exit.track_background_task(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => return,
+                _ = worker_notify.notified() => {}
+            }
+            // Coalesce rapid pixel-by-pixel move/resize bursts on a single resettable timer.
+            let deadline = tokio::time::sleep(SAVE_DEBOUNCE);
+            tokio::pin!(deadline);
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => return,
+                    _ = worker_notify.notified() => {
+                        deadline.as_mut().reset(tokio::time::Instant::now() + SAVE_DEBOUNCE);
+                    }
+                    _ = &mut deadline => break,
+                }
+            }
+            let store = worker_win
+                .app_handle()
+                .state::<DesktopHost>()
+                .services()
+                .map(|services| services.settings.clone());
+            if let (Some(snapshot), Some(store)) =
+                (capture_window_state_snapshot(&worker_win), store)
+            {
+                let _ = tokio::task::spawn_blocking(move || {
+                    persist_window_state_snapshot(&store, snapshot);
+                })
+                .await;
+            }
+        }
+    });
+
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
-            generation.fetch_add(1, Ordering::AcqRel);
             persist_current_window_state(&handle);
             let app = handle.app_handle();
             let host = app.state::<DesktopHost>();
@@ -656,32 +689,7 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             }
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            let next = generation.fetch_add(1, Ordering::AcqRel) + 1;
-            let current_gen = Arc::clone(&generation);
-            let win = handle.clone();
-            let host = handle.app_handle().state::<DesktopHost>();
-            let shutdown = host.exit.shutdown_token();
-            host.exit.track_background_task(async move {
-                tokio::select! {
-                    _ = shutdown.cancelled() => return,
-                    _ = tokio::time::sleep(SAVE_DEBOUNCE) => {}
-                }
-                if current_gen.load(Ordering::Acquire) != next {
-                    return;
-                }
-                let store = win
-                    .app_handle()
-                    .state::<DesktopHost>()
-                    .services()
-                    .map(|services| services.settings.clone());
-                if let (Some(snapshot), Some(store)) = (capture_window_state_snapshot(&win), store)
-                {
-                    let _ = tokio::task::spawn_blocking(move || {
-                        persist_window_state_snapshot(&store, snapshot);
-                    })
-                    .await;
-                }
-            });
+            debounce_notify.notify_one();
         }
         _ => {}
     });

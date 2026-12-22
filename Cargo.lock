@@ -3646,6 +3646,8 @@ dependencies = [
  "log",
  "lru",
  "minisign-verify",
+ "notify",
+ "notify-debouncer-full",
  "pamu-adapters",
  "pamu-agent-runtime",
  "pamu-platform",

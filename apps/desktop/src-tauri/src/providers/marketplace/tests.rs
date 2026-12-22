@@ -233,6 +233,28 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
         bin_install.docs_url.as_deref(),
         Some("https://example.com/agent")
     );
+
+    // Mismatched preferred distribution (`Npx` preferred while only `uvx` exists) must agree
+    // between `registry_has_cli_command` and `build_registry_guidance` (both report no CLI command).
+    let mismatched_npx = sample_registry_entry(
+        "mismatched-npx",
+        Some(AcpDistributionKind::Npx),
+        AcpRegistryDistribution {
+            uvx: Some(AcpRegistryUvxDist {
+                package: "aider-acp".into(),
+                version: None,
+                args: Vec::new(),
+                env: BTreeMap::new(),
+            }),
+            ..AcpRegistryDistribution::default()
+        },
+    );
+    assert!(!registry_has_cli_command(&mismatched_npx));
+    assert!(
+        build_registry_guidance(&mismatched_npx, CliGuidanceAction::Install)
+            .command
+            .is_none()
+    );
 }
 
 /// Verifies conservative semver comparison rejects dev/dirty versions and classifies update states honestly.

@@ -855,6 +855,11 @@ mod secrets_tests {
             let map = self.get_many(&[secret_ref.to_string()])?;
             Ok(map.get(secret_ref).map(|v| (**v).clone()))
         }
+
+        /// Test convenience wrapper collecting decrypted secrets when the vault is readable.
+        pub(crate) fn collect_all_secret_values(&self) -> Vec<String> {
+            self.try_collect_all_secret_values().unwrap_or_default()
+        }
     }
 
     impl MasterKeyProvider for InMemoryMasterKeyProvider {

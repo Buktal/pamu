@@ -5,8 +5,8 @@
 mod diagnostics_bundle_tests {
     use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
     use pamu_provider_api::{
-        OpenCodeInstanceConfig, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
-        ProviderInstanceConfig,
+        OpenCodeInstanceConfig, PiInstanceConfig, ProviderDriverConfig, ProviderDriverKind,
+        ProviderEnvVarEntry, ProviderInstanceConfig,
     };
 
     use crate::{
@@ -90,6 +90,8 @@ mod diagnostics_bundle_tests {
         let settings = DesktopSettings {
             close_to_tray: true,
             ui_zoom_percent: 120,
+            ui_font_size: 16,
+            code_font_size: 15,
             preferred_external_editor: Some("code".to_string()),
             worktrees_directory: Some(r"D:\PamuWorktrees".to_string()),
             previous_worktrees_directories: vec![r"D:\OldWorktrees".to_string()],
@@ -106,6 +108,8 @@ mod diagnostics_bundle_tests {
         assert_eq!(snap.version, 1);
         assert!(snap.close_to_tray);
         assert_eq!(snap.ui_zoom_percent, 120);
+        assert_eq!(snap.ui_font_size, 16);
+        assert_eq!(snap.code_font_size, 15);
         assert_eq!(snap.preferred_external_editor.as_deref(), Some("code"));
         assert_eq!(
             snap.worktrees_directory.as_deref(),
@@ -127,6 +131,78 @@ mod diagnostics_bundle_tests {
             settings.provider_instances.len()
         );
         assert_eq!(snap.external_mcp_server_count, 0);
+    }
+
+    /// Verifies `collect_known_secrets_for_diagnostics` fails closed when `secrets.enc` exists on
+    /// disk but cannot be decrypted, preventing silent unredacted diagnostic bundle export.
+    #[test]
+    fn diagnostics_bundle_fails_closed_when_secrets_vault_is_unreadable() {
+        use pamu_agent_runtime::CommandFailureCode;
+
+        use crate::{
+            diagnostics_bundle::collect_known_secrets_for_diagnostics,
+            host_store::{secrets::InstanceSecretStore, tests::InMemoryMasterKeyProvider},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let writer = InstanceSecretStore::with_key_provider(dir.path(), keyring.clone());
+        let _ = writer.put_new("top-secret-must-never-leak").unwrap();
+
+        // Readable vault yields stored secrets for redaction.
+        let ok_secrets = collect_known_secrets_for_diagnostics(Some(&writer)).unwrap();
+        assert_eq!(ok_secrets, vec!["top-secret-must-never-leak".to_string()]);
+
+        // Missing master key on an existing vault must fail closed rather than returning `Vec::new()`.
+        keyring.clear_key();
+        let unreadable = InstanceSecretStore::with_key_provider(dir.path(), keyring);
+        let err = collect_known_secrets_for_diagnostics(Some(&unreadable))
+            .expect_err("unreadable vault must reject diagnostic export");
+        assert_eq!(
+            err.envelope().code,
+            CommandFailureCode::CredentialVaultUnreadable
+        );
+    }
+
+    /// Verifies Pi `launch_args` are tokenized via `shlex::split` so quoted multi-word secrets
+    /// (such as `--api-key "my secret value"`) are redacted cleanly without leaking any fragment,
+    /// and malformed unbalanced quotes fail closed.
+    #[test]
+    fn pi_launch_args_redacts_quoted_secret_values_via_shlex() {
+        let pi_quoted = ProviderInstanceConfig {
+            id: "pi-quoted".to_string(),
+            driver: ProviderDriverKind::Pi,
+            display_name: "Pi Quoted".to_string(),
+            accent_color: None,
+            enabled: true,
+            builtin_default: false,
+            environment: Vec::new(),
+            config: ProviderDriverConfig::Pi(PiInstanceConfig {
+                launch_args: Some(r#"--api-key "my secret value" --model sonnet"#.to_string()),
+                ..PiInstanceConfig::default()
+            }),
+            last_permission_mode: None,
+            last_model_id: None,
+            last_reasoning_effort: None,
+        };
+        let snap = build_provider_snapshot(&pi_quoted);
+        assert_eq!(
+            snap.launch_args,
+            vec!["--api-key", "[REDACTED]", "--model", "sonnet"]
+        );
+        let serialized = serde_json::to_string(&snap).unwrap();
+        assert!(!serialized.contains("my secret value"));
+        assert!(!serialized.contains("secret"));
+
+        let pi_unbalanced = ProviderInstanceConfig {
+            config: ProviderDriverConfig::Pi(PiInstanceConfig {
+                launch_args: Some(r#"--api-key "unterminated secret"#.to_string()),
+                ..PiInstanceConfig::default()
+            }),
+            ..pi_quoted
+        };
+        let unbalanced_snap = build_provider_snapshot(&pi_unbalanced);
+        assert_eq!(unbalanced_snap.launch_args, vec!["[REDACTED]"]);
     }
 }
 
@@ -252,7 +328,6 @@ mod security_and_ipc_permissions_tests {
             "core:window:allow-minimize",
             "core:window:allow-toggle-maximize",
             "core:window:allow-start-dragging",
-            "core:window:allow-is-maximized",
         ]);
         assert_eq!(
             permissions, expected,

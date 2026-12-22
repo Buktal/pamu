@@ -63,7 +63,7 @@ pub struct DiagnosticBundleWriteSummary {
 }
 
 /// Sanitized desktop settings snapshot provided by the host to generate `settings.redacted.json`.
-/// Mirrors every non-sensitive `settings.json` v5 field; per-instance and external MCP details
+/// Mirrors every non-sensitive `settings.json` v1 field; per-instance and external MCP details
 /// are projected separately into `providers.redacted.json` and `external_mcp.redacted.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +80,8 @@ pub struct DiagnosticSettingsSnapshot {
     pub previous_worktrees_directories: Vec<String>,
     pub close_to_tray: bool,
     pub ui_zoom_percent: u16,
+    pub ui_font_size: u16,
+    pub code_font_size: u16,
     pub preferred_external_editor: Option<String>,
     pub outbound_proxy_mode: OutboundProxyMode,
     pub outbound_proxy_custom_url: Option<String>,

@@ -10,4 +10,5 @@ mod service;
 mod tests;
 mod version;
 
+pub(crate) use guidance::allowlisted_provider_docs_url;
 pub use service::MarketplaceManager;

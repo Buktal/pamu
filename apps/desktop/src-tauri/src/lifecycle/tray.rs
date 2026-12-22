@@ -15,6 +15,9 @@ use tauri::Manager;
 #[cfg(not(target_os = "macos"))]
 use crate::host::DesktopHost;
 
+/// Stable Tauri tray icon identifier used across install and explicit exit teardown.
+pub(crate) const TRAY_ID: &str = "pamu-tray";
+
 /// Localized tray menu labels for Show and Quit actions.
 #[cfg(not(target_os = "macos"))]
 fn tray_menu_labels(english: bool) -> (&'static str, &'static str) {
@@ -78,7 +81,6 @@ pub(super) fn install_system_tray(app: &AppHandle) {
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     };
 
-    const TRAY_ID: &str = "pamu-tray";
     const ACTION_SHOW: &str = "tray-show";
     const ACTION_QUIT: &str = "tray-quit";
     const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/32x32.png");
@@ -161,6 +163,21 @@ pub(crate) fn refresh_tray_menu_language(app: &AppHandle, english: bool) {
     if let Some(items) = guard.as_ref() {
         let _ = items.show.set_text(show_label);
         let _ = items.quit.set_text(quit_label);
+    }
+}
+
+/// Explicitly removes the mounted system tray icon before process exit or installer handoff
+/// so Windows and Linux notification areas never retain a ghost icon.
+pub(crate) fn remove_system_tray(app: &AppHandle) {
+    let _ = app.remove_tray_by_id(TRAY_ID);
+    #[cfg(not(target_os = "macos"))]
+    if let Some(host) = app.try_state::<DesktopHost>() {
+        host.tray.set_available(false);
+        *host
+            .tray
+            .menu_items
+            .lock()
+            .expect("tray menu lock poisoned") = None;
     }
 }
 

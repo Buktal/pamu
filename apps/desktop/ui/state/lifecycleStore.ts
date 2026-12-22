@@ -2,7 +2,11 @@
  * Authoritative desktop exit prompt, settlement state, and bounded startup recovery acknowledgements.
  * Lives in `ui/state/` so shell, threads, and updater share lifecycle state without cross-feature imports.
  */
-import type { ReconciledTurn, RuntimeExitSummary } from "@pamu/contracts";
+import type {
+  ReconciledTurn,
+  RuntimeExitSummary,
+  UncleanExitInfo,
+} from "@pamu/contracts";
 import { create } from "zustand";
 import {
   cancelAppExit,
@@ -54,6 +58,7 @@ interface LifecycleStoreState {
   exitPrompt: RuntimeExitSummary | null;
   exitSettling: boolean;
   reconciledTurns: ReconciledTurn[];
+  uncleanExit: UncleanExitInfo | null;
   dismissedRecoveryOrder: string[];
   dismissedRecoveryTurnIds: Record<string, true>;
   dismissedProviderNoticeOrder: string[];
@@ -73,13 +78,18 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
   exitSettling: false,
   reconciledTurns: [],
+  uncleanExit: null,
   dismissedRecoveryOrder: [],
   dismissedRecoveryTurnIds: {},
   dismissedProviderNoticeOrder: [],
   dismissedProviderNoticeKeys: {},
   loadStartupRecovery: async () => {
     try {
-      set({ reconciledTurns: await getStartupRecovery() });
+      const recovery = await getStartupRecovery();
+      set({
+        reconciledTurns: recovery.reconciledTurns,
+        uncleanExit: recovery.uncleanExit,
+      });
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }

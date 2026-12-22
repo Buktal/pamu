@@ -221,6 +221,12 @@ impl SettingsStore {
         self.current.lock().expect("lock poisoned").clone()
     }
 
+    /// Projects a slice of the current settings under the in-memory lock without cloning all fields.
+    pub fn with_current<R>(&self, project: impl FnOnce(&DesktopSettings) -> R) -> R {
+        let guard = self.current.lock().expect("lock poisoned");
+        project(&guard)
+    }
+
     /// Validates an update, persists it atomically, and commits it to memory only on success.
     pub fn update(
         &self,

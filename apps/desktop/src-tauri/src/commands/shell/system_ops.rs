@@ -247,16 +247,10 @@ pub fn shell_request_unfocused_attention(
     Ok(true)
 }
 
-/// Returns the static official documentation URL for a supported provider identifier.
+/// Returns the static official documentation URL for a supported provider identifier from the
+/// shared provider metadata table.
 pub(in crate::commands) fn allowlisted_provider_docs_url(
     provider_id: &str,
 ) -> Option<&'static str> {
-    match provider_id {
-        "codex" => Some("https://developers.openai.com/codex/cli"),
-        "claude" => Some("https://docs.anthropic.com/en/docs/claude-code/overview"),
-        "antigravity" => Some("https://antigravity.google/docs/cli/acp"),
-        "opencode" => Some("https://opencode.ai/docs"),
-        "pi" => Some("https://github.com/badlogic/pi-mono"),
-        _ => None,
-    }
+    crate::providers::marketplace::allowlisted_provider_docs_url(provider_id)
 }

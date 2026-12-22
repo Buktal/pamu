@@ -32,38 +32,35 @@ mod native_storage_failure_tests {
         LanguagePreference, SETTINGS_FILE_NAME, peek_persisted_language,
     };
 
-    /// Requires explicit native confirmation before quarantining a corrupt or locked database.
+    /// Requires explicit native confirmation before quarantining a corrupt database; only
+    /// `CorruptDatabase` permits rebuild (`DatabaseLocked` must never mutate or quarantine files).
     #[test]
     fn database_quarantine_requires_an_explicit_native_choice() {
-        for kind in [
-            StorageFailureKind::CorruptDatabase,
-            StorageFailureKind::DatabaseLocked,
+        let corrupt = StartupStorageFailure::Database {
+            kind: StorageFailureKind::CorruptDatabase,
+            summary: "数据库已损坏".into(),
+            summary_en: "Database corrupted".into(),
+        };
+        assert!(corrupt.supports_rebuild());
+        assert_eq!(
+            storage_failure_action(&corrupt, MessageDialogResult::Cancel),
+            StorageFailureAction::Exit,
+        );
+        for result in [
+            MessageDialogResult::No,
+            MessageDialogResult::Custom("隔离数据库并重启".into()),
+            MessageDialogResult::Custom("Quarantine Database & Restart".into()),
         ] {
-            let failure = StartupStorageFailure::Database {
-                kind,
-                summary: "数据库不可用".into(),
-                summary_en: "Database unavailable".into(),
-            };
             assert_eq!(
-                storage_failure_action(&failure, MessageDialogResult::Cancel),
-                StorageFailureAction::Exit,
+                storage_failure_action(&corrupt, result),
+                StorageFailureAction::Rebuild,
             );
-            for result in [
-                MessageDialogResult::No,
-                MessageDialogResult::Custom("隔离数据库并重启".into()),
-                MessageDialogResult::Custom("Quarantine Database & Restart".into()),
-            ] {
-                assert_eq!(
-                    storage_failure_action(&failure, result),
-                    StorageFailureAction::Rebuild,
-                );
-            }
         }
     }
 
-    /// Prevents host failures and newer databases from selecting any quarantine action.
+    /// Prevents host failures, newer databases, and `DatabaseLocked` from selecting quarantine.
     #[test]
-    fn host_and_newer_database_failures_cannot_quarantine_data() {
+    fn host_locked_and_newer_database_failures_cannot_quarantine_data() {
         for failure in [
             StartupStorageFailure::Host {
                 summary: "设置不可用".into(),
@@ -74,7 +71,13 @@ mod native_storage_failure_tests {
                 summary: "更高版本数据库".into(),
                 summary_en: "Newer database".into(),
             },
+            StartupStorageFailure::Database {
+                kind: StorageFailureKind::DatabaseLocked,
+                summary: "会话数据库已被占用".into(),
+                summary_en: "Database is locked".into(),
+            },
         ] {
+            assert!(!failure.supports_rebuild());
             for result in [
                 MessageDialogResult::No,
                 MessageDialogResult::Custom("隔离数据库并重启".into()),
@@ -174,6 +177,65 @@ mod native_storage_failure_tests {
 
         std::fs::write(&settings_path, "{corrupt json").unwrap();
         assert_eq!(peek_persisted_language(dir.path()), None);
+    }
+
+    /// Verifies `local_logs::format_log_record_json` serializes all structured `record.key_values()`
+    /// including `keyring_op` and `keyring_kind` instead of silently discarding unknown fields.
+    #[test]
+    fn local_logs_formatter_serializes_all_structured_kv_fields() {
+        let run_id = Uuid::new_v4();
+        let kvs = [
+            ("stage", "storage"),
+            ("error_id", "err-123"),
+            ("keyring_op", "load"),
+            ("keyring_kind", "no_storage_access"),
+        ];
+        let args = format_args!("读取系统凭据库主密钥失败");
+        let record = log::Record::builder()
+            .level(log::Level::Warn)
+            .target(pamu_agent_runtime::diagnostics::LOG_TARGET)
+            .key_values(&kvs)
+            .args(args)
+            .build();
+        let entry = super::super::local_logs::format_log_record_json(
+            "0.1.0",
+            run_id,
+            1_700_000_000_000,
+            &record,
+            &args,
+        );
+        assert_eq!(entry["stage"], "storage");
+        assert_eq!(entry["error_id"], "err-123");
+        assert_eq!(entry["keyring_op"], "load");
+        assert_eq!(entry["keyring_kind"], "no_storage_access");
+        assert_eq!(entry["summary"], "读取系统凭据库主密钥失败");
+    }
+
+    /// Verifies `RunMarker::start` detects a leftover marker and surfaces `UncleanExitInfo`.
+    #[test]
+    fn run_marker_surfaces_previous_run_id_when_leftover_exists() {
+        use super::super::run_marker::RunMarker;
+
+        let dir = tempfile::tempdir().unwrap();
+        let first_id = Uuid::new_v4();
+        let first_marker = RunMarker::start(dir.path(), first_id).unwrap();
+        assert_eq!(first_marker.unclean_exit(), None);
+        // Drop without calling `finish()` to simulate a crash / unclean exit.
+        drop(first_marker);
+
+        let second_id = Uuid::new_v4();
+        let second_marker = RunMarker::start(dir.path(), second_id).unwrap();
+        assert_eq!(
+            second_marker.unclean_exit(),
+            Some(pamu_agent_runtime::host_contracts::UncleanExitInfo {
+                previous_run_id: first_id.to_string(),
+            })
+        );
+        second_marker.finish().unwrap();
+
+        let third_marker = RunMarker::start(dir.path(), Uuid::new_v4()).unwrap();
+        assert_eq!(third_marker.unclean_exit(), None);
+        third_marker.finish().unwrap();
     }
 }
 

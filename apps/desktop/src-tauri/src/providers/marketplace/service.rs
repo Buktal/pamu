@@ -200,28 +200,27 @@ impl MarketplaceManager {
     ) -> MarketplaceAgentEntry {
         let target = builtin_discovery_target(driver);
         let override_bin = resolve_configured_binary_override(settings, driver);
-        let target_clone = target.clone();
-        let discovery = tokio::task::spawn_blocking(move || {
-            discover_primary_binary(&target_clone, override_bin.as_deref())
-        })
-        .await
-        .unwrap_or_default();
-
-        let now = MarketplaceProbeCoordinator::now_ms();
-        let probe = match self.coordinator.get_fresh(
-            driver.as_str(),
-            discovery.binary_path.as_deref(),
-            force_refresh,
-            now,
-        ) {
-            Some(cached) => cached,
-            None => {
-                let bin_path = discovery.binary_path.clone();
-                let dir = data_dir.to_path_buf();
-                let client = pamu_platform::http::shared_http_client();
-                let fresh = self
-                    .coordinator
-                    .run_bounded(async move {
+        let coordinator = self.coordinator.clone();
+        let dir = data_dir.to_path_buf();
+        let (discovery, probe) = self
+            .coordinator
+            .run_bounded(async move {
+                let discovery = tokio::task::spawn_blocking(move || {
+                    discover_primary_binary(&target, override_bin.as_deref())
+                })
+                .await
+                .unwrap_or_default();
+                let now = MarketplaceProbeCoordinator::now_ms();
+                let probe = match coordinator.get_fresh(
+                    driver.as_str(),
+                    discovery.binary_path.as_deref(),
+                    force_refresh,
+                    now,
+                ) {
+                    Some(cached) => cached,
+                    None => {
+                        let bin_path = discovery.binary_path.clone();
+                        let client = pamu_platform::http::shared_http_client();
                         let local_fut = async {
                             match bin_path.as_deref() {
                                 Some(path) => {
@@ -237,19 +236,19 @@ impl MarketplaceManager {
                         };
                         let remote_fut = fetch_builtin_latest_version(&client, driver);
                         let (local_probe, latest_version) = tokio::join!(local_fut, remote_fut);
-                        CachedAgentProbe {
+                        let fresh = CachedAgentProbe {
                             probed_at_ms: MarketplaceProbeCoordinator::now_ms(),
                             binary_path: bin_path,
                             local_probe,
                             latest_version,
-                        }
-                    })
-                    .await;
-                self.coordinator
-                    .insert(driver.as_str().to_string(), fresh.clone());
-                fresh
-            }
-        };
+                        };
+                        coordinator.insert(driver.as_str().to_string(), fresh.clone());
+                        fresh
+                    }
+                };
+                (discovery, probe)
+            })
+            .await;
 
         let (version_state, local_version, broken_reason) =
             evaluate_version_state(&probe.local_probe, probe.latest_version.as_deref());
@@ -293,47 +292,48 @@ impl MarketplaceManager {
         force_refresh: bool,
     ) -> MarketplaceAgentEntry {
         let target = registry_discovery_target(&entry);
-        let target_clone = target.clone();
-        let discovery =
-            tokio::task::spawn_blocking(move || discover_primary_binary(&target_clone, None))
-                .await
-                .unwrap_or_default();
-
-        let now = MarketplaceProbeCoordinator::now_ms();
-        let local_probe = match self.coordinator.get_fresh(
-            &entry.id,
-            discovery.binary_path.as_deref(),
-            force_refresh,
-            now,
-        ) {
-            Some(cached) => cached.local_probe,
-            None => {
-                let bin_path = discovery.binary_path.clone();
-                let dir = data_dir.to_path_buf();
-                let probed = match bin_path.as_deref() {
-                    Some(path) => {
-                        let path_owned = path.to_string();
-                        self.coordinator
-                            .run_bounded(async move {
-                                probe_local_cli_version(Path::new(&path_owned), None, Some(&dir))
-                                    .await
-                            })
-                            .await
+        let coordinator = self.coordinator.clone();
+        let entry_id = entry.id.clone();
+        let entry_version = entry.version.clone();
+        let dir = data_dir.to_path_buf();
+        let (discovery, local_probe) = self
+            .coordinator
+            .run_bounded(async move {
+                let discovery =
+                    tokio::task::spawn_blocking(move || discover_primary_binary(&target, None))
+                        .await
+                        .unwrap_or_default();
+                let now = MarketplaceProbeCoordinator::now_ms();
+                let local_probe = match coordinator.get_fresh(
+                    &entry_id,
+                    discovery.binary_path.as_deref(),
+                    force_refresh,
+                    now,
+                ) {
+                    Some(cached) => cached.local_probe,
+                    None => {
+                        let bin_path = discovery.binary_path.clone();
+                        let probed = match bin_path.as_deref() {
+                            Some(path) => {
+                                probe_local_cli_version(Path::new(path), None, Some(&dir)).await
+                            }
+                            None => LocalVersionProbe::NotInstalled,
+                        };
+                        coordinator.insert(
+                            entry_id,
+                            CachedAgentProbe {
+                                probed_at_ms: MarketplaceProbeCoordinator::now_ms(),
+                                binary_path: bin_path,
+                                local_probe: probed.clone(),
+                                latest_version: Some(entry_version),
+                            },
+                        );
+                        probed
                     }
-                    None => LocalVersionProbe::NotInstalled,
                 };
-                self.coordinator.insert(
-                    entry.id.clone(),
-                    CachedAgentProbe {
-                        probed_at_ms: MarketplaceProbeCoordinator::now_ms(),
-                        binary_path: bin_path,
-                        local_probe: probed.clone(),
-                        latest_version: Some(entry.version.clone()),
-                    },
-                );
-                probed
-            }
-        };
+                (discovery, local_probe)
+            })
+            .await;
 
         let (version_state, local_version, broken_reason) =
             evaluate_version_state(&local_probe, Some(&entry.version));

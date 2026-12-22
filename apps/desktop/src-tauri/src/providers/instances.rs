@@ -546,6 +546,7 @@ pub async fn shell_create_provider_instance(
         create_instance(&settings, &secrets, input)
     })
     .await?;
+    services.codex_auth_watcher.refresh_targets();
     services
         .runtime
         .invalidate_provider_catalog(Some(&created.id))
@@ -567,6 +568,7 @@ pub async fn shell_update_provider_instance(
         update_instance(&settings, &secrets, input)
     })
     .await?;
+    services.codex_auth_watcher.refresh_targets();
     services
         .runtime
         .invalidate_provider_catalog(Some(&updated.id))
@@ -589,6 +591,7 @@ pub async fn shell_delete_provider_instance(
         delete_instance(&settings, &secrets, &target_id)
     })
     .await?;
+    services.codex_auth_watcher.refresh_targets();
     services
         .runtime
         .invalidate_provider_catalog(Some(&instance_id))

@@ -93,7 +93,6 @@ import type {
   PullRequestLinkedThread,
   PullRequestLinkedThreadsRequest,
   RebuildThreadWorktreeResult,
-  ReconciledTurn,
   RemoveManagedWorktreeRequest,
   RemoveManagedWorktreeResult,
   RestoreCheckpointRequest,
@@ -105,6 +104,7 @@ import type {
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
   StagedAttachment,
+  StartupRecoveryState,
   StreamMessage,
   TerminalSessionInfo,
   TerminalShellInfo,
@@ -605,7 +605,7 @@ export interface ShellTransport {
   subscribeMenuActions(
     onAction: (action: MenuAction) => void,
   ): Promise<UnlistenFn>;
-  getStartupRecovery(): Promise<ReconciledTurn[]>;
+  getStartupRecovery(): Promise<StartupRecoveryState>;
   requestAppExit(): Promise<void>;
   cancelAppExit(): Promise<void>;
   confirmAppExit(): Promise<void>;

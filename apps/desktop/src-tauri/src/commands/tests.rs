@@ -1294,7 +1294,11 @@ mod ipc_glue_and_state_injection_tests {
         check_sync::<(), _>(shell_request_exit);
         check_sync_state_0::<DesktopHost, (), _>(shell_cancel_exit);
         check_sync::<(), _>(shell_confirm_exit);
-        check_sync_state_0::<DesktopHost, Vec<ReconciledTurn>, _>(shell_startup_recovery);
+        check_sync_state_0::<
+            DesktopHost,
+            pamu_agent_runtime::host_contracts::StartupRecoveryState,
+            _,
+        >(shell_startup_recovery);
         check_sync_state_0::<DesktopHost, (), _>(shell_open_log_dir);
         check_sync_1::<String, (), _>(shell_open_provider_docs);
         check_async_state_1::<DesktopHost, Option<String>, DesktopSettings, _, _>(

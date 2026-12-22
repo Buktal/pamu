@@ -170,3 +170,55 @@ pub(crate) fn build_updater_proxy(
         }
     }
 }
+
+/// Decision produced by pre-install remote manifest re-verification before shutting down the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PreInstallReverifyDecision {
+    /// Target version is still advertised or remote check hit a transient network/timeout error.
+    Proceed,
+    /// Remote manifest no longer advertises any newer release; cached version was withdrawn.
+    Withdrawn,
+    /// Remote manifest now advertises a different release version; cached version was superseded.
+    Superseded { advertised_version: String },
+}
+
+/// Evaluates a bounded pre-install manifest re-check against the locally verified target version.
+/// Transient network/timeout errors (`Err(_)`) allow offline installation of the Ed25519-verified payload.
+pub(crate) fn evaluate_pre_install_reverify(
+    target_version: &str,
+    recheck_result: Result<Option<&str>, ()>,
+) -> PreInstallReverifyDecision {
+    match recheck_result {
+        Ok(Some(advertised)) if advertised == target_version => PreInstallReverifyDecision::Proceed,
+        Ok(Some(advertised)) => PreInstallReverifyDecision::Superseded {
+            advertised_version: advertised.to_string(),
+        },
+        Ok(None) => PreInstallReverifyDecision::Withdrawn,
+        Err(()) => PreInstallReverifyDecision::Proceed,
+    }
+}
+
+/// Formats the native OS error dialog title and body when installer handoff fails after host settlement.
+pub(crate) fn format_install_failure_dialog(
+    english: bool,
+    message: Option<&str>,
+    error_id: Option<&str>,
+) -> (&'static str, String) {
+    if english {
+        let title = "Pamu Update Failed";
+        let base = "Failed to install the update. Active sessions have been safely settled; Pamu will restart once you confirm.";
+        let body = match error_id {
+            Some(id) => format!("{base}\n\nError ID: {id}"),
+            None => base.to_string(),
+        };
+        (title, body)
+    } else {
+        let title = "Pamu 更新安装失败";
+        let body = match (message, error_id) {
+            (Some(msg), Some(id)) => format!("{msg}\n\n错误编号：{id}"),
+            (Some(msg), None) => msg.to_string(),
+            _ => "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu。".to_string(),
+        };
+        (title, body)
+    }
+}
