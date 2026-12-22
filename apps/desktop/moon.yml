@@ -32,6 +32,7 @@ tasks:
       - "/packages/tsconfig/base.json"
       - "/packages/contracts/*.ts"
     options:
+      mutex: "tsc"
       runFromWorkspaceRoot: true
       runInCI: false
       inferInputs: false

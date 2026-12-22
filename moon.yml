@@ -260,6 +260,7 @@ tasks:
       - "packages/claude-bridge/test/**/*"
       - "scripts/**/*"
     options:
+      mutex: "tsc"
       runFromWorkspaceRoot: true
       inferInputs: false
 
