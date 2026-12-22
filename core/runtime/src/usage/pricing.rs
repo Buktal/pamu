@@ -404,7 +404,9 @@ async fn fetch_and_parse_catalog(
         )
     })??;
 
-    parse_models_dev_pricing_json(&body)
+    tokio::task::spawn_blocking(move || parse_models_dev_pricing_json(&body))
+        .await
+        .map_err(|e| format!("Pricing catalog parse task failed: {e}"))?
 }
 
 /// Looks up `model_id` in the normalized catalog with provider prefix and date-suffix fallbacks.

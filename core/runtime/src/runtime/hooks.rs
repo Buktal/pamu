@@ -191,8 +191,12 @@ impl ExternalLeaseReleaser for RuntimeGitWriteLeaseGate {
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 let _ = inner.tokio_handle.set(handle);
             }
-            let mut state = inner.state.lock().await;
-            state.release_external_write_lease_and_promote(lease_id);
+            let persist = {
+                let mut state = inner.state.lock().await;
+                state.release_external_write_lease_and_promote(lease_id);
+                state.take_persist_batch()
+            };
+            let _ = persist.finish(&inner).await;
         })
     }
 
@@ -411,36 +415,54 @@ impl AgentRuntime {
         self.inner.checkpoint_hook()
     }
 
-    /// Persists one `turn_checkpoints` record and broadcasts `ThreadChange::TurnCheckpointUpdated`.
+    /// Persists one `turn_checkpoints` record off-lock and broadcasts `ThreadChange::TurnCheckpointUpdated`.
     pub(crate) async fn upsert_turn_checkpoint_and_broadcast(
         &self,
         record: &StoredTurnCheckpoint,
         broadcast: bool,
     ) -> Result<(), RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        if state.deleting_threads.contains(&record.thread_id) {
-            return Ok(());
+        let thread_id = record.thread_id;
+        {
+            let state = self.inner.state.lock().await;
+            if state.deleting_threads.contains(&thread_id) {
+                return Ok(());
+            }
         }
-        state
+        if broadcast {
+            let _ = self.inner.ensure_thread_seq(thread_id).await;
+        }
+        let owned = record.clone();
+        self.inner
             .store
-            .with_writer_sync(|store| store.upsert_turn_checkpoint(record))?;
+            .write(move |store| store.upsert_turn_checkpoint(&owned))
+            .await?;
         if broadcast {
             let summary = record.to_summary();
-            let seq = state.broadcast_change(
-                record.thread_id,
-                ThreadChange::TurnCheckpointUpdated {
-                    turn_id: record.turn_id,
-                    checkpoint: Some(Box::new(summary)),
-                },
-            )?;
-            let _ = state.store.with_writer_sync(|store| {
-                store.persist_seq_only(record.thread_id, seq, now_epoch_millis())
-            });
+            let turn_id = record.turn_id;
+            let now_ms = now_epoch_millis();
+            let persist = {
+                let mut state = self.inner.state.lock().await;
+                if state.deleting_threads.contains(&thread_id) {
+                    return Ok(());
+                }
+                let seq = state.broadcast_change(
+                    thread_id,
+                    ThreadChange::TurnCheckpointUpdated {
+                        turn_id,
+                        checkpoint: Some(Box::new(summary)),
+                    },
+                );
+                state.enqueue_store_write(move |store| {
+                    store.persist_seq_only(thread_id, seq, now_ms)
+                });
+                state.take_persist_batch()
+            };
+            let _ = persist.finish(&self.inner).await;
         }
         Ok(())
     }
 
-    /// Atomically updates multiple turn checkpoint statuses and broadcasts `ThreadChange::TurnCheckpointUpdated`.
+    /// Atomically updates multiple turn checkpoint statuses off-lock and broadcasts `ThreadChange::TurnCheckpointUpdated`.
     pub(crate) async fn update_turn_checkpoints_status_and_broadcast(
         &self,
         thread_id: Uuid,
@@ -451,40 +473,61 @@ impl AgentRuntime {
         if updates.is_empty() {
             return Ok(Vec::new());
         }
-        let mut state = self.inner.state.lock().await;
-        if state.deleting_threads.contains(&thread_id) {
+        {
+            let state = self.inner.state.lock().await;
+            if state.deleting_threads.contains(&thread_id) {
+                return Ok(Vec::new());
+            }
+        }
+        let _ = self.inner.ensure_thread_seq(thread_id).await;
+        let owned_updates = updates.to_vec();
+        let rows: Vec<(Uuid, TurnCheckpointSummary)> = self
+            .inner
+            .store
+            .write(move |store| {
+                let updated_turn_ids = store.update_turn_checkpoints_status(
+                    thread_id,
+                    &owned_updates,
+                    restored_at,
+                    updated_at,
+                )?;
+                let mut results = Vec::with_capacity(updated_turn_ids.len());
+                for turn_id in updated_turn_ids {
+                    if let Some(row) = store.turn_checkpoint(thread_id, turn_id)? {
+                        results.push((turn_id, row.to_summary()));
+                    }
+                }
+                Ok(results)
+            })
+            .await?;
+        if rows.is_empty() {
             return Ok(Vec::new());
         }
-        let updated_turn_ids = state.store.with_writer_sync(|store| {
-            store.update_turn_checkpoints_status(thread_id, updates, restored_at, updated_at)
-        })?;
-        if updated_turn_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut summaries = Vec::with_capacity(updated_turn_ids.len());
-        let mut last_seq = None;
-        for turn_id in updated_turn_ids {
-            let Some(row) = state
-                .store
-                .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))?
-            else {
-                continue;
-            };
-            let summary = row.to_summary();
-            last_seq = Some(state.broadcast_change(
-                thread_id,
-                ThreadChange::TurnCheckpointUpdated {
-                    turn_id,
-                    checkpoint: Some(Box::new(summary.clone())),
-                },
-            )?);
-            summaries.push(summary);
-        }
-        if let Some(seq) = last_seq {
-            let _ = state.store.with_writer_sync(|store| {
-                store.persist_seq_only(thread_id, seq, now_epoch_millis())
-            });
-        }
+        let summaries: Vec<TurnCheckpointSummary> = rows.iter().map(|(_, s)| s.clone()).collect();
+        let now_ms = now_epoch_millis();
+        let persist = {
+            let mut state = self.inner.state.lock().await;
+            if state.deleting_threads.contains(&thread_id) {
+                return Ok(Vec::new());
+            }
+            let mut last_seq = None;
+            for (turn_id, summary) in rows {
+                last_seq = Some(state.broadcast_change(
+                    thread_id,
+                    ThreadChange::TurnCheckpointUpdated {
+                        turn_id,
+                        checkpoint: Some(Box::new(summary)),
+                    },
+                ));
+            }
+            if let Some(seq) = last_seq {
+                state.enqueue_store_write(move |store| {
+                    store.persist_seq_only(thread_id, seq, now_ms)
+                });
+            }
+            state.take_persist_batch()
+        };
+        let _ = persist.finish(&self.inner).await;
         Ok(summaries)
     }
 
@@ -519,30 +562,36 @@ impl AgentRuntime {
             .await
     }
 
-    /// Marks pruned checkpoints as `pruned` in SQLite and returns updated summaries for deferred broadcast.
+    /// Marks pruned checkpoints as `pruned` in SQLite off-lock and returns updated summaries for deferred broadcast.
     pub(crate) async fn mark_turn_checkpoints_pruned(
         &self,
         thread_id: Uuid,
         turn_ids: &[Uuid],
         updated_at: i64,
     ) -> Result<Vec<(Uuid, TurnCheckpointSummary)>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        if state.deleting_threads.contains(&thread_id) || turn_ids.is_empty() {
+        if turn_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let _ = state
-            .store
-            .with_writer_sync(|store| store.mark_turn_checkpoints_pruned(turn_ids, updated_at))?;
-        let mut summaries = Vec::with_capacity(turn_ids.len());
-        for &turn_id in turn_ids {
-            if let Ok(Some(row)) = state
-                .store
-                .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
-            {
-                summaries.push((turn_id, row.to_summary()));
+        {
+            let state = self.inner.state.lock().await;
+            if state.deleting_threads.contains(&thread_id) {
+                return Ok(Vec::new());
             }
         }
-        Ok(summaries)
+        let owned_ids = turn_ids.to_vec();
+        self.inner
+            .store
+            .write(move |store| {
+                let _ = store.mark_turn_checkpoints_pruned(&owned_ids, updated_at)?;
+                let mut summaries = Vec::with_capacity(owned_ids.len());
+                for &turn_id in &owned_ids {
+                    if let Ok(Some(row)) = store.turn_checkpoint(thread_id, turn_id) {
+                        summaries.push((turn_id, row.to_summary()));
+                    }
+                }
+                Ok(summaries)
+            })
+            .await
     }
 
     /// Inspects live thread and write-lease concurrency guards governing whether checkpoint restore can apply.
@@ -642,55 +691,35 @@ pub(crate) trait CheckpointLifecycleHook: Send + Sync {
 }
 
 impl State {
-    /// Checks whether an active turn about to settle needs an off-lock post-turn `after` checkpoint
-    /// capture (or timeout-backoff recovery probe) before terminal `TurnState` and write-lease release.
-    pub(super) fn prepare_post_turn_checkpoint(
-        &self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        status: TurnStatus,
-    ) -> Option<Arc<dyn CheckpointLifecycleHook>> {
-        if !status.is_terminal() || self.shutting_down || self.deleting_threads.contains(&thread_id)
-        {
-            return None;
-        }
-        let inner = self.weak_inner.upgrade()?;
-        let hook = inner.checkpoint_hook()?;
-        let record = self
-            .store
-            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
-            .ok()
-            .flatten()?;
-        let should_run = match record.status {
-            CheckpointStatus::Capturing => true,
-            CheckpointStatus::SkippedTimeout => {
-                hook.is_execution_root_in_timeout_backoff(&record.execution_root)
-            }
-            _ => false,
-        };
-        should_run.then_some(hook)
-    }
-
-    /// Returns the checkpoint hook when `turn_id` still holds an unfinalized `capturing` row after
-    /// `finish` (e.g. immediate dispatch failure or shutdown) so its orphaned `before` ref can be cleaned.
-    pub(super) fn orphaned_before_checkpoint_hook(
-        &self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-    ) -> Option<Arc<dyn CheckpointLifecycleHook>> {
+    /// Schedules off-lock cleanup of any orphaned `capturing` baseline checkpoint left behind when
+    /// a turn settles before `capture_after` could run (e.g. immediate dispatch failure or shutdown).
+    pub(super) fn spawn_orphaned_before_checkpoint_cleanup(&self, thread_id: Uuid, turn_id: Uuid) {
         if self.deleting_threads.contains(&thread_id) {
-            return None;
+            return;
         }
-        let record = self
-            .store
-            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
+        let Some(inner) = self.weak_inner.upgrade() else {
+            return;
+        };
+        let Some(hook) = inner.checkpoint_hook() else {
+            return;
+        };
+        let handle = tokio::runtime::Handle::try_current()
             .ok()
-            .flatten()?;
-        if record.status != CheckpointStatus::Capturing {
-            return None;
+            .or_else(|| inner.tokio_handle.get().cloned());
+        if let Some(handle) = handle {
+            handle.spawn(async move {
+                let is_capturing = inner
+                    .store
+                    .read(move |store| store.turn_checkpoint(thread_id, turn_id))
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|record| record.status == CheckpointStatus::Capturing);
+                if is_capturing {
+                    hook.abort_before(thread_id, turn_id).await;
+                }
+            });
         }
-        let inner = self.weak_inner.upgrade()?;
-        inner.checkpoint_hook()
     }
 
     /// Broadcasts deferred post-turn `TurnCheckpointUpdated` summaries right after terminal `TurnState`
@@ -705,17 +734,14 @@ impl State {
         }
         let now_ms = now_epoch_millis();
         for (turn_id, summary) in updates {
-            if let Ok(seq) = self.broadcast_change(
+            let seq = self.broadcast_change(
                 thread_id,
                 ThreadChange::TurnCheckpointUpdated {
                     turn_id,
                     checkpoint: Some(Box::new(summary)),
                 },
-            ) {
-                let _ = self
-                    .store
-                    .with_writer_sync(|store| store.persist_seq_only(thread_id, seq, now_ms));
-            }
+            );
+            self.enqueue_store_write(move |store| store.persist_seq_only(thread_id, seq, now_ms));
         }
     }
 }

@@ -97,11 +97,12 @@ impl UsageCoordinator {
                 None => (pricing_service.clone(), true),
             };
         let quota_tracker = QuotaWindowTracker::new(database_path, data_dir);
-        let _ = store.with_writer_sync(|writer| {
+        let pricing_resolver_init = Arc::clone(&pricing_resolver);
+        let _ = store.run_startup_init_sync(move |writer| {
             let _ = writer.rollup_and_prune_usage(
                 now_epoch_millis(),
                 usage_policy,
-                pricing_resolver.as_ref(),
+                pricing_resolver_init.as_ref(),
             );
             Ok(())
         });
@@ -278,7 +279,7 @@ impl UsageCoordinator {
     }
 
     /// Persists one live turn usage report, enforces raw-row bounds off-thread, and refreshes unpriced models.
-    pub(crate) fn record_live_turn_usage(
+    pub(crate) async fn record_live_turn_usage(
         self: &Arc<Self>,
         thread: Thread,
         turn_id: Uuid,
@@ -312,9 +313,11 @@ impl UsageCoordinator {
             reasoning_tokens: usage.reasoning_tokens,
             reported_cost_nanodollars,
         };
+        let record_for_db = record.clone();
         let inserted = self
             .store
-            .with_writer_sync(|store| store.upsert_usage_record(&record))?;
+            .write(move |store| store.upsert_usage_record(&record_for_db))
+            .await?;
         self.on_live_usage_recorded(&record, inserted, now_ms);
         Ok(())
     }

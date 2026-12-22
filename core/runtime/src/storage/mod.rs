@@ -40,7 +40,7 @@ pub use self::backup::{
     create_database_snapshot_from_conn, prune_backups, sweep_orphan_backup_temps,
 };
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
-pub(crate) use self::handle::StoreHandle;
+pub(crate) use self::handle::{PendingStoreWrite, StoreHandle};
 pub(crate) use self::history::LiveTurnOverlay;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::recovery::{
@@ -256,6 +256,18 @@ impl Store {
     pub(super) fn write_tx(&mut self) -> Result<Transaction<'_>, rusqlite::Error> {
         self.connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    }
+
+    /// Persists a monotonically increasing `threads.seq` watermark without touching `updated_at`.
+    pub(crate) fn advance_thread_seq(
+        &mut self,
+        thread_id: Uuid,
+        seq: i64,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.write_tx()?;
+        advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
+        tx.commit()?;
+        Ok(())
     }
 }
 

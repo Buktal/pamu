@@ -1,5 +1,9 @@
-//! Mutex-protected runtime state owning live connections, active turn buffers, monotonic
-//! thread sequence counters, live subscriptions, snapshot overlays, and shared thread guards.
+//! Pure in-memory mutex-protected runtime state owning live connections, active turn buffers,
+//! monotonic thread sequence counters, bounded hot thread metadata, pre-dispatch barriers,
+//! live subscriptions, and ordered non-blocking SQLite write batching.
+//!
+//! Hard invariant: `State` intentionally holds neither `StoreHandle` nor `AttachmentManager` so
+//! no code executing under `Mutex<State>` can perform synchronous SQLite or filesystem I/O.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -8,9 +12,10 @@ use std::{
 };
 
 use pamu_provider_api::{
-    FailureDetail, InteractionRequest, PermissionMode, ProviderAdapter, ProviderCapabilities,
-    ProviderCommand, ProviderNotice, ResolvedExternalMcpServer, ResolvedProviderLaunch,
-    SubagentStatus, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
+    ContextUsage, ExecutionPlan, FailureDetail, InteractionRequest, PermissionMode,
+    ProviderAccentColor, ProviderAdapter, ProviderCapabilities, ProviderCommand,
+    ProviderLaunchSpec, ProviderNotice, ResolvedProviderLaunch, SubagentStatus, TurnInput,
+    TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
@@ -22,8 +27,8 @@ use crate::{
     RuntimeError,
     attachments::AttachmentManager,
     extensions::ExtensionsCoordinator,
-    model::{ReconciledTurn, Thread, ThreadChange, ThreadEvent, ThreadSnapshot, TurnQueueSummary},
-    storage::{HistoryPagePolicy, StoreHandle, TurnCheckpoint},
+    model::{ReconciledTurn, Thread, ThreadChange, ThreadEvent, Turn, TurnItem, TurnQueueSummary},
+    storage::{PendingStoreWrite, Store, StoreHandle, TurnCheckpoint},
     support::now_epoch_millis,
     turn::live::LiveTurnState,
     usage::UsageCoordinator,
@@ -34,13 +39,18 @@ use crate::{
 use super::{
     RuntimeOptions,
     catalog::ProviderCatalogCache,
-    compaction::CompactionRegistry,
-    connection::{ProbePreemptionCoordinator, teardown_provider_connection},
+    compaction::{CompactionRegistry, ConnectionExecution},
     hooks::{CheckpointLifecycleHook, SiblingBindings},
-    resolver::RuntimeInstanceResolver,
+    resolver::{ProbePreemptionCoordinator, RuntimeInstanceResolver},
     session_ops::PendingHandoff,
     write_lease::WriteLeaseRegistry,
 };
+
+/// Upper bound on deduplicated diagnostic notices retained per live provider connection.
+pub const MAX_CONNECTION_NOTICES: usize = 16;
+
+/// Upper bound on cached hot thread metadata entries retained in `State::thread_meta`.
+pub(in crate::runtime) const MAX_CACHED_THREAD_META: usize = 1024;
 
 /// Shared immutable and mutex-guarded state backing cloned `AgentRuntime` handles.
 pub(super) struct RuntimeInner {
@@ -69,30 +79,202 @@ impl RuntimeInner {
             .get()
             .and_then(|bindings| bindings.checkpoint_hook.clone())
     }
+
+    /// Ensures `State::thread_seqs` has been seeded from SQLite for `thread_id` without holding
+    /// `Mutex<State>` across any blocking I/O.
+    pub(in crate::runtime) async fn ensure_thread_seq(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<i64, RuntimeError> {
+        {
+            let state = self.state.lock().await;
+            if let Some(&seq) = state.thread_seqs.get(&thread_id) {
+                return Ok(seq);
+            }
+        }
+        let db_seq = self
+            .store
+            .read(move |store| store.thread_seq(thread_id))
+            .await?;
+        let mut state = self.state.lock().await;
+        Ok(state.seed_thread_seq(thread_id, db_seq))
+    }
 }
 
-/// Mutable runtime state guarded by `RuntimeInner::state`.
+/// Bounded in-memory projection of hot thread metadata so state-locked emitters
+/// (`activity`, `write_lease`, `dispatch`, `compaction`) never perform SQLite reads.
+#[derive(Clone, Debug)]
+pub(in crate::runtime) struct CachedThreadMeta {
+    pub workspace_id: Option<Uuid>,
+    pub title: Option<String>,
+    pub instance_id: String,
+    pub instance_display_name: Option<String>,
+    pub instance_accent_color: Option<ProviderAccentColor>,
+    pub provider: ProviderLaunchSpec,
+    pub native_session: Option<String>,
+    pub context_usage: Option<ContextUsage>,
+}
+
+impl CachedThreadMeta {
+    /// Projects hot metadata fields from a persisted `Thread` record.
+    pub(in crate::runtime) fn from_thread(thread: &Thread) -> Self {
+        Self {
+            workspace_id: thread.workspace_id,
+            title: thread.title.clone(),
+            instance_id: thread.instance_id.clone(),
+            instance_display_name: thread.instance_display_name.clone(),
+            instance_accent_color: thread.instance_accent_color,
+            provider: thread.provider.clone(),
+            native_session: thread.native_session.clone(),
+            context_usage: thread.context_usage,
+        }
+    }
+}
+
+/// Tracks a `Starting` turn executing off-lock pre-dispatch (`capture_before`, MCP/trust resolution)
+/// so `interrupt` defers write-lease release until pre-dispatch cleanup completes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::runtime) struct PreDispatchState {
+    pub turn_id: Uuid,
+    pub interrupt_requested: bool,
+}
+
+/// Ordered batch of non-blockingly enqueued SQLite writes collected while holding `Mutex<State>`
+/// and awaited immediately after releasing the lock.
+#[derive(Default)]
+pub(in crate::runtime) struct PersistBatch {
+    writes: Vec<PendingStoreWrite<()>>,
+    committed_turns: Vec<(Uuid, Uuid)>,
+}
+
+impl PersistBatch {
+    /// Appends one ordered SQLite write future to be awaited off-lock.
+    pub(in crate::runtime) fn push(&mut self, write: PendingStoreWrite<()>) {
+        self.writes.push(write);
+    }
+
+    /// Records a terminal `(thread_id, turn_id)` overlay to clear once persistence finishes.
+    pub(in crate::runtime) fn track_committed_turn(&mut self, thread_id: Uuid, turn_id: Uuid) {
+        self.committed_turns.push((thread_id, turn_id));
+    }
+
+    /// Returns whether this batch tracks terminal turn commit overlays that must be cleared on completion.
+    pub(in crate::runtime) fn has_committed_turns(&self) -> bool {
+        !self.committed_turns.is_empty()
+    }
+
+    /// Spawns a lightweight background drainer for non-terminal FIFO writes so the connection
+    /// forwarding loop never stalls on SQLite I/O while still logging any write errors.
+    pub(in crate::runtime) fn detach_with_logging(self) {
+        if self.writes.is_empty() {
+            return;
+        }
+        let writes = self.writes;
+        tokio::spawn(async move {
+            for write in writes {
+                if let Err(err) = write.await {
+                    log::warn!(target: "pamu::runtime", "detached runtime sqlite write failed: {err}");
+                }
+            }
+        });
+    }
+
+    /// Extracts the last enqueued write handle when a caller tracks a single status transition directly.
+    pub(in crate::runtime) fn into_single_write(mut self) -> Option<PendingStoreWrite<()>> {
+        self.writes.pop()
+    }
+
+    /// Awaits all enqueued SQLite writes off-lock in submission order and clears staged commit overlays.
+    pub(in crate::runtime) async fn finish(self, inner: &RuntimeInner) -> Result<(), RuntimeError> {
+        let mut first_err = None;
+        for write in self.writes {
+            if let Err(err) = write.await
+                && first_err.is_none()
+            {
+                first_err = Some(err);
+            }
+        }
+        if !self.committed_turns.is_empty() {
+            let mut state = inner.state.lock().await;
+            for (thread_id, turn_id) in self.committed_turns {
+                state.clear_committing_turn(thread_id, turn_id);
+            }
+        }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Owned turn checkpoint payload moved into the dedicated FIFO SQLite writer lane.
+struct OwnedTurnCheckpoint {
+    turn_id: Uuid,
+    status: TurnStatus,
+    error: Option<String>,
+    failure: Option<FailureDetail>,
+    completed_at: Option<i64>,
+    items: Vec<(i64, TurnItem)>,
+    plan: Option<ExecutionPlan>,
+}
+
+impl OwnedTurnCheckpoint {
+    /// Borrows this owned payload as a storage `TurnCheckpoint`.
+    fn as_checkpoint(&self) -> TurnCheckpoint<'_> {
+        TurnCheckpoint {
+            turn_id: self.turn_id,
+            status: self.status,
+            error: self.error.as_deref(),
+            failure: self.failure.as_ref(),
+            completed_at: self.completed_at,
+            items: &self.items,
+            plan: self.plan.as_ref(),
+        }
+    }
+}
+
+/// Parameters for transitioning a turn's status and persisting its checkpoint.
+pub(in crate::runtime) struct TurnStatusUpdate {
+    pub status: TurnStatus,
+    pub queue: Option<TurnQueueSummary>,
+    pub error: Option<String>,
+    pub failure: Option<FailureDetail>,
+    pub completed_at: Option<i64>,
+}
+
+/// Pre-resolved parameters for dispatching a `Starting` turn to its provider connection.
+pub(in crate::runtime) struct ProviderTurnDispatch {
+    pub thread_id: Uuid,
+    pub turn_id: Uuid,
+    pub record: Thread,
+    pub runtime_launch: ResolvedProviderLaunch,
+    pub provider: Arc<dyn ProviderAdapter>,
+    pub input: TurnInput,
+    pub workspace_trust: WorkspaceSessionTrustPolicy,
+    pub db_pending_handoff: Option<PendingHandoff>,
+}
+
+/// Mutable in-memory runtime state guarded by `RuntimeInner::state`.
 pub(super) struct State {
     pub weak_inner: Weak<RuntimeInner>,
-    pub store: StoreHandle,
-    pub attachments: AttachmentManager,
-    pub history_page: HistoryPagePolicy,
     pub connections: HashMap<Uuid, Connection>,
     pub live_turns: HashMap<Uuid, LiveTurnState>,
     pub live_turn_timers: HashMap<Uuid, LiveTurnTimers>,
+    pub pre_dispatch_turns: HashMap<Uuid, PreDispatchState>,
+    pub committing_turns: HashMap<Uuid, Vec<Turn>>,
+    pub starting_send_turns: HashSet<Uuid>,
     pub write_leases: WriteLeaseRegistry,
     pub compactions: CompactionRegistry,
     pub pending_handoffs: HashMap<Uuid, PendingHandoff>,
     pub in_flight_handoffs: HashMap<Uuid, (Uuid, PendingHandoff)>,
     pub confirmed_handoff_ids: lru::LruCache<Uuid, ()>,
     pub thread_seqs: HashMap<Uuid, i64>,
+    pub thread_meta: lru::LruCache<Uuid, CachedThreadMeta>,
     pub subscriptions: HashMap<Uuid, broadcast::Sender<ThreadEvent>>,
     pub deleting_threads: HashSet<Uuid>,
+    pub pending_persist: PersistBatch,
     pub shutting_down: bool,
 }
-
-/// Upper bound on deduplicated diagnostic notices retained per live provider connection.
-pub const MAX_CONNECTION_NOTICES: usize = 16;
 
 /// Tracks live native subagent ownership and individual-cancel support on a provider connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +382,46 @@ pub(super) struct ActiveTurn {
 }
 
 impl State {
+    /// Takes all non-blockingly enqueued SQLite writes so the caller can await them after unlocking `State`.
+    pub(in crate::runtime) fn take_persist_batch(&mut self) -> PersistBatch {
+        std::mem::take(&mut self.pending_persist)
+    }
+
+    /// Enqueues a single ordered SQLite write onto `RuntimeInner::store`'s FIFO writer lane without blocking.
+    pub(in crate::runtime) fn enqueue_store_write<F>(&mut self, f: F)
+    where
+        F: FnOnce(&mut Store) -> Result<(), RuntimeError> + Send + 'static,
+    {
+        if let Some(inner) = self.weak_inner.upgrade() {
+            self.pending_persist.push(inner.store.enqueue_write(f));
+        }
+    }
+
+    /// Caches hot metadata for `thread` in the bounded `thread_meta` LRU without touching SQLite.
+    pub(in crate::runtime) fn cache_thread_meta(&mut self, thread: &Thread) {
+        self.thread_meta
+            .put(thread.id, CachedThreadMeta::from_thread(thread));
+    }
+
+    /// Seeds `thread_seqs` with `db_seq` while never regressing an already higher in-memory sequence.
+    pub(in crate::runtime) fn seed_thread_seq(&mut self, thread_id: Uuid, db_seq: i64) -> i64 {
+        let entry = self.thread_seqs.entry(thread_id).or_insert(db_seq);
+        if db_seq > *entry {
+            *entry = db_seq;
+        }
+        *entry
+    }
+
+    /// Removes one committed turn snapshot from `committing_turns` once its SQLite write finishes.
+    pub(in crate::runtime) fn clear_committing_turn(&mut self, thread_id: Uuid, turn_id: Uuid) {
+        if let Some(entries) = self.committing_turns.get_mut(&thread_id) {
+            entries.retain(|turn| turn.id != turn_id);
+            if entries.is_empty() {
+                self.committing_turns.remove(&thread_id);
+            }
+        }
+    }
+
     /// Aborts and removes any pending streaming timers armed for `thread_id`.
     pub(super) fn abort_live_turn_timers(&mut self, thread_id: Uuid) {
         if let Some(mut timers) = self.live_turn_timers.remove(&thread_id) {
@@ -240,16 +462,9 @@ impl State {
         self.ensure_thread_visible(thread_id)
     }
 
-    /// Returns the authoritative monotonic sequence number for `thread_id`, seeding from SQLite on first access.
-    pub(super) fn current_seq(&mut self, thread_id: Uuid) -> Result<i64, RuntimeError> {
-        if let Some(&seq) = self.thread_seqs.get(&thread_id) {
-            return Ok(seq);
-        }
-        let seq = self
-            .store
-            .with_reader_sync(|store| store.thread_seq(thread_id))?;
-        self.thread_seqs.insert(thread_id, seq);
-        Ok(seq)
+    /// Returns the authoritative in-memory monotonic sequence number for `thread_id`.
+    pub(super) fn current_seq(&self, thread_id: Uuid) -> i64 {
+        self.thread_seqs.get(&thread_id).copied().unwrap_or(0)
     }
 
     /// Commits a pre-persisted metadata sequence update into memory and broadcasts it to live subscribers.
@@ -269,12 +484,8 @@ impl State {
     }
 
     /// Advances the thread's in-memory `seq` and broadcasts one change to live subscribers without writing SQLite.
-    pub(super) fn broadcast_change(
-        &mut self,
-        thread_id: Uuid,
-        change: ThreadChange,
-    ) -> Result<i64, RuntimeError> {
-        let next_seq = self.current_seq(thread_id)? + 1;
+    pub(super) fn broadcast_change(&mut self, thread_id: Uuid, change: ThreadChange) -> i64 {
+        let next_seq = self.current_seq(thread_id) + 1;
         self.thread_seqs.insert(thread_id, next_seq);
         if let Some(subscribers) = self.subscriptions.get(&thread_id) {
             let _ = subscribers.send(ThreadEvent {
@@ -282,89 +493,66 @@ impl State {
                 change,
             });
         }
-        Ok(next_seq)
+        next_seq
     }
 
     /// Flushes all coalesced in-memory deltas for `thread_id` to live subscribers without committing SQLite.
-    pub(super) fn flush_pending_deltas(&mut self, thread_id: Uuid) -> Result<(), RuntimeError> {
+    pub(super) fn flush_pending_deltas(&mut self, thread_id: Uuid) {
         let changes = match self.live_turns.get_mut(&thread_id) {
             Some(live) if live.has_pending_deltas() => live.drain_pending_changes(),
-            _ => return Ok(()),
+            _ => return,
         };
         for change in changes {
-            self.broadcast_change(thread_id, change)?;
+            self.broadcast_change(thread_id, change);
         }
-        Ok(())
     }
 
-    /// Persists the live turn's dirty response, items, optional plan, and current `seq` in one SQLite transaction.
-    pub(super) fn persist_live_turn(&mut self, thread_id: Uuid) -> Result<(), RuntimeError> {
-        let seq = self.current_seq(thread_id)?;
+    /// Enqueues persistence of the live turn's dirty response, items, optional plan, and current `seq`.
+    pub(super) fn enqueue_persist_live_turn(&mut self, thread_id: Uuid) {
+        let seq = self.current_seq(thread_id);
         let now_ms = now_epoch_millis();
         let Some(live) = self.live_turns.get_mut(&thread_id) else {
-            return Ok(());
+            return;
         };
         if !live.is_dirty_for_disk() {
-            return Ok(());
+            return;
         }
         let dirty_items = live.collect_dirty_items();
-        let checkpoint = live.as_checkpoint(&dirty_items);
-        self.store.with_writer_sync(|store| {
-            store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
-        })?;
+        let owned = {
+            let cp = live.as_checkpoint(&dirty_items);
+            let turn_id = cp.turn_id;
+            let status = cp.status;
+            let error = cp.error.map(str::to_string);
+            let failure = cp.failure.cloned();
+            let completed_at = cp.completed_at;
+            let plan = cp.plan.cloned();
+            OwnedTurnCheckpoint {
+                turn_id,
+                status,
+                error,
+                failure,
+                completed_at,
+                items: dirty_items,
+                plan,
+            }
+        };
         live.mark_persisted();
-        Ok(())
+        self.enqueue_store_write(move |store| {
+            let checkpoint = owned.as_checkpoint();
+            store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+        });
     }
 
-    /// Builds a consistent bounded latest-page snapshot by flushing queued deltas and overlaying live active turn state.
-    pub(super) fn snapshot(&mut self, thread_id: Uuid) -> Result<ThreadSnapshot, RuntimeError> {
-        self.flush_pending_deltas(thread_id)?;
-        let requests = self
-            .connections
-            .get(&thread_id)
-            .map(|connection| connection.requests.clone())
-            .unwrap_or_default();
-        let live_turn = self
-            .live_turns
-            .get(&thread_id)
-            .map(LiveTurnState::to_snapshot_turn);
-        let live_seq = self.thread_seqs.get(&thread_id).copied();
-        let mut snapshot = self.store.with_reader_sync(|store| {
-            let live = live_turn
-                .as_ref()
-                .map(|turn| crate::storage::LiveTurnOverlay {
-                    turn,
-                    mem_seq: live_seq,
-                });
-            store.snapshot_page(thread_id, requests, live, self.history_page)
-        })?;
-        if let Some(&mem_seq) = self.thread_seqs.get(&thread_id) {
-            snapshot.seq = snapshot.seq.max(mem_seq);
-        }
-        if let Some(live) = self.live_turns.get(&thread_id)
-            && let Some(plan) = live.latest_plan()
-        {
-            snapshot.plan = Some(plan.clone());
-        }
-        if let Some(connection) = self.connections.get(&thread_id) {
-            snapshot.capabilities = connection.negotiated_capabilities;
-            snapshot.notices = connection.notices.clone();
-        }
-        Ok(snapshot)
-    }
-
-    /// Updates a turn's status, queue summary, and terminal metadata, broadcasting `TurnState` and persisting atomically.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn set_status(
-        &mut self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        status: TurnStatus,
-        queue: Option<TurnQueueSummary>,
-        error: Option<String>,
-        failure: Option<FailureDetail>,
-        completed_at: Option<i64>,
-    ) -> Result<(), RuntimeError> {
+    /// Updates a turn's status, queue summary, and terminal metadata, broadcasting `TurnState` and
+    /// enqueuing its atomic SQLite checkpoint onto the FIFO writer lane.
+    pub(super) fn set_status(&mut self, thread_id: Uuid, turn_id: Uuid, update: TurnStatusUpdate) {
+        let TurnStatusUpdate {
+            status,
+            queue,
+            error,
+            failure,
+            completed_at,
+        } = update;
         let matches_live = self
             .live_turns
             .get(&thread_id)
@@ -388,26 +576,34 @@ impl State {
                 failure: failure.clone(),
                 completed_at,
             },
-        )?;
-        let persist_result = if matches_live {
-            self.persist_live_turn(thread_id)
+        );
+        if matches_live {
+            self.enqueue_persist_live_turn(thread_id);
         } else {
             let now_ms = now_epoch_millis();
-            let checkpoint = TurnCheckpoint {
+            let owned = OwnedTurnCheckpoint {
                 turn_id,
                 status,
-                error: error.as_deref(),
-                failure: failure.as_ref(),
+                error,
+                failure,
                 completed_at,
-                items: &[],
+                items: Vec::new(),
                 plan: None,
             };
-            self.store.with_writer_sync(|store| {
+            self.enqueue_store_write(move |store| {
+                let checkpoint = owned.as_checkpoint();
                 store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
-            })
-        };
+            });
+        }
         if status.is_terminal() && matches_live {
-            self.live_turns.remove(&thread_id);
+            if let Some(removed) = self.live_turns.remove(&thread_id) {
+                self.committing_turns
+                    .entry(thread_id)
+                    .or_default()
+                    .push(removed.to_snapshot_turn());
+                self.pending_persist
+                    .track_committed_turn(thread_id, turn_id);
+            }
             self.abort_live_turn_timers(thread_id);
         }
         if let Some(connection) = self.connections.get_mut(&thread_id) {
@@ -439,81 +635,48 @@ impl State {
                 completed_at,
             );
         }
-        persist_result
     }
 
-    /// Returns whether `thread_id` already has an executing, promoting, or queued turn.
+    /// Returns whether `thread_id` already has an executing, pre-dispatch, promoting, or queued turn.
     pub(super) fn has_active_or_queued_turn(&self, thread_id: Uuid) -> bool {
         self.connections
             .get(&thread_id)
             .is_some_and(|connection| connection.turn.is_some())
             || self.live_turns.contains_key(&thread_id)
+            || self.pre_dispatch_turns.contains_key(&thread_id)
+            || self.starting_send_turns.contains(&thread_id)
             || self.write_leases.has_queued_turn(thread_id)
             || self.compactions.is_promoting(thread_id)
     }
 
-    /// Returns `true` when an idle thread connection must be restarted before dispatching the next turn.
-    fn should_restart_connection(
-        conn: &Connection,
-        runtime_launch: &ResolvedProviderLaunch,
-        workspace_trust: &WorkspaceSessionTrustPolicy,
-        input: &TurnInput,
-    ) -> bool {
-        let fingerprint_changed = conn.provider_launch.runtime.config_fingerprint
-            != runtime_launch.runtime.config_fingerprint;
-        conn.turn.is_none()
-            && (conn.needs_restart
-                || fingerprint_changed
-                || conn.workspace_trust_differs(workspace_trust)
-                || (!conn.supports_hot_switch_model
-                    && (conn.applied_model_id != input.model_id
-                        || conn.applied_reasoning_effort != input.reasoning_effort))
-                || (!conn.supports_hot_switch_permission
-                    && conn.applied_permission_mode != input.permission_mode))
-    }
-
-    /// Sends a `Starting` turn to its thread's provider connection, spawning the connection if needed.
-    /// Tears down and reconnects preserving `native_session` whenever an idle connection was marked
-    /// dirty, its instance config fingerprint changed, or the adapter does not support hot-switching.
+    /// Sends a `Starting` turn to its thread's provider connection, spawning or restarting the
+    /// connection using pre-resolved `workspace_trust` (zero blocking I/O under `Mutex<State>`).
     /// Returns `false` if dispatching failed immediately and the turn was settled as `Failed`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn dispatch_turn_to_provider(
-        &mut self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        record: Thread,
-        runtime_launch: ResolvedProviderLaunch,
-        provider: Arc<dyn ProviderAdapter>,
-        mut input: TurnInput,
-        external_mcp_servers: Vec<ResolvedExternalMcpServer>,
-        external_mcp_fingerprint: String,
-    ) -> Result<bool, RuntimeError> {
-        self.consume_pending_handoff_for_dispatch(thread_id, turn_id, &mut input);
-        let workspace_trust = crate::extensions::resolve_workspace_trust_policy_with_mcps(
-            &self.store,
-            record.workspace_id,
-            record.execution_root(),
-            external_mcp_servers,
-            external_mcp_fingerprint,
+    pub(super) fn dispatch_turn_to_provider(&mut self, dispatch: ProviderTurnDispatch) -> bool {
+        let ProviderTurnDispatch {
+            thread_id,
+            turn_id,
+            record,
+            runtime_launch,
+            provider,
+            mut input,
+            workspace_trust,
+            db_pending_handoff,
+        } = dispatch;
+        self.cache_thread_meta(&record);
+        self.consume_pending_handoff_for_dispatch(
+            thread_id,
+            turn_id,
+            &mut input,
+            db_pending_handoff,
         );
-        let should_restart = !self.has_active_subagents(thread_id)
-            && self.connections.get(&thread_id).is_some_and(|conn| {
-                Self::should_restart_connection(conn, &runtime_launch, &workspace_trust, &input)
-            });
-        if should_restart && let Some(stale) = self.connections.remove(&thread_id) {
-            tokio::spawn(teardown_provider_connection(
-                None,
-                stale.commands,
-                stale.closed,
-            ));
-        }
-
-        let execution = super::compaction::ConnectionExecution {
+        let execution = ConnectionExecution {
             permission_mode: input.permission_mode,
             model_id: input.model_id.clone(),
             reasoning_effort: input.reasoning_effort.clone(),
+            allow_hot_switch: true,
         };
-        let connection = self.ensure_provider_connection(
+        let connection = self.ensure_ready_provider_connection(
             thread_id,
             &record,
             execution,
@@ -536,48 +699,14 @@ impl State {
                 TurnStatus::Failed,
                 Some("Provider 连接已断开".into()),
                 None,
-            )?;
-            return Ok(false);
+            );
+            return false;
         }
-        Ok(true)
+        true
     }
 
-    /// Validates thread mutability, archive status, and turn-id idempotency.
-    /// Returns `Ok(None)` when `turn_id` is an idempotent duplicate retry of the same prompt.
-    pub(super) fn validate_send_turn_state(
-        &mut self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        prompt: &str,
-    ) -> Result<Option<Thread>, RuntimeError> {
-        self.ensure_thread_mutable(thread_id)?;
-        let record = self
-            .store
-            .with_reader_sync(|store| store.thread(thread_id))?;
-        if record.archived_at.is_some() {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
-            ));
-        }
-        if let Some(previous) = self
-            .store
-            .with_reader_sync(|store| store.turn(thread_id, turn_id))?
-        {
-            return (previous.prompt == prompt)
-                .then_some(None)
-                .ok_or(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::CommandConflict,
-                ));
-        }
-        Ok(Some(record))
-    }
-
-    /// Closes one pending interaction request, broadcasts `InteractionClosed`, and persists `seq`.
-    pub(super) fn close_request(
-        &mut self,
-        thread_id: Uuid,
-        request_id: Uuid,
-    ) -> Result<(), RuntimeError> {
+    /// Closes one pending interaction request, broadcasts `InteractionClosed`, and enqueues persistence.
+    pub(super) fn close_request(&mut self, thread_id: Uuid, request_id: Uuid) {
         if let Some(connection) = self.connections.get_mut(&thread_id)
             && let Some(index) = connection
                 .requests
@@ -585,19 +714,20 @@ impl State {
                 .position(|request| request.id == request_id)
         {
             connection.requests.remove(index);
-            self.flush_pending_deltas(thread_id)?;
+            self.flush_pending_deltas(thread_id);
             let seq =
-                self.broadcast_change(thread_id, ThreadChange::InteractionClosed { request_id })?;
+                self.broadcast_change(thread_id, ThreadChange::InteractionClosed { request_id });
             if self
                 .live_turns
                 .get(&thread_id)
                 .is_some_and(LiveTurnState::is_dirty_for_disk)
             {
-                self.persist_live_turn(thread_id)?;
+                self.enqueue_persist_live_turn(thread_id);
             } else {
-                self.store.with_writer_sync(|store| {
-                    store.persist_seq_only(thread_id, seq, now_epoch_millis())
-                })?;
+                let now_ms = now_epoch_millis();
+                self.enqueue_store_write(move |store| {
+                    store.persist_seq_only(thread_id, seq, now_ms)
+                });
             }
             let active_turn_id = self
                 .connections
@@ -618,11 +748,10 @@ impl State {
                 None,
             );
         }
-        Ok(())
     }
 
     /// Closes all pending interaction requests currently open on `thread_id`.
-    pub(super) fn close_requests(&mut self, thread_id: Uuid) -> Result<(), RuntimeError> {
+    pub(super) fn close_requests(&mut self, thread_id: Uuid) {
         let request_ids = self
             .connections
             .get(&thread_id)
@@ -635,8 +764,7 @@ impl State {
             })
             .unwrap_or_default();
         for request_id in request_ids {
-            self.close_request(thread_id, request_id)?;
+            self.close_request(thread_id, request_id);
         }
-        Ok(())
     }
 }

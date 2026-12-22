@@ -2218,13 +2218,13 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
         .await
         .unwrap();
 
-    // Hold the exclusive writer mutex & active WAL write transaction across a blocking thread.
+    // Hold the exclusive FIFO writer lane & active WAL write transaction across a spawned write.
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let writer_handle = handle.clone();
-    let writer_thread = std::thread::spawn(move || {
+    let writer_task = tokio::spawn(async move {
         writer_handle
-            .with_writer_sync(|store| {
+            .write(move |store| {
                 let tx = store.connection.transaction().unwrap();
                 tx.execute(
                     "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?1, ?2, ?3, ?4, 200)",
@@ -2241,6 +2241,7 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
                 tx.commit().unwrap();
                 Ok(())
             })
+            .await
             .unwrap();
     });
 
@@ -2277,7 +2278,7 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
     );
 
     release_tx.send(()).unwrap();
-    writer_thread.join().unwrap();
+    writer_task.await.unwrap();
 
     let after_commit = handle.read(|store| store.list_workspaces()).await.unwrap();
     assert_eq!(after_commit.len(), 2);

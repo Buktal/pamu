@@ -452,7 +452,7 @@ impl AgentRuntime {
     pub(crate) fn cached_workspace_name_sync(&self, workspace_id: Uuid) -> Option<String> {
         self.inner
             .store
-            .with_reader_sync(|store| Ok(store.workspace(workspace_id).ok().map(|ws| ws.name)))
+            .with_reader_sync(move |store| Ok(store.workspace(workspace_id).ok().map(|ws| ws.name)))
             .ok()
             .flatten()
     }
@@ -461,7 +461,7 @@ impl AgentRuntime {
     pub(crate) fn cached_thread_title_sync(&self, thread_id: Uuid) -> Option<String> {
         self.inner
             .store
-            .with_reader_sync(|store| Ok(store.thread(thread_id).ok().and_then(|t| t.title)))
+            .with_reader_sync(move |store| Ok(store.thread(thread_id).ok().and_then(|t| t.title)))
             .ok()
             .flatten()
     }

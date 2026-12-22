@@ -1699,6 +1699,417 @@ mod pre_dispatch_guard {
         );
         reopened.shutdown().await;
     }
+
+    /// Verifies interrupting a `Starting` turn paused inside `capture_before` keeps its workspace
+    /// write lease held until `capture_before` exits and `abort_before` completes, preventing a
+    /// queued sibling thread from racing into the workspace before cleanup finishes.
+    #[tokio::test]
+    async fn interrupt_during_capture_before_holds_write_lease_until_abort_completes() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let t2 = create_hook_thread(&runtime, &ws).await;
+        let turn1 = Uuid::new_v4();
+        let turn2 = Uuid::new_v4();
+
+        let send1 = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t1, turn1, write_input("first")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        // Queue turn2 on the same physical workspace behind turn1's active write lease.
+        runtime
+            .send_turn(t2, turn2, write_input("second"))
+            .await
+            .unwrap();
+        let queued_snap = runtime.snapshot(t2).await.unwrap();
+        assert_eq!(queued_snap.turns[0].status, TurnStatus::Queued);
+
+        // Interrupt turn1 while `capture_before` is still parked: turn1 enters `Stopping`,
+        // `abort_before` has not run yet, and turn2 must remain `Queued` (never promoted early).
+        runtime.interrupt(t1, turn1).await.unwrap();
+        let stopping_snap = runtime.snapshot(t1).await.unwrap();
+        assert_eq!(stopping_snap.turns[0].status, TurnStatus::Stopping);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 0);
+        let still_queued = runtime.snapshot(t2).await.unwrap();
+        assert_eq!(
+            still_queued.turns[0].status,
+            TurnStatus::Queued,
+            "queued waiter must not acquire write lease before interrupted capture_before aborts"
+        );
+
+        // Release `capture_before`: turn1 runs `abort_before`, settles `Interrupted`, and promotes turn2.
+        hook.release.add_permits(4);
+        send1.await.unwrap().unwrap();
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
+
+        let t1_final = runtime.snapshot(t1).await.unwrap();
+        assert_eq!(t1_final.turns[0].status, TurnStatus::Interrupted);
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t2).await.unwrap();
+                if snap
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id == turn2)
+                    .is_some_and(|turn| turn.status == TurnStatus::Completed)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("turn2 should promote and complete after turn1 aborts before-checkpoint");
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `delete_thread` during a paused `Starting` pre-dispatch turn reports
+    /// `stopped_active_turn == true` and cleans up its write lease.
+    #[tokio::test]
+    async fn delete_thread_during_starting_pre_dispatch_reports_stopped_active_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let turn1 = Uuid::new_v4();
+        let send1 = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t1, turn1, write_input("deleting")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        let outcome = runtime.delete_thread(t1).await.unwrap();
+        assert!(
+            outcome.stopped_active_turn,
+            "deleting a thread with a Starting pre-dispatch turn must report stopped_active_turn"
+        );
+
+        hook.release.add_permits(4);
+        let _ = send1.await.unwrap();
+        runtime.shutdown().await;
+    }
+
+    /// Verifies a write-lease promotion whose target thread cannot be resolved settles to terminal
+    /// `Failed` instead of remaining permanently stuck in `Queued`.
+    #[tokio::test]
+    async fn write_lease_promotion_failure_settles_queued_turn_to_failed() {
+        use pamu_provider_api::{
+            InstanceResolveError, ProviderInstanceResolver, ResolvedProviderInstance,
+        };
+        use std::sync::atomic::AtomicBool;
+
+        /// Resolver that succeeds while creating/queueing turns and then fails when `fail_resolve` flips.
+        struct ToggleFailResolver {
+            fail_resolve: Arc<AtomicBool>,
+        }
+
+        impl ProviderInstanceResolver for ToggleFailResolver {
+            fn resolve(
+                &self,
+                instance_id: &str,
+            ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
+                if self.fail_resolve.load(Ordering::SeqCst) {
+                    return Err(InstanceResolveError::NotFound(instance_id.to_string()));
+                }
+                Ok(ResolvedProviderInstance {
+                    instance_id: instance_id.to_string(),
+                    display_name: "Hook Test".into(),
+                    accent_color: None,
+                    enabled: true,
+                    sanitized_spec: ProviderLaunchSpec::new("hook-test"),
+                    runtime_launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec::new(
+                        "hook-test",
+                    )),
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let fail_resolve = Arc::new(AtomicBool::new(false));
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        )
+        .instance_resolver(Arc::new(ToggleFailResolver {
+            fail_resolve: Arc::clone(&fail_resolve),
+        }));
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let t2 = create_hook_thread(&runtime, &ws).await;
+        let turn1 = Uuid::new_v4();
+        let turn2 = Uuid::new_v4();
+
+        let send1 = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t1, turn1, write_input("holder")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        // Queue turn2 while resolver is healthy, then fail resolution before turn1 finishes.
+        runtime
+            .send_turn(t2, turn2, write_input("queued"))
+            .await
+            .unwrap();
+        assert_eq!(
+            runtime.snapshot(t2).await.unwrap().turns[0].status,
+            TurnStatus::Queued
+        );
+        fail_resolve.store(true, Ordering::SeqCst);
+
+        hook.release.add_permits(4);
+        send1.await.unwrap().unwrap();
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t2).await.unwrap();
+                let turn = &snap.turns[0];
+                if turn.status == TurnStatus::Failed {
+                    assert!(turn.error.is_some());
+                    assert!(turn.queue.is_none());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("failed write-lease promotion must settle queued turn to Failed");
+        runtime.shutdown().await;
+    }
+
+    /// Verifies heavy off-lock pre-dispatch work (40 MiB workspace trust hashing and paused
+    /// `capture_before`) never blocks concurrent `snapshot` or `respond` calls on another thread.
+    #[tokio::test]
+    async fn off_lock_pre_dispatch_and_trust_hashing_do_not_block_sibling_snapshot_or_respond() {
+        use pamu_provider_api::{
+            Interaction, InteractionOption, InteractionReply, InteractionRequest,
+        };
+        use tokio::sync::Notify;
+
+        /// Adapter that opens one approval request on `"ask"` prompts and completes once answered.
+        struct ApprovalAdapter {
+            opened: Arc<Notify>,
+        }
+
+        impl ProviderAdapter for ApprovalAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "approval-test",
+                    name: "Approval Test",
+                    supports_server_url: false,
+                    capabilities: ProviderCapabilities {
+                        text_streaming: true,
+                        approval: true,
+                        interrupt: true,
+                        ..ProviderCapabilities::default()
+                    },
+                }
+            }
+
+            fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async {
+                    ProviderStatus::available(
+                        "1.0.0",
+                        None,
+                        ProviderAuthStatus::Unknown { detail: None },
+                    )
+                })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let opened = Arc::clone(&self.opened);
+                Box::pin(async move {
+                    let (commands, mut cmd_rx) = mpsc::channel(16);
+                    let (evt_tx, events) = mpsc::channel(32);
+                    tokio::spawn(async move {
+                        let mut active_turn = None;
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, .. } => {
+                                    active_turn = Some(turn_id);
+                                    let _ =
+                                        evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::InteractionOpened {
+                                            request: InteractionRequest {
+                                                id: Uuid::new_v4(),
+                                                turn_id,
+                                                interaction: Interaction::Approval {
+                                                    title: "Approve".into(),
+                                                    detail: "test".into(),
+                                                    options: vec![InteractionOption {
+                                                        id: "allow".into(),
+                                                        label: "Allow".into(),
+                                                        description: None,
+                                                    }],
+                                                },
+                                                subagent_origin: None,
+                                            },
+                                        })
+                                        .await;
+                                    opened.notify_one();
+                                }
+                                ProviderCommand::Respond { .. } => {
+                                    if let Some(turn_id) = active_turn.take() {
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::TurnFinished {
+                                                turn_id,
+                                                status: TurnStatus::Completed,
+                                                error: None,
+                                                failure: None,
+                                            })
+                                            .await;
+                                    }
+                                }
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession { commands, events })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_a = dir.path().join("ws-a");
+        let ws_b = dir.path().join("ws-b");
+        std::fs::create_dir_all(ws_a.join(".claude")).unwrap();
+        std::fs::create_dir_all(&ws_b).unwrap();
+        // Seed a large project config file so trust digest hashing performs real multi-MiB I/O off-lock.
+        std::fs::write(
+            ws_a.join(".claude").join("CLAUDE.md"),
+            vec![b'x'; 8 * 1024 * 1024],
+        )
+        .unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let opened = Arc::new(Notify::new());
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [
+                Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>,
+                Arc::new(ApprovalAdapter {
+                    opened: Arc::clone(&opened),
+                }) as Arc<dyn ProviderAdapter>,
+            ],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t_a = create_hook_thread(&runtime, &ws_a).await;
+        let t_b = runtime
+            .create_thread(CreateThread {
+                workspace: ws_b.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("approval-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::ReadOnly),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap()
+            .id;
+
+        // Open a pending approval request on sibling thread B first.
+        let turn_b = Uuid::new_v4();
+        runtime.send(t_b, turn_b, "ask".into()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), opened.notified())
+            .await
+            .unwrap();
+        let req_id = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t_b).await.unwrap();
+                if let Some(req) = snap.requests.first() {
+                    break req.id;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Start heavy pre-dispatch on thread A and pause inside `capture_before`.
+        let turn_a = Uuid::new_v4();
+        let send_a = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t_a, turn_a, write_input("heavy")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        // While thread A is blocked off-lock, thread B's `snapshot` and `respond` complete promptly.
+        let started = std::time::Instant::now();
+        let snap_b = runtime.snapshot(t_b).await.unwrap();
+        assert_eq!(snap_b.requests.len(), 1);
+        runtime
+            .respond(
+                t_b,
+                req_id,
+                InteractionReply::Choose {
+                    option_id: "allow".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "sibling snapshot + respond must not block on pre-dispatch I/O"
+        );
+
+        hook.release.add_permits(4);
+        send_a.await.unwrap().unwrap();
+        runtime.shutdown().await;
+    }
 }
 
 mod connection_notices {

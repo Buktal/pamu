@@ -325,7 +325,7 @@ impl AgentRuntime {
             .map(normalize_and_validate_title)
             .transpose()?;
 
-        let (source_thread, all_turns, negotiated_caps) = {
+        let negotiated_caps = {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(request.source_thread_id)?;
             if state.has_blocking_thread_work(request.source_thread_id) {
@@ -333,15 +333,18 @@ impl AgentRuntime {
                     SessionOpsError::ForkActiveTurnBlocked,
                 ));
             }
-            let full = state.store.with_reader_sync(|store| {
-                store.load_full_thread_for_export(request.source_thread_id)
-            })?;
-            let negotiated = state
+            state
                 .connections
                 .get(&request.source_thread_id)
-                .and_then(|conn| conn.negotiated_capabilities);
-            (full.thread, full.turns, negotiated)
+                .and_then(|conn| conn.negotiated_capabilities)
         };
+        let source_thread_id = request.source_thread_id;
+        let full = self
+            .inner
+            .store
+            .read(move |store| store.load_full_thread_for_export(source_thread_id))
+            .await?;
+        let (source_thread, all_turns) = (full.thread, full.turns);
 
         let SelectedForkTurnSlice {
             copied_turns,
@@ -415,6 +418,72 @@ impl AgentRuntime {
         })
     }
 
+    /// Clones attachments off-lock and atomically persists the forked child thread, cleaning up
+    /// cloned attachment files on any persistence or mutability failure.
+    async fn clone_and_persist_forked_thread(
+        &self,
+        source_thread_id: Uuid,
+        child_thread: Thread,
+        mut copied_turns: Vec<Turn>,
+        fork_notice: crate::model::TurnItem,
+        now_ms: i64,
+    ) -> Result<Thread, RuntimeError> {
+        let child_thread_id = child_thread.id;
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(source_thread_id)?;
+        }
+        let attachments_mgr = self.inner.attachments.clone();
+        copied_turns = tokio::task::spawn_blocking(move || {
+            attachments_mgr.clone_thread_attachments(
+                source_thread_id,
+                child_thread_id,
+                &mut copied_turns,
+            )?;
+            Ok::<Vec<Turn>, RuntimeError>(copied_turns)
+        })
+        .await
+        .map_err(|err| {
+            RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+                format!("fork attachment clone task failed: {err}"),
+            )))
+        })??;
+
+        let mutability = {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(source_thread_id)
+        };
+        let persisted = match mutability {
+            Ok(()) => {
+                self.inner
+                    .store
+                    .write(move |store| {
+                        store.persist_forked_thread(
+                            PersistForkedThreadInput {
+                                child_thread,
+                                copied_turns,
+                                fork_notice,
+                            },
+                            now_ms,
+                        )
+                    })
+                    .await
+            }
+            Err(err) => Err(err),
+        };
+        match persisted {
+            Ok(thread) => Ok(thread),
+            Err(err) => {
+                let attachments_cleanup = self.inner.attachments.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    attachments_cleanup.delete_thread_dir(child_thread_id);
+                })
+                .await;
+                Err(err)
+            }
+        }
+    }
+
     /// Executes a validated `PreparedForkPlan` against the target provider adapter (bounded by
     /// `ForkPolicy::native_timeout`) and atomically persists the forked child thread in SQLite.
     pub(crate) async fn execute_prepared_fork(
@@ -468,35 +537,20 @@ impl AgentRuntime {
             native_result.title.as_deref(),
             now_ms,
         );
-        let child_thread_id = child_thread.id;
-        let mut copied_turns = plan.copied_turns;
-
-        let mut persisted = {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(plan.source_thread.id)?;
-            state.attachments.clone_thread_attachments(
+        let mut persisted = self
+            .clone_and_persist_forked_thread(
                 plan.source_thread.id,
-                child_thread_id,
-                &mut copied_turns,
-            )?;
-
-            match state.store.with_writer_sync(|store| {
-                store.persist_forked_thread(
-                    PersistForkedThreadInput {
-                        child_thread,
-                        copied_turns,
-                        fork_notice,
-                    },
-                    now_ms,
-                )
-            }) {
-                Ok(thread) => thread,
-                Err(err) => {
-                    state.attachments.delete_thread_dir(child_thread_id);
-                    return Err(err);
-                }
-            }
-        };
+                child_thread,
+                plan.copied_turns,
+                fork_notice,
+                now_ms,
+            )
+            .await?;
+        {
+            let mut state = self.inner.state.lock().await;
+            state.seed_thread_seq(persisted.id, 0);
+            state.cache_thread_meta(&persisted);
+        }
         self.annotate_thread_instance_status(&mut persisted);
 
         Ok(ForkThreadResult {

@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use crate::RuntimeError;
 
+pub(crate) use self::claim::ClaimedBatch;
 pub use self::service::{AttachmentGateFuture, AttachmentService, AttachmentWriteGate};
 pub use self::types::{AttachmentSweepReport, StageAttachmentInput, StagedAttachment};
 

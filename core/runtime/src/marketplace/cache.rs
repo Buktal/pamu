@@ -107,7 +107,11 @@ impl AcpRegistryCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Vec<u8>, String>>,
     {
-        let cached = self.read_cached();
+        let read_cache = self.clone();
+        let cached = tokio::task::spawn_blocking(move || read_cache.read_cached())
+            .await
+            .ok()
+            .flatten();
         if !force_refresh
             && let Some(ref existing) = cached
             && now_ms.saturating_sub(existing.fetched_at_ms) < self.ttl_ms
@@ -116,31 +120,45 @@ impl AcpRegistryCache {
         }
 
         match fetch_raw().await {
-            Ok(raw_bytes) => match parse_and_validate_registry(&raw_bytes) {
-                Ok(index) => {
-                    let snapshot = CachedAcpRegistry {
-                        fetched_at_ms: now_ms,
-                        index,
-                    };
-                    if let Err(err) = self.write_cached(&snapshot) {
+            Ok(raw_bytes) => {
+                let parsed =
+                    tokio::task::spawn_blocking(move || parse_and_validate_registry(&raw_bytes))
+                        .await
+                        .map_err(|err| format!("解析 ACP Registry 后台任务失败：{err}"))
+                        .and_then(|res| res.map_err(|err| err.to_string()));
+                match parsed {
+                    Ok(index) => {
+                        let snapshot = CachedAcpRegistry {
+                            fetched_at_ms: now_ms,
+                            index,
+                        };
+                        let write_cache = self.clone();
+                        let snapshot_for_disk = snapshot.clone();
+                        let write_result = tokio::task::spawn_blocking(move || {
+                            write_cache.write_cached(&snapshot_for_disk)
+                        })
+                        .await
+                        .map_err(|err| format!("写入 ACP Registry 离线缓存任务失败：{err}"))
+                        .and_then(|res| res);
+                        if let Err(err) = write_result {
+                            log::warn!(
+                                target: diagnostics::LOG_TARGET,
+                                stage = stage::PROVIDER;
+                                "{err}"
+                            );
+                        }
+                        from_cached(&snapshot, false, None)
+                    }
+                    Err(message) => {
                         log::warn!(
                             target: diagnostics::LOG_TARGET,
                             stage = stage::PROVIDER;
-                            "{err}"
+                            "{message}"
                         );
+                        fallback_or_empty(cached, message)
                     }
-                    from_cached(&snapshot, false, None)
                 }
-                Err(validation_err) => {
-                    let message = validation_err.to_string();
-                    log::warn!(
-                        target: diagnostics::LOG_TARGET,
-                        stage = stage::PROVIDER;
-                        "{message}"
-                    );
-                    fallback_or_empty(cached, message)
-                }
-            },
+            }
             Err(fetch_err) => {
                 log::warn!(
                     target: diagnostics::LOG_TARGET,

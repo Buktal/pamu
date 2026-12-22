@@ -34,7 +34,6 @@ use crate::{
         is_valid_declaration_digest,
     },
     redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets},
-    storage::Store,
 };
 
 /// Maximum raw `.mcp.json` file size read from a workspace (1 MiB) to bound parsing memory.
@@ -437,25 +436,6 @@ pub fn evaluate_workspace_session_trust_policy(
         external_mcp_servers: Vec::new(),
         external_mcp_fingerprint: String::new(),
     }
-}
-
-/// Evaluates a Fail-Closed `WorkspaceSessionTrustPolicy` directly against SQLite `store`
-/// for one thread's optional parent `workspace_id` and physical `execution_root`.
-pub(crate) fn resolve_store_workspace_trust_policy(
-    store: &Store,
-    workspace_id: Option<uuid::Uuid>,
-    execution_root: &Path,
-) -> WorkspaceSessionTrustPolicy {
-    let Some(ws_id) = workspace_id else {
-        return evaluate_workspace_session_trust_policy(execution_root, Err(()), Err(()));
-    };
-    let trusts = store.list_workspace_extension_trusts(ws_id);
-    let overrides = store.list_workspace_extension_overrides(ws_id);
-    evaluate_workspace_session_trust_policy(
-        execution_root,
-        trusts.as_deref().map_err(|_| ()),
-        overrides.as_deref().map_err(|_| ()),
-    )
 }
 
 /// Parses and validates one entry inside `.mcp.json`'s `mcpServers` map.

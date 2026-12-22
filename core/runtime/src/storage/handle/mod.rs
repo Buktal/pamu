@@ -1,24 +1,27 @@
-//! Dedicated SQLite writer mutex and `r2d2_sqlite` read-only connection pool handle.
+//! Dedicated FIFO SQLite writer thread and `r2d2_sqlite` read-only connection pool handle.
 //!
-//! Decouples synchronous `rusqlite` I/O from `RuntimeInner::state` over `tokio::task::spawn_blocking`:
-//! mutating transactions serialize on the exclusive writer connection, while read queries execute
-//! concurrently across a bounded WAL read-only pool (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`)
-//! without waiting on active writers or runtime state locks.
-//!
-//! Lock order invariant: callers may acquire `RuntimeInner::state` before locking `StoreHandle`,
-//! and `release_handles` acquires `readers` (write) before `writer`, never the reverse.
+//! Decouples synchronous `rusqlite` I/O from `RuntimeInner::state`:
+//! mutating transactions enqueue non-blockingly onto a FIFO writer lane and execute sequentially on
+//! one dedicated OS thread so commits always preserve the exact in-memory state transition order,
+//! while file-backed read queries execute concurrently across a bounded WAL read-only pool
+//! (`SQLITE_OPEN_READ_ONLY`, `query_only = ON`) over `tokio::task::spawn_blocking`.
 
 use std::{
+    future::Future,
     path::Path,
+    pin::Pin,
     sync::{
         Arc, Mutex as StdMutex, RwLock as StdRwLock,
         atomic::{AtomicBool, Ordering},
+        mpsc as std_mpsc,
     },
+    task::{Context, Poll},
 };
 
 use r2d2::{ManageConnection, Pool};
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::OpenFlags;
+use tokio::sync::oneshot;
 
 use crate::{RuntimeError, error::StorageError, model::ReconciledTurn};
 
@@ -55,26 +58,115 @@ impl ManageConnection for ReadOnlyStoreManager {
     }
 }
 
-/// Shareable concurrency handle separating SQLite's exclusive writer from pooled WAL readers.
+/// Boxed operation executed sequentially on the dedicated SQLite writer thread.
+enum WriterJob {
+    Run(Box<dyn FnOnce(&mut Store) + Send + 'static>),
+    ReleaseHandles {
+        readers: Arc<StdRwLock<Option<Pool<ReadOnlyStoreManager>>>>,
+        reply: oneshot::Sender<Result<(), RuntimeError>>,
+    },
+}
+
+/// Awaitable handle for an ordered SQLite write already enqueued onto the FIFO writer lane.
+pub(crate) struct PendingStoreWrite<R = ()> {
+    rx: oneshot::Receiver<Result<R, RuntimeError>>,
+}
+
+impl<R> PendingStoreWrite<R> {
+    /// Returns a pending handle that resolves immediately to `Err(error)`.
+    fn immediate_err(error: RuntimeError) -> Self {
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Err(error));
+        Self { rx }
+    }
+}
+
+impl<R> Future for PendingStoreWrite<R> {
+    type Output = Result<R, RuntimeError>;
+
+    /// Polls the underlying oneshot receiver and maps closed writer channels to `StorageError::Io`.
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        Pin::new(&mut self.rx).poll(cx).map(|received| {
+            received.unwrap_or_else(|_| {
+                Err(RuntimeError::Storage(StorageError::Io(
+                    std::io::Error::other("sqlite writer thread terminated"),
+                )))
+            })
+        })
+    }
+}
+
+/// Owns the dedicated SQLite writer channel and joins the OS thread when the final handle drops.
+struct StoreWriterInner {
+    tx: StdMutex<Option<std_mpsc::Sender<WriterJob>>>,
+    thread: StdMutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl StoreWriterInner {
+    /// Sends a writer job on the FIFO channel.
+    fn send_job(&self, job: WriterJob) -> Result<(), StorageError> {
+        let guard = self.tx.lock().expect("lock poisoned");
+        let Some(tx) = guard.as_ref() else {
+            return Err(StorageError::Io(std::io::Error::other(
+                "sqlite writer thread closed",
+            )));
+        };
+        if tx.send(job).is_err() {
+            return Err(StorageError::Io(std::io::Error::other(
+                "sqlite writer thread closed",
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StoreWriterInner {
+    /// Closes the writer channel and joins the dedicated SQLite thread so files flush cleanly.
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.tx.lock() {
+            guard.take();
+        }
+        if let Ok(mut guard) = self.thread.lock()
+            && let Some(handle) = guard.take()
+            && handle.join().is_err()
+        {
+            log::error!(target: "pamu::storage", "sqlite writer thread panicked during shutdown");
+        }
+    }
+}
+
+/// Shareable concurrency handle separating SQLite's FIFO exclusive writer from pooled WAL readers.
 #[derive(Clone)]
 pub(crate) struct StoreHandle {
-    writer: Arc<StdMutex<Store>>,
+    writer: Arc<StoreWriterInner>,
     readers: Arc<StdRwLock<Option<Pool<ReadOnlyStoreManager>>>>,
     closed: Arc<AtomicBool>,
 }
 
 impl StoreHandle {
-    /// Opens the exclusive writer store at `path` (initializing the current baseline and WAL first)
-    /// and initializes the read-only WAL pool for file-backed databases.
+    /// Opens the exclusive writer store at `path` (initializing the current baseline and WAL first),
+    /// spawns its dedicated FIFO writer thread, and initializes the read-only WAL pool for file DBs.
     pub fn open(path: &Path) -> Result<(Self, Vec<ReconciledTurn>), RuntimeError> {
         let (store, reconciled) = Store::open(path)?;
         let pool = match &store.origin {
             Some(origin) => Some(build_read_pool(path, Arc::clone(origin))?),
             None => None,
         };
+        let (writer_tx, writer_rx) = std_mpsc::channel::<WriterJob>();
+        let thread = std::thread::Builder::new()
+            .name("pamu-sqlite-writer".to_string())
+            .spawn(move || run_writer_loop(store, writer_rx))
+            .map_err(|err| {
+                RuntimeError::Storage(StorageError::Io(std::io::Error::other(format!(
+                    "failed to spawn sqlite writer thread: {err}"
+                ))))
+            })?;
         Ok((
             Self {
-                writer: Arc::new(StdMutex::new(store)),
+                writer: Arc::new(StoreWriterInner {
+                    tx: StdMutex::new(Some(writer_tx)),
+                    thread: StdMutex::new(Some(thread)),
+                }),
                 readers: Arc::new(StdRwLock::new(pool)),
                 closed: Arc::new(AtomicBool::new(false)),
             },
@@ -83,34 +175,97 @@ impl StoreHandle {
     }
 
     /// Executes a read-only closure on a pooled WAL connection via `spawn_blocking`,
-    /// using the writer for live in-memory stores and rejecting released handles.
+    /// routing in-memory stores through the exclusive writer lane and rejecting released handles.
     pub async fn read<R, F>(&self, f: F) -> Result<R, RuntimeError>
     where
         F: FnOnce(&Store) -> Result<R, RuntimeError> + Send + 'static,
         R: Send + 'static,
     {
+        self.ensure_open()?;
+        let has_pool = self.readers.read().expect("lock poisoned").is_some();
+        if !has_pool {
+            return self.enqueue_write(move |store| f(store)).await;
+        }
         let this = self.clone();
         let handle = tokio::task::spawn_blocking(move || this.with_reader_sync(f));
         await_blocking_task(handle).await
     }
 
-    /// Executes a write closure sequentially on the exclusive writer connection via `spawn_blocking`.
+    /// Non-blockingly enqueues a write closure onto the FIFO writer lane, returning an awaitable
+    /// `PendingStoreWrite<R>` so callers can preserve commit ordering across `Mutex<State>` releases.
+    pub fn enqueue_write<R, F>(&self, f: F) -> PendingStoreWrite<R>
+    where
+        F: FnOnce(&mut Store) -> Result<R, RuntimeError> + Send + 'static,
+        R: Send + 'static,
+    {
+        if let Err(err) = self.ensure_open() {
+            return PendingStoreWrite::immediate_err(err);
+        }
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let job = WriterJob::Run(Box::new(move |store| {
+            let _ = reply_tx.send(f(store));
+        }));
+        if let Err(err) = self.writer.send_job(job) {
+            return PendingStoreWrite::immediate_err(RuntimeError::Storage(err));
+        }
+        PendingStoreWrite { rx: reply_rx }
+    }
+
+    /// Non-blockingly enqueues an ordered SQLite write without requiring the caller to await it;
+    /// errors are logged on the writer thread and `flush()`/`Drop` wait for completion.
+    pub fn enqueue_write_detached<F>(&self, context: &'static str, f: F)
+    where
+        F: FnOnce(&mut Store) -> Result<(), RuntimeError> + Send + 'static,
+    {
+        if self.ensure_open().is_err() {
+            return;
+        }
+        let job = WriterJob::Run(Box::new(move |store| {
+            if let Err(err) = f(store) {
+                log::warn!(target: "pamu::storage", "{context} failed: {err}");
+            }
+        }));
+        if let Err(err) = self.writer.send_job(job) {
+            log::warn!(target: "pamu::storage", "failed to enqueue {context}: {err}");
+        }
+    }
+
+    /// Executes a write closure sequentially on the exclusive FIFO writer lane.
     pub async fn write<R, F>(&self, f: F) -> Result<R, RuntimeError>
     where
         F: FnOnce(&mut Store) -> Result<R, RuntimeError> + Send + 'static,
         R: Send + 'static,
     {
-        let this = self.clone();
-        let handle = tokio::task::spawn_blocking(move || this.with_writer_sync(f));
-        await_blocking_task(handle).await
+        self.enqueue_write(f).await
     }
 
-    /// Synchronously executes a read-only closure on a pooled WAL connection (for atomic
-    /// snapshot + subscription registration where state coordination cannot cross `.await`).
-    pub fn with_reader_sync<R>(
-        &self,
-        f: impl FnOnce(&Store) -> Result<R, RuntimeError>,
-    ) -> Result<R, RuntimeError> {
+    /// Synchronously executes a one-time startup write during `RuntimeBuilder::build()` before any
+    /// runtime state lock exists, keeping on-disk SQLite state quiescent once construction returns.
+    pub fn run_startup_init_sync<R, F>(&self, f: F) -> Result<R, RuntimeError>
+    where
+        F: FnOnce(&mut Store) -> Result<R, RuntimeError> + Send + 'static,
+        R: Send + 'static,
+    {
+        self.ensure_open()?;
+        let (reply_tx, reply_rx) = std_mpsc::sync_channel(1);
+        let job = WriterJob::Run(Box::new(move |store| {
+            let _ = reply_tx.send(f(store));
+        }));
+        self.writer.send_job(job).map_err(RuntimeError::Storage)?;
+        reply_rx.recv().map_err(|_| {
+            RuntimeError::Storage(StorageError::Io(std::io::Error::other(
+                "sqlite writer thread terminated",
+            )))
+        })?
+    }
+
+    /// Synchronously executes a read-only closure on a pooled WAL connection (strictly reserved for
+    /// non-async startup initialization and off-lock exit-summary lookups; never called under `State`).
+    pub fn with_reader_sync<R, F>(&self, f: F) -> Result<R, RuntimeError>
+    where
+        F: FnOnce(&Store) -> Result<R, RuntimeError> + Send + 'static,
+        R: Send + 'static,
+    {
         let readers_guard = self.readers.read().expect("lock poisoned");
         self.ensure_open()?;
         if let Some(pool) = readers_guard.as_ref() {
@@ -121,36 +276,32 @@ impl StoreHandle {
             })?;
             return f(&conn);
         }
-        let writer_guard = self.writer.lock().expect("lock poisoned");
-        f(&writer_guard)
+        drop(readers_guard);
+        let (reply_tx, reply_rx) = std_mpsc::sync_channel(1);
+        let job = WriterJob::Run(Box::new(move |store| {
+            let _ = reply_tx.send(f(store));
+        }));
+        self.writer.send_job(job).map_err(RuntimeError::Storage)?;
+        reply_rx.recv().map_err(|_| {
+            RuntimeError::Storage(StorageError::Io(std::io::Error::other(
+                "sqlite writer thread terminated",
+            )))
+        })?
     }
 
-    /// Synchronously acquires the exclusive writer connection after verifying handles have not been released.
-    pub fn with_writer_sync<R>(
-        &self,
-        f: impl FnOnce(&mut Store) -> Result<R, RuntimeError>,
-    ) -> Result<R, RuntimeError> {
-        let mut guard = self.writer.lock().expect("lock poisoned");
-        self.ensure_open()?;
-        f(&mut guard)
-    }
-
-    /// Drops the read pool and replaces the writer with an in-memory DB to release OS file locks.
+    /// Drains all previously enqueued writes, drops the read pool, and replaces the writer with
+    /// an in-memory DB to release Windows OS file locks cleanly.
     pub async fn release_handles(&self) -> Result<(), RuntimeError> {
         self.closed.store(true, Ordering::Release);
-        let writer = Arc::clone(&self.writer);
-        let readers = Arc::clone(&self.readers);
-        let handle = tokio::task::spawn_blocking(move || {
-            // Drop all pooled read connections while holding the write gate before resetting the writer.
-            let mut readers_guard = readers.write().expect("lock poisoned");
-            *readers_guard = None;
-            drop(readers_guard);
-
-            let mut writer_guard = writer.lock().expect("lock poisoned");
-            *writer_guard = Store::open_in_memory()?;
-            Ok(())
-        });
-        await_blocking_task(handle).await
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let job = WriterJob::ReleaseHandles {
+            readers: Arc::clone(&self.readers),
+            reply: reply_tx,
+        };
+        if self.writer.send_job(job).is_err() {
+            return Ok(());
+        }
+        reply_rx.await.unwrap_or(Ok(()))
     }
 
     /// Rejects asynchronous store work once handle release begins.
@@ -159,6 +310,24 @@ impl StoreHandle {
             Err(crate::RuntimeCoreError::ShuttingDown.into())
         } else {
             Ok(())
+        }
+    }
+}
+
+/// Runs all enqueued SQLite writer jobs sequentially until all `StoreHandle` clones drop.
+fn run_writer_loop(mut store: Store, rx: std_mpsc::Receiver<WriterJob>) {
+    while let Ok(job) = rx.recv() {
+        match job {
+            WriterJob::Run(func) => func(&mut store),
+            WriterJob::ReleaseHandles { readers, reply } => {
+                let mut readers_guard = readers.write().expect("lock poisoned");
+                *readers_guard = None;
+                drop(readers_guard);
+                let result = Store::open_in_memory().map(|mem| {
+                    store = mem;
+                });
+                let _ = reply.send(result);
+            }
         }
     }
 }

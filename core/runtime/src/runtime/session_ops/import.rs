@@ -667,24 +667,29 @@ impl AgentRuntime {
             now_ms,
         );
 
-        let persisted = {
+        {
             let state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
-
-            state.store.with_writer_sync(|store| {
+        }
+        let max_turns = self.inner.options.import.max_import_turns;
+        let max_bytes = self.inner.options.import.max_import_bytes;
+        let persisted = self
+            .inner
+            .store
+            .write(move |store| {
                 store.persist_imported_thread(
                     PersistImportedThreadInput {
                         thread,
                         canonical_workspace: target_workspace.canonical_workspace,
                         imported_turns: history.turns,
                         adapter_truncated: history.truncated,
-                        max_turns: self.inner.options.import.max_import_turns,
-                        max_bytes: self.inner.options.import.max_import_bytes,
+                        max_turns,
+                        max_bytes,
                     },
                     now_ms,
                 )
-            })?
-        };
+            })
+            .await?;
 
         Ok(self.finalize_import_outcome(native_session, permission_clamped, persisted))
     }

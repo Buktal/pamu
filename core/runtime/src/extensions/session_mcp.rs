@@ -1,7 +1,7 @@
 //! Per-session external MCP resolution, env expansion, failure isolation, and Fail-Closed
 //! workspace trust policy assembly with TOCTOU disabled/revoked server filtering.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::PathBuf};
 
 use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportKind, ProviderNotice, ResolvedExternalMcpServer,
@@ -17,7 +17,6 @@ use crate::{
         mcp_router::probe::{expand_server_for_connect, resolve_server_for_connect},
     },
     model::Thread,
-    storage::StoreHandle,
 };
 
 use super::ExtensionsCoordinator;
@@ -242,46 +241,59 @@ impl ExtensionsCoordinator {
             }
         }
     }
-}
-
-/// Resolves Fail-Closed workspace extension trust policy via the pooled SQLite reader and
-/// filters pre-prepared workspace MCP servers against fresh disabled/revoked names to close TOCTOU gaps.
-pub(crate) fn resolve_workspace_trust_policy_with_mcps(
-    store: &StoreHandle,
-    workspace_id: Option<Uuid>,
-    execution_root: &Path,
-    mut external_mcp_servers: Vec<ResolvedExternalMcpServer>,
-    external_mcp_fingerprint: String,
-) -> WorkspaceSessionTrustPolicy {
-    let mut policy = store
-        .with_reader_sync(|store| {
-            Ok(crate::extensions::resolve_store_workspace_trust_policy(
-                store,
-                workspace_id,
-                execution_root,
-            ))
+    /// Resolves Fail-Closed workspace extension trust policy off-lock via the pooled SQLite reader
+    /// and a blocking digest task, filtering pre-prepared workspace MCP servers against fresh
+    /// disabled/revoked names to close TOCTOU gaps.
+    pub(crate) async fn resolve_workspace_trust_policy_with_mcps(
+        &self,
+        workspace_id: Option<Uuid>,
+        execution_root: PathBuf,
+        mut external_mcp_servers: Vec<ResolvedExternalMcpServer>,
+        external_mcp_fingerprint: String,
+    ) -> WorkspaceSessionTrustPolicy {
+        let store_rows = match workspace_id {
+            Some(ws_id) => self
+                .store
+                .read(move |store| {
+                    let trusts = store.list_workspace_extension_trusts(ws_id)?;
+                    let overrides = store.list_workspace_extension_overrides(ws_id)?;
+                    Ok((trusts, overrides))
+                })
+                .await
+                .ok(),
+            None => Some((Vec::new(), Vec::new())),
+        };
+        let mut policy = tokio::task::spawn_blocking(move || match store_rows {
+            Some((trusts, overrides)) => {
+                crate::extensions::evaluate_workspace_session_trust_policy(
+                    &execution_root,
+                    Ok(&trusts),
+                    Ok(&overrides),
+                )
+            }
+            None => crate::extensions::evaluate_workspace_session_trust_policy(
+                &execution_root,
+                Err(()),
+                Err(()),
+            ),
         })
-        .unwrap_or_else(|_| {
-            crate::extensions::evaluate_workspace_session_trust_policy(
-                execution_root,
-                Err(()),
-                Err(()),
-            )
+        .await
+        .unwrap_or_default();
+        let orig_len = external_mcp_servers.len();
+        external_mcp_servers.retain(|server| {
+            server.id.strip_prefix("workspace:").is_none_or(|name| {
+                !policy
+                    .disabled_workspace_mcp_names
+                    .iter()
+                    .any(|disabled| disabled == name)
+            })
         });
-    let orig_len = external_mcp_servers.len();
-    external_mcp_servers.retain(|server| {
-        server.id.strip_prefix("workspace:").is_none_or(|name| {
-            !policy
-                .disabled_workspace_mcp_names
-                .iter()
-                .any(|disabled| disabled == name)
-        })
-    });
-    policy.external_mcp_fingerprint = if external_mcp_servers.len() != orig_len {
-        compute_external_mcp_fingerprint(&external_mcp_servers)
-    } else {
-        external_mcp_fingerprint
-    };
-    policy.external_mcp_servers = external_mcp_servers;
-    policy
+        policy.external_mcp_fingerprint = if external_mcp_servers.len() != orig_len {
+            compute_external_mcp_fingerprint(&external_mcp_servers)
+        } else {
+            external_mcp_fingerprint
+        };
+        policy.external_mcp_servers = external_mcp_servers;
+        policy
+    }
 }

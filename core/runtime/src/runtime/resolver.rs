@@ -2,7 +2,12 @@
 //! catalogs and the built-in default resolver used by standalone `AgentRuntime::open` callers.
 //! Eliminates `Option::None` resolver branches across runtime orchestration paths.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, Mutex as StdMutex},
+};
+
+use tokio::sync::watch;
 
 use pamu_provider_api::{
     InstanceResolveError, ProviderAccentColor, ProviderAdapter, ProviderInstanceDescriptor,
@@ -337,5 +342,97 @@ impl RuntimeInstanceResolver for DefaultProviderInstanceResolver {
     /// Lists descriptors for all registered standalone providers.
     fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor> {
         <Self as ProviderInstanceResolver>::list_descriptors(self)
+    }
+}
+
+/// Per-instance coordination state ensuring foreground session startups preempt and suppress
+/// background probes for the same provider instance (preventing duplicate slow CLI spawns).
+struct InstanceProbeSlot {
+    active_foreground: usize,
+    preempt_tx: watch::Sender<u64>,
+}
+
+/// Lightweight per-`instanceId` coordinator: foreground session opens acquire a RAII guard that
+/// cancels in-flight background probes and suppresses new ones until foreground startup settles.
+#[derive(Default)]
+pub(super) struct ProbePreemptionCoordinator {
+    slots: StdMutex<HashMap<String, InstanceProbeSlot>>,
+}
+
+/// RAII lease held across a foreground session open or authentication flow.
+pub(super) struct ForegroundStartupGuard {
+    coordinator: Arc<ProbePreemptionCoordinator>,
+    instance_id: String,
+}
+
+impl Drop for ForegroundStartupGuard {
+    fn drop(&mut self) {
+        let mut slots = self.coordinator.slots.lock().expect("lock poisoned");
+        if let Some(slot) = slots.get_mut(&self.instance_id) {
+            slot.active_foreground = slot.active_foreground.saturating_sub(1);
+            if slot.active_foreground == 0 && slot.preempt_tx.receiver_count() == 0 {
+                slots.remove(&self.instance_id);
+            }
+        }
+    }
+}
+
+/// Subscription handle held by one background probe so it aborts immediately on foreground preemption.
+pub(super) struct BackgroundProbeTicket {
+    rx: watch::Receiver<u64>,
+}
+
+impl BackgroundProbeTicket {
+    /// Resolves immediately when a foreground startup preempts this background probe.
+    pub(super) async fn preempted(&mut self) {
+        let _ = self.rx.changed().await;
+    }
+}
+
+impl ProbePreemptionCoordinator {
+    /// Marks a foreground startup active for `instance_id` and immediately signals any in-flight
+    /// background probe on the same instance to yield.
+    pub(super) fn begin_foreground(self: &Arc<Self>, instance_id: &str) -> ForegroundStartupGuard {
+        let key = instance_id.trim().to_string();
+        {
+            let mut slots = self.slots.lock().expect("lock poisoned");
+            let slot = slots.entry(key.clone()).or_insert_with(|| {
+                let (tx, _) = watch::channel(0u64);
+                InstanceProbeSlot {
+                    active_foreground: 0,
+                    preempt_tx: tx,
+                }
+            });
+            slot.active_foreground += 1;
+            let next_gen = slot.preempt_tx.borrow().wrapping_add(1);
+            let _ = slot.preempt_tx.send(next_gen);
+        }
+        ForegroundStartupGuard {
+            coordinator: Arc::clone(self),
+            instance_id: key,
+        }
+    }
+
+    /// Attempts to register a background probe for `instance_id`; returns `None` if suppressed
+    /// because a foreground startup is already in flight for the same instance.
+    pub(super) fn try_begin_background_probe(
+        &self,
+        instance_id: &str,
+    ) -> Option<BackgroundProbeTicket> {
+        let key = instance_id.trim().to_string();
+        let mut slots = self.slots.lock().expect("lock poisoned");
+        let slot = slots.entry(key).or_insert_with(|| {
+            let (tx, _) = watch::channel(0u64);
+            InstanceProbeSlot {
+                active_foreground: 0,
+                preempt_tx: tx,
+            }
+        });
+        if slot.active_foreground > 0 {
+            return None;
+        }
+        let mut rx = slot.preempt_tx.subscribe();
+        rx.borrow_and_update();
+        Some(BackgroundProbeTicket { rx })
     }
 }

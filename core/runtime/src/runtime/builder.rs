@@ -32,9 +32,8 @@ use super::{
     RuntimeServicesOptions, activity,
     catalog::ProviderCatalogCache,
     compaction::CompactionRegistry,
-    connection::ProbePreemptionCoordinator,
     hooks::{CheckpointLifecycleHook, LifecycleHooks, SiblingBindings},
-    resolver::{HostInstanceResolver, RuntimeInstanceResolver},
+    resolver::{HostInstanceResolver, ProbePreemptionCoordinator, RuntimeInstanceResolver},
     services::assemble_runtime_services,
     state::{RuntimeInner, State},
     write_lease::WriteLeaseRegistry,
@@ -218,12 +217,7 @@ impl RuntimeBuilder {
             store: store.clone(),
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
-            state: build_initial_runtime_state(
-                weak_inner.clone(),
-                store,
-                attachments,
-                runtime_options,
-            ),
+            state: build_initial_runtime_state(weak_inner.clone()),
         });
         spawn_periodic_maintenance_task(&inner);
         Ok((
@@ -247,20 +241,15 @@ struct SiblingAssemblyParts {
 }
 
 /// Constructs the initial mutex-guarded `State` for a newly opened runtime instance.
-fn build_initial_runtime_state(
-    weak_inner: std::sync::Weak<RuntimeInner>,
-    store: StoreHandle,
-    attachments: AttachmentManager,
-    options: RuntimeOptions,
-) -> Mutex<State> {
+fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mutex<State> {
     Mutex::new(State {
         weak_inner,
-        store,
-        attachments,
-        history_page: options.history_page,
         connections: HashMap::new(),
         live_turns: HashMap::new(),
         live_turn_timers: HashMap::new(),
+        pre_dispatch_turns: HashMap::new(),
+        committing_turns: HashMap::new(),
+        starting_send_turns: HashSet::new(),
         write_leases: WriteLeaseRegistry::default(),
         compactions: CompactionRegistry::default(),
         pending_handoffs: HashMap::new(),
@@ -269,8 +258,13 @@ fn build_initial_runtime_state(
             NonZeroUsize::new(128).expect("confirmed handoff cache cap must be non-zero"),
         ),
         thread_seqs: HashMap::new(),
+        thread_meta: lru::LruCache::new(
+            NonZeroUsize::new(super::state::MAX_CACHED_THREAD_META)
+                .expect("cached thread meta cap must be non-zero"),
+        ),
         subscriptions: HashMap::new(),
         deleting_threads: HashSet::new(),
+        pending_persist: super::state::PersistBatch::default(),
         shutting_down: false,
     })
 }

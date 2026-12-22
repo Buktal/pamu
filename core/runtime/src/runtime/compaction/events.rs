@@ -1,12 +1,12 @@
 //! Structured compaction `ProviderEvent` projection onto active live turns and `context_usage_pending`.
+//! Uses cached in-memory thread metadata and non-blocking FIFO SQLite writes so `Mutex<State>` never blocks.
 
 use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError,
     model::ThreadChange,
-    runtime::state::{ActiveTurn, State},
+    runtime::state::{ActiveTurn, State, TurnStatusUpdate},
     session_ops::CompactionStatus,
 };
 
@@ -21,7 +21,7 @@ impl State {
         turn: ActiveTurn,
         event: ProviderEvent,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) {
         match event {
             ProviderEvent::CompactionStarted { turn_id, trigger } if turn_id == turn.id => {
                 self.handle_compaction_started(thread_id, turn, trigger, now_ms)
@@ -36,7 +36,7 @@ impl State {
             ProviderEvent::CompactionFailed { turn_id, message } if turn_id == turn.id => {
                 self.handle_compaction_failed(thread_id, turn, message, now_ms)
             }
-            _ => Ok(()),
+            _ => {}
         }
     }
 
@@ -47,39 +47,40 @@ impl State {
         turn: ActiveTurn,
         trigger: CompactionTrigger,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) {
         if turn.status == TurnStatus::Starting {
-            self.flush_pending_deltas(thread_id)?;
+            self.flush_pending_deltas(thread_id);
             self.set_status(
                 thread_id,
                 turn.id,
-                TurnStatus::Running,
-                None,
-                None,
-                None,
-                None,
-            )?;
+                TurnStatusUpdate {
+                    status: TurnStatus::Running,
+                    queue: None,
+                    error: None,
+                    failure: None,
+                    completed_at: None,
+                },
+            );
         }
         let tokens_before = self
-            .store
-            .with_reader_sync(|store| store.thread(thread_id))
-            .ok()
-            .and_then(|thread| thread.context_usage)
+            .thread_meta
+            .peek(&thread_id)
+            .and_then(|meta| meta.context_usage)
             .and_then(|usage| u32::try_from(usage.used_tokens).ok());
         if let Some(item) = self
             .live_turns
             .get_mut(&thread_id)
             .map(|live| live.start_compaction_item(trigger, None, tokens_before, now_ms))
         {
-            self.flush_pending_deltas(thread_id)?;
+            self.flush_pending_deltas(thread_id);
             self.broadcast_change(
                 thread_id,
                 ThreadChange::TurnItemUpserted {
                     turn_id: turn.id,
                     item,
                 },
-            )?;
-            self.persist_live_turn(thread_id)?;
+            );
+            self.enqueue_persist_live_turn(thread_id);
         }
         self.compactions
             .active
@@ -92,7 +93,6 @@ impl State {
                 timed_out: false,
                 timeout_handle: None,
             });
-        Ok(())
     }
 
     /// Marks the compaction item completed and updates `context_usage` or `context_usage_pending`.
@@ -103,9 +103,9 @@ impl State {
         summary: Option<String>,
         usage: Option<ContextUsage>,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) {
         if self.compactions.is_timed_out(thread_id, turn_id) {
-            return Ok(());
+            return;
         }
         let secret_values = self
             .connections
@@ -127,38 +127,40 @@ impl State {
             .get_mut(&thread_id)
             .map(|live| live.complete_compaction_item(default_trigger, summary, usage, now_ms))
         {
-            self.flush_pending_deltas(thread_id)?;
-            self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item })?;
-            self.persist_live_turn(thread_id)?;
+            self.flush_pending_deltas(thread_id);
+            self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item });
+            self.enqueue_persist_live_turn(thread_id);
         }
         if let Some(new_usage) = usage {
             self.compactions.mark_usage_seen(thread_id);
+            if let Some(meta) = self.thread_meta.get_mut(&thread_id) {
+                meta.context_usage = Some(new_usage);
+            }
             let seq = self.broadcast_change(
                 thread_id,
                 ThreadChange::ContextUsageUpdated {
                     usage: Some(new_usage),
                     pending: false,
                 },
-            )?;
-            self.store.with_writer_sync(|store| {
+            );
+            self.enqueue_store_write(move |store| {
                 store.update_thread_context_usage(thread_id, Some(&new_usage), false, seq)
-            })?;
+            });
         } else if !self.compactions.saw_usage_update(thread_id) {
             let existing_usage = self
-                .store
-                .with_reader_sync(|store| store.thread(thread_id))
-                .ok()
-                .and_then(|thread| thread.context_usage);
+                .thread_meta
+                .peek(&thread_id)
+                .and_then(|meta| meta.context_usage);
             let seq = self.broadcast_change(
                 thread_id,
                 ThreadChange::ContextUsageUpdated {
                     usage: existing_usage,
                     pending: true,
                 },
-            )?;
-            self.store.with_writer_sync(|store| {
+            );
+            self.enqueue_store_write(move |store| {
                 store.update_thread_context_usage(thread_id, existing_usage.as_ref(), true, seq)
-            })?;
+            });
         }
         if self
             .compactions
@@ -168,7 +170,6 @@ impl State {
         {
             self.compactions.active.remove(&thread_id);
         }
-        Ok(())
     }
 
     /// Marks the active compaction item failed or cancelled and releases mid-turn auto tracking.
@@ -178,9 +179,9 @@ impl State {
         turn: ActiveTurn,
         message: String,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) {
         if self.compactions.is_timed_out(thread_id, turn.id) {
-            return Ok(());
+            return;
         }
         let secret_values = self
             .connections
@@ -206,19 +207,18 @@ impl State {
             .get_mut(&thread_id)
             .map(|live| live.fail_compaction_item(default_trigger, terminal, Some(message), now_ms))
         {
-            self.flush_pending_deltas(thread_id)?;
+            self.flush_pending_deltas(thread_id);
             self.broadcast_change(
                 thread_id,
                 ThreadChange::TurnItemUpserted {
                     turn_id: turn.id,
                     item,
                 },
-            )?;
-            self.persist_live_turn(thread_id)?;
+            );
+            self.enqueue_persist_live_turn(thread_id);
         }
         if !is_dedicated {
             self.compactions.active.remove(&thread_id);
         }
-        Ok(())
     }
 }

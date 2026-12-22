@@ -1,8 +1,12 @@
 //! Runtime-side worktree and execution-root helpers on `AgentRuntime`: branch synchronization,
 //! post-rebuild thread rebinding, idle provider subprocess teardown before directory removal,
 //! thread reverse lookup, and deduplicated execution-root activity inspection.
+//! All SQLite reads and writes execute strictly outside `Mutex<State>`.
 
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
@@ -11,7 +15,7 @@ use crate::{
     RuntimeError, model::Thread, support::now_epoch_millis, workspace::normalize_identity_key,
 };
 
-use super::{AgentRuntime, connection, state::State};
+use super::{AgentRuntime, connection};
 
 /// Thread-level activity summaries blocking removal of one worktree execution root.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -21,96 +25,150 @@ pub(crate) struct ExecutionRootThreadBlockers {
     pub pending_interactions: Vec<String>,
 }
 
-/// Scans in-memory provider connections and write-lease queues for blocking activity targeting
-/// `execution_root_key`, optionally excluding `exclude_thread_id`.
-fn collect_execution_root_thread_activity(
-    state: &State,
-    execution_root_key: &str,
-    exclude_thread_id: Option<Uuid>,
+/// Raw in-memory activity snapshot captured under `State` lock before off-lock SQLite lookup.
+struct RawExecutionRootActivity {
+    conn_entries: Vec<(Uuid, bool, usize)>,
+    live_only_ids: Vec<Uuid>,
+    queued_ids: Vec<Uuid>,
+    has_overlapping_agent_holder: bool,
+}
+
+/// Resolves thread display label for worktree blocker reporting.
+fn thread_blocker_label(thread: &Thread) -> String {
+    thread
+        .title
+        .clone()
+        .unwrap_or_else(|| thread.id.to_string())
+}
+
+/// Builds `ExecutionRootThreadBlockers` from raw in-memory activity and loaded thread records.
+fn build_execution_root_blockers(
+    raw: RawExecutionRootActivity,
+    threads: &HashMap<Uuid, Thread>,
+    wanted_key: &str,
 ) -> ExecutionRootThreadBlockers {
-    let wanted_key = normalize_identity_key(execution_root_key);
+    let matches_root = |thread: &Thread| {
+        normalize_identity_key(&thread.execution_root().to_string_lossy()) == wanted_key
+    };
     let mut out = ExecutionRootThreadBlockers::default();
     let mut active_ids = HashSet::new();
-
-    for (&thread_id, conn) in &state.connections {
-        if exclude_thread_id == Some(thread_id) {
-            continue;
-        }
-        let Ok(thread) = state
-            .store
-            .with_reader_sync(|store| store.thread(thread_id))
-        else {
+    for (thread_id, has_turn, request_count) in raw.conn_entries {
+        let Some(thread) = threads.get(&thread_id).filter(|t| matches_root(t)) else {
             continue;
         };
-        if normalize_identity_key(&thread.execution_root().to_string_lossy()) != wanted_key {
-            continue;
-        }
-        let label = thread.title.unwrap_or_else(|| thread.id.to_string());
-        if conn.turn.is_some() {
+        let label = thread_blocker_label(thread);
+        if has_turn {
             active_ids.insert(thread_id);
             out.active_turns.push(label.clone());
         }
-        for _ in &conn.requests {
+        for _ in 0..request_count {
             out.pending_interactions.push(label.clone());
         }
     }
-
-    for (&thread_id, live) in &state.live_turns {
-        if exclude_thread_id == Some(thread_id)
-            || active_ids.contains(&thread_id)
-            || live.status().is_terminal()
-            || live.status() == TurnStatus::Queued
-        {
+    for thread_id in raw.live_only_ids {
+        if active_ids.contains(&thread_id) {
             continue;
         }
-        let Ok(thread) = state
-            .store
-            .with_reader_sync(|store| store.thread(thread_id))
-        else {
+        let Some(thread) = threads.get(&thread_id).filter(|t| matches_root(t)) else {
             continue;
         };
-        if normalize_identity_key(&thread.execution_root().to_string_lossy()) != wanted_key {
-            continue;
-        }
         active_ids.insert(thread_id);
-        out.active_turns
-            .push(thread.title.unwrap_or_else(|| thread.id.to_string()));
+        out.active_turns.push(thread_blocker_label(thread));
     }
-
-    for (thread_id, _) in state
-        .write_leases
-        .all_queued()
-        .into_iter()
-        .chain(state.compactions.all_queued_post_compaction_turns())
-    {
-        if exclude_thread_id == Some(thread_id) {
-            continue;
+    for thread_id in raw.queued_ids {
+        if let Some(thread) = threads.get(&thread_id).filter(|t| matches_root(t)) {
+            out.queued_turns.push(thread_blocker_label(thread));
         }
-        let Ok(thread) = state
-            .store
-            .with_reader_sync(|store| store.thread(thread_id))
-        else {
-            continue;
-        };
-        if normalize_identity_key(&thread.execution_root().to_string_lossy()) != wanted_key {
-            continue;
-        }
-        let label = thread.title.unwrap_or_else(|| thread.id.to_string());
-        out.queued_turns.push(label);
     }
-
-    // Catch live turns that hold a write lease before connection dispatch completes.
-    if active_ids.is_empty()
-        && exclude_thread_id.is_none()
-        && state.write_leases.has_overlapping_agent_holder(&wanted_key)
-    {
+    if active_ids.is_empty() && raw.has_overlapping_agent_holder {
         out.active_turns.push("active write turn".to_string());
     }
-
     out
 }
 
 impl AgentRuntime {
+    /// Collects execution-root blocking thread activity using a brief `State` lock followed by
+    /// one off-lock batched SQLite read.
+    async fn collect_execution_root_thread_activity(
+        &self,
+        execution_root_key: &str,
+        exclude_thread_id: Option<Uuid>,
+    ) -> ExecutionRootThreadBlockers {
+        let wanted_key = normalize_identity_key(execution_root_key);
+        let raw = {
+            let state = self.inner.state.lock().await;
+            let mut conn_entries = Vec::new();
+            let mut active_conn_ids = HashSet::new();
+            for (&thread_id, conn) in &state.connections {
+                if exclude_thread_id == Some(thread_id) {
+                    continue;
+                }
+                let has_turn = conn.turn.is_some();
+                if has_turn {
+                    active_conn_ids.insert(thread_id);
+                }
+                if has_turn || !conn.requests.is_empty() {
+                    conn_entries.push((thread_id, has_turn, conn.requests.len()));
+                }
+            }
+            let live_only_ids: Vec<Uuid> = state
+                .live_turns
+                .iter()
+                .filter(|&(&thread_id, live)| {
+                    exclude_thread_id != Some(thread_id)
+                        && !active_conn_ids.contains(&thread_id)
+                        && !live.status().is_terminal()
+                        && live.status() != TurnStatus::Queued
+                })
+                .map(|(&thread_id, _)| thread_id)
+                .collect();
+            let queued_ids: Vec<Uuid> = state
+                .write_leases
+                .all_queued()
+                .into_iter()
+                .chain(state.compactions.all_queued_post_compaction_turns())
+                .map(|(thread_id, _)| thread_id)
+                .filter(|&thread_id| exclude_thread_id != Some(thread_id))
+                .collect();
+            let has_overlapping_agent_holder = exclude_thread_id.is_none()
+                && state.write_leases.has_overlapping_agent_holder(&wanted_key);
+            RawExecutionRootActivity {
+                conn_entries,
+                live_only_ids,
+                queued_ids,
+                has_overlapping_agent_holder,
+            }
+        };
+
+        let ids_vec: Vec<Uuid> = raw
+            .conn_entries
+            .iter()
+            .map(|&(id, _, _)| id)
+            .chain(raw.live_only_ids.iter().copied())
+            .chain(raw.queued_ids.iter().copied())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let threads: HashMap<Uuid, Thread> = if ids_vec.is_empty() {
+            HashMap::new()
+        } else {
+            self.inner
+                .store
+                .read(move |store| {
+                    let mut map = HashMap::with_capacity(ids_vec.len());
+                    for id in ids_vec {
+                        if let Ok(thread) = store.thread(id) {
+                            map.insert(id, thread);
+                        }
+                    }
+                    Ok(map)
+                })
+                .await
+                .unwrap_or_default()
+        };
+        build_execution_root_blockers(raw, &threads, &wanted_key)
+    }
+
     /// Synchronizes cached `worktree_branch` across all threads bound to `worktree_path`.
     pub(crate) async fn sync_worktree_branch_for_path(
         &self,
@@ -141,50 +199,92 @@ impl AgentRuntime {
         new_worktree_path: &Path,
         branch: &str,
     ) -> Result<Thread, RuntimeError> {
-        let (mut primary, stale_connections) = {
-            let mut state = self.inner.state.lock().await;
+        {
+            let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
-            let mut target_ids: Vec<Uuid> = state
-                .store
-                .with_reader_sync(|store| store.find_threads_by_worktree_path(old_worktree_path))?
-                .into_iter()
-                .filter(|t| t.workspace_id == Some(workspace_id))
-                .map(|t| t.id)
-                .collect();
-            if !target_ids.contains(&thread_id) {
-                target_ids.push(thread_id);
-            }
-            let mut primary_thread = None;
-            let mut stale = Vec::new();
-            for id in target_ids {
-                let next_seq = state.current_seq(id)? + 1;
-                let updated = state.store.with_writer_sync(|store| {
-                    store.update_thread_worktree(
+        }
+        let old_path_owned = old_worktree_path.to_path_buf();
+        let mut target_ids: Vec<Uuid> = self
+            .inner
+            .store
+            .read(move |store| store.find_threads_by_worktree_path(&old_path_owned))
+            .await?
+            .into_iter()
+            .filter(|t| t.workspace_id == Some(workspace_id))
+            .map(|t| t.id)
+            .collect();
+        if !target_ids.contains(&thread_id) {
+            target_ids.push(thread_id);
+        }
+        for &id in &target_ids {
+            let _ = self.inner.ensure_thread_seq(id).await;
+        }
+
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+        }
+
+        let new_exec = new_execution_path.to_path_buf();
+        let new_wt = new_worktree_path.to_path_buf();
+        let branch_owned = branch.to_string();
+        let updated_threads: Vec<Thread> = self
+            .inner
+            .store
+            .write(move |store| {
+                let mut rows = Vec::with_capacity(target_ids.len());
+                for id in target_ids {
+                    let updated = store.update_thread_worktree(
                         id,
-                        new_execution_path,
-                        Some(new_worktree_path),
-                        Some(branch),
-                        next_seq,
-                    )
-                })?;
-                state.thread_seqs.insert(id, next_seq);
-                let _ = state.settle_connection_subagents(id, now_epoch_millis());
-                if let Some(conn) = state.connections.remove(&id) {
+                        &new_exec,
+                        Some(&new_wt),
+                        Some(&branch_owned),
+                        0,
+                    )?;
+                    rows.push(updated);
+                }
+                Ok(rows)
+            })
+            .await?;
+
+        let (stale_connections, drained_subagents) = {
+            let mut state = self.inner.state.lock().await;
+            let mut stale = Vec::new();
+            let mut drained = Vec::new();
+            for updated in &updated_threads {
+                state.cache_thread_meta(updated);
+                let next_seq = state.current_seq(updated.id) + 1;
+                state.thread_seqs.insert(updated.id, next_seq);
+                let updated_id = updated.id;
+                self.inner
+                    .store
+                    .enqueue_write_detached("advance thread seq", move |store| {
+                        store.advance_thread_seq(updated_id, next_seq)
+                    });
+                let subagents = state.drain_connection_subagents(updated.id);
+                if !subagents.is_empty() {
+                    drained.push((updated.id, subagents));
+                }
+                if let Some(conn) = state.connections.remove(&updated.id) {
                     stale.push((conn.turn, conn.commands, conn.closed));
                 }
-                if id == thread_id {
-                    primary_thread = Some(updated);
-                }
             }
-            let primary = primary_thread.ok_or(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ThreadNotFound,
-            ))?;
-            (primary, stale)
+            (stale, drained)
         };
 
+        let now_ms = now_epoch_millis();
+        for (id, entries) in drained_subagents {
+            connection::settle_drained_connection_subagents(&self.inner, id, entries, now_ms).await;
+        }
         for (turn, commands, closed) in stale_connections {
             connection::teardown_provider_connection(turn, commands, closed).await;
         }
+        let mut primary = updated_threads
+            .into_iter()
+            .find(|t| t.id == thread_id)
+            .ok_or(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ThreadNotFound,
+            ))?;
         self.annotate_thread_instance_status(&mut primary);
         Ok(primary)
     }
@@ -196,9 +296,9 @@ impl AgentRuntime {
         execution_root_key: &str,
     ) {
         let wanted_key = normalize_identity_key(execution_root_key);
-        let idle_connections = {
-            let mut state = self.inner.state.lock().await;
-            let matching_ids: Vec<Uuid> = state
+        let idle_candidates: Vec<Uuid> = {
+            let state = self.inner.state.lock().await;
+            state
                 .connections
                 .iter()
                 .filter(|(thread_id, conn)| {
@@ -206,28 +306,59 @@ impl AgentRuntime {
                         && conn.requests.is_empty()
                         && !state.has_active_subagents(**thread_id)
                 })
-                .filter(|&(&thread_id, _)| {
-                    state
-                        .store
-                        .with_reader_sync(|store| store.thread(thread_id))
-                        .ok()
-                        .is_some_and(|thread| {
-                            normalize_identity_key(&thread.execution_root().to_string_lossy())
-                                == wanted_key
-                        })
-                })
                 .map(|(&thread_id, _)| thread_id)
-                .collect();
-            let now_ms = now_epoch_millis();
+                .collect()
+        };
+        if idle_candidates.is_empty() {
+            return;
+        }
+        let matching_ids: Vec<Uuid> = self
+            .inner
+            .store
+            .read(move |store| {
+                let mut matched = Vec::new();
+                for id in idle_candidates {
+                    if let Ok(thread) = store.thread(id)
+                        && normalize_identity_key(&thread.execution_root().to_string_lossy())
+                            == wanted_key
+                    {
+                        matched.push(id);
+                    }
+                }
+                Ok(matched)
+            })
+            .await
+            .unwrap_or_default();
+        if matching_ids.is_empty() {
+            return;
+        }
+        let (idle_connections, drained_subagents) = {
+            let mut state = self.inner.state.lock().await;
             let mut detached = Vec::with_capacity(matching_ids.len());
+            let mut drained = Vec::new();
             for id in matching_ids {
-                let _ = state.settle_connection_subagents(id, now_ms);
+                let still_idle = state.connections.get(&id).is_some_and(|conn| {
+                    conn.turn.is_none()
+                        && conn.requests.is_empty()
+                        && !state.has_active_subagents(id)
+                });
+                if !still_idle {
+                    continue;
+                }
+                let subagents = state.drain_connection_subagents(id);
+                if !subagents.is_empty() {
+                    drained.push((id, subagents));
+                }
                 if let Some(conn) = state.connections.remove(&id) {
                     detached.push((conn.turn, conn.commands, conn.closed));
                 }
             }
-            detached
+            (detached, drained)
         };
+        let now_ms = now_epoch_millis();
+        for (id, entries) in drained_subagents {
+            connection::settle_drained_connection_subagents(&self.inner, id, entries, now_ms).await;
+        }
         for (turn, commands, closed) in idle_connections {
             connection::teardown_provider_connection(turn, commands, closed).await;
         }
@@ -240,10 +371,9 @@ impl AgentRuntime {
         execution_root_key: &str,
         exclude_thread_id: Option<Uuid>,
     ) -> ExecutionRootThreadBlockers {
-        let mut blockers = {
-            let state = self.inner.state.lock().await;
-            collect_execution_root_thread_activity(&state, execution_root_key, exclude_thread_id)
-        };
+        let mut blockers = self
+            .collect_execution_root_thread_activity(execution_root_key, exclude_thread_id)
+            .await;
         if let Some(hook) = self.checkpoint_lifecycle_hook()
             && hook.has_active_restore_for_execution_root(execution_root_key)
         {
@@ -276,8 +406,9 @@ impl AgentRuntime {
         &self,
         execution_root_key: &str,
     ) -> bool {
-        let state = self.inner.state.lock().await;
-        let activity = collect_execution_root_thread_activity(&state, execution_root_key, None);
+        let activity = self
+            .collect_execution_root_thread_activity(execution_root_key, None)
+            .await;
         !activity.active_turns.is_empty() || !activity.queued_turns.is_empty()
     }
 }

@@ -5,7 +5,6 @@ use pamu_provider_api::{InteractionRequest, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError,
     host_contracts::{ThreadActivityEvent, ThreadActivityStatus},
     model::ThreadChange,
     turn::live::LiveTurnState,
@@ -14,7 +13,7 @@ use crate::{
 /// Bounded broadcast buffer for global non-sensitive `ThreadActivityEvent` notifications.
 pub const THREAD_ACTIVITY_EVENT_CAPACITY: usize = 256;
 
-/// Explicit workspace ownership hint supplied by activity emitters to avoid redundant SQLite reads.
+/// Explicit workspace ownership hint supplied by activity emitters to avoid redundant lookups.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::runtime) enum WorkspaceHint {
     Unknown,
@@ -34,29 +33,28 @@ pub(super) const fn map_turn_status_to_activity(status: TurnStatus) -> ThreadAct
 }
 
 impl super::state::State {
-    /// Records one opened interaction request, persists sequence/live turn state, and emits global thread activity.
+    /// Records one opened interaction request, enqueues sequence/live turn persistence, and emits global thread activity.
     pub(super) fn handle_interaction_opened(
         &mut self,
         thread_id: Uuid,
         request: InteractionRequest,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
-        self.flush_pending_deltas(thread_id)?;
+    ) {
+        self.flush_pending_deltas(thread_id);
         let seq = self.broadcast_change(
             thread_id,
             ThreadChange::InteractionOpened {
                 request: request.clone(),
             },
-        )?;
+        );
         if self
             .live_turns
             .get(&thread_id)
             .is_some_and(LiveTurnState::is_dirty_for_disk)
         {
-            self.persist_live_turn(thread_id)?;
+            self.enqueue_persist_live_turn(thread_id);
         } else {
-            self.store
-                .with_writer_sync(|store| store.persist_seq_only(thread_id, seq, now_ms))?;
+            self.enqueue_store_write(move |store| store.persist_seq_only(thread_id, seq, now_ms));
         }
         let interaction_turn_id = request.turn_id;
         if let Some(connection) = self.connections.get_mut(&thread_id) {
@@ -69,7 +67,6 @@ impl super::state::State {
             ThreadActivityStatus::Running,
             None,
         );
-        Ok(())
     }
 
     /// Returns whether `thread_id` has an active, queued write-lease, queued compaction, or post-compaction continuation turn.
@@ -79,7 +76,8 @@ impl super::state::State {
             || self.compactions.has_post_compaction_turns(thread_id)
     }
 
-    /// Emits a non-sensitive thread activity envelope onto the runtime-wide broadcast channel.
+    /// Emits a non-sensitive thread activity envelope onto the runtime-wide broadcast channel
+    /// using cached in-memory thread metadata without touching SQLite.
     pub(in crate::runtime) fn emit_thread_activity(
         &self,
         thread_id: Uuid,
@@ -94,10 +92,9 @@ impl super::state::State {
         let workspace_id = match workspace {
             WorkspaceHint::Known(ws) => ws,
             WorkspaceHint::Unknown => self
-                .store
-                .with_reader_sync(|store| store.thread(thread_id))
-                .ok()
-                .and_then(|record| record.workspace_id),
+                .thread_meta
+                .peek(&thread_id)
+                .and_then(|meta| meta.workspace_id),
         };
         let has_pending_interaction = self
             .connections

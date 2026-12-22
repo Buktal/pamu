@@ -1,16 +1,17 @@
 //! Provider event intake, coalesced streaming timer callbacks, and terminal turn settlement.
-//! Consolidates all provider-driven state transitions (`receive`, `finish`, and live timers)
-//! inside one runtime submodule.
+//! All methods on `State` are strictly in-memory and enqueue SQLite persistence onto the FIFO
+//! writer lane so `Mutex<State>` is never held across blocking I/O.
 
 use std::sync::Weak;
 
 use pamu_provider_api::{
-    FailureDetail, ProviderEvent, ProviderFailure, ProviderNotice, TurnStatus,
+    FailureDetail, ProviderEvent, ProviderFailure, ProviderNotice, SubagentItemDelta,
+    SubagentLifecycleUpdate, TurnStatus, TurnUsageReport,
 };
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError, diagnostics,
+    diagnostics,
     model::{ThreadChange, TurnItem},
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
     support::now_epoch_millis,
@@ -23,8 +24,39 @@ use crate::{
 use super::{
     catalog::build_catalog_cache_key,
     connection::sanitize_provider_notice,
-    state::{ActiveTurn, RuntimeInner, State},
+    state::{ActiveTurn, PersistBatch, RuntimeInner, State, TurnStatusUpdate},
 };
+
+/// Off-lock async side effect returned by `State::receive` so `Mutex<State>` never blocks on SQLite.
+pub(super) enum DeferredReceiveAction {
+    None,
+    RecordLiveTurnUsage {
+        thread_id: Uuid,
+        turn_id: Uuid,
+        observed_model: Option<String>,
+        live_started_at: Option<i64>,
+        usage: TurnUsageReport,
+        now_ms: i64,
+    },
+    UpsertDetachedSubagentLifecycle {
+        thread_id: Uuid,
+        turn_id: Uuid,
+        update: SubagentLifecycleUpdate,
+        now_ms: i64,
+    },
+    UpsertDetachedSubagentDelta {
+        thread_id: Uuid,
+        turn_id: Uuid,
+        delta: SubagentItemDelta,
+        now_ms: i64,
+    },
+}
+
+/// Outcome of inspecting a connection-scoped provider event before turn-level routing.
+enum ConnectionEventOutcome {
+    PassToTurn(ProviderEvent),
+    Handled(DeferredReceiveAction),
+}
 
 impl State {
     /// Handles the periodic ~90ms batch timer callback by broadcasting coalesced streaming deltas.
@@ -39,25 +71,26 @@ impl State {
         if let Some(timers) = self.live_turn_timers.get_mut(&thread_id) {
             timers.batch = None;
         }
-        let _ = self.flush_pending_deltas(thread_id);
+        self.flush_pending_deltas(thread_id);
     }
 
-    /// Handles the periodic ~2s checkpoint timer callback by persisting dirty live turn state to SQLite.
-    fn on_checkpoint_timer(&mut self, thread_id: Uuid, turn_id: Uuid) {
+    /// Handles the periodic ~2s checkpoint timer callback by enqueuing dirty live turn state to SQLite.
+    fn on_checkpoint_timer(&mut self, thread_id: Uuid, turn_id: Uuid) -> PersistBatch {
         let still_dirty = self
             .live_turns
             .get(&thread_id)
             .filter(|live| live.turn_id() == turn_id)
             .map(LiveTurnState::is_dirty_for_disk);
         let Some(dirty) = still_dirty else {
-            return;
+            return PersistBatch::default();
         };
         if let Some(timers) = self.live_turn_timers.get_mut(&thread_id) {
             timers.checkpoint = None;
         }
-        if dirty && let Err(error) = self.persist_live_turn(thread_id) {
-            diagnostics::failure(diagnostics::stage::STORAGE, error.summary());
+        if dirty {
+            self.enqueue_persist_live_turn(thread_id);
         }
+        self.take_persist_batch()
     }
 
     /// Schedules one-shot batch broadcast and periodic checkpoint timers for `thread_id` if not already armed.
@@ -104,11 +137,14 @@ impl State {
             let handle = tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
                 if let Some(inner) = weak.upgrade() {
-                    inner
+                    let persist = inner
                         .state
                         .lock()
                         .await
                         .on_checkpoint_timer(thread_id, turn_id);
+                    if let Err(error) = persist.finish(&inner).await {
+                        diagnostics::failure(diagnostics::stage::STORAGE, error.summary());
+                    }
                 }
             })
             .abort_handle();
@@ -119,16 +155,16 @@ impl State {
         }
     }
 
-    /// Flushes queued streaming deltas, broadcasts one `TurnItemUpserted` event, and checkpoints to SQLite.
+    /// Flushes queued streaming deltas, broadcasts one `TurnItemUpserted` event, and enqueues SQLite persistence.
     pub(super) fn upsert_turn_item_and_persist(
         &mut self,
         thread_id: Uuid,
         turn_id: Uuid,
         item: TurnItem,
-    ) -> Result<(), RuntimeError> {
-        self.flush_pending_deltas(thread_id)?;
-        self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item })?;
-        self.persist_live_turn(thread_id)
+    ) {
+        self.flush_pending_deltas(thread_id);
+        self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item });
+        self.enqueue_persist_live_turn(thread_id);
     }
 
     /// Sanitizes, records, logs, and broadcasts one non-fatal `ProviderNotice` emitted by an adapter or runtime guard.
@@ -137,7 +173,7 @@ impl State {
         thread_id: Uuid,
         turn_id: Option<Uuid>,
         notice: ProviderNotice,
-    ) -> Result<(), RuntimeError> {
+    ) {
         let known_secrets = self
             .connections
             .get(&thread_id)
@@ -156,16 +192,28 @@ impl State {
                 turn_id,
                 notice: sanitized,
             },
-        )?;
-        Ok(())
+        );
     }
 
-    /// Handles connection-scoped metadata/telemetry events, returning `Some(event)` when turn-level routing is still needed.
+    /// Resolves the cached or connection-scoped `instance_id` for `thread_id` without touching SQLite.
+    fn known_instance_id(&self, thread_id: Uuid) -> Option<String> {
+        self.thread_meta
+            .peek(&thread_id)
+            .map(|meta| meta.instance_id.clone())
+            .or_else(|| {
+                self.connections
+                    .get(&thread_id)
+                    .map(|conn| conn.provider_launch.effective_instance_id().to_string())
+            })
+    }
+
+    /// Handles connection-scoped metadata/telemetry events, returning `PassToTurn(event)` when
+    /// turn-level routing is still needed or `Handled(deferred)` when already handled.
     fn receive_connection_event(
         &mut self,
         thread_id: Uuid,
         event: ProviderEvent,
-    ) -> Result<Option<ProviderEvent>, RuntimeError> {
+    ) -> ConnectionEventOutcome {
         match event {
             ProviderEvent::CatalogUpdated {
                 models,
@@ -181,7 +229,7 @@ impl State {
                         .expect("lock poisoned")
                         .merge_live_update(&key, models, slash_commands);
                 }
-                Ok(None)
+                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
             ProviderEvent::CapabilitiesUpdated { capabilities } => {
                 if let Some(conn) = self.connections.get_mut(&thread_id) {
@@ -202,19 +250,22 @@ impl State {
                 self.broadcast_change(
                     thread_id,
                     ThreadChange::CapabilitiesUpdated { capabilities },
-                )?;
-                Ok(None)
+                );
+                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
             ProviderEvent::Notice { turn_id, notice } => {
-                self.receive_provider_notice(thread_id, turn_id, notice)?;
-                Ok(None)
+                self.receive_provider_notice(thread_id, turn_id, notice);
+                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
             ProviderEvent::ContextUsageUpdated { usage, .. } => {
                 self.compactions.mark_usage_seen(thread_id);
-                let next_seq = self.current_seq(thread_id)? + 1;
-                self.store.with_writer_sync(|store| {
+                if let Some(meta) = self.thread_meta.get_mut(&thread_id) {
+                    meta.context_usage = Some(usage);
+                }
+                let next_seq = self.current_seq(thread_id) + 1;
+                self.enqueue_store_write(move |store| {
                     store.update_thread_context_usage(thread_id, Some(&usage), false, next_seq)
-                })?;
+                });
                 self.publish_metadata_update(
                     thread_id,
                     next_seq,
@@ -223,27 +274,23 @@ impl State {
                         pending: false,
                     },
                 );
-                Ok(None)
+                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
-            ProviderEvent::TurnUsageRecorded { turn_id, usage } => {
-                self.record_live_turn_usage_event(thread_id, turn_id, usage, now_epoch_millis())?;
-                Ok(None)
-            }
+            ProviderEvent::TurnUsageRecorded { turn_id, usage } => ConnectionEventOutcome::Handled(
+                self.prepare_live_turn_usage_event(thread_id, turn_id, usage, now_epoch_millis()),
+            ),
             ProviderEvent::QuotaWindowsUpdated { windows } => {
                 if !windows.is_empty()
                     && let Some(inner) = self.weak_inner.upgrade()
-                    && let Ok(thread_record) =
-                        self.store.with_reader_sync(|store| store.thread(thread_id))
+                    && let Some(instance_id) = self.known_instance_id(thread_id)
                 {
-                    inner.usage.record_instance_quota_windows(
-                        &thread_record.instance_id,
-                        windows,
-                        false,
-                    );
+                    inner
+                        .usage
+                        .record_instance_quota_windows(&instance_id, windows, false);
                 }
-                Ok(None)
+                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
-            other => Ok(Some(other)),
+            other => ConnectionEventOutcome::PassToTurn(other),
         }
     }
 
@@ -255,16 +302,17 @@ impl State {
         thread_id: Uuid,
         generation: Uuid,
         event: ProviderEvent,
-    ) -> Result<(), RuntimeError> {
+    ) -> DeferredReceiveAction {
         if self
             .connections
             .get(&thread_id)
             .is_none_or(|c| c.generation != generation)
         {
-            return Ok(());
+            return DeferredReceiveAction::None;
         }
-        let Some(event) = self.receive_connection_event(thread_id, event)? else {
-            return Ok(());
+        let event = match self.receive_connection_event(thread_id, event) {
+            ConnectionEventOutcome::PassToTurn(event) => event,
+            ConnectionEventOutcome::Handled(deferred) => return deferred,
         };
         if let Some(conn) = self.connections.get_mut(&thread_id) {
             conn.last_activity_at = std::time::Instant::now();
@@ -279,7 +327,7 @@ impl State {
             }
             other => {
                 let Some(turn) = self.connections.get(&thread_id).and_then(|c| c.turn) else {
-                    return Ok(());
+                    return DeferredReceiveAction::None;
                 };
                 match other {
                     ProviderEvent::TextDelta { .. }
@@ -301,6 +349,7 @@ impl State {
                     }
                     rest => self.receive_turn_lifecycle_event(thread_id, turn, rest, now_ms),
                 }
+                DeferredReceiveAction::None
             }
         }
     }
@@ -314,7 +363,7 @@ impl State {
         turn: ActiveTurn,
         event: ProviderEvent,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) {
         match event {
             ProviderEvent::TextDelta { turn_id, text }
                 if turn_id == turn.id && !text.is_empty() =>
@@ -334,7 +383,7 @@ impl State {
                     .get_mut(&thread_id)
                     .and_then(|live| live.push_reasoning_delta(&item_id, &text, now_ms));
                 if let Some(item) = created {
-                    self.upsert_turn_item_and_persist(thread_id, turn_id, item)?;
+                    self.upsert_turn_item_and_persist(thread_id, turn_id, item);
                 } else {
                     self.ensure_live_timers(weak_inner, streaming, thread_id, turn_id);
                 }
@@ -345,7 +394,7 @@ impl State {
                     .get_mut(&thread_id)
                     .and_then(|live| live.complete_reasoning(&item_id, now_ms));
                 if let Some(item) = completed {
-                    self.upsert_turn_item_and_persist(thread_id, turn_id, item)?;
+                    self.upsert_turn_item_and_persist(thread_id, turn_id, item);
                 }
             }
             ProviderEvent::PlanUpdated {
@@ -358,18 +407,17 @@ impl State {
                     .get_mut(&thread_id)
                     .map(|live| live.record_plan_update(explanation, steps, now_ms));
                 if let Some((plan, item)) = recorded {
-                    self.flush_pending_deltas(thread_id)?;
+                    self.flush_pending_deltas(thread_id);
                     self.broadcast_change(
                         thread_id,
                         ThreadChange::TurnItemUpserted { turn_id, item },
-                    )?;
-                    self.broadcast_change(thread_id, ThreadChange::PlanUpdated { plan })?;
-                    self.persist_live_turn(thread_id)?;
+                    );
+                    self.broadcast_change(thread_id, ThreadChange::PlanUpdated { plan });
+                    self.enqueue_persist_live_turn(thread_id);
                 }
             }
             _ => {}
         }
-        Ok(())
     }
 
     /// Applies structured tool-call lifecycle and output-delta events onto the active live turn.
@@ -381,7 +429,7 @@ impl State {
         turn: ActiveTurn,
         event: ProviderEvent,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) {
         match event {
             ProviderEvent::ToolCallStarted {
                 turn_id,
@@ -396,7 +444,7 @@ impl State {
                     live.start_tool_call(call_id, kind, tool_name, title, command, input, now_ms)
                 });
                 if let Some(item) = started {
-                    self.upsert_turn_item_and_persist(thread_id, turn_id, item)?;
+                    self.upsert_turn_item_and_persist(thread_id, turn_id, item);
                 }
             }
             ProviderEvent::ToolCallUpdated {
@@ -412,7 +460,7 @@ impl State {
                     live.update_tool_call(&call_id, kind, title, command, input, status, now_ms)
                 });
                 if let Some(item) = updated {
-                    self.upsert_turn_item_and_persist(thread_id, turn_id, item)?;
+                    self.upsert_turn_item_and_persist(thread_id, turn_id, item);
                 }
             }
             ProviderEvent::ToolCallOutputDelta {
@@ -443,12 +491,11 @@ impl State {
                     )
                 });
                 if let Some(item) = completed {
-                    self.upsert_turn_item_and_persist(thread_id, turn_id, item)?;
+                    self.upsert_turn_item_and_persist(thread_id, turn_id, item);
                 }
             }
             _ => {}
         }
-        Ok(())
     }
 
     /// Applies session binding, turn lifecycle transitions, and interaction request events.
@@ -458,43 +505,46 @@ impl State {
         turn: ActiveTurn,
         event: ProviderEvent,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) {
         match event {
             ProviderEvent::SessionBound {
                 turn_id,
                 native_session,
             } if turn_id == turn.id => {
                 self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
-                self.store
-                    .with_writer_sync(|store| store.bind_session(thread_id, &native_session))?;
-                if let Ok(updated) = self.store.with_reader_sync(|store| store.thread(thread_id)) {
-                    let _ = self.broadcast_change(
-                        thread_id,
-                        ThreadChange::ProviderBindingUpdated {
-                            provider: updated.provider,
-                            instance_id: updated.instance_id,
-                            instance_display_name: updated.instance_display_name,
-                            instance_accent_color: updated.instance_accent_color,
-                            instance_deleted: false,
-                            native_session: updated.native_session,
-                        },
-                    );
+                let bound_session = native_session.clone();
+                self.enqueue_store_write(move |store| {
+                    store.bind_session(thread_id, &bound_session)
+                });
+                if let Some(meta) = self.thread_meta.get_mut(&thread_id) {
+                    meta.native_session = Some(native_session);
+                    let change = ThreadChange::ProviderBindingUpdated {
+                        provider: meta.provider.clone(),
+                        instance_id: meta.instance_id.clone(),
+                        instance_display_name: meta.instance_display_name.clone(),
+                        instance_accent_color: meta.instance_accent_color,
+                        instance_deleted: false,
+                        native_session: meta.native_session.clone(),
+                    };
+                    self.broadcast_change(thread_id, change);
                 }
             }
             ProviderEvent::TurnStarted { turn_id }
                 if turn_id == turn.id && turn.status == TurnStatus::Starting =>
             {
                 self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
-                self.flush_pending_deltas(thread_id)?;
+                self.flush_pending_deltas(thread_id);
                 self.set_status(
                     thread_id,
                     turn_id,
-                    TurnStatus::Running,
-                    None,
-                    None,
-                    None,
-                    None,
-                )?;
+                    TurnStatusUpdate {
+                        status: TurnStatus::Running,
+                        queue: None,
+                        error: None,
+                        failure: None,
+                        completed_at: None,
+                    },
+                );
             }
             ProviderEvent::InteractionOpened { request }
                 if request.turn_id == turn.id
@@ -507,10 +557,10 @@ impl State {
                             .any(|existing| existing.id == request.id)
                     }) =>
             {
-                self.handle_interaction_opened(thread_id, request, now_ms)?;
+                self.handle_interaction_opened(thread_id, request, now_ms);
             }
             ProviderEvent::InteractionClosed { request_id } => {
-                self.close_request(thread_id, request_id)?;
+                self.close_request(thread_id, request_id);
             }
             ProviderEvent::TurnFinished {
                 turn_id,
@@ -531,11 +581,10 @@ impl State {
                     } else {
                         error
                     };
-                self.finish(thread_id, turn_id, status, resolved_error, failure)?;
+                self.finish(thread_id, turn_id, status, resolved_error, failure);
             }
             _ => {}
         }
-        Ok(())
     }
 
     /// Computes a redacted failure detail and numbered error string for failed turns.
@@ -545,13 +594,10 @@ impl State {
         status: TurnStatus,
         error: &mut Option<String>,
         provider_failure: Option<ProviderFailure>,
-    ) -> (Option<Uuid>, Option<FailureDetail>) {
+    ) -> Option<FailureDetail> {
         let error_id = (status == TurnStatus::Failed).then(|| {
             diagnostics::failure(diagnostics::stage::PROVIDER, DEFAULT_TURN_FAILURE_SUMMARY)
-        });
-        let Some(id) = error_id else {
-            return (None, None);
-        };
+        })?;
         let known_secrets: Vec<String> = self
             .connections
             .get(&thread_id)
@@ -561,27 +607,25 @@ impl State {
             provider_failure,
             error.as_deref(),
             DEFAULT_TURN_FAILURE_SUMMARY,
-            id,
+            error_id,
             &known_secrets,
         );
-        *error = Some(diagnostics::numbered_message(&detail.summary, id));
-        (Some(id), Some(detail))
+        *error = Some(diagnostics::numbered_message(&detail.summary, error_id));
+        Some(detail)
     }
 
-    /// Resolves observed model/start timestamp for a live turn usage event and delegates persistence to `UsageCoordinator`.
-    fn record_live_turn_usage_event(
+    /// Captures in-memory model and start timestamp for a live turn usage event and defers
+    /// SQLite + `UsageCoordinator` persistence off-lock.
+    fn prepare_live_turn_usage_event(
         &mut self,
         thread_id: Uuid,
         turn_id: Uuid,
-        usage: pamu_provider_api::TurnUsageReport,
+        usage: TurnUsageReport,
         now_ms: i64,
-    ) -> Result<(), RuntimeError> {
+    ) -> DeferredReceiveAction {
         if usage.is_empty() || self.deleting_threads.contains(&thread_id) {
-            return Ok(());
+            return DeferredReceiveAction::None;
         }
-        let thread = self
-            .store
-            .with_reader_sync(|store| store.thread(thread_id))?;
         let observed_model = usage
             .model_id
             .as_deref()
@@ -593,44 +637,28 @@ impl State {
                     .get(&thread_id)
                     .filter(|live| live.turn_id() == turn_id)
                     .and_then(|live| live.model_id().map(str::to_string))
-            })
-            .or_else(|| thread.model_id.clone());
-        if let Some(model_id) = observed_model.as_deref() {
-            let _ = self
-                .store
-                .with_writer_sync(|store| store.set_turn_model_id(thread_id, turn_id, model_id));
-            if let Some(live) = self
+            });
+        if let Some(model_id) = observed_model.as_deref()
+            && let Some(live) = self
                 .live_turns
                 .get_mut(&thread_id)
                 .filter(|live| live.turn_id() == turn_id)
-            {
-                live.set_model_id(Some(model_id.to_string()));
-            }
+        {
+            live.set_model_id(Some(model_id.to_string()));
         }
-        let started_at = self
+        let live_started_at = self
             .live_turns
             .get(&thread_id)
             .filter(|live| live.turn_id() == turn_id)
-            .map(|live| live.started_at())
-            .or_else(|| {
-                self.store
-                    .with_reader_sync(|store| store.turn(thread_id, turn_id))
-                    .ok()
-                    .flatten()
-                    .map(|turn| turn.started_at)
-            })
-            .unwrap_or(now_ms);
-        if let Some(inner) = self.weak_inner.upgrade() {
-            inner.usage.record_live_turn_usage(
-                thread,
-                turn_id,
-                observed_model,
-                started_at,
-                usage,
-                now_ms,
-            )?;
+            .map(LiveTurnState::started_at);
+        DeferredReceiveAction::RecordLiveTurnUsage {
+            thread_id,
+            turn_id,
+            observed_model,
+            live_started_at,
+            usage,
+            now_ms,
         }
-        Ok(())
     }
 
     /// Updates bounded per-instance passive failure diagnostics when a turn settles.
@@ -638,17 +666,17 @@ impl State {
         &self,
         thread_id: Uuid,
         status: TurnStatus,
-        failure_detail: Option<&pamu_provider_api::FailureDetail>,
+        failure_detail: Option<&FailureDetail>,
         now_ms: i64,
     ) {
         let Some(inner) = self.weak_inner.upgrade() else {
             return;
         };
-        let Ok(thread_record) = self.store.with_reader_sync(|store| store.thread(thread_id)) else {
+        let Some(instance_id) = self.known_instance_id(thread_id) else {
             return;
         };
         inner.usage.record_instance_finish_failure(
-            thread_record.instance_id,
+            instance_id,
             thread_id,
             status,
             failure_detail,
@@ -657,7 +685,7 @@ impl State {
     }
 
     /// Flushes queued deltas, settles open items, builds redacted failure detail when failed,
-    /// links provider failures to the diagnostic stream, and persists final turn state.
+    /// enqueues terminal persistence, releases write leases, and triggers compaction hooks.
     pub(super) fn finish(
         &mut self,
         thread_id: Uuid,
@@ -665,7 +693,7 @@ impl State {
         mut status: TurnStatus,
         mut error: Option<String>,
         provider_failure: Option<ProviderFailure>,
-    ) -> Result<(), RuntimeError> {
+    ) {
         let now_ms = now_epoch_millis();
 
         if status == TurnStatus::Interrupted && self.compactions.is_timed_out(thread_id, turn_id) {
@@ -678,43 +706,43 @@ impl State {
             live.turn_id() == turn_id && live.kind() == crate::session_ops::TurnKind::Compaction
         });
 
-        let (error_id, failure_detail) =
+        let failure_detail =
             self.build_turn_failure_detail(thread_id, status, &mut error, provider_failure);
         self.record_instance_finish_failure(thread_id, status, failure_detail.as_ref(), now_ms);
 
-        let result = (|| {
-            self.flush_pending_deltas(thread_id)?;
-            self.close_requests(thread_id)?;
-            self.settle_turn_subagent_tracking(thread_id, turn_id, status);
-            let settled_items = self
+        self.flush_pending_deltas(thread_id);
+        self.close_requests(thread_id);
+        self.settle_turn_subagent_tracking(thread_id, turn_id, status);
+        let settled_items = self
+            .live_turns
+            .get_mut(&thread_id)
+            .filter(|live| live.turn_id() == turn_id)
+            .map(|live| live.settle_open_items(status, now_ms))
+            .unwrap_or_default();
+        for item in settled_items {
+            self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item });
+        }
+        if !is_compaction_turn
+            && let Some(detail) = failure_detail.clone()
+            && let Some(item) = self
                 .live_turns
                 .get_mut(&thread_id)
                 .filter(|live| live.turn_id() == turn_id)
-                .map(|live| live.settle_open_items(status, now_ms))
-                .unwrap_or_default();
-            for item in settled_items {
-                self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item })?;
-            }
-            if !is_compaction_turn
-                && let Some(detail) = failure_detail.clone()
-                && let Some(item) = self
-                    .live_turns
-                    .get_mut(&thread_id)
-                    .filter(|live| live.turn_id() == turn_id)
-                    .map(|live| live.record_failure_item(detail, now_ms))
-            {
-                self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item })?;
-            }
-            self.set_status(
-                thread_id,
-                turn_id,
+                .map(|live| live.record_failure_item(detail, now_ms))
+        {
+            self.broadcast_change(thread_id, ThreadChange::TurnItemUpserted { turn_id, item });
+        }
+        self.set_status(
+            thread_id,
+            turn_id,
+            TurnStatusUpdate {
                 status,
-                None,
+                queue: None,
                 error,
-                failure_detail,
-                Some(now_ms),
-            )
-        })();
+                failure: failure_detail,
+                completed_at: Some(now_ms),
+            },
+        );
 
         // Always release the workspace write lease synchronously when a turn settles so subscribers
         // observing terminal `TurnState` never race a lingering lease (post-turn checkpoint `after`
@@ -723,21 +751,7 @@ impl State {
         self.release_write_lease_and_promote(thread_id, Some(turn_id));
         self.on_turn_finished_compaction_hooks(thread_id, turn_id);
 
-        // If a turn failed before `connection.rs` could run `capture_after` (e.g. disconnected channel
-        // on `try_send`), clean up any orphaned `capturing` baseline ref in the background without
-        // retaining the write lease.
-        if let Some(hook) = self.orphaned_before_checkpoint_hook(thread_id, turn_id) {
-            tokio::spawn(async move {
-                hook.abort_before(thread_id, turn_id).await;
-            });
-        }
-
-        result.inspect_err(|_| {
-            diagnostics::failure_with_id(
-                diagnostics::stage::RUNTIME,
-                error_id.unwrap_or_else(Uuid::new_v4),
-                "无法保存轮次终态",
-            );
-        })
+        // Clean up any orphaned `capturing` baseline ref off-lock without retaining the write lease.
+        self.spawn_orphaned_before_checkpoint_cleanup(thread_id, turn_id);
     }
 }
