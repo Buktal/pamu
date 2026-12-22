@@ -38,6 +38,7 @@ pub(crate) async fn run_fork_native_session(
         Some(&payload),
         CLAUDE_FORK_TIMEOUT,
         "Claude 原生会话分叉超时",
+        &launch.runtime.secret_values,
     )
     .await?;
     parse_claude_fork_value(&parsed, &launch)

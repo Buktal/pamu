@@ -268,37 +268,21 @@ fn format_claude_auth_label(
 const MAX_CLAUDE_JSON_BYTES: u64 = 512 * 1024;
 
 /// Reads cached rate-limit / quota windows from Claude Code's local `.claude.json` on explicit user refresh.
+/// Honors configured `home_path`, instance env `CLAUDE_CONFIG_DIR`, or process env `CLAUDE_CONFIG_DIR`
+/// exclusively before falling back to the user's home directory.
 pub(crate) fn read_cached_quota_windows(
     launch: &ResolvedProviderLaunch,
 ) -> Option<Vec<pamu_provider_api::QuotaWindowSlot>> {
-    let mut candidates = Vec::new();
-    if let Some(config_dir) = env::configured_home_path(launch) {
-        candidates.push(config_dir.join(".claude.json"));
-    } else if let Some(home) = platform_paths::user_home_dir() {
-        candidates.push(home.join(".claude.json"));
-    }
-    for path in candidates {
-        let Ok(file) = std::fs::File::open(&path) else {
-            continue;
-        };
-        let mut raw = String::new();
-        if std::io::Read::read_to_string(
-            &mut std::io::Read::take(file, MAX_CLAUDE_JSON_BYTES),
-            &mut raw,
-        )
-        .is_err()
-        {
-            continue;
-        }
-        let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        let windows = parse_claude_cached_quota_windows(&parsed);
-        if !windows.is_empty() {
-            return Some(windows);
-        }
-    }
-    None
+    let path = if let Some(config_dir) = env::effective_config_dir(launch) {
+        config_dir.join(".claude.json")
+    } else {
+        platform_paths::user_home_dir()?.join(".claude.json")
+    };
+    let bytes =
+        pamu_platform::fs_atomic::read_bounded_regular_file(&path, MAX_CLAUDE_JSON_BYTES).ok()?;
+    let parsed: Value = serde_json::from_slice(&bytes).ok()?;
+    let windows = parse_claude_cached_quota_windows(&parsed);
+    (!windows.is_empty()).then_some(windows)
 }
 
 /// Extracts optional cached subscription quota windows from parsed `.claude.json` content.

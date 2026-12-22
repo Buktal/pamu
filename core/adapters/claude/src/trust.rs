@@ -75,11 +75,13 @@ fn build_claude_remote_entry(
     let mut obj = Map::new();
     obj.insert("type".into(), json!(kind));
     obj.insert("url".into(), json!(url));
+    let token = bearer_token.filter(|t| !t.is_empty());
     let mut header_map: Map<String, Value> = headers
         .iter()
+        .filter(|(k, _)| !(token.is_some() && k.eq_ignore_ascii_case("authorization")))
         .map(|(k, v)| (k.clone(), Value::String(v.clone())))
         .collect();
-    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+    if let Some(token) = token {
         header_map.insert(
             "Authorization".into(),
             Value::String(format!("Bearer {token}")),

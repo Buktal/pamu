@@ -387,6 +387,39 @@ mod probe {
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].window_id, "five_hour");
     }
+
+    /// Verifies `read_cached_quota_windows` honors instance env `CLAUDE_CONFIG_DIR` when `home_path` is unset.
+    #[test]
+    fn read_cached_quota_windows_honors_claude_config_dir_env() {
+        use pamu_provider_api::{
+            ProviderLaunchSpec, ResolvedProviderLaunch, ResolvedRuntimeContext,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".claude.json"),
+            r#"{"rateLimits":{"seven_day":{"utilization":0.25,"resetsAt":1800000000}}}"#,
+        )
+        .unwrap();
+
+        let launch = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "claude".into(),
+                ..Default::default()
+            },
+            runtime: ResolvedRuntimeContext {
+                environment: vec![(
+                    "CLAUDE_CONFIG_DIR".into(),
+                    dir.path().to_string_lossy().into_owned(),
+                )],
+                ..Default::default()
+            },
+        };
+        let windows =
+            read_cached_quota_windows(&launch).expect("CLAUDE_CONFIG_DIR .claude.json should load");
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].window_id, "seven_day");
+    }
 }
 
 mod trust {
@@ -495,6 +528,47 @@ mod trust {
             "Bearer lin_tok"
         );
     }
+
+    /// Verifies `build_claude_mcp_servers_value` strips lowercase custom `authorization` headers
+    /// when Bearer auth is active so no duplicate authorization header keys are emitted.
+    #[test]
+    fn claude_remote_mcp_deduplicates_lowercase_authorization_with_bearer() {
+        use pamu_provider_api::{
+            HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
+            ResolvedExternalMcpServer,
+        };
+
+        let policy = WorkspaceSessionTrustPolicy {
+            external_mcp_servers: vec![ResolvedExternalMcpServer {
+                id: "u-dup".into(),
+                name: "linear".into(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: "https://mcp.linear.app/mcp".into(),
+                        headers: vec![
+                            ("authorization".into(), "Basic stale".into()),
+                            ("X-Team".into(), "core".into()),
+                        ],
+                        bearer_token: Some("lin_live_tok".into()),
+                    },
+                ),
+                secret_values: vec!["lin_live_tok".into()],
+            }],
+            ..Default::default()
+        };
+        let parsed = build_claude_mcp_servers_value(&policy).expect("must build mcpServers object");
+        let headers = parsed["linear"]["headers"]
+            .as_object()
+            .expect("headers object");
+        let auth_keys: Vec<&String> = headers
+            .keys()
+            .filter(|k| k.eq_ignore_ascii_case("authorization"))
+            .collect();
+        assert_eq!(auth_keys, vec!["Authorization"]);
+        assert_eq!(headers["Authorization"], "Bearer lin_live_tok");
+        assert_eq!(headers["X-Team"], "core");
+    }
 }
 
 mod sessions {
@@ -544,6 +618,80 @@ mod sessions {
                 None,
                 "expected rejection for {unsafe_id:?}"
             );
+        }
+    }
+
+    /// Verifies `run_bridge_json_command_with_timeout` rejects >4 MiB stdout immediately (< 2s)
+    /// without stalling for the 20s timeout and redacts `secret_values` from `parsed["error"]`.
+    #[tokio::test]
+    async fn bridge_rpc_oversized_stdout_fails_fast_and_redacts_error_secrets() {
+        use std::time::{Duration, Instant};
+
+        use pamu_provider_api::NativeSessionOpError;
+
+        let node = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        )
+        .expect("node executable must be available for bridge_rpc test");
+
+        // 1. Oversized stdout (>4 MiB) must fail fast with Protocol error (< 2s), never 20s timeout.
+        let mut oversized_cmd = pamu_platform::process::command(&node);
+        oversized_cmd.args([
+            "-e",
+            "const chunk = 'x'.repeat(65536); for (let i = 0; i < 120; i++) { if (!process.stdout.write(chunk)) break; } setTimeout(() => {}, 15000);",
+        ]);
+        let started = Instant::now();
+        let err = crate::sessions::run_bridge_json_command_with_timeout(
+            oversized_cmd,
+            None,
+            Duration::from_secs(20),
+            "timeout should not be reached",
+            &[],
+        )
+        .await
+        .expect_err("oversized stdout must fail with Protocol error");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "oversized stdout took {elapsed:?}, expected < 2s"
+        );
+        assert!(
+            matches!(err, NativeSessionOpError::Protocol(ref msg) if msg.contains("字节上限")),
+            "expected Protocol size-limit error, got {err:?}"
+        );
+
+        // 2. `parsed["error"]` containing a configured secret value must be redacted.
+        let secret = "claude-bridge-secret-token-98765";
+        let mut error_cmd = pamu_platform::process::command(&node);
+        error_cmd.args([
+            "-e",
+            &format!(
+                "process.stdout.write(JSON.stringify({{ok:false,error:'failed with {secret}'}}) + '\\n');"
+            ),
+        ]);
+        let err = crate::sessions::run_bridge_json_command_with_timeout(
+            error_cmd,
+            None,
+            Duration::from_secs(5),
+            "timeout",
+            &[secret.to_string()],
+        )
+        .await
+        .expect_err("ok:false response must return error");
+        match err {
+            NativeSessionOpError::Protocol(msg) => {
+                assert!(
+                    !msg.contains(secret),
+                    "secret leaked into parsed bridge error: {msg}"
+                );
+                assert!(
+                    msg.contains("[REDACTED]"),
+                    "expected redacted marker in bridge error: {msg}"
+                );
+            }
+            other => panic!("expected Protocol error, got {other:?}"),
         }
     }
 }

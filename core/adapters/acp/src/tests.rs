@@ -525,6 +525,82 @@ mod policy {
             }
         );
     }
+
+    /// Verifies `build_acp_mcp_servers` strips lowercase custom `authorization` headers when Bearer
+    /// auth is active so neither HTTP nor SSE ACP servers emit duplicate `Authorization` headers.
+    #[test]
+    fn acp_remote_mcp_deduplicates_lowercase_authorization_with_bearer() {
+        use agent_client_protocol::v1::schema::{AgentCapabilities, McpCapabilities, McpServer};
+        use pamu_provider_api::{
+            HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
+            ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+        };
+
+        let policy = WorkspaceSessionTrustPolicy {
+            workspace_extensions_trusted: true,
+            external_mcp_servers: vec![
+                ResolvedExternalMcpServer {
+                    id: "http-1".into(),
+                    name: "http-srv".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.example.com/http".into(),
+                            headers: vec![
+                                ("authorization".into(), "Basic stale".into()),
+                                ("X-Team".into(), "core".into()),
+                            ],
+                            bearer_token: Some("tok-acp-http".into()),
+                        },
+                    ),
+                    secret_values: vec!["tok-acp-http".into()],
+                },
+                ResolvedExternalMcpServer {
+                    id: "sse-1".into(),
+                    name: "sse-srv".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Sse(
+                        HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.example.com/sse".into(),
+                            headers: vec![("AUTHORIZATION".into(), "Basic old".into())],
+                            bearer_token: Some("tok-acp-sse".into()),
+                        },
+                    ),
+                    secret_values: vec!["tok-acp-sse".into()],
+                },
+            ],
+            ..Default::default()
+        };
+        let caps = AgentCapabilities::default()
+            .mcp_capabilities(McpCapabilities::default().http(true).sse(true));
+        let built = crate::session_config::build_acp_mcp_servers(&policy, &caps);
+        assert_eq!(built.servers.len(), 2);
+        match &built.servers[0] {
+            McpServer::Http(http) => {
+                let auth_headers: Vec<_> = http
+                    .headers
+                    .iter()
+                    .filter(|h| h.name.eq_ignore_ascii_case("authorization"))
+                    .collect();
+                assert_eq!(auth_headers.len(), 1);
+                assert_eq!(auth_headers[0].name, "Authorization");
+                assert_eq!(auth_headers[0].value, "Bearer tok-acp-http");
+            }
+            other => panic!("expected Http server, got {other:?}"),
+        }
+        match &built.servers[1] {
+            McpServer::Sse(sse) => {
+                let auth_headers: Vec<_> = sse
+                    .headers
+                    .iter()
+                    .filter(|h| h.name.eq_ignore_ascii_case("authorization"))
+                    .collect();
+                assert_eq!(auth_headers.len(), 1);
+                assert_eq!(auth_headers[0].value, "Bearer tok-acp-sse");
+            }
+            other => panic!("expected Sse server, got {other:?}"),
+        }
+    }
 }
 
 mod transport {

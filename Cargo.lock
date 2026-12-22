@@ -3767,6 +3767,7 @@ dependencies = [
  "sse-stream",
  "tempfile",
  "tokio",
+ "url",
  "uuid",
 ]
 

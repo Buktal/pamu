@@ -23,12 +23,34 @@ pub struct AuthFileFingerprint {
     pub modified_nanos: Option<u128>,
 }
 
-/// Resolves the effective `auth.json` path for a Codex instance (`shadowHomePath` > `homePath` > `~/.codex`).
-pub fn resolve_codex_auth_file_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+/// Resolves the effective `auth.json` path for a Codex instance
+/// (`shadowHomePath` > `homePath` > instance env `CODEX_HOME` > process env `CODEX_HOME` > `~/.codex`).
+pub fn resolve_codex_auth_file_path(
+    spec: &ProviderLaunchSpec,
+    instance_env: &[(String, String)],
+) -> Option<PathBuf> {
     let dir = configured_shadow_home_path(spec)
         .or_else(|| configured_home_path(spec))
+        .or_else(|| configured_env_codex_home(instance_env))
+        .or_else(process_env_codex_home)
         .or_else(default_user_codex_home)?;
     Some(dir.join("auth.json"))
+}
+
+/// Extracts a non-empty `CODEX_HOME` override from an instance's environment entries.
+fn configured_env_codex_home(entries: &[(String, String)]) -> Option<PathBuf> {
+    entries
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case("CODEX_HOME"))
+        .and_then(|(_, value)| process::sanitize_configured_path(Some(Path::new(value))))
+}
+
+/// Extracts a non-empty `CODEX_HOME` override from the current process environment.
+fn process_env_codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .and_then(|path| process::sanitize_configured_path(Some(&path)))
 }
 
 /// Computes a metadata-only fingerprint of `auth_path` (existence, byte size, and mtime nanos) without reading secrets.
@@ -131,15 +153,8 @@ fn default_user_codex_home() -> Option<PathBuf> {
 /// share the linked `sessions/` store and therefore yield the same continuation identity.
 pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
     let base = configured_home_path(&launch.spec)
-        .or_else(|| {
-            launch
-                .runtime
-                .environment
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case("CODEX_HOME"))
-                .map(|(_, value)| PathBuf::from(value))
-                .filter(|path| !path.as_os_str().is_empty())
-        })
+        .or_else(|| configured_env_codex_home(&launch.runtime.environment))
+        .or_else(process_env_codex_home)
         .or_else(default_user_codex_home);
     match base {
         Some(path) => {
@@ -443,7 +458,8 @@ fn append_codex_remote_mcp_args(
     launch
         .args
         .push(format!("mcp_servers.{key}.url={quoted_url}"));
-    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+    let token = bearer_token.filter(|t| !t.is_empty());
+    if let Some(token) = token {
         let env_var = format!("PAMU_MCP_BEARER_{idx}");
         launch.env.push((env_var.clone(), token.to_string()));
         let quoted_var = format_toml_string(&env_var);
@@ -453,6 +469,9 @@ fn append_codex_remote_mcp_args(
         ));
     }
     for (h_idx, (header_name, header_val)) in headers.iter().enumerate() {
+        if token.is_some() && header_name.eq_ignore_ascii_case("authorization") {
+            continue;
+        }
         let header_key = format_toml_key(header_name);
         let env_var = format!("PAMU_MCP_HEADER_{idx}_{h_idx}");
         launch.env.push((env_var.clone(), header_val.clone()));

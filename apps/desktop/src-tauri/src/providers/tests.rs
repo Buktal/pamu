@@ -737,13 +737,13 @@ mod antigravity_auth_tests {
         secrets::InstanceSecretStore, settings::SettingsStore, tests::InMemoryMasterKeyProvider,
     };
 
-    /// Verifies AntigravityAuthEventPayload serializes to the exact camelCase tagged JSON mirrored by TS.
+    /// Verifies AntigravityAuthEvent serializes to the exact camelCase tagged JSON mirrored by TS.
     #[test]
     fn serializes_auth_event_payload_variants() {
-        let url_event = map_antigravity_auth_event(AntigravityAuthEvent::AuthUrl {
+        let url_event = AntigravityAuthEvent::AuthUrl {
             instance_id: "antigravity".into(),
             url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
-        });
+        };
         let url_json = serde_json::to_value(&url_event).unwrap();
         assert_eq!(url_json["type"], "authUrl");
         assert_eq!(url_json["instanceId"], "antigravity");
@@ -752,13 +752,13 @@ mod antigravity_auth_tests {
             "https://accounts.google.com/o/oauth2/v2/auth"
         );
 
-        let done_event = map_antigravity_auth_event(AntigravityAuthEvent::Completed {
+        let done_event = AntigravityAuthEvent::Completed {
             instance_id: "antigravity".into(),
             auth: ProviderAuthStatus::Authenticated {
                 label: Some("Google Account".into()),
                 account: Some("dev@example.com".into()),
             },
-        });
+        };
         let done_json = serde_json::to_value(&done_event).unwrap();
         assert_eq!(done_json["type"], "completed");
         assert_eq!(done_json["auth"]["status"], "authenticated");

@@ -14,8 +14,9 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    fork::{acquire_endpoint, map_http_error, unwrap_data},
-    local_server::LocalServers,
+    fork::map_http_error,
+    http::unwrap_data_ref,
+    local_server::{self, LocalServers},
 };
 
 /// Bounded HTTP timeout for OpenCode session list and history requests.
@@ -32,7 +33,10 @@ pub(crate) async fn run_list_native_sessions(
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let (api, _owned_server) = acquire_endpoint(servers, &fallback_workspace, &launch).await?;
+    let (api, _owned_server) =
+        local_server::acquire_auxiliary_endpoint(servers, &fallback_workspace, &launch)
+            .await
+            .map_err(|error| NativeSessionOpError::Protocol(error.message))?;
 
     let dir_string = request
         .workspace
@@ -54,7 +58,7 @@ pub(crate) async fn run_list_native_sessions(
         .await
         .map_err(map_http_error)?;
 
-    let list = unwrap_data(&raw)
+    let list = unwrap_data_ref(&raw)
         .as_array()
         .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 会话列表响应格式无效".into()))?;
 
@@ -107,7 +111,10 @@ pub(crate) async fn run_read_native_session_history(
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let (api, _owned_server) = acquire_endpoint(servers, &fallback_workspace, &launch).await?;
+    let (api, _owned_server) =
+        local_server::acquire_auxiliary_endpoint(servers, &fallback_workspace, &launch)
+            .await
+            .map_err(|error| NativeSessionOpError::Protocol(error.message))?;
 
     let dir_string = workspace.as_ref().map(|p| p.to_string_lossy().into_owned());
     let mut query: Vec<(&str, &str)> = Vec::new();
@@ -125,7 +132,7 @@ pub(crate) async fn run_read_native_session_history(
         )
         .await
         .ok();
-    let meta_obj = session_meta.as_ref().map(unwrap_data);
+    let meta_obj = session_meta.as_ref().map(unwrap_data_ref);
     let mut title = meta_obj
         .and_then(|obj| obj.get("title"))
         .and_then(Value::as_str)
@@ -148,7 +155,7 @@ pub(crate) async fn run_read_native_session_history(
         )
         .await
         .map_err(map_http_error)?;
-    let list = unwrap_data(&payload)
+    let list = unwrap_data_ref(&payload)
         .as_array()
         .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 消息列表响应格式无效".into()))?;
 

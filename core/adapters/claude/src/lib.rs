@@ -213,6 +213,7 @@ async fn run_catalog_probe(
         None,
         Duration::from_secs(15),
         "Claude 模型目录查询超时",
+        &launch.runtime.secret_values,
     )
     .await
     .map_err(|err| ProviderError::Protocol(err.to_string()))?;

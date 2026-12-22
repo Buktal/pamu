@@ -10,6 +10,7 @@ use uuid::Uuid;
 use pamu_adapter_support::{
     subagents::{SubagentEntry, SubagentRegistry},
     tools::compact_title,
+    turn::TextTrack,
 };
 use pamu_provider_api::{
     ProviderEvent, SubagentItemDelta, SubagentItemKind, SubagentOrigin, SubagentStatus,
@@ -19,11 +20,13 @@ use pamu_provider_api::{
 use crate::events;
 
 const MAX_TRACKED_CHILD_TOOLS: usize = 256;
+const MAX_TRACKED_CHILD_TEXT_BLOCKS: usize = 256;
 
 /// OpenCode-specific extra bookkeeping stored inside each [`SubagentEntry`].
 #[derive(Default)]
 struct OpenCodeChildExtra {
     tool_kinds: HashMap<String, ToolKind>,
+    text_blocks: HashMap<String, TextTrack>,
 }
 
 type TrackedChildSession = SubagentEntry<OpenCodeChildExtra>;
@@ -159,7 +162,7 @@ impl OpenCodeSubagentTracker {
             }
             "session.text.delta" | "session.text.ended" => push_opencode_child_text_delta(
                 turn_id,
-                &entry.native_subagent_id,
+                entry,
                 kind == "session.text.delta",
                 "text",
                 SubagentItemKind::AssistantText,
@@ -169,7 +172,7 @@ impl OpenCodeSubagentTracker {
             "session.reasoning.delta" | "session.reasoning.ended" => {
                 push_opencode_child_text_delta(
                     turn_id,
-                    &entry.native_subagent_id,
+                    entry,
                     kind == "session.reasoning.delta",
                     "reasoning",
                     SubagentItemKind::Reasoning,
@@ -224,10 +227,12 @@ fn child_block_key(data: &Value, fallback_prefix: &str) -> String {
     format!("{message_id}:{block_id}")
 }
 
-/// Emits one text or reasoning `SubagentItemDelta` for a child OpenCode SSE frame.
+/// Emits one text or reasoning `SubagentItemDelta` for a child OpenCode SSE frame, reconciling
+/// non-delta terminal events (`session.text.ended` / `session.reasoning.ended`) against prior deltas
+/// so single-shot terminal text is never dropped and streamed text is never duplicated.
 fn push_opencode_child_text_delta(
     turn_id: Uuid,
-    child_session_id: &str,
+    entry: &mut TrackedChildSession,
     is_delta: bool,
     prefix: &str,
     kind: SubagentItemKind,
@@ -235,19 +240,36 @@ fn push_opencode_child_text_delta(
     out: &mut Vec<ProviderEvent>,
 ) {
     let field = if is_delta { "delta" } else { "text" };
-    let text = data[field].as_str().filter(|s| !s.is_empty());
-    if text.is_some() || !is_delta {
+    let item_id = child_block_key(data, prefix);
+    let raw_text = data[field].as_str().filter(|s| !s.is_empty());
+    let text_delta = match raw_text {
+        Some(text) => {
+            if !entry.extra.text_blocks.contains_key(&item_id)
+                && entry.extra.text_blocks.len() >= MAX_TRACKED_CHILD_TEXT_BLOCKS
+            {
+                entry.extra.text_blocks.clear();
+            }
+            let track = entry.extra.text_blocks.entry(item_id.clone()).or_default();
+            let addition = track.reconcile(text, is_delta);
+            (!addition.is_empty()).then(|| addition.to_string())
+        }
+        None => None,
+    };
+    if !is_delta {
+        entry.extra.text_blocks.remove(&item_id);
+    }
+    if text_delta.is_some() || !is_delta {
         out.push(ProviderEvent::SubagentItemDelta {
             turn_id,
             delta: SubagentItemDelta {
-                native_subagent_id: child_session_id.to_string(),
-                item_id: child_block_key(data, prefix),
+                native_subagent_id: entry.native_subagent_id.clone(),
+                item_id,
                 kind,
                 title: None,
                 tool_name: None,
                 tool_kind: None,
                 status: None,
-                text_delta: is_delta.then(|| text.map(ToOwned::to_owned)).flatten(),
+                text_delta,
                 input_preview: None,
                 output_delta: None,
                 error: None,

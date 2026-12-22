@@ -17,8 +17,8 @@ use ts_rs::TS;
 use crate::{CONTRACTS_FILE, PermissionMode, ProviderCapabilities};
 
 pub use configs::{
-    AcpInstanceConfig, AntigravityInstanceConfig, ClaudeInstanceConfig, CodexInstanceConfig,
-    OpenCodeInstanceConfig, PiInstanceConfig, ProviderDriverConfig,
+    AcpInstanceConfig, AntigravityAuthEvent, AntigravityInstanceConfig, ClaudeInstanceConfig,
+    CodexInstanceConfig, OpenCodeInstanceConfig, PiInstanceConfig, ProviderDriverConfig,
 };
 pub use patch::{
     AcpRegistryLaunchHint, CreateProviderInstanceInput, InstanceResolveError, ProviderEnvVarEntry,

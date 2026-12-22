@@ -553,16 +553,19 @@ async fn send_config_option_switch(
     }
 }
 
-/// Builds ACP `HttpHeader` entries combining custom headers with an optional Bearer token.
+/// Builds ACP `HttpHeader` entries combining custom headers with an optional Bearer token,
+/// stripping any case-insensitive custom `Authorization` header when Bearer auth is active.
 fn build_acp_http_headers(
     headers: &[(String, String)],
     bearer_token: Option<&str>,
 ) -> Vec<HttpHeader> {
+    let token = bearer_token.filter(|t| !t.is_empty());
     let mut out: Vec<HttpHeader> = headers
         .iter()
+        .filter(|(k, _)| !(token.is_some() && k.eq_ignore_ascii_case("authorization")))
         .map(|(k, v)| HttpHeader::new(k.clone(), v.clone()))
         .collect();
-    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+    if let Some(token) = token {
         out.push(HttpHeader::new("Authorization", format!("Bearer {token}")));
     }
     out

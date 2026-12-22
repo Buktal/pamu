@@ -17,24 +17,20 @@ mod turn;
 mod tests;
 
 use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{LazyLock, Mutex},
 };
-
-use uuid::Uuid;
 
 use pamu_adapter_support::{
     failure::CliProbeError, session as support_session, stdio::JsonProcess,
 };
-use pamu_platform::{paths as platform_paths, process};
+use pamu_platform::{fs_atomic, paths as platform_paths, process};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverKind,
     ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
-    ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext,
+    ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext, util::sha256_hex,
 };
 
 use self::launch_args::{
@@ -219,36 +215,27 @@ pub(crate) fn build_pi_connect_args(
     args
 }
 
-/// Materializes `extension.js` once per process into a content-hashed temp path using atomic rename.
+/// Materializes `extension.js` into a content-hashed temp path using atomic replacement,
+/// verifying existence on each call and re-materializing if removed or after transient failures.
 pub(crate) fn materialize_extension() -> Result<PathBuf, String> {
-    static MATERIALIZED: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    MATERIALIZED
-        .get_or_init(|| {
-            let mut hasher = DefaultHasher::new();
-            EXTENSION_SOURCE.hash(&mut hasher);
-            let hash = hasher.finish();
-            let dir = std::env::temp_dir();
-            let target = dir.join(format!("pamu-pi-approval-extension-{hash:016x}.js"));
-            if std::fs::read_to_string(&target).is_ok_and(|existing| existing == EXTENSION_SOURCE) {
-                return Ok(target);
-            }
-            let staging = dir.join(format!(
-                "pamu-pi-approval-extension-{hash:016x}-{}.tmp",
-                Uuid::new_v4()
-            ));
-            std::fs::write(&staging, EXTENSION_SOURCE)
-                .map_err(|error| format!("写入 Pi 审批扩展失败：{error}"))?;
-            if let Err(error) = std::fs::rename(&staging, &target) {
-                let _ = std::fs::remove_file(&staging);
-                if !std::fs::read_to_string(&target)
-                    .is_ok_and(|existing| existing == EXTENSION_SOURCE)
-                {
-                    return Err(format!("写入 Pi 审批扩展失败：{error}"));
-                }
-            }
-            Ok(target)
-        })
-        .clone()
+    static MATERIALIZED: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
+    let mut cache = MATERIALIZED
+        .lock()
+        .expect("pi extension cache mutex poisoned");
+    if let Some(ref cached) = *cache
+        && std::fs::metadata(cached)
+            .is_ok_and(|meta| meta.is_file() && meta.len() == EXTENSION_SOURCE.len() as u64)
+    {
+        return Ok(cached.clone());
+    }
+    let digest = &sha256_hex(EXTENSION_SOURCE.as_bytes())[..16];
+    let target = std::env::temp_dir().join(format!("pamu-pi-approval-extension-{digest}.js"));
+    if !std::fs::read_to_string(&target).is_ok_and(|existing| existing == EXTENSION_SOURCE) {
+        fs_atomic::write_bytes_atomic(&target, EXTENSION_SOURCE.as_bytes())
+            .map_err(|error| format!("写入 Pi 审批扩展失败：{error}"))?;
+    }
+    *cache = Some(target.clone());
+    Ok(target)
 }
 
 /// Resolves the Pi CLI executable from `PiInstanceConfig.binary_path`, `spec.executable_path`,

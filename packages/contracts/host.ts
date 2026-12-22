@@ -42,12 +42,6 @@ export type AcpRegistryUvxDist = { package: string, version?: string | null, arg
 export type AcpTerminalAuthCommand = { instanceId: string, methodId: string, command: string, args: Array<string>, displayCommand: string, };
 
 /**
- * Tagged JSON event payload streamed over `pamu://antigravity-auth-event` to the desktop UI.
- * Exported to TypeScript as `AntigravityAuthEvent` to match existing renderer event consumers.
- */
-export type AntigravityAuthEvent = { "type": "started", instanceId: string, } | { "type": "authUrl", instanceId: string, url: string, } | { "type": "hint", instanceId: string, code: string, message: string, } | { "type": "completed", instanceId: string, auth: ProviderAuthStatus, } | { "type": "cancelled", instanceId: string, } | { "type": "failed", instanceId: string, reason: string, };
-
-/**
  * Immediate response returned when an in-app Antigravity login flow is accepted and spawned.
  * Signals which provider instance started authentication.
  */

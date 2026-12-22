@@ -468,7 +468,6 @@ fn export_host_types(cfg: &Config) -> BTreeSet<String> {
         AcpRegistryNpxDist,
         AcpRegistryUvxDist,
         AcpTerminalAuthCommand,
-        AntigravityAuthEventPayload,
         AntigravityLoginStartResult,
         BuiltinDriver,
         CliCommandGuidance,

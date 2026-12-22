@@ -14,9 +14,7 @@ use std::{
 use pamu_adapters::antigravity::{
     self, AntigravityAuthController, AntigravityAuthEvent, AntigravityLoginTimeouts,
 };
-pub use pamu_agent_runtime::host_contracts::{
-    ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, AntigravityLoginStartResult,
-};
+pub use pamu_agent_runtime::host_contracts::{ANTIGRAVITY_AUTH_EVENT, AntigravityLoginStartResult};
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
     diagnostics::stage,
@@ -110,42 +108,6 @@ impl AntigravityAuthManager {
     }
 }
 
-/// Converts an adapter-level Antigravity OAuth lifecycle event into the IPC wire payload.
-pub(super) fn map_antigravity_auth_event(
-    event: AntigravityAuthEvent,
-) -> AntigravityAuthEventPayload {
-    match event {
-        AntigravityAuthEvent::Started { instance_id } => {
-            AntigravityAuthEventPayload::Started { instance_id }
-        }
-        AntigravityAuthEvent::AuthUrl { instance_id, url } => {
-            AntigravityAuthEventPayload::AuthUrl { instance_id, url }
-        }
-        AntigravityAuthEvent::Hint {
-            instance_id,
-            code,
-            message,
-        } => AntigravityAuthEventPayload::Hint {
-            instance_id,
-            code,
-            message,
-        },
-        AntigravityAuthEvent::Completed { instance_id, auth } => {
-            AntigravityAuthEventPayload::Completed { instance_id, auth }
-        }
-        AntigravityAuthEvent::Cancelled { instance_id } => {
-            AntigravityAuthEventPayload::Cancelled { instance_id }
-        }
-        AntigravityAuthEvent::Failed {
-            instance_id,
-            reason,
-        } => AntigravityAuthEventPayload::Failed {
-            instance_id,
-            reason,
-        },
-    }
-}
-
 /// Hydrates and validates that `instance_id` refers to a configured Google Antigravity instance.
 pub(super) fn resolve_antigravity_launch(
     resolver: &dyn ProviderInstanceResolver,
@@ -215,8 +177,7 @@ pub async fn antigravity_start_login(
                     ..
                 }
             );
-            let payload = map_antigravity_auth_event(event);
-            let _ = app.emit_to(MAIN_WINDOW, ANTIGRAVITY_AUTH_EVENT, &payload);
+            let _ = app.emit_to(MAIN_WINDOW, ANTIGRAVITY_AUTH_EVENT, &event);
             if completed_authed {
                 let seq = refresh_manager
                     .next_refresh_seq

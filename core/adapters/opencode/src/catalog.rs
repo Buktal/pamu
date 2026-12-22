@@ -16,7 +16,7 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    http::{self, Endpoint},
+    http::Endpoint,
     local_server::{self, LocalServers},
 };
 
@@ -32,19 +32,10 @@ pub(crate) async fn run_list_catalog(
     workspace: PathBuf,
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
-    let (api, _owned_server) = if let Some(url) = http::effective_server_url(&launch.spec) {
-        let api = Endpoint::external(url, launch.runtime.server_password.as_deref())
-            .map_err(ProviderError::InvalidServerUrl)?;
-        api.probe_v2_version()
+    let (api, _owned_server) =
+        local_server::acquire_auxiliary_endpoint(servers, &workspace, &launch)
             .await
             .map_err(|error| ProviderError::ConnectionFailed(error.message))?;
-        (api, None)
-    } else {
-        let server = local_server::acquire_local_server(servers, &launch, &workspace, "", false)
-            .await
-            .map_err(|error| ProviderError::ConnectionFailed(error.message))?;
-        (server.endpoint.clone(), Some(server))
-    };
 
     let directory = workspace.to_str().filter(|dir| !dir.trim().is_empty());
     let query: Vec<(&str, &str)> = directory

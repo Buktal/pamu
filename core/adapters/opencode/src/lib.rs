@@ -20,6 +20,7 @@ mod tests;
 
 use std::{path::PathBuf, sync::Arc};
 
+use local_server::LocalServers;
 use pamu_adapter_support::session as support_session;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
@@ -28,19 +29,13 @@ use pamu_provider_api::{
     ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
     SessionContext, WorkspaceBinding,
 };
-use tokio::sync::Mutex;
-
-use local_server::LocalServers;
-use session::mcp::RemoteMcpRegistryState;
+pub(crate) use session::mcp::RemoteMcpRegistry;
 
 /// Per-image inline byte cap advertised by OpenCode 2.x (10 MiB).
 pub(crate) const OPENCODE_MAX_INLINE_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Cumulative per-turn inline image byte cap advertised by OpenCode 2.x (20 MiB).
 pub(crate) const OPENCODE_MAX_INLINE_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
-
-/// Tracks external MCP server names previously registered by Pamu against each remote origin URL.
-pub(crate) type RemoteMcpRegistry = Mutex<RemoteMcpRegistryState>;
 
 /// Protocol adapter exclusively targeting OpenCode 2.x over native HTTP and SSE.
 #[derive(Default)]
@@ -93,7 +88,11 @@ impl ProviderAdapter for OpenCodeAdapter {
     fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {
             let result = if let Some(url) = http::effective_server_url(&launch.spec) {
-                match http::Endpoint::external(url, launch.runtime.server_password.as_deref()) {
+                match http::Endpoint::external(
+                    url,
+                    launch.runtime.server_password.as_deref(),
+                    &launch.runtime.secret_values,
+                ) {
                     Ok(endpoint) => match endpoint.probe_v2_version().await {
                         Ok(version) => {
                             let auth = endpoint.probe_auth_status().await;

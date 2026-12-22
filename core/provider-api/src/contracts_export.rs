@@ -14,8 +14,8 @@ use ts_rs::{Config, TS};
 
 use crate::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpDistributionKind, AcpInstanceConfig, AcpSourceKind,
-    AntigravityAuthMethod, AntigravityInstanceConfig, CONTRACTS_FILE, ClaudeInstanceConfig,
-    CodexInstanceConfig, CompactionTrigger, ContextUsage, CostConfidence,
+    AntigravityAuthEvent, AntigravityAuthMethod, AntigravityInstanceConfig, CONTRACTS_FILE,
+    ClaudeInstanceConfig, CodexInstanceConfig, CompactionTrigger, ContextUsage, CostConfidence,
     CreateExternalMcpServerInput, CreateProviderInstanceInput, ExecutionPlan,
     ExternalMcpAuthConfig, ExternalMcpAuthPatch, ExternalMcpHeaderEntry, ExternalMcpHeaderPatch,
     ExternalMcpRemoteTransportConfig, ExternalMcpRemoteTransportInput, ExternalMcpServerConfig,
@@ -94,6 +94,7 @@ fn export_bindings() {
         AcpDistributionKind,
         AcpInstanceConfig,
         AcpSourceKind,
+        AntigravityAuthEvent,
         AntigravityAuthMethod,
         AntigravityInstanceConfig,
         ClaudeInstanceConfig,

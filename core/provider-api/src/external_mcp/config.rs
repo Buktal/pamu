@@ -477,12 +477,17 @@ fn validate_remote_transport(
             }
         }
     }
-    if let ExternalMcpAuthConfig::Bearer {
-        token_secret_ref: Some(secret_ref),
-    } = auth
-        && !is_valid_secret_ref(secret_ref)
-    {
-        return Err("Invalid secretRef on bearer auth token".into());
+    if let ExternalMcpAuthConfig::Bearer { token_secret_ref } = auth {
+        if seen_headers.contains("authorization") {
+            return Err(
+                "Bearer auth cannot be combined with a custom Authorization HTTP header".into(),
+            );
+        }
+        if let Some(secret_ref) = token_secret_ref
+            && !is_valid_secret_ref(secret_ref)
+        {
+            return Err("Invalid secretRef on bearer auth token".into());
+        }
     }
     Ok(())
 }

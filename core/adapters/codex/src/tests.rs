@@ -105,7 +105,7 @@ mod home {
             })),
             ..ProviderLaunchSpec::default()
         };
-        let auth_path = resolve_codex_auth_file_path(&with_shadow).unwrap();
+        let auth_path = resolve_codex_auth_file_path(&with_shadow, &[]).unwrap();
         assert_eq!(auth_path, shadow.join("auth.json"));
 
         let fp_absent = fingerprint_auth_file(&auth_path);
@@ -129,6 +129,37 @@ mod home {
         let fp_deleted = fingerprint_auth_file(&auth_path);
         assert!(!fp_deleted.exists);
         assert_ne!(fp_modified, fp_deleted);
+    }
+
+    /// Verifies `resolve_codex_auth_file_path` honors custom instance `CODEX_HOME` env vars
+    /// while preserving `shadowHomePath` > `homePath` > instance `CODEX_HOME` precedence.
+    #[test]
+    fn resolve_codex_auth_file_path_honors_custom_codex_home_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_home = dir.path().join("env-codex-home");
+        let explicit_home = dir.path().join("explicit-home");
+        let spec_default = ProviderLaunchSpec {
+            provider: "codex".into(),
+            ..ProviderLaunchSpec::default()
+        };
+        let env = vec![("codex_home".into(), env_home.to_string_lossy().into_owned())];
+        assert_eq!(
+            resolve_codex_auth_file_path(&spec_default, &env).unwrap(),
+            env_home.join("auth.json")
+        );
+
+        let spec_explicit = ProviderLaunchSpec {
+            provider: "codex".into(),
+            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+                home_path: Some(explicit_home.to_string_lossy().into_owned()),
+                ..CodexInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        };
+        assert_eq!(
+            resolve_codex_auth_file_path(&spec_explicit, &env).unwrap(),
+            explicit_home.join("auth.json")
+        );
     }
 }
 

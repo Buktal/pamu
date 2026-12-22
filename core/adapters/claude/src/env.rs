@@ -50,19 +50,29 @@ pub(crate) fn configured_home_path(launch: &ResolvedProviderLaunch) -> Option<Pa
     }
 }
 
+/// Resolves the effective `CLAUDE_CONFIG_DIR` from typed `home_path`, instance env, or process env.
+pub(crate) fn effective_config_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+    configured_home_path(launch)
+        .or_else(|| {
+            launch
+                .runtime
+                .environment
+                .iter()
+                .rev()
+                .find(|(key, _)| key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR"))
+                .and_then(|(_, value)| process::sanitize_configured_path(Some(Path::new(value))))
+        })
+        .or_else(|| {
+            std::env::var_os("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .and_then(|path| process::sanitize_configured_path(Some(&path)))
+        })
+}
+
 /// Returns a deterministic native session store identity key for a Claude instance based on its
 /// effective `CLAUDE_CONFIG_DIR` (`home_path` or runtime env override or default `~/.claude`).
 pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
-    let dir = configured_home_path(launch).or_else(|| {
-        launch
-            .runtime
-            .environment
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR"))
-            .map(|(_, value)| PathBuf::from(value))
-            .filter(|path| !path.as_os_str().is_empty())
-    });
-    match dir {
+    match effective_config_dir(launch) {
         Some(path) => {
             let normalized = dunce::canonicalize(&path).unwrap_or(path);
             format!("claude:dir:{}", normalized.to_string_lossy())

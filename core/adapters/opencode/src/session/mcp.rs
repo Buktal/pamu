@@ -1,19 +1,23 @@
 //! Native OpenCode 2.x external MCP payload construction, registration error surfacing,
-//! and remote-server MCP state synchronization / isolation notices.
+//! and per-origin serialized remote-server MCP reference counting / isolation notices.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::{
+    collections::{BTreeSet, HashMap, VecDeque},
+    sync::{Arc, Mutex},
+};
 
 use pamu_adapter_support::session;
 use pamu_provider_api::{
     HydratedExternalMcpTransport, MAX_USER_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, ProviderEvent, ProviderNotice, ResolvedExternalMcpServer,
-    SessionContext,
+    SessionContext, redaction::redact_secrets_with_values,
 };
 use reqwest::Method;
 use serde_json::json;
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
-use crate::{RemoteMcpRegistry, http::Endpoint};
+use crate::http::Endpoint;
 
 /// Maximum number of remote server endpoints retained in FIFO order for MCP state reconciliation.
 pub(crate) const MAX_REMOTE_MCP_REGISTRY_ENDPOINTS: usize = 64;
@@ -22,11 +26,14 @@ pub(crate) const MAX_REMOTE_MCP_REGISTRY_ENDPOINTS: usize = 64;
 pub(crate) const MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT: usize =
     MAX_USER_EXTERNAL_MCP_SERVERS + MAX_WORKSPACE_EXTERNAL_MCP_SERVERS;
 
-/// Bounded FIFO registry mapping each remote OpenCode server URL to previously registered MCP names.
+/// Bounded FIFO registry mapping each remote OpenCode server origin to previously registered MCP names,
+/// active per-session leases, and per-origin async reconciliation locks.
 #[derive(Debug, Default)]
 pub(crate) struct RemoteMcpRegistryState {
     order: VecDeque<String>,
     pub(crate) entries: HashMap<String, BTreeSet<String>>,
+    active_sessions: HashMap<String, HashMap<Uuid, BTreeSet<String>>>,
+    origin_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 impl RemoteMcpRegistryState {
@@ -57,9 +64,140 @@ impl RemoteMcpRegistryState {
         }
         self.entries.insert(origin.to_string(), bounded);
     }
+
+    /// Returns the per-origin async mutex serializing remote MCP HTTP mutations for `origin`.
+    fn origin_lock(&mut self, origin: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.origin_locks.retain(|key, lock| {
+            self.entries.contains_key(key)
+                || self.active_sessions.contains_key(key)
+                || Arc::strong_count(lock) > 1
+        });
+        self.origin_locks
+            .entry(origin.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    /// Records `lease_id`'s active configured MCP set on `origin`, merges newly registered names,
+    /// and returns previously tracked names that are unreferenced by every active session on `origin`.
+    fn bind_session_and_diff(
+        &mut self,
+        origin: &str,
+        lease_id: Uuid,
+        configured: &BTreeSet<String>,
+        registered: &BTreeSet<String>,
+    ) -> Vec<String> {
+        let previous = self.tracked_for(origin);
+        self.active_sessions
+            .entry(origin.to_string())
+            .or_default()
+            .insert(lease_id, configured.clone());
+
+        let mut active_union = BTreeSet::new();
+        if let Some(sessions) = self.active_sessions.get(origin) {
+            for names in sessions.values() {
+                active_union.extend(names.iter().cloned());
+            }
+        }
+
+        let mut merged_known = previous.clone();
+        merged_known.extend(registered.iter().cloned());
+        self.update(origin, merged_known);
+
+        previous.difference(&active_union).cloned().collect()
+    }
+
+    /// Removes successfully disconnected remote MCP server names from tracked state on `origin`.
+    fn record_disconnect_results(
+        &mut self,
+        origin: &str,
+        attempted: &[String],
+        unsynced: &[String],
+    ) {
+        let mut next = self.tracked_for(origin);
+        for name in attempted {
+            if !unsynced.iter().any(|failed| failed == name) {
+                next.remove(name);
+            }
+        }
+        self.update(origin, next);
+    }
+
+    /// Releases an active session lease from `origin` when the session drops.
+    fn release_session(&mut self, origin: &str, lease_id: Uuid) {
+        if let Some(sessions) = self.active_sessions.get_mut(origin) {
+            sessions.remove(&lease_id);
+            if sessions.is_empty() {
+                self.active_sessions.remove(origin);
+            }
+        }
+    }
 }
 
-/// Builds a native OpenCode 2.x `POST /api/mcp` registration payload preserving `server.name`.
+/// Thread-safe remote MCP coordination registry pairing fast synchronous state access with
+/// per-origin async locks so concurrent sessions never drop updates or tear down active peers.
+#[derive(Debug, Default)]
+pub(crate) struct RemoteMcpRegistry {
+    state: Mutex<RemoteMcpRegistryState>,
+}
+
+impl RemoteMcpRegistry {
+    /// Returns the per-origin async lock serializing HTTP registration and disconnect calls.
+    fn origin_lock(&self, origin: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.state
+            .lock()
+            .expect("opencode remote MCP registry poisoned")
+            .origin_lock(origin)
+    }
+
+    /// Binds `lease_id` to `configured` on `origin` and returns unreferenced names eligible for disconnect.
+    fn bind_session_and_diff(
+        &self,
+        origin: &str,
+        lease_id: Uuid,
+        configured: &BTreeSet<String>,
+        registered: &BTreeSet<String>,
+    ) -> Vec<String> {
+        self.state
+            .lock()
+            .expect("opencode remote MCP registry poisoned")
+            .bind_session_and_diff(origin, lease_id, configured, registered)
+    }
+
+    /// Commits disconnect outcomes into bounded tracked state for `origin`.
+    fn record_disconnect_results(&self, origin: &str, attempted: &[String], unsynced: &[String]) {
+        self.state
+            .lock()
+            .expect("opencode remote MCP registry poisoned")
+            .record_disconnect_results(origin, attempted, unsynced);
+    }
+
+    /// Releases a session lease from `origin`.
+    fn release_session(&self, origin: &str, lease_id: Uuid) {
+        self.state
+            .lock()
+            .expect("opencode remote MCP registry poisoned")
+            .release_session(origin, lease_id);
+    }
+}
+
+/// RAII lease keeping a remote session's configured MCP server names pinned in `RemoteMcpRegistry`
+/// until the session disconnects or is dropped.
+pub(crate) struct RemoteMcpLease {
+    registry: Arc<RemoteMcpRegistry>,
+    origin: String,
+    lease_id: Uuid,
+}
+
+impl Drop for RemoteMcpLease {
+    /// Automatically unregisters this session's active MCP ownership when the session exits.
+    fn drop(&mut self) {
+        self.registry.release_session(&self.origin, self.lease_id);
+    }
+}
+
+/// Builds a native OpenCode 2.x `POST /api/mcp` registration payload preserving `server.name`
+/// and stripping case-insensitive duplicate `Authorization` headers when Bearer auth is active.
 pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> serde_json::Value {
     match &server.transport {
         HydratedExternalMcpTransport::Stdio {
@@ -90,12 +228,14 @@ pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> 
             config.insert("type".into(), json!("remote"));
             config.insert("url".into(), json!(remote.url));
             config.insert("enabled".into(), json!(true));
+            let token = remote.bearer_token.as_deref().filter(|t| !t.is_empty());
             let mut header_map: serde_json::Map<String, serde_json::Value> = remote
                 .headers
                 .iter()
+                .filter(|(k, _)| !(token.is_some() && k.eq_ignore_ascii_case("authorization")))
                 .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
                 .collect();
-            if let Some(token) = remote.bearer_token.as_deref().filter(|t| !t.is_empty()) {
+            if let Some(token) = token {
                 header_map.insert(
                     "Authorization".into(),
                     serde_json::Value::String(format!("Bearer {token}")),
@@ -112,14 +252,34 @@ pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> 
     }
 }
 
-/// Registers configured external MCP servers, reconciles previously attached servers on remote
-/// endpoints, and emits structured notices on failures or remote cross-session MCP sharing.
-pub(super) async fn sync_external_mcp_servers(
+/// Collects all endpoint, launch, and external MCP secret values for redacting logs and error notices.
+fn collect_mcp_secrets(api: &Endpoint, context: &SessionContext) -> Vec<String> {
+    let mut secrets: Vec<String> = api.secret_values().to_vec();
+    secrets.extend(context.launch.runtime.secret_values.iter().cloned());
+    for server in &context.workspace_trust.external_mcp_servers {
+        secrets.extend(server.secret_values.iter().cloned());
+    }
+    secrets
+}
+
+/// Registers configured external MCP servers, reconciles unreferenced servers on remote endpoints
+/// under a per-origin lock, and returns an RAII lease pinning this session's remote MCP ownership.
+pub(crate) async fn sync_external_mcp_servers(
     api: &Endpoint,
     context: &SessionContext,
     events: &mpsc::Sender<ProviderEvent>,
-    remote_mcp_registry: &RemoteMcpRegistry,
-) -> Result<(), String> {
+    remote_mcp_registry: &Arc<RemoteMcpRegistry>,
+) -> Result<Option<RemoteMcpLease>, String> {
+    let secrets = collect_mcp_secrets(api, context);
+    let origin = api.sanitized_origin();
+    let origin_lock = api
+        .is_external
+        .then(|| remote_mcp_registry.origin_lock(&origin));
+    let _origin_guard = match origin_lock.as_ref() {
+        Some(lock) => Some(lock.lock().await),
+        None => None,
+    };
+
     let mut configured_names = BTreeSet::new();
     let mut registered_names = BTreeSet::new();
     for mcp_server in &context.workspace_trust.external_mcp_servers {
@@ -129,7 +289,8 @@ pub(super) async fn sync_external_mcp_servers(
             Ok(_) => {
                 registered_names.insert(mcp_server.name.clone());
             }
-            Err(detail) => {
+            Err(raw_detail) => {
+                let detail = redact_secrets_with_values(&raw_detail, &secrets);
                 log::warn!(
                     "Failed to register OpenCode external MCP server '{}': {detail}",
                     mcp_server.name
@@ -150,56 +311,77 @@ pub(super) async fn sync_external_mcp_servers(
         }
     }
 
-    if api.is_external {
-        sync_remote_mcp_state(
+    if !api.is_external {
+        return Ok(None);
+    }
+
+    let lease = sync_remote_mcp_state(
+        RemoteMcpSyncContext {
             api,
+            origin: &origin,
             context,
             events,
-            remote_mcp_registry,
-            &configured_names,
-            registered_names,
-        )
-        .await?;
-    }
-    Ok(())
+            registry: remote_mcp_registry,
+            secrets: &secrets,
+        },
+        &configured_names,
+        &registered_names,
+    )
+    .await?;
+    Ok(Some(lease))
 }
 
-/// Disconnects previously attached remote MCP servers no longer configured on this session,
-/// updates bounded endpoint tracking, and surfaces shared remote MCP isolation notices.
+/// Borrowed transport, session, and registry handles needed to reconcile remote MCP servers.
+struct RemoteMcpSyncContext<'a> {
+    api: &'a Endpoint,
+    origin: &'a str,
+    context: &'a SessionContext,
+    events: &'a mpsc::Sender<ProviderEvent>,
+    registry: &'a Arc<RemoteMcpRegistry>,
+    secrets: &'a [String],
+}
+
+/// Pins this session's remote MCP ownership, disconnects only servers unreferenced by every active
+/// session on `origin`, updates bounded tracking, and emits shared remote MCP isolation notices.
 async fn sync_remote_mcp_state(
-    api: &Endpoint,
-    context: &SessionContext,
-    events: &mpsc::Sender<ProviderEvent>,
-    remote_mcp_registry: &RemoteMcpRegistry,
+    ctx: RemoteMcpSyncContext<'_>,
     configured_names: &BTreeSet<String>,
-    registered_names: BTreeSet<String>,
-) -> Result<(), String> {
-    let origin = api.sanitized_origin();
-    let previous = {
-        let guard = remote_mcp_registry.lock().await;
-        guard.tracked_for(&origin)
+    registered_names: &BTreeSet<String>,
+) -> Result<RemoteMcpLease, String> {
+    let lease_id = Uuid::new_v4();
+    let removed_names = ctx.registry.bind_session_and_diff(
+        ctx.origin,
+        lease_id,
+        configured_names,
+        registered_names,
+    );
+    let lease = RemoteMcpLease {
+        registry: Arc::clone(ctx.registry),
+        origin: ctx.origin.to_string(),
+        lease_id,
     };
-    let removed_names: Vec<String> = previous.difference(configured_names).cloned().collect();
+
     let mut unsynced_servers = Vec::new();
     for removed in &removed_names {
-        if let Err(err) = api
+        if let Err(err) = ctx
+            .api
             .call(Method::POST, &["api", "mcp", removed, "disconnect"], None)
             .await
         {
+            let scrubbed = redact_secrets_with_values(&err, ctx.secrets);
             log::warn!(
-                "Failed to disconnect disabled remote OpenCode MCP server '{removed}' on {origin}: {err}"
+                "Failed to disconnect disabled remote OpenCode MCP server '{removed}' on {}: {scrubbed}",
+                ctx.origin
             );
             unsynced_servers.push(removed.clone());
         }
     }
-    {
-        let mut next_tracked = registered_names;
-        next_tracked.extend(unsynced_servers.iter().cloned());
-        let mut guard = remote_mcp_registry.lock().await;
-        guard.update(&origin, next_tracked);
-    }
-    if !context.workspace_trust.external_mcp_servers.is_empty()
-        || !context
+    ctx.registry
+        .record_disconnect_results(ctx.origin, &removed_names, &unsynced_servers);
+
+    if !ctx.context.workspace_trust.external_mcp_servers.is_empty()
+        || !ctx
+            .context
             .workspace_trust
             .disabled_workspace_mcp_names
             .is_empty()
@@ -207,17 +389,17 @@ async fn sync_remote_mcp_state(
         || !unsynced_servers.is_empty()
     {
         session::emit(
-            events,
+            ctx.events,
             "OpenCode",
             ProviderEvent::Notice {
                 turn_id: None,
                 notice: ProviderNotice::RemoteMcpIsolationNotice {
-                    server_url: origin,
+                    server_url: ctx.origin.to_string(),
                     unsynced_servers,
                 },
             },
         )
         .await?;
     }
-    Ok(())
+    Ok(lease)
 }

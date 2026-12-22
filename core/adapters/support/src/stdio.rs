@@ -19,7 +19,10 @@ use tokio::{
     sync::watch,
     time::timeout,
 };
-use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
+use tokio_util::{
+    bytes::BytesMut,
+    codec::{Decoder, FramedRead, LinesCodec, LinesCodecError},
+};
 
 /// Spawns a line-protocol subprocess under verified process-tree ownership and splits out its
 /// piped stdio handles along with a 4 KiB redacted stderr ring collector.
@@ -120,6 +123,72 @@ impl<R: AsyncRead + Unpin> BoundedLineReader<R> {
             }
             Some(Err(LinesCodecError::Io(error))) => Err(BoundedLineError::Io(error)),
         }
+    }
+}
+
+/// `LinesCodec` wrapper that discards lines exceeding `max_bytes` inside `Decoder::decode` so
+/// `FramedRead` never transitions into its post-error paused state and continues draining the pipe.
+struct SkippingLinesCodec {
+    inner: LinesCodec,
+    max_bytes: usize,
+}
+
+impl SkippingLinesCodec {
+    /// Creates a skipping codec capped at `max_bytes` payload bytes (excluding `\r\n`).
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            inner: LinesCodec::new_with_max_length(max_bytes.saturating_add(1)),
+            max_bytes,
+        }
+    }
+}
+
+impl Decoder for SkippingLinesCodec {
+    type Item = String;
+    type Error = io::Error;
+
+    /// Decodes the next line within `max_bytes`, discarding oversized lines up to the next `\n`.
+    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
+        loop {
+            match self.inner.decode(src) {
+                Ok(Some(line)) if line.len() > self.max_bytes => continue,
+                Ok(other) => return Ok(other),
+                Err(LinesCodecError::MaxLineLengthExceeded) => continue,
+                Err(LinesCodecError::Io(err)) => return Err(err),
+            }
+        }
+    }
+
+    /// Flushes any trailing non-oversized line on EOF, discarding an oversized trailing line cleanly.
+    fn decode_eof(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, Self::Error> {
+        loop {
+            match self.inner.decode_eof(src) {
+                Ok(Some(line)) if line.len() > self.max_bytes => continue,
+                Ok(other) => return Ok(other),
+                Err(LinesCodecError::MaxLineLengthExceeded) => continue,
+                Err(LinesCodecError::Io(err)) => return Err(err),
+            }
+        }
+    }
+}
+
+/// Cancel-safe bounded UTF-8 line reader that skips oversized lines (> `max_bytes`) in place
+/// without stalling or terminating pipe drainage.
+pub struct SkippingLineReader<R> {
+    framed: FramedRead<R, SkippingLinesCodec>,
+}
+
+impl<R: AsyncRead + Unpin> SkippingLineReader<R> {
+    /// Wraps `reader` in a cancel-safe `FramedRead` that discards any single line over `max_bytes`.
+    pub fn new(reader: R, max_bytes: usize) -> Self {
+        Self {
+            framed: FramedRead::new(reader, SkippingLinesCodec::new(max_bytes)),
+        }
+    }
+
+    /// Reads the next non-oversized UTF-8 line, returning `Ok(None)` on clean EOF.
+    pub async fn next_line(&mut self) -> io::Result<Option<String>> {
+        self.framed.next().await.transpose()
     }
 }
 

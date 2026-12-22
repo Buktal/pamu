@@ -653,4 +653,41 @@ mod shared_deep_modules {
                 if update.status == SubagentStatus::Running
         ));
     }
+
+    /// Verifies `TextTrack` and `TurnDriver::push_text` bound retained prefix memory at
+    /// `MAX_TEXT_BLOCK_TRACK_BYTES` (64 KiB) while accurately reconciling cumulative snapshots past the cap.
+    #[test]
+    fn text_track_and_turn_driver_bound_prefix_memory_and_reconcile_past_cap() {
+        use crate::turn::{MAX_TEXT_BLOCK_TRACK_BYTES, TextTrack, TurnDriver};
+
+        let mut track = TextTrack::new();
+        let chunk_a = "a".repeat(40 * 1024);
+        let chunk_b = "b".repeat(40 * 1024);
+        assert_eq!(track.reconcile(&chunk_a, true), chunk_a.as_str());
+        assert_eq!(track.reconcile(&chunk_b, true), chunk_b.as_str());
+        assert_eq!(track.emitted_bytes(), 80 * 1024);
+        assert_eq!(track.prefix().len(), MAX_TEXT_BLOCK_TRACK_BYTES);
+
+        // Cumulative snapshot matching everything emitted so far yields empty diff;
+        // extending past 80 KiB returns only the unseen tail without re-emitting earlier text.
+        let mut cumulative = format!("{chunk_a}{chunk_b}");
+        assert_eq!(track.reconcile(&cumulative, false), "");
+        cumulative.push_str("tail-after-cap");
+        assert_eq!(track.reconcile(&cumulative, false), "tail-after-cap");
+        assert_eq!(track.prefix().len(), MAX_TEXT_BLOCK_TRACK_BYTES);
+
+        // Verify `TurnDriver::push_text` enforces the same dedup semantics end to end.
+        let mut driver = TurnDriver::<()>::new(Uuid::new_v4());
+        assert!(driver.push_text("b0", &chunk_a, true).is_some());
+        assert!(driver.push_text("b0", &chunk_b, true).is_some());
+        assert!(
+            driver
+                .push_text("b0", &format!("{chunk_a}{chunk_b}"), false)
+                .is_none()
+        );
+        assert!(matches!(
+            driver.push_text("b0", &cumulative, false),
+            Some(pamu_provider_api::ProviderEvent::TextDelta { text, .. }) if text == "tail-after-cap"
+        ));
+    }
 }

@@ -58,6 +58,27 @@ fn maps_pi_subagent_tool_events_to_lightweight_card_lifecycle() {
     )));
 }
 
+/// Verifies `materialize_extension` checks file presence on every call and automatically
+/// re-materializes the temp extension file if deleted externally.
+#[test]
+fn materialize_extension_recreates_deleted_temp_file() {
+    let first = crate::materialize_extension().expect("initial materialize must succeed");
+    assert!(
+        first.is_file(),
+        "extension file must exist after first call"
+    );
+
+    std::fs::remove_file(&first).expect("delete materialized temp extension");
+    assert!(!first.exists(), "extension file should be removed");
+
+    let recreated =
+        crate::materialize_extension().expect("second materialize must recover after deletion");
+    assert_eq!(recreated, first);
+    assert!(recreated.is_file(), "recreated extension file must exist");
+    let content = std::fs::read_to_string(&recreated).expect("read recreated extension");
+    assert_eq!(content, crate::EXTENSION_SOURCE);
+}
+
 /// Verifies Pi injects `--no-extensions` before Pamu's own `--extension <approval>` on untrusted
 /// workspaces and omits `--no-extensions` once trusted.
 #[test]

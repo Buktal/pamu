@@ -145,3 +145,36 @@ fn merged_remote_transport_and_header_patch_preserve_flat_wire_format() {
     let roundtrip: ExternalMcpTransportInput = serde_json::from_str(&json).unwrap();
     assert_eq!(roundtrip, input);
 }
+
+/// Verifies `validate_external_mcp_config` rejects combining `Bearer` auth with any ASCII
+/// case-insensitive custom `Authorization` HTTP header to prevent duplicate headers.
+#[test]
+fn validate_remote_transport_rejects_bearer_with_case_insensitive_authorization_header() {
+    for header_name in ["authorization", "Authorization", "AUTHORIZATION"] {
+        let cfg = ExternalMcpServerConfig {
+            id: "remote-dup-auth".into(),
+            name: "Remote Auth".into(),
+            enabled: true,
+            transport: ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: "https://mcp.example.com/rpc".into(),
+                    headers: vec![ExternalMcpHeaderEntry {
+                        name: header_name.into(),
+                        sensitive: false,
+                        value: Some("Basic stale".into()),
+                        secret_ref: None,
+                    }],
+                    auth: ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: Some("sec_token123".into()),
+                    },
+                },
+            ),
+        };
+        let err = validate_external_mcp_config(&cfg)
+            .expect_err("bearer auth with custom authorization header must be rejected");
+        assert!(
+            err.to_ascii_lowercase().contains("authorization"),
+            "unexpected validation error for {header_name}: {err}"
+        );
+    }
+}

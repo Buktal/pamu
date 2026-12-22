@@ -27,6 +27,12 @@ export type AcpInstanceConfig = { source: AcpSourceKind, agentId: string | null,
 export type AcpSourceKind = "local" | "registry";
 
 /**
+ * Live lifecycle event streamed during an in-app Google Antigravity OAuth login session.
+ * Single canonical contract shared by `pamu-adapter-antigravity`, `pamu-agent-runtime`, and desktop IPC.
+ */
+export type AntigravityAuthEvent = { "type": "started", instanceId: string, } | { "type": "authUrl", instanceId: string, url: string, } | { "type": "hint", instanceId: string, code: string, message: string, } | { "type": "completed", instanceId: string, auth: ProviderAuthStatus, } | { "type": "cancelled", instanceId: string, } | { "type": "failed", instanceId: string, reason: string, };
+
+/**
  * Supported authentication methods for Google Antigravity instances.
  */
 export type AntigravityAuthMethod = "oauth-personal" | "oauth-business" | "gemini-api-key" | "agent-platform";

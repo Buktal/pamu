@@ -79,7 +79,12 @@ fn collect_codex_targets(settings: &SettingsStore) -> Vec<(String, PathBuf)> {
                 driver_config: Some(inst.config),
                 ..ProviderLaunchSpec::default()
             };
-            let auth_path = resolve_codex_auth_file_path(&launch_spec)?;
+            let env_pairs: Vec<(String, String)> = inst
+                .environment
+                .into_iter()
+                .filter_map(|entry| Some((entry.name, entry.value?)))
+                .collect();
+            let auth_path = resolve_codex_auth_file_path(&launch_spec, &env_pairs)?;
             Some((inst.id, auth_path))
         })
         .collect()

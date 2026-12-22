@@ -9,8 +9,9 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::stdio::BoundedLineReader;
+use pamu_adapter_support::stdio::SkippingLineReader;
 use pamu_platform::process::{self, ManagedChild};
+pub use pamu_provider_api::AntigravityAuthEvent;
 use pamu_provider_api::{
     AntigravityAuthMethod, ProviderAuthStatus, ProviderDriverConfig, ResolvedProviderLaunch,
     redaction::redact_secrets_with_values,
@@ -23,6 +24,7 @@ use tokio::{
 
 const MAX_OAUTH_CREDENTIAL_BYTES: u64 = 256 * 1024;
 const MAX_LOGIN_LINE_BYTES: usize = 64 * 1024;
+const LOGIN_OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 use crate::{
     discovery::locate_agy,
@@ -92,34 +94,6 @@ impl Default for AntigravityLoginTimeouts {
             connectivity_hint: Duration::from_secs(30),
         }
     }
-}
-
-/// Live lifecycle events emitted during an in-app Antigravity OAuth login session.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AntigravityAuthEvent {
-    Started {
-        instance_id: String,
-    },
-    AuthUrl {
-        instance_id: String,
-        url: String,
-    },
-    Hint {
-        instance_id: String,
-        code: String,
-        message: String,
-    },
-    Completed {
-        instance_id: String,
-        auth: ProviderAuthStatus,
-    },
-    Cancelled {
-        instance_id: String,
-    },
-    Failed {
-        instance_id: String,
-        reason: String,
-    },
 }
 
 /// Inspects pre-session authentication readiness for an Antigravity instance without spawning `agy`.
@@ -428,7 +402,8 @@ enum LoginProcessOutcome {
     TimedOut,
 }
 
-/// Spawns a bounded line-forwarding reader task for a login subprocess stdio pipe.
+/// Spawns a bounded line-forwarding reader task for a login subprocess stdio pipe,
+/// skipping oversized lines (>64 KiB) without stopping pipe drainage.
 fn spawn_login_output_forwarder<R>(pipe: Option<R>, tx: &mpsc::Sender<String>)
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -438,13 +413,42 @@ where
     };
     let sender = tx.clone();
     tokio::spawn(async move {
-        let mut reader = BoundedLineReader::new(stream, MAX_LOGIN_LINE_BYTES);
+        let mut reader = SkippingLineReader::new(stream, MAX_LOGIN_LINE_BYTES);
         while let Ok(Some(line)) = reader.next_line().await {
             if sender.send(line).await.is_err() {
                 break;
             }
         }
     });
+}
+
+/// Processes one stdout/stderr line from `agy acp --login`, emitting validated OAuth URLs or recording
+/// the latest redacted diagnostic line.
+async fn process_login_output_line(
+    line: &str,
+    instance_id: &str,
+    secret_values: &[String],
+    emitted_url: &mut bool,
+    startup_deadline: &mut Option<Instant>,
+    last_error_line: &mut Option<String>,
+    events: &mpsc::Sender<AntigravityAuthEvent>,
+) {
+    if !*emitted_url && let Some(url) = extract_and_validate_oauth_url(line) {
+        *emitted_url = true;
+        *startup_deadline = None;
+        let _ = events
+            .send(AntigravityAuthEvent::AuthUrl {
+                instance_id: instance_id.to_string(),
+                url,
+            })
+            .await;
+        return;
+    }
+    let trimmed = line.trim();
+    if !trimmed.is_empty() {
+        let scrubbed = redact_secrets_with_values(trimmed, secret_values);
+        *last_error_line = Some(scrubbed.chars().take(200).collect());
+    }
 }
 
 /// Emits the final `AntigravityAuthEvent` and cleans up the child tree if cancelled or timed out.
@@ -567,30 +571,18 @@ pub(crate) async fn run_login_task(
             // Guard against busy-spinning once both stdout and stderr pipes close before process exit.
             maybe_line = line_rx.recv(), if lines_open => {
                 match maybe_line {
-                    Some(line) if !emitted_url => {
-                        if let Some(url) = extract_and_validate_oauth_url(&line) {
-                            emitted_url = true;
-                            startup_deadline = None;
-                            let _ = events.send(AntigravityAuthEvent::AuthUrl {
-                                instance_id: instance_id.clone(),
-                                url,
-                            }).await;
-                        } else if !line.trim().is_empty() {
-                            let scrubbed = redact_secrets_with_values(
-                                line.trim(),
-                                &launch.runtime.secret_values,
-                            );
-                            last_error_line = Some(scrubbed.chars().take(200).collect());
-                        }
-                    }
-                    Some(line) if !line.trim().is_empty() => {
-                        let scrubbed = redact_secrets_with_values(
-                            line.trim(),
+                    Some(line) => {
+                        process_login_output_line(
+                            &line,
+                            &instance_id,
                             &launch.runtime.secret_values,
-                        );
-                        last_error_line = Some(scrubbed.chars().take(200).collect());
+                            &mut emitted_url,
+                            &mut startup_deadline,
+                            &mut last_error_line,
+                            &events,
+                        )
+                        .await;
                     }
-                    Some(_) => {}
                     None => lines_open = false,
                 }
             }
@@ -599,6 +591,26 @@ pub(crate) async fn run_login_task(
     };
 
     drop(wait_fut);
+    // Drain any output lines buffered in the stdout/stderr pipes after process exit so short-lived
+    // failures never lose their final diagnostic line to `select!` branch scheduling.
+    if matches!(outcome, LoginProcessOutcome::Exited(_)) && lines_open {
+        let _ = timeout(LOGIN_OUTPUT_DRAIN_TIMEOUT, async {
+            while let Some(line) = line_rx.recv().await {
+                process_login_output_line(
+                    &line,
+                    &instance_id,
+                    &launch.runtime.secret_values,
+                    &mut emitted_url,
+                    &mut startup_deadline,
+                    &mut last_error_line,
+                    &events,
+                )
+                .await;
+            }
+        })
+        .await;
+    }
+
     finalize_login_outcome(
         instance_id,
         &launch,
