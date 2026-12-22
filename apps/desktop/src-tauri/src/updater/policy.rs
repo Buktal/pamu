@@ -10,7 +10,7 @@ use pamu_agent_runtime::{
     DEFAULT_UPDATE_ENDPOINT, format_utc_iso8601_timestamp, redact_secrets, truncate_utf8_head,
     updater::{
         DesktopUpdateDownloadProgress as Progress, DesktopUpdateErrorContext as ErrCtx,
-        DesktopUpdatePackagingKind as Pkg,
+        DesktopUpdatePackagingKind as Pkg, UpdaterMessageCode,
     },
 };
 use tauri::Url;
@@ -33,26 +33,29 @@ pub(crate) fn is_disabled_env_value(raw: Option<&str>) -> bool {
 }
 
 /// Resolves and validates the HTTPS update manifest endpoint from an optional env override.
-pub(crate) fn resolve_endpoint_from_raw(raw: Option<&str>) -> Result<(Url, bool), &'static str> {
+pub(crate) fn resolve_endpoint_from_raw(
+    raw: Option<&str>,
+) -> Result<(Url, bool), UpdaterMessageCode> {
     let Some(trimmed) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        let url = Url::parse(DEFAULT_UPDATE_ENDPOINT).map_err(|_| "更新源地址格式无效")?;
+        let url = Url::parse(DEFAULT_UPDATE_ENDPOINT)
+            .map_err(|_| UpdaterMessageCode::EndpointInvalidUrl)?;
         return Ok((url, false));
     };
-    let url = Url::parse(trimmed).map_err(|_| "更新源地址格式无效")?;
+    let url = Url::parse(trimmed).map_err(|_| UpdaterMessageCode::EndpointInvalidUrl)?;
     validate_https_url(&url)?;
     Ok((url, true))
 }
 
 /// Enforces HTTPS scheme, non-empty host, and zero embedded credentials on update URLs.
-pub(crate) fn validate_https_url(url: &Url) -> Result<(), &'static str> {
+pub(crate) fn validate_https_url(url: &Url) -> Result<(), UpdaterMessageCode> {
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("更新源地址不允许包含内嵌凭据");
+        return Err(UpdaterMessageCode::EndpointEmbeddedCredentials);
     }
     if url.scheme() != "https" {
-        return Err("PAMU_UPDATE_ENDPOINT 仅允许 https:// 地址");
+        return Err(UpdaterMessageCode::EndpointHttpsRequired);
     }
     if url.host().is_none() {
-        return Err("更新源地址格式无效");
+        return Err(UpdaterMessageCode::EndpointInvalidUrl);
     }
     Ok(())
 }
@@ -117,19 +120,22 @@ pub(crate) fn sanitize_updater_error(raw: &str) -> String {
     truncate_utf8_head(&redacted, MAX_UPDATER_ERROR_MESSAGE_BYTES).0
 }
 
-/// Maps `tauri-plugin-updater` download/signature errors into Pamu's structured error context.
+/// Maps `tauri-plugin-updater` download/signature errors into Pamu's structured error context and code.
 pub(crate) fn classify_download_or_verify_error(
     error: tauri_plugin_updater::Error,
-) -> (ErrCtx, String) {
-    let ctx = match error {
+) -> (ErrCtx, UpdaterMessageCode, Option<String>) {
+    let (ctx, code) = match error {
         tauri_plugin_updater::Error::Minisign(_)
         | tauri_plugin_updater::Error::Base64(_)
         | tauri_plugin_updater::Error::SignatureUtf8(_)
         | tauri_plugin_updater::Error::SignedVersionMismatch { .. }
-        | tauri_plugin_updater::Error::MissingSignedVersion => ErrCtx::Verify,
-        _ => ErrCtx::Download,
+        | tauri_plugin_updater::Error::MissingSignedVersion => (
+            ErrCtx::Verify,
+            UpdaterMessageCode::SignatureVerificationFailed,
+        ),
+        _ => (ErrCtx::Download, UpdaterMessageCode::DownloadFailed),
     };
-    (ctx, error.to_string())
+    (ctx, code, Some(error.to_string()))
 }
 
 /// Formats the current wall-clock UTC timestamp in ISO 8601 format for updater state snapshots.

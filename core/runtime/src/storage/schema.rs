@@ -393,9 +393,9 @@ pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), Stor
             |row| row.get(0),
         )?;
         if exists == 0 {
-            return Err(StorageError::InvalidBackup(format!(
-                "数据库缺少必需表（{table}）"
-            )));
+            return Err(StorageError::InvalidBackup(
+                super::BackupValidationErrorKind::MissingBaselineTables,
+            ));
         }
     }
     Ok(())

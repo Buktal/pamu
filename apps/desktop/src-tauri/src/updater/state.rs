@@ -11,6 +11,7 @@ use pamu_agent_runtime::{
     updater::{
         DesktopUpdateDownloadProgress as Progress, DesktopUpdateErrorContext as ErrCtx,
         DesktopUpdatePackagingKind as Pkg, DesktopUpdateState, DesktopUpdateStatus as Status,
+        UpdaterMessageCode,
     },
 };
 use pamu_platform::http::OutboundProxyConfig;
@@ -70,10 +71,10 @@ impl UpdaterData {
         current_version: String,
         packaging: PackagingCapabilities,
         endpoint_overridden: bool,
-        disabled_reason: Option<String>,
+        disabled_code: Option<UpdaterMessageCode>,
         disabled_error_id: Option<String>,
     ) -> Self {
-        let status = if disabled_reason.is_some() {
+        let status = if disabled_code.is_some() {
             Status::Disabled
         } else {
             Status::Idle
@@ -91,7 +92,8 @@ impl UpdaterData {
                 packaging_kind: packaging.kind,
                 checked_at: None,
                 download_progress: None,
-                message: disabled_reason,
+                message_code: disabled_code,
+                message: None,
                 error_context: None,
                 error_id: disabled_error_id,
                 can_retry: false,
@@ -176,7 +178,13 @@ impl UpdaterData {
         self.clear_error(false);
     }
 
-    pub(crate) fn apply_check_failure(&mut self, checked_at: String, msg: String, id: String) {
+    pub(crate) fn apply_check_failure(
+        &mut self,
+        checked_at: String,
+        code: UpdaterMessageCode,
+        msg: Option<String>,
+        id: String,
+    ) {
         self.state.checked_at = Some(checked_at);
         if self.verified.is_some() {
             self.state.status = Status::Downloaded;
@@ -184,7 +192,7 @@ impl UpdaterData {
             return;
         }
         self.state.download_progress = None;
-        self.set_error(Status::Error, ErrCtx::Check, msg, id, true);
+        self.set_error(Status::Error, ErrCtx::Check, code, msg, id, true);
     }
 
     pub(crate) fn apply_download_start(&mut self) {
@@ -212,7 +220,13 @@ impl UpdaterData {
         self.clear_error(true);
     }
 
-    pub(crate) fn apply_download_failure(&mut self, ctx: ErrCtx, msg: String, id: String) {
+    pub(crate) fn apply_download_failure(
+        &mut self,
+        ctx: ErrCtx,
+        code: UpdaterMessageCode,
+        msg: Option<String>,
+        id: String,
+    ) {
         self.verified = None;
         self.state.downloaded_version = None;
         self.state.download_progress = None;
@@ -222,17 +236,22 @@ impl UpdaterData {
         } else {
             Status::Error
         };
-        self.set_error(status, ctx, msg, id, retry);
+        self.set_error(status, ctx, code, msg, id, retry);
     }
 
-    pub(crate) fn apply_install_failure(&mut self, msg: String, id: String) {
+    pub(crate) fn apply_install_failure(
+        &mut self,
+        code: UpdaterMessageCode,
+        msg: Option<String>,
+        id: String,
+    ) {
         let retry = self.verified.is_some() && self.state.downloaded_version.is_some();
         let status = if retry {
             Status::Downloaded
         } else {
             Status::Error
         };
-        self.set_error(status, ErrCtx::Install, msg, id, retry);
+        self.set_error(status, ErrCtx::Install, code, msg, id, retry);
     }
 
     pub(crate) fn verified_bytes_for(&self, version: &str) -> Option<Arc<Vec<u8>>> {
@@ -252,15 +271,25 @@ impl UpdaterData {
     }
 
     pub(crate) fn clear_error(&mut self, can_retry: bool) {
+        self.state.message_code = None;
         self.state.message = None;
         self.state.error_context = None;
         self.state.error_id = None;
         self.state.can_retry = can_retry;
     }
 
-    fn set_error(&mut self, status: Status, ctx: ErrCtx, msg: String, id: String, can_retry: bool) {
+    fn set_error(
+        &mut self,
+        status: Status,
+        ctx: ErrCtx,
+        code: UpdaterMessageCode,
+        msg: Option<String>,
+        id: String,
+        can_retry: bool,
+    ) {
         self.state.status = status;
-        self.state.message = Some(msg);
+        self.state.message_code = Some(code);
+        self.state.message = msg.filter(|s| !s.is_empty());
         self.state.error_context = Some(ctx);
         self.state.error_id = Some(id);
         self.state.can_retry = can_retry;

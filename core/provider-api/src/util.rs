@@ -45,7 +45,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         .collect();
     STANDARD
         .decode(&cleaned)
-        .map_err(|_| "无效的 Base64 编码".to_string())
+        .map_err(|_| "Invalid Base64 encoding".to_string())
 }
 
 /// Formats an arbitrary byte slice as a lowercase hexadecimal string.

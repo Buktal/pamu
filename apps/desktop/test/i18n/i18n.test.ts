@@ -7,6 +7,17 @@
  * via i18next `CustomTypeOptions` in `apps/desktop/ui/i18n/index.ts`.
  */
 import { describe, expect, test } from "bun:test";
+import type {
+  CliGuidanceChannelKind,
+  CliGuidanceTemplateKind,
+  CommandFailureCode,
+  UpdaterMessageCode,
+} from "@pamu/contracts";
+import {
+  getCliGuidanceChannelKey,
+  getCliGuidanceTemplateKey,
+} from "@/features/providers/cliGuidanceFormat";
+import { getUpdaterMessageCodeKey } from "@/features/settings/updater/updaterFormat";
 import i18n, {
   DOMAIN_LOCALE_BUNDLES,
   isTranslationKey,
@@ -183,5 +194,104 @@ describe("i18n domain locality, parity, and terminology", () => {
     expect(resolveLocale("system", "de-DE")).toBe("en-US");
     expect(resolveLocale("system", "")).toBe("en-US");
     expect(resolveLocale("system", null)).toBe("en-US");
+  });
+
+  test("renders all structured updater, backup validation, and CLI guidance codes bilingually with zero CJK in en-US", () => {
+    const enBundle = flattenBundle(enRaw);
+    const cjkPattern = /[一-鿿]/;
+
+    const backupCodes: CommandFailureCode[] = [
+      "backup_file_unreadable",
+      "backup_path_not_regular_file",
+      "backup_file_truncated",
+      "backup_file_too_large",
+      "backup_invalid_magic",
+      "backup_sqlite_open_failed",
+      "backup_incompatible_version",
+      "backup_integrity_check_failed",
+      "backup_missing_baseline_tables",
+    ];
+    for (const code of backupCodes) {
+      const key = `errors.codes.${code}`;
+      expect(isTranslationKey(key)).toBe(true);
+      expect(zhBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(enBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(cjkPattern.test(enBundle[key] ?? "")).toBe(false);
+    }
+
+    const updaterCodes: UpdaterMessageCode[] = [
+      "disabled_by_env",
+      "endpoint_invalid_url",
+      "endpoint_https_required",
+      "endpoint_embedded_credentials",
+      "check_failed",
+      "download_failed",
+      "download_size_exceeded",
+      "download_timeout",
+      "signature_verification_failed",
+      "data_action_in_progress",
+      "version_withdrawn",
+      "version_superseded",
+      "host_exiting",
+      "install_failed",
+      "install_failed_post_settlement",
+    ];
+    for (const code of updaterCodes) {
+      const key = getUpdaterMessageCodeKey(code);
+      expect(zhBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(enBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(cjkPattern.test(enBundle[key] ?? "")).toBe(false);
+    }
+
+    const channelKinds: CliGuidanceChannelKind[] = [
+      "official_power_shell",
+      "official_shell",
+      "cli_self_update",
+      "official_docs",
+      "npm_global",
+      "open_code_cli",
+      "npm_npx",
+      "uv_tool",
+      "official_website",
+    ];
+    for (const kind of channelKinds) {
+      const key = getCliGuidanceChannelKey(kind);
+      expect(zhBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(enBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(cjkPattern.test(enBundle[key] ?? "")).toBe(false);
+    }
+
+    const templateKinds: CliGuidanceTemplateKind[] = [
+      "claude_install_power_shell",
+      "claude_install_shell",
+      "claude_upgrade",
+      "claude_uninstall",
+      "codex_install",
+      "codex_upgrade",
+      "codex_uninstall",
+      "antigravity_install_power_shell",
+      "antigravity_install_shell",
+      "antigravity_uninstall",
+      "open_code_install_power_shell",
+      "open_code_install_shell",
+      "open_code_upgrade",
+      "open_code_uninstall",
+      "pi_install",
+      "pi_upgrade",
+      "pi_uninstall",
+      "registry_npx_install",
+      "registry_npx_upgrade",
+      "registry_npx_uninstall",
+      "registry_uvx_install",
+      "registry_uvx_upgrade",
+      "registry_uvx_uninstall",
+      "registry_binary_website",
+    ];
+    for (const kind of templateKinds) {
+      const key = getCliGuidanceTemplateKey(kind);
+      expect(zhBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(enBundle[key]?.trim().length).toBeGreaterThan(0);
+      expect(cjkPattern.test(enBundle[key] ?? "")).toBe(false);
+    }
   });
 });

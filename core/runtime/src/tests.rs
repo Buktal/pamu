@@ -191,7 +191,13 @@ fn sqlite_full_errors_remain_structured_without_a_global_pause_claim() {
         rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
     let error = RuntimeError::from(sqlite_error);
     assert_eq!(error.code(), CommandFailureCode::DiskFull);
-    assert_eq!(error.summary(), "磁盘可用空间不足，请释放磁盘空间后重试",);
+    assert_eq!(error.summary(), "Insufficient disk space");
+    assert!(
+        !error
+            .summary()
+            .chars()
+            .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+    );
 }
 
 /// Verifies runtime core provider, instance, thread, and turn errors map to their stable codes.

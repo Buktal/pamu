@@ -7,7 +7,8 @@ use std::{collections::BTreeMap, env, fs};
 
 use pamu_agent_runtime::host_contracts::{
     AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist,
-    BuiltinDriver, CliGuidanceAction, MarketplaceVersionState,
+    BuiltinDriver, CliGuidanceAction, CliGuidanceChannelKind, CliGuidanceTemplateKind,
+    MarketplaceVersionState,
 };
 use pamu_provider_api::AcpDistributionKind;
 use tempfile::tempdir;
@@ -150,12 +151,27 @@ fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
                 "{driver:?} upgrade command missing on {platform:?}"
             );
         }
+        let (desc, _) = super::guidance::builtin_marketplace_metadata(driver);
+        assert!(
+            !desc
+                .chars()
+                .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+            "builtin marketplace description must not hardcode CJK prose: {desc}"
+        );
     }
 
     let opencode_upgrade = build_builtin_guidance(
         BuiltinDriver::OpenCode,
         CliGuidanceAction::Upgrade,
         TargetPlatform::Linux,
+    );
+    assert_eq!(
+        opencode_upgrade.channel_kind,
+        CliGuidanceChannelKind::OpenCodeCli
+    );
+    assert_eq!(
+        opencode_upgrade.template_kind,
+        CliGuidanceTemplateKind::OpenCodeUpgrade
     );
     assert_eq!(
         opencode_upgrade.command.as_deref(),
@@ -166,6 +182,14 @@ fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
         BuiltinDriver::Antigravity,
         CliGuidanceAction::Uninstall,
         TargetPlatform::Windows,
+    );
+    assert_eq!(
+        agy_uninstall.channel_kind,
+        CliGuidanceChannelKind::OfficialDocs
+    );
+    assert_eq!(
+        agy_uninstall.template_kind,
+        CliGuidanceTemplateKind::AntigravityUninstall
     );
     assert!(agy_uninstall.command.is_none());
     assert!(agy_uninstall.docs_url.is_some());
@@ -189,6 +213,12 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
     );
     assert!(registry_has_cli_command(&npx_entry));
     let npx_install = build_registry_guidance(&npx_entry, CliGuidanceAction::Install);
+    assert_eq!(npx_install.channel_kind, CliGuidanceChannelKind::NpmNpx);
+    assert_eq!(
+        npx_install.template_kind,
+        CliGuidanceTemplateKind::RegistryNpxInstall
+    );
+    assert_eq!(npx_install.prerequisite_tool.as_deref(), Some("npm"));
     assert_eq!(
         npx_install.command.as_deref(),
         Some("npm install -g @block/goose-acp")
@@ -209,6 +239,12 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
     );
     assert!(registry_has_cli_command(&uvx_entry));
     let uvx_upgrade = build_registry_guidance(&uvx_entry, CliGuidanceAction::Upgrade);
+    assert_eq!(uvx_upgrade.channel_kind, CliGuidanceChannelKind::UvTool);
+    assert_eq!(
+        uvx_upgrade.template_kind,
+        CliGuidanceTemplateKind::RegistryUvxUpgrade
+    );
+    assert_eq!(uvx_upgrade.prerequisite_tool.as_deref(), Some("uv"));
     assert_eq!(
         uvx_upgrade.command.as_deref(),
         Some("uv tool upgrade aider-acp")
@@ -229,6 +265,14 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
     );
     assert!(!registry_has_cli_command(&binary_entry));
     let bin_install = build_registry_guidance(&binary_entry, CliGuidanceAction::Install);
+    assert_eq!(
+        bin_install.channel_kind,
+        CliGuidanceChannelKind::OfficialWebsite
+    );
+    assert_eq!(
+        bin_install.template_kind,
+        CliGuidanceTemplateKind::RegistryBinaryWebsite
+    );
     assert!(bin_install.command.is_none());
     assert_eq!(
         bin_install.docs_url.as_deref(),

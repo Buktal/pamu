@@ -29,6 +29,31 @@ pub const MAX_RESTORE_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Standard 16-byte SQLite 3 database header magic string.
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
+/// Structured reason a candidate SQLite database restore snapshot failed validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BackupValidationErrorKind {
+    #[error("snapshot file does not exist or cannot be read")]
+    FileUnreadable,
+    #[error("snapshot path is not a regular file")]
+    PathNotRegularFile,
+    #[error("snapshot file is empty or truncated")]
+    FileEmptyOrTruncated,
+    #[error("snapshot file exceeds the 2 GiB restore limit")]
+    FileTooLarge,
+    #[error("snapshot file does not carry a valid SQLite 3 magic header")]
+    InvalidMagic,
+    #[error("snapshot database could not be opened as SQLite")]
+    SqliteOpenFailed,
+    #[error("snapshot schema version could not be read")]
+    SchemaVersionUnreadable,
+    #[error("snapshot schema version does not match the current database baseline")]
+    IncompatibleSchemaVersion,
+    #[error("snapshot SQLite integrity check failed")]
+    IntegrityCheckFailed,
+    #[error("snapshot database is missing required baseline tables")]
+    MissingBaselineTables,
+}
+
 /// Validated metadata extracted from a candidate `.sqlite3` restore file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ValidatedSnapshotInfo {
@@ -126,38 +151,39 @@ fn open_validated_snapshot(
     path: &Path,
 ) -> Result<(Connection, ValidatedSnapshotInfo), StorageError> {
     let meta = fs::metadata(path)
-        .map_err(|_| StorageError::InvalidBackup("指定的快照文件不存在或无法读取".to_string()))?;
+        .map_err(|_| StorageError::InvalidBackup(BackupValidationErrorKind::FileUnreadable))?;
     if !meta.is_file() {
         return Err(StorageError::InvalidBackup(
-            "指定的路径不是有效的快照文件".to_string(),
+            BackupValidationErrorKind::PathNotRegularFile,
         ));
     }
     let size_bytes = meta.len();
     if size_bytes < SQLITE_HEADER_MAGIC.len() as u64 {
         return Err(StorageError::InvalidBackup(
-            "快照文件为空或已截断".to_string(),
+            BackupValidationErrorKind::FileEmptyOrTruncated,
         ));
     }
     if size_bytes > MAX_RESTORE_SNAPSHOT_BYTES {
         return Err(StorageError::InvalidBackup(
-            "快照文件超过 2 GiB 恢复上限".to_string(),
+            BackupValidationErrorKind::FileTooLarge,
         ));
     }
 
     verify_sqlite_magic_header(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)
-        .map_err(|_| StorageError::InvalidBackup("无法以 SQLite 数据库打开该快照".to_string()))?;
+        .map_err(|_| StorageError::InvalidBackup(BackupValidationErrorKind::SqliteOpenFailed))?;
 
     conn.execute_batch("BEGIN DEFERRED;")?;
-    let schema_version = read_schema_version(&conn)
-        .map_err(|_| StorageError::InvalidBackup("无法读取快照的版本号".to_string()))?;
+    let schema_version = read_schema_version(&conn).map_err(|_| {
+        StorageError::InvalidBackup(BackupValidationErrorKind::SchemaVersionUnreadable)
+    })?;
     if schema_version > CURRENT_SCHEMA_VERSION {
         return Err(StorageError::UnsupportedDatabaseVersion);
     }
     if schema_version != CURRENT_SCHEMA_VERSION {
         return Err(StorageError::InvalidBackup(
-            "快照版本与当前数据库基线不一致".to_string(),
+            BackupValidationErrorKind::IncompatibleSchemaVersion,
         ));
     }
 
@@ -165,12 +191,13 @@ fn open_validated_snapshot(
     let page_count: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
     if page_count.saturating_mul(page_size) > MAX_RESTORE_SNAPSHOT_BYTES as i64 {
         return Err(StorageError::InvalidBackup(
-            "快照数据超过 2 GiB 恢复上限".into(),
+            BackupValidationErrorKind::FileTooLarge,
         ));
     }
 
-    verify_connection_integrity(&conn)
-        .map_err(|_| StorageError::InvalidBackup("快照数据库完整性校验失败".to_string()))?;
+    verify_connection_integrity(&conn).map_err(|_| {
+        StorageError::InvalidBackup(BackupValidationErrorKind::IntegrityCheckFailed)
+    })?;
     verify_required_tables(&conn)?;
 
     Ok((
@@ -222,10 +249,10 @@ pub(crate) fn verify_sqlite_magic_header(path: &Path) -> Result<(), StorageError
     let mut file = fs::File::open(path)?;
     let mut header = [0u8; 16];
     file.read_exact(&mut header)
-        .map_err(|_| StorageError::InvalidBackup("快照文件不是有效的 SQLite 数据库".to_string()))?;
+        .map_err(|_| StorageError::InvalidBackup(BackupValidationErrorKind::InvalidMagic))?;
     if &header != SQLITE_HEADER_MAGIC {
         return Err(StorageError::InvalidBackup(
-            "快照文件头部校验失败，不是有效的 SQLite 数据库".to_string(),
+            BackupValidationErrorKind::InvalidMagic,
         ));
     }
     Ok(())
@@ -242,7 +269,7 @@ fn try_create_pre_restore_backup(
         Err(error) => return Err(StorageError::Io(error)),
         Ok(metadata) if !metadata.is_file() => {
             return Err(StorageError::InvalidBackup(
-                "当前数据库路径不是普通文件".into(),
+                BackupValidationErrorKind::PathNotRegularFile,
             ));
         }
         Ok(_) => {}

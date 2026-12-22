@@ -72,6 +72,28 @@ export const updaterLocale = defineLocaleBundle({
       errorContextVerify: "更新包签名校验失败",
       errorContextInstall: "启动更新安装失败",
       errorContextGeneric: "更新操作失败",
+      messageDisabledByEnv: "已通过 PAMU_DISABLE_AUTO_UPDATE 禁用自动更新。",
+      messageEndpointInvalidUrl:
+        "更新源地址格式无效，请检查 PAMU_UPDATE_ENDPOINT 配置。",
+      messageEndpointHttpsRequired:
+        "PAMU_UPDATE_ENDPOINT 仅允许 https:// 地址。",
+      messageEndpointEmbeddedCredentials: "更新源地址不允许包含内嵌凭据。",
+      messageCheckFailed: "检查更新失败，请检查网络连接后重试。",
+      messageDownloadFailed: "下载更新包失败，请检查网络连接后重试。",
+      messageDownloadSizeExceeded:
+        "更新包体积超过 512 MiB 安全上限，已中止下载。",
+      messageDownloadTimeout: "更新包下载超时，请检查网络连接后重试。",
+      messageSignatureVerificationFailed:
+        "更新包 Ed25519 签名校验失败，已拒收该安装包。",
+      messageDataActionInProgress:
+        "正在执行数据库导出、恢复或重置操作，请稍后再安装更新。",
+      messageVersionWithdrawn: "该更新版本已被撤回，已取消安装并清理本地缓存。",
+      messageVersionSuperseded:
+        "检测到更新版本已变更，请重新下载最新版本后再安装。",
+      messageHostExiting: "应用正在退出或安装更新，请稍候。",
+      messageInstallFailed: "启动更新安装程序失败，现有安装未受影响。",
+      messageInstallFailedPostSettlement:
+        "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu。",
       errorFallbackMessage:
         "未改动现有安装。请检查网络连接后重试，或凭下方错误编号排查本地日志。",
       errorIdLabel: "Pamu 错误编号",
@@ -154,6 +176,36 @@ export const updaterLocale = defineLocaleBundle({
       errorContextVerify: "Update signature verification failed",
       errorContextInstall: "Update installation failed",
       errorContextGeneric: "Update action failed",
+      messageDisabledByEnv:
+        "Automatic updates are disabled via PAMU_DISABLE_AUTO_UPDATE.",
+      messageEndpointInvalidUrl:
+        "The update endpoint URL is invalid. Check PAMU_UPDATE_ENDPOINT.",
+      messageEndpointHttpsRequired:
+        "PAMU_UPDATE_ENDPOINT must use an https:// URL.",
+      messageEndpointEmbeddedCredentials:
+        "Update endpoint URLs must not contain embedded credentials.",
+      messageCheckFailed:
+        "Failed to check for updates. Check your network connection and retry.",
+      messageDownloadFailed:
+        "Failed to download the update package. Check your network connection and retry.",
+      messageDownloadSizeExceeded:
+        "The update package exceeded the 512 MiB safety limit and was aborted.",
+      messageDownloadTimeout:
+        "The update download timed out. Check your network connection and retry.",
+      messageSignatureVerificationFailed:
+        "Ed25519 signature verification failed; the downloaded package was rejected.",
+      messageDataActionInProgress:
+        "A database export, restore, or reset is in progress. Try installing the update later.",
+      messageVersionWithdrawn:
+        "This update release was withdrawn. Installation was cancelled and the local cache was cleared.",
+      messageVersionSuperseded:
+        "A newer release is now available. Download the latest version before installing.",
+      messageHostExiting:
+        "Pamu is already exiting or installing an update. Please wait.",
+      messageInstallFailed:
+        "Could not start the update installer. Your current installation was not modified.",
+      messageInstallFailedPostSettlement:
+        "Failed to install the update. Active sessions have been safely settled; Pamu will restart once confirmed.",
       errorFallbackMessage:
         "Your current installation was not modified. Check your network and retry, or inspect local logs with the error ID below.",
       errorIdLabel: "Pamu Error ID",

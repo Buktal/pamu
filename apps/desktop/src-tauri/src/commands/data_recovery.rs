@@ -288,15 +288,7 @@ fn report_cold_data_failure(
     error
 }
 
-/// Maps a `StorageError` to a structured `HostCommandError` preserving controlled messages.
+/// Maps a `StorageError` to a structured `HostCommandError` preserving granular failure codes.
 fn map_storage_error(error: StorageError) -> HostCommandError {
-    match &error {
-        StorageError::InvalidBackup(detail) => HostCommandError::host_with_message(
-            CommandFailureCode::InvalidBackup,
-            stage::STORAGE,
-            error.summary(),
-            detail.clone(),
-        ),
-        _ => HostCommandError::host(error.code(), stage::STORAGE, error.summary()),
-    }
+    HostCommandError::host(error.code(), stage::STORAGE, error.summary())
 }

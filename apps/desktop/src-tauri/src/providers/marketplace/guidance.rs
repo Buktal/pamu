@@ -2,7 +2,8 @@
 //! and validated official ACP Registry entries (ADR 0001). Never spawns background installers.
 
 use pamu_agent_runtime::host_contracts::{
-    AcpRegistryEntry, BuiltinDriver, CliCommandGuidance, CliGuidanceAction,
+    AcpRegistryEntry, BuiltinDriver, CliCommandGuidance, CliGuidanceAction, CliGuidanceChannelKind,
+    CliGuidanceTemplateKind,
 };
 use pamu_provider_api::AcpDistributionKind;
 
@@ -51,18 +52,24 @@ pub(crate) fn allowlisted_provider_docs_url(provider_id: &str) -> Option<&'stati
         .map(builtin_provider_docs_url)
 }
 
-/// Returns the static description and official documentation URL for each built-in first-class provider.
+/// Returns the static English metadata description and official documentation URL for each built-in provider.
 pub fn builtin_marketplace_metadata(driver: BuiltinDriver) -> (&'static str, &'static str) {
     let description = match driver {
-        BuiltinDriver::Claude => "Anthropic 官方编程智能体 CLI，支持原生 SDK 桥接与完整会话操作。",
+        BuiltinDriver::Claude => {
+            "Anthropic official coding agent CLI with native SDK bridge and full session operations."
+        }
         BuiltinDriver::Codex => {
-            "OpenAI 官方编程智能体 CLI，支持 app-server 协议、多账号目录隔离与上下文注入。"
+            "OpenAI official coding agent CLI with app-server protocol, isolated profiles, and context injection."
         }
         BuiltinDriver::Antigravity => {
-            "Google Antigravity 专属 ACP 集成，支持隔离账号与多方式应用内认证。"
+            "Google Antigravity dedicated ACP integration with isolated accounts and in-app authentication."
         }
-        BuiltinDriver::OpenCode => "OpenCode 2.x 原生 HTTP/SSE 集成，支持本机托管与远端服务连接。",
-        BuiltinDriver::Pi => "Pi 编程智能体 RPC 集成，内置权限审批扩展与原生会话恢复。",
+        BuiltinDriver::OpenCode => {
+            "OpenCode 2.x native HTTP/SSE integration supporting managed local and remote servers."
+        }
+        BuiltinDriver::Pi => {
+            "Pi coding agent RPC integration with built-in permission approval and native session resume."
+        }
     };
     (description, builtin_provider_docs_url(driver))
 }
@@ -74,64 +81,75 @@ pub fn build_builtin_guidance(
     platform: TargetPlatform,
 ) -> CliCommandGuidance {
     let (_, docs_url) = builtin_marketplace_metadata(driver);
-    let (channel_label, command, note) = match (driver, action, platform) {
+    let (channel_kind, template_kind, prerequisite_tool, command) = match (driver, action, platform)
+    {
         (BuiltinDriver::Claude, CliGuidanceAction::Install, TargetPlatform::Windows) => (
-            "Official PowerShell Installer",
+            CliGuidanceChannelKind::OfficialPowerShell,
+            CliGuidanceTemplateKind::ClaudeInstallPowerShell,
+            None,
             Some("irm https://claude.ai/install.ps1 | iex".into()),
-            "在用户终端执行官方 PowerShell 安装脚本，安装后系统终端与 Pamu 共用同一 claude CLI。",
         ),
         (BuiltinDriver::Claude, CliGuidanceAction::Install, _) => (
-            "Official Shell Installer",
+            CliGuidanceChannelKind::OfficialShell,
+            CliGuidanceTemplateKind::ClaudeInstallShell,
+            None,
             Some("curl -fsSL https://claude.ai/install.sh | bash".into()),
-            "在用户终端执行官方 Shell 安装脚本，安装后系统终端与 Pamu 共用同一 claude CLI。",
         ),
         (BuiltinDriver::Claude, CliGuidanceAction::Upgrade, _) => (
-            "CLI Self-Update",
+            CliGuidanceChannelKind::CliSelfUpdate,
+            CliGuidanceTemplateKind::ClaudeUpgrade,
+            None,
             Some("claude update".into()),
-            "调用 Claude Code 官方自更新命令升级本机 CLI；如由外部包管理器安装请使用原包管理器升级。",
         ),
         (BuiltinDriver::Claude, CliGuidanceAction::Uninstall, _) => (
-            "Official Documentation",
+            CliGuidanceChannelKind::OfficialDocs,
+            CliGuidanceTemplateKind::ClaudeUninstall,
+            Some("npm".into()),
             Some("npm uninstall -g @anthropic-ai/claude-code".into()),
-            "若通过 npm 全局安装可直接运行此命令卸载；若通过官方脚本或 Homebrew 安装请参照官方文档移除。",
         ),
         (BuiltinDriver::Codex, CliGuidanceAction::Install, _) => (
-            "npm global",
+            CliGuidanceChannelKind::NpmGlobal,
+            CliGuidanceTemplateKind::CodexInstall,
+            Some("npm".into()),
             Some("npm install -g @openai/codex".into()),
-            "通过 npm 全局安装官方 Codex CLI，安装后系统终端与 Pamu 共用同一入口。",
         ),
         (BuiltinDriver::Codex, CliGuidanceAction::Upgrade, _) => (
-            "npm global",
+            CliGuidanceChannelKind::NpmGlobal,
+            CliGuidanceTemplateKind::CodexUpgrade,
+            Some("npm".into()),
             Some("npm install -g @openai/codex@latest".into()),
-            "通过 npm 升级全局 Codex CLI 至最新版本；如通过 Homebrew 安装请使用 brew upgrade codex。",
         ),
         (BuiltinDriver::Codex, CliGuidanceAction::Uninstall, _) => (
-            "npm global",
+            CliGuidanceChannelKind::NpmGlobal,
+            CliGuidanceTemplateKind::CodexUninstall,
+            Some("npm".into()),
             Some("npm uninstall -g @openai/codex".into()),
-            "在用户终端运行以卸载全局 npm 版 Codex CLI，此操作不会删除 Pamu 历史线程记录。",
         ),
         (
             BuiltinDriver::Antigravity,
             CliGuidanceAction::Install | CliGuidanceAction::Upgrade,
             TargetPlatform::Windows,
         ) => (
-            "Official PowerShell Installer",
+            CliGuidanceChannelKind::OfficialPowerShell,
+            CliGuidanceTemplateKind::AntigravityInstallPowerShell,
+            None,
             Some("irm https://antigravity.google/cli/install.ps1 | iex".into()),
-            "执行 Google Antigravity 官方 PowerShell 安装/更新脚本。",
         ),
         (
             BuiltinDriver::Antigravity,
             CliGuidanceAction::Install | CliGuidanceAction::Upgrade,
             _,
         ) => (
-            "Official Shell Installer",
+            CliGuidanceChannelKind::OfficialShell,
+            CliGuidanceTemplateKind::AntigravityInstallShell,
+            None,
             Some("curl -fsSL https://antigravity.google/cli/install.sh | bash".into()),
-            "执行 Google Antigravity 官方 Shell 安装/更新脚本。",
         ),
         (BuiltinDriver::Antigravity, CliGuidanceAction::Uninstall, _) => (
-            "Official Documentation",
+            CliGuidanceChannelKind::OfficialDocs,
+            CliGuidanceTemplateKind::AntigravityUninstall,
             None,
-            "请参照 Google Antigravity 官方文档执行本机卸载；从 Pamu 移除实例不会卸载本机 CLI。",
+            None,
         ),
         (BuiltinDriver::OpenCode | BuiltinDriver::Pi, _, _) => {
             return build_opencode_pi_guidance(driver, action, platform, docs_url);
@@ -142,10 +160,11 @@ pub fn build_builtin_guidance(
         target_id: driver.as_str().to_string(),
         display_name: driver.display_name().to_string(),
         action,
-        channel_label: channel_label.to_string(),
+        channel_kind,
+        template_kind,
+        prerequisite_tool,
         command,
         docs_url: Some(docs_url.to_string()),
-        note: note.to_string(),
     }
 }
 
@@ -156,41 +175,49 @@ fn build_opencode_pi_guidance(
     platform: TargetPlatform,
     docs_url: &str,
 ) -> CliCommandGuidance {
-    let (channel_label, command, note) = match (driver, action, platform) {
+    let (channel_kind, template_kind, prerequisite_tool, command) = match (driver, action, platform)
+    {
         (BuiltinDriver::OpenCode, CliGuidanceAction::Install, TargetPlatform::Windows) => (
-            "Official PowerShell Installer",
+            CliGuidanceChannelKind::OfficialPowerShell,
+            CliGuidanceTemplateKind::OpenCodeInstallPowerShell,
+            None,
             Some("irm https://opencode.ai/install.ps1 | iex".into()),
-            "通过官方 PowerShell 渠道安装 OpenCode 2.x CLI（也可使用 npm install -g opencode-ai@latest）。",
         ),
         (BuiltinDriver::OpenCode, CliGuidanceAction::Install, _) => (
-            "Official Shell Installer",
+            CliGuidanceChannelKind::OfficialShell,
+            CliGuidanceTemplateKind::OpenCodeInstallShell,
+            None,
             Some("curl -fsSL https://opencode.ai/install | bash".into()),
-            "通过官方 Shell 渠道安装 OpenCode 2.x CLI（也可使用 npm install -g opencode-ai@latest）。",
         ),
         (BuiltinDriver::OpenCode, CliGuidanceAction::Upgrade, _) => (
-            "OpenCode CLI",
+            CliGuidanceChannelKind::OpenCodeCli,
+            CliGuidanceTemplateKind::OpenCodeUpgrade,
+            None,
             Some("opencode upgrade".into()),
-            "使用 OpenCode 2.x 官方自更新命令升级；若当前仍为 1.x，请重新运行官方安装命令或 npm install -g opencode-ai@latest。",
         ),
         (BuiltinDriver::OpenCode, CliGuidanceAction::Uninstall, _) => (
-            "npm global",
+            CliGuidanceChannelKind::NpmGlobal,
+            CliGuidanceTemplateKind::OpenCodeUninstall,
+            Some("npm".into()),
             Some("npm uninstall -g opencode-ai".into()),
-            "若通过 npm 安装可运行此命令卸载；若通过官方脚本或 Homebrew 安装请参照官方文档移除。",
         ),
         (BuiltinDriver::Pi, CliGuidanceAction::Install, _) => (
-            "npm global",
+            CliGuidanceChannelKind::NpmGlobal,
+            CliGuidanceTemplateKind::PiInstall,
+            Some("npm".into()),
             Some("npm install -g @earendil-works/pi-coding-agent".into()),
-            "通过 npm 全局安装官方 Pi CLI，安装后即可在 Pamu 中直接复用。",
         ),
         (BuiltinDriver::Pi, CliGuidanceAction::Upgrade, _) => (
-            "npm global",
+            CliGuidanceChannelKind::NpmGlobal,
+            CliGuidanceTemplateKind::PiUpgrade,
+            Some("npm".into()),
             Some("npm install -g @earendil-works/pi-coding-agent@latest".into()),
-            "通过 npm 升级全局 Pi CLI 至最新版本。",
         ),
         (BuiltinDriver::Pi, CliGuidanceAction::Uninstall, _) => (
-            "npm global",
+            CliGuidanceChannelKind::NpmGlobal,
+            CliGuidanceTemplateKind::PiUninstall,
+            Some("npm".into()),
             Some("npm uninstall -g @earendil-works/pi-coding-agent".into()),
-            "在用户终端运行以卸载全局 npm 版 Pi CLI，此操作不会影响 Pamu 已保存的历史线程。",
         ),
         _ => unreachable!("only OpenCode and Pi route into build_opencode_pi_guidance"),
     };
@@ -199,10 +226,11 @@ fn build_opencode_pi_guidance(
         target_id: driver.as_str().to_string(),
         display_name: driver.display_name().to_string(),
         action,
-        channel_label: channel_label.to_string(),
+        channel_kind,
+        template_kind,
+        prerequisite_tool,
         command,
         docs_url: Some(docs_url.to_string()),
-        note: note.to_string(),
     }
 }
 
@@ -241,28 +269,29 @@ pub fn build_registry_guidance(
             if let Some(npx) = &entry.distribution.npx {
                 let pkg = npx.package.trim();
                 let base_pkg = strip_npm_package_version(pkg);
-                let (command, note) = match action {
+                let (template_kind, command) = match action {
                     CliGuidanceAction::Install => (
+                        CliGuidanceTemplateKind::RegistryNpxInstall,
                         format!("npm install -g {pkg}"),
-                        "通过 npm 全局安装官方 ACP Registry 发布的 Node.js 套件，安装后可一键加入 Pamu。",
                     ),
                     CliGuidanceAction::Upgrade => (
+                        CliGuidanceTemplateKind::RegistryNpxUpgrade,
                         format!("npm install -g {base_pkg}@latest"),
-                        "通过 npm 将该 ACP Agent 升级至最新版本。",
                     ),
                     CliGuidanceAction::Uninstall => (
+                        CliGuidanceTemplateKind::RegistryNpxUninstall,
                         format!("npm uninstall -g {base_pkg}"),
-                        "在用户终端卸载全局 npm 套件；仅移除 Pamu 实例配置不会卸载本机 CLI。",
                     ),
                 };
                 return CliCommandGuidance {
                     target_id: entry.id.clone(),
                     display_name: entry.name.clone(),
                     action,
-                    channel_label: "npm / npx".into(),
+                    channel_kind: CliGuidanceChannelKind::NpmNpx,
+                    template_kind,
+                    prerequisite_tool: Some("npm".into()),
                     command: Some(command),
                     docs_url,
-                    note: note.into(),
                 };
             }
         }
@@ -270,28 +299,29 @@ pub fn build_registry_guidance(
             if let Some(uvx) = &entry.distribution.uvx {
                 let pkg = uvx.package.trim();
                 let base_pkg = strip_uv_package_version(pkg);
-                let (command, note) = match action {
+                let (template_kind, command) = match action {
                     CliGuidanceAction::Install => (
+                        CliGuidanceTemplateKind::RegistryUvxInstall,
                         format!("uv tool install {pkg}"),
-                        "通过 uv tool 安装官方 ACP Registry 发布的 Python 工具，安装后系统终端与 Pamu 共享。",
                     ),
                     CliGuidanceAction::Upgrade => (
+                        CliGuidanceTemplateKind::RegistryUvxUpgrade,
                         format!("uv tool upgrade {base_pkg}"),
-                        "通过 uv tool 将该 ACP Agent 升级至最新版本。",
                     ),
                     CliGuidanceAction::Uninstall => (
+                        CliGuidanceTemplateKind::RegistryUvxUninstall,
                         format!("uv tool uninstall {base_pkg}"),
-                        "在用户终端通过 uv tool 卸载本机 CLI；仅移除 Pamu 实例配置不会卸载本机 CLI。",
                     ),
                 };
                 return CliCommandGuidance {
                     target_id: entry.id.clone(),
                     display_name: entry.name.clone(),
                     action,
-                    channel_label: "uv tool".into(),
+                    channel_kind: CliGuidanceChannelKind::UvTool,
+                    template_kind,
+                    prerequisite_tool: Some("uv".into()),
                     command: Some(command),
                     docs_url,
-                    note: note.into(),
                 };
             }
         }
@@ -302,10 +332,11 @@ pub fn build_registry_guidance(
         target_id: entry.id.clone(),
         display_name: entry.name.clone(),
         action,
-        channel_label: "Official Website".into(),
+        channel_kind: CliGuidanceChannelKind::OfficialWebsite,
+        template_kind: CliGuidanceTemplateKind::RegistryBinaryWebsite,
+        prerequisite_tool: None,
         command: None,
         docs_url,
-        note: "该智能体仅提供官方独立二进制分发，请前往官网安装、升级或卸载后点击重新检测。".into(),
     }
 }
 

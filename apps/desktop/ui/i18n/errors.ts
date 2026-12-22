@@ -14,6 +14,15 @@ const zhErrorCodes = {
   snapshot_retention_exceeded:
     "受保护快照超过备份保留上限，无法创建恢复安全点。",
   invalid_backup: "所选数据库快照文件无效、版本不兼容或完整性校验未通过。",
+  backup_file_unreadable: "指定的快照文件不存在或无法读取。",
+  backup_path_not_regular_file: "指定的路径不是有效的快照文件。",
+  backup_file_truncated: "快照文件为空或已截断。",
+  backup_file_too_large: "快照文件超过 2 GiB 恢复上限。",
+  backup_invalid_magic: "快照文件头部校验失败，不是有效的 SQLite 数据库。",
+  backup_sqlite_open_failed: "无法以 SQLite 数据库打开该快照。",
+  backup_incompatible_version: "快照版本与当前数据库基线不一致。",
+  backup_integrity_check_failed: "快照数据库完整性校验失败。",
+  backup_missing_baseline_tables: "快照数据库缺少必需的基础表。",
   provider_instance_invalid:
     "Provider 实例配置无效，请检查可执行文件路径、密钥及预设参数。",
   provider_auth_failed: "Provider 认证失败，请检查 API 密钥或账号登录状态。",
@@ -279,6 +288,22 @@ const enErrorCodes = {
     "Protected snapshots exceed the backup retention limit. A pre-restore safety snapshot cannot be created.",
   invalid_backup:
     "The selected database snapshot is invalid, incompatible, or failed integrity verification.",
+  backup_file_unreadable:
+    "The selected snapshot file does not exist or cannot be read.",
+  backup_path_not_regular_file:
+    "The selected path is not a regular snapshot file.",
+  backup_file_truncated: "The snapshot file is empty or truncated.",
+  backup_file_too_large: "The snapshot file exceeds the 2 GiB restore limit.",
+  backup_invalid_magic:
+    "The snapshot file failed header verification and is not a valid SQLite database.",
+  backup_sqlite_open_failed:
+    "Could not open the selected snapshot as a SQLite database.",
+  backup_incompatible_version:
+    "The snapshot schema version does not match the current database baseline.",
+  backup_integrity_check_failed:
+    "The snapshot database failed SQLite integrity verification.",
+  backup_missing_baseline_tables:
+    "The snapshot database is missing required baseline tables.",
   git_write_lease_busy:
     "An active agent write turn is running in this workspace. Wait for it to finish or stop it before running Git write operations.",
   git_unavailable: "No usable local git CLI was detected on this machine.",

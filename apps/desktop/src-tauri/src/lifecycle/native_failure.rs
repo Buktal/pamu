@@ -235,6 +235,33 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
         CommandFailureCode::InvalidBackup => {
             "The selected database snapshot is invalid, incompatible, or failed integrity verification."
         }
+        CommandFailureCode::BackupFileUnreadable => {
+            "The selected snapshot file does not exist or cannot be read."
+        }
+        CommandFailureCode::BackupPathNotRegularFile => {
+            "The selected snapshot path is not a regular file."
+        }
+        CommandFailureCode::BackupFileTruncated => {
+            "The selected snapshot file is empty or truncated."
+        }
+        CommandFailureCode::BackupFileTooLarge => {
+            "The selected snapshot exceeds the 2 GiB restore limit."
+        }
+        CommandFailureCode::BackupInvalidMagic => {
+            "The selected snapshot does not have a valid SQLite database header."
+        }
+        CommandFailureCode::BackupSqliteOpenFailed => {
+            "Could not open the selected snapshot as a SQLite database."
+        }
+        CommandFailureCode::BackupIncompatibleVersion => {
+            "The selected snapshot schema version does not match the current database baseline."
+        }
+        CommandFailureCode::BackupIntegrityCheckFailed => {
+            "The selected snapshot failed SQLite integrity verification."
+        }
+        CommandFailureCode::BackupMissingBaselineTables => {
+            "The selected snapshot is missing required baseline tables."
+        }
         CommandFailureCode::SnapshotRetentionExceeded => {
             "Protected snapshots exceed the backup retention limit."
         }
@@ -250,10 +277,38 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
     }
 }
 
+/// Maps a cold data-operation failure code to a controlled Simplified Chinese summary.
+fn cold_data_failure_summary_zh(code: CommandFailureCode, fallback: &str) -> &str {
+    match code {
+        CommandFailureCode::InvalidBackup => "数据库快照无效、版本不兼容或完整性校验失败。",
+        CommandFailureCode::BackupFileUnreadable => "指定的快照文件不存在或无法读取。",
+        CommandFailureCode::BackupPathNotRegularFile => "指定的路径不是有效的快照文件。",
+        CommandFailureCode::BackupFileTruncated => "快照文件为空或已截断。",
+        CommandFailureCode::BackupFileTooLarge => "快照文件超过 2 GiB 恢复上限。",
+        CommandFailureCode::BackupInvalidMagic => {
+            "快照文件头部校验失败，不是有效的 SQLite 数据库。"
+        }
+        CommandFailureCode::BackupSqliteOpenFailed => "无法以 SQLite 数据库打开该快照。",
+        CommandFailureCode::BackupIncompatibleVersion => "快照版本与当前数据库基线不一致。",
+        CommandFailureCode::BackupIntegrityCheckFailed => "快照数据库完整性校验失败。",
+        CommandFailureCode::BackupMissingBaselineTables => "快照数据库缺少必需的基础表。",
+        CommandFailureCode::SnapshotRetentionExceeded => {
+            "受保护快照超过备份保留上限，无法创建恢复安全点。"
+        }
+        CommandFailureCode::DatabaseInUse => "另一个 Pamu 进程正在使用该数据库。",
+        CommandFailureCode::UnsupportedDataVersion => {
+            "本地数据来自更高版本的 Pamu，请升级 Pamu 后再打开。"
+        }
+        CommandFailureCode::CorruptDatabase => "会话数据库已损坏或无法读取。",
+        CommandFailureCode::DiskFull => "磁盘可用空间不足，无法完成本地数据操作。",
+        _ => fallback,
+    }
+}
+
 /// Formats the localized body for a cold data-operation failure dialog.
 pub(super) fn format_cold_data_failure_message(
     code: CommandFailureCode,
-    summary_zh: &str,
+    summary_fallback: &str,
     data_dir: &Path,
     id: Uuid,
     english: bool,
@@ -262,7 +317,7 @@ pub(super) fn format_cold_data_failure_message(
     let summary = if english {
         cold_data_failure_summary_en(code)
     } else {
-        summary_zh
+        cold_data_failure_summary_zh(code, summary_fallback)
     };
     format_native_numbered_message(
         format_args!(

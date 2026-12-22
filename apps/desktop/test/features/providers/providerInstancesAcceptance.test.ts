@@ -295,10 +295,10 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
       targetId: "claude",
       displayName: "Claude Code",
       action: "install",
-      channelLabel: "Official Shell Installer",
+      channelKind: "official_shell",
+      templateKind: "claude_install_shell",
       command: "curl -fsSL https://claude.ai/install.sh | bash",
       docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
-      note: "Run in your terminal so Pamu and your shell share the same CLI.",
     };
 
     const html = renderToStaticMarkup(

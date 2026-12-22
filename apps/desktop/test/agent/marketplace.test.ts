@@ -145,10 +145,11 @@ describe("agent marketplace transport and contracts", () => {
           targetId: agentId,
           displayName: "Gemini CLI",
           action,
-          channelLabel: "npm / npx",
+          channelKind: "npm_npx",
+          templateKind: "registry_npx_install",
+          prerequisiteTool: "npm",
           command: "npm install -g @google/gemini-cli",
           docsUrl: "https://github.com/google-gemini/gemini-cli",
-          note: "Install via npm",
         }),
         authenticateAcpInstance: async ({ instanceId }) => ({
           instanceId,

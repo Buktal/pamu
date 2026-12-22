@@ -25,7 +25,7 @@ pub type ProviderFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 /// `list_catalog`, `authenticate`), replacing untyped string errors across the adapter seam.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderError {
-    #[error("此 Provider 不支持服务地址")]
+    #[error("This provider does not support a server URL")]
     UnsupportedServerUrl,
     #[error("{0}")]
     InvalidServerUrl(String),
@@ -155,7 +155,7 @@ pub trait ProviderAdapter: Send + Sync {
     ) -> ProviderFuture<Result<ProviderAuthStatus, ProviderError>> {
         Box::pin(async {
             Err(ProviderError::UnsupportedAuthMethod(
-                "此 Provider 不支持协议内建认证".into(),
+                "This provider does not support built-in protocol authentication".into(),
             ))
         })
     }

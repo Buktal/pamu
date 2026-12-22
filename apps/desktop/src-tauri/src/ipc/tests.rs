@@ -921,6 +921,7 @@ fn mock_app_emits_and_receives_all_12_typed_events() {
             packaging_kind: DesktopUpdatePackagingKind::Nsis,
             checked_at: None,
             download_progress: None,
+            message_code: None,
             message: None,
             error_context: None,
             error_id: None,

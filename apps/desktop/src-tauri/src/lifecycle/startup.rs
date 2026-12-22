@@ -73,7 +73,7 @@ impl Startup {
         {
             Ok(_) => Ok(true),
             Err(READY) => Ok(false),
-            Err(_) => Err("Pamu 启动失败"),
+            Err(_) => Err("Pamu failed to start"),
         }
     }
 

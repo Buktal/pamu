@@ -59,6 +59,7 @@ export function createInitialUpdateState(): DesktopUpdateState {
     packagingKind: "unknown",
     checkedAt: null,
     downloadProgress: null,
+    messageCode: null,
     message: null,
     errorContext: null,
     errorId: null,

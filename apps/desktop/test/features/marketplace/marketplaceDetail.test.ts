@@ -268,10 +268,11 @@ describe("MarketplaceCommandDialogBody — read-only official-channel terminal c
       targetId: "goose",
       displayName: "Goose Agent",
       action: "install",
-      channelLabel: "npm / npx",
+      channelKind: "npm_npx",
+      templateKind: "registry_npx_install",
+      prerequisiteTool: "npm",
       command: "npm install -g @block/goose-acp",
       docsUrl: "https://block.github.io/goose",
-      note: "Installs into your system global npm environment.",
     };
 
     const html = renderMarkup(
@@ -309,10 +310,10 @@ describe("MarketplaceCommandDialogBody — read-only official-channel terminal c
       targetId: "goose",
       displayName: "Goose Agent",
       action: "install",
-      channelLabel: "Official Website",
+      channelKind: "official_website",
+      templateKind: "registry_binary_website",
       command: null,
       docsUrl: "https://block.github.io/goose",
-      note: "Download the official installer for your platform.",
     };
 
     const html = renderMarkup(

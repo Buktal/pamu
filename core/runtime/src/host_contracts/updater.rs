@@ -48,6 +48,28 @@ pub enum DesktopUpdateErrorContext {
     Install,
 }
 
+/// Stable structured status or failure code for the desktop auto-updater, rendered bilingually
+/// by frontend `ui/i18n/` rather than sending hardcoded user-facing copy from Rust.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdaterMessageCode {
+    DisabledByEnv,
+    EndpointInvalidUrl,
+    EndpointHttpsRequired,
+    EndpointEmbeddedCredentials,
+    CheckFailed,
+    DownloadFailed,
+    DownloadSizeExceeded,
+    DownloadTimeout,
+    SignatureVerificationFailed,
+    DataActionInProgress,
+    VersionWithdrawn,
+    VersionSuperseded,
+    HostExiting,
+    InstallFailed,
+    InstallFailedPostSettlement,
+}
+
 /// Packaging format detected for the running desktop binary.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
@@ -85,6 +107,7 @@ pub struct DesktopUpdateState {
     pub packaging_kind: DesktopUpdatePackagingKind,
     pub checked_at: Option<String>,
     pub download_progress: Option<DesktopUpdateDownloadProgress>,
+    pub message_code: Option<UpdaterMessageCode>,
     pub message: Option<String>,
     pub error_context: Option<DesktopUpdateErrorContext>,
     pub error_id: Option<String>,

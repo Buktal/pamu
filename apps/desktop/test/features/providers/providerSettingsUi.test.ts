@@ -541,10 +541,10 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
       targetId: "claude",
       displayName: "Claude Code",
       action: "install",
-      channelLabel: "Official Shell Installer",
+      channelKind: "official_shell",
+      templateKind: "claude_install_shell",
       command: "curl -fsSL https://claude.ai/install.sh | bash",
       docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
-      note: "Run in your terminal.",
     };
 
     const claudeHtml = renderToStaticMarkup(
@@ -591,10 +591,10 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
       targetId: "opencode",
       displayName: "OpenCode",
       action: "upgrade",
-      channelLabel: "OpenCode CLI",
+      channelKind: "open_code_cli",
+      templateKind: "open_code_upgrade",
       command: "opencode upgrade",
       docsUrl: "https://opencode.ai",
-      note: "Upgrade via OpenCode CLI.",
     };
     const ocHtml = renderToStaticMarkup(
       createElement(ProviderStatusInstallSection, {

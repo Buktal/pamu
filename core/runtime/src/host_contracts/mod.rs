@@ -23,10 +23,10 @@ pub use marketplace::{
     ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
     ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpAuthenticateResult, AcpRegistryBinaryDist,
     AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist, AcpTerminalAuthCommand,
-    BuiltinDriver, CliCommandGuidance, CliGuidanceAction, MARKETPLACE_CACHE_TTL_MS,
-    MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY,
-    MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
-    MarketplaceOrigin, MarketplaceVersionState,
+    BuiltinDriver, CliCommandGuidance, CliGuidanceAction, CliGuidanceChannelKind,
+    CliGuidanceTemplateKind, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
+    MARKETPLACE_PROBE_MAX_CONCURRENCY, MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
+    MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin, MarketplaceVersionState,
 };
 pub use settings::{
     CURRENT_SETTINGS_VERSION, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
@@ -44,7 +44,7 @@ pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
     DEFAULT_UPDATE_ENDPOINT, DesktopUpdateDownloadProgress, DesktopUpdateErrorContext,
     DesktopUpdateInstallOutcome, DesktopUpdatePackagingKind, DesktopUpdateState,
-    DesktopUpdateStatus, UPDATER_STATE_EVENT,
+    DesktopUpdateStatus, UPDATER_STATE_EVENT, UpdaterMessageCode,
 };
 
 /// Tauri event channel pushing Antigravity in-app OAuth login progress and validated URLs.

@@ -23,6 +23,10 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  getCliGuidanceChannelKey,
+  getCliGuidanceTemplateKey,
+} from "@/features/providers/cliGuidanceFormat";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 import { readinessBadgeSpec } from "./providerReadiness";
@@ -250,10 +254,14 @@ export function ProviderStatusInstallSection({
                   : guidance
                     ? guidance.action === "upgrade"
                       ? t("provider.installerChannelUpgrade", {
-                          channel: guidance.channelLabel,
+                          channel: t(
+                            getCliGuidanceChannelKey(guidance.channelKind),
+                          ),
                         })
                       : t("provider.installerChannelInstall", {
-                          channel: guidance.channelLabel,
+                          channel: t(
+                            getCliGuidanceChannelKey(guidance.channelKind),
+                          ),
                         })
                     : t("provider.installerUnavailableHint")}
               </span>
@@ -311,7 +319,7 @@ export function ProviderStatusInstallSection({
               <p className="text-xs text-muted-foreground">
                 {launchedInTerminal
                   ? t("provider.commandSentToTerminal")
-                  : guidance.note}
+                  : t(getCliGuidanceTemplateKey(guidance.templateKind))}
               </p>
             </div>
           )}

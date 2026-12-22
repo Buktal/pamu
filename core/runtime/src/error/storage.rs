@@ -1,30 +1,30 @@
 //! SQLite persistence, backup/recovery, and disk-full error classification.
 //! Extracted from `error/mod.rs` so each error module stays compact and focused.
 
-use crate::{diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY, host_contracts::CommandFailureCode};
+use crate::{host_contracts::CommandFailureCode, storage::BackupValidationErrorKind};
 
 /// Failure variants owned by local SQLite persistence, history pagination, and storage backup/recovery.
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("磁盘可用空间不足，请释放磁盘空间后重试")]
+    #[error("Insufficient disk space; free up space and retry")]
     DiskFull,
-    #[error("会话数据库已损坏或不是有效的 SQLite 数据库")]
+    #[error("Session database is corrupted or not a valid SQLite database")]
     CorruptDatabase,
-    #[error("数据库快照无效：{0}")]
-    InvalidBackup(String),
-    #[error("请选择 Pamu 用户数据目录之外的位置保存快照")]
+    #[error("Invalid database snapshot: {0}")]
+    InvalidBackup(BackupValidationErrorKind),
+    #[error("Choose a snapshot location outside the Pamu data directory")]
     UnsafeSnapshotTarget,
-    #[error("受保护快照超过备份保留上限，无法创建恢复安全点")]
+    #[error("Protected snapshots exceed the backup retention limit")]
     SnapshotRetentionExceeded,
     #[error("{}", .0.summary)]
     OpenFailed(Box<crate::storage::StorageOpenFailure>),
-    #[error("历史分页游标无效")]
+    #[error("Invalid history pagination cursor")]
     InvalidHistoryCursor,
-    #[error("{UNSUPPORTED_DATA_VERSION_SUMMARY}")]
+    #[error("Local data was created by a newer version of Pamu; upgrade Pamu before opening")]
     UnsupportedDatabaseVersion,
-    #[error("文件系统错误：{0}")]
+    #[error("Filesystem error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("会话数据库错误：{0}")]
+    #[error("Session database error: {0}")]
     Database(#[from] rusqlite::Error),
 }
 
@@ -114,7 +114,32 @@ impl StorageError {
         match self {
             Self::DiskFull => CommandFailureCode::DiskFull,
             Self::CorruptDatabase => CommandFailureCode::CorruptDatabase,
-            Self::InvalidBackup(_) => CommandFailureCode::InvalidBackup,
+            Self::InvalidBackup(kind) => match kind {
+                BackupValidationErrorKind::FileUnreadable => {
+                    CommandFailureCode::BackupFileUnreadable
+                }
+                BackupValidationErrorKind::PathNotRegularFile => {
+                    CommandFailureCode::BackupPathNotRegularFile
+                }
+                BackupValidationErrorKind::FileEmptyOrTruncated => {
+                    CommandFailureCode::BackupFileTruncated
+                }
+                BackupValidationErrorKind::FileTooLarge => CommandFailureCode::BackupFileTooLarge,
+                BackupValidationErrorKind::InvalidMagic => CommandFailureCode::BackupInvalidMagic,
+                BackupValidationErrorKind::SqliteOpenFailed => {
+                    CommandFailureCode::BackupSqliteOpenFailed
+                }
+                BackupValidationErrorKind::SchemaVersionUnreadable
+                | BackupValidationErrorKind::IncompatibleSchemaVersion => {
+                    CommandFailureCode::BackupIncompatibleVersion
+                }
+                BackupValidationErrorKind::IntegrityCheckFailed => {
+                    CommandFailureCode::BackupIntegrityCheckFailed
+                }
+                BackupValidationErrorKind::MissingBaselineTables => {
+                    CommandFailureCode::BackupMissingBaselineTables
+                }
+            },
             Self::UnsafeSnapshotTarget => CommandFailureCode::UnsafeSnapshotTarget,
             Self::SnapshotRetentionExceeded => CommandFailureCode::SnapshotRetentionExceeded,
             Self::OpenFailed(failure) => match failure.kind {
@@ -144,32 +169,67 @@ impl StorageError {
         }
     }
 
-    /// Returns a controlled static summary dropping OS file paths and SQLite internal messages.
+    /// Returns a controlled static English summary dropping OS file paths and SQLite internal messages.
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::DiskFull => "磁盘可用空间不足，请释放磁盘空间后重试",
-            Self::CorruptDatabase => "会话数据库已损坏或无法读取",
-            Self::InvalidBackup(_) => "数据库快照无效",
-            Self::UnsafeSnapshotTarget => "请选择 Pamu 用户数据目录之外的位置保存快照",
-            Self::SnapshotRetentionExceeded => "受保护快照超过备份保留上限，无法创建恢复安全点",
+            Self::DiskFull => "Insufficient disk space",
+            Self::CorruptDatabase => "Session database is corrupted or unreadable",
+            Self::InvalidBackup(kind) => match kind {
+                BackupValidationErrorKind::FileUnreadable => "Snapshot file is unreadable",
+                BackupValidationErrorKind::PathNotRegularFile => {
+                    "Snapshot path is not a regular file"
+                }
+                BackupValidationErrorKind::FileEmptyOrTruncated => {
+                    "Snapshot file is empty or truncated"
+                }
+                BackupValidationErrorKind::FileTooLarge => {
+                    "Snapshot file exceeds the 2 GiB restore limit"
+                }
+                BackupValidationErrorKind::InvalidMagic => {
+                    "Snapshot file is not a valid SQLite database"
+                }
+                BackupValidationErrorKind::SqliteOpenFailed => {
+                    "Failed to open snapshot as a SQLite database"
+                }
+                BackupValidationErrorKind::SchemaVersionUnreadable
+                | BackupValidationErrorKind::IncompatibleSchemaVersion => {
+                    "Snapshot schema version is incompatible"
+                }
+                BackupValidationErrorKind::IntegrityCheckFailed => {
+                    "Snapshot database integrity check failed"
+                }
+                BackupValidationErrorKind::MissingBaselineTables => {
+                    "Snapshot database is missing required baseline tables"
+                }
+            },
+            Self::UnsafeSnapshotTarget => "Snapshot target must be outside the Pamu data directory",
+            Self::SnapshotRetentionExceeded => "Protected snapshots exceed the retention limit",
             Self::OpenFailed(failure) => match failure.kind {
                 crate::storage::StorageFailureKind::HigherSchemaVersion => {
-                    UNSUPPORTED_DATA_VERSION_SUMMARY
+                    "Local data was created by a newer version of Pamu"
                 }
-                crate::storage::StorageFailureKind::CorruptDatabase => "会话数据库已损坏或无法读取",
-                crate::storage::StorageFailureKind::DiskFull => "磁盘空间不足，无法打开数据库",
-                crate::storage::StorageFailureKind::DatabaseError => "无法打开会话数据库",
-                crate::storage::StorageFailureKind::DatabaseLocked => "数据库被占用或无访问权限",
+                crate::storage::StorageFailureKind::CorruptDatabase => {
+                    "Session database is corrupted or unreadable"
+                }
+                crate::storage::StorageFailureKind::DiskFull => {
+                    "Insufficient disk space to open database"
+                }
+                crate::storage::StorageFailureKind::DatabaseError => {
+                    "Could not open session database"
+                }
+                crate::storage::StorageFailureKind::DatabaseLocked => {
+                    "Database is in use or inaccessible"
+                }
             },
-            Self::InvalidHistoryCursor => "历史分页游标无效",
-            Self::UnsupportedDatabaseVersion => UNSUPPORTED_DATA_VERSION_SUMMARY,
-            Self::Io(err) if Self::is_disk_full_io(err) => "磁盘可用空间不足，请释放磁盘空间后重试",
-            Self::Io(_) => "文件系统错误",
-            Self::Database(err) if Self::is_disk_full_sqlite(err) => {
-                "磁盘可用空间不足，请释放磁盘空间后重试"
+            Self::InvalidHistoryCursor => "Invalid history pagination cursor",
+            Self::UnsupportedDatabaseVersion => "Local data was created by a newer version of Pamu",
+            Self::Io(err) if Self::is_disk_full_io(err) => "Insufficient disk space",
+            Self::Io(_) => "Filesystem error",
+            Self::Database(err) if Self::is_disk_full_sqlite(err) => "Insufficient disk space",
+            Self::Database(err) if Self::is_corrupt_sqlite(err) => {
+                "Session database is corrupted or unreadable"
             }
-            Self::Database(err) if Self::is_corrupt_sqlite(err) => "会话数据库已损坏或无法读取",
-            Self::Database(_) => "会话数据库错误",
+            Self::Database(_) => "Session database error",
         }
     }
 }

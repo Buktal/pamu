@@ -163,6 +163,62 @@ export const providersLocale = defineLocaleBundle({
       runInTerminal: "在内置终端运行",
       commandSentToTerminal:
         "已发送到 Pamu 内置终端，命令完成后请点击上方「重新检测」。",
+      guidanceChannelOfficialPowerShell: "官方 PowerShell 安装脚本",
+      guidanceChannelOfficialShell: "官方 Shell 安装脚本",
+      guidanceChannelCliSelfUpdate: "CLI 官方自更新",
+      guidanceChannelOfficialDocs: "官方文档",
+      guidanceChannelNpmGlobal: "npm 全局安装",
+      guidanceChannelOpenCodeCli: "OpenCode CLI",
+      guidanceChannelNpmNpx: "npm / npx",
+      guidanceChannelUvTool: "uv tool",
+      guidanceChannelOfficialWebsite: "官方网站",
+      guidanceTemplateClaudeInstallPowerShell:
+        "在用户终端执行官方 PowerShell 安装脚本，安装后系统终端与 Pamu 共用同一 claude CLI。",
+      guidanceTemplateClaudeInstallShell:
+        "在用户终端执行官方 Shell 安装脚本，安装后系统终端与 Pamu 共用同一 claude CLI。",
+      guidanceTemplateClaudeUpgrade:
+        "调用 Claude Code 官方自更新命令升级本机 CLI；如由外部包管理器安装请使用原包管理器升级。",
+      guidanceTemplateClaudeUninstall:
+        "若通过 npm 全局安装可直接运行此命令卸载；若通过官方脚本或 Homebrew 安装请参照官方文档移除。",
+      guidanceTemplateCodexInstall:
+        "通过 npm 全局安装官方 Codex CLI，安装后系统终端与 Pamu 共用同一入口。",
+      guidanceTemplateCodexUpgrade:
+        "通过 npm 升级全局 Codex CLI 至最新版本；如通过 Homebrew 安装请使用 brew upgrade codex。",
+      guidanceTemplateCodexUninstall:
+        "在用户终端运行以卸载全局 npm 版 Codex CLI，此操作不会删除 Pamu 历史会话记录。",
+      guidanceTemplateAntigravityInstallPowerShell:
+        "执行 Google Antigravity 官方 PowerShell 安装/更新脚本。",
+      guidanceTemplateAntigravityInstallShell:
+        "执行 Google Antigravity 官方 Shell 安装/更新脚本。",
+      guidanceTemplateAntigravityUninstall:
+        "请参照 Google Antigravity 官方文档执行本机卸载；从 Pamu 移除实例不会卸载本机 CLI。",
+      guidanceTemplateOpenCodeInstallPowerShell:
+        "通过官方 PowerShell 渠道安装 OpenCode 2.x CLI（也可使用 npm install -g opencode-ai@latest）。",
+      guidanceTemplateOpenCodeInstallShell:
+        "通过官方 Shell 渠道安装 OpenCode 2.x CLI（也可使用 npm install -g opencode-ai@latest）。",
+      guidanceTemplateOpenCodeUpgrade:
+        "使用 OpenCode 2.x 官方自更新命令升级；若当前仍为 1.x，请重新运行官方安装命令或 npm install -g opencode-ai@latest。",
+      guidanceTemplateOpenCodeUninstall:
+        "若通过 npm 安装可运行此命令卸载；若通过官方脚本或 Homebrew 安装请参照官方文档移除。",
+      guidanceTemplatePiInstall:
+        "通过 npm 全局安装官方 Pi CLI，安装后即可在 Pamu 中直接复用。",
+      guidanceTemplatePiUpgrade: "通过 npm 升级全局 Pi CLI 至最新版本。",
+      guidanceTemplatePiUninstall:
+        "在用户终端运行以卸载全局 npm 版 Pi CLI，此操作不会影响 Pamu 已保存的历史会话。",
+      guidanceTemplateRegistryNpxInstall:
+        "通过 npm 全局安装官方 ACP Registry 发布的 Node.js 套件，安装后可一键加入 Pamu。",
+      guidanceTemplateRegistryNpxUpgrade:
+        "通过 npm 将该 ACP Agent 升级至最新版本。",
+      guidanceTemplateRegistryNpxUninstall:
+        "在用户终端卸载全局 npm 套件；仅移除 Pamu 实例配置不会卸载本机 CLI。",
+      guidanceTemplateRegistryUvxInstall:
+        "通过 uv tool 安装官方 ACP Registry 发布的 Python 工具，安装后系统终端与 Pamu 共享。",
+      guidanceTemplateRegistryUvxUpgrade:
+        "通过 uv tool 将该 ACP Agent 升级至最新版本。",
+      guidanceTemplateRegistryUvxUninstall:
+        "在用户终端通过 uv tool 卸载本机 CLI；仅移除 Pamu 实例配置不会卸载本机 CLI。",
+      guidanceTemplateRegistryBinaryWebsite:
+        "该智能体仅提供官方独立二进制分发，请前往官网安装、升级或卸载后点击重新检测。",
       authCardTitle: "账户认证与登录",
       authWaitingCli: "待检测",
       authWaitingCliHint: "待 CLI 可启动后自动检查账户登录状态。",
@@ -459,6 +515,63 @@ export const providersLocale = defineLocaleBundle({
       runInTerminal: "Run in terminal",
       commandSentToTerminal:
         "Sent command to Pamu's integrated terminal. Click Re-check above once finished.",
+      guidanceChannelOfficialPowerShell: "Official PowerShell Installer",
+      guidanceChannelOfficialShell: "Official Shell Installer",
+      guidanceChannelCliSelfUpdate: "CLI Self-Update",
+      guidanceChannelOfficialDocs: "Official Documentation",
+      guidanceChannelNpmGlobal: "npm global",
+      guidanceChannelOpenCodeCli: "OpenCode CLI",
+      guidanceChannelNpmNpx: "npm / npx",
+      guidanceChannelUvTool: "uv tool",
+      guidanceChannelOfficialWebsite: "Official Website",
+      guidanceTemplateClaudeInstallPowerShell:
+        "Run the official PowerShell installer in your terminal. Both your shell and Pamu share the same claude CLI.",
+      guidanceTemplateClaudeInstallShell:
+        "Run the official shell installer in your terminal. Both your shell and Pamu share the same claude CLI.",
+      guidanceTemplateClaudeUpgrade:
+        "Run the official Claude Code self-update command. If installed via an external package manager, upgrade it through that manager.",
+      guidanceTemplateClaudeUninstall:
+        "Run this command if installed globally via npm. If installed via the official script or Homebrew, follow the official documentation.",
+      guidanceTemplateCodexInstall:
+        "Install the official Codex CLI globally via npm so your shell and Pamu share the same executable.",
+      guidanceTemplateCodexUpgrade:
+        "Upgrade the global Codex CLI via npm. If installed via Homebrew, run brew upgrade codex instead.",
+      guidanceTemplateCodexUninstall:
+        "Run this in your terminal to uninstall the global npm Codex CLI. Pamu conversation history is not deleted.",
+      guidanceTemplateAntigravityInstallPowerShell:
+        "Run the official Google Antigravity PowerShell install or update script.",
+      guidanceTemplateAntigravityInstallShell:
+        "Run the official Google Antigravity shell install or update script.",
+      guidanceTemplateAntigravityUninstall:
+        "Follow the official Google Antigravity documentation to uninstall the local CLI. Removing an instance in Pamu does not uninstall the binary.",
+      guidanceTemplateOpenCodeInstallPowerShell:
+        "Install the OpenCode 2.x CLI via the official PowerShell installer (or run npm install -g opencode-ai@latest).",
+      guidanceTemplateOpenCodeInstallShell:
+        "Install the OpenCode 2.x CLI via the official shell installer (or run npm install -g opencode-ai@latest).",
+      guidanceTemplateOpenCodeUpgrade:
+        "Upgrade via OpenCode 2.x self-update. If you are still on 1.x, re-run the official installer or npm install -g opencode-ai@latest.",
+      guidanceTemplateOpenCodeUninstall:
+        "Run this command if installed via npm. If installed via the official script or Homebrew, follow the official documentation.",
+      guidanceTemplatePiInstall:
+        "Install the official Pi CLI globally via npm to use it directly in Pamu.",
+      guidanceTemplatePiUpgrade:
+        "Upgrade the global Pi CLI to the latest version via npm.",
+      guidanceTemplatePiUninstall:
+        "Run this in your terminal to uninstall the global npm Pi CLI. Saved Pamu threads are unaffected.",
+      guidanceTemplateRegistryNpxInstall:
+        "Install this official ACP Registry Node.js package globally via npm, then add it to Pamu.",
+      guidanceTemplateRegistryNpxUpgrade:
+        "Upgrade this ACP agent to the latest version via npm.",
+      guidanceTemplateRegistryNpxUninstall:
+        "Uninstall the global npm package in your terminal. Removing the Pamu instance alone does not uninstall the CLI.",
+      guidanceTemplateRegistryUvxInstall:
+        "Install this official ACP Registry Python tool via uv tool so your shell and Pamu share it.",
+      guidanceTemplateRegistryUvxUpgrade:
+        "Upgrade this ACP agent to the latest version via uv tool.",
+      guidanceTemplateRegistryUvxUninstall:
+        "Uninstall the local CLI via uv tool in your terminal. Removing the Pamu instance alone does not uninstall the CLI.",
+      guidanceTemplateRegistryBinaryWebsite:
+        "This agent is distributed only as an official standalone binary. Install, upgrade, or uninstall it from the official website, then refresh detection.",
       authCardTitle: "Authentication & Sign-in",
       authWaitingCli: "Pending",
       authWaitingCliHint:

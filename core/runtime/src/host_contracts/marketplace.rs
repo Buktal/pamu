@@ -126,6 +126,51 @@ pub enum CliGuidanceAction {
     Uninstall,
 }
 
+/// Official distribution channel category for CLI installation, upgrade, or uninstallation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CliGuidanceChannelKind {
+    OfficialPowerShell,
+    OfficialShell,
+    CliSelfUpdate,
+    OfficialDocs,
+    NpmGlobal,
+    OpenCodeCli,
+    NpmNpx,
+    UvTool,
+    OfficialWebsite,
+}
+
+/// Structured guidance template identifier rendered into full bilingual copy by frontend `ui/i18n/`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CliGuidanceTemplateKind {
+    ClaudeInstallPowerShell,
+    ClaudeInstallShell,
+    ClaudeUpgrade,
+    ClaudeUninstall,
+    CodexInstall,
+    CodexUpgrade,
+    CodexUninstall,
+    AntigravityInstallPowerShell,
+    AntigravityInstallShell,
+    AntigravityUninstall,
+    OpenCodeInstallPowerShell,
+    OpenCodeInstallShell,
+    OpenCodeUpgrade,
+    OpenCodeUninstall,
+    PiInstall,
+    PiUpgrade,
+    PiUninstall,
+    RegistryNpxInstall,
+    RegistryNpxUpgrade,
+    RegistryNpxUninstall,
+    RegistryUvxInstall,
+    RegistryUvxUpgrade,
+    RegistryUvxUninstall,
+    RegistryBinaryWebsite,
+}
+
 /// Read-only official-channel CLI command guidance for copying or running in Pamu's terminal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -133,12 +178,14 @@ pub struct CliCommandGuidance {
     pub target_id: String,
     pub display_name: String,
     pub action: CliGuidanceAction,
-    pub channel_label: String,
+    pub channel_kind: CliGuidanceChannelKind,
+    pub template_kind: CliGuidanceTemplateKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prerequisite_tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs_url: Option<String>,
-    pub note: String,
 }
 
 /// Origin category distinguishing Pamu's 5 first-class native integrations from ACP Registry entries.

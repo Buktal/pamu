@@ -17,7 +17,10 @@ use std::{
 use minisign_verify::{PublicKey, Signature};
 use pamu_agent_runtime::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_UPDATE_ENDPOINT,
-    updater::{DesktopUpdateErrorContext, DesktopUpdatePackagingKind, DesktopUpdateStatus},
+    updater::{
+        DesktopUpdateErrorContext, DesktopUpdatePackagingKind, DesktopUpdateStatus,
+        UpdaterMessageCode,
+    },
 };
 use tauri::Url;
 use tokio_util::sync::CancellationToken;
@@ -85,10 +88,17 @@ fn enforces_strict_https_only_endpoints_and_download_urls() {
         );
     }
 
-    assert!(
-        resolve_endpoint_from_raw(Some("https://user:pass@updates.example.com/latest.json"))
-            .expect_err("embedded credentials must be rejected")
-            .contains("内嵌凭据")
+    assert_eq!(
+        resolve_endpoint_from_raw(Some("https://user:pass@updates.example.com/latest.json")),
+        Err(UpdaterMessageCode::EndpointEmbeddedCredentials)
+    );
+    assert_eq!(
+        resolve_endpoint_from_raw(Some("http://example.com/latest.json")),
+        Err(UpdaterMessageCode::EndpointHttpsRequired)
+    );
+    assert_eq!(
+        resolve_endpoint_from_raw(Some("not-a-url")),
+        Err(UpdaterMessageCode::EndpointInvalidUrl)
     );
 
     let loopback_asset = Url::parse("http://127.0.0.1:4000/app.exe").unwrap();
@@ -242,7 +252,8 @@ fn invalidates_stale_downloaded_state_on_withdrawal_and_replacement() {
     data.apply_check_start("2026-12-12T02:00:00Z".into());
     data.apply_check_failure(
         "2026-12-12T02:00:05Z".into(),
-        "network timeout".into(),
+        UpdaterMessageCode::CheckFailed,
+        Some("network timeout".into()),
         "err-net".into(),
     );
     assert_eq!(data.state.status, DesktopUpdateStatus::Downloaded);
@@ -301,11 +312,16 @@ fn handles_failures_and_deb_manual_download_url() {
     data.apply_download_start();
     data.apply_download_failure(
         DesktopUpdateErrorContext::Verify,
-        "signature mismatch".into(),
+        UpdaterMessageCode::SignatureVerificationFailed,
+        Some("signature mismatch".into()),
         "err-sig".into(),
     );
     assert_eq!(data.state.status, DesktopUpdateStatus::Available);
     assert_eq!(data.state.downloaded_version, None);
+    assert_eq!(
+        data.state.message_code,
+        Some(UpdaterMessageCode::SignatureVerificationFailed)
+    );
     assert_eq!(
         data.state.error_context,
         Some(DesktopUpdateErrorContext::Verify)
@@ -317,8 +333,16 @@ fn handles_failures_and_deb_manual_download_url() {
     // Install failure preserves the verified Arc payload so users can retry without re-downloading.
     data.apply_download_complete("0.2.0".into(), vec![0x99; 512]);
     let verified_arc = data.verified_bytes_for("0.2.0").unwrap();
-    data.apply_install_failure("installer failed".into(), "err-inst".into());
+    data.apply_install_failure(
+        UpdaterMessageCode::InstallFailed,
+        Some("installer failed".into()),
+        "err-inst".into(),
+    );
     assert_eq!(data.state.status, DesktopUpdateStatus::Downloaded);
+    assert_eq!(
+        data.state.message_code,
+        Some(UpdaterMessageCode::InstallFailed)
+    );
     assert_eq!(
         data.state.error_context,
         Some(DesktopUpdateErrorContext::Install)

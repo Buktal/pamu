@@ -441,17 +441,19 @@ fn prepared_restore_checks_the_two_gib_boundary_before_database_changes() {
             Ok(_) => panic!("invalid snapshot must be rejected"),
             Err(error) => error,
         };
-        let StorageError::InvalidBackup(detail) = error else {
+        let StorageError::InvalidBackup(kind) = error else {
             panic!("expected a structured invalid-snapshot failure");
         };
         if size == 2_147_483_648 {
-            assert!(
-                detail.contains("文件头部"),
+            assert_eq!(
+                kind,
+                pamu_agent_runtime::BackupValidationErrorKind::InvalidMagic,
                 "at-limit input proceeds to format validation"
             );
         } else {
-            assert!(
-                detail.contains("超过 2 GiB"),
+            assert_eq!(
+                kind,
+                pamu_agent_runtime::BackupValidationErrorKind::FileTooLarge,
                 "over-limit input fails before format validation"
             );
         }
