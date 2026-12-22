@@ -44,6 +44,7 @@ import {
 import {
   resolveExistingWorkspaceId,
   type UsageSettingsTab,
+  usageQueryKey,
   useNavigationStore,
   useWorkspacesQuery,
 } from "@/state";
@@ -254,13 +255,17 @@ export function UsageStatsSection() {
   );
 
   const dashboardQuery = useQuery({
-    queryKey: ["usage", "dashboard", dateRange, effectiveWorkspaceId],
+    queryKey: usageQueryKey({
+      kind: "dashboard",
+      dateRange,
+      workspaceId: effectiveWorkspaceId,
+    }),
     queryFn: () =>
       getUsageDashboard({ dateRange, workspaceId: effectiveWorkspaceId }),
     placeholderData: keepPreviousData,
   });
   const runtimeStatusQuery = useQuery({
-    queryKey: ["usage", "runtime-status"],
+    queryKey: usageQueryKey({ kind: "runtime-status" }),
     queryFn: () => getRuntimeStatus(),
   });
 
@@ -271,7 +276,7 @@ export function UsageStatsSection() {
     void subscribeRuntimeQuotaUpdated((event) => {
       if (!active) return;
       queryClient.setQueryData<RuntimeStatusSnapshot>(
-        ["usage", "runtime-status"],
+        usageQueryKey({ kind: "runtime-status" }),
         (prev) => {
           if (!prev) return prev;
           let matched = false;
@@ -302,7 +307,7 @@ export function UsageStatsSection() {
   }, [queryClient]);
 
   const invalidateAllUsage = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["usage"] });
+    await queryClient.invalidateQueries({ queryKey: usageQueryKey() });
   };
 
   const handleSyncPricing = async () => {
@@ -326,7 +331,7 @@ export function UsageStatsSection() {
     try {
       await probeProviderInstance(instanceId);
       await queryClient.invalidateQueries({
-        queryKey: ["usage", "runtime-status"],
+        queryKey: usageQueryKey({ kind: "runtime-status" }),
       });
     } catch {
       setActionError(t("usage.actionError"));

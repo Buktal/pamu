@@ -4,6 +4,7 @@
  * `.subscribe(...)` calls, ensuring zero import-time side effects and deterministic teardown.
  */
 
+import { cancelStagedAttachment } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
@@ -12,6 +13,11 @@ import {
 } from "@/features/terminal/terminalStore";
 import { clearThreadUiState } from "@/features/threads";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { useProviderSwitchStore } from "@/features/threads/provider-switch";
+import {
+  followupEditAttachmentScope,
+  useFollowupQueueStore,
+} from "@/features/threads/submission";
 import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane/checkpointWorkbenchSync";
 import {
@@ -31,6 +37,35 @@ function syncUpdaterHostMetadata(): void {
     currentVersion: state.currentVersion || null,
     packagingKind: state.packagingKind,
   });
+}
+
+// Purges all renderer-local UI, follow-up queue, provider-switch, and staged-attachment state for a deleted or archived thread.
+function cleanupClearedThread(threadId: string): void {
+  clearThreadUiState(threadId);
+  const editScope = followupEditAttachmentScope(threadId);
+  const attachments = useComposerAttachmentStore.getState();
+  const cancelledStagedIds = new Set<string>();
+  for (const item of attachments.scopes[threadId] ?? []) {
+    cancelledStagedIds.add(item.stagedId);
+  }
+  for (const item of attachments.scopes[editScope] ?? []) {
+    cancelledStagedIds.add(item.stagedId);
+  }
+  attachments.clearScope(threadId, { cancelRemote: true });
+  attachments.clearScope(editScope, { cancelRemote: true });
+
+  const orphanedStagedIds = useFollowupQueueStore
+    .getState()
+    .clearThread(threadId);
+  for (const stagedId of orphanedStagedIds) {
+    if (!cancelledStagedIds.has(stagedId)) {
+      cancelledStagedIds.add(stagedId);
+      void cancelStagedAttachment(stagedId).catch(() => {});
+    }
+  }
+
+  useProviderSwitchStore.getState().cancelSwitch(threadId);
+  useThreadActivityStore.getState().clearThreadActivity(threadId);
 }
 
 // Wires all cross-store desktop lifecycle subscriptions and returns a single idempotent disposer.
@@ -85,12 +120,7 @@ export function bootShellLifecycle(): () => void {
         state.lastClearedThread &&
         state.lastClearedThread !== prev.lastClearedThread
       ) {
-        const { threadId } = state.lastClearedThread;
-        clearThreadUiState(threadId);
-        useComposerAttachmentStore
-          .getState()
-          .clearScope(threadId, { cancelRemote: true });
-        useThreadActivityStore.getState().clearThreadActivity(threadId);
+        cleanupClearedThread(state.lastClearedThread.threadId);
       }
     }),
 

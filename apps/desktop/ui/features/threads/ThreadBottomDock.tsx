@@ -29,6 +29,7 @@ import {
 } from "@/features/threads/provider-switch";
 import { InteractionDock } from "./interactions/InteractionDock";
 import { useQuestionDraftStore } from "./interactions/questionDraftStore";
+import { appendDismissedFailureTurnId } from "./submission/useComposerBannerDismissals";
 import {
   ThreadComposerArea,
   type ThreadComposerAreaProps,
@@ -313,7 +314,7 @@ export function ThreadBottomDock({
                 dismissedFailureTurnIds={dismissedFailureTurnIds}
                 onDismissFailureTurnId={(turnId) =>
                   setDismissedFailureTurnIds((prev) =>
-                    prev.includes(turnId) ? prev : [...prev, turnId],
+                    appendDismissedFailureTurnId(prev, turnId),
                   )
                 }
                 dismissedReminderThreadId={dismissedReminderThreadId}

@@ -9,7 +9,7 @@ import { isImeComposing, useShortcut } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
   type PrimedThreadSearch,
-  useThreadNavigationStore,
+  useNavigationStore,
 } from "@/state";
 import {
   findTimelineMatches,
@@ -110,14 +110,12 @@ export function useThreadSearch({
   activeTurnInterruptible,
   onInterrupt,
 }: UseThreadSearchParams) {
-  const searchOpen = useThreadNavigationStore((state) => state.searchOpen);
-  const searchFocusNonce = useThreadNavigationStore(
+  const searchOpen = useNavigationStore((state) => state.searchOpen);
+  const searchFocusNonce = useNavigationStore(
     (state) => state.searchFocusNonce,
   );
-  const primedSearch = useThreadNavigationStore((state) => state.primedSearch);
-  const setSearchOpen = useThreadNavigationStore(
-    (state) => state.setSearchOpen,
-  );
+  const primedSearch = useNavigationStore((state) => state.primedSearch);
+  const setSearchOpen = useNavigationStore((state) => state.setSearchOpen);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);

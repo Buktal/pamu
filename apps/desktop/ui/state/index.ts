@@ -20,6 +20,7 @@ export {
 } from "./draftBounds";
 export {
   DRAFT_PERSIST_DEBOUNCE_MS,
+  MAX_PENDING_COMPOSER_INSERTS,
   type ThreadDraftError,
   useDraftStore,
 } from "./draftStore";
@@ -50,11 +51,28 @@ export {
 } from "./lifecycleStore";
 export {
   type MarketplaceView,
+  type PrimedThreadSearch,
   type SettingsSection,
   type ShellView,
   type UsageSettingsTab,
   useNavigationStore,
 } from "./navigationStore";
+export {
+  ARCHIVED_THREADS_QUERY_KEY,
+  archivedThreadsFilteredQueryKey,
+  EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+  MARKETPLACE_CATALOG_QUERY_KEY,
+  PROVIDER_CAPABILITIES_QUERY_KEY,
+  PROVIDER_CATALOG_QUERY_PREFIX,
+  PROVIDER_DESCRIPTIONS_QUERY_KEY,
+  providerCatalogQueryKey,
+  providerProbeQueryKey,
+  THREADS_QUERY_KEY,
+  usageQueryKey,
+  WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+  WORKSPACES_QUERY_KEY,
+  workspaceExtensionsQueryKey,
+} from "./queryKeys";
 export {
   INITIAL_HOST_INFO,
   subscribeSettingsThemeSync,
@@ -68,10 +86,6 @@ export {
   type ThreadNotificationKind,
   useThreadActivityStore,
 } from "./threadActivityStore";
-export {
-  type PrimedThreadSearch,
-  useThreadNavigationStore,
-} from "./threadNavigationStore";
 export {
   type AppToastTone,
   appToast,
@@ -90,11 +104,8 @@ export {
   useWorkbenchSyncStore,
 } from "./workbenchSyncStore";
 export {
-  ARCHIVED_THREADS_QUERY_KEY,
   resolveExistingWorkspaceId,
-  THREADS_QUERY_KEY,
   useArchivedThreadsQuery,
   useThreadsQuery,
   useWorkspacesQuery,
-  WORKSPACES_QUERY_KEY,
 } from "./workspaceQueries";

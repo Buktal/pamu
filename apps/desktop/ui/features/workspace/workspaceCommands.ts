@@ -41,19 +41,20 @@ import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { buildInstanceProviderSettings } from "@/lib/providerDescriptors";
 import { appQueryClient } from "@/lib/queryClient";
 import {
+  ARCHIVED_THREADS_QUERY_KEY,
   appToast,
   type NoticeErrorKey,
+  THREADS_QUERY_KEY,
   useDraftStore,
   useNavigationStore,
   useSettingsStore,
   useWorkbenchSyncStore,
+  WORKSPACES_QUERY_KEY,
 } from "@/state";
 import { requestWorkspaceTrustConfirmation } from "./workspaceTrustStore";
 import { selectNextActiveThreadAfterRemoval } from "./workspaceUtils";
 
-export const WORKSPACES_QUERY_KEY = ["workspaces"] as const;
-export const THREADS_QUERY_KEY = ["threads"] as const;
-export const ARCHIVED_THREADS_QUERY_KEY = ["archived-threads"] as const;
+export { ARCHIVED_THREADS_QUERY_KEY, THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY };
 
 export interface WorkspaceCommandOptions {
   queryClient?: QueryClient;

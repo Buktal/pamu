@@ -10,6 +10,29 @@ import {
   deriveContextCompactionReminder,
 } from "@/features/threads/composer";
 import { CONTEXT_COMPACTION_REMINDER_THRESHOLD } from "@/features/threads/composer/ContextUsageButton";
+import { upsertLruRecord } from "@/lib/utils";
+
+/** Maximum dismissed failure turn IDs retained per mounted thread dock before evicting oldest entries. */
+export const MAX_DISMISSED_FAILURE_TURNS = 64;
+
+// Appends one dismissed failure turn ID with bounded LRU eviction so long sessions cannot grow unboundedly.
+export function appendDismissedFailureTurnId(
+  prev: readonly string[],
+  turnId: string,
+): string[] {
+  const record: Record<string, true> = {};
+  for (const id of prev) {
+    record[id] = true;
+  }
+  return upsertLruRecord(
+    record,
+    [...prev],
+    turnId,
+    true,
+    null,
+    MAX_DISMISSED_FAILURE_TURNS,
+  ).order;
+}
 
 // Manages failure-banner and compaction-reminder dismissal state plus derived reminder visibility.
 export function useComposerBannerDismissals(params: {
@@ -54,7 +77,7 @@ export function useComposerBannerDismissals(params: {
       params.onDismissFailureTurnId(turnId);
     } else {
       setInternalDismissedFailureTurnIds((prev) =>
-        prev.includes(turnId) ? prev : [...prev, turnId],
+        appendDismissedFailureTurnId(prev, turnId),
       );
     }
   };

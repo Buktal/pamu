@@ -14,6 +14,7 @@ import { useCallback, useRef, useState } from "react";
 import { listProviderCatalog } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
 import { useSafeQueryClient } from "@/lib/queryClient";
+import { providerCatalogQueryKey } from "@/state";
 
 const EMPTY_CATALOG_SNAPSHOT: ProviderCatalogSnapshot = {
   models: [],
@@ -29,52 +30,7 @@ export const PROVIDER_CATALOG_STALE_MS = 5 * 60 * 1000;
 /** Bounded React Query garbage-collection window for inactive catalog entries (15 minutes). */
 const PROVIDER_CATALOG_GC_MS = 15 * 60 * 1000;
 
-// Computes a deterministic non-secret fingerprint for an optional typed provider configuration block.
-function computeProviderConfigKey(
-  providerConfig: ProviderLaunchSpec["providerConfig"],
-): string {
-  if (!providerConfig) return "";
-  switch (providerConfig.providerKind) {
-    case "claude":
-      return `claude|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.customModels.join(",")}`;
-    case "codex":
-      return `codex|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.shadowHomePath ?? ""}|${providerConfig.customModels.join(",")}`;
-    case "antigravity":
-      return `antigravity|${providerConfig.binaryPath ?? ""}|${providerConfig.authMethod}|${providerConfig.apiKeySecretRef ?? ""}|${providerConfig.gcpProject ?? ""}|${providerConfig.gcpLocation ?? ""}|${providerConfig.customModels.join(",")}`;
-    case "opencode":
-      return `opencode|${providerConfig.binaryPath ?? ""}|${providerConfig.serverUrl ?? ""}|${providerConfig.serverPasswordSecretRef ?? ""}|${providerConfig.customModels.join(",")}`;
-    case "pi":
-      return `pi|${providerConfig.binaryPath ?? ""}|${providerConfig.launchArgs ?? ""}|${providerConfig.customModels.join(",")}`;
-    case "acp":
-      return `acp|${providerConfig.source}|${providerConfig.agentId ?? ""}|${providerConfig.commandPath ?? ""}|${providerConfig.commandArgs.join("\0")}|${providerConfig.authMethodId ?? ""}|${providerConfig.distribution ?? ""}|${providerConfig.customModels.join(",")}`;
-  }
-}
-
-// Builds a stable normalized React Query key for one provider instance, its config fingerprint, and workspace path.
-export function buildProviderCatalogQueryKey(
-  settings: ProviderLaunchSpec,
-  workspacePath: string | null,
-) {
-  const provider = settings.provider.trim().toLowerCase();
-  const instanceId = settings.instanceId?.trim().toLowerCase() || provider;
-  const exe = settings.executablePath?.trim().toLowerCase() ?? "";
-  const url = settings.serverUrl?.trim().toLowerCase() ?? "";
-  const fingerprint = computeProviderConfigKey(settings.providerConfig);
-  const ws =
-    workspacePath
-      ?.trim()
-      .replace(/[\\/]+$/, "")
-      .toLowerCase() ?? "";
-  return [
-    "provider-catalog",
-    provider,
-    instanceId,
-    exe,
-    url,
-    fingerprint,
-    ws,
-  ] as const;
-}
+export { providerCatalogQueryKey as buildProviderCatalogQueryKey };
 
 // Merges a fresh catalog snapshot with any previous non-empty snapshot so transient empty/error refreshes never wipe lists.
 function mergeCatalogSnapshots(
@@ -116,7 +72,7 @@ export function useProviderCatalog({
 }: UseProviderCatalogParams): UseProviderCatalogResult {
   const queryClient = useSafeQueryClient();
   const targetWorkspace = workspacePath?.trim() ?? "";
-  const queryKey = buildProviderCatalogQueryKey(settings, workspacePath);
+  const queryKey = providerCatalogQueryKey(settings, workspacePath);
   const forceRefreshRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 

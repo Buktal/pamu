@@ -114,20 +114,32 @@ describe("expanded-directory watcher transport & composer bridge", () => {
       kind: "file" as const,
     };
 
-    expect(useDraftStore.getState().requestReferenceInsert(ref)).toBe(false);
-    expect(useDraftStore.getState().pendingReferenceInsert).toBeNull();
+    expect(
+      useDraftStore
+        .getState()
+        .enqueueComposerInsert({ kind: "reference", reference: ref }),
+    ).toBe(false);
+    expect(useDraftStore.getState().pendingComposerInserts).toHaveLength(0);
 
     const detach = useDraftStore.getState().attachComposerReferenceTarget();
-    expect(useDraftStore.getState().requestReferenceInsert(ref)).toBe(true);
-    const pending = useDraftStore.getState().pendingReferenceInsert;
-    expect(pending?.reference).toEqual(ref);
-
-    if (pending) {
-      useDraftStore.getState().consumePendingReferenceInsert(pending.seq);
+    expect(
+      useDraftStore
+        .getState()
+        .enqueueComposerInsert({ kind: "reference", reference: ref }),
+    ).toBe(true);
+    const pending = useDraftStore.getState().pendingComposerInserts[0];
+    expect(pending?.kind).toBe("reference");
+    if (pending?.kind === "reference") {
+      expect(pending.reference).toEqual(ref);
+      useDraftStore.getState().consumeComposerInsert(pending.seq);
     }
-    expect(useDraftStore.getState().pendingReferenceInsert).toBeNull();
+    expect(useDraftStore.getState().pendingComposerInserts).toHaveLength(0);
 
     detach();
-    expect(useDraftStore.getState().requestReferenceInsert(ref)).toBe(false);
+    expect(
+      useDraftStore
+        .getState()
+        .enqueueComposerInsert({ kind: "reference", reference: ref }),
+    ).toBe(false);
   });
 });

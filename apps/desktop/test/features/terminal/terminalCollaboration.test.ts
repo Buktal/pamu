@@ -521,20 +521,20 @@ describe("terminal collaboration enhancements", () => {
     expect(
       quoteTerminalSelectionToComposer("cargo test failed", "pamu"),
     ).toEqual({ status: "no_composer" });
-    expect(
-      useWorkbenchSyncStore.getState().pendingComposerTextInsert,
-    ).toBeNull();
+    expect(useDraftStore.getState().pendingComposerInserts).toHaveLength(0);
 
-    // Publishes normalized quote onto `useWorkbenchSyncStore` when an editable composer is mounted.
+    // Publishes normalized quote onto the unified `useDraftStore` insert queue when an editable composer is mounted.
     const detach = useDraftStore.getState().attachComposerReferenceTarget();
     try {
       const res = quoteTerminalSelectionToComposer("cargo test failed", "pamu");
       expect(res).toEqual({ status: "inserted", truncated: false });
-      const pending =
-        useWorkbenchSyncStore.getState().pendingComposerTextInsert;
-      expect(pending?.source).toBe("terminal");
-      expect(pending?.text).toContain("```terminal (pamu)");
-      expect(pending?.text).toContain("cargo test failed");
+      const pending = useDraftStore.getState().pendingComposerInserts[0];
+      expect(pending?.kind).toBe("text");
+      if (pending?.kind === "text") {
+        expect(pending.source).toBe("terminal");
+        expect(pending.text).toContain("```terminal (pamu)");
+        expect(pending.text).toContain("cargo test failed");
+      }
     } finally {
       detach();
     }

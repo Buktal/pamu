@@ -52,7 +52,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import {
-  ARCHIVED_THREADS_QUERY_KEY,
+  archivedThreadsFilteredQueryKey,
   useArchivedThreadsQuery,
   useNavigationStore,
   useWorkspacesQuery,
@@ -303,10 +303,11 @@ export function ArchiveManagementSection({
     effectiveWorkspaceFilter === "all" ? null : effectiveWorkspaceFilter;
 
   const filteredQuery = useQuery({
-    queryKey: [
-      ...ARCHIVED_THREADS_QUERY_KEY,
-      { workspaceId: selectedWorkspaceId, query: normalizedQuery, sort },
-    ],
+    queryKey: archivedThreadsFilteredQueryKey({
+      workspaceId: selectedWorkspaceId,
+      query: normalizedQuery,
+      sort,
+    }),
     queryFn: () =>
       listArchivedThreads({
         workspaceId: selectedWorkspaceId,

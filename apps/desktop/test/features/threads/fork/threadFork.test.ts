@@ -37,11 +37,7 @@ import { buildTimelineRows } from "@/features/threads/timeline/timelineModel";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { THREADS_QUERY_KEY } from "@/features/workspace";
 import i18n from "@/i18n";
-import {
-  appToast,
-  useNavigationStore,
-  useThreadNavigationStore,
-} from "@/state";
+import { appToast, useNavigationStore } from "@/state";
 
 // Builds a minimal Workspace fixture for fork availability tests.
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -154,7 +150,6 @@ afterEach(async () => {
   resetTestTransports();
   useNavigationStore.getState().reset();
   appToast.dismissAll();
-  useThreadNavigationStore.getState().reset();
   await i18n.changeLanguage("zh-CN");
 });
 
@@ -511,8 +506,8 @@ describe("ForkNoticeDivider and AssistantMessageRow rendering", () => {
     expect(runningHtml).not.toContain('data-testid="turn-hover-actions"');
   });
 
-  test("openThreadAtTurn selects parent thread and updates subscribedThreadId without priming search", () => {
-    useThreadNavigationStore.getState().openThreadAtTurn({
+  test("openThreadAtTurn selects parent thread without priming search", () => {
+    useNavigationStore.getState().openThreadAtTurn({
       threadId: "th-parent",
       workspaceId: "ws-1",
       turnId: "turn-2",
@@ -520,10 +515,7 @@ describe("ForkNoticeDivider and AssistantMessageRow rendering", () => {
 
     expect(useNavigationStore.getState().activeThreadId).toBe("th-parent");
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-1");
-    expect(useThreadNavigationStore.getState().subscribedThreadId).toBe(
-      "th-parent",
-    );
-    expect(useThreadNavigationStore.getState().searchOpen).toBe(false);
-    expect(useThreadNavigationStore.getState().primedSearch).toBeNull();
+    expect(useNavigationStore.getState().searchOpen).toBe(false);
+    expect(useNavigationStore.getState().primedSearch).toBeNull();
   });
 });

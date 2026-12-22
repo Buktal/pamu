@@ -15,11 +15,9 @@ import {
   shouldInterceptHtmlDrop,
 } from "@/features/threads/composer/composerDropRouter";
 import { useSafeQueryClient } from "@/lib/queryClient";
+import { PROVIDER_CAPABILITIES_QUERY_KEY } from "@/state";
 
-/** Shared React Query cache key for runtime-declared provider attachment capabilities. */
-export const PROVIDER_CAPABILITIES_QUERY_KEY = [
-  "agent-provider-capabilities",
-] as const;
+export { PROVIDER_CAPABILITIES_QUERY_KEY };
 
 const EMPTY_CAPABILITIES_MAP: Record<string, ProviderCapabilities> = {};
 

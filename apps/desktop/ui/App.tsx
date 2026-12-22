@@ -54,7 +54,7 @@ import {
 
 // Builds title-bar thread chrome props when an active thread stage is visible.
 function buildTitleBarThreadChrome(params: {
-  subscribedThreadId: string | null;
+  stageThreadId: string | null;
   projectedActiveThread: Thread | null;
   activeThreadWorkspace: Workspace | null;
   activeExecutionRoot: ExecutionRootContext | null;
@@ -64,7 +64,7 @@ function buildTitleBarThreadChrome(params: {
   t: SimpleTranslateFn;
 }): TitleBarThreadChrome | null {
   const {
-    subscribedThreadId,
+    stageThreadId,
     projectedActiveThread,
     activeThreadWorkspace,
     activeExecutionRoot,
@@ -73,7 +73,7 @@ function buildTitleBarThreadChrome(params: {
     toggleThreadSearch,
     t,
   } = params;
-  if (!subscribedThreadId || !projectedActiveThread) return null;
+  if (!stageThreadId || !projectedActiveThread) return null;
 
   const resolvedPath =
     activeExecutionRoot?.executionPath ?? projectedActiveThread.workspace;
@@ -143,7 +143,7 @@ function App() {
     ) : null;
 
   const titleBarThreadChrome = buildTitleBarThreadChrome({
-    subscribedThreadId: stage.subscribedThreadId,
+    stageThreadId: stage.stageThreadId,
     projectedActiveThread: stage.projectedActiveThread,
     activeThreadWorkspace: stage.activeThreadWorkspace,
     activeExecutionRoot: stage.activeExecutionRoot,

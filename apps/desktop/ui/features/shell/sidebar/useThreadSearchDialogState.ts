@@ -27,12 +27,7 @@ import { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
-import {
-  useDialogStore,
-  useLayoutStore,
-  useNavigationStore,
-  useThreadNavigationStore,
-} from "@/state";
+import { useDialogStore, useLayoutStore, useNavigationStore } from "@/state";
 import {
   buildUnifiedPaletteRows,
   filterCommandPaletteEntries,
@@ -391,9 +386,7 @@ function useThreadSearchSelectionActions(params: {
     activeWorktreePath,
     setSearchDialogOpen,
   } = params;
-  const openSearchHit = useThreadNavigationStore(
-    (state) => state.openSearchHit,
-  );
+  const openSearchHit = useNavigationStore((state) => state.openSearchHit);
 
   const activeSelectedIndex =
     unifiedRows.length === 0

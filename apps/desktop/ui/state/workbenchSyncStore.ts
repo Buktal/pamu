@@ -46,16 +46,9 @@ export interface TerminalFileOpenRequest {
   line?: number;
 }
 
-export interface PendingComposerTextInsert {
-  seq: number;
-  text: string;
-  source: "terminal";
-}
-
 export interface WorkbenchSyncStoreState {
   pendingTerminalCommand: TerminalCommandLaunchRequest | null;
   pendingFileOpen: TerminalFileOpenRequest | null;
-  pendingComposerTextInsert: PendingComposerTextInsert | null;
   lastCheckpointMutation: CheckpointMutationSignal | null;
   lastExecutionRootRemoved: ExecutionRootRemovedSignal | null;
   hostUpdateMetadata: HostUpdateMetadata;
@@ -73,11 +66,6 @@ export interface WorkbenchSyncStoreState {
     line?: number;
   }) => void;
   consumePendingFileOpen: (seq: number) => void;
-  requestComposerTextInsert: (params: {
-    text: string;
-    source: "terminal";
-  }) => void;
-  consumePendingComposerTextInsert: (seq: number) => void;
   notifyCheckpointMutation: (params: {
     executionRoot: string;
     affectedPaths: readonly string[];
@@ -99,7 +87,6 @@ const INITIAL_HOST_UPDATE_METADATA: HostUpdateMetadata = {
 export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
   pendingTerminalCommand: null,
   pendingFileOpen: null,
-  pendingComposerTextInsert: null,
   lastCheckpointMutation: null,
   lastExecutionRootRemoved: null,
   hostUpdateMetadata: INITIAL_HOST_UPDATE_METADATA,
@@ -148,24 +135,6 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
       state.pendingFileOpen?.seq === seq ? { pendingFileOpen: null } : state,
     ),
 
-  // Queues normalized text (such as a quoted terminal selection) for insertion into the active composer draft.
-  requestComposerTextInsert: ({ text, source }) =>
-    set((state) => ({
-      pendingComposerTextInsert: {
-        seq: (state.pendingComposerTextInsert?.seq ?? 0) + 1,
-        text,
-        source,
-      },
-    })),
-
-  // Clears a queued composer text insert once applied by `ComposerTray`.
-  consumePendingComposerTextInsert: (seq) =>
-    set((state) =>
-      state.pendingComposerTextInsert?.seq === seq
-        ? { pendingComposerTextInsert: null }
-        : state,
-    ),
-
   // Broadcasts a checkpoint restore mutation so workspace previews, Git status, and file tree refresh.
   notifyCheckpointMutation: ({
     executionRoot,
@@ -205,7 +174,6 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
     set({
       pendingTerminalCommand: null,
       pendingFileOpen: null,
-      pendingComposerTextInsert: null,
       lastCheckpointMutation: null,
       lastExecutionRootRemoved: null,
       hostUpdateMetadata: INITIAL_HOST_UPDATE_METADATA,

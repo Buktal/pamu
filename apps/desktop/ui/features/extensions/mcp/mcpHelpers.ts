@@ -17,7 +17,11 @@ import type {
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { create } from "zustand";
+import { upsertLruRecord } from "@/lib/utils";
 import { appToast } from "@/state";
+
+/** Maximum distinct workspace/root scopes retaining dismissed untrusted extension digests in memory. */
+export const MAX_DISMISSED_EXTENSION_DIGESTS = 64;
 
 /** Three-state secret field editing mode for sensitive env vars, headers, and Bearer tokens. */
 export type SecretEditAction = "keep" | "set" | "clear";
@@ -69,29 +73,39 @@ export interface ComposerExtensionIndicator {
 
 export interface ExtensionUnreadStoreState {
   dismissedDigestByScope: Record<string, string>;
+  dismissedDigestOrder: string[];
   dismissUntrustedDigest: (scopeKey: string, digest: string) => void;
   isUntrustedDigestDismissed: (scopeKey: string, digest: string) => boolean;
   reset: () => void;
 }
 
-// Ephemeral Zustand store tracking per-workspace dismissed `untrustedDigest` values so new `.mcp.json` edits re-surface the dot.
+// Ephemeral bounded Zustand store tracking per-workspace dismissed `untrustedDigest` values so new `.mcp.json` edits re-surface the dot.
 export const useExtensionUnreadStore = create<ExtensionUnreadStoreState>(
   (set, get) => ({
     dismissedDigestByScope: {},
+    dismissedDigestOrder: [],
     dismissUntrustedDigest: (scopeKey, digest) => {
       if (!scopeKey || !digest) return;
-      set((state) => ({
-        dismissedDigestByScope: {
-          ...state.dismissedDigestByScope,
-          [scopeKey]: digest,
-        },
-      }));
+      set((state) => {
+        const next = upsertLruRecord(
+          state.dismissedDigestByScope,
+          state.dismissedDigestOrder,
+          scopeKey,
+          digest,
+          null,
+          MAX_DISMISSED_EXTENSION_DIGESTS,
+        );
+        return {
+          dismissedDigestByScope: next.record,
+          dismissedDigestOrder: next.order,
+        };
+      });
     },
     isUntrustedDigestDismissed: (scopeKey, digest) => {
       if (!scopeKey || !digest) return false;
       return get().dismissedDigestByScope[scopeKey] === digest;
     },
-    reset: () => set({ dismissedDigestByScope: {} }),
+    reset: () => set({ dismissedDigestByScope: {}, dismissedDigestOrder: [] }),
   }),
 );
 

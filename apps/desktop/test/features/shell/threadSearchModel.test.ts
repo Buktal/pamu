@@ -26,11 +26,7 @@ import {
   searchHitKey,
   stepSearchSelectionIndex,
 } from "@/features/shell/sidebar/threadSearchModel";
-import {
-  useDialogStore,
-  useNavigationStore,
-  useThreadNavigationStore,
-} from "@/state";
+import { useDialogStore, useNavigationStore } from "@/state";
 
 // Creates a minimal thread fixture for search and projection tests.
 function makeThread(
@@ -105,13 +101,8 @@ function makeTurn(
 
 afterEach(() => {
   resetTestTransports();
-  useNavigationStore.setState({
-    activeView: "home",
-    activeWorkspaceId: null,
-    activeThreadId: null,
-  });
+  useNavigationStore.getState().reset();
   useDialogStore.setState({ searchDialogOpen: false });
-  useThreadNavigationStore.getState().reset();
 });
 
 describe("threadSearchModel helpers", () => {
@@ -285,7 +276,7 @@ describe("cross-page search jump coordination", () => {
     useNavigationStore.getState().setActiveView("settings");
     useDialogStore.getState().setSearchDialogOpen(true);
 
-    useThreadNavigationStore.getState().openSearchHit({
+    useNavigationStore.getState().openSearchHit({
       threadId: "t-target",
       workspaceId: "ws-2",
       turnId: "turn-5",
@@ -294,14 +285,12 @@ describe("cross-page search jump coordination", () => {
 
     const nav = useNavigationStore.getState();
     const dialogs = useDialogStore.getState();
-    const threadNav = useThreadNavigationStore.getState();
     expect(nav.activeView).toBe("home");
     expect(nav.activeThreadId).toBe("t-target");
     expect(nav.activeWorkspaceId).toBe("ws-2");
     expect(dialogs.searchDialogOpen).toBe(false);
-    expect(threadNav.subscribedThreadId).toBe("t-target");
-    expect(threadNav.searchOpen).toBe(true);
-    expect(threadNav.primedSearch).toMatchObject({
+    expect(nav.searchOpen).toBe(true);
+    expect(nav.primedSearch).toMatchObject({
       turnId: "turn-5",
       query: "认证",
     });

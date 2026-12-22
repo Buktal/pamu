@@ -309,10 +309,13 @@ export function WorkspaceFilesPane({
   // Inserts a structured `@` workspace reference into whichever Lexical composer is active.
   const handleInsertMention = useCallback(
     (entry: WorkspaceDirectoryEntry) => {
-      const inserted = useDraftStore.getState().requestReferenceInsert({
-        relativePath: entry.relativePath,
-        label: entry.name,
-        kind: entry.kind,
+      const inserted = useDraftStore.getState().enqueueComposerInsert({
+        kind: "reference",
+        reference: {
+          relativePath: entry.relativePath,
+          label: entry.name,
+          kind: entry.kind,
+        },
       });
       if (inserted) {
         appToast.info(

@@ -14,6 +14,7 @@ import {
 } from "@/agent/antigravityAuth";
 import { extractErrorMessage } from "@/i18n";
 import { useSafeQueryClient } from "@/lib/queryClient";
+import { PROVIDER_CATALOG_QUERY_PREFIX } from "@/state";
 
 export type AntigravityLoginPhase =
   | "idle"
@@ -116,7 +117,7 @@ function useAntigravityAuthSubscription(params: {
         setError,
         onCompleted: () => {
           void queryClient.invalidateQueries({
-            queryKey: ["provider-catalog"],
+            queryKey: PROVIDER_CATALOG_QUERY_PREFIX,
           });
           onAuthChangedRef.current?.(instanceId);
         },
@@ -215,7 +216,9 @@ export function useAntigravityAuth({
       setPhase("idle");
       setAuthUrl(null);
       setHint(null);
-      void queryClient.invalidateQueries({ queryKey: ["provider-catalog"] });
+      void queryClient.invalidateQueries({
+        queryKey: PROVIDER_CATALOG_QUERY_PREFIX,
+      });
       onAuthChangedRef.current?.(instanceId);
     } catch (err) {
       setError(extractErrorMessage(err) || "Logout failed");
@@ -237,7 +240,9 @@ export function useAntigravityAuth({
         setError(snapshot.error);
       } else {
         setRefreshedModelCount(snapshot.models.length);
-        void queryClient.invalidateQueries({ queryKey: ["provider-catalog"] });
+        void queryClient.invalidateQueries({
+          queryKey: PROVIDER_CATALOG_QUERY_PREFIX,
+        });
       }
     } catch (err) {
       setError(extractErrorMessage(err) || "Model refresh failed");

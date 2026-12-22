@@ -3,7 +3,8 @@
  * native menu action routing) and `useLifecycleStore.subscribe()` disposal safety.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { RuntimeExitSummary } from "@pamu/contracts";
+import type { RuntimeExitSummary, Thread } from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
 import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
 import {
   resetTerminalStoreForTests,
@@ -24,8 +25,18 @@ import {
   subscribeSettingsLanguageSync,
 } from "@/features/shell/lifecycle/shellRuntime";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
+import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
+import { useProviderSwitchStore } from "@/features/threads/provider-switch";
+import {
+  followupEditAttachmentScope,
+  useFollowupQueueStore,
+} from "@/features/threads/submission";
+import {
+  archiveWorkspaceThread,
+  deleteWorkspaceThread,
+} from "@/features/workspace";
 import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { pullRequestStore } from "@/features/workspace/pull-requests";
@@ -74,6 +85,8 @@ afterEach(() => {
   useWorkbenchSyncStore.getState().reset();
   useThreadActivityStore.getState().reset();
   useComposerAttachmentStore.getState().resetAll();
+  useFollowupQueueStore.getState().reset();
+  useProviderSwitchStore.getState().reset();
   workspaceWriteLeaseStore.getState().reset();
   threadProjectionStore.setState({ projections: {} });
   resetTerminalStoreForTests();
@@ -452,6 +465,188 @@ describe("subscribeSettingsLanguageSync", () => {
       dispose();
       useSettingsStore.setState({ settings: previousSettings });
       await i18n.changeLanguage("zh-CN");
+    }
+  });
+});
+
+// Builds a minimal staged attachment fixture for thread cleanup leak tests.
+function makeReadyAttachment(
+  id: string,
+  stagedId: string,
+): ComposerAttachmentItem {
+  return {
+    id,
+    stagedId,
+    fileName: `${stagedId}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 64,
+    source: "picker",
+    status: "ready",
+    error: null,
+    thumbnailDataUrl: null,
+    retryInput: {
+      kind: "localFile",
+      path: `/tmp/${stagedId}.txt`,
+      source: "picker",
+    },
+    order: 1,
+  };
+}
+
+// Builds a minimal Thread fixture for delete/archive cleanup tests.
+function makeCleanupThread(id: string): Thread {
+  return {
+    id,
+    workspaceId: "ws-clean",
+    workspace: "/repos/clean",
+    worktreePath: null,
+    worktreeBranch: null,
+    executionRootAvailable: true,
+    provider: {
+      provider: "claude",
+      executablePath: null,
+      serverUrl: null,
+    },
+    instanceId: "claude",
+    instanceDisplayName: "Claude",
+    instanceAccentColor: null,
+    instanceDeleted: false,
+    title: "Cleanup target",
+    titleLocked: false,
+    nativeSession: null,
+    forkedFromThreadId: null,
+    forkedFromTurnId: null,
+    forkedFromTurnOrdinal: null,
+    importSourceProvider: null,
+    importHistoryTruncated: false,
+    importedAt: null,
+    contextUsage: null,
+    contextUsagePending: false,
+    permissionMode: "read_only",
+    modelId: null,
+    reasoningEffort: null,
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+}
+
+describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
+  test("purges follow-up queue, follow-up edit attachments, provider switch draft, and cancels all staged files on delete and archive", async () => {
+    for (const mode of ["delete", "archive"] as const) {
+      const threadId = `thread-${mode}-leak`;
+      const thread = makeCleanupThread(threadId);
+      const editScope = followupEditAttachmentScope(threadId);
+      const cancelledIds: string[] = [];
+
+      installTestTransports({
+        agent: {
+          cancelStagedAttachment: async (stagedId) => {
+            cancelledIds.push(stagedId);
+          },
+          deleteThread: async () => ({
+            threadId,
+            stoppedActiveTurn: false,
+            closedPendingInteractions: 0,
+            reclaimedPages: 1,
+            worktreeRemoval: null,
+          }),
+          archiveThread: async () => ({ ...thread, archivedAt: 2_000 }),
+        },
+      });
+
+      const dispose = startShellLifecycleForTests();
+      try {
+        // Seed main composer attachment + follow-up edit scope attachment.
+        useComposerAttachmentStore
+          .getState()
+          .replaceScopeItems(threadId, [
+            makeReadyAttachment("att-main", "staged-main-1"),
+          ]);
+        useComposerAttachmentStore
+          .getState()
+          .replaceScopeItems(editScope, [
+            makeReadyAttachment("att-edit", "staged-edit-1"),
+          ]);
+
+        // Seed queued follow-ups with staged attachments AND an active edit session with originalAttachments.
+        useFollowupQueueStore.getState().enqueue(threadId, "queued msg 1", [], {
+          attachments: [makeReadyAttachment("att-q1", "staged-queued-1")],
+        });
+        useFollowupQueueStore.getState().enqueue(threadId, "queued msg 2", [], {
+          attachments: [makeReadyAttachment("att-q2", "staged-queued-2")],
+        });
+        const firstId =
+          useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id ??
+          "";
+        useFollowupQueueStore.getState().startEditing(threadId, firstId);
+        useFollowupQueueStore.setState((prev) => ({
+          editingByThread: {
+            ...prev.editingByThread,
+            [threadId]: {
+              ...prev.editingByThread[threadId],
+              originalAttachments: [
+                makeReadyAttachment("att-orig", "staged-orig-1"),
+                makeReadyAttachment("att-edit-dup", "staged-edit-1"),
+              ],
+            },
+          },
+        }));
+
+        // Seed pending provider switch draft.
+        useProviderSwitchStore.setState({
+          draftsByThread: {
+            [threadId]: {
+              targetInstanceId: "codex",
+              targetDisplayName: "Codex",
+              targetProvider: "codex",
+              targetModelId: null,
+              targetReasoningEffort: null,
+              carryContext: true,
+              isRepairMode: false,
+              preview: null,
+              loadingPreview: false,
+              previewError: null,
+              committing: false,
+              commitError: null,
+            },
+          },
+        });
+
+        const queryClient = new QueryClient();
+        if (mode === "delete") {
+          await deleteWorkspaceThread(thread, { queryClient });
+        } else {
+          await archiveWorkspaceThread(thread, { queryClient });
+        }
+        await Promise.resolve();
+
+        expect(
+          useFollowupQueueStore.getState().queuesByThread[threadId],
+        ).toBeUndefined();
+        expect(
+          useFollowupQueueStore.getState().editingByThread[threadId],
+        ).toBeUndefined();
+        expect(
+          useComposerAttachmentStore.getState().scopes[threadId],
+        ).toBeUndefined();
+        expect(
+          useComposerAttachmentStore.getState().scopes[editScope],
+        ).toBeUndefined();
+        expect(
+          useProviderSwitchStore.getState().draftsByThread[threadId],
+        ).toBeUndefined();
+        expect([...cancelledIds].sort()).toEqual([
+          "staged-edit-1",
+          "staged-main-1",
+          "staged-orig-1",
+          "staged-queued-1",
+          "staged-queued-2",
+        ]);
+      } finally {
+        dispose();
+      }
     }
   });
 });

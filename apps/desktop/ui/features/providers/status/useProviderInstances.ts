@@ -28,6 +28,8 @@ import { resolveWorkspaceMainExecutionRoot } from "@/lib/executionRoot";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   appToast,
+  PROVIDER_DESCRIPTIONS_QUERY_KEY,
+  providerProbeQueryKey,
   type TerminalExecutionRootRef,
   useNavigationStore,
   useSettingsStore,
@@ -173,7 +175,7 @@ function useProviderProbeSync(
 ) {
   const descriptionsQuery = useQuery(
     {
-      queryKey: ["agent-provider-descriptions"] as const,
+      queryKey: PROVIDER_DESCRIPTIONS_QUERY_KEY,
       queryFn: listProviders,
       staleTime: Number.POSITIVE_INFINITY,
       retry: false,
@@ -195,7 +197,7 @@ function useProviderProbeSync(
       queries: orderedConfigs.map((instance) => {
         const fingerprint = computeInstanceProbeFingerprint(instance);
         return {
-          queryKey: ["agent-probe-instance", instance.id, fingerprint] as const,
+          queryKey: providerProbeQueryKey(instance.id, fingerprint),
           queryFn: () => probeProviderInstance(instance.id),
           enabled: hydrated && instance.enabled,
           staleTime: PROBE_CACHE_STALE_MS,
@@ -213,7 +215,7 @@ function useProviderProbeSync(
     void subscribeProviderAuthChanged((event) => {
       if (!active) return;
       void queryClient.invalidateQueries({
-        queryKey: ["agent-probe-instance", event.instanceId],
+        queryKey: providerProbeQueryKey(event.instanceId),
       });
     }).then((dispose) => {
       if (active) {

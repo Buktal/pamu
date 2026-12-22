@@ -240,6 +240,7 @@ interface FollowupQueueState {
   setThreadBusy: (threadId: string, busy: boolean) => void;
   beginDispatch: (threadId: string) => boolean;
   endDispatch: (threadId: string) => void;
+  clearThread: (threadId: string) => string[];
   reset: () => void;
 }
 
@@ -506,6 +507,23 @@ function createFollowupDispatchActions(
   };
 }
 
+// Collects deduplicated staged attachment IDs held by one thread's queued follow-ups and active edit session.
+function collectThreadFollowupStagedIds(
+  queue: readonly QueuedFollowupItem[] | undefined,
+  editSession: QueuedFollowupEditSession | undefined,
+): string[] {
+  const stagedIds = new Set<string>();
+  for (const item of queue ?? []) {
+    for (const att of item.attachments ?? []) {
+      if (att.stagedId) stagedIds.add(att.stagedId);
+    }
+  }
+  for (const att of editSession?.originalAttachments ?? []) {
+    if (att.stagedId) stagedIds.add(att.stagedId);
+  }
+  return [...stagedIds];
+}
+
 /** Persistent in-memory Zustand store retaining bounded per-thread follow-up queues, edit slots, and busy state. */
 export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
   queuesByThread: {},
@@ -516,6 +534,42 @@ export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
   ...createFollowupQueueItemActions(set, get),
   ...createFollowupEditSessionActions(set, get),
   ...createFollowupDispatchActions(set, get),
+  // Purges one thread's queued follow-ups, edit slot, and dispatch flags, returning orphaned staged attachment IDs.
+  clearThread(threadId) {
+    const state = get();
+    const stagedIds = collectThreadFollowupStagedIds(
+      state.queuesByThread[threadId],
+      state.editingByThread[threadId],
+    );
+    set((current) => ({
+      queuesByThread: setBoundedThreadEntry(
+        current.queuesByThread,
+        threadId,
+        undefined,
+      ),
+      editingByThread: setBoundedThreadEntry(
+        current.editingByThread,
+        threadId,
+        undefined,
+      ),
+      pausedOnInvalidRefByThread: setBoundedThreadEntry(
+        current.pausedOnInvalidRefByThread,
+        threadId,
+        undefined,
+      ),
+      wasBusyByThread: setBoundedThreadEntry(
+        current.wasBusyByThread,
+        threadId,
+        undefined,
+      ),
+      dispatchingThreads: setBoundedThreadEntry(
+        current.dispatchingThreads,
+        threadId,
+        undefined,
+      ),
+    }));
+    return stagedIds;
+  },
   reset() {
     set({
       queuesByThread: {},

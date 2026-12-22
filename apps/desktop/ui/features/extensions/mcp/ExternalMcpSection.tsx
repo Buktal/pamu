@@ -29,7 +29,11 @@ import {
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useExtensionsScope } from "@/features/extensions/useWorkspaceExtensions";
-import { appToast } from "@/state";
+import {
+  appToast,
+  EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+  WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+} from "@/state";
 import { ExternalMcpFormDialog } from "./ExternalMcpFormDialog";
 import { ExternalMcpSectionBody } from "./ExternalMcpSectionBody";
 import { runMcpBusyMutation } from "./mcpHelpers";
@@ -207,7 +211,7 @@ export function ExternalMcpSection() {
   } = useExtensionsScope();
 
   const userConfigsQuery = useQuery({
-    queryKey: ["external-mcp-user-configs"],
+    queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
     queryFn: () => listExternalMcpServers(),
   });
 
@@ -229,10 +233,10 @@ export function ExternalMcpSection() {
   const invalidateAll = async () => {
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: ["external-mcp-user-configs"],
+        queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
       }),
       queryClient.invalidateQueries({
-        queryKey: ["workspace-extensions"],
+        queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
       }),
     ]);
     await refresh();

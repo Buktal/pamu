@@ -21,14 +21,23 @@ import {
   DEFAULT_DESKTOP_SETTINGS,
   getDesktopSettings,
 } from "@/agent/shell";
+import {
+  MAX_DISMISSED_EXTENSION_DIGESTS,
+  useExtensionUnreadStore,
+} from "@/features/extensions/mcp/mcpHelpers";
 import { clearThreadUiState } from "@/features/threads";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
+import {
+  appendDismissedFailureTurnId,
+  MAX_DISMISSED_FAILURE_TURNS,
+} from "@/features/threads/submission/useComposerBannerDismissals";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 import {
   appToast,
   clampSidePaneSize,
   DEFAULT_SIDE_PANE_SIZE,
   DRAFT_PERSIST_DEBOUNCE_MS,
+  MAX_PENDING_COMPOSER_INSERTS,
   MAX_SIDE_PANE_SIZE,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
@@ -697,6 +706,86 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     } finally {
       useDraftStore.getState().reset();
       fakeBridge.restore();
+    }
+  });
+
+  test("enforces 64-entry LRU caps on extension dismissedDigestByScope and dismissedFailureTurnIds", () => {
+    useExtensionUnreadStore.getState().reset();
+    try {
+      expect(MAX_DISMISSED_EXTENSION_DIGESTS).toBe(64);
+      for (let i = 0; i < MAX_DISMISSED_EXTENSION_DIGESTS + 6; i += 1) {
+        useExtensionUnreadStore
+          .getState()
+          .dismissUntrustedDigest(`scope-${i}`, `digest-${i}`);
+      }
+      const digests = useExtensionUnreadStore.getState().dismissedDigestByScope;
+      expect(Object.keys(digests)).toHaveLength(
+        MAX_DISMISSED_EXTENSION_DIGESTS,
+      );
+      expect(digests["scope-0"]).toBeUndefined();
+      expect(digests["scope-5"]).toBeUndefined();
+      expect(digests["scope-6"]).toBe("digest-6");
+      expect(digests[`scope-${MAX_DISMISSED_EXTENSION_DIGESTS + 5}`]).toBe(
+        `digest-${MAX_DISMISSED_EXTENSION_DIGESTS + 5}`,
+      );
+    } finally {
+      useExtensionUnreadStore.getState().reset();
+    }
+
+    expect(MAX_DISMISSED_FAILURE_TURNS).toBe(64);
+    let dismissed: string[] = [];
+    for (let i = 0; i < MAX_DISMISSED_FAILURE_TURNS + 6; i += 1) {
+      dismissed = appendDismissedFailureTurnId(dismissed, `turn-${i}`);
+    }
+    expect(dismissed).toHaveLength(MAX_DISMISSED_FAILURE_TURNS);
+    expect(dismissed.includes("turn-0")).toBe(false);
+    expect(dismissed.includes("turn-5")).toBe(false);
+    expect(dismissed[0]).toBe("turn-6");
+    expect(dismissed[dismissed.length - 1]).toBe(
+      `turn-${MAX_DISMISSED_FAILURE_TURNS + 5}`,
+    );
+  });
+
+  test("ComposerInsertQueue preserves FIFO order for mixed reference/text inserts and caps at MAX_PENDING_COMPOSER_INSERTS", () => {
+    useDraftStore.getState().reset();
+    const detach = useDraftStore.getState().attachComposerReferenceTarget();
+    try {
+      for (let i = 0; i < MAX_PENDING_COMPOSER_INSERTS + 4; i += 1) {
+        if (i % 2 === 0) {
+          expect(
+            useDraftStore.getState().enqueueComposerInsert({
+              kind: "reference",
+              reference: {
+                relativePath: `src/file-${i}.ts`,
+                label: `file-${i}.ts`,
+                kind: "file",
+              },
+            }),
+          ).toBe(true);
+        } else {
+          expect(
+            useDraftStore.getState().enqueueComposerInsert({
+              kind: "text",
+              text: `quote-${i}`,
+              source: "terminal",
+            }),
+          ).toBe(true);
+        }
+      }
+      const queued = useDraftStore.getState().pendingComposerInserts;
+      expect(queued).toHaveLength(MAX_PENDING_COMPOSER_INSERTS);
+      expect(queued[0]?.kind).toBe("reference");
+      if (queued[0]?.kind === "reference") {
+        expect(queued[0].reference.relativePath).toBe("src/file-4.ts");
+      }
+      const last = queued[queued.length - 1];
+      expect(last?.kind).toBe("text");
+      if (last?.kind === "text") {
+        expect(last.text).toBe(`quote-${MAX_PENDING_COMPOSER_INSERTS + 3}`);
+      }
+    } finally {
+      detach();
+      useDraftStore.getState().reset();
     }
   });
 });

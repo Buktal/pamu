@@ -38,7 +38,7 @@ import { SlashCommandNode } from "@/features/threads/composer-editor/SlashComman
 import { SlashCommandPlugin } from "@/features/threads/composer-editor/SlashCommandPlugin";
 import type { LocalSlashCommandAction } from "@/features/threads/composer-editor/slashCommandHelpers";
 import type { TranslationKey } from "@/i18n";
-import { useDraftStore, useWorkbenchSyncStore } from "@/state";
+import { useDraftStore } from "@/state";
 import { ComposerToolbar } from "./ComposerToolbar";
 
 const COMPOSER_TRAY_EXTRA_NODES = [SlashCommandNode] as const;
@@ -163,60 +163,40 @@ export function ComposerTray({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [slashPopoverOpen, setSlashPopoverOpen] = useState(false);
-  const pendingReferenceInsert = useDraftStore(
-    (state) => state.pendingReferenceInsert,
-  );
-  const pendingComposerTextInsert = useWorkbenchSyncStore(
-    (state) => state.pendingComposerTextInsert,
+  const pendingComposerInserts = useDraftStore(
+    (state) => state.pendingComposerInserts,
   );
 
-  // Declares this mounted editable composer as active so the File Explorer can queue `@` references.
+  // Declares this mounted editable composer as active so File Explorer and terminal actions can queue inserts.
   useEffect(() => {
     if (!referenceInserterEnabled || editorDisabled || !editorRef) return;
     return useDraftStore.getState().attachComposerReferenceTarget();
   }, [editorDisabled, editorRef, referenceInserterEnabled]);
 
-  // Consumes queued `@` workspace reference inserts from `useDraftStore` into the active Lexical editor.
+  // Drains queued `@` workspace reference and normalized text inserts in FIFO order into the active Lexical editor.
   useEffect(() => {
     if (
-      !pendingReferenceInsert ||
+      pendingComposerInserts.length === 0 ||
       !referenceInserterEnabled ||
       editorDisabled ||
       !editorRef?.current
     ) {
       return;
     }
-    editorRef.current.insertWorkspaceReference(
-      pendingReferenceInsert.reference,
-    );
-    useDraftStore
-      .getState()
-      .consumePendingReferenceInsert(pendingReferenceInsert.seq);
-  }, [
-    editorDisabled,
-    editorRef,
-    pendingReferenceInsert,
-    referenceInserterEnabled,
-  ]);
-
-  // Consumes queued normalized text inserts (such as quoted terminal selections) from `useWorkbenchSyncStore`.
-  useEffect(() => {
-    if (
-      !pendingComposerTextInsert ||
-      !referenceInserterEnabled ||
-      editorDisabled ||
-      !editorRef?.current
-    ) {
-      return;
+    const editor = editorRef.current;
+    const { consumeComposerInsert } = useDraftStore.getState();
+    for (const item of pendingComposerInserts) {
+      if (item.kind === "reference") {
+        editor.insertWorkspaceReference(item.reference);
+      } else {
+        editor.insertText(item.text);
+      }
+      consumeComposerInsert(item.seq);
     }
-    editorRef.current.insertText(pendingComposerTextInsert.text);
-    useWorkbenchSyncStore
-      .getState()
-      .consumePendingComposerTextInsert(pendingComposerTextInsert.seq);
   }, [
     editorDisabled,
     editorRef,
-    pendingComposerTextInsert,
+    pendingComposerInserts,
     referenceInserterEnabled,
   ]);
 

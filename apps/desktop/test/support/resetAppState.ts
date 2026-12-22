@@ -1,16 +1,19 @@
 /**
  * Test-only seam resetting module-global application stores (`useSettingsStore`,
- * `useNavigationStore`, `appToast`, `useDialogStore`, `useDraftStore`, `useThreadNavigationStore`).
+ * `useNavigationStore`, `appToast`, `useDialogStore`, `useDraftStore`, `useWorkbenchSyncStore`).
  * Imported exclusively by `*.test.ts` suites and never by production code.
  */
 import {
   createDefaultBuiltinInstances,
   DEFAULT_DESKTOP_SETTINGS,
 } from "@/agent/desktopSettingsModel";
+import { threadProjectionStore } from "@/agent/projection";
 import { useExtensionUnreadStore } from "@/features/extensions";
 import { bootShellLifecycle } from "@/features/shell/lifecycle";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { useProviderSwitchStore } from "@/features/threads/provider-switch";
 import { useFollowupQueueStore } from "@/features/threads/submission";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import {
@@ -24,7 +27,6 @@ import {
   useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
-  useThreadNavigationStore,
   useWorkbenchSyncStore,
 } from "@/state";
 import { resetTestTransports } from "./transportHarness";
@@ -84,11 +86,13 @@ export function resetAppStateForTests(): void {
   appToast.dismissAll();
   useDialogStore.getState().reset();
   useDraftStore.getState().reset();
-  useThreadNavigationStore.getState().reset();
   useWorkbenchSyncStore.getState().reset();
   useWorkspaceTrustStore.getState().reset();
   useExtensionUnreadStore.getState().reset();
   useFollowupQueueStore.getState().reset();
+  useComposerAttachmentStore.getState().resetAll();
+  useProviderSwitchStore.getState().reset();
+  threadProjectionStore.setState({ activeThreadId: null, projections: {} });
   useLifecycleStore.setState({
     dismissedRecoveryOrder: [],
     dismissedRecoveryTurnIds: {},
