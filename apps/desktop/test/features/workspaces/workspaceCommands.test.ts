@@ -270,7 +270,7 @@ describe("workspaceCommands", () => {
 
     const opened = await openWorkspaceWithPicker({
       queryClient,
-      confirmFolderTrust: async () => true,
+      confirmWorkspaceTrust: async () => true,
     });
     expect(opened?.id).toBe("ws-3");
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-3");

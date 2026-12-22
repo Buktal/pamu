@@ -6,7 +6,7 @@ mod legacy_sse;
 pub mod native_discovery;
 pub mod native_import;
 pub mod probe;
-mod router;
+mod prober;
 pub mod stderr_ring;
 
-pub use router::{DiagnosticExternalMcpSnapshot, ExternalMcpRouter};
+pub use prober::{DiagnosticExternalMcpSnapshot, ExternalMcpProber};

@@ -106,7 +106,7 @@ pub type TerminalSubscriptions = StreamSubscriptionRegistry<TerminalSubscription
 impl StreamSubscriptionRegistry<()> {
     /// Creates a registry configured for thread event IPC subscriptions.
     pub fn for_threads() -> Self {
-        Self::new("会话订阅数量已达上限", "会话订阅状态不可用")
+        Self::new("线程订阅数量已达上限", "线程订阅状态不可用")
     }
 }
 

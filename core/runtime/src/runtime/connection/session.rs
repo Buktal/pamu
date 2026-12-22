@@ -220,7 +220,7 @@ async fn connect_with_cancellation(
                 }
             } => {
                 return ConnectOutcome::Aborted {
-                    reason: "Pamu 会话已关闭".into(),
+                    reason: "Pamu 线程已关闭".into(),
                     closing: true,
                 };
             }
@@ -458,7 +458,7 @@ async fn forward_messages(
                 Some(ProviderEvent::Disconnected { reason }) => break reason,
                 Some(event) => {
                     let Some(runtime_arc) = runtime.upgrade() else {
-                        break "Pamu 会话已关闭".into();
+                        break "Pamu 线程已关闭".into();
                     };
                     let checkpoint_updates = match &event {
                         ProviderEvent::TurnFinished {

@@ -29,7 +29,7 @@ import i18n from "@/i18n";
 import { useNavigationStore } from "@/state";
 
 const SAMPLE_LABELS: CommandPaletteActionLabels = {
-  newTask: "New task",
+  newThread: "New thread",
   toggleSidebar: "Toggle sidebar",
   toggleSidePane: "Toggle right side pane",
   openFilesPane: "Open Files pane",
@@ -105,9 +105,9 @@ describe("unified Mod+K Command Palette", () => {
       labels: SAMPLE_LABELS,
       workspaces: SAMPLE_WORKSPACES,
       activeWorkspaceId: "ws-alpha",
-      shortcuts: { newTask: "Ctrl+N" },
+      shortcuts: { newThread: "Ctrl+N" },
       handlers: {
-        onNewTask: () => invoked.push("new-task"),
+        onNewThread: () => invoked.push("new-thread"),
         onToggleSidebar: () => invoked.push("sidebar"),
         onToggleSidePane: () => invoked.push("side-pane"),
         onOpenFilesPane: () => invoked.push("files"),
@@ -149,7 +149,7 @@ describe("unified Mod+K Command Palette", () => {
       workspaces: SAMPLE_WORKSPACES,
       activeWorkspaceId: "ws-alpha",
       handlers: {
-        onNewTask: noop,
+        onNewThread: noop,
         onToggleSidebar: noop,
         onToggleSidePane: noop,
         onOpenFilesPane: noop,
@@ -193,8 +193,8 @@ describe("unified Mod+K Command Palette", () => {
         <CommandPaletteEntryRow
           entry={{
             kind: "action",
-            id: "action:new-task",
-            label: "New task",
+            id: "action:new-thread",
+            label: "New thread",
             keywords: ["new"],
             shortcutHint: "Ctrl+N",
             execute: () => {},
@@ -264,7 +264,7 @@ describe("unified Mod+K Command Palette", () => {
     expect(html).toContain("src/app/");
   });
 
-  test("selectCommandPaletteWorkspace switches to Home via startNewTask and clears activeThreadId", () => {
+  test("selectCommandPaletteWorkspace switches to Home via startNewThread and clears activeThreadId", () => {
     const nav = useNavigationStore.getState();
     nav.reset();
     nav.selectThread("thread-old", "ws-alpha");

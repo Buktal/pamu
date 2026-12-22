@@ -36,7 +36,7 @@ export const updaterLocale = defineLocaleBundle({
       statusDownloading: "正在下载 v{{version}}…",
       statusDownloadingProgress: "正在下载 v{{version}}（{{progress}}）",
       statusDownloaded: "v{{version}} 已下载并完成签名校验，可重启安装",
-      statusPreparing: "正在安全收敛会话与子进程，准备交接安装…",
+      statusPreparing: "正在安全收敛线程与子进程，准备交接安装…",
       statusInstalling: "正在启动安装程序并重启 Pamu…",
       statusDisabledDesktop: "当前构建环境未启用应用内更新",
       statusDisabledPreview: "应用内更新仅在桌面端运行时可用",
@@ -58,7 +58,7 @@ export const updaterLocale = defineLocaleBundle({
         "正在等待在途任务收敛并回收 Agent 与内置终端子进程，请勿关闭窗口。",
       dialogDescriptionInstalling: "正在移交安装包并重启 Pamu，请稍候片刻。",
       dialogDescriptionConfirmExit:
-        "当前仍有运行中的会话或待处理交互请求。确认重启后，Pamu 将先安全停止并回收全部本地子进程，再安装更新。",
+        "当前仍有运行中的线程或待处理交互请求。确认重启后，Pamu 将先安全停止并回收全部本地子进程，再安装更新。",
       versionTransition: "v{{current}} → v{{target}}",
       releaseNotesHeading: "版本说明",
       releaseNotesEmpty:
@@ -93,13 +93,13 @@ export const updaterLocale = defineLocaleBundle({
       messageHostExiting: "应用正在退出或安装更新，请稍候。",
       messageInstallFailed: "启动更新安装程序失败，现有安装未受影响。",
       messageInstallFailedPostSettlement:
-        "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu。",
+        "安装更新失败，后台线程已安全结算，确认后将自动重启 Pamu。",
       errorFallbackMessage:
         "未改动现有安装。请检查网络连接后重试，或凭下方错误编号排查本地日志。",
       errorIdLabel: "Pamu 错误编号",
       reportIssueAction: "反馈问题",
       confirmActiveSummary:
-        "当前共有 {{turns}} 个活跃会话轮次、{{approvals}} 条待处理交互请求。",
+        "当前共有 {{turns}} 个活跃线程轮次、{{approvals}} 条待处理交互请求。",
       confirmBackAction: "返回",
       confirmRestartAction: "确认重启并安装",
     },
@@ -138,7 +138,7 @@ export const updaterLocale = defineLocaleBundle({
       statusDownloaded:
         "v{{version}} is downloaded and verified; ready to restart",
       statusPreparing:
-        "Settling active sessions and subprocesses before install…",
+        "Settling active threads and subprocesses before install…",
       statusInstalling: "Launching installer and restarting Pamu…",
       statusDisabledDesktop: "In-app updates are disabled in this build",
       statusDisabledPreview:
@@ -162,7 +162,7 @@ export const updaterLocale = defineLocaleBundle({
       dialogDescriptionInstalling:
         "Handing off to the installer and restarting Pamu…",
       dialogDescriptionConfirmExit:
-        "Active sessions or pending requests are still open. Confirming will safely stop and reclaim all local subprocesses before installing the update.",
+        "Active threads or pending requests are still open. Confirming will safely stop and reclaim all local subprocesses before installing the update.",
       versionTransition: "v{{current}} → v{{target}}",
       releaseNotesHeading: "Release notes",
       releaseNotesEmpty:
@@ -205,13 +205,13 @@ export const updaterLocale = defineLocaleBundle({
       messageInstallFailed:
         "Could not start the update installer. Your current installation was not modified.",
       messageInstallFailedPostSettlement:
-        "Failed to install the update. Active sessions have been safely settled; Pamu will restart once confirmed.",
+        "Failed to install the update. Active threads have been safely settled; Pamu will restart once confirmed.",
       errorFallbackMessage:
         "Your current installation was not modified. Check your network and retry, or inspect local logs with the error ID below.",
       errorIdLabel: "Pamu Error ID",
       reportIssueAction: "Report issue",
       confirmActiveSummary:
-        "{{turns}} active session turn(s) and {{approvals}} pending request(s) are still open.",
+        "{{turns}} active thread turn(s) and {{approvals}} pending request(s) are still open.",
       confirmBackAction: "Back",
       confirmRestartAction: "Confirm restart & install",
     },

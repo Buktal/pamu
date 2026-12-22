@@ -223,7 +223,7 @@ pub(crate) fn format_install_failure_dialog(
         let body = match (message, error_id) {
             (Some(msg), Some(id)) => format!("{msg}\n\n错误编号：{id}"),
             (Some(msg), None) => msg.to_string(),
-            _ => "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu。".to_string(),
+            _ => "安装更新失败，后台线程已安全结算，确认后将自动重启 Pamu。".to_string(),
         };
         (title, body)
     }

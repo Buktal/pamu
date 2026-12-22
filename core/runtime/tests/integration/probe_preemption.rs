@@ -247,7 +247,7 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
     assert!(!adapter.probe_completed.load(Ordering::SeqCst));
     assert!(matches!(
         preempted_status,
-        ProviderStatus::Unavailable { ref reason, .. } if reason.contains("前台会话")
+        ProviderStatus::Unavailable { ref reason, .. } if reason.contains("前台线程")
     ));
 
     // 3. While foreground connect is still in flight, a second background probe is immediately suppressed without spawning.
@@ -259,7 +259,7 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
     assert_eq!(adapter.probe_calls.load(Ordering::SeqCst), calls_before);
     assert!(matches!(
         suppressed,
-        ProviderStatus::Unavailable { ref reason, .. } if reason.contains("前台会话")
+        ProviderStatus::Unavailable { ref reason, .. } if reason.contains("前台线程")
     ));
 
     // Release foreground connect so turn completes cleanly.

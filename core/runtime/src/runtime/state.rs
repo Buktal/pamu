@@ -29,7 +29,7 @@ use crate::{
     attachments::AttachmentManager,
     extensions::ExtensionsCoordinator,
     model::{ReconciledTurn, Thread, ThreadChange, ThreadEvent, Turn, TurnItem, TurnQueueSummary},
-    storage::{PendingStoreWrite, Store, StoreHandle, TurnCheckpoint},
+    storage::{PendingStoreWrite, Store, StoreHandle, TurnFlushBatch},
     support::now_epoch_millis,
     turn::live::LiveTurnState,
     usage::UsageCoordinator,
@@ -230,9 +230,9 @@ struct OwnedTurnCheckpoint {
 }
 
 impl OwnedTurnCheckpoint {
-    /// Borrows this owned payload as a storage `TurnCheckpoint`.
-    fn as_checkpoint(&self) -> TurnCheckpoint<'_> {
-        TurnCheckpoint {
+    /// Borrows this owned payload as a storage `TurnFlushBatch`.
+    fn as_checkpoint(&self) -> TurnFlushBatch<'_> {
+        TurnFlushBatch {
             turn_id: self.turn_id,
             status: self.status,
             error: self.error.as_deref(),

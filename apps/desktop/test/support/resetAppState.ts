@@ -9,7 +9,7 @@ import {
 } from "@/agent/desktopSettingsModel";
 import { useExtensionUnreadStore } from "@/features/extensions";
 import { useFollowupQueueStore } from "@/features/threads/submission";
-import { useFolderTrustStore } from "@/features/workspace/folderTrustStore";
+import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import {
   appToast,
   DEFAULT_SIDE_PANE_SIZE,
@@ -50,7 +50,7 @@ export function resetAppStateForTests(): void {
   useDraftStore.getState().reset();
   useThreadNavigationStore.getState().reset();
   useWorkbenchSyncStore.getState().reset();
-  useFolderTrustStore.getState().reset();
+  useWorkspaceTrustStore.getState().reset();
   useExtensionUnreadStore.getState().reset();
   useFollowupQueueStore.getState().reset();
   useLifecycleStore.setState({

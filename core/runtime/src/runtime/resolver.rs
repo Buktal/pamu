@@ -201,8 +201,8 @@ impl RuntimeInstanceResolver for HostInstanceResolver {
     }
 }
 
-/// Built-in default `ProviderInstanceResolver` automatically wired by `AgentRuntime::open`,
-/// `open_with_options`, and `open_with_quota`.
+/// Built-in default `ProviderInstanceResolver` automatically wired by `AgentRuntime::open`
+/// and `RuntimeBuilder`.
 /// Via `ProviderInstanceResolver`, it resolves each registered provider adapter ID into an
 /// enabled default instance; standalone inline `ProviderLaunchSpec` passthrough is applied only
 /// when used as the runtime's default resolver (not when wrapped in `open_with_resolver`).

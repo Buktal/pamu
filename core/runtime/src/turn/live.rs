@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::{
     model::{ThreadChange, Turn, TurnItem, TurnItemDetail, TurnQueueSummary},
     session_ops::{CompactionStatus, TurnKind},
-    storage::TurnCheckpoint,
+    storage::TurnFlushBatch,
 };
 
 use super::{
@@ -570,9 +570,9 @@ impl LiveTurnState {
             .collect()
     }
 
-    /// Builds a `TurnCheckpoint` borrowing this live turn and the provided dirty item slice.
-    pub fn as_checkpoint<'a>(&'a self, dirty_items: &'a [(i64, TurnItem)]) -> TurnCheckpoint<'a> {
-        TurnCheckpoint {
+    /// Builds a `TurnFlushBatch` borrowing this live turn and the provided dirty item slice.
+    pub fn as_checkpoint<'a>(&'a self, dirty_items: &'a [(i64, TurnItem)]) -> TurnFlushBatch<'a> {
+        TurnFlushBatch {
             turn_id: self.turn_id,
             status: self.status,
             error: self.error.as_deref(),

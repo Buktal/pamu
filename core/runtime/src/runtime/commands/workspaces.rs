@@ -83,7 +83,7 @@ impl AgentRuntime {
         else {
             return Ok(ProviderStatus::unavailable_kind(
                 ProviderUnavailableKind::Other,
-                "前台会话正在启动，已暂停同实例后台探活",
+                "前台线程正在启动，已暂停同实例后台探活",
             ));
         };
 
@@ -98,7 +98,7 @@ impl AgentRuntime {
                 was_preempted = true;
                 ProviderStatus::unavailable_kind(
                     ProviderUnavailableKind::Other,
-                    "前台会话已优先启动，后台探活已自动让路",
+                    "前台线程已优先启动，后台探活已自动让路",
                 )
             }
             result = probe_fut => result,

@@ -15,7 +15,7 @@ export function useManagedWorktreesNavigationHandlers(
   closeDialog: () => void,
 ) {
   const selectThread = useNavigationStore((state) => state.selectThread);
-  const startNewTask = useNavigationStore((state) => state.startNewTask);
+  const startNewThread = useNavigationStore((state) => state.startNewThread);
 
   // Navigates to a linked thread from the dialog.
   const handleOpenThread = (thread: ManagedWorktreeThreadRef) => {
@@ -27,7 +27,7 @@ export function useManagedWorktreesNavigationHandlers(
   // Switches to the workspace Home view and dispatches `pamu:start-thread-in-worktree` for composer pre-selection.
   const handleStartThreadInWorktree = (worktree: ManagedWorktreeInfo) => {
     closeDialog();
-    startNewTask(worktree.workspaceId);
+    startNewThread(worktree.workspaceId);
     dispatchStartThreadInWorktree(worktree.workspaceId, worktree.path);
   };
 

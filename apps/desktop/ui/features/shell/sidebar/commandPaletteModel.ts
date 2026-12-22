@@ -56,7 +56,7 @@ export interface GroupedCommandPaletteEntries {
 export const DEFAULT_QUICK_ACTION_LIMIT = 5;
 
 export interface CommandPaletteActionLabels {
-  newTask: string;
+  newThread: string;
   toggleSidebar: string;
   toggleSidePane: string;
   openFilesPane: string;
@@ -73,7 +73,7 @@ export interface CommandPaletteActionLabels {
 }
 
 export interface CommandPaletteActionHandlers {
-  onNewTask: () => void;
+  onNewThread: () => void;
   onToggleSidebar: () => void;
   onToggleSidePane: () => void;
   onOpenFilesPane: () => void;
@@ -168,7 +168,7 @@ export function parsePaletteQuery(rawQuery: string): ParsedPaletteQuery {
 }
 
 export interface CommandPaletteShortcuts {
-  newTask?: string;
+  newThread?: string;
   toggleSidebar?: string;
   toggleSidePane?: string;
   toggleTerminal?: string;
@@ -190,11 +190,11 @@ interface ActionSpec {
 
 const ACTION_SPECS: readonly ActionSpec[] = [
   {
-    id: "action:new-task",
-    labelKey: "newTask",
-    shortcutKey: "newTask",
-    keywords: ["new", "task", "thread", "chat", "新建", "会话", "任务"],
-    resolveHandler: (h) => h.onNewTask,
+    id: "action:new-thread",
+    labelKey: "newThread",
+    shortcutKey: "newThread",
+    keywords: ["new", "thread", "新建", "线程"],
+    resolveHandler: (h) => h.onNewThread,
   },
   {
     id: "action:toggle-sidebar",
@@ -410,5 +410,5 @@ export function buildUnifiedPaletteRows(
 
 // Navigates cleanly to Home with the selected workspace and reset draft/worktree state.
 export function selectCommandPaletteWorkspace(workspaceId: string): void {
-  useNavigationStore.getState().startNewTask(workspaceId);
+  useNavigationStore.getState().startNewThread(workspaceId);
 }

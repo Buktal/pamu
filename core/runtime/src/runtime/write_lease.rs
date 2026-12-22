@@ -408,7 +408,7 @@ async fn promote_queued_write_turn(
                 &inner,
                 next.thread_id,
                 next.turn_id,
-                "归档会话无法执行排队轮次".into(),
+                "归档线程无法执行排队轮次".into(),
             )
             .await;
             return;

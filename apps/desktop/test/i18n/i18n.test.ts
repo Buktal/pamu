@@ -2,7 +2,7 @@
  * Per-domain localization integrity and shortcut-registry tests.
  * Verifies non-overlapping domain section ownership, registry-to-runtime assembly parity,
  * exact zh-CN / en-US key and interpolation parity within each domain bundle, leaf-only
- * `isTranslationKey` narrowing, Chinese "会话" terminology consistency, and conflict-free
+ * `isTranslationKey` narrowing, Chinese "线程" terminology consistency, and conflict-free
  * shortcut definitions. Static and dynamic `t(...)` key resolution is enforced at compile time
  * via i18next `CustomTypeOptions` in `apps/desktop/ui/i18n/index.ts`.
  */
@@ -130,9 +130,12 @@ describe("i18n domain locality, parity, and terminology", () => {
     expect(isTranslationKey("errors.codes.not_a_real_code")).toBe(false);
   });
 
-  test("uses 会话 consistently in zh-CN user-facing copy without leaking internal 线程", () => {
+  test("uses 线程 consistently in zh-CN user-facing copy without leaking 会话 outside 终端会话 or 原生会话", () => {
     const leakedKeys = Object.entries(zhBundle)
-      .filter(([, value]) => value.includes("线程"))
+      .filter(([, value]) => {
+        const stripped = value.replace(/终端会话|原生会话/g, "");
+        return stripped.includes("会话");
+      })
       .map(([key, value]) => `${key}: ${value}`);
     expect(leakedKeys).toEqual([]);
   });

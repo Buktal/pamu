@@ -269,7 +269,7 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
         CommandFailureCode::UnsupportedDataVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
-        CommandFailureCode::CorruptDatabase => "The session database is corrupted or unreadable.",
+        CommandFailureCode::CorruptDatabase => "The thread database is corrupted or unreadable.",
         CommandFailureCode::DiskFull => {
             "Not enough disk space to complete the local data operation."
         }
@@ -299,7 +299,7 @@ fn cold_data_failure_summary_zh(code: CommandFailureCode, fallback: &str) -> &st
         CommandFailureCode::UnsupportedDataVersion => {
             "本地数据来自更高版本的 Pamu，请升级 Pamu 后再打开。"
         }
-        CommandFailureCode::CorruptDatabase => "会话数据库已损坏或无法读取。",
+        CommandFailureCode::CorruptDatabase => "线程数据库已损坏或无法读取。",
         CommandFailureCode::DiskFull => "磁盘可用空间不足，无法完成本地数据操作。",
         _ => fallback,
     }

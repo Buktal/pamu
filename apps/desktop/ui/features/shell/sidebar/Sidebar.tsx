@@ -73,14 +73,14 @@ function ThemeIcon({ theme }: { theme: ThemePreference }) {
   return <Monitor />;
 }
 
-// Renders the primary New Task and Native Session Import action row at the top of the sidebar.
+// Renders the primary New Thread and Native Session Import action row at the top of the sidebar.
 function SidebarPrimaryActions({
-  newTaskShortcut,
-  onStartNewTask,
+  newThreadShortcut,
+  onStartNewThread,
   onImportNativeSessions,
 }: {
-  newTaskShortcut: string;
-  onStartNewTask: () => void;
+  newThreadShortcut: string;
+  onStartNewThread: () => void;
   onImportNativeSessions: () => void;
 }) {
   const { t } = useTranslation();
@@ -90,15 +90,15 @@ function SidebarPrimaryActions({
         <Button
           type="button"
           variant="ghost"
-          onClick={onStartNewTask}
+          onClick={onStartNewThread}
           className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
         >
           <span className="flex min-w-0 items-center gap-2">
             <PlusCircle className="size-4 shrink-0 text-sidebar-foreground" />
-            <span className="truncate">{t("sidebar.newTask")}</span>
+            <span className="truncate">{t("sidebar.newThread")}</span>
           </span>
           <span className="font-sans text-xs font-normal text-subtle-foreground">
-            {newTaskShortcut}
+            {newThreadShortcut}
           </span>
         </Button>
 
@@ -308,7 +308,7 @@ export function Sidebar() {
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const setActiveView = useNavigationStore((state) => state.setActiveView);
   const selectThread = useNavigationStore((state) => state.selectThread);
-  const startNewTask = useNavigationStore((state) => state.startNewTask);
+  const startNewThread = useNavigationStore((state) => state.startNewThread);
   const searchDialogOpen = useDialogStore((state) => state.searchDialogOpen);
   const setSearchDialogOpen = useDialogStore(
     (state) => state.setSearchDialogOpen,
@@ -341,8 +341,8 @@ export function Sidebar() {
     getShortcutSpec("toggle-sidebar"),
     platform,
   ).join(joiner);
-  const newTaskShortcut = formatShortcutKeys(
-    getShortcutSpec("new-task"),
+  const newThreadShortcut = formatShortcutKeys(
+    getShortcutSpec("new-thread"),
     platform,
   ).join(joiner);
   const searchShortcut = formatShortcutKeys(
@@ -457,8 +457,8 @@ export function Sidebar() {
       </div>
 
       <SidebarPrimaryActions
-        newTaskShortcut={newTaskShortcut}
-        onStartNewTask={() => startNewTask()}
+        newThreadShortcut={newThreadShortcut}
+        onStartNewThread={() => startNewThread()}
         onImportNativeSessions={() => {
           const activeWorkspace =
             workspaces.find((ws) => ws.id === activeWorkspaceId) ?? null;
@@ -509,7 +509,7 @@ export function Sidebar() {
                     onToggleCollapse={() =>
                       toggleWorkspaceCollapsed(workspace.id)
                     }
-                    onSelectWorkspace={() => startNewTask(workspace.id)}
+                    onSelectWorkspace={() => startNewThread(workspace.id)}
                     onSelectThread={(thread) =>
                       selectThread(thread.id, workspace.id)
                     }

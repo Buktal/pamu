@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::{
     ExtensionsError, RuntimeError,
     extensions::{
-        DiscoveredProjectRules, DiscoveredSkills, DiscoveredWorkspaceMcp, ExternalMcpRouter,
+        DiscoveredProjectRules, DiscoveredSkills, DiscoveredWorkspaceMcp, ExternalMcpProber,
         GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, McpProbeResult,
         McpServerState, McpServerStatus, ProviderNativeMcpEntry, SkillEntry, SkillScope,
         TrustWorkspaceExtensionItem, WorkspaceExtensionKind, WorkspaceExtensionOverride,
@@ -39,11 +39,11 @@ use crate::{
 pub const MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES: usize = 32;
 
 /// Self-contained coordinator owning the extensions discovery LRU cache, `ExternalMcpResolver`,
-/// `ExternalMcpRouter`, and direct `StoreHandle` access without routing through `AgentRuntime`.
+/// `ExternalMcpProber`, and direct `StoreHandle` access without routing through `AgentRuntime`.
 pub struct ExtensionsCoordinator {
     pub(super) store: StoreHandle,
     pub(super) external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
-    pub(super) external_mcp_router: Arc<ExternalMcpRouter>,
+    pub(super) external_mcp_prober: Arc<ExternalMcpProber>,
     discovery_cache:
         StdMutex<LruCache<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>>,
 }
@@ -162,7 +162,7 @@ impl ExtensionsCoordinator {
         store: StoreHandle,
         external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
     ) -> Arc<Self> {
-        let external_mcp_router = ExternalMcpRouter::new(Arc::clone(&external_mcp_resolver));
+        let external_mcp_prober = ExternalMcpProber::new(Arc::clone(&external_mcp_resolver));
         let discovery_cache = StdMutex::new(LruCache::new(
             NonZeroUsize::new(MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES)
                 .expect("extensions discovery cache cap must be non-zero"),
@@ -170,7 +170,7 @@ impl ExtensionsCoordinator {
         Arc::new(Self {
             store,
             external_mcp_resolver,
-            external_mcp_router,
+            external_mcp_prober,
             discovery_cache,
         })
     }
@@ -180,21 +180,21 @@ impl ExtensionsCoordinator {
         Arc::clone(&self.external_mcp_resolver)
     }
 
-    /// Returns the coordinator-owned unified `ExternalMcpRouter` handle.
-    pub fn external_mcp_router(&self) -> Arc<ExternalMcpRouter> {
-        Arc::clone(&self.external_mcp_router)
+    /// Returns the coordinator-owned unified `ExternalMcpProber` handle.
+    pub fn external_mcp_prober(&self) -> Arc<ExternalMcpProber> {
+        Arc::clone(&self.external_mcp_prober)
     }
 
     /// Notifies the external MCP router that a user-level server was disabled, updated, or deleted.
     pub async fn notify_user_external_mcp_changed(&self, server_id: &str) {
-        self.external_mcp_router
+        self.external_mcp_prober
             .disable_server(None, server_id)
             .await;
     }
 
     /// Stops all router-tracked state during runtime shutdown.
     pub async fn shutdown(&self) {
-        self.external_mcp_router.shutdown().await;
+        self.external_mcp_prober.shutdown().await;
     }
 
     /// Invalidates cached rule/skill discovery snapshots (e.g. after workspace relocation).
@@ -285,7 +285,7 @@ impl ExtensionsCoordinator {
             .as_ref()
             .map(|r| r.execution_root_key.clone())
             .unwrap_or_default();
-        self.external_mcp_router
+        self.external_mcp_prober
             .overlay_live_states(&root_key, &mut mcp_servers)
             .await;
 
@@ -351,7 +351,7 @@ impl ExtensionsCoordinator {
                 Ok(())
             })
             .await?;
-        self.external_mcp_router
+        self.external_mcp_prober
             .revoke_workspace_servers(parent_workspace_id, item_key.as_deref())
             .await;
         Ok(())
@@ -390,7 +390,7 @@ impl ExtensionsCoordinator {
             })
             .await?;
         if !enabled && extension_kind == WorkspaceExtensionKind::McpServer {
-            self.external_mcp_router
+            self.external_mcp_prober
                 .disable_server(Some(parent_workspace_id), &item_key)
                 .await;
         }
@@ -451,7 +451,7 @@ impl ExtensionsCoordinator {
                 return Err(RuntimeError::Extensions(ExtensionsError::Disabled));
             }
             return Ok(self
-                .external_mcp_router
+                .external_mcp_prober
                 .probe_server(server_id, workspace_id, Some(path), &root_key, Some(&decl))
                 .await);
         }
@@ -474,7 +474,7 @@ impl ExtensionsCoordinator {
             return Err(RuntimeError::Extensions(ExtensionsError::Disabled));
         }
         Ok(self
-            .external_mcp_router
+            .external_mcp_prober
             .probe_server(
                 server_id,
                 workspace_id,

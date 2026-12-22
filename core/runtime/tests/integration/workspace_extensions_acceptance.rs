@@ -482,7 +482,7 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
     runtime.shutdown().await;
     assert!(
         runtime
-            .external_mcp_router()
+            .external_mcp_prober()
             .diagnostic_snapshots()
             .await
             .is_empty()
@@ -841,7 +841,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         vec!["PAMU_MCP_DEFINITELY_MISSING_VAR"]
     );
 
-    let mcp_snapshots = runtime.external_mcp_router().diagnostic_snapshots().await;
+    let mcp_snapshots = runtime.external_mcp_prober().diagnostic_snapshots().await;
     let mut zip_buf = std::io::Cursor::new(Vec::new());
     DiagnosticBundleBuilder::write_to(
         DiagnosticBundleInput {

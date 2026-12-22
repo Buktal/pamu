@@ -27,7 +27,7 @@ type SearchTranslator = TFunction;
 // Collects localized display labels for command palette actions and settings sections.
 function buildPaletteLabels(t: SearchTranslator) {
   return {
-    newTask: t("threadSearch.actionNewTask"),
+    newThread: t("threadSearch.actionNewThread"),
     toggleSidebar: t("threadSearch.actionToggleSidebar"),
     toggleSidePane: t("threadSearch.actionToggleSidePane"),
     openFilesPane: t("threadSearch.actionOpenFilesPane"),
@@ -63,8 +63,8 @@ function buildPaletteHandlers(params: {
 }) {
   const { activeWorkspace, activeWorktreePath, closeAndRun } = params;
   return {
-    onNewTask: () =>
-      closeAndRun(() => useNavigationStore.getState().startNewTask()),
+    onNewThread: () =>
+      closeAndRun(() => useNavigationStore.getState().startNewThread()),
     onToggleSidebar: () =>
       closeAndRun(() => useLayoutStore.getState().toggleSidebar()),
     onToggleSidePane: () =>
@@ -173,7 +173,7 @@ export function useThreadSearchPaletteEntries(params: {
       workspaces,
       activeWorkspaceId,
       shortcuts: {
-        newTask: formatShortcutHint("new-task"),
+        newThread: formatShortcutHint("new-thread"),
         toggleSidebar: formatShortcutHint("toggle-sidebar"),
         toggleSidePane: formatShortcutHint("toggle-side-pane"),
         toggleTerminal: formatShortcutHint("toggle-terminal"),

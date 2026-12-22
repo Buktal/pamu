@@ -430,7 +430,7 @@ describe("ForkNoticeDivider and AssistantMessageRow rendering", () => {
     expect(htmlZh).toContain('data-testid="fork-notice-divider"');
     expect(htmlZh).toContain("分叉自「Refactor runtime」第 #2 轮");
     expect(htmlZh).toContain("未修改工作区文件，需回退请使用检查点");
-    expect(htmlZh).toContain("跳转父会话");
+    expect(htmlZh).toContain("跳转父线程");
 
     const htmlEn = await renderInLocale(
       "en-US",

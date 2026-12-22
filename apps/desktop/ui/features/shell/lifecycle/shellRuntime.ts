@@ -52,8 +52,8 @@ export function registerGlobalShellShortcuts(
   const registry = params.registry ?? appShortcutRegistry;
   const requestExit = params.onRequestExit ?? requestAppExit;
   const disposers: Array<() => void> = [
-    registry.register("new-task", () => {
-      useNavigationStore.getState().startNewTask();
+    registry.register("new-thread", () => {
+      useNavigationStore.getState().startNewThread();
     }),
     registry.register("search-threads", () => {
       const dialogs = useDialogStore.getState();

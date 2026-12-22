@@ -264,7 +264,7 @@ impl AgentRuntime {
         Ok((resolved, adapter))
     }
 
-    /// Enriches discovered adapter summaries with local dual-table ownership and live external locks.
+    /// Enriches discovered adapter summaries with local native-session ownership and live external locks.
     async fn enrich_import_candidates(
         &self,
         resolved: &ResolvedProviderInstance,
@@ -314,7 +314,7 @@ impl AgentRuntime {
 
     /// Scans discoverable external native sessions for `request.instance_id` with bounded cursor
     /// pagination (100/page, 500 max total, 30s wall-clock timeout) and enriches every candidate
-    /// with dual-table local ownership and live external lock status.
+    /// with local native-session ownership and live external lock status.
     pub async fn list_native_sessions(
         &self,
         request: ListNativeSessionsRequest,

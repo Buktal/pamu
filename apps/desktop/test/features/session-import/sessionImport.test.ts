@@ -756,7 +756,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(htmlZh).toContain("PID 7742");
     expect(htmlZh).toContain("克隆副本导入");
     expect(htmlZh).toContain("已达到单次扫描上限或扫描超时");
-    expect(htmlZh).toContain("导入已选会话 (1)");
+    expect(htmlZh).toContain("导入已选原生会话 (1)");
 
     await i18n.changeLanguage("en-US");
     const htmlEn = renderMarkup(
@@ -868,7 +868,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(html).toContain("已还原 200 轮只读历史");
     expect(html).toContain('data-testid="import-outcome-open-sess-ok-1"');
     expect(html).toContain('data-testid="import-outcome-open-sess-dup-2"');
-    expect(html).toContain("跳转到既有会话");
+    expect(html).toContain("跳转到既有线程");
     expect(html).toContain("目标原生会话正在被外部 CLI 进程占用");
   });
 });

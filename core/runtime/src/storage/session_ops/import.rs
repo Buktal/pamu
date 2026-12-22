@@ -368,7 +368,7 @@ impl Store {
         let thread = &input.thread;
         let native_session = thread.native_session.as_deref().ok_or_else(|| {
             RuntimeError::SessionOps(SessionOpsError::NativeSessionImportFailed(
-                "导入会话缺少有效的原生会话标识".into(),
+                "导入线程缺少有效的原生会话标识".into(),
             ))
         })?;
 

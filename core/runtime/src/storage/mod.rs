@@ -64,7 +64,7 @@ pub(crate) use self::session_ops::{
 };
 pub use self::threads::MAX_THREAD_TITLE_CHARS;
 pub(crate) use self::threads::normalize_and_validate_title;
-pub(crate) use self::turns::{FullThreadExportRecord, TurnCheckpoint};
+pub(crate) use self::turns::{FullThreadExportRecord, TurnFlushBatch};
 pub use self::usage::{NewUsageRecordInput, UsageRollupOutcome};
 pub(crate) use self::workspaces::StoredWorkspace;
 
@@ -342,7 +342,7 @@ fn classify_storage_open_error(error: impl Into<crate::StorageError>) -> Runtime
     {
         (
             StorageFailureKind::CorruptDatabase,
-            "会话数据库已损坏或不是有效的当前数据库",
+            "线程数据库已损坏或不是有效的当前数据库",
         )
     } else if matches!(&error, StorageError::Database(error) if StorageError::is_locked_or_permission_sqlite(error))
         || matches!(&error, StorageError::Io(error) if error.kind() == std::io::ErrorKind::PermissionDenied
@@ -350,10 +350,10 @@ fn classify_storage_open_error(error: impl Into<crate::StorageError>) -> Runtime
     {
         (
             StorageFailureKind::DatabaseLocked,
-            "会话数据库被占用或无读写权限",
+            "线程数据库被占用或无读写权限",
         )
     } else {
-        (StorageFailureKind::DatabaseError, "无法打开会话数据库")
+        (StorageFailureKind::DatabaseError, "无法打开线程数据库")
     };
     open_failure_err(StorageOpenFailure {
         kind,

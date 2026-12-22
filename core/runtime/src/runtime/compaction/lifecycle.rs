@@ -11,7 +11,7 @@ use crate::{
     model::{ThreadChange, TurnItem},
     runtime::state::State,
     session_ops::CompactionStatus,
-    storage::{INTERRUPTED_UNSTARTED_BY_EXIT_REASON, TurnCheckpoint},
+    storage::{INTERRUPTED_UNSTARTED_BY_EXIT_REASON, TurnFlushBatch},
     support::now_epoch_millis,
 };
 
@@ -71,7 +71,7 @@ impl State {
         let compaction_turn_id = queued.turn_id;
         let items = vec![(0_i64, item)];
         self.enqueue_store_write(move |store| {
-            let checkpoint = TurnCheckpoint {
+            let checkpoint = TurnFlushBatch {
                 turn_id: compaction_turn_id,
                 status: TurnStatus::Interrupted,
                 error: reason.as_deref(),
@@ -171,7 +171,7 @@ impl State {
             },
         );
         self.enqueue_store_write(move |store| {
-            let checkpoint = TurnCheckpoint {
+            let checkpoint = TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Interrupted,
                 error: None,

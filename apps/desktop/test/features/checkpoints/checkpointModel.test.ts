@@ -263,7 +263,7 @@ describe("resolveCheckpointRestoreAvailability", () => {
         await i18n.changeLanguage("zh-CN");
         const zh = i18n.t(availability.tooltipKey);
         expect(zh.trim().length).toBeGreaterThan(0);
-        expect(zh).not.toContain("线程");
+        expect(zh).not.toContain("会话");
 
         await i18n.changeLanguage("en-US");
         const en = i18n.t(availability.tooltipKey);

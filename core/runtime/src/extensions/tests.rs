@@ -277,7 +277,7 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
     let host_path = std::env::var("PATH").expect("PATH env var present");
     assert!(!host_path.is_empty());
 
-    let expanded_stdio = super::mcp_router::env_expand::expand_stdio_fields(
+    let expanded_stdio = super::mcp_probe::env_expand::expand_stdio_fields(
         "${env:PATH}/tool",
         &["--from".into(), "${env:PATH}".into()],
         Some("${env:PATH}"),
@@ -301,7 +301,7 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         ),
         secret_values: vec![],
     };
-    let expanded_remote = super::mcp_router::probe::expand_resolved_server(&remote).unwrap();
+    let expanded_remote = super::mcp_probe::probe::expand_resolved_server(&remote).unwrap();
     assert!(expanded_remote.secret_values.contains(&host_path));
 
     let stdio = ResolvedExternalMcpServer {
@@ -316,7 +316,7 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         },
         secret_values: vec![],
     };
-    let expanded_cli = super::mcp_router::probe::expand_resolved_server(&stdio).unwrap();
+    let expanded_cli = super::mcp_probe::probe::expand_resolved_server(&stdio).unwrap();
     assert!(expanded_cli.secret_values.contains(&host_path));
 }
 
@@ -335,7 +335,7 @@ mod legacy_sse_and_cache_tests {
     use uuid::Uuid;
 
     use super::super::{
-        ExternalMcpRouter, McpFailureKind, McpServerSource, McpServerState, McpServerStatus,
+        ExternalMcpProber, McpFailureKind, McpServerSource, McpServerState, McpServerStatus,
     };
 
     /// Controls mock HTTP+SSE server responses across protocol handshake and fail-closed scenarios.
@@ -562,7 +562,7 @@ mod legacy_sse_and_cache_tests {
                 ("xo".into(), x_origin_url),
             ]),
         });
-        let router = ExternalMcpRouter::new(resolver);
+        let router = ExternalMcpProber::new(resolver);
         let ws = Uuid::new_v4();
 
         let ok_res = router
@@ -606,7 +606,7 @@ mod legacy_sse_and_cache_tests {
                 ("shared_user".into(), ok_url),
             ]),
         });
-        let router = ExternalMcpRouter::new(resolver);
+        let router = ExternalMcpProber::new(resolver);
 
         let ws_a = Uuid::new_v4();
         let ws_b = Uuid::new_v4();
@@ -706,7 +706,7 @@ setTimeout(() => process.exit(0), 15000);
         };
         let dir_path = dir.path().to_path_buf();
         let probe_handle = tokio::spawn(async move {
-            super::super::mcp_router::probe::probe_server_with_rmcp(
+            super::super::mcp_probe::probe::probe_server_with_rmcp(
                 &server,
                 Some(dir_path.as_path()),
                 &resolver,
@@ -808,7 +808,7 @@ setTimeout(() => process.exit(0), 15000);
         let resolver = SseResolver {
             urls: HashMap::new(),
         };
-        let resolved = crate::extensions::mcp_router::probe::build_workspace_resolved_server(
+        let resolved = crate::extensions::mcp_probe::probe::build_workspace_resolved_server(
             "ws-rel", &decl, &resolver,
         )
         .unwrap();
@@ -834,7 +834,7 @@ setTimeout(() => process.exit(0), 15000);
                 .any(|v| v == "header-secret-777")
         );
 
-        let err = crate::extensions::mcp_router::probe::probe_server_with_rmcp(
+        let err = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
             &resolved,
             Some(dir.path()),
             &resolver,

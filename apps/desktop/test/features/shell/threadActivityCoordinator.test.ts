@@ -408,7 +408,7 @@ describe("startThreadActivityCoordinator", () => {
     await Promise.resolve();
 
     expect(addedToasts.map((entry) => entry.type)).toEqual(["success"]);
-    expect(addedToasts[0]?.data?.action?.label).toBe("Open session");
+    expect(addedToasts[0]?.data?.action?.label).toBe("Open thread");
 
     // Viewed thread suppresses fallback toast even if host reports window still focused.
     activityChannel.emit(
@@ -484,7 +484,7 @@ describe("startThreadActivityCoordinator", () => {
         critical: true,
         notification: {
           title: "Pamu needs your input",
-          body: 'Session "Background Job" is waiting for approval or an answer.',
+          body: 'Thread "Background Job" is waiting for approval or an answer.',
           threadId: "t-bg",
           workspaceId: "ws-2",
         },
@@ -492,8 +492,8 @@ describe("startThreadActivityCoordinator", () => {
       {
         critical: false,
         notification: {
-          title: "Pamu task failed",
-          body: 'Session "Background Job" failed. Open to inspect details.',
+          title: "Pamu thread failed",
+          body: 'Thread "Background Job" failed. Open to inspect details.',
           threadId: "t-bg",
           workspaceId: "ws-2",
         },
@@ -557,7 +557,7 @@ describe("startThreadActivityCoordinator", () => {
     expect(attentionCalls).toHaveLength(0);
     expect(addedToasts.map((entry) => entry.type)).toEqual(["info", "error"]);
     const failedToast = addedToasts[1];
-    expect(failedToast?.data?.action?.label).toBe("Open session");
+    expect(failedToast?.data?.action?.label).toBe("Open thread");
     expect(
       resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-other"),
     ).toBe("unread-failed");

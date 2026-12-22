@@ -1,24 +1,24 @@
 /**
- * Ephemeral in-memory confirmation queue for the Layer 1 "Trust this folder?" modal.
+ * Ephemeral in-memory confirmation queue for the Layer 1 "Trust this workspace?" modal.
  * Strictly non-persistent: confirming only unblocks the single in-flight workspace registration
- * and NEVER persists folder trust or authorizes workspace extensions.
+ * and NEVER persists workspace trust or authorizes workspace extensions.
  */
 import { create } from "zustand";
 
-export interface PendingFolderTrustRequest {
+export interface PendingWorkspaceTrustRequest {
   path: string;
   resolve: (trusted: boolean) => void;
 }
 
-interface FolderTrustStoreState {
-  pending: PendingFolderTrustRequest | null;
+interface WorkspaceTrustStoreState {
+  pending: PendingWorkspaceTrustRequest | null;
   requestConfirmation: (path: string) => Promise<boolean>;
   respond: (trusted: boolean) => void;
   reset: () => void;
 }
 
-// Holds at most one in-flight folder-trust confirmation prompt in memory only.
-export const useFolderTrustStore = create<FolderTrustStoreState>(
+// Holds at most one in-flight workspace-trust confirmation prompt in memory only.
+export const useWorkspaceTrustStore = create<WorkspaceTrustStoreState>(
   (set, get) => ({
     pending: null,
     requestConfirmation: (path: string) => {
@@ -46,7 +46,9 @@ export const useFolderTrustStore = create<FolderTrustStoreState>(
   }),
 );
 
-// Opens the Layer 1 "Trust this folder?" modal and resolves with true only on explicit confirm.
-export function requestFolderTrustConfirmation(path: string): Promise<boolean> {
-  return useFolderTrustStore.getState().requestConfirmation(path);
+// Opens the Layer 1 "Trust this workspace?" modal and resolves with true only on explicit confirm.
+export function requestWorkspaceTrustConfirmation(
+  path: string,
+): Promise<boolean> {
+  return useWorkspaceTrustStore.getState().requestConfirmation(path);
 }

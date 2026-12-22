@@ -29,8 +29,8 @@ use super::{
 /// Shared SQL column list selecting all persisted `Turn` columns from `turns`.
 pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider, model_id, prompt, status, permission_mode, attachments_json, references_json, started_at, completed_at, failure_json";
 
-/// Batched turn state persisted atomically on item boundaries, periodic checkpoints, and turn settlement.
-pub(crate) struct TurnCheckpoint<'a> {
+/// Batched turn state persisted atomically on item boundaries, periodic flushes, and turn settlement.
+pub(crate) struct TurnFlushBatch<'a> {
     pub turn_id: Uuid,
     pub status: TurnStatus,
     pub error: Option<&'a str>,
@@ -236,11 +236,11 @@ impl Store {
         Ok(())
     }
 
-    /// Atomically persists a turn checkpoint (status, failure, dirty items, optional plan, and seq).
+    /// Atomically persists a turn flush batch (status, failure, dirty items, optional plan, and seq).
     pub fn persist_turn_checkpoint(
         &mut self,
         thread_id: Uuid,
-        checkpoint: &TurnCheckpoint<'_>,
+        checkpoint: &TurnFlushBatch<'_>,
         seq: i64,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {

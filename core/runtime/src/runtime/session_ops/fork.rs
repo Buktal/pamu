@@ -78,7 +78,7 @@ fn derive_forked_title(source_title: Option<&str>, adapter_title: Option<&str>) 
             let truncated: String = base.chars().take(max_base).collect();
             format!("{truncated}{SUFFIX}")
         }
-        None => "分叉会话".to_string(),
+        None => "分叉线程".to_string(),
     }
 }
 

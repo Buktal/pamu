@@ -1,7 +1,7 @@
 /**
  * Dedicated Zustand store coordinating the Managed Worktrees management dialog, live backend listing
  * with stale-response sequence protection, safe removal confirmation state, force escalation,
- * structured blocker reporting, stale-record pruning, post-removal editor-tab cleanup, and
+ * structured blocker reporting, stale-record pruning, and
  * immediate active-thread projection refresh so ThreadView transitions to read-only in place.
  */
 

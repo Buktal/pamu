@@ -31,7 +31,7 @@ export const providerSwitchLocale = defineLocaleBundle({
       pendingPreviewSameIdentity: "同原生会话无缝继续",
       dividerLabel: "已切换至 {{to}}",
       dividerRoute: "{{from}} → {{to}}",
-      dividerStrategySameIdentity: "同会话继续",
+      dividerStrategySameIdentity: "同原生会话继续",
       dividerStrategyFull: "摘要交接",
       dividerStrategyFresh: "全新上下文",
       dividerCarriedTurns: "携带 {{count}} 轮",

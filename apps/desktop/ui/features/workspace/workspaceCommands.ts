@@ -48,7 +48,7 @@ import {
   useSettingsStore,
   useWorkbenchSyncStore,
 } from "@/state";
-import { requestFolderTrustConfirmation } from "./folderTrustStore";
+import { requestWorkspaceTrustConfirmation } from "./workspaceTrustStore";
 import { selectNextActiveThreadAfterRemoval } from "./workspaceUtils";
 
 export const WORKSPACES_QUERY_KEY = ["workspaces"] as const;
@@ -57,7 +57,7 @@ export const ARCHIVED_THREADS_QUERY_KEY = ["archived-threads"] as const;
 
 export interface WorkspaceCommandDeps {
   queryClient?: QueryClient;
-  confirmFolderTrust?: (path: string) => Promise<boolean>;
+  confirmWorkspaceTrust?: (path: string) => Promise<boolean>;
 }
 
 export interface CreateWorkspaceThreadParams {
@@ -164,7 +164,7 @@ async function purgeThreadAndSelectFallback(
   if (fallback.nextThreadId !== null) {
     nav.selectThread(fallback.nextThreadId, fallback.workspaceId);
   } else {
-    nav.startNewTask(fallback.workspaceId);
+    nav.startNewThread(fallback.workspaceId);
   }
 }
 
@@ -180,7 +180,7 @@ async function invalidateWorkspaceThreadQueries(
   await Promise.all(tasks);
 }
 
-// Opens the native OS folder dialog, prompts the non-persistent Layer 1 folder-trust confirmation,
+// Opens the native OS folder dialog, prompts the non-persistent Layer 1 workspace-trust confirmation,
 // registers the selected directory only on explicit confirm, and guards dirty workspace switches.
 export async function openWorkspaceWithPicker(
   deps?: WorkspaceCommandDeps,
@@ -190,13 +190,13 @@ export async function openWorkspaceWithPicker(
     const picked = await pickWorkspaceDirectory();
     if (!picked) return null;
     const confirmTrust =
-      deps?.confirmFolderTrust ?? requestFolderTrustConfirmation;
+      deps?.confirmWorkspaceTrust ?? requestWorkspaceTrustConfirmation;
     const confirmed = await confirmTrust(picked);
     if (!confirmed) return null;
     try {
       const registered = await registerWorkspace(picked);
       await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
-      useNavigationStore.getState().startNewTask(registered.id);
+      useNavigationStore.getState().startNewThread(registered.id);
       return registered;
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
@@ -431,7 +431,7 @@ export async function deleteArchivedWorkspaceThreads(
     }
     const nav = useNavigationStore.getState();
     if (nav.activeThreadId !== null && deletedSet.has(nav.activeThreadId)) {
-      nav.startNewTask(nav.activeWorkspaceId);
+      nav.startNewThread(nav.activeWorkspaceId);
     }
     await invalidateWorkspaceThreadQueries(queryClient);
     return result;

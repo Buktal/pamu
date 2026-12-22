@@ -402,7 +402,7 @@ fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Completed,
                 error: None,
@@ -553,7 +553,7 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Completed,
                 error: None,
@@ -1999,7 +1999,7 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
         store
             .persist_turn_checkpoint(
                 thread.id,
-                &TurnCheckpoint {
+                &TurnFlushBatch {
                     turn_id,
                     status: TurnStatus::Running,
                     error: None,
@@ -2179,7 +2179,7 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Completed,
                 error: None,
@@ -2420,7 +2420,7 @@ fn snapshot_page_skips_stale_live_turn_when_db_advanced_or_terminal() {
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Completed,
                 error: None,
@@ -2526,7 +2526,7 @@ fn search_assistant_bodies_isolated_by_thread_id() {
         store
             .persist_turn_checkpoint(
                 thread.id,
-                &TurnCheckpoint {
+                &TurnFlushBatch {
                     turn_id,
                     status: TurnStatus::Completed,
                     error: None,
@@ -2740,7 +2740,7 @@ fn persist_turn_checkpoint_skips_fts5_rewrite_without_assistant_text_delta() {
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Running,
                 error: None,
@@ -2807,7 +2807,7 @@ fn persist_turn_checkpoint_skips_fts5_rewrite_without_assistant_text_delta() {
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Running,
                 error: None,
@@ -2825,7 +2825,7 @@ fn persist_turn_checkpoint_skips_fts5_rewrite_without_assistant_text_delta() {
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Running,
                 error: None,
@@ -2864,7 +2864,7 @@ fn persist_turn_checkpoint_skips_fts5_rewrite_without_assistant_text_delta() {
     store
         .persist_turn_checkpoint(
             thread.id,
-            &TurnCheckpoint {
+            &TurnFlushBatch {
                 turn_id,
                 status: TurnStatus::Completed,
                 error: None,
@@ -2956,7 +2956,7 @@ fn short_scan_batches_256_rows_and_exits_early_without_reading_older_turn_items(
             store
                 .persist_turn_checkpoint(
                     thread_id,
-                    &TurnCheckpoint {
+                    &TurnFlushBatch {
                         turn_id,
                         status: TurnStatus::Completed,
                         error: None,

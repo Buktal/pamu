@@ -141,7 +141,7 @@ function resolveThreadSummary(
   };
 }
 
-// Switches main navigation to the target session and clears its unread badge immediately.
+// Switches main navigation to the target thread and clears its unread badge immediately.
 function jumpToThread(
   threadId: string,
   workspaceId: string | null | undefined,
@@ -158,7 +158,7 @@ function jumpToThread(
   useThreadActivityStore.getState().markThreadViewed(threadId);
 }
 
-// Emits a single non-blocking toast with an explicit jump-to-session action.
+// Emits a single non-blocking toast with an explicit jump-to-thread action.
 function emitJumpToast(
   presentation: NotificationPresentation,
   onJump: () => void,

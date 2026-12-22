@@ -46,7 +46,7 @@ export interface NavigationStoreState {
   selectMarketplaceAgent: (agentId: string | null) => void;
   selectWorkspace: (workspaceId: string | null) => void;
   selectThread: (threadId: string | null, workspaceId?: string | null) => void;
-  startNewTask: (workspaceId?: string | null) => void;
+  startNewThread: (workspaceId?: string | null) => void;
   setSettingsSection: (section: SettingsSection) => void;
   setUsageSettingsTab: (tab: UsageSettingsTab) => void;
   openUsageSettings: (tab?: UsageSettingsTab) => void;
@@ -190,7 +190,7 @@ export const useNavigationStore = create<NavigationStoreState>((set) => ({
     })),
 
   // Returns to the home composer to start a new thread, optionally targeting a specific workspace.
-  startNewTask: (workspaceId) =>
+  startNewThread: (workspaceId) =>
     set((state) => ({
       activeView: "home",
       activeThreadId: null,

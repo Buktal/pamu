@@ -23,7 +23,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{
-    mcp_router::native_import::is_safe_env_reference_value,
+    mcp_probe::native_import::is_safe_env_reference_value,
     project_trust::{compute_workspace_project_config_digest, is_within_workspace_boundary},
 };
 use crate::{

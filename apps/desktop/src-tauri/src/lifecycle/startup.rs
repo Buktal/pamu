@@ -230,7 +230,7 @@ fn open_storage(
             None
         }
     };
-    diagnostics::info(stage::STORAGE, "已打开用户设置与会话数据库");
+    diagnostics::info(stage::STORAGE, "已打开用户设置与线程数据库");
     Ok((settings, secrets, resolver, services, run_marker))
 }
 

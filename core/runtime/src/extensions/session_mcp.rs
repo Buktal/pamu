@@ -14,7 +14,7 @@ use crate::{
         WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord,
         WorkspaceExtensionTrustStatus, WorkspaceMcpDeclaration,
         discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
-        mcp_router::probe::{expand_server_for_connect, resolve_server_for_connect},
+        mcp_probe::probe::{expand_server_for_connect, resolve_server_for_connect},
     },
     model::Thread,
 };
@@ -210,7 +210,7 @@ impl ExtensionsCoordinator {
             .and_then(|resolved| expand_server_for_connect(&resolved, resolver));
         match outcome {
             Ok(expanded) => {
-                self.external_mcp_router
+                self.external_mcp_prober
                     .clear_stale_resolution_failure(scope.execution_root_key, target.server_id)
                     .await;
                 Ok(expanded)
@@ -224,7 +224,7 @@ impl ExtensionsCoordinator {
                     diag.error_id,
                     diag.summary
                 );
-                self.external_mcp_router
+                self.external_mcp_prober
                     .record_resolution_failure(
                         scope.workspace_id,
                         scope.execution_root_key.to_string(),

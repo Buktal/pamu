@@ -11,7 +11,7 @@ use crate::{
     model::{Thread, ThreadChange, Turn, TurnItem},
     runtime::{AgentRuntime, state::State},
     session_ops::{CompactThreadRequest, CompactThreadResult, CompactionStatus, TurnKind},
-    storage::TurnCheckpoint,
+    storage::TurnFlushBatch,
     support::now_epoch_millis,
     turn::live::LiveTurnState,
 };
@@ -102,7 +102,7 @@ fn stage_compaction_turn(state: &mut State, staging: CompactionTurnStaging<'_>) 
     let persisted_items = vec![(0_i64, item)];
     state.enqueue_store_write(move |store| {
         store.insert_turn(thread_id, &turn_for_db, next_seq, now_ms)?;
-        let checkpoint = TurnCheckpoint {
+        let checkpoint = TurnFlushBatch {
             turn_id,
             status,
             error: None,

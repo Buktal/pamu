@@ -435,7 +435,7 @@ mod mock_commands {
                     HostCommandError::host_with_message(
                         CommandFailureCode::HostCommandFailed,
                         stage::HOST,
-                        "无法发送会话初始快照",
+                        "无法发送线程初始快照",
                         error.to_string(),
                     )
                 })

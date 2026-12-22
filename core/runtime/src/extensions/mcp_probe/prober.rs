@@ -1,4 +1,4 @@
-//! On-demand external MCP probe coordinator (`ExternalMcpRouter`) and secret-free probe cache.
+//! On-demand external MCP probe coordinator (`ExternalMcpProber`) and secret-free probe cache.
 //!
 //! Coordinates explicit user-triggered connectivity probes under the global 4-way concurrency cap
 //! (`EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`) and 30-second budget (`EXTERNAL_MCP_PROBE_TIMEOUT_MS`),
@@ -65,13 +65,13 @@ pub struct DiagnosticExternalMcpSnapshot {
 
 /// Host-side external MCP probe coordinator owned by `AgentRuntime`.
 /// Never binds any local HTTP port or keeps resident upstream MCP processes alive.
-pub struct ExternalMcpRouter {
+pub struct ExternalMcpProber {
     resolver: Arc<dyn ExternalMcpResolver>,
     probe_semaphore: Arc<Semaphore>,
     cache: Mutex<LruCache<ProbeCacheKey, CachedProbeEntry>>,
 }
 
-impl ExternalMcpRouter {
+impl ExternalMcpProber {
     /// Creates a new probe coordinator backed by `resolver` with 4-way global probe concurrency.
     pub fn new(resolver: Arc<dyn ExternalMcpResolver>) -> Arc<Self> {
         let cap = NonZeroUsize::new(MAX_MCP_PROBE_CACHE_ENTRIES)

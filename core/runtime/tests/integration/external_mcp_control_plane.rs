@@ -1039,7 +1039,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
     assert!(!codex_native_diff.enabled);
 
     // 4. Redacted diagnostic bundle packages `external_mcp.redacted.json` with zero secret leakage.
-    let mcp_snaps = runtime.external_mcp_router().diagnostic_snapshots().await;
+    let mcp_snaps = runtime.external_mcp_prober().diagnostic_snapshots().await;
     assert!(mcp_snaps.iter().any(|s| s.server_id == "crash-stderr"));
     let mut zip_buf = std::io::Cursor::new(Vec::new());
     DiagnosticBundleBuilder::write_to(

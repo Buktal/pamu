@@ -65,7 +65,7 @@ pub(crate) fn canonicalize_local_workspace(
     })
 }
 
-/// Derives a normalized deduplication key for an already-persisted path during schema migration.
+/// Derives a normalized deduplication key for an already-persisted workspace path.
 pub(crate) fn identity_key_for_stored_path(raw_path: &str) -> (String, String, String) {
     let candidate = Path::new(raw_path);
     if let Ok(resolved) = canonicalize_local_workspace(candidate) {

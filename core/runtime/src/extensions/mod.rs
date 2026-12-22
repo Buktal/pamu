@@ -4,7 +4,7 @@
 mod contracts;
 mod coordinator;
 mod digest;
-pub mod mcp_router;
+pub mod mcp_probe;
 mod project_trust;
 pub mod rules;
 mod session_mcp;
@@ -30,8 +30,8 @@ pub use coordinator::{ExtensionsCoordinator, MAX_EXTENSIONS_DISCOVERY_CACHE_ENTR
 pub use digest::{
     compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };
-pub use mcp_router::{
-    DiagnosticExternalMcpSnapshot, ExternalMcpRouter,
+pub use mcp_probe::{
+    DiagnosticExternalMcpSnapshot, ExternalMcpProber,
     native_discovery::{
         ProviderNativeMcpEntry, discover_provider_native_mcps, fingerprint_user_mcp_config,
         fingerprint_workspace_mcp, reconcile_conflict_states,

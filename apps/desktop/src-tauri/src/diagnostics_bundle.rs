@@ -80,7 +80,7 @@ pub(crate) async fn export_host_diagnostic_bundle(
         .as_millis() as u64;
 
     let external_mcp_servers = match runtime {
-        Some(rt) => rt.external_mcp_router().diagnostic_snapshots().await,
+        Some(rt) => rt.external_mcp_prober().diagnostic_snapshots().await,
         None => Vec::new(),
     };
 

@@ -1,5 +1,5 @@
 /**
- * Layer 1 untrusted-workspace confirmation modal ("Trust this folder?").
+ * Layer 1 untrusted-workspace confirmation modal ("Trust this workspace?").
  * Displays the full physical path in a scrollable monospace container, explains read/write
  * boundaries, pins initial keyboard focus on Cancel, blocks global Enter confirmation, and
  * resolves `false` on Cancel, Escape, Close, or backdrop click.
@@ -17,17 +17,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useModalScope } from "@/state";
-import { useFolderTrustStore } from "./folderTrustStore";
+import { useWorkspaceTrustStore } from "./workspaceTrustStore";
 
-export interface FolderTrustDialogBodyProps {
-  folderPath: string;
+export interface WorkspaceTrustDialogBodyProps {
+  workspacePath: string;
   cancelButtonRef?: RefObject<HTMLButtonElement | null>;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
 // Blocks global Enter confirmation so pressing Enter outside an explicit action button never confirms.
-export function handleFolderTrustKeyDown(event: {
+export function handleWorkspaceTrustKeyDown(event: {
   key: string;
   target: EventTarget | null;
   preventDefault: () => void;
@@ -38,7 +38,7 @@ export function handleFolderTrustKeyDown(event: {
     getAttribute?: (name: string) => string | null;
   } | null;
   const isButton = el?.tagName?.toUpperCase() === "BUTTON";
-  const action = el?.getAttribute?.("data-folder-trust-action");
+  const action = el?.getAttribute?.("data-workspace-trust-action");
   if (isButton && (action === "cancel" || action === "confirm")) {
     return false;
   }
@@ -47,12 +47,12 @@ export function handleFolderTrustKeyDown(event: {
 }
 
 // Pure dialog body rendering the full physical path, permission boundary copy, and Cancel-first actions.
-export function FolderTrustDialogBody({
-  folderPath,
+export function WorkspaceTrustDialogBody({
+  workspacePath,
   cancelButtonRef,
   onCancel,
   onConfirm,
-}: FolderTrustDialogBodyProps) {
+}: WorkspaceTrustDialogBodyProps) {
   const { t } = useTranslation();
 
   return (
@@ -62,25 +62,25 @@ export function FolderTrustDialogBody({
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warning-surface text-warning-surface-foreground">
             <ShieldAlert className="size-4" aria-hidden="true" />
           </span>
-          <DialogTitle>{t("extensions.folderTrust.title")}</DialogTitle>
+          <DialogTitle>{t("extensions.workspaceTrust.title")}</DialogTitle>
         </div>
         <DialogDescription>
-          {t("extensions.folderTrust.description")}
+          {t("extensions.workspaceTrust.description")}
         </DialogDescription>
       </DialogHeader>
 
       <div className="flex flex-col gap-2">
         <span className="text-xs font-medium text-muted-foreground">
-          {t("extensions.folderTrust.pathLabel")}
+          {t("extensions.workspaceTrust.pathLabel")}
         </span>
         <div
-          data-testid="folder-trust-path"
+          data-testid="workspace-trust-path"
           className="max-h-24 overflow-auto rounded-md border border-border-subtle bg-surface px-3 py-2 font-mono text-xs break-all text-foreground select-all"
         >
-          {folderPath}
+          {workspacePath}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {t("extensions.folderTrust.boundaryNote")}
+          {t("extensions.workspaceTrust.boundaryNote")}
         </p>
       </div>
 
@@ -90,33 +90,33 @@ export function FolderTrustDialogBody({
           type="button"
           variant="outline"
           autoFocus
-          data-testid="folder-trust-cancel"
+          data-testid="workspace-trust-cancel"
           data-default-focus="true"
-          data-folder-trust-action="cancel"
+          data-workspace-trust-action="cancel"
           onClick={onCancel}
         >
-          {t("extensions.folderTrust.cancel")}
+          {t("extensions.workspaceTrust.cancel")}
         </Button>
         <Button
           type="button"
           variant="default"
-          data-testid="folder-trust-confirm"
-          data-folder-trust-action="confirm"
+          data-testid="workspace-trust-confirm"
+          data-workspace-trust-action="confirm"
           onClick={onConfirm}
         >
-          {t("extensions.folderTrust.confirm")}
+          {t("extensions.workspaceTrust.confirm")}
         </Button>
       </DialogFooter>
     </>
   );
 }
 
-// Connected shell-level dialog host consuming `useFolderTrustStore`.
-export function FolderTrustDialog() {
-  const pending = useFolderTrustStore((state) => state.pending);
-  const respond = useFolderTrustStore((state) => state.respond);
+// Connected shell-level dialog host consuming `useWorkspaceTrustStore`.
+export function WorkspaceTrustDialog() {
+  const pending = useWorkspaceTrustStore((state) => state.pending);
+  const respond = useWorkspaceTrustStore((state) => state.respond);
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
-  useModalScope("folder-trust", Boolean(pending));
+  useModalScope("workspace-trust", Boolean(pending));
 
   return (
     <Dialog
@@ -131,12 +131,12 @@ export function FolderTrustDialog() {
         className="sm:max-w-md"
         initialFocus={cancelButtonRef}
         onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
-          handleFolderTrustKeyDown(event);
+          handleWorkspaceTrustKeyDown(event);
         }}
       >
         {pending && (
-          <FolderTrustDialogBody
-            folderPath={pending.path}
+          <WorkspaceTrustDialogBody
+            workspacePath={pending.path}
             cancelButtonRef={cancelButtonRef}
             onCancel={() => respond(false)}
             onConfirm={() => respond(true)}

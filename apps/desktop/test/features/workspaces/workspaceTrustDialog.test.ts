@@ -1,5 +1,5 @@
 /**
- * Layer 1 acceptance tests for the "Trust this folder?" confirmation modal.
+ * Layer 1 acceptance tests for the "Trust this workspace?" confirmation modal.
  * Verifies full physical path rendering, Cancel-first default focus, global Enter blocking,
  * cancel-never-registers guarantee, and confirm-never-persists/never-grants-extension-trust boundary.
  */
@@ -12,10 +12,10 @@ import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import {
-  FolderTrustDialogBody,
-  handleFolderTrustKeyDown,
+  handleWorkspaceTrustKeyDown,
   openWorkspaceWithPicker,
-  useFolderTrustStore,
+  useWorkspaceTrustStore,
+  WorkspaceTrustDialogBody,
 } from "@/features/workspace";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -34,7 +34,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   };
 }
 
-describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
+describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
   beforeEach(() => {
     resetAppStateForTests();
   });
@@ -46,23 +46,23 @@ describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
       createElement(
         Dialog,
         { open: true },
-        createElement(FolderTrustDialogBody, {
-          folderPath: fullPath,
+        createElement(WorkspaceTrustDialogBody, {
+          workspacePath: fullPath,
           onCancel: () => {},
           onConfirm: () => {},
         }),
       ),
     );
 
-    expect(html).toContain('data-testid="folder-trust-path"');
+    expect(html).toContain('data-testid="workspace-trust-path"');
     expect(html).toContain(fullPath);
     expect(html).toContain("font-mono");
     expect(html).toContain("overflow-auto");
-    expect(html).toContain('data-testid="folder-trust-cancel"');
+    expect(html).toContain('data-testid="workspace-trust-cancel"');
     expect(html).toContain('data-default-focus="true"');
-    expect(html).toContain('data-testid="folder-trust-confirm"');
+    expect(html).toContain('data-testid="workspace-trust-confirm"');
     // Confirm button must NOT carry default-focus marker.
-    const confirmIdx = html.indexOf('data-testid="folder-trust-confirm"');
+    const confirmIdx = html.indexOf('data-testid="workspace-trust-confirm"');
     const confirmSlice = html.slice(
       Math.max(0, confirmIdx - 120),
       confirmIdx + 120,
@@ -72,7 +72,7 @@ describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
 
   test("blocks global Enter key unless focus is explicitly on an action button", () => {
     let prevented = false;
-    const blocked = handleFolderTrustKeyDown({
+    const blocked = handleWorkspaceTrustKeyDown({
       key: "Enter",
       target: {
         tagName: "DIV",
@@ -86,12 +86,12 @@ describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
     expect(prevented).toBe(true);
 
     let confirmPrevented = false;
-    const allowedOnConfirm = handleFolderTrustKeyDown({
+    const allowedOnConfirm = handleWorkspaceTrustKeyDown({
       key: "Enter",
       target: {
         tagName: "BUTTON",
         getAttribute: (name: string) =>
-          name === "data-folder-trust-action" ? "confirm" : null,
+          name === "data-workspace-trust-action" ? "confirm" : null,
       } as unknown as EventTarget,
       preventDefault: () => {
         confirmPrevented = true;
@@ -127,15 +127,15 @@ describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
     // Yield microtasks until pickWorkspaceDirectory resolves and opens the modal.
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const pending = useFolderTrustStore.getState().pending;
+    const pending = useWorkspaceTrustStore.getState().pending;
     expect(pending?.path).toBe(pickedPath);
-    useFolderTrustStore.getState().respond(false);
+    useWorkspaceTrustStore.getState().respond(false);
 
     const result = await openPromise;
     expect(result).toBeNull();
     expect(registerCalls).toBe(0);
     expect(grantTrustCalls).toBe(0);
-    expect(useFolderTrustStore.getState().pending).toBeNull();
+    expect(useWorkspaceTrustStore.getState().pending).toBeNull();
   });
 
   test("confirming registers the workspace once without persisting trust or granting extension trust", async () => {
@@ -163,8 +163,8 @@ describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
     // First addition prompts and confirms.
     const firstPromise = openWorkspaceWithPicker({ queryClient });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(useFolderTrustStore.getState().pending?.path).toBe(pickedPath);
-    useFolderTrustStore.getState().respond(true);
+    expect(useWorkspaceTrustStore.getState().pending?.path).toBe(pickedPath);
+    useWorkspaceTrustStore.getState().respond(true);
     const first = await firstPromise;
     expect(first?.id).toBe("ws-confirmed");
     expect(registeredPaths).toEqual([pickedPath]);
@@ -173,8 +173,8 @@ describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
     // Adding the same folder again MUST still prompt (confirmation is never persisted).
     const secondPromise = openWorkspaceWithPicker({ queryClient });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(useFolderTrustStore.getState().pending?.path).toBe(pickedPath);
-    useFolderTrustStore.getState().respond(false);
+    expect(useWorkspaceTrustStore.getState().pending?.path).toBe(pickedPath);
+    useWorkspaceTrustStore.getState().respond(false);
     const second = await secondPromise;
     expect(second).toBeNull();
     expect(registeredPaths).toEqual([pickedPath]);

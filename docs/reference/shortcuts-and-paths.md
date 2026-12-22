@@ -6,7 +6,7 @@
 
 | ID                       | 组合键            | 作用域     | 终端冒泡 | 作用               |
 | ------------------------ | ----------------- | ---------- | -------- | ------------------ |
-| `new-task`               | `Mod+N`           | `global`   | 否       | 新建线程           |
+| `new-thread`             | `Mod+N`           | `global`   | 否       | 新建线程           |
 | `search-threads`         | `Mod+K`           | `global`   | 否       | 打开统一命令面板   |
 | `toggle-sidebar`         | `Mod+B`           | `global`   | 是       | 切换左侧栏         |
 | `toggle-side-pane`       | `Mod+Shift+E`     | `global`   | 是       | 切换右侧工作区面板 |

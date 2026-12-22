@@ -73,7 +73,7 @@ mod native_storage_failure_tests {
             },
             StartupStorageFailure::Database {
                 kind: StorageFailureKind::DatabaseLocked,
-                summary: "会话数据库已被占用".into(),
+                summary: "线程数据库已被占用".into(),
                 summary_en: "Database is locked".into(),
             },
         ] {
@@ -109,8 +109,8 @@ mod native_storage_failure_tests {
         let log_dir = Path::new("/tmp/pamu-logs");
         let failure = StartupStorageFailure::Database {
             kind: StorageFailureKind::CorruptDatabase,
-            summary: "会话数据库已损坏或无法读取".into(),
-            summary_en: "The session database is corrupted or unreadable.".into(),
+            summary: "线程数据库已损坏或无法读取".into(),
+            summary_en: "The thread database is corrupted or unreadable.".into(),
         };
         let notice = FailureNotice {
             stage: stage::UI,

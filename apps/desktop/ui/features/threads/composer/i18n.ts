@@ -18,17 +18,17 @@ export const composerLocale = defineLocaleBundle({
       modeFullAccessDescription: "无需逐项确认，允许自动修改文件与执行命令",
       fullAccessDialogTitle: "启用「完全访问」权限模式？",
       fullAccessDialogDescription:
-        "该模式将允许当前会话的 Agent 在不逐项询问的情况下直接修改文件与执行本地命令，仅建议在受版本控制且可信的本地工作区中使用。",
+        "该模式将允许当前线程的 Agent 在不逐项询问的情况下直接修改文件与执行本地命令，仅建议在受版本控制且可信的本地工作区中使用。",
       fullAccessRiskWrites:
         "直接创建、编辑或删除本地文件，且不会在执行前弹窗确认。",
       fullAccessRiskCommands:
         "直接运行终端命令或脚本，可能产生不可逆的本地副作用。",
       fullAccessRiskScope:
-        "仅对当前会话生效；跨会话写操作仍受工作区写租约串行保护。",
-      fullAccessAckCheckbox: "我已了解风险，允许当前会话自动修改文件并执行命令",
+        "仅对当前线程生效；跨线程写操作仍受工作区写租约串行保护。",
+      fullAccessAckCheckbox: "我已了解风险，允许当前线程自动修改文件并执行命令",
       fullAccessCancel: "取消",
       fullAccessConfirm: "确认启用完全访问",
-      updateFailed: "更新当前会话权限模式失败，请重试。",
+      updateFailed: "更新当前线程权限模式失败，请重试。",
     },
     writeLease: {
       queuedTitle: "排队等待目录写租约",
@@ -39,7 +39,7 @@ export const composerLocale = defineLocaleBundle({
         "当前目录有其他写入任务正在执行，释放后将按顺序自动开始。",
       queuedWaitingCompactionTitle: "排队等待上下文压缩完成",
       queuedWaitingCompactionDescription:
-        "当前会话正在压缩上下文，完成后将按顺序自动发送你的消息。",
+        "当前线程正在压缩上下文，完成后将按顺序自动发送你的消息。",
       cancelQueuedAction: "取消排队",
     },
     attachments: {
@@ -90,7 +90,7 @@ export const composerLocale = defineLocaleBundle({
       modelPickerEmptySearch: "未找到匹配的模型",
       modelPickerErrorFallback: "拉取模型目录失败，仍可使用默认配置或缓存模型",
       modelPickerRetry: "重试",
-      modelPickerUpdateFailed: "更新当前会话模型设置失败，请重试。",
+      modelPickerUpdateFailed: "更新当前线程模型设置失败，请重试。",
       effortHeading: "思考强度",
       effortLevelLow: "低",
       effortLevelMedium: "中",
@@ -105,7 +105,7 @@ export const composerLocale = defineLocaleBundle({
       slashBadgeLocal: "本地快捷",
       slashLocalModelDescription: "打开模型与思考强度选择器",
       slashLocalModeDescription: "打开权限模式选择器",
-      slashCompactDescription: "压缩当前会话上下文",
+      slashCompactDescription: "压缩当前线程上下文",
       slashCompactArgumentHint: "[自定义指令]",
       contextUsageLabel: "上下文用量与压缩",
       contextUsageTitle: "上下文用量",
@@ -121,13 +121,13 @@ export const composerLocale = defineLocaleBundle({
       contextCompactQueuedHint: "当前轮次结束后将自动执行上下文压缩。",
       contextCompactRunningHint: "上下文压缩进行中，可随时取消。",
       contextCompactCancelAction: "取消压缩",
-      contextCompactButtonLabel: "压缩当前会话上下文",
+      contextCompactButtonLabel: "压缩当前线程上下文",
       contextCompactAttachmentsBlocked:
         "执行 /compact 压缩上下文时不能携带附件，请先移除附件后再重试。",
-      contextCompactEmptyBlocked: "当前会话尚无已完成对话，无需压缩上下文。",
+      contextCompactEmptyBlocked: "当前线程尚无已完成轮次，无需压缩上下文。",
       contextCompactUnsupported: "当前 Provider 不支持原生上下文压缩。",
       contextCompactReminderMessage:
-        "当前会话上下文已占用 {{percent}}%（{{used}} / {{max}}），建议压缩上下文以保持响应稳定。",
+        "当前线程上下文已占用 {{percent}}%（{{used}} / {{max}}），建议压缩上下文以保持响应稳定。",
       contextCompactReminderAction: "一键压缩上下文",
       plusMenuLabel: "添加附件或插入快捷引用",
       plusAddAttachments: "添加附件",

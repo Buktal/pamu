@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::{
     ExecutionRoot, RuntimeError,
     extensions::{
-        ExtensionsCoordinator, ExternalMcpRouter, GetWorkspaceExtensionsRequest,
+        ExtensionsCoordinator, ExternalMcpProber, GetWorkspaceExtensionsRequest,
         GrantWorkspaceExtensionTrustRequest, ImportNativeMcpServerRequest, McpProbeResult,
         PreparedSessionMcps, ProbeExternalMcpRequest, RevokeWorkspaceExtensionTrustRequest,
         SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
@@ -139,9 +139,9 @@ impl AgentRuntime {
             .collect()
     }
 
-    /// Returns the coordinator-owned unified external MCP router handle.
-    pub fn external_mcp_router(&self) -> Arc<ExternalMcpRouter> {
-        self.inner.extensions.external_mcp_router()
+    /// Returns the coordinator-owned unified external MCP prober handle.
+    pub fn external_mcp_prober(&self) -> Arc<ExternalMcpProber> {
+        self.inner.extensions.external_mcp_prober()
     }
 
     /// Returns the active `ExternalMcpResolver` bound to this runtime.
