@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
@@ -582,31 +582,6 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(smokeDockerfile).toContain("libwebkit2gtk-4.1-0");
     expect(smokeDockerfile).toContain("xdotool");
     expect(smokeDockerfile).toContain("xvfb");
-  });
-
-  test("release doc is indexed in docs/README.md with no broken relative links", () => {
-    const readmePath = join(REPO_ROOT, "docs", "README.md");
-    const docPath = join(
-      REPO_ROOT,
-      "docs",
-      "release",
-      "publishing-and-signing.md",
-    );
-    expect(existsSync(docPath)).toBe(true);
-
-    const readme = readFileSync(readmePath, "utf8");
-    expect(readme).toContain("(release/publishing-and-signing.md)");
-
-    const doc = readFileSync(docPath, "utf8");
-    const linkPattern = /\[[^\]]+\]\(([^)]+)\)/g;
-    for (const match of doc.matchAll(linkPattern)) {
-      const target = match[1]?.split("#")[0];
-      if (!target || /^https?:\/\//.test(target)) {
-        continue;
-      }
-      const resolved = resolve(dirname(docPath), target);
-      expect(existsSync(resolved)).toBe(true);
-    }
   });
 
   test("smoke fixture generation and manifest verification live in xtask without Node helpers", () => {

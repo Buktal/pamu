@@ -9,6 +9,10 @@ files:
 rule:
   any:
     - kind: line_comment
-      regex: "^(?:///|//!)\\s*```"
+      regex: "^(?:///|//!)\\s*(?:```|~~~)"
     - kind: block_comment
-      regex: "^/\\*[!*][\\s\\S]*```"
+      regex: "^/\\*[!*][\\s\\S]*(?:```|~~~)"
+    - kind: attribute_item
+      regex: "^#\\[\\s*doc\\s*=[\\s\\S]*(?:```|~~~)"
+    - kind: inner_attribute_item
+      regex: "^#!\\[\\s*doc\\s*=[\\s\\S]*(?:```|~~~)"

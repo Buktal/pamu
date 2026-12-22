@@ -15,10 +15,13 @@
 
 ### 构建、CI 与发布
 
-| 变量                       | 取值                        | 作用                                                         |
-| -------------------------- | --------------------------- | ------------------------------------------------------------ |
-| `PAMU_ENABLE_WINDOWS_SIGN` | 未设 / `""` / `"0"` / `"1"` | 开启 Windows Authenticode 签名与校验（非法值 fail-closed）   |
-| `PAMU_ENABLE_MAC_SIGN`     | 未设 / `""` / `"0"` / `"1"` | 开启 macOS 签名、公证与 `stapler` 校验（非法值 fail-closed） |
+| 变量                        | 取值                        | 作用                                                         |
+| --------------------------- | --------------------------- | ------------------------------------------------------------ |
+| `PAMU_ENABLE_WINDOWS_SIGN`  | 未设 / `""` / `"0"` / `"1"` | 开启 Windows Authenticode 签名与校验（非法值 fail-closed）   |
+| `PAMU_WINDOWS_PUBLISHER_CN` | 证书 Subject CN             | Windows 签名产物 `SignerCertificate.Subject` 校验期望值      |
+| `PAMU_ENABLE_MAC_SIGN`      | 未设 / `""` / `"0"` / `"1"` | 开启 macOS 签名、公证与 `stapler` 校验（非法值 fail-closed） |
+| `PAMU_XTASK_BIN`            | 可执行文件路径              | 覆盖发布脚本调用的预编译 `xtask` 二进制路径                  |
+| `PAMU_WORKSPACE_ROOT`       | 由 `.cargo/config.toml` 设  | Cargo 测试定位仓根的单源路径锚点                             |
 
 ## `settings.json` 字段（schema v5）
 

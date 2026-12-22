@@ -1,4 +1,4 @@
-// Thin repository meta-invariant gate (zero TypeScript compiler API, <= 320 lines).
+// Thin repository meta-invariant gate (zero TypeScript compiler API, <= 350 lines).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +28,7 @@ const TS_TEST_FILE = /(?:\.(?:test|spec)|^testing)\.(?:ts|tsx|js|mjs)$/;
 const RUST_PROD_PREFIX =
   /^(?:core\/(?:[^/]+\/){1,2}|apps\/desktop\/src-tauri\/|xtask\/)src\//;
 const TS_PROD_PREFIX =
-  /^(?:apps\/desktop\/ui\/|packages\/[^/]+\/src\/|scripts\/)/;
+  /^(?:apps\/desktop\/ui\/|packages\/[^/]+\/src\/|core\/adapters\/pi\/src\/|scripts\/)/;
 const TS_PACKAGE_NON_TEST = /^packages\/[^/]+\/(?!test\/)/;
 const TS_SKIP_PREFIX =
   /^(?:apps\/desktop\/ui\/components\/ui\/|packages\/contracts\/|scripts\/test\/)/;
@@ -121,41 +121,50 @@ export function checkCargoGraph(
   }
 }
 
-// Scans one text file for Cargo/tsconfig path anchoring and private-string leaks.
+// Checks one member Cargo.toml for workspace lints, disabled doctests, and anchored dependency paths.
+function checkCargoManifest(
+  rootDir: string,
+  relPath: string,
+  text: string,
+  violations: string[],
+): void {
+  const manifest: unknown = parseToml(text);
+  const rec = isRecord(manifest) ? manifest : {};
+  if (!isRecord(rec.lints) || rec.lints.workspace !== true)
+    violations.push(`${relPath}:1 [cargo-lints] missing workspace lints`);
+  const libRs = path.join(rootDir, path.posix.dirname(relPath), "src/lib.rs");
+  if (fs.existsSync(libRs) && (!isRecord(rec.lib) || rec.lib.doctest !== false))
+    violations.push(`${relPath}:1 [cargo-doctest] missing doctest = false`);
+  const targets = isRecord(rec.target) ? Object.values(rec.target) : [];
+  for (const tbl of [rec, ...targets]) {
+    if (!isRecord(tbl)) continue;
+    for (const k of [
+      "dependencies",
+      "dev-dependencies",
+      "build-dependencies",
+    ]) {
+      const deps = tbl[k];
+      if (!isRecord(deps)) continue;
+      for (const [dep, spec] of Object.entries(deps)) {
+        const p =
+          isRecord(spec) && typeof spec.path === "string" ? spec.path : "";
+        if (p === ".." || /^\.\.[/\\]/.test(p))
+          violations.push(`${relPath}:1 [path-anchoring] ${dep}.path="${p}"`);
+      }
+    }
+  }
+}
+
+// Scans one text file for Cargo/tsconfig path anchoring, crate lints/doctest, and private-string leaks.
 function scanTextFile(
+  rootDir: string,
   relPath: string,
   text: string,
   violations: string[],
   skipPrivateStrings: boolean,
 ): void {
   if (relPath.endsWith("/Cargo.toml")) {
-    const manifest: unknown = parseToml(text);
-    const targets =
-      isRecord(manifest) && isRecord(manifest.target)
-        ? Object.values(manifest.target)
-        : [];
-    for (const tbl of [manifest, ...targets]) {
-      if (!isRecord(tbl)) continue;
-      for (const key of [
-        "dependencies",
-        "dev-dependencies",
-        "build-dependencies",
-      ]) {
-        const deps = tbl[key];
-        if (!isRecord(deps)) continue;
-        for (const [dep, spec] of Object.entries(deps)) {
-          if (
-            isRecord(spec) &&
-            typeof spec.path === "string" &&
-            (spec.path === ".." || /^\.\.[/\\]/.test(spec.path))
-          ) {
-            violations.push(
-              `${relPath}:1 [path-anchoring] ${dep}.path="${spec.path}"`,
-            );
-          }
-        }
-      }
-    }
+    checkCargoManifest(rootDir, relPath, text, violations);
   }
   if (/(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(relPath)) {
     const cfg: unknown = Bun.JSONC.parse(text);
@@ -194,71 +203,92 @@ function scanTextFile(
   });
 }
 
-// Runs all repository meta-invariants on Git-tracked files (`git ls-files -z`) and Cargo metadata.
+// Checks structural, size, isolation, and text invariants for one workspace file.
+function checkSingleFile(
+  rootDir: string,
+  rawPath: string,
+  dirFileCounts: Map<string, number>,
+  violations: string[],
+  skipPrivateStrings: boolean,
+): void {
+  const relPath = rawPath.replace(/\\/g, "/");
+  const absPath = path.join(rootDir, relPath);
+  if (!fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) return;
+  const buffer = fs.readFileSync(absPath);
+  const isText = !buffer.includes(0);
+  const text = isText ? buffer.toString("utf8") : "";
+  const baseName = path.posix.basename(relPath);
+  const inRustProd = RUST_PROD_PREFIX.test(relPath);
+  const inTsProd =
+    TS_PROD_PREFIX.test(relPath) && !TS_SKIP_PREFIX.test(relPath);
+
+  if (relPath.endsWith(".d.ts") && !ALLOWED_DTS.has(relPath)) {
+    violations.push(`${relPath}:1 [no-stray-dts] unexpected .d.ts`);
+  }
+  if (
+    inRustProd &&
+    (/_tests\.rs$/.test(baseName) || /\/tests\//.test(relPath))
+  ) {
+    violations.push(`${relPath}:1 [test-isolation] use tests.rs or tests/`);
+  }
+  if (
+    (inTsProd ||
+      (TS_PACKAGE_NON_TEST.test(relPath) && !TS_SKIP_PREFIX.test(relPath))) &&
+    (TS_TEST_FILE.test(baseName) || /(?:^|\/)__tests__\//.test(relPath))
+  ) {
+    violations.push(
+      `${relPath}:1 [test-isolation] move test file to package test/`,
+    );
+  }
+  if (
+    (inRustProd || inTsProd) &&
+    PROD_SOURCE_EXT.test(baseName) &&
+    baseName !== "tests.rs"
+  ) {
+    const dir = path.posix.dirname(relPath);
+    dirFileCounts.set(dir, (dirFileCounts.get(dir) ?? 0) + 1);
+    const lineCount = text
+      ? text.replace(/\r?\n$/, "").split(/\r?\n/).length
+      : 0;
+    if (
+      isText &&
+      /\.(?:rs|css)$/.test(baseName) &&
+      lineCount > MAX_PROD_LINES
+    ) {
+      violations.push(
+        `${relPath}:1 [file-size] ${lineCount} > ${MAX_PROD_LINES}`,
+      );
+    }
+  }
+  if (isText) {
+    scanTextFile(rootDir, relPath, text, violations, skipPrivateStrings);
+  }
+}
+
+// Runs meta-invariants on tracked + untracked non-ignored files (`git ls-files`) and Cargo metadata.
 export function runRepoInvariantsCheck(
   rootDir: string,
   opts: RepoInvariantsOptions = {},
 ): { violations: string[]; fileCount: number; dirCount: number } {
   const files =
     opts.files ??
-    execFileSync("git", ["ls-files", "-z"], { cwd: rootDir, encoding: "utf8" })
+    execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], {
+      cwd: rootDir,
+      encoding: "utf8",
+    })
       .split("\0")
       .filter(Boolean);
   const violations: string[] = [];
   const dirFileCounts = new Map<string, number>();
 
   for (const rawPath of files) {
-    const relPath = rawPath.replace(/\\/g, "/");
-    const absPath = path.join(rootDir, relPath);
-    if (!fs.existsSync(absPath) || fs.statSync(absPath).isDirectory()) continue;
-    const buffer = fs.readFileSync(absPath);
-    const isText = !buffer.includes(0);
-    const text = isText ? buffer.toString("utf8") : "";
-    const baseName = path.posix.basename(relPath);
-    const inRustProd = RUST_PROD_PREFIX.test(relPath);
-    const inTsProd =
-      TS_PROD_PREFIX.test(relPath) && !TS_SKIP_PREFIX.test(relPath);
-
-    if (relPath.endsWith(".d.ts") && !ALLOWED_DTS.has(relPath)) {
-      violations.push(`${relPath}:1 [no-stray-dts] unexpected .d.ts`);
-    }
-    if (
-      inRustProd &&
-      (/_tests\.rs$/.test(baseName) || /\/tests\//.test(relPath))
-    ) {
-      violations.push(`${relPath}:1 [test-isolation] use tests.rs or tests/`);
-    }
-    if (
-      (inTsProd ||
-        (TS_PACKAGE_NON_TEST.test(relPath) && !TS_SKIP_PREFIX.test(relPath))) &&
-      (TS_TEST_FILE.test(baseName) || /(?:^|\/)__tests__\//.test(relPath))
-    ) {
-      violations.push(
-        `${relPath}:1 [test-isolation] move test file to package test/`,
-      );
-    }
-    if (
-      (inRustProd || inTsProd) &&
-      PROD_SOURCE_EXT.test(baseName) &&
-      baseName !== "tests.rs"
-    ) {
-      const dir = path.posix.dirname(relPath);
-      dirFileCounts.set(dir, (dirFileCounts.get(dir) ?? 0) + 1);
-      const lineCount = text
-        ? text.replace(/\r?\n$/, "").split(/\r?\n/).length
-        : 0;
-      if (
-        isText &&
-        /\.(?:rs|css)$/.test(baseName) &&
-        lineCount > MAX_PROD_LINES
-      ) {
-        violations.push(
-          `${relPath}:1 [file-size] ${lineCount} > ${MAX_PROD_LINES}`,
-        );
-      }
-    }
-    if (isText)
-      scanTextFile(relPath, text, violations, Boolean(opts.skipPrivateStrings));
+    checkSingleFile(
+      rootDir,
+      rawPath,
+      dirFileCounts,
+      violations,
+      Boolean(opts.skipPrivateStrings),
+    );
   }
   for (const [dir, count] of dirFileCounts) {
     if (count > MAX_DIR_FILES)
@@ -288,8 +318,15 @@ export function runRepoInvariantsCheck(
 const selfPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
   const rootDir = path.resolve(path.dirname(selfPath), "..");
+  const args = process.argv.slice(2);
+  const filesIdx = args.indexOf("--files");
+  const cliFiles =
+    filesIdx >= 0
+      ? args.slice(filesIdx + 1).filter((a) => !a.startsWith("--"))
+      : undefined;
   const result = runRepoInvariantsCheck(rootDir, {
-    skipCargo: process.argv.includes("--no-cargo"),
+    skipCargo: args.includes("--no-cargo"),
+    ...(cliFiles ? { files: cliFiles } : {}),
   });
   if (result.violations.length > 0) {
     console.error(

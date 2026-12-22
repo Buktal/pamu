@@ -14,7 +14,7 @@ utils:
           kind: jsx_attribute
           has:
             kind: property_identifier
-            regex: "^className$"
+            regex: "^(?:className|[a-z][A-Za-z0-9]*ClassName)$"
       - inside:
           stopBy: end
           kind: call_expression

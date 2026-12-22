@@ -23,6 +23,8 @@ invalid:
     const View = () => <div className="inset-ring-blue-500/20 inset-shadow-black" />;
   - |
     const View = () => <div className="bg-red-500! text-white/90!" />;
+  - |
+    const View = ({ extra }: { extra: string }) => <div contentClassName={`bg-rose-500 ${extra}`} />;
 ---
 id: design-no-raw-palette-color-ts
 valid:

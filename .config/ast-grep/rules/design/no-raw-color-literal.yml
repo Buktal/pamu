@@ -1,7 +1,7 @@
 id: design-no-raw-color-literal
 language: tsx
 severity: error
-message: "Raw color literal (#hex, oklch, rgb/rgba, hsl/hsla) is forbidden in UI styling (DESIGN.md); use semantic CSS tokens."
+message: "Raw color literal (#hex, oklch, oklab, lab, lch, hwb, color, rgb/rgba, hsl/hsla) is forbidden in UI styling (DESIGN.md); use semantic CSS tokens."
 files:
   - "apps/desktop/ui/**/*.tsx"
 ignores:
@@ -14,7 +14,7 @@ utils:
           kind: jsx_attribute
           has:
             kind: property_identifier
-            regex: "^(className|style|fill|stroke|stopColor|color)$"
+            regex: "^(?:className|[a-z][A-Za-z0-9]*ClassName|style|fill|stroke|stopColor|color)$"
       - inside:
           stopBy: end
           kind: call_expression
@@ -25,12 +25,12 @@ rule:
   all:
     - kind: string_fragment
     - matches: in-style-or-class-context
-    - regex: "(?:^|[\\s(,:_\\[])(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:$|[\\s),;_\\]/!])|(?:oklch|rgb|rgba|hsl|hsla)\\s*\\()"
+    - regex: "(?:^|[\\s(,:_\\[])(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:$|[\\s),;_\\]/!])|(?:oklch|oklab|lab|lch|hwb|color|rgb|rgba|hsl|hsla)\\s*\\()"
 ---
 id: design-no-raw-color-literal-ts
 language: typescript
 severity: error
-message: "Raw color literal (#hex, oklch, rgb/rgba, hsl/hsla) is forbidden in cn()/cva() calls (DESIGN.md); use semantic CSS tokens."
+message: "Raw color literal (#hex, oklch, oklab, lab, lch, hwb, color, rgb/rgba, hsl/hsla) is forbidden in cn()/cva() calls (DESIGN.md); use semantic CSS tokens."
 files:
   - "apps/desktop/ui/**/*.ts"
 ignores:
@@ -44,7 +44,7 @@ rule:
         has:
           field: function
           regex: "^(cn|cva)$"
-    - regex: "(?:^|[\\s(,:_\\[])(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:$|[\\s),;_\\]/!])|(?:oklch|rgb|rgba|hsl|hsla)\\s*\\()"
+    - regex: "(?:^|[\\s(,:_\\[])(?:#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?:$|[\\s),;_\\]/!])|(?:oklch|oklab|lab|lch|hwb|color|rgb|rgba|hsl|hsla)\\s*\\()"
 ---
 id: design-no-raw-color-literal-css
 language: css
@@ -60,7 +60,7 @@ rule:
     - kind: call_expression
       has:
         kind: function_name
-        regex: "^(oklch|rgb|rgba|hsl|hsla)$"
+        regex: "^(oklch|oklab|lab|lch|hwb|color|rgb|rgba|hsl|hsla)$"
     - all:
         - kind: plain_value
-        - regex: "^(?i)(?:black|white|red|green|blue|yellow|orange|purple|pink|gray|grey|cyan|magenta|lime|teal|indigo|violet|brown|gold|silver|maroon|navy|olive|aqua|fuchsia|coral|crimson|salmon|tomato|ivory|beige|khaki|lavender|plum|orchid|turquoise|tan|peru|sienna|chocolate|wheat|linen|snow|azure|rebeccapurple|hotpink|deeppink|dodgerblue|royalblue|steelblue|firebrick|darkred|darkgreen|darkblue|darkgray|darkgrey|lightgray|lightgrey|dimgray|dimgrey|slategray|slategrey)$"
+        - regex: "^(?i)(?:aliceblue|antiquewhite|aqua|aquamarine|azure|beige|bisque|black|blanchedalmond|blue|blueviolet|brown|burlywood|cadetblue|chartreuse|chocolate|coral|cornflowerblue|cornsilk|crimson|cyan|darkblue|darkcyan|darkgoldenrod|darkgray|darkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkorange|darkorchid|darkred|darksalmon|darkseagreen|darkslateblue|darkslategray|darkslategrey|darkturquoise|darkviolet|deeppink|deepskyblue|dimgray|dimgrey|dodgerblue|firebrick|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|gold|goldenrod|gray|green|greenyellow|grey|honeydew|hotpink|indianred|indigo|ivory|khaki|lavender|lavenderblush|lawngreen|lemonchiffon|lightblue|lightcoral|lightcyan|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lightpink|lightsalmon|lightseagreen|lightskyblue|lightslategray|lightslategrey|lightsteelblue|lightyellow|lime|limegreen|linen|magenta|maroon|mediumaquamarine|mediumblue|mediumorchid|mediumpurple|mediumseagreen|mediumslateblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblue|mintcream|mistyrose|moccasin|navajowhite|navy|oldlace|olive|olivedrab|orange|orangered|orchid|palegoldenrod|palegreen|paleturquoise|palevioletred|papayawhip|peachpuff|peru|pink|plum|powderblue|purple|rebeccapurple|red|rosybrown|royalblue|saddlebrown|salmon|sandybrown|seagreen|seashell|sienna|silver|skyblue|slateblue|slategray|slategrey|snow|springgreen|steelblue|tan|teal|thistle|tomato|turquoise|violet|wheat|white|whitesmoke|yellow|yellowgreen)$"

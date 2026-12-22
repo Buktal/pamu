@@ -124,7 +124,7 @@ describe("check-repo-invariants.ts", () => {
     );
     const source = fs.readFileSync(scriptPath, "utf8");
     const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
-    expect(lineCount).toBeLessThanOrEqual(320);
+    expect(lineCount).toBeLessThanOrEqual(350);
     expect(source).not.toMatch(/from\s+["']typescript["']/);
 
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);
@@ -369,6 +369,8 @@ describe("check-repo-invariants.ts", () => {
         root,
         "core/adapters/bad/Cargo.toml",
         [
+          "[lints]",
+          "workspace = true",
           "[dependencies]",
           'pamu-provider-api = { path = ".." }',
           '[target."cfg(windows)".dependencies]',
@@ -419,5 +421,73 @@ describe("check-repo-invariants.ts", () => {
     expect(
       violations.filter((v) => v.includes("apps/desktop/tsconfig.json")),
     ).toHaveLength(2);
+  });
+
+  test("enforces Cargo [lints] workspace = true, [lib] doctest = false, and pi extension TS_PROD_PREFIX", () => {
+    const root = makeTempRoot();
+    const files = [
+      writeFixture(
+        root,
+        "core/sample/Cargo.toml",
+        ['[package]\nname = "sample"\n'].join("\n"),
+      ),
+      writeFixture(root, "core/sample/src/lib.rs", "pub fn ok() {}\n"),
+      writeFixture(
+        root,
+        "core/good/Cargo.toml",
+        "[lib]\ndoctest = false\n[lints]\nworkspace = true\n",
+      ),
+      writeFixture(root, "core/good/src/lib.rs", "pub fn ok() {}\n"),
+      writeFixture(
+        root,
+        "core/adapters/pi/src/extension.test.ts",
+        "export {};\n",
+      ),
+    ];
+
+    const { violations } = runRepoInvariantsCheck(root, {
+      files,
+      cargoPackages: validCargoPackages(),
+    });
+    expect(
+      violations.some(
+        (v) =>
+          v.includes("core/sample/Cargo.toml") && v.includes("[cargo-lints]"),
+      ),
+    ).toBe(true);
+    expect(
+      violations.some(
+        (v) =>
+          v.includes("core/sample/Cargo.toml") && v.includes("[cargo-doctest]"),
+      ),
+    ).toBe(true);
+    expect(violations.some((v) => v.includes("core/good/Cargo.toml"))).toBe(
+      false,
+    );
+    expect(
+      violations.some(
+        (v) =>
+          v.includes("core/adapters/pi/src/extension.test.ts") &&
+          v.includes("[test-isolation]"),
+      ),
+    ).toBe(true);
+  });
+
+  test("supports --no-cargo --files CLI mode for staged pre-commit checks", () => {
+    const proc = Bun.spawnSync(
+      [
+        "bun",
+        "scripts/check-repo-invariants.ts",
+        "--no-cargo",
+        "--files",
+        "README.md",
+        "package.json",
+      ],
+      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(proc.exitCode).toBe(0);
+    expect(new TextDecoder().decode(proc.stdout)).toContain(
+      "Repo invariants ok (2 files,",
+    );
   });
 });

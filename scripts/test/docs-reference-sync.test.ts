@@ -206,4 +206,94 @@ describe("docs/reference and docs/architecture single-source sync", () => {
 
     expect(broken).toEqual([]);
   });
+
+  test("packaging smoke scripts only match diagnostic stage tokens defined in core/runtime/src/diagnostics.rs", () => {
+    const diagnosticsRs = readRepoUtf8(
+      "core",
+      "runtime",
+      "src",
+      "diagnostics.rs",
+    );
+    const stageModMatch = /pub mod stage \{([\s\S]*?)\n\}/.exec(diagnosticsRs);
+    expect(stageModMatch?.[1]).toBeDefined();
+    const validStages = new Set(
+      [
+        ...(stageModMatch?.[1] ?? "").matchAll(
+          /pub const [A-Z_]+: &str = "([^"]+)";/g,
+        ),
+      ].map((m) => m[1]),
+    );
+    expect(validStages.size).toBeGreaterThanOrEqual(10);
+
+    const smokeFiles = [
+      "scripts/packaging/smoke-ubuntu-package.sh",
+      "scripts/packaging/smoke-macos-package.sh",
+      "scripts/packaging/smoke-windows-package.ps1",
+    ];
+    let checkedTokens = 0;
+    const unknown: string[] = [];
+    for (const relPath of smokeFiles) {
+      const content = readRepoUtf8(...relPath.split("/"));
+      for (const match of content.matchAll(
+        /(?:\\"stage\\":\\"|"stage":")([a-z_]+)(?:\\"|")/g,
+      )) {
+        checkedTokens += 1;
+        const token = match[1];
+        if (!token || !validStages.has(token)) {
+          unknown.push(`${relPath}: unknown stage "${token}"`);
+        }
+      }
+    }
+    expect(checkedTokens).toBeGreaterThanOrEqual(5);
+    expect(unknown).toEqual([]);
+  });
+
+  test("docs/reference/limits-and-constants.md covers all scalar exports from @pamu/contracts constants.ts", () => {
+    const tree = parseMarkdown(
+      readRepoUtf8("docs", "reference", "limits-and-constants.md"),
+    );
+    const spans = new Set(collectInlineCodeSpans([tree]));
+    const scalarExports = Object.entries(contracts)
+      .filter(([key, value]) => {
+        if (!/^[A-Z0-9_]+$/.test(key)) return false;
+        if (typeof value !== "number" && typeof value !== "string")
+          return false;
+        if (
+          key.endsWith("_EVENT") ||
+          key.startsWith("INTERRUPTED_") ||
+          key === "COMMAND_FAILURE_CODES" ||
+          key.startsWith("DEFAULT_DRIVER_")
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .map(([key]) => key)
+      .sort();
+    expect(scalarExports.length).toBeGreaterThanOrEqual(70);
+    const missing = scalarExports.filter((key) => !spans.has(key));
+    expect(missing).toEqual([]);
+  });
+
+  test("docs/reference/configuration-and-env.md documents all user/CI PAMU_* environment variables", () => {
+    const tree = parseMarkdown(
+      readRepoUtf8("docs", "reference", "configuration-and-env.md"),
+    );
+    const spans = new Set(collectInlineCodeSpans([tree]));
+    const expectedVars = [
+      "PAMU_TERMINAL_SHELL",
+      "PAMU_GIT_BINARY",
+      "PAMU_GH_BINARY",
+      "PAMU_PRICING_CATALOG_URL",
+      "PAMU_UPDATE_ENDPOINT",
+      "PAMU_DISABLE_AUTO_UPDATE",
+      "PAMU_ENABLE_WINDOWS_SIGN",
+      "PAMU_WINDOWS_PUBLISHER_CN",
+      "PAMU_ENABLE_MAC_SIGN",
+      "PAMU_XTASK_BIN",
+      "PAMU_WORKSPACE_ROOT",
+    ];
+    const missing = expectedVars.filter((name) => !spans.has(name));
+    expect(missing).toEqual([]);
+  });
 });
