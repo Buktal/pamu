@@ -11,10 +11,9 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::{RuntimeError, model::CONTRACTS_FILE};
+use crate::RuntimeError;
 
 use super::{
     canonical::normalize_identity_key,
@@ -26,13 +25,11 @@ use super::{
 /// Identifies a backend-validated execution root scoped to one registered local workspace:
 /// either the workspace main directory (`worktree_path: None`) or a validated Git worktree
 /// owned by that workspace (`worktree_path: Some(path)`).
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Hash, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Hash, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ExecutionRoot {
     pub workspace_id: Uuid,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub worktree_path: Option<String>,
 }
 

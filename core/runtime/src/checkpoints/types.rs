@@ -2,10 +2,7 @@
 //! and hidden Git ref naming helpers shared across runtime storage, capture, diff, and IPC contracts.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
-
-use crate::model::CONTRACTS_FILE;
 
 /// Maximum wall-clock timeout budget (5 seconds) for capturing a pre-turn baseline checkpoint.
 pub const CHECKPOINT_BASELINE_TIMEOUT_MS: u64 = 5_000;
@@ -61,9 +58,8 @@ pub fn thread_ref_prefix(thread_id: Uuid) -> String {
 }
 
 /// Lifecycle state of one turn's workspace checkpoint persisted in `turn_checkpoints`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CheckpointStatus {
     Capturing,
     Ready,
@@ -110,9 +106,8 @@ impl CheckpointStatus {
 }
 
 /// File change classification attributed to a turn between its `before` and `after` snapshots.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CheckpointFileChangeKind {
     Added,
     Modified,
@@ -121,9 +116,8 @@ pub enum CheckpointFileChangeKind {
 }
 
 /// Per-file summary metadata stored inside `turn_checkpoints.files_json` and projected to the UI.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CheckpointFileSummary {
     pub path: String,
     #[serde(default)]
@@ -139,10 +133,8 @@ pub struct CheckpointFileSummary {
 }
 
 /// UI-facing turn checkpoint summary embedded inside `Turn` and broadcast via `ThreadChange::TurnCheckpointUpdated`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnCheckpointSummary {
     pub turn_id: Uuid,
     pub status: CheckpointStatus,
@@ -156,16 +148,13 @@ pub struct TurnCheckpointSummary {
     pub head_changed: bool,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
-    #[ts(type = "number | null")]
     pub restored_at: Option<i64>,
-    #[ts(type = "number")]
     pub updated_at: i64,
 }
 
 /// Scope of paths considered when previewing or executing a checkpoint restore.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CheckpointRestoreScope {
     #[default]
     Turn,
@@ -192,9 +181,8 @@ impl CheckpointRestoreScope {
 }
 
 /// Per-file safety classification computed during `preview_checkpoint_restore` and re-verified before write.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CheckpointRestoreFileClassification {
     Safe,
     ExternalModified,
@@ -202,9 +190,8 @@ pub enum CheckpointRestoreFileClassification {
 }
 
 /// Structured reason explaining why a previewed checkpoint file has a conflict or is unavailable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CheckpointRestoreFileReason {
     ModifiedOnDisk,
     DeletedOnDisk,
@@ -217,9 +204,8 @@ pub enum CheckpointRestoreFileReason {
 }
 
 /// Structured reason explaining why a checkpoint restore preview cannot be applied right now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CheckpointRestoreBlockedReason {
     TurnActive,
     TurnQueued,
@@ -231,35 +217,29 @@ pub enum CheckpointRestoreBlockedReason {
 }
 
 /// Diff comparison mode supported by `agent_get_checkpoint_diff`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CheckpointDiffMode {
     Turn,
     RestorePreview,
 }
 
 /// Request payload for `agent_get_checkpoint_diff`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CheckpointDiffRequest {
     pub thread_id: Uuid,
     pub turn_id: Uuid,
     pub mode: CheckpointDiffMode,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub scope: Option<CheckpointRestoreScope>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub path: Option<String>,
 }
 
 /// Bounded unified diff response returned by `agent_get_checkpoint_diff`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CheckpointDiffResult {
     pub thread_id: Uuid,
     pub turn_id: Uuid,
@@ -267,14 +247,12 @@ pub struct CheckpointDiffResult {
     pub path: Option<String>,
     pub diff: String,
     pub truncated: bool,
-    #[ts(type = "number")]
     pub total_bytes: u64,
 }
 
 /// Per-file restore preview row carrying classification, default selection, and optional unavailability reason.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CheckpointRestorePreviewFile {
     pub path: String,
     pub old_path: Option<String>,
@@ -289,9 +267,8 @@ pub struct CheckpointRestorePreviewFile {
 }
 
 /// Request payload for `agent_preview_checkpoint_restore`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct PreviewCheckpointRestoreRequest {
     pub thread_id: Uuid,
     pub turn_id: Uuid,
@@ -300,9 +277,8 @@ pub struct PreviewCheckpointRestoreRequest {
 }
 
 /// Pre-flight classification preview returned by `agent_preview_checkpoint_restore`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CheckpointRestorePreview {
     pub thread_id: Uuid,
     pub turn_id: Uuid,
@@ -318,9 +294,8 @@ pub struct CheckpointRestorePreview {
 }
 
 /// Request payload for `agent_restore_checkpoint`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct RestoreCheckpointRequest {
     pub thread_id: Uuid,
     pub turn_id: Uuid,
@@ -332,10 +307,8 @@ pub struct RestoreCheckpointRequest {
 }
 
 /// Outcome returned after a transactional checkpoint restore commits.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct RestoreCheckpointResult {
     pub tx_id: Uuid,
     pub thread_id: Uuid,
@@ -344,14 +317,12 @@ pub struct RestoreCheckpointResult {
     pub status: CheckpointStatus,
     pub restored_paths: Vec<String>,
     pub skipped_paths: Vec<String>,
-    #[ts(type = "number")]
     pub restored_at: i64,
 }
 
 /// Summary of one in-flight checkpoint restore operation reported to the desktop exit and update barriers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveCheckpointRestoreSummary {
     pub tx_id: Uuid,
     pub thread_id: Uuid,

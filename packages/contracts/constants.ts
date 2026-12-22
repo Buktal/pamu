@@ -4,7 +4,7 @@ import type {
   ProviderAccentColor,
   ProviderCapabilities,
   ProviderDriverKind,
-} from "./provider";
+} from "./bindings";
 
 export const CURRENT_SETTINGS_VERSION = 5;
 export const DEFAULT_UI_ZOOM_PERCENT = 100;

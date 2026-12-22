@@ -2,15 +2,12 @@
 //! Plaintext credentials never appear here; sensitive fields carry only opaque `sec_*` references.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderDriverKind};
-use crate::CONTRACTS_FILE;
 
 /// Typed persisted configuration for a Claude Code provider instance.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ClaudeInstanceConfig {
     #[serde(default)]
     pub binary_path: Option<String>,
@@ -21,9 +18,8 @@ pub struct ClaudeInstanceConfig {
 }
 
 /// Typed persisted configuration for a Codex provider instance.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CodexInstanceConfig {
     #[serde(default)]
     pub binary_path: Option<String>,
@@ -37,9 +33,8 @@ pub struct CodexInstanceConfig {
 
 /// Typed persisted configuration for a Google Antigravity provider instance.
 /// `api_key_secret_ref` holds only an opaque reference into `InstanceSecretStore`, never plaintext.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct AntigravityInstanceConfig {
     #[serde(default)]
     pub binary_path: Option<String>,
@@ -57,9 +52,8 @@ pub struct AntigravityInstanceConfig {
 
 /// Typed persisted configuration for an OpenCode 2.x provider instance.
 /// `server_password_secret_ref` holds only an opaque reference into `InstanceSecretStore`, never plaintext.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct OpenCodeInstanceConfig {
     #[serde(default)]
     pub binary_path: Option<String>,
@@ -72,9 +66,8 @@ pub struct OpenCodeInstanceConfig {
 }
 
 /// Typed persisted configuration for a Pi provider instance.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct PiInstanceConfig {
     #[serde(default)]
     pub binary_path: Option<String>,
@@ -86,9 +79,8 @@ pub struct PiInstanceConfig {
 
 /// Typed persisted configuration for a generic ACP provider instance (`local` and `registry` slots).
 /// `command_args` is always an explicit literal argument vector and never shell-split.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct AcpInstanceConfig {
     #[serde(default)]
     pub source: AcpSourceKind,
@@ -107,9 +99,8 @@ pub struct AcpInstanceConfig {
 }
 
 /// Discriminated union holding the strongly typed configuration block for one provider driver.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(tag = "driver", rename_all = "lowercase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderDriverConfig {
     Claude(ClaudeInstanceConfig),
     Codex(CodexInstanceConfig),

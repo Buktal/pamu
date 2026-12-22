@@ -18,7 +18,10 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { DEFAULT_DESKTOP_SETTINGS } from "@/agent/desktopSettingsModel";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/agent/desktopSettingsModel";
 import {
   applyTypographyPreferences,
   normalizeCodeFontSize,
@@ -98,10 +101,10 @@ describe("dual-track typography helpers", () => {
       shell: {
         updateDesktopSettings: async (patch) => {
           patches.push(patch as Record<string, unknown>);
-          return {
-            ...useSettingsStore.getState().settings,
-            ...patch,
-          };
+          return applySettingsPatch(
+            useSettingsStore.getState().settings,
+            patch,
+          );
         },
       },
     });

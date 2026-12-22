@@ -1,0 +1,454 @@
+/**
+ * End-to-end IPC wrapper dispatch tests covering desktop shell, startup, workspace, Git,
+ * Pull Request, managed worktree, checkpoint, integrated terminal, and thread/session facades.
+ * Every call executes the real `tauri-specta`-generated wrapper in `@pamu/contracts` via
+ * `@tauri-apps/api/mocks` (`installFakeTauriBridge`) and asserts exact command names and payloads.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
+import {
+  archiveThread,
+  cancelGitPush,
+  cancelStagedAttachment,
+  cancelWorktreeCreation,
+  clearTerminal,
+  closeTerminal,
+  commitGitChanges,
+  commitProviderSwitch,
+  createGitBranch,
+  createPullRequest,
+  createTerminal,
+  createThread,
+  deleteArchivedThreads,
+  deleteThread,
+  discardGitFiles,
+  fetchGitRemote,
+  fetchThreadSnapshot,
+  getBranchPullRequestStatus,
+  getCheckpointDiff,
+  getComposerDraft,
+  getGitDiff,
+  getGitStatus,
+  getThreadHistoryAroundTurn,
+  getTurnItemDetail,
+  importNativeSessions,
+  interruptTurn,
+  listGitBranches,
+  listManagedWorktrees,
+  listNativeSessions,
+  listProviderCatalog,
+  listPullRequestLinkedThreads,
+  listTerminals,
+  listWorkspaceDirectory,
+  listWorkspaces,
+  listWorktreeCreations,
+  preparePullRequest,
+  previewCheckpointRestore,
+  previewGitPush,
+  previewProviderSwitch,
+  pruneManagedWorktrees,
+  pullGitRemote,
+  pushGitBranch,
+  rebuildThreadWorktree,
+  registerWorkspace,
+  removeManagedWorktree,
+  removeWorkspace,
+  resizeTerminal,
+  restartTerminal,
+  restoreCheckpoint,
+  restoreThread,
+  searchThreads,
+  setThreadPermissionMode,
+  stageAttachment,
+  stageGitFiles,
+  stashPopGitChanges,
+  stashPushGitChanges,
+  stopTerminal,
+  switchGitBranch,
+  unstageGitFiles,
+  upsertComposerDraft,
+  validateWorkspaceReferences,
+  watchWorkspaceDirectories,
+  writeTerminal,
+} from "@/agent/client";
+import {
+  checkForUpdates,
+  createProviderInstance,
+  deleteProviderInstance,
+  downloadUpdate,
+  exportDatabaseSnapshot,
+  exportDiagnosticBundle,
+  getDesktopSettings,
+  getHostInfo,
+  getPendingExitSummary,
+  getTerminalShellInfo,
+  getUpdateState,
+  getWorktreesDirectoryInfo,
+  installUpdateAndRestart,
+  openInExternalEditor,
+  pickAttachments,
+  pickDatabaseSnapshot,
+  pickTerminalShell,
+  pickWorkspaceDirectory,
+  pickWorktreesDirectory,
+  resetLocalData,
+  restoreDatabaseSnapshot,
+  updateDesktopSettings,
+  updateProviderInstance,
+} from "@/agent/shell";
+
+let restoreBridge: (() => void) | null = null;
+
+afterEach(() => {
+  restoreBridge?.();
+  restoreBridge = null;
+});
+
+describe("generated IPC bindings dispatch coverage", () => {
+  test("shell settings, recovery, picker, provider, and updater wrappers dispatch exact commands", async () => {
+    const fake = installFakeTauriBridge();
+    restoreBridge = fake.restore;
+
+    await getPendingExitSummary();
+    await exportDatabaseSnapshot();
+    await pickDatabaseSnapshot();
+    await restoreDatabaseSnapshot({
+      snapshotPath: "/backup/agent.sqlite3",
+    });
+    await resetLocalData();
+    await getDesktopSettings();
+    await updateDesktopSettings({ theme: "dark" });
+    await getTerminalShellInfo();
+    await getWorktreesDirectoryInfo();
+    await getHostInfo();
+    await openInExternalEditor({
+      workspaceId: "ws-1",
+      relativePath: "src/main.rs",
+      line: 42,
+      worktreePath: null,
+    });
+    await openInExternalEditor({
+      userExtensionPath: "~/.claude/CLAUDE.md",
+      line: 10,
+    });
+    await pickTerminalShell();
+    await pickWorkspaceDirectory();
+    await pickWorktreesDirectory();
+    await pickAttachments();
+    await createProviderInstance({
+      driver: "claude",
+      displayName: "Claude Custom",
+      config: {
+        driver: "claude",
+        binaryPath: null,
+        homePath: null,
+        customModels: [],
+      },
+    });
+    await updateProviderInstance({
+      id: "claude",
+      displayName: "Claude Updated",
+    });
+    await deleteProviderInstance("claude-custom");
+    await exportDiagnosticBundle();
+    await getUpdateState();
+    await checkForUpdates();
+    await downloadUpdate();
+    await installUpdateAndRestart({ confirmed: true });
+
+    const commands = fake.invokes.map((entry) => entry.command);
+    expect(commands).toEqual(
+      expect.arrayContaining([
+        "shell_get_pending_exit_summary",
+        "shell_export_database_snapshot",
+        "shell_pick_database_snapshot",
+        "shell_restore_database_snapshot",
+        "shell_reset_local_data",
+        "shell_get_settings",
+        "shell_update_settings",
+        "shell_get_terminal_shell_info",
+        "shell_get_worktrees_directory_info",
+        "shell_host_info",
+        "shell_open_in_external_editor",
+        "shell_pick_terminal_shell",
+        "shell_pick_workspace_directory",
+        "shell_pick_worktrees_directory",
+        "shell_pick_attachments",
+        "shell_create_provider_instance",
+        "shell_update_provider_instance",
+        "shell_delete_provider_instance",
+        "shell_export_diagnostic_bundle",
+        "shell_get_update_state",
+        "shell_check_for_updates",
+        "shell_download_update",
+        "shell_install_update_and_restart",
+      ]),
+    );
+    const openEditorUser = fake.invokes.find(
+      (entry) =>
+        entry.command === "shell_open_in_external_editor" &&
+        (entry.args as Record<string, unknown>)?.userExtensionPath ===
+          "~/.claude/CLAUDE.md",
+    );
+    expect(openEditorUser?.args).toEqual({
+      workspaceId: null,
+      relativePath: null,
+      line: 10,
+      worktreePath: null,
+      userExtensionPath: "~/.claude/CLAUDE.md",
+    });
+  });
+
+  test("workspace, Git, and Pull Request facades dispatch exact IPC command names and payloads", async () => {
+    const fake = installFakeTauriBridge();
+    restoreBridge = fake.restore;
+
+    await listWorkspaces();
+    await registerWorkspace("/repo/pamu");
+    await removeWorkspace("ws-1");
+    await validateWorkspaceReferences({
+      workspaceId: "ws-1",
+      references: [
+        { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
+      ],
+    });
+    await listWorkspaceDirectory({
+      workspaceId: "ws-1",
+      relativeDir: "src",
+    });
+    await watchWorkspaceDirectories({
+      workspaceId: "ws-1",
+      relativeDirs: ["src"],
+    });
+    await getGitStatus("ws-1");
+    await getGitDiff({
+      workspaceId: "ws-1",
+      path: "src/main.rs",
+      scope: "unstaged",
+    });
+    await stageGitFiles({ workspaceId: "ws-1", paths: ["src/main.rs"] });
+    await unstageGitFiles({ workspaceId: "ws-1", paths: ["src/main.rs"] });
+    await discardGitFiles({ workspaceId: "ws-1", paths: ["src/main.rs"] });
+    await stashPushGitChanges({ workspaceId: "ws-1", message: "wip" });
+    await stashPopGitChanges({ workspaceId: "ws-1" });
+    await fetchGitRemote({ workspaceId: "ws-1" });
+    await pullGitRemote({ workspaceId: "ws-1" });
+    await commitGitChanges({
+      workspaceId: "ws-1",
+      message: "chore: test commit",
+      includeUnstaged: false,
+    });
+    await listGitBranches("ws-1");
+    await switchGitBranch({ workspaceId: "ws-1", branchName: "main" });
+    await createGitBranch({
+      workspaceId: "ws-1",
+      branchName: "feat/ipc",
+      startPoint: "main",
+    });
+    await previewGitPush({ workspaceId: "ws-1" });
+    await pushGitBranch({
+      workspaceId: "ws-1",
+      operationId: "op-1",
+      expectedBranch: "feat/ipc",
+      remoteName: "origin",
+      setUpstream: true,
+    });
+    await cancelGitPush("op-1");
+    await getBranchPullRequestStatus({ workspaceId: "ws-1" });
+    await preparePullRequest({ workspaceId: "ws-1" });
+    await createPullRequest({
+      workspaceId: "ws-1",
+      title: "Add typed IPC",
+      body: "Summary",
+      baseBranch: "main",
+      draft: false,
+    });
+    await listPullRequestLinkedThreads({
+      workspaceId: "ws-1",
+      host: "github.com",
+      repositoryKey: "org/repo",
+      prNumber: 1,
+    });
+
+    expect(fake.invokes.map((entry) => entry.command)).toEqual([
+      "agent_workspaces",
+      "agent_register_workspace",
+      "agent_remove_workspace",
+      "agent_validate_workspace_references",
+      "agent_list_workspace_directory",
+      "agent_watch_workspace_directories",
+      "agent_git_status",
+      "agent_git_diff",
+      "agent_git_stage_files",
+      "agent_git_unstage_files",
+      "agent_git_discard_files",
+      "agent_git_stash_push",
+      "agent_git_stash_pop",
+      "agent_git_fetch",
+      "agent_git_pull",
+      "agent_git_commit",
+      "agent_git_list_branches",
+      "agent_git_switch_branch",
+      "agent_git_create_branch",
+      "git_preview_push",
+      "git_push_branch",
+      "git_cancel_push",
+      "pr_get_branch_status",
+      "pr_prepare_create",
+      "pr_create",
+      "pr_list_linked_threads",
+    ]);
+  });
+
+  test("managed worktree, checkpoint, and integrated terminal facades dispatch exact IPC commands", async () => {
+    const fake = installFakeTauriBridge();
+    restoreBridge = fake.restore;
+
+    await listManagedWorktrees("ws-1");
+    await cancelWorktreeCreation("op-wt-1");
+    await listWorktreeCreations("ws-1");
+    await removeManagedWorktree({
+      workspaceId: "ws-1",
+      worktreePath: "/worktrees/a",
+    });
+    await pruneManagedWorktrees("ws-1");
+    await rebuildThreadWorktree("th-1");
+
+    await getCheckpointDiff({
+      threadId: "th-1",
+      turnId: "turn-1",
+      mode: "turn",
+      path: "src/main.rs",
+    });
+    await previewCheckpointRestore({ threadId: "th-1", turnId: "turn-1" });
+    await restoreCheckpoint({
+      threadId: "th-1",
+      turnId: "turn-1",
+      selectedPaths: ["src/main.rs"],
+    });
+
+    await createTerminal({ workspaceId: "ws-1" });
+    await listTerminals("ws-1");
+    await writeTerminal({ terminalId: "term-1", data: "ls\n" });
+    await resizeTerminal({ terminalId: "term-1", cols: 120, rows: 36 });
+    await stopTerminal("term-1");
+    await restartTerminal("term-1");
+    await clearTerminal("term-1");
+    await closeTerminal("term-1");
+
+    expect(fake.invokes.map((entry) => entry.command)).toEqual([
+      "agent_list_managed_worktrees",
+      "agent_cancel_worktree_creation",
+      "agent_list_worktree_creations",
+      "agent_remove_managed_worktree",
+      "agent_prune_managed_worktrees",
+      "agent_rebuild_thread_worktree",
+      "agent_get_checkpoint_diff",
+      "agent_preview_checkpoint_restore",
+      "agent_restore_checkpoint",
+      "agent_terminal_create",
+      "agent_terminal_list",
+      "agent_terminal_write",
+      "agent_terminal_resize",
+      "agent_terminal_stop",
+      "agent_terminal_restart",
+      "agent_terminal_clear",
+      "agent_terminal_close",
+    ]);
+  });
+
+  test("thread lifecycle, attachment, native session import, and provider switch facades dispatch exact IPC commands", async () => {
+    const fake = installFakeTauriBridge();
+    restoreBridge = fake.restore;
+
+    await listProviderCatalog({
+      settings: {
+        provider: "claude",
+        instanceId: "claude",
+        executablePath: null,
+        serverUrl: null,
+        driverConfig: null,
+      },
+      workspacePath: "/repo/pamu",
+    });
+    await searchThreads({ query: "needle" });
+    await createThread({
+      workspace: "/repo/pamu",
+      provider: {
+        provider: "claude",
+        instanceId: "claude",
+        executablePath: null,
+        serverUrl: null,
+        driverConfig: null,
+      },
+      permissionMode: "ask",
+    });
+    await setThreadPermissionMode({
+      threadId: "th-1",
+      permissionMode: "auto_edit",
+    });
+    await archiveThread("th-1");
+    await restoreThread("th-1");
+    await deleteArchivedThreads(["th-1"]);
+    await deleteThread("th-1");
+    await getComposerDraft("th-1");
+    await upsertComposerDraft({
+      threadId: "th-1",
+      text: "Draft prompt",
+    });
+    await fetchThreadSnapshot("th-1");
+    await getThreadHistoryAroundTurn({ threadId: "th-1", turnId: "turn-1" });
+    await getTurnItemDetail({
+      threadId: "th-1",
+      turnId: "turn-1",
+      itemId: "item-1",
+    });
+    await interruptTurn({ threadId: "th-1", turnId: "turn-1" });
+    await stageAttachment({
+      scopeKey: "th-1",
+      input: {
+        kind: "localFile",
+        path: "/tmp/spec.md",
+        source: "picker",
+      },
+    });
+    await cancelStagedAttachment("att-1");
+    await listNativeSessions({ instanceId: "claude" });
+    await importNativeSessions({
+      instanceId: "claude",
+      items: [{ nativeSession: "sess-1" }],
+    });
+    await previewProviderSwitch({
+      threadId: "th-1",
+      targetInstanceId: "codex",
+    });
+    await commitProviderSwitch({
+      threadId: "th-1",
+      targetInstanceId: "codex",
+    });
+
+    expect(fake.invokes.map((entry) => entry.command)).toEqual([
+      "agent_list_provider_catalog",
+      "agent_search_threads",
+      "agent_create_thread",
+      "agent_set_thread_permission_mode",
+      "agent_archive_thread",
+      "agent_restore_thread",
+      "agent_delete_archived_threads",
+      "agent_delete_thread",
+      "agent_get_composer_draft",
+      "agent_upsert_composer_draft",
+      "agent_snapshot",
+      "agent_get_thread_history_around_turn",
+      "agent_get_turn_item_detail",
+      "agent_interrupt",
+      "agent_stage_attachment",
+      "agent_cancel_staged_attachment",
+      "agent_list_native_sessions",
+      "agent_import_native_sessions",
+      "agent_preview_provider_switch",
+      "agent_commit_provider_switch",
+    ]);
+  });
+});

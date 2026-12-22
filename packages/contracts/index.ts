@@ -1,5 +1,3 @@
-// Single resolution entry for `@pamu/contracts`, re-exporting all Rust-generated contracts and constants.
+// Single resolution entry for `@pamu/contracts`, re-exporting all Rust-generated IPC bindings, types, and constants.
+export * from "./bindings";
 export * from "./constants";
-export type * from "./host";
-export type * from "./provider";
-export type * from "./runtime";

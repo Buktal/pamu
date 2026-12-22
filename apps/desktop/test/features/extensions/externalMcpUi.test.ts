@@ -55,6 +55,9 @@ const SAMPLE_WORKSPACES: Workspace[] = [
     isGitRepo: true,
     gitBranch: "main",
     lastOpenedAt: 1000,
+    defaultInstanceId: null,
+    defaultModelId: null,
+    defaultPermissionMode: null,
   },
 ];
 
@@ -84,6 +87,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: 4,
     tools: [{ name: "search_issues", description: "Search issues" }],
     lastDiagnostic: null,
+    nativeImportPreview: null,
   },
   {
     id: "user-broken",
@@ -101,6 +105,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: null,
     tools: [],
     lastDiagnostic: SAMPLE_DIAGNOSTIC,
+    nativeImportPreview: null,
   },
   {
     id: "workspace:repo-mcp",
@@ -119,6 +124,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: null,
     tools: [],
     lastDiagnostic: null,
+    nativeImportPreview: null,
   },
   {
     id: "native:claude:github",
@@ -136,6 +142,7 @@ const SAMPLE_SERVERS: McpServerState[] = [
     toolCount: null,
     tools: [],
     lastDiagnostic: null,
+    nativeImportPreview: null,
   },
 ];
 
@@ -415,7 +422,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         kind: "bearer",
         token: { action: "keep" },
       });
-      expect(updatePayload.transport.headers[0]?.secret).toEqual({
+      expect(updatePayload.transport.headers?.[0]?.secret).toEqual({
         action: "keep",
       });
     }

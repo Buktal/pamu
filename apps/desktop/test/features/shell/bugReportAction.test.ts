@@ -352,6 +352,8 @@ describe("component click-to-URL Report Issue wiring", () => {
       retryable: true,
       rawDetail: null,
       rawDetailTruncated: false,
+      resetAtMs: null,
+      retryAfterMs: null,
     };
 
     clickByTestId(

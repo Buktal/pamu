@@ -84,6 +84,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     ordinal: 1,
     instanceId: null,
     provider: null,
+    modelId: null,
     prompt: "Update files",
     response: "Updated the requested files.",
     status: "completed",

@@ -365,7 +365,7 @@ describe("Home -> Thread first-turn failure handoff", () => {
             input.kind === "inlineBytes" ? input.fileName : "pasted.txt",
           mimeType: "text/plain",
           sizeBytes: 16_000,
-          source: input.source,
+          source: input.source ?? "picker",
           thumbnailDataUrl: null,
         }),
         cancelStagedAttachment: async () => {},

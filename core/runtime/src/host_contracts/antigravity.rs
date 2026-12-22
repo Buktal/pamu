@@ -1,17 +1,13 @@
 //! Wire contracts for Google Antigravity in-app OAuth login initiation and streamed lifecycle events.
-//! Exported into `@pamu/contracts` (`packages/contracts/host.ts`) as the single source of truth.
+//! Exported into `@pamu/contracts` (`packages/contracts/bindings.ts`) as the single source of truth.
 
 use pamu_provider_api::ProviderAuthStatus;
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use super::HOST_CONTRACTS_FILE;
 
 /// Immediate response returned when an in-app Antigravity login flow is accepted and spawned.
 /// Signals which provider instance started authentication.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AntigravityLoginStartResult {
     pub instance_id: String,
     pub started: bool,
@@ -19,13 +15,13 @@ pub struct AntigravityLoginStartResult {
 
 /// Tagged JSON event payload streamed over `pamu://antigravity-auth-event` to the desktop UI.
 /// Exported to TypeScript as `AntigravityAuthEvent` to match existing renderer event consumers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(
+    rename = "AntigravityAuthEvent",
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(rename = "AntigravityAuthEvent", export_to = HOST_CONTRACTS_FILE)]
 pub enum AntigravityAuthEventPayload {
     Started {
         instance_id: String,

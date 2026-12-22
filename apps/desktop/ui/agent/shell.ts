@@ -1,38 +1,27 @@
 /**
- * Desktop shell command entry bound directly to the typed Tauri IPC bridge.
+ * Desktop shell command entry bound directly to the generated `tauri-specta` IPC bindings.
  * Pure desktop settings helpers live in `desktopSettingsModel.ts` and are re-exported here
  * alongside client-side external URL protocol validation.
  */
 import {
-  type CredentialsVaultResetResult,
-  type DatabaseRestoreResult,
-  type DataExportResult,
-  type DesktopSettings,
-  type DesktopUpdateInstallOutcome,
-  type DesktopUpdateState,
-  type DiagnosticBundleExportResult,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
-  type HostInfo,
-  type ManagedWorktreeRootsInfo,
+  commands as ipcCommands,
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
   type NotificationClickedEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
-  type ProviderInstanceConfig,
-  type ReconciledTurn,
   RUNTIME_THREAD_ACTIVITY_EVENT,
-  type RuntimeExitSummary,
-  type TerminalShellInfo,
   type ThreadActivityEvent,
   UPDATER_STATE_EVENT,
 } from "@pamu/contracts";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import {
   getCurrentWindow,
-  invokeCommand,
   isDesktopHost,
   listenEvent,
+  unwrapCommand,
+  unwrapVoidCommand,
 } from "./bridge";
 import {
   bindCommand,
@@ -52,64 +41,58 @@ export { isDesktopHost };
 
 // Settings & provider instances
 export const getDesktopSettings = bindCommand("getDesktopSettings", () =>
-  invokeCommand<DesktopSettings>("shell_get_settings"),
+  unwrapCommand(() => ipcCommands.shellGetSettings()),
 );
 
 export const updateDesktopSettings = bindCommand(
   "updateDesktopSettings",
-  (patch) => invokeCommand<DesktopSettings>("shell_update_settings", { patch }),
+  (patch) => unwrapCommand(() => ipcCommands.shellUpdateSettings(patch)),
 );
 
 export const getTerminalShellInfo = bindCommand("getTerminalShellInfo", () =>
-  invokeCommand<TerminalShellInfo>("shell_get_terminal_shell_info"),
+  unwrapCommand(() => ipcCommands.shellGetTerminalShellInfo()),
 );
 
 export const pickTerminalShell = bindCommand("pickTerminalShell", () =>
-  invokeCommand<string | null>("shell_pick_terminal_shell"),
+  unwrapCommand(() => ipcCommands.shellPickTerminalShell()),
 );
 
 export const getWorktreesDirectoryInfo = bindCommand(
   "getWorktreesDirectoryInfo",
-  () =>
-    invokeCommand<ManagedWorktreeRootsInfo>(
-      "shell_get_worktrees_directory_info",
-    ),
+  () => unwrapCommand(() => ipcCommands.shellGetWorktreesDirectoryInfo()),
 );
 
 export const pickWorktreesDirectory = bindCommand(
   "pickWorktreesDirectory",
-  () => invokeCommand<string | null>("shell_pick_worktrees_directory"),
+  () => unwrapCommand(() => ipcCommands.shellPickWorktreesDirectory()),
 );
 
 export const createProviderInstance = bindCommand(
   "createProviderInstance",
   (input) =>
-    invokeCommand<ProviderInstanceConfig>("shell_create_provider_instance", {
-      input,
-    }),
+    unwrapCommand(() => ipcCommands.shellCreateProviderInstance(input)),
 );
 
 export const updateProviderInstance = bindCommand(
   "updateProviderInstance",
   (input) =>
-    invokeCommand<ProviderInstanceConfig>("shell_update_provider_instance", {
-      input,
-    }),
+    unwrapCommand(() => ipcCommands.shellUpdateProviderInstance(input)),
 );
 
 export const deleteProviderInstance = bindCommand(
   "deleteProviderInstance",
-  async (instanceId) => {
-    await invokeCommand("shell_delete_provider_instance", { instanceId });
-  },
+  (instanceId) =>
+    unwrapVoidCommand(() =>
+      ipcCommands.shellDeleteProviderInstance(instanceId),
+    ),
 );
 
 export const setDefaultProviderInstance = bindCommand(
   "setDefaultProviderInstance",
   (instanceId) =>
-    invokeCommand<DesktopSettings>("shell_set_default_provider_instance", {
-      instanceId,
-    }),
+    unwrapCommand(() =>
+      ipcCommands.shellSetDefaultProviderInstance(instanceId),
+    ),
 );
 
 export const subscribeProviderAuthChanged = bindCommand(
@@ -120,29 +103,26 @@ export const subscribeProviderAuthChanged = bindCommand(
 // Native dialogs
 export const pickProviderExecutable = bindCommand(
   "pickProviderExecutable",
-  () => invokeCommand<string | null>("shell_pick_provider_executable"),
+  () => unwrapCommand(() => ipcCommands.shellPickProviderExecutable()),
 );
 
 export const pickWorkspaceDirectory = bindCommand(
   "pickWorkspaceDirectory",
-  () => invokeCommand<string | null>("shell_pick_workspace_directory"),
+  () => unwrapCommand(() => ipcCommands.shellPickWorkspaceDirectory()),
 );
 
 export const pickAttachments = bindCommand("pickAttachments", () =>
-  invokeCommand<string[]>("shell_pick_attachments"),
+  unwrapCommand(() => ipcCommands.shellPickAttachments()),
 );
 
 // Host system & diagnostics
-export const openProviderDocs = bindCommand(
-  "openProviderDocs",
-  async (providerId) => {
-    await invokeCommand("shell_open_provider_docs", { providerId });
-  },
+export const openProviderDocs = bindCommand("openProviderDocs", (providerId) =>
+  unwrapVoidCommand(() => ipcCommands.shellOpenProviderDocs(providerId)),
 );
 
-const invokeOpenExternalUrl = bindCommand("openExternalUrl", async (url) => {
-  await invokeCommand("shell_open_external_url", { url });
-});
+const invokeOpenExternalUrl = bindCommand("openExternalUrl", (url) =>
+  unwrapVoidCommand(() => ipcCommands.shellOpenExternalUrl(url)),
+);
 
 // Opens a validated http:, https:, or mailto: external URL via the desktop host opener.
 export function openExternalUrl(url: string): Promise<void> {
@@ -155,73 +135,73 @@ export function openExternalUrl(url: string): Promise<void> {
 
 export const revealWorkspacePath = bindCommand(
   "revealWorkspacePath",
-  async (params) => {
-    await invokeCommand("shell_reveal_workspace_path", {
-      workspaceId: params.workspaceId,
-      relativePath: params.relativePath,
-      worktreePath: params.worktreePath ?? null,
-    });
-  },
+  (params) =>
+    unwrapVoidCommand(() =>
+      ipcCommands.shellRevealWorkspacePath(
+        params.workspaceId,
+        params.relativePath,
+        params.worktreePath ?? null,
+      ),
+    ),
 );
 
 export const openInExternalEditor = bindCommand(
   "openInExternalEditor",
-  async (params) => {
+  (params) => {
     if ("userExtensionPath" in params) {
-      await invokeCommand("shell_open_in_external_editor", {
-        workspaceId: null,
-        relativePath: null,
-        line: params.line ?? null,
-        worktreePath: null,
-        userExtensionPath: params.userExtensionPath,
-      });
-      return;
+      return unwrapVoidCommand(() =>
+        ipcCommands.shellOpenInExternalEditor(
+          null,
+          null,
+          params.line ?? null,
+          null,
+          params.userExtensionPath,
+        ),
+      );
     }
-    await invokeCommand("shell_open_in_external_editor", {
-      workspaceId: params.workspaceId,
-      relativePath: params.relativePath ?? null,
-      line: params.line ?? null,
-      worktreePath: params.worktreePath ?? null,
-      userExtensionPath: null,
-    });
+    return unwrapVoidCommand(() =>
+      ipcCommands.shellOpenInExternalEditor(
+        params.workspaceId,
+        params.relativePath ?? null,
+        params.line ?? null,
+        params.worktreePath ?? null,
+        null,
+      ),
+    );
   },
 );
 
 export const getHostInfo = bindCommand("getHostInfo", () =>
-  invokeCommand<HostInfo>("shell_host_info"),
+  unwrapCommand(() => ipcCommands.shellHostInfo()),
 );
 
-export const openLocalLogDir = bindCommand("openLocalLogDir", async () => {
-  await invokeCommand("shell_open_log_dir");
-});
+export const openLocalLogDir = bindCommand("openLocalLogDir", () =>
+  unwrapVoidCommand(() => ipcCommands.shellOpenLogDir()),
+);
 
 export const exportDiagnosticBundle = bindCommand(
   "exportDiagnosticBundle",
-  () =>
-    invokeCommand<DiagnosticBundleExportResult>(
-      "shell_export_diagnostic_bundle",
-    ),
+  () => unwrapCommand(() => ipcCommands.shellExportDiagnosticBundle()),
 );
 
 // Desktop auto-updater
 export const getUpdateState = bindCommand("getUpdateState", () =>
-  invokeCommand<DesktopUpdateState>("shell_get_update_state"),
+  unwrapCommand(() => ipcCommands.shellGetUpdateState()),
 );
 
 export const checkForUpdates = bindCommand("checkForUpdates", () =>
-  invokeCommand<DesktopUpdateState>("shell_check_for_updates"),
+  unwrapCommand(() => ipcCommands.shellCheckForUpdates()),
 );
 
 export const downloadUpdate = bindCommand("downloadUpdate", () =>
-  invokeCommand<DesktopUpdateState>("shell_download_update"),
+  unwrapCommand(() => ipcCommands.shellDownloadUpdate()),
 );
 
 export const installUpdateAndRestart = bindCommand(
   "installUpdateAndRestart",
   (options) =>
-    invokeCommand<DesktopUpdateInstallOutcome>(
-      "shell_install_update_and_restart",
-      { confirmed: options?.confirmed ?? false },
+    unwrapCommand(() =>
+      ipcCommands.shellInstallUpdateAndRestart(options?.confirmed ?? false),
     ),
 );
 
@@ -251,13 +231,15 @@ export const closeWindow = bindCommand("closeWindow", async () => {
 export const requestUnfocusedAttention = bindCommand(
   "requestUnfocusedAttention",
   (critical = false, notification?: UnfocusedAttentionNotification) =>
-    invokeCommand<boolean>("shell_request_unfocused_attention", {
-      critical,
-      title: notification?.title ?? null,
-      body: notification?.body ?? null,
-      threadId: notification?.threadId ?? null,
-      workspaceId: notification?.workspaceId ?? null,
-    }),
+    unwrapCommand(() =>
+      ipcCommands.shellRequestUnfocusedAttention(
+        critical,
+        notification?.title ?? null,
+        notification?.body ?? null,
+        notification?.threadId ?? null,
+        notification?.workspaceId ?? null,
+      ),
+    ),
 );
 
 export const subscribeThreadActivity = bindCommand(
@@ -313,20 +295,20 @@ export const subscribeMenuActions = bindCommand(
 
 // App lifecycle & exit barrier
 export const getStartupRecovery = bindCommand("getStartupRecovery", () =>
-  invokeCommand<ReconciledTurn[]>("shell_startup_recovery"),
+  unwrapCommand(() => ipcCommands.shellStartupRecovery()),
 );
 
-export const requestAppExit = bindCommand("requestAppExit", async () => {
-  await invokeCommand("shell_request_exit");
-});
+export const requestAppExit = bindCommand("requestAppExit", () =>
+  unwrapVoidCommand(() => ipcCommands.shellRequestExit()),
+);
 
-export const cancelAppExit = bindCommand("cancelAppExit", async () => {
-  await invokeCommand("shell_cancel_exit");
-});
+export const cancelAppExit = bindCommand("cancelAppExit", () =>
+  unwrapVoidCommand(() => ipcCommands.shellCancelExit()),
+);
 
-export const confirmAppExit = bindCommand("confirmAppExit", async () => {
-  await invokeCommand("shell_confirm_exit");
-});
+export const confirmAppExit = bindCommand("confirmAppExit", () =>
+  unwrapVoidCommand(() => ipcCommands.shellConfirmExit()),
+);
 
 export const subscribeExitPrompt = bindCommand(
   "subscribeExitPrompt",
@@ -340,30 +322,28 @@ export const subscribeExitSettling = bindCommand(
 
 // Data recovery
 export const getPendingExitSummary = bindCommand("getPendingExitSummary", () =>
-  invokeCommand<RuntimeExitSummary>("shell_get_pending_exit_summary"),
+  unwrapCommand(() => ipcCommands.shellGetPendingExitSummary()),
 );
 
 export const exportDatabaseSnapshot = bindCommand(
   "exportDatabaseSnapshot",
-  () => invokeCommand<DataExportResult>("shell_export_database_snapshot"),
+  () => unwrapCommand(() => ipcCommands.shellExportDatabaseSnapshot()),
 );
 
 export const pickDatabaseSnapshot = bindCommand("pickDatabaseSnapshot", () =>
-  invokeCommand<string | null>("shell_pick_database_snapshot"),
+  unwrapCommand(() => ipcCommands.shellPickDatabaseSnapshot()),
 );
 
 export const restoreDatabaseSnapshot = bindCommand(
   "restoreDatabaseSnapshot",
   (request) =>
-    invokeCommand<DatabaseRestoreResult>("shell_restore_database_snapshot", {
-      request,
-    }),
+    unwrapCommand(() => ipcCommands.shellRestoreDatabaseSnapshot(request)),
 );
 
-export const resetLocalData = bindCommand("resetLocalData", async () => {
-  await invokeCommand("shell_reset_local_data");
-});
+export const resetLocalData = bindCommand("resetLocalData", () =>
+  unwrapVoidCommand(() => ipcCommands.shellResetLocalData()),
+);
 
 export const resetCredentialsVault = bindCommand("resetCredentialsVault", () =>
-  invokeCommand<CredentialsVaultResetResult>("shell_reset_credentials_vault"),
+  unwrapCommand(() => ipcCommands.shellResetCredentialsVault()),
 );

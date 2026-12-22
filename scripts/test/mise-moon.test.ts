@@ -118,6 +118,9 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "scripts/typecheck.mjs",
       "scripts/test/check-ci.test.ts",
       "scripts/test/check-changed.test.ts",
+      "scripts/check-contracts-symmetry.mjs",
+      "scripts/contracts-symmetry/ipc.mjs",
+      "scripts/test/check-contracts-symmetry.test.ts",
     ]) {
       expect(existsSync(join(REPO_ROOT, removed))).toBe(false);
     }

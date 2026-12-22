@@ -1,23 +1,17 @@
-//! Cross-layer DTOs for native session operations exported into `packages/contracts/runtime.ts`:
+//! Cross-layer DTOs for native session operations exported into `packages/contracts/bindings.ts`:
 //! context compaction, thread fork, native session import, and cross-provider context handoff.
 
 use std::path::PathBuf;
 
 use pamu_provider_api::{CompactionTrigger, ExternalSessionLockStatus};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::{
-    host_contracts::CommandFailureCode,
-    model::{CONTRACTS_FILE, Thread},
-    worktrees::WorktreeStartHead,
-};
+use crate::{host_contracts::CommandFailureCode, model::Thread, worktrees::WorktreeStartHead};
 
 /// Structural kind of a persisted turn row (`standard` chat, `compaction` maintenance, or `imported`).
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnKind {
     #[default]
     Standard,
@@ -47,9 +41,8 @@ impl TurnKind {
 }
 
 /// Lifecycle state of one context compaction operation or compaction divider item.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CompactionStatus {
     #[default]
     Queued,
@@ -85,22 +78,19 @@ impl CompactionStatus {
 }
 
 /// IPC request payload triggering context compaction on an existing thread.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CompactThreadRequest {
     pub thread_id: Uuid,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub custom_instructions: Option<String>,
     #[serde(default)]
     pub trigger: CompactionTrigger,
 }
 
 /// IPC response summarizing an accepted or queued context compaction request.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CompactThreadResult {
     pub thread_id: Uuid,
     pub turn_id: Option<Uuid>,
@@ -109,9 +99,8 @@ pub struct CompactThreadResult {
 }
 
 /// Summary of one in-flight or queued context compaction enrolled in the desktop exit barrier.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ActiveCompactionSummary {
     pub thread_id: Uuid,
     pub thread_title: Option<String>,
@@ -121,9 +110,8 @@ pub struct ActiveCompactionSummary {
 }
 
 /// Execution root destination selected when forking an existing thread.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ForkThreadTarget {
     #[default]
     CurrentRoot,
@@ -131,31 +119,25 @@ pub enum ForkThreadTarget {
 }
 
 /// IPC request payload to fork a thread at its latest stable point or at a specific historical turn.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ForkThreadRequest {
     pub source_thread_id: Uuid,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub up_to_turn_id: Option<Uuid>,
     #[serde(default)]
     pub target: ForkThreadTarget,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub worktree_start_head: Option<WorktreeStartHead>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub worktree_branch_name: Option<String>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub title: Option<String>,
 }
 
 /// IPC response returned after creating a forked child thread with a newly bound native session.
-#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ForkThreadResult {
     pub thread: Thread,
     pub source_thread_id: Uuid,
@@ -165,39 +147,29 @@ pub struct ForkThreadResult {
 }
 
 /// IPC request payload scanning external native sessions belonging to one provider instance.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ListNativeSessionsRequest {
     pub instance_id: String,
     #[serde(default)]
-    #[ts(optional = nullable, type = "string | null")]
     pub workspace_path: Option<PathBuf>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub cursor: Option<String>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub limit: Option<u32>,
 }
 
 /// Enriched external native session candidate annotated with local dedup ownership and live lock status.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeSessionImportCandidate {
     pub native_session: String,
     pub instance_id: String,
     pub provider: String,
     pub title: Option<String>,
     pub preview: Option<String>,
-    #[ts(type = "string | null")]
     pub workspace_path: Option<PathBuf>,
-    #[ts(type = "number | null")]
     pub updated_at: Option<i64>,
-    #[ts(type = "number | null")]
     pub created_at: Option<i64>,
     pub message_count: Option<u32>,
     pub model_id: Option<String>,
@@ -207,9 +179,8 @@ pub struct NativeSessionImportCandidate {
 }
 
 /// Paginated IPC response returned by `list_native_sessions`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ListNativeSessionsResult {
     pub instance_id: String,
     pub sessions: Vec<NativeSessionImportCandidate>,
@@ -218,35 +189,29 @@ pub struct ListNativeSessionsResult {
 }
 
 /// One external native session selected for batch import into Pamu.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ImportNativeSessionItem {
     pub native_session: String,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub workspace_id: Option<Uuid>,
     #[serde(default)]
-    #[ts(optional = nullable, type = "string | null")]
     pub workspace_path: Option<PathBuf>,
     #[serde(default)]
     pub import_as_copy: bool,
 }
 
 /// IPC request payload batch-importing one or more external native sessions for an instance.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ImportNativeSessionsRequest {
     pub instance_id: String,
     pub items: Vec<ImportNativeSessionItem>,
 }
 
 /// Per-item disposition produced during batch native session import.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ImportNativeSessionOutcomeKind {
     Imported,
     AlreadyImported,
@@ -255,9 +220,8 @@ pub enum ImportNativeSessionOutcomeKind {
 }
 
 /// Detailed result for one item inside an `ImportNativeSessionsResult` batch.
-#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ImportNativeSessionOutcome {
     pub native_session: String,
     pub kind: ImportNativeSessionOutcomeKind,
@@ -271,9 +235,8 @@ pub struct ImportNativeSessionOutcome {
 }
 
 /// Aggregated three-state summary returned by `import_native_sessions`.
-#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ImportNativeSessionsResult {
     pub outcomes: Vec<ImportNativeSessionOutcome>,
     pub imported_count: u32,
@@ -282,9 +245,8 @@ pub struct ImportNativeSessionsResult {
 }
 
 /// Strategy chosen when switching a thread to another provider instance.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ContextHandoffStrategy {
     #[default]
     FullSummary,
@@ -314,9 +276,8 @@ impl ContextHandoffStrategy {
 }
 
 /// Lifecycle status of a cross-provider context handoff snapshot.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ContextHandoffStatus {
     #[default]
     Pending,
@@ -346,10 +307,8 @@ impl ContextHandoffStatus {
 }
 
 /// Persisted audit record of one cross-provider context handoff, including verbatim `carried_text`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadContextHandoffRecord {
     pub id: Uuid,
     pub thread_id: Uuid,
@@ -365,30 +324,25 @@ pub struct ThreadContextHandoffRecord {
     pub carried_turn_count: u32,
     pub omitted_turn_count: u32,
     pub carried_text: String,
-    #[ts(type = "number")]
     pub created_at: i64,
-    #[ts(type = "number | null")]
     pub completed_at: Option<i64>,
 }
 
 /// IPC request previewing how switching a thread to `target_instance_id` will route and carry context.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderSwitchPreviewRequest {
     pub thread_id: Uuid,
     pub target_instance_id: String,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub target_model_id: Option<String>,
     #[serde(default)]
     pub carry_context: bool,
 }
 
 /// Non-destructive preview rendered in `SwitchStrip` before the user sends a turn on the new provider.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderSwitchPreview {
     pub thread_id: Uuid,
     pub from_instance_id: String,
@@ -402,26 +356,22 @@ pub struct ProviderSwitchPreview {
 }
 
 /// IPC request atomically committing a pending provider instance switch on a thread.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CommitProviderSwitchRequest {
     pub thread_id: Uuid,
     pub target_instance_id: String,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub target_model_id: Option<String>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub target_reasoning_effort: Option<String>,
     #[serde(default)]
     pub carry_context: bool,
 }
 
 /// Outcome returned after atomically committing a provider instance switch on a thread.
-#[derive(Clone, Debug, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CommitProviderSwitchResult {
     pub thread: Thread,
     pub handoff: Option<ThreadContextHandoffRecord>,

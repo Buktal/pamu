@@ -45,6 +45,7 @@ function turn(id: string, prompt: string, response: string): Turn {
     ordinal: 1,
     instanceId: null,
     provider: null,
+    modelId: null,
     prompt,
     response,
     status: "completed",
@@ -64,6 +65,7 @@ function turn(id: string, prompt: string, response: string): Turn {
         ]
       : [],
     failure: null,
+    checkpoint: null,
     startedAt: 1000,
     completedAt: 1100,
   };
@@ -220,6 +222,7 @@ describe("timelineModel and in-thread search", () => {
       ordinal: 1,
       instanceId: null,
       provider: null,
+      modelId: null,
       prompt: "Check needle_prompt",
       response: "Final Markdown mentions **needle_markdown** here.",
       status: "completed",
@@ -230,6 +233,7 @@ describe("timelineModel and in-thread search", () => {
       error: null,
       items: collapsedTools,
       failure: null,
+      checkpoint: null,
       startedAt: 1000,
       completedAt: 5000,
     };
@@ -240,6 +244,7 @@ describe("timelineModel and in-thread search", () => {
       ordinal: 1,
       instanceId: null,
       provider: null,
+      modelId: null,
       prompt: "Run deploy",
       response: "",
       status: "failed",
@@ -257,7 +262,10 @@ describe("timelineModel and in-thread search", () => {
         retryable: true,
         rawDetail: "needle_raw_detail_not_indexed",
         rawDetailTruncated: false,
+        resetAtMs: null,
+        retryAfterMs: null,
       },
+      checkpoint: null,
       startedAt: 6000,
       completedAt: 7000,
     };

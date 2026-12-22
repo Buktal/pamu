@@ -19,6 +19,9 @@ const WS_ALPHA: Workspace = {
   isGitRepo: true,
   gitBranch: "main",
   lastOpenedAt: 2000,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 const WS_BETA: Workspace = {
@@ -29,6 +32,9 @@ const WS_BETA: Workspace = {
   isGitRepo: false,
   gitBranch: null,
   lastOpenedAt: 1000,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 // Creates an archived thread test fixture with deterministic timestamps.

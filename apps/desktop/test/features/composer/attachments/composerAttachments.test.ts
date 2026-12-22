@@ -203,7 +203,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
                 ? "image/png"
                 : "text/plain",
             sizeBytes: 2048,
-            source: input.source,
+            source: input.source ?? "picker",
             thumbnailDataUrl:
               input.kind === "localFile" && input.path.endsWith(".png")
                 ? TINY_PNG_DATA_URL
@@ -288,7 +288,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
               ? (input.mimeType ?? "text/plain")
               : "text/plain",
           sizeBytes: 16_384,
-          source: input.source,
+          source: input.source ?? "picker",
           thumbnailDataUrl: null,
         }),
         cancelStagedAttachment: async () => {},
@@ -372,7 +372,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
               : (input.fileName ?? "file.txt"),
           mimeType: "text/plain",
           sizeBytes: 128,
-          source: input.source,
+          source: input.source ?? "picker",
           thumbnailDataUrl: null,
         }),
         cancelStagedAttachment: async () => {},
@@ -420,7 +420,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
                 : "file.txt",
             mimeType: "text/plain",
             sizeBytes: 256,
-            source: input.source,
+            source: input.source ?? "picker",
             thumbnailDataUrl: null,
           };
         },
@@ -480,7 +480,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
                 : "file.txt",
             mimeType: "text/plain",
             sizeBytes: 256,
-            source: input.source,
+            source: input.source ?? "picker",
             thumbnailDataUrl: null,
           };
         },
@@ -559,7 +559,7 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
               : "file.txt",
           mimeType: "text/plain",
           sizeBytes: 128,
-          source: input.source,
+          source: input.source ?? "picker",
           thumbnailDataUrl: null,
         }),
         cancelStagedAttachment: async (stagedId) => {

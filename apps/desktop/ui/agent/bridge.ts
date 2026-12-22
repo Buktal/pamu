@@ -1,11 +1,13 @@
 /**
  * Single typed Tauri IPC bridge for the desktop UI: the only module importing `@tauri-apps/api/*`.
- * Exposes `invokeCommand` (with single-point `CommandFailure` decoding), `listenEvent` over the
- * authoritative `HostEventMap`, channel/window helpers, and an optional test bridge override.
+ * Exposes `unwrapCommand` / `unwrapVoidCommand` (single-point `CommandFailure` decoding over
+ * `tauri-specta` generated bindings), `listenEvent` over the authoritative `HostEventMap`,
+ * channel/window helpers, and an optional test bridge override.
  */
 import {
   ANTIGRAVITY_AUTH_EVENT,
   type AntigravityAuthEvent,
+  type CommandFailureEnvelope,
   type DesktopUpdateState,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
@@ -38,6 +40,11 @@ import type { UnlistenFn } from "./transport";
 export interface TauriChannel<T> {
   onmessage: (response: T) => void;
 }
+
+/** Result union returned by `tauri-specta` v2 generated command wrappers (`ErrorHandlingMode::Result`). */
+export type SpectaCommandResult<T> =
+  | { status: "ok"; data: T }
+  | { status: "error"; error: CommandFailureEnvelope };
 
 /**
  * Drag-and-drop event envelope matching `@tauri-apps/api/window`'s `Window.onDragDropEvent`.
@@ -134,16 +141,26 @@ export function isDesktopHost(bridge: TauriBridge = getTauriBridge()): boolean {
   return bridge.isTauri();
 }
 
-// Invokes one native Tauri command and decodes every rejection once into `CommandFailure`.
-export async function invokeCommand<T>(
-  command: string,
-  args?: Record<string, unknown>,
+// Executes one generated `tauri-specta` command and decodes every failure envelope or rejection once into `CommandFailure`.
+export async function unwrapCommand<T>(
+  call: () => Promise<SpectaCommandResult<T>>,
 ): Promise<T> {
   try {
-    return await getTauriBridge().invoke<T>(command, args);
+    const result = await call();
+    if (result.status === "error") {
+      throw decodeCommandFailure(result.error);
+    }
+    return result.data;
   } catch (error) {
     throw decodeCommandFailure(error);
   }
+}
+
+// Executes one void-returning generated `tauri-specta` command and discards its unit `null` payload.
+export async function unwrapVoidCommand(
+  call: () => Promise<SpectaCommandResult<null>>,
+): Promise<void> {
+  await unwrapCommand(call);
 }
 
 // Subscribes to one typed in-process Rust host event without redundant runtime payload re-validation.
@@ -156,9 +173,9 @@ export function listenEvent<K extends HostEventName>(
   });
 }
 
-// Creates a typed streaming channel for live thread or terminal IPC subscriptions.
-export function createChannel<T>(): TauriChannel<T> {
-  return getTauriBridge().createChannel<T>();
+// Creates a typed streaming channel compatible with `tauri-specta` `Channel<T>` command parameters.
+export function createChannel<T>(): Channel<T> {
+  return getTauriBridge().createChannel<T>() as Channel<T>;
 }
 
 // Returns the primary desktop window control port.

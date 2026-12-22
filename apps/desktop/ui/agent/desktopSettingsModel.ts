@@ -269,7 +269,7 @@ export function applySettingsPatch(
     language: patch.language ?? current.language,
     defaultProviderInstanceId:
       patch.defaultProviderInstanceId !== undefined
-        ? patch.defaultProviderInstanceId.trim() || null
+        ? (patch.defaultProviderInstanceId?.trim() ?? "") || null
         : current.defaultProviderInstanceId,
     onboardingDismissed:
       patch.onboardingDismissed ?? current.onboardingDismissed,
@@ -301,7 +301,8 @@ export function applySettingsPatch(
         }
       : current.outboundProxy,
     disabledUserSkills:
-      patch.disabledUserSkills !== undefined
+      patch.disabledUserSkills !== undefined &&
+      patch.disabledUserSkills !== null
         ? uniq(
             patch.disabledUserSkills
               .map((entry) => entry.trim())

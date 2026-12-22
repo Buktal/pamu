@@ -24,6 +24,9 @@ const WS_PAMU: Workspace = {
   isGitRepo: true,
   gitBranch: "main",
   lastOpenedAt: 2000,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 const WS_NOTES: Workspace = {
@@ -34,6 +37,9 @@ const WS_NOTES: Workspace = {
   isGitRepo: false,
   gitBranch: null,
   lastOpenedAt: 1000,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 const THREAD_A: Thread = {

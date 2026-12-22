@@ -44,7 +44,6 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
 toml = { workspace = true }
-ts-rs = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 vte = { workspace = true }

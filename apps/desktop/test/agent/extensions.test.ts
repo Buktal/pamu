@@ -171,7 +171,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         createExternalMcpServer: async (input) => ({
           id: "github",
           name: input.name,
-          enabled: input.enabled,
+          enabled: input.enabled ?? true,
           transport: {
             type: "stdio",
             command: "npx",

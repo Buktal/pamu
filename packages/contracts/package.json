@@ -4,8 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": "./index.ts",
-    "./specta-pilot": "./specta-pilot.ts"
+    ".": "./index.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2"

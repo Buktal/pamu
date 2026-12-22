@@ -45,6 +45,9 @@ function makeWorkspace(): Workspace {
     isGitRepo: true,
     gitBranch: "main",
     lastOpenedAt: 1_000,
+    defaultInstanceId: null,
+    defaultModelId: null,
+    defaultPermissionMode: null,
   };
 }
 
@@ -453,7 +456,7 @@ describe("worktreeCreationFlow", () => {
             fileName: input.kind === "localFile" ? "spec.pdf" : "file.txt",
             mimeType: "application/pdf",
             sizeBytes: 2048,
-            source: input.source,
+            source: input.source ?? "picker",
             thumbnailDataUrl: null,
           }) satisfies StagedAttachment,
         cancelStagedAttachment: async () => {},

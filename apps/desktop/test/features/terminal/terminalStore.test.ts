@@ -530,6 +530,9 @@ describe("terminalStore lifecycle & workspace isolation", () => {
       isGitRepo: true,
       gitBranch: "main",
       lastOpenedAt: 1000,
+      defaultInstanceId: null,
+      defaultModelId: null,
+      defaultPermissionMode: null,
     };
     const mainRoot = mainRootRef("ws-1", "Pamu");
     const wtRoot = deriveExecutionRootContext({

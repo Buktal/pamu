@@ -84,9 +84,9 @@ function installScopedCreateInstanceTransport(): void {
           driver: input.driver,
           displayName: input.displayName,
           accentColor: input.accentColor ?? null,
-          enabled: input.enabled,
+          enabled: input.enabled ?? true,
           builtinDefault: false,
-          environment: input.environment.map((row) =>
+          environment: (input.environment ?? []).map((row) =>
             row.sensitive
               ? {
                   name: row.name,

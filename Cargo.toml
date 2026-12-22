@@ -82,7 +82,6 @@ thiserror = "2"
 tokio = "1"
 tokio-util = { version = "0.7", features = ["rt"] }
 toml = "1.2"
-ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4", "v5"] }
 vte = "0.15"

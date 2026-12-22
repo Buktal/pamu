@@ -32,6 +32,8 @@ export function resolveTurnFailure(turn: Turn): FailureDetail | null {
     retryable: true,
     rawDetail: rawError.length > 0 ? rawError : null,
     rawDetailTruncated: false,
+    resetAtMs: null,
+    retryAfterMs: null,
   };
 }
 

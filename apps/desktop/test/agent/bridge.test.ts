@@ -8,6 +8,7 @@ import { join, relative } from "node:path";
 import {
   EXIT_PROMPT_EVENT,
   GIT_CHANGED_EVENT,
+  commands as ipcCommands,
   MENU_ACTION_EVENT,
   NOTIFICATION_CLICKED_EVENT,
   type NotificationClickedEvent,
@@ -23,10 +24,10 @@ import {
 } from "#test/support/fakeTauriBridge";
 import { resetTestTransports } from "#test/support/transportHarness";
 import {
-  invokeCommand,
   isDesktopHost,
   listenEvent,
   type TauriChannel,
+  unwrapCommand,
 } from "@/agent/bridge";
 import {
   attachTerminal,
@@ -100,7 +101,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     expect(isDesktopHost()).toBe(false);
     let caught: unknown = null;
     try {
-      await invokeCommand("agent_threads");
+      await unwrapCommand(() => ipcCommands.agentThreads());
     } catch (error) {
       caught = error;
     }

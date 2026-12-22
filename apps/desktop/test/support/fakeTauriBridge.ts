@@ -1,10 +1,11 @@
 /**
- * Test-only doubles for `ui/agent/bridge.ts`.
- * Provides an in-memory `TauriBridge` that records every invoke in call order, resolves scripted
- * command handlers, and exposes manual control over window state, drag-drop payloads, and event
- * listeners without touching `@tauri-apps/api`.
+ * Test-only doubles for `ui/agent/bridge.ts` and `tauri-specta` generated `@pamu/contracts` bindings.
+ * Provides an in-memory `TauriBridge` wired into `@tauri-apps/api/mocks` (`mockIPC`) so real
+ * `packages/contracts/bindings.ts` command wrappers execute, record every invoke in call order,
+ * resolve scripted handlers, and expose manual control over window state, drag-drop, and events.
  */
 
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   setTauriBridgeOverride,
   type TauriBridge,
@@ -42,6 +43,41 @@ export interface FakeTauriBridge {
   emitDragDrop(event: TauriWindowDragDropEvent): void;
   emit(event: string, payload: unknown): void;
   listenerCount(event: string): number;
+}
+
+let installedWindowShim = false;
+
+// Ensures `globalThis.window` exists for `@tauri-apps/api/mocks` when tests run without happy-dom.
+function ensureWindowForMockIpc(): void {
+  if (typeof Reflect.get(globalThis, "window") === "undefined") {
+    Reflect.set(globalThis, "window", globalThis);
+    installedWindowShim = true;
+  }
+}
+
+// Tears down `@tauri-apps/api/mocks` state and removes any window shim installed by this helper.
+function teardownMockIpc(): void {
+  if (typeof Reflect.get(globalThis, "window") !== "undefined") {
+    clearMocks();
+  }
+  if (installedWindowShim) {
+    Reflect.deleteProperty(globalThis, "window");
+    installedWindowShim = false;
+  }
+}
+
+// Normalizes `@tauri-apps/api/core`'s default empty `{}` invoke payload back to `undefined` for zero-arg commands.
+function normalizeInvokeArgs(
+  rawArgs: unknown,
+): Record<string, unknown> | undefined {
+  if (rawArgs === undefined || rawArgs === null) {
+    return undefined;
+  }
+  if (typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+    const record = rawArgs as Record<string, unknown>;
+    return Object.keys(record).length === 0 ? undefined : record;
+  }
+  return rawArgs as Record<string, unknown>;
 }
 
 // Builds the in-memory TauriWindowPort plus its manual resize/drag-drop/maximize controls.
@@ -180,12 +216,16 @@ export function createFakeTauriBridge(
   };
 }
 
-// Installs a scoped fake TauriBridge override for one test and returns a restore callback.
+// Installs a scoped fake TauriBridge override plus `@tauri-apps/api/mocks` IPC routing and returns a restore callback.
 export function installFakeTauriBridge(
   options: FakeTauriBridgeOptions = {},
 ): FakeTauriBridge & { restore(): void } {
   const fake = createFakeTauriBridge(options);
   const previous = setTauriBridgeOverride(fake.bridge);
+  ensureWindowForMockIpc();
+  mockIPC((cmd, args) => fake.bridge.invoke(cmd, normalizeInvokeArgs(args)), {
+    shouldMockEvents: true,
+  });
   let restored = false;
   return {
     ...fake,
@@ -193,11 +233,20 @@ export function installFakeTauriBridge(
       if (restored) return;
       restored = true;
       setTauriBridgeOverride(previous);
+      if (previous === null) {
+        teardownMockIpc();
+      } else {
+        mockIPC(
+          (cmd, args) => previous.invoke(cmd, normalizeInvokeArgs(args)),
+          { shouldMockEvents: true },
+        );
+      }
     },
   };
 }
 
-// Clears any active TauriBridge override left by a bridge test.
+// Clears any active TauriBridge override and `@tauri-apps/api/mocks` state left by a bridge test.
 export function resetTauriBridge(): void {
   setTauriBridgeOverride(null);
+  teardownMockIpc();
 }

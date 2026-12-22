@@ -2,9 +2,6 @@
 //! the agent runtime, and desktop frontend projections (ADR 0016).
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use crate::CONTRACTS_FILE;
 
 /// Maximum retention window (in local calendar days) for raw per-turn `usage_records` rows
 /// before automatic midnight-aligned aggregation into `usage_daily_rollups`.
@@ -22,15 +19,12 @@ pub const QUOTA_WINDOWS_MAX_SLOTS: usize = 8;
 
 /// Passive in-band quota window reported by a provider (e.g. Claude `rate_limit_event`,
 /// Codex `account/rateLimits/updated`, or on-demand `agy usage --json`), never populated via background polling.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct QuotaWindowSlot {
     pub window_id: String,
     pub label: String,
     pub used_percent: Option<f64>,
-    #[ts(type = "number | null")]
     pub reset_at_ms: Option<i64>,
 }
 
@@ -55,10 +49,9 @@ pub const PRICING_CATALOG_URL_ENV_VAR: &str = "PAMU_PRICING_CATALOG_URL";
 /// Three-state cost confidence level distinguishing provider-reported spend, catalog-estimated
 /// spend, and unpriced/unknown usage (never disguising unpriced records as `$0`).
 #[derive(
-    Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Hash, Serialize, TS, specta::Type,
+    Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Hash, Serialize, specta::Type,
 )]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CostConfidence {
     Known,
     Estimated,
@@ -89,34 +82,24 @@ impl CostConfidence {
 
 /// Normalized, non-overlapping per-turn token breakdown and optional provider-reported cost
 /// emitted by provider adapters on `ProviderEvent::TurnUsageRecorded`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnUsageReport {
     #[serde(default)]
-    #[ts(type = "number")]
     pub input_tokens: u64,
     #[serde(default)]
-    #[ts(type = "number")]
     pub output_tokens: u64,
     #[serde(default)]
-    #[ts(type = "number")]
     pub cache_read_tokens: u64,
     #[serde(default)]
-    #[ts(type = "number")]
     pub cache_write_tokens: u64,
     #[serde(default)]
-    #[ts(type = "number")]
     pub reasoning_tokens: u64,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub model_id: Option<String>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub provider_reported_cost_usd: Option<f64>,
     #[serde(default)]
-    #[ts(optional = nullable, type = "number | null")]
     pub duration_ms: Option<u64>,
 }
 

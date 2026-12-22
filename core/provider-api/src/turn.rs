@@ -2,16 +2,12 @@
 //! references, turn lifecycle states, tool classifications, execution plans, and structured failures.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
-
-use crate::CONTRACTS_FILE;
 
 /// Controls read/write boundaries and approval enforcement for turns executed on a thread.
 /// New threads default to `ReadOnly` so writes require explicit user authorization.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum PermissionMode {
     #[default]
     ReadOnly,
@@ -50,9 +46,8 @@ impl PermissionMode {
 }
 
 /// Origin of a turn attachment staged by the user.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnAttachmentSource {
     #[default]
     Picker,
@@ -62,9 +57,8 @@ pub enum TurnAttachmentSource {
 }
 
 /// Delivery strategy used to transmit a claimed attachment to the provider.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnAttachmentDelivery {
     InlineImage,
     InlinePdf,
@@ -73,15 +67,12 @@ pub enum TurnAttachmentDelivery {
 }
 
 /// Lightweight metadata describing one claimed turn attachment without storing raw binary payloads in SQLite.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnAttachmentMeta {
     pub id: String,
     pub file_name: String,
     pub mime_type: String,
-    #[ts(type = "number")]
     pub size_bytes: u64,
     #[serde(default)]
     pub source: TurnAttachmentSource,
@@ -94,9 +85,8 @@ pub struct TurnAttachmentMeta {
 }
 
 /// Discriminates whether a structured workspace reference targets a file or a directory.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum WorkspaceReferenceKind {
     #[default]
     File,
@@ -104,9 +94,8 @@ pub enum WorkspaceReferenceKind {
 }
 
 /// Lightweight structured reference pointing to a validated file or directory inside the thread workspace.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct WorkspaceReference {
     pub relative_path: String,
     pub label: String,
@@ -116,9 +105,8 @@ pub struct WorkspaceReference {
 
 /// Unified per-turn execution input carrying prompt text, attachments, workspace references,
 /// effective permission mode, and optional model/reasoning overrides.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnInput {
     pub prompt: String,
     #[serde(default)]
@@ -134,9 +122,8 @@ pub struct TurnInput {
 }
 
 // Lifecycle state of a single conversation turn across queueing, execution, and settlement.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum TurnStatus {
     Queued,
     Starting,
@@ -182,9 +169,8 @@ impl TurnStatus {
 }
 
 /// Stable cross-provider tool classification used for grouping, icons, and summary copy.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ToolKind {
     Command,
     FileRead,
@@ -196,9 +182,8 @@ pub enum ToolKind {
 }
 
 /// Lifecycle state of a single tool invocation within a turn.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ToolCallStatus {
     Running,
     Completed,
@@ -219,9 +204,8 @@ impl ToolCallStatus {
 }
 
 /// Progress state of one step in a thread-level execution plan.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum PlanStepStatus {
     Pending,
     InProgress,
@@ -229,9 +213,8 @@ pub enum PlanStepStatus {
 }
 
 /// One step in a thread-level execution plan maintained across turns.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct PlanStep {
     pub id: String,
     pub content: String,
@@ -239,21 +222,17 @@ pub struct PlanStep {
 }
 
 /// Thread-level structured execution plan persisted across turns.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ExecutionPlan {
     pub explanation: Option<String>,
     pub steps: Vec<PlanStep>,
-    #[ts(type = "number")]
     pub updated_at: i64,
 }
 
 /// Structured category for a turn-level failure.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum FailureCategory {
     Auth,
     RateLimit,
@@ -265,10 +244,8 @@ pub enum FailureCategory {
 }
 
 /// Provider-reported structured failure payload prior to runtime redaction and error numbering.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderFailure {
     pub category: FailureCategory,
     pub code: Option<String>,
@@ -276,18 +253,14 @@ pub struct ProviderFailure {
     pub detail: Option<String>,
     pub retryable: bool,
     #[serde(default)]
-    #[ts(optional = nullable, type = "number | null")]
     pub reset_at_ms: Option<i64>,
     #[serde(default)]
-    #[ts(optional = nullable, type = "number | null")]
     pub retry_after_ms: Option<u64>,
 }
 
 /// Runtime-normalized, redacted, and error-numbered diagnostic record for a turn-level failure.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct FailureDetail {
     pub category: FailureCategory,
     pub code: Option<String>,
@@ -297,9 +270,7 @@ pub struct FailureDetail {
     pub raw_detail: Option<String>,
     pub raw_detail_truncated: bool,
     #[serde(default)]
-    #[ts(optional = nullable, type = "number | null")]
     pub reset_at_ms: Option<i64>,
     #[serde(default)]
-    #[ts(optional = nullable, type = "number | null")]
     pub retry_after_ms: Option<u64>,
 }

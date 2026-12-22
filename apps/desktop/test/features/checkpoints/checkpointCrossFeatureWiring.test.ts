@@ -206,6 +206,7 @@ function makeSnapshot(
         ordinal: 1,
         instanceId: null,
         provider: null,
+        modelId: null,
         prompt: "Update files",
         response: "Updated files",
         status: "completed",
@@ -468,7 +469,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
           const preview: CheckpointRestorePreview = {
             threadId: req.threadId,
             turnId: req.turnId,
-            scope: req.scope,
+            scope: req.scope ?? "turn",
             executionRoot: EXEC_ROOT,
             includedTurnIds: [TURN_ID],
             files: [
@@ -577,7 +578,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
             txId: "tx-selective-1",
             threadId: req.threadId,
             turnId: req.turnId,
-            scope: req.scope,
+            scope: req.scope ?? "turn",
             status: "partially_restored",
             restoredPaths: [...req.selectedPaths],
             skippedPaths: ["src/ext-conflict.ts", "src/secondary-conflict.ts"],

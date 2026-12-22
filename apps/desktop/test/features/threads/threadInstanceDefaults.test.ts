@@ -93,7 +93,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
             driver: input.driver,
             displayName: input.displayName,
             accentColor: input.accentColor ?? null,
-            enabled: input.enabled,
+            enabled: input.enabled ?? true,
             builtinDefault: false,
             environment: [],
             config: input.config,

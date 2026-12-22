@@ -24,7 +24,7 @@
     "check:ast": "moon run workspace:ast-grep",
     "check:changed": "moon ci",
     "check:ci": "moon run workspace:ci",
-    "check:contracts": "moon run workspace:check-contracts",
+    "check:ipc-coverage": "moon run workspace:check-ipc-coverage",
     "check:deps": "moon run workspace:depcruise",
     "check:docs-links": "moon run workspace:docs-links",
     "check:fast": "moon run workspace:check-fast",

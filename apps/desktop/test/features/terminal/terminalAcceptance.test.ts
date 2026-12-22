@@ -76,6 +76,9 @@ const WS_ALPHA: Workspace = {
   isGitRepo: true,
   gitBranch: "main",
   lastOpenedAt: 1_700_000_000_000,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 const WS_BETA: Workspace = {
@@ -86,6 +89,9 @@ const WS_BETA: Workspace = {
   isGitRepo: false,
   gitBranch: null,
   lastOpenedAt: 1_700_000_000_100,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 const WS_GAMMA: Workspace = {
@@ -96,6 +102,9 @@ const WS_GAMMA: Workspace = {
   isGitRepo: true,
   gitBranch: "dev",
   lastOpenedAt: 1_700_000_000_200,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 function requireMainRoot(workspace: Workspace) {
@@ -586,6 +595,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
           ordinal: 1,
           instanceId: null,
           provider: null,
+          modelId: null,
           prompt: "check isolation",
           status: "running",
           permissionMode: "read_only",
@@ -596,6 +606,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
           items: [],
           error: null,
           failure: null,
+          checkpoint: null,
           startedAt: 1_700_000_001_000,
           completedAt: null,
         },

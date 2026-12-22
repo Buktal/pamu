@@ -4,8 +4,7 @@
 
 pub mod attachments;
 pub mod checkpoints;
-#[cfg(test)]
-mod contracts_export;
+pub mod contracts_export;
 pub mod diagnostics;
 pub mod diagnostics_bundle;
 mod error;

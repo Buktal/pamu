@@ -2,18 +2,14 @@
 
 use pamu_provider_api::TurnAttachmentSource;
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use crate::model::CONTRACTS_FILE;
 
 /// Request payload for Phase-1 staging of one attachment into the managed staging area.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum StageAttachmentInput {
     LocalFile {
         path: String,
@@ -36,15 +32,12 @@ pub enum StageAttachmentInput {
 }
 
 /// Lightweight handle returned once Phase-1 staging completes for a pending attachment.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct StagedAttachment {
     pub id: String,
     pub file_name: String,
     pub mime_type: String,
-    #[ts(type = "number")]
     pub size_bytes: u64,
     pub source: TurnAttachmentSource,
     pub thumbnail_data_url: Option<String>,

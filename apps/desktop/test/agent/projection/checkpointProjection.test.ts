@@ -67,6 +67,7 @@ function makeTurn(
     ordinal: 1,
     instanceId: null,
     provider: null,
+    modelId: null,
     prompt: `Prompt ${id}`,
     response: `Response ${id}`,
     status,
@@ -77,7 +78,7 @@ function makeTurn(
     error: null,
     items: [],
     failure: null,
-    checkpoint,
+    checkpoint: checkpoint ?? null,
     startedAt: 1_000,
     completedAt: status === "completed" ? 1_500 : null,
   };

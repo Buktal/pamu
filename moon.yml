@@ -223,19 +223,14 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  check-contracts:
-    description: "Verify bidirectional Rust/TS IPC and contract symmetry."
-    command: "node scripts/check-contracts-symmetry.mjs"
+  check-ipc-coverage:
+    description: "Verify runtime lcov coverage for every generated IPC command wrapper in packages/contracts/bindings.ts."
+    command: "bun scripts/check-ipc-coverage.mjs"
     inputs:
-      - "scripts/check-contracts-symmetry.mjs"
-      - "scripts/contracts-symmetry/**/*"
-      - "apps/desktop/ui/**/*.{ts,tsx}"
+      - "scripts/check-ipc-coverage.mjs"
+      - "packages/contracts/bindings.ts"
+      - "apps/desktop/ui/agent/**/*.{ts,tsx}"
       - "apps/desktop/test/**/*.{ts,tsx}"
-      - "apps/desktop/src-tauri/src/**/*.rs"
-      - "@group(contracts)"
-      - "core/provider-api/src/**/*.rs"
-      - "core/runtime/src/**/*.rs"
-      - "core/adapters/**/*.rs"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
@@ -247,7 +242,6 @@ tasks:
       - "lint"
       - "ast-grep"
       - "repo-invariants"
-      - "check-contracts"
     inputs: []
     options:
       cache: false
@@ -276,7 +270,7 @@ tasks:
       - "@group(docs)"
       - "package.json"
       - "packages/contracts/constants.ts"
-      - "packages/contracts/host.ts"
+      - "packages/contracts/bindings.ts"
       - "apps/desktop/ui/lib/shortcuts.ts"
       - "apps/desktop/ui/lib/feedbackLinks.ts"
       - "core/runtime/src/host_contracts/settings.rs"
@@ -386,14 +380,17 @@ tasks:
       inferInputs: false
 
   contracts-build:
-    description: "Regenerate TypeScript bindings in `packages/contracts` from Rust single source."
-    command: "cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings"
+    description: "Regenerate TypeScript bindings in `packages/contracts` from Rust single source via tauri-specta v2."
+    command: "cargo test --locked -p pamu --lib export_contracts"
+    deps:
+      - "rust-clippy-prep"
     inputs:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "core/provider-api/**/*"
       - "core/runtime/**/*"
+      - "apps/desktop/src-tauri/**/*"
     options:
       mutex: "cargo"
       cache: false
@@ -411,6 +408,7 @@ tasks:
       - "rust-toolchain.toml"
       - "core/provider-api/**/*"
       - "core/runtime/**/*"
+      - "apps/desktop/src-tauri/**/*"
       - "@group(contracts)"
     options:
       mutex: "cargo"
@@ -428,7 +426,7 @@ tasks:
       - "knip"
       - "docs-links"
       - "repo-invariants"
-      - "check-contracts"
+      - "check-ipc-coverage"
       - "rust-fmt"
       - "rust-deps"
       - "contracts-check"

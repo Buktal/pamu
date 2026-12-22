@@ -116,6 +116,7 @@ const BASE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
         missingEnvVars: [],
         stderrTail: null,
       },
+      nativeImportPreview: null,
     },
     {
       id: "workspace:repo-mcp",
@@ -133,6 +134,7 @@ const BASE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       toolCount: 2,
       tools: [],
       lastDiagnostic: null,
+      nativeImportPreview: null,
     },
   ],
   workspaceMcpTruncated: false,

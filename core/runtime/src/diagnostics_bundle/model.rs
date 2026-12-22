@@ -1,16 +1,12 @@
-//! Data models, capacity bounds, and `ts-rs` exported contracts for the offline diagnostic bundle.
+//! Data models, capacity bounds, and `specta` exported contracts for the offline diagnostic bundle.
 //! Defines strict whitelist archive payloads, streaming write summary, and controlled error summaries.
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use ts_rs::TS;
 
-use crate::{
-    extensions::DiagnosticExternalMcpSnapshot, host_contracts::OutboundProxyMode,
-    model::CONTRACTS_FILE,
-};
+use crate::{extensions::DiagnosticExternalMcpSnapshot, host_contracts::OutboundProxyMode};
 
 /// Schema version embedded inside `manifest.json`.
 pub const DIAGNOSTIC_BUNDLE_SCHEMA_VERSION: u32 = 1;
@@ -46,19 +42,14 @@ pub struct DiagnosticBundleRedactionSummary {
 }
 
 /// Outcome returned by the host after the user confirms or cancels saving the diagnostic `.zip`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct DiagnosticBundleExportResult {
     pub saved: bool,
     pub file_path: Option<String>,
-    #[ts(type = "number")]
     pub bytes_written: u64,
     pub truncated: bool,
-    #[ts(type = "number")]
     pub included_events: u64,
-    #[ts(type = "number")]
     pub omitted_events: u64,
 }
 

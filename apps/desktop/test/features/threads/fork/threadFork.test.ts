@@ -49,6 +49,9 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     available: true,
     gitBranch: "main",
     lastOpenedAt: 2000,
+    defaultInstanceId: null,
+    defaultModelId: null,
+    defaultPermissionMode: null,
     ...overrides,
   };
 }
@@ -104,6 +107,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     ordinal: 1,
     instanceId: "claude-default",
     provider: "claude",
+    modelId: null,
     prompt: "Design fork engine",
     response: "Fork plan ready.",
     status: "completed",
@@ -121,6 +125,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
       },
     ],
     failure: null,
+    checkpoint: null,
     startedAt: 1000,
     completedAt: 2000,
     ...overrides,

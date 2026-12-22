@@ -2,21 +2,18 @@
  * Bridges React startup lifecycle and uncaught UI failures to the desktop host.
  * Only failure categories cross IPC; exception messages and stacks stay out of local diagnostics.
  */
-import type { UiFailure } from "@pamu/contracts";
-import { invokeCommand, isDesktopHost } from "./bridge";
+import { commands as ipcCommands, type UiFailure } from "@pamu/contracts";
+import { isDesktopHost, unwrapCommand, unwrapVoidCommand } from "./bridge";
 import { bindCommand } from "./transport";
 
 const reported = new Set<UiFailure>();
 
 const invokeReportUiFailure = bindCommand("reportUiFailure", (kind) =>
-  invokeCommand<string>("report_ui_failure", { kind }),
+  unwrapCommand(() => ipcCommands.reportUiFailure(kind)),
 );
 
-const invokeNotifyMainWindowReady = bindCommand(
-  "notifyMainWindowReady",
-  async () => {
-    await invokeCommand("main_window_ready");
-  },
+const invokeNotifyMainWindowReady = bindCommand("notifyMainWindowReady", () =>
+  unwrapVoidCommand(() => ipcCommands.mainWindowReady()),
 );
 
 // Runs `action` only inside the desktop WebView: the one host-environment decision for startup reports.

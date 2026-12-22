@@ -107,6 +107,7 @@ function makeTurn(
     ordinal: 1,
     instanceId: null,
     provider: null,
+    modelId: null,
     prompt,
     response,
     status,
@@ -117,6 +118,7 @@ function makeTurn(
     error,
     items,
     failure: null,
+    checkpoint: null,
     startedAt: 1_000,
     completedAt:
       status === "completed" || status === "interrupted" || status === "failed"
@@ -486,6 +488,8 @@ describe("applyStreamMessage", () => {
           retryable: true,
           rawDetail: "Retry-After: 30",
           rawDetailTruncated: false,
+          resetAtMs: null,
+          retryAfterMs: null,
         },
         completedAt: 1_200,
       },

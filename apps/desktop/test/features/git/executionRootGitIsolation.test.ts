@@ -75,6 +75,7 @@ function makeRunningTurn(id = "turn-1"): Turn {
     ordinal: 1,
     instanceId: null,
     provider: null,
+    modelId: null,
     prompt: "Edit file",
     response: "",
     status: "running",
@@ -85,6 +86,7 @@ function makeRunningTurn(id = "turn-1"): Turn {
     error: null,
     items: [],
     failure: null,
+    checkpoint: null,
     startedAt: 1000,
     completedAt: null,
   };

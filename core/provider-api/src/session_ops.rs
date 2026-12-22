@@ -5,12 +5,8 @@
 use std::{fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use crate::{
-    CONTRACTS_FILE,
-    turn::{PermissionMode, ToolCallStatus, ToolKind},
-};
+use crate::turn::{PermissionMode, ToolCallStatus, ToolKind};
 
 /// Single-source default and maximum single-page size when scanning external native sessions.
 pub const NATIVE_SESSION_SCAN_PAGE_SIZE: u32 = 100;
@@ -31,22 +27,17 @@ pub const NATIVE_SESSION_FILE_TIMEOUT_MS: u64 = 5_000;
 pub const NATIVE_SESSION_SCAN_TIMEOUT_MS: u64 = 30_000;
 
 /// Reported context window consumption for a native provider session.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ContextUsage {
-    #[ts(type = "number")]
     pub used_tokens: u64,
     #[serde(default)]
-    #[ts(type = "number | null")]
     pub max_tokens: Option<u64>,
 }
 
 /// Origin that triggered a context compaction operation.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum CompactionTrigger {
     #[default]
     Manual,
@@ -76,9 +67,8 @@ impl CompactionTrigger {
 }
 
 /// Unified 8-state lifecycle for a provider-native read-only subagent.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum SubagentStatus {
     #[default]
     Pending,
@@ -137,9 +127,8 @@ impl SubagentStatus {
 }
 
 /// Metadata identifying the subagent that bubbled up a parent-thread interaction request.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct SubagentOrigin {
     pub subagent_id: String,
     pub name: String,
@@ -148,9 +137,8 @@ pub struct SubagentOrigin {
 }
 
 /// Lifecycle update emitted by an adapter when a native subagent spawns, progresses, or finishes.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct SubagentLifecycleUpdate {
     pub native_subagent_id: String,
     #[serde(default)]
@@ -174,9 +162,8 @@ pub struct SubagentLifecycleUpdate {
 }
 
 /// Classification of one read-only trace entry inside a native subagent detail stream.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum SubagentItemKind {
     AssistantText,
     Reasoning,
@@ -211,9 +198,8 @@ impl SubagentItemKind {
 }
 
 /// Incremental trace update emitted for one item inside a native subagent's detail stream.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct SubagentItemDelta {
     pub native_subagent_id: String,
     pub item_id: String,
@@ -247,10 +233,8 @@ pub struct NativeSessionListRequest {
 }
 
 /// One discovered external native session returned by a provider adapter scan.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeSessionSummary {
     pub native_session: String,
     #[serde(default)]
@@ -258,13 +242,10 @@ pub struct NativeSessionSummary {
     #[serde(default)]
     pub preview: Option<String>,
     #[serde(default)]
-    #[ts(type = "string | null")]
     pub workspace_path: Option<PathBuf>,
     #[serde(default)]
-    #[ts(type = "number | null")]
     pub updated_at: Option<i64>,
     #[serde(default)]
-    #[ts(type = "number | null")]
     pub created_at: Option<i64>,
     #[serde(default)]
     pub message_count: Option<u32>,
@@ -275,9 +256,8 @@ pub struct NativeSessionSummary {
 }
 
 /// One bounded page of discovered external native sessions returned by a provider adapter.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct NativeSessionListPage {
     pub sessions: Vec<NativeSessionSummary>,
     #[serde(default)]
@@ -337,13 +317,12 @@ pub struct ForkNativeSessionResult {
 }
 
 /// Live external-process lock status detected before importing a native session directly.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(
     tag = "status",
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalSessionLockStatus {
     #[default]
     Free,

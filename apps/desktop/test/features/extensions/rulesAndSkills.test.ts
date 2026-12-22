@@ -49,6 +49,9 @@ const SAMPLE_WORKSPACES: Workspace[] = [
     isGitRepo: true,
     available: true,
     gitBranch: "main",
+    defaultInstanceId: null,
+    defaultModelId: null,
+    defaultPermissionMode: null,
   },
 ];
 

@@ -1,13 +1,10 @@
 //! Terminal session contracts, capacity upper bounds, policy configuration, and stream event DTOs
-//! exported to `@pamu/contracts` via `ts-rs`.
+//! exported to `@pamu/contracts` via `specta`.
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
-
-use crate::model::CONTRACTS_FILE;
 
 /// Maximum simultaneously active (`starting` or `running`) PTY processes within a single execution root.
 /// Exited tabs do not count toward this active concurrency cap.
@@ -120,9 +117,8 @@ impl Default for TerminalPolicy {
 }
 
 /// Deterministic lifecycle state of a host-managed terminal session.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum TerminalStatus {
     Starting,
     Running,
@@ -138,10 +134,8 @@ impl TerminalStatus {
 }
 
 /// Authoritative metadata describing one managed terminal session.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct TerminalSessionInfo {
     pub terminal_id: Uuid,
     pub workspace_id: Uuid,
@@ -159,20 +153,16 @@ pub struct TerminalSessionInfo {
     pub cols: u16,
     pub rows: u16,
     pub error: Option<String>,
-    #[ts(type = "number")]
     pub created_at: i64,
-    #[ts(type = "number")]
     pub updated_at: i64,
 }
 
 /// Request payload for spawning a new terminal session inside a validated execution root.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CreateTerminalInput {
     pub workspace_id: Uuid,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub worktree_path: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
@@ -187,64 +177,53 @@ pub struct CreateTerminalInput {
 }
 
 /// Sequenced bounded snapshot returned when attaching or resynchronizing a terminal viewport.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct TerminalSnapshot {
     pub session: TerminalSessionInfo,
-    #[ts(type = "number")]
     pub seq: u64,
     pub scrollback: String,
     pub truncated: bool,
 }
 
 /// Tagged live event frame delivered over a terminal attachment stream.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum TerminalStreamEvent {
     Snapshot {
         snapshot: TerminalSnapshot,
     },
     Output {
         terminal_id: Uuid,
-        #[ts(type = "number")]
         seq: u64,
         data: String,
     },
     StateChanged {
         session: TerminalSessionInfo,
-        #[ts(type = "number")]
         seq: u64,
     },
     ResyncRequired {
         terminal_id: Uuid,
-        #[ts(type = "number")]
         seq: u64,
         dropped_bytes: usize,
     },
     Cleared {
         terminal_id: Uuid,
-        #[ts(type = "number")]
         seq: u64,
     },
     Closed {
         terminal_id: Uuid,
-        #[ts(type = "number")]
         seq: u64,
     },
 }
 
 /// Indicates which tier of the 3-level shell resolution precedence produced the effective terminal shell.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum TerminalShellSource {
     EnvOverride,
     Settings,
@@ -252,9 +231,8 @@ pub enum TerminalShellSource {
 }
 
 /// Diagnostic summary of resolved terminal shell precedence surfaced in Settings -> General.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct TerminalShellInfo {
     pub effective_shell: String,
     pub source: TerminalShellSource,

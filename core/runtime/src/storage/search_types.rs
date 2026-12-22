@@ -1,15 +1,11 @@
 //! DTOs for full-text search across active (non-archived) threads owned by the storage search engine.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::model::CONTRACTS_FILE;
-
 /// Request payload for full-text search across active threads (with optional archived inclusion).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadSearchQuery {
     pub query: String,
     pub workspace_id: Option<Uuid>,
@@ -19,9 +15,8 @@ pub struct ThreadSearchQuery {
 }
 
 /// Identifies which indexed source matched a thread search hit.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ThreadSearchMatchKind {
     Title,
     User,
@@ -29,9 +24,8 @@ pub enum ThreadSearchMatchKind {
 }
 
 /// Reports which execution strategy served a thread search query.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ThreadSearchMode {
     Empty,
     FtsTrigram,
@@ -39,9 +33,8 @@ pub enum ThreadSearchMode {
 }
 
 /// One title or message hit returned by workspace/global thread full-text search.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadSearchHit {
     pub thread_id: Uuid,
     pub workspace_id: Option<Uuid>,
@@ -51,16 +44,13 @@ pub struct ThreadSearchHit {
     pub turn_id: Option<Uuid>,
     pub kind: ThreadSearchMatchKind,
     pub snippet: String,
-    #[ts(type = "number")]
     pub matched_at: i64,
-    #[ts(type = "number")]
     pub thread_updated_at: i64,
 }
 
 /// Bounded response returned by `AgentRuntime::search_threads`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadSearchResponse {
     pub query: String,
     pub mode: ThreadSearchMode,

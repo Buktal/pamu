@@ -60,6 +60,9 @@ describe("frontend terminal transport facade", () => {
           isGitRepo: true,
           gitBranch: "main",
           lastOpenedAt: now,
+          defaultInstanceId: null,
+          defaultModelId: null,
+          defaultPermissionMode: null,
         }),
         createTerminal: async (input) => {
           sessionRef.current = {
@@ -255,6 +258,9 @@ describe("frontend terminal transport facade", () => {
           isGitRepo: false,
           gitBranch: null,
           lastOpenedAt: 1_000,
+          defaultInstanceId: null,
+          defaultModelId: null,
+          defaultPermissionMode: null,
         }),
         createTerminal: async (input) => {
           const wsCount = sessions.filter(

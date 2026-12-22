@@ -1,11 +1,9 @@
 //! Bidirectional runtime-to-adapter command and event protocol enums and ordering contract.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
-    CONTRACTS_FILE,
     adapter::{ModelInfo, ProviderCapabilities, SlashCommandInfo},
     interactions::{InteractionReply, InteractionRequest},
     session_ops::{CompactionTrigger, ContextUsage, SubagentItemDelta, SubagentLifecycleUpdate},
@@ -16,13 +14,12 @@ use crate::{
 };
 
 /// Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderNotice {
     PermissionDowngraded {
         requested_mode: PermissionMode,
@@ -51,13 +48,12 @@ pub enum ProviderNotice {
 }
 
 // Commands sent from the orchestration runtime to an open native provider session.
-#[derive(Debug, Serialize, TS, specta::Type)]
+#[derive(Debug, Serialize, specta::Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderCommand {
     Start {
         turn_id: Uuid,
@@ -92,13 +88,12 @@ pub enum ProviderCommand {
 // - Disconnected: the connection-level terminal state and the last event on that connection
 // The single terminal-state rule lives in the shared adapter turn skeleton: any turn in
 // stopping resolves to Interrupted.
-#[derive(Debug, Deserialize, TS, specta::Type)]
+#[derive(Debug, Deserialize, specta::Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderEvent {
     SessionBound {
         turn_id: Uuid,

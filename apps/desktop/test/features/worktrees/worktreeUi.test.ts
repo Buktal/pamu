@@ -62,6 +62,9 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     isGitRepo: true,
     gitBranch: "main",
     lastOpenedAt: 1_000,
+    defaultInstanceId: null,
+    defaultModelId: null,
+    defaultPermissionMode: null,
     ...overrides,
   };
 }

@@ -215,7 +215,7 @@ describe("createPullRequestStore", () => {
     const store = createPullRequestStore(
       makeTransport({
         getBranchPullRequestStatus: async (req) => {
-          calls.push(req.forceRefresh);
+          calls.push(req.forceRefresh ?? false);
           return makeBranchStatus({
             pullRequest: makePr({ number: 100 + calls.length }),
           });

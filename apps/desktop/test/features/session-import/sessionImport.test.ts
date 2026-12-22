@@ -216,6 +216,9 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     available: true,
     gitBranch: null,
     lastOpenedAt: NOW_MS,
+    defaultInstanceId: null,
+    defaultModelId: null,
+    defaultPermissionMode: null,
     ...overrides,
   };
 }

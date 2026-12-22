@@ -4,15 +4,13 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::{CONTRACTS_FILE, session_ops::SubagentOrigin};
+use crate::session_ops::SubagentOrigin;
 
 // Selectable option displayed inside an approval or multiple-choice question interaction.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct InteractionOption {
     pub id: String,
     pub label: String,
@@ -20,9 +18,8 @@ pub struct InteractionOption {
 }
 
 // Expected textual input format for a free-text `Question` field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum QuestionTextFormat {
     Text,
     Integer,
@@ -35,9 +32,8 @@ const fn default_question_required() -> bool {
 }
 
 // One question prompt within a `Question` interaction request.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct Question {
     pub id: String,
     pub prompt: String,
@@ -49,19 +45,14 @@ pub struct Question {
     #[serde(default = "default_question_required")]
     pub required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
     pub text_format: Option<QuestionTextFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
     pub min_value: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
     pub max_value: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
     pub min_items: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
     pub max_items: Option<u32>,
 }
 
@@ -144,13 +135,12 @@ impl Question {
 }
 
 // Discriminated interaction payload representing either an approval prompt or a question form.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum Interaction {
     Approval {
         title: String,
@@ -163,9 +153,8 @@ pub enum Interaction {
 }
 
 // Provider-emitted interaction request bound to a specific turn and correlation identifier.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct InteractionRequest {
     pub id: Uuid,
     pub turn_id: Uuid,
@@ -176,26 +165,24 @@ pub struct InteractionRequest {
 }
 
 // User response to one question inside an `Interaction::Question` prompt.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum QuestionAnswer {
     Choices { option_ids: Vec<String> },
     Text { text: String },
 }
 
 // User reply sent back to a provider in response to an open `InteractionRequest`.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum InteractionReply {
     Choose {
         option_id: String,

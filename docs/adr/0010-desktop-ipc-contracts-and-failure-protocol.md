@@ -8,7 +8,7 @@
 
 ## 决策
 
-- **Rust 单源契约（`@pamu/contracts`）**：Runtime DTO、宿主 DTO、容量与限额常量及 IPC 事件名均以 Rust 为唯一事实源，经 `ts-rs`（按 ADR 0018 试点后整体切换 `tauri-specta` v2 + `specta`）生成至 `@pamu/contracts` 并纳入 CI 自动比对；前端禁止手写 DTO、导出名单或镜像常量。
+- **Rust 单源契约（`@pamu/contracts`）**：Runtime DTO、宿主 DTO、容量与限额常量、IPC 命令包装与事件名均以 Rust 为唯一事实源，经 `tauri-specta` v2 + `specta` 生成至 `@pamu/contracts` 并纳入 CI 自动比对与 `bun test --coverage` 覆盖校验；前端禁止手写 DTO、导出名单或镜像常量。
 - **统一命令入口与结构化失败**：全部 `#[tauri::command]` 统一归位至 `apps/desktop/src-tauri/src/commands/`，按两套前缀收口（宿主壳层 `shell_*`、Runtime 与执行根目录 `agent_*`），经 `MainWindow` 提取器默认强制主窗口守卫并于 `apps/desktop/src-tauri/src/lib.rs` 汇总注册。后端各子系统维护稳定 `命令失败码`，跨 IPC 返回含 `命令失败码`、`Pamu 错误编号` 与脱敏兜底提示的信封；面向用户的文案与引导均经结构化码由前端 i18n 本地化（宿主原生弹窗按用户语言双语化），禁止在后端硬编码单语种用户文案或在前端按文案子串匹配。
 - **纯桌面单一适配器边界**：`apps/desktop/ui/agent/bridge.ts` 为 `@tauri-apps/api` 唯一入口（含命令调用、事件监听与窗口控制统一失败解码）；全量切 `tauri-specta` v2 后废除手工 `transport.ts` 透传清单，严禁在业务 Store 上叠加单适配器 `*Transport`/`*Deps` 透传层或在生产代码留存测试钩子（`resetForTests`、`getToastSnapshot` 等）。非桌面 WebView 环境在最外层直接提示桌面端运行；单测在唯一窄接缝注入响应，生产构建零测试桩。
 - **打包与构建基线**：采用 Tauri 2 官方 NSIS 模板 + `bundle.windows.nsis.installerHooks`（不分叉 `tauri.nsi`）；纯桌面目标设 `crate-type = ["rlib"]`（无 `staticlib`/`cdylib`）并关闭冗余 doctest 与 bin 测试目标；根 `Cargo.toml` 统一维护 `[profile.dev]`（`debug = "line-tables-only"`）、`[profile.release]`（`opt-level = "s"`、`lto = "thin"`、`strip = "symbols"`、`panic = "unwind"`）与 `[workspace.dependencies]`；声明 macOS `minimumSystemVersion: "12.0"`、Linux `.deb` 显式声明 `libayatana-appindicator3-1 | libappindicator3-1` 托盘运行库、CSP 补全 `object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`，并启用 `build.removeUnusedCommands`。

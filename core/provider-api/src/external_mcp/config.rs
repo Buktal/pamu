@@ -8,11 +8,9 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{
-    CONTRACTS_FILE, ProviderEnvVarEntry, is_valid_env_var_name, is_valid_instance_id,
-    is_valid_secret_ref,
+    ProviderEnvVarEntry, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
 };
 
 /// Upper bound on user-level external MCP server definitions persisted in `settings.json`.
@@ -75,9 +73,8 @@ pub(super) const fn default_true() -> bool {
 }
 
 /// Supported upstream transport protocols for external MCP servers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpTransportKind {
     Stdio,
     StreamableHttp,
@@ -86,9 +83,8 @@ pub enum ExternalMcpTransportKind {
 
 /// Persisted, secret-free authentication configuration for remote external MCP transports.
 /// Reserves an `oauth2` discriminated variant for future OAuth 2.1 interactive authorization.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpAuthConfig {
     #[default]
     None,
@@ -113,9 +109,8 @@ pub enum ExternalMcpAuthConfig {
 
 /// Persisted HTTP header entry on a remote external MCP server.
 /// Sensitive headers store only `secret_ref` (`sec_*`) and keep `value` strictly `None`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ExternalMcpHeaderEntry {
     pub name: String,
     #[serde(default)]
@@ -127,9 +122,8 @@ pub struct ExternalMcpHeaderEntry {
 }
 
 /// Persisted, secret-free transport definition for one external MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ExternalMcpTransportConfig {
     #[serde(rename_all = "camelCase")]
     Stdio {
@@ -210,9 +204,8 @@ impl ExternalMcpTransportConfig {
 }
 
 /// Persisted, secret-free user-level external MCP server definition stored in `settings.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ExternalMcpServerConfig {
     pub id: String,
     pub name: String,

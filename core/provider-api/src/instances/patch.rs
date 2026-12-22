@@ -5,7 +5,6 @@ use std::{collections::HashSet, fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use ts_rs::TS;
 
 use super::{
     AcpDistributionKind, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN, MAX_CUSTOM_MODELS_PER_INSTANCE,
@@ -13,13 +12,12 @@ use super::{
     ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
     SECRET_REF_PREFIX, default_true,
 };
-use crate::{CONTRACTS_FILE, ProviderSettings};
+use crate::ProviderSettings;
 
 /// One persisted environment variable binding on a provider instance.
 /// Sensitive entries NEVER store plaintext `value`; they carry only an opaque `secret_ref`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderEnvVarEntry {
     pub name: String,
     #[serde(default)]
@@ -32,13 +30,12 @@ pub struct ProviderEnvVarEntry {
 
 /// Three-state patch payload for sensitive fields (`apiKey`, `serverPassword`, sensitive env vars)
 /// so edits preserve existing stored secrets unless explicitly replaced or cleared.
-#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(
     tag = "action",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum SecretFieldPatch {
     #[default]
     Keep,
@@ -59,9 +56,8 @@ impl fmt::Debug for SecretFieldPatch {
 }
 
 /// Write-time environment variable patch item accepted by create/update instance commands.
-#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderEnvVarPatch {
     pub name: String,
     #[serde(default)]
@@ -91,9 +87,8 @@ impl fmt::Debug for ProviderEnvVarPatch {
 }
 
 /// Request payload for creating a new custom or multi-account provider instance via host IPC.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct CreateProviderInstanceInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -113,10 +108,8 @@ pub struct CreateProviderInstanceInput {
 }
 
 /// Request payload for updating an existing provider instance via host IPC.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UpdateProviderInstanceInput {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,7 +119,7 @@ pub struct UpdateProviderInstanceInput {
         skip_serializing_if = "Option::is_none",
         with = "crate::util::double_option"
     )]
-    #[ts(optional, type = "ProviderAccentColor | null")]
+    #[specta(optional, type = Option<ProviderAccentColor>)]
     pub accent_color: Option<Option<ProviderAccentColor>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,

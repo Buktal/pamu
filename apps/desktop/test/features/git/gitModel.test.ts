@@ -148,12 +148,14 @@ function makeProjection(params: {
           ordinal: 1,
           instanceId: null,
           provider: null,
+          modelId: null,
           prompt: "Edit files",
           response: "",
           status: params.turnStatus,
           permissionMode: params.permissionMode,
           error: null,
           failure: null,
+          checkpoint: null,
           startedAt: 1,
           completedAt: null,
           items: [],
@@ -491,6 +493,9 @@ describe("gitModel", () => {
       isGitRepo: true,
       gitBranch: "main",
       lastOpenedAt: 1,
+      defaultInstanceId: null,
+      defaultModelId: null,
+      defaultPermissionMode: null,
     };
 
     const root = createExecutionRootTarget({

@@ -1,56 +1,45 @@
 /**
  * Agent Marketplace, official-channel CLI command guidance, and ACP standard authentication
- * commands bound directly to the typed Tauri IPC bridge.
+ * commands bound directly to the generated `tauri-specta` IPC bindings.
  */
-import type {
-  AcpAuthenticateResult,
-  AcpTerminalAuthCommand,
-  CliCommandGuidance,
-  MarketplaceAgentEntry,
-  MarketplaceCatalogSnapshot,
-} from "@pamu/contracts";
-import { invokeCommand } from "./bridge";
+import { commands as ipcCommands } from "@pamu/contracts";
+import { unwrapCommand } from "./bridge";
 import { bindCommand } from "./transport";
 
 export const listMarketplaceCatalog = bindCommand(
   "listMarketplaceCatalog",
   (options) =>
-    invokeCommand<MarketplaceCatalogSnapshot>("marketplace_list_catalog", {
-      forceRefresh: options?.forceRefresh ?? false,
-    }),
+    unwrapCommand(() =>
+      ipcCommands.marketplaceListCatalog(options?.forceRefresh ?? false),
+    ),
 );
 
 export const refreshMarketplaceAgent = bindCommand(
   "refreshMarketplaceAgent",
   (agentId) =>
-    invokeCommand<MarketplaceAgentEntry>("marketplace_refresh_agent", {
-      agentId,
-    }),
+    unwrapCommand(() => ipcCommands.marketplaceRefreshAgent(agentId)),
 );
 
 export const getMarketplaceCommandGuidance = bindCommand(
   "getMarketplaceCommandGuidance",
   (params) =>
-    invokeCommand<CliCommandGuidance>("marketplace_get_command_guidance", {
-      agentId: params.agentId,
-      action: params.action,
-    }),
+    unwrapCommand(() =>
+      ipcCommands.marketplaceGetCommandGuidance(params.agentId, params.action),
+    ),
 );
 
 export const authenticateAcpInstance = bindCommand(
   "authenticateAcpInstance",
   (params) =>
-    invokeCommand<AcpAuthenticateResult>("acp_authenticate_instance", {
-      instanceId: params.instanceId,
-      methodId: params.methodId,
-    }),
+    unwrapCommand(() =>
+      ipcCommands.acpAuthenticateInstance(params.instanceId, params.methodId),
+    ),
 );
 
 export const prepareAcpTerminalAuth = bindCommand(
   "prepareAcpTerminalAuth",
   (params) =>
-    invokeCommand<AcpTerminalAuthCommand>("acp_prepare_terminal_auth", {
-      instanceId: params.instanceId,
-      methodId: params.methodId,
-    }),
+    unwrapCommand(() =>
+      ipcCommands.acpPrepareTerminalAuth(params.instanceId, params.methodId),
+    ),
 );

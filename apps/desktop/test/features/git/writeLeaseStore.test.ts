@@ -29,6 +29,9 @@ const WORKSPACE_A: Workspace = {
   isGitRepo: true,
   gitBranch: "main",
   lastOpenedAt: 1,
+  defaultInstanceId: null,
+  defaultModelId: null,
+  defaultPermissionMode: null,
 };
 
 // Builds a minimal thread projection fixture for write-lease reactivity tests.
@@ -98,12 +101,14 @@ function makeProjection(params: {
           ordinal: 1,
           instanceId: null,
           provider: null,
+          modelId: null,
           prompt: "Modify code",
           response: "",
           status: params.turnStatus,
           permissionMode: params.permissionMode,
           error: null,
           failure: null,
+          checkpoint: null,
           startedAt: 1,
           completedAt: null,
           items: [],

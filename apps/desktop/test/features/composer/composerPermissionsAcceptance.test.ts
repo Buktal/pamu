@@ -201,7 +201,7 @@ describe("Composer Acceptance Matrix — Attachments (Normal / Interrupted / At-
                 : "file",
             mimeType: "text/plain",
             sizeBytes: 512,
-            source: input.source,
+            source: input.source ?? "picker",
             thumbnailDataUrl: null,
           } satisfies StagedAttachment;
         },
@@ -468,6 +468,7 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
       ordinal: 1,
       instanceId: null,
       provider: null,
+      modelId: null,
       prompt: "Apply fix",
       response: "",
       status: "queued",
@@ -485,6 +486,7 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
       error: null,
       items: [],
       failure: null,
+      checkpoint: null,
       startedAt: 1,
       completedAt: null,
     };
@@ -577,7 +579,7 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
             input.kind === "inlineBytes" ? input.fileName : "pasted.txt",
           mimeType: "text/plain",
           sizeBytes: 16_000,
-          source: input.source,
+          source: input.source ?? "picker",
           thumbnailDataUrl: null,
         }),
         cancelStagedAttachment: async () => {},

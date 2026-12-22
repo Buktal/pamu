@@ -5,10 +5,8 @@ use std::{fmt, future::Future, path::PathBuf, pin::Pin};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
-use ts_rs::TS;
 
 use crate::{
-    CONTRACTS_FILE,
     instances::{ProviderDriverConfig, ResolvedRuntimeContext},
     protocol::{ProviderCommand, ProviderEvent},
     session_ops::{
@@ -172,15 +170,12 @@ pub struct ProviderSession {
 
 /// Secret-free provider connection settings serialized across IPC and SQLite, paired with an
 /// ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
-#[derive(Clone, Default, Deserialize, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Default, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderSettings {
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_id: Option<String>,
-    #[ts(type = "string | null")]
     pub executable_path: Option<PathBuf>,
     pub server_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,7 +183,7 @@ pub struct ProviderSettings {
     /// Server-side hydrated secrets, environment variables, and `data_dir`.
     /// Never serialized to JSON, SQLite, or IPC, and redacted in `Debug`.
     #[serde(skip)]
-    #[ts(skip)]
+    #[specta(skip)]
     pub runtime: ResolvedRuntimeContext,
 }
 
@@ -241,11 +236,9 @@ impl fmt::Debug for ProviderSettings {
 }
 
 // Static or session-negotiated capability flags advertised by a provider adapter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[non_exhaustive]
-#[specta(skip_attr = "ts")]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderCapabilities {
     pub text_streaming: bool,
     #[serde(default)]
@@ -256,9 +249,7 @@ pub struct ProviderCapabilities {
     pub resume: bool,
     pub image_inline: bool,
     pub pdf_inline: bool,
-    #[ts(type = "number | null")]
     pub max_inline_attachment_bytes: Option<u64>,
-    #[ts(type = "number | null")]
     pub max_inline_total_bytes: Option<u64>,
     pub model_catalog: bool,
     pub slash_commands: bool,
@@ -285,10 +276,8 @@ pub struct ProviderCapabilities {
 }
 
 /// One model advertised by a provider catalog, including optional vision capability and reasoning effort levels.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ModelInfo {
     pub id: String,
     pub display_name: String,
@@ -301,14 +290,12 @@ pub struct ModelInfo {
     #[serde(default)]
     pub default_effort: Option<String>,
     #[serde(default)]
-    #[ts(type = "number | null")]
     pub context_window: Option<u64>,
 }
 
 /// Origin of a slash command entry surfaced in the composer `/` completion popover.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum SlashCommandSource {
     #[default]
     Native,
@@ -316,9 +303,8 @@ pub enum SlashCommandSource {
 }
 
 /// One slash command advertised by a provider or provided locally by the desktop UI.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct SlashCommandInfo {
     pub name: String,
     #[serde(default)]
@@ -330,9 +316,8 @@ pub struct SlashCommandInfo {
 }
 
 /// Raw models and native slash commands returned by a provider adapter catalog probe.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderCatalog {
     #[serde(default)]
     pub models: Vec<ModelInfo>,
@@ -341,23 +326,19 @@ pub struct ProviderCatalog {
 }
 
 /// Cached per-(provider instance, workspace) catalog snapshot returned to the desktop UI.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderCatalogSnapshot {
     pub models: Vec<ModelInfo>,
     pub slash_commands: Vec<SlashCommandInfo>,
-    #[ts(type = "number | null")]
     pub fetched_at: Option<i64>,
     pub stale: bool,
     pub error: Option<String>,
 }
 
 // Static descriptor identifying a registered provider adapter and its baseline capabilities.
-#[derive(Clone, Copy, Debug, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderDescription {
     pub id: &'static str,
     pub name: &'static str,
@@ -367,13 +348,12 @@ pub struct ProviderDescription {
 
 /// Account authentication status reported independently of CLI launchability.
 /// Keeps unknown or unsupported probes distinct from confirmed unauthenticated states.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(
     tag = "status",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderAuthStatus {
     Authenticated {
         label: Option<String>,
@@ -388,9 +368,8 @@ pub enum ProviderAuthStatus {
 }
 
 /// Severity classification for one structured provider readiness diagnostic item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderDiagnosticSeverity {
     Info,
     Warning,
@@ -399,9 +378,8 @@ pub enum ProviderDiagnosticSeverity {
 
 /// Structured readiness diagnostic emitted by provider probes (e.g. Claude Node/Bridge/CLI checks,
 /// OpenCode 1.x upgrade guidance, Pi launchArgs validation, or Antigravity profile warnings).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderDiagnosticItem {
     pub code: String,
     pub severity: ProviderDiagnosticSeverity,
@@ -412,9 +390,8 @@ pub struct ProviderDiagnosticItem {
 
 /// Structured classification of an `Unavailable` provider probe outcome, produced where the
 /// failure message is formatted so the frontend branches on machine data instead of matching display text.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderUnavailableKind {
     /// A custom executable path was configured but no runnable CLI exists at it.
     ExecutableNotFound,
@@ -427,9 +404,8 @@ pub enum ProviderUnavailableKind {
 }
 
 /// Standard authentication mechanism category advertised by an ACP agent during handshake.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum AcpAuthMethodKind {
     Agent,
     Terminal,
@@ -437,9 +413,8 @@ pub enum AcpAuthMethodKind {
 }
 
 /// Structured description of one authentication method reported by an ACP agent.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct AcpAuthMethodInfo {
     pub id: String,
     pub name: String,
@@ -459,18 +434,15 @@ pub struct AcpAuthMethodInfo {
 /// Probe result separating CLI executable availability from account login status.
 /// Only `Available` carries version, resolved path, independent auth state, optional auth methods,
 /// and optional negotiated capabilities.
-#[derive(Clone, Debug, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(
     tag = "status",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum ProviderStatus {
     Available {
         version: String,
-        #[ts(type = "string | null")]
         executable_path: Option<PathBuf>,
         auth: ProviderAuthStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,34 +1,26 @@
 /**
  * Usage telemetry, dynamic model pricing sync, local reset, and runtime status commands
- * bound directly to the typed Tauri IPC bridge.
+ * bound directly to the generated `tauri-specta` IPC bindings.
  */
 import {
-  type PricingSyncStatus,
+  commands as ipcCommands,
   RUNTIME_QUOTA_UPDATED_EVENT,
-  type RuntimeStatusSnapshot,
-  type ThreadUsageSummary,
-  type UsageDashboardSnapshot,
-  type UsageResetResult,
 } from "@pamu/contracts";
-import { invokeCommand, listenEvent } from "./bridge";
+import { listenEvent, unwrapCommand } from "./bridge";
 import { bindCommand } from "./transport";
 
 export const getUsageDashboard = bindCommand("getUsageDashboard", (query) =>
-  invokeCommand<UsageDashboardSnapshot>("agent_get_usage_dashboard", {
-    query: query ?? null,
-  }),
+  unwrapCommand(() => ipcCommands.agentGetUsageDashboard(query ?? null)),
 );
 
 export const getThreadUsageSummary = bindCommand(
   "getThreadUsageSummary",
   (threadId) =>
-    invokeCommand<ThreadUsageSummary>("agent_get_thread_usage_summary", {
-      threadId,
-    }),
+    unwrapCommand(() => ipcCommands.agentGetThreadUsageSummary(threadId)),
 );
 
 export const getRuntimeStatus = bindCommand("getRuntimeStatus", () =>
-  invokeCommand<RuntimeStatusSnapshot>("agent_get_runtime_status"),
+  unwrapCommand(() => ipcCommands.agentGetRuntimeStatus()),
 );
 
 export const subscribeRuntimeQuotaUpdated = bindCommand(
@@ -37,9 +29,9 @@ export const subscribeRuntimeQuotaUpdated = bindCommand(
 );
 
 export const resetUsageStats = bindCommand("resetUsageStats", () =>
-  invokeCommand<UsageResetResult>("agent_reset_usage_stats"),
+  unwrapCommand(() => ipcCommands.agentResetUsageStats()),
 );
 
 export const syncModelPricing = bindCommand("syncModelPricing", () =>
-  invokeCommand<PricingSyncStatus>("agent_sync_model_pricing"),
+  unwrapCommand(() => ipcCommands.agentSyncModelPricing()),
 );

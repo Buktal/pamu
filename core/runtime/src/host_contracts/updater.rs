@@ -1,10 +1,9 @@
 //! Host-independent desktop auto-updater DTOs and shared protocol constants.
-//! Exported to `@pamu/contracts` via `ts-rs` so Rust and TypeScript share one source of truth.
+//! Exported to `@pamu/contracts` via `specta` so Rust and TypeScript share one source of truth.
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use crate::model::{CONTRACTS_FILE, RuntimeExitSummary};
+use crate::model::RuntimeExitSummary;
 
 /// Tauri event emitted whenever the desktop auto-updater state transitions or reports progress.
 pub const UPDATER_STATE_EVENT: &str = "pamu://updater-state";
@@ -23,9 +22,8 @@ pub const AUTO_UPDATE_STARTUP_DELAY_MS: u64 = 15_000;
 pub const AUTO_UPDATE_CHECK_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// Explicit lifecycle state of the desktop auto-updater state machine.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdateStatus {
     Disabled,
     #[default]
@@ -41,9 +39,8 @@ pub enum DesktopUpdateStatus {
 }
 
 /// Phase in which the most recent recoverable desktop updater failure occurred.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdateErrorContext {
     Check,
     Download,
@@ -52,9 +49,8 @@ pub enum DesktopUpdateErrorContext {
 }
 
 /// Packaging format detected for the running desktop binary.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdatePackagingKind {
     Nsis,
     Dmg,
@@ -66,22 +62,17 @@ pub enum DesktopUpdatePackagingKind {
 }
 
 /// Streaming byte progress reported while downloading an update artifact.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
-#[specta(skip_attr = "ts")]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct DesktopUpdateDownloadProgress {
-    #[ts(type = "number")]
     pub downloaded_bytes: u64,
-    #[ts(type = "number | null")]
     pub total_bytes: Option<u64>,
     pub percent: Option<u8>,
 }
 
 /// Complete host-owned snapshot of the desktop auto-updater state pushed to the renderer.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct DesktopUpdateState {
     pub status: DesktopUpdateStatus,
     pub current_version: String,
@@ -102,13 +93,12 @@ pub struct DesktopUpdateState {
 }
 
 /// Result returned when the UI requests installing a verified update and restarting Pamu.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(
     tag = "kind",
     rename_all = "snake_case",
     rename_all_fields = "camelCase"
 )]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdateInstallOutcome {
     /// Active work requires explicit user confirmation before settling.
     NeedsConfirmation {

@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { UiFailure } from "@pamu/contracts";
+import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import {
   installTestTransports,
   resetTestTransports,
@@ -51,8 +52,7 @@ function installFakeWindow(onDesktopHost: boolean): RegisteredListener[] {
 
 // Lets the fire-and-forget promise chains of startup reports run before the next assertion.
 async function settleReports(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
 // Captures the host identifier log so assertions can target it without polluting test output.
@@ -107,49 +107,55 @@ describe("startup lifecycle host gate", () => {
     const reports: UiFailure[] = [];
     const readyCalls: string[] = [];
     let acceptReady = true;
-    installTestTransports({
-      shell: {
-        reportUiFailure: async (kind) => {
+    const fake = installFakeTauriBridge({
+      isTauri: true,
+      handlers: {
+        report_ui_failure: (args) => {
+          const kind = args?.kind as UiFailure;
           reports.push(kind);
           return `PAMU-${kind}`;
         },
-        notifyMainWindowReady: async () => {
+        main_window_ready: () => {
           readyCalls.push("main_window_ready");
           if (!acceptReady) {
             throw new Error("rejected by the stub");
           }
+          return null;
         },
       },
     });
+    try {
+      watchUiFailures();
+      expect(listeners.map((entry) => entry.type)).toEqual([
+        "error",
+        "unhandledrejection",
+      ]);
 
-    watchUiFailures();
-    expect(listeners.map((entry) => entry.type)).toEqual([
-      "error",
-      "unhandledrejection",
-    ]);
+      notifyMainWindowReady();
+      await settleReports();
+      expect(readyCalls).toEqual(["main_window_ready"]);
 
-    notifyMainWindowReady();
-    await settleReports();
-    expect(readyCalls).toEqual(["main_window_ready"]);
+      // A rejected ready notification is reported as a script failure carrying the host identifier.
+      acceptReady = false;
+      notifyMainWindowReady();
+      await settleReports();
+      expect(reports).toEqual(["script"]);
+      expect(errorLog).toHaveBeenCalledWith("Pamu 界面错误编号：PAMU-script");
 
-    // A rejected ready notification is reported as a script failure carrying the host identifier.
-    acceptReady = false;
-    notifyMainWindowReady();
-    await settleReports();
-    expect(reports).toEqual(["script"]);
-    expect(errorLog).toHaveBeenCalledWith("Pamu 界面错误编号：PAMU-script");
-
-    // Repeated window failures, direct reports, and the rejected notification share one allowance per category.
-    for (const entry of listeners) {
-      entry.handler();
+      // Repeated window failures, direct reports, and the rejected notification share one allowance per category.
+      for (const entry of listeners) {
+        entry.handler();
+      }
+      for (const entry of listeners) {
+        entry.handler();
+      }
+      reportUiFailure("recoverable");
+      reportUiFailure("recoverable");
+      await settleReports();
+      expect(reports).toEqual(["script", "unhandled_rejection", "recoverable"]);
+      expect(readyCalls).toEqual(["main_window_ready", "main_window_ready"]);
+    } finally {
+      fake.restore();
     }
-    for (const entry of listeners) {
-      entry.handler();
-    }
-    reportUiFailure("recoverable");
-    reportUiFailure("recoverable");
-    await settleReports();
-    expect(reports).toEqual(["script", "unhandled_rejection", "recoverable"]);
-    expect(readyCalls).toEqual(["main_window_ready", "main_window_ready"]);
   });
 });

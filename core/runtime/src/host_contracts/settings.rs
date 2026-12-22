@@ -7,9 +7,8 @@ use pamu_provider_api::{
     ExternalMcpServerConfig, PermissionMode, ProviderInstanceConfig, default_builtin_instances,
 };
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
-use super::{HOST_CONTRACTS_FILE, double_option};
+use super::double_option;
 
 /// Current settings schema version supported by this desktop build.
 pub const CURRENT_SETTINGS_VERSION: u32 = 5;
@@ -63,9 +62,8 @@ const fn default_code_font_size() -> u16 {
 }
 
 /// Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub enum OutboundProxyMode {
     #[default]
     System,
@@ -74,9 +72,8 @@ pub enum OutboundProxyMode {
 }
 
 /// Configured outbound network proxy settings applied to shared HTTP clients and spawned CLI processes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct OutboundProxySettings {
     #[serde(default)]
     pub mode: OutboundProxyMode,
@@ -127,9 +124,8 @@ impl OutboundProxySettings {
 
 /// User-selected theme mode restored before the main window's first paint.
 /// Serialized in kebab-case inside `settings.json`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub enum ThemePreference {
     #[default]
     System,
@@ -139,9 +135,8 @@ pub enum ThemePreference {
 
 /// User-selected interface locale restored when the desktop shell boots.
 /// Serialized in kebab-case inside `settings.json`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub enum LanguagePreference {
     #[default]
     System,
@@ -151,9 +146,8 @@ pub enum LanguagePreference {
 
 /// Persisted geometry and maximized flag for the primary desktop window.
 /// Both width and height must remain positive to be accepted as valid settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct WindowState {
     pub width: u32,
     pub height: u32,
@@ -164,9 +158,8 @@ pub struct WindowState {
 
 /// Versioned desktop shell preferences stored in `settings.json` (schema v5).
 /// Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct DesktopSettings {
     pub version: u32,
     pub theme: ThemePreference,
@@ -224,9 +217,8 @@ impl Default for DesktopSettings {
 }
 
 /// Resolved managed worktree root directory summary surfaced in Settings -> General.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct ManagedWorktreeRootsInfo {
     pub default_directory: String,
     pub configured_directory: Option<String>,
@@ -236,9 +228,8 @@ pub struct ManagedWorktreeRootsInfo {
 
 /// Single-provider executable path update sent from the UI to persist or reset a CLI override.
 /// Passing `None` or a blank string removes the custom override and returns to PATH auto-detection.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct ProviderPathPatch {
     pub provider: String,
     pub executable_path: Option<String>,
@@ -246,74 +237,59 @@ pub struct ProviderPathPatch {
 
 /// Per-provider last successful turn defaults updated only after a turn submits cleanly.
 /// Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct ProviderDefaultsPatch {
     pub provider: String,
     #[serde(default, with = "double_option")]
-    #[ts(optional = nullable, as = "Option<PermissionMode>")]
+    #[specta(optional, type = Option<PermissionMode>)]
     pub last_permission_mode: Option<Option<PermissionMode>>,
     #[serde(default, with = "double_option")]
-    #[ts(optional, type = "string | null")]
+    #[specta(optional, type = Option<String>)]
     pub last_model_id: Option<Option<String>>,
     #[serde(default, with = "double_option")]
-    #[ts(optional, type = "string | null")]
+    #[specta(optional, type = Option<String>)]
     pub last_reasoning_effort: Option<Option<String>>,
 }
 
 /// Partial update sent by the UI when the user changes preferences or provider CLI overrides.
 /// Only desktop shell fields are accepted; window geometry is tracked exclusively by the host.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct DesktopSettingsPatch {
     #[serde(default)]
-    #[ts(optional)]
     pub theme: Option<ThemePreference>,
     #[serde(default)]
-    #[ts(optional)]
     pub language: Option<LanguagePreference>,
     #[serde(default)]
-    #[ts(optional)]
     pub provider_path: Option<ProviderPathPatch>,
     #[serde(default)]
-    #[ts(optional)]
     pub provider_defaults: Option<ProviderDefaultsPatch>,
     #[serde(default)]
-    #[ts(optional)]
     pub default_provider_instance_id: Option<String>,
     #[serde(default)]
-    #[ts(optional)]
     pub onboarding_dismissed: Option<bool>,
     #[serde(default, with = "double_option")]
-    #[ts(optional, type = "string | null")]
+    #[specta(optional, type = Option<String>)]
     pub terminal_shell: Option<Option<String>>,
     #[serde(default)]
-    #[ts(optional)]
     pub auto_check_updates: Option<bool>,
     #[serde(default, with = "double_option")]
-    #[ts(optional, type = "string | null")]
+    #[specta(optional, type = Option<String>)]
     pub worktrees_directory: Option<Option<String>>,
     #[serde(default)]
-    #[ts(optional)]
     pub close_to_tray: Option<bool>,
     #[serde(default)]
-    #[ts(optional)]
     pub ui_zoom_percent: Option<u16>,
     #[serde(default)]
-    #[ts(optional)]
     pub ui_font_size: Option<u16>,
     #[serde(default)]
-    #[ts(optional)]
     pub code_font_size: Option<u16>,
     #[serde(default, with = "double_option")]
-    #[ts(optional, type = "string | null")]
+    #[specta(optional, type = Option<String>)]
     pub preferred_external_editor: Option<Option<String>>,
     #[serde(default)]
-    #[ts(optional)]
     pub outbound_proxy: Option<OutboundProxySettings>,
     #[serde(default)]
-    #[ts(optional)]
     pub disabled_user_skills: Option<Vec<String>>,
 }

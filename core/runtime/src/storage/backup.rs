@@ -10,10 +10,9 @@ use std::{
 
 use rusqlite::{Connection, backup::Backup};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::{error::StorageError, model::CONTRACTS_FILE, support::now_epoch_millis};
+use crate::{error::StorageError, support::now_epoch_millis};
 
 /// Subdirectory inside Pamu's user data directory storing managed database snapshots.
 pub const BACKUP_DIR_NAME: &str = "backups";
@@ -40,9 +39,8 @@ const BACKUP_STEP_PAGES: i32 = 256;
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(5);
 
 /// Canonical failure categories surfaced when opening `agent.sqlite3`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum StorageFailureKind {
     HigherSchemaVersion,
     CorruptDatabase,
@@ -52,15 +50,12 @@ pub enum StorageFailureKind {
 }
 
 /// Structured startup storage failure payload displayed by the native desktop host.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct StorageOpenFailure {
     pub kind: StorageFailureKind,
     pub summary: String,
-    #[ts(type = "number | null")]
     pub found_version: Option<i64>,
-    #[ts(type = "number")]
     pub supported_version: i64,
 }
 

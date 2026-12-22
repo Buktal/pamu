@@ -1,20 +1,16 @@
 //! Single-source IPC failure protocol contracts shared by `pamu-agent-runtime`,
-//! `apps/desktop/src-tauri`, and `@pamu/contracts` (`packages/contracts/host.ts` and `constants.ts`).
+//! `apps/desktop/src-tauri`, and `@pamu/contracts` (`packages/contracts/bindings.ts` and `constants.ts`).
 //! Distinguishes stable machine-readable `CommandFailureCode` values from per-incident `Pamu 错误编号` (`errorId`).
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use super::HOST_CONTRACTS_FILE;
 
 /// Declares `CommandFailureCode` once to derive its enum, `ALL` slice, and exhaustive `as_str`.
 macro_rules! define_command_failure_codes {
     ($( $variant:ident => $wire:literal ),+ $(,)?) => {
         /// Stable machine-readable failure code returned across desktop IPC boundaries.
         /// Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS, specta::Type)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
         #[serde(rename_all = "snake_case")]
-        #[ts(export_to = HOST_CONTRACTS_FILE)]
         pub enum CommandFailureCode {
             $( $variant, )+
         }
@@ -204,9 +200,8 @@ define_command_failure_codes!(
 /// Structured wire payload serialized by the desktop host for every rejected IPC command.
 /// Always carries a stable `CommandFailureCode`, the correlated `Pamu 错误编号` (`errorId`),
 /// and sanitized fallback text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct CommandFailureEnvelope {
     pub code: CommandFailureCode,
     pub error_id: String,

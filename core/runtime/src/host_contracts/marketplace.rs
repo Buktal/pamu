@@ -1,14 +1,11 @@
 //! Wire DTOs, domain enums, and capacity upper bounds for the Agent Marketplace,
 //! official ACP Registry catalog, and read-only official-channel CLI command guidance
-//! (`packages/contracts/host.ts` and `constants.ts`).
+//! (`packages/contracts/bindings.ts` and `constants.ts`).
 
 use std::collections::BTreeMap;
 
 use pamu_provider_api::{AcpDistributionKind, ProviderAuthStatus, ProviderDriverKind};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use super::HOST_CONTRACTS_FILE;
 
 /// Official ACP Registry JSON endpoint consumed by the Agent Marketplace.
 pub const ACP_REGISTRY_URL: &str =
@@ -39,9 +36,8 @@ pub const MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS: u64 = 10_000;
 pub const MARKETPLACE_PROBE_MAX_CONCURRENCY: usize = 6;
 
 /// Built-in first-class provider drivers with official-channel CLI discovery and command guidance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
-#[ts(rename = "BuiltinProviderDriver", export_to = HOST_CONTRACTS_FILE)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "BuiltinProviderDriver", rename_all = "lowercase")]
 pub enum BuiltinDriver {
     Claude,
     Codex,
@@ -122,9 +118,8 @@ impl BuiltinDriver {
 }
 
 /// Lifecycle operation for which Pamu surfaces read-only official-channel terminal commands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub enum CliGuidanceAction {
     Install,
     Upgrade,
@@ -132,9 +127,8 @@ pub enum CliGuidanceAction {
 }
 
 /// Read-only official-channel CLI command guidance for copying or running in Pamu's terminal.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct CliCommandGuidance {
     pub target_id: String,
     pub display_name: String,
@@ -148,18 +142,16 @@ pub struct CliCommandGuidance {
 }
 
 /// Origin category distinguishing Pamu's 5 first-class native integrations from ACP Registry entries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub enum MarketplaceOrigin {
     Builtin,
     AcpRegistry,
 }
 
 /// Honest local-vs-remote version comparison state surfaced on every marketplace card and detail view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub enum MarketplaceVersionState {
     NotInstalled,
     UpToDate,
@@ -169,9 +161,8 @@ pub enum MarketplaceVersionState {
 }
 
 /// Validated `npx` distribution descriptor extracted from an official ACP Registry entry.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpRegistryNpxDist {
     pub package: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,9 +174,8 @@ pub struct AcpRegistryNpxDist {
 }
 
 /// Validated `uvx` distribution descriptor extracted from an official ACP Registry entry.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpRegistryUvxDist {
     pub package: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,9 +187,8 @@ pub struct AcpRegistryUvxDist {
 }
 
 /// Validated `binary` distribution descriptor for the current platform (discover-and-reuse only; never downloaded).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpRegistryBinaryDist {
     pub cmd: String,
     #[serde(default)]
@@ -210,9 +199,8 @@ pub struct AcpRegistryBinaryDist {
 }
 
 /// Aggregated validated distribution channels available for one official ACP Registry agent.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpRegistryDistribution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub npx: Option<AcpRegistryNpxDist>,
@@ -223,9 +211,8 @@ pub struct AcpRegistryDistribution {
 }
 
 /// Validated metadata record for one external agent published in the official ACP Registry.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpRegistryEntry {
     pub id: String,
     pub name: String,
@@ -248,9 +235,8 @@ pub struct AcpRegistryEntry {
 
 /// Unified Agent Marketplace catalog entry merging built-in native drivers and ACP Registry agents
 /// with live local CLI discovery, version comparison, and configured Pamu instances.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct MarketplaceAgentEntry {
     pub id: String,
     pub origin: MarketplaceOrigin,
@@ -288,47 +274,40 @@ pub struct MarketplaceAgentEntry {
 }
 
 /// Complete Agent Marketplace snapshot returned to the desktop UI, including offline cache indicators.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct MarketplaceCatalogSnapshot {
     pub entries: Vec<MarketplaceAgentEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(type = "number | null")]
     pub fetched_at_ms: Option<u64>,
     pub stale_offline: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry_error: Option<String>,
-    #[ts(type = "number")]
     pub skipped_malformed_count: usize,
-    #[ts(type = "number")]
     pub deduped_builtin_count: usize,
 }
 
 /// Request payload for executing standard ACP `agent` authentication (`authenticate(methodId)`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpAuthenticateRequest {
     pub instance_id: String,
     pub method_id: String,
 }
 
 /// Outcome returned after executing standard ACP `agent` authentication.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpAuthenticateResult {
     pub instance_id: String,
     pub auth: ProviderAuthStatus,
 }
 
 /// Read-only terminal launch descriptor produced for ACP `terminal` interactive authentication.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
 pub struct AcpTerminalAuthCommand {
     pub instance_id: String,
     pub method_id: String,

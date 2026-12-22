@@ -253,7 +253,7 @@ describe("provider switch & transparent handoff UI", () => {
       agent: {
         previewProviderSwitch: async (req) => {
           previewCalls.push({
-            carryContext: req.carryContext,
+            carryContext: req.carryContext ?? true,
             targetInstanceId: req.targetInstanceId,
           });
           const preview: ProviderSwitchPreview = {
@@ -361,6 +361,7 @@ describe("provider switch & transparent handoff UI", () => {
       ordinal: 9,
       instanceId: "codex-a",
       provider: "codex",
+      modelId: null,
       prompt: "Continue work",
       response: "Continuing",
       status: "completed",

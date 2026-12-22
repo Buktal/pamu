@@ -129,11 +129,15 @@ describe("docs/reference and docs/architecture single-source sync", () => {
     expect(missing).toEqual([]);
   });
 
-  test("docs/reference/configuration-and-env.md documents every DesktopSettings field from generated host.ts", () => {
-    const hostContracts = readRepoUtf8("packages", "contracts", "host.ts");
+  test("docs/reference/configuration-and-env.md documents every DesktopSettings field from generated bindings.ts", () => {
+    const generatedBindings = readRepoUtf8(
+      "packages",
+      "contracts",
+      "bindings.ts",
+    );
     const settingsFields = extractExportedTypeAliasKeys(
-      hostContracts,
-      "host.ts",
+      generatedBindings,
+      "bindings.ts",
       "DesktopSettings",
     );
     expect(settingsFields.length).toBeGreaterThanOrEqual(15);

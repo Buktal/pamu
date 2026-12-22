@@ -18,6 +18,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     ordinal: 1,
     instanceId: null,
     provider: null,
+    modelId: null,
     prompt: "Run tests",
     response: "",
     status: "completed",
@@ -28,6 +29,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     error: null,
     items: [],
     failure: null,
+    checkpoint: null,
     startedAt: 1000,
     completedAt: 2000,
     ...overrides,
@@ -44,6 +46,8 @@ describe("turnFailureModel", () => {
       retryable: true,
       rawDetail: "HTTP 429 Too Many Requests",
       rawDetailTruncated: false,
+      resetAtMs: null,
+      retryAfterMs: null,
     };
 
     expect(
@@ -69,6 +73,8 @@ describe("turnFailureModel", () => {
       rawDetail:
         "Provider exited unexpectedly\n错误编号：12345678-1234-1234-1234-1234567890ab",
       rawDetailTruncated: false,
+      resetAtMs: null,
+      retryAfterMs: null,
     });
 
     expect(
@@ -100,6 +106,8 @@ describe("turnFailureModel", () => {
         retryable: false,
         rawDetail: "Authorization: Bearer [REDACTED]",
         rawDetailTruncated: true,
+        resetAtMs: null,
+        retryAfterMs: null,
       },
       {
         heading: "Pamu Turn Failure Diagnostics",

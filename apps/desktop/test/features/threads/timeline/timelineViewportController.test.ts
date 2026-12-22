@@ -33,6 +33,7 @@ function makeTurn(
     ordinal: 1,
     instanceId: null,
     provider: null,
+    modelId: null,
     prompt,
     response,
     status,
@@ -52,6 +53,7 @@ function makeTurn(
         ]
       : [],
     failure: null,
+    checkpoint: null,
     startedAt: 1000,
     completedAt: status === "completed" ? 1100 : null,
   };

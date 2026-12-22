@@ -414,10 +414,10 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
           if (failNextSaveWithEmptyError) {
             throw new Error("");
           }
-          if (patch.uiZoomPercent !== undefined) {
+          if (patch.uiZoomPercent != null) {
             sentZoomPatches.push(patch.uiZoomPercent);
           }
-          if (patch.theme !== undefined) {
+          if (patch.theme != null) {
             sentThemes.push(patch.theme);
           }
           persisted = applySettingsPatch(persisted, patch);

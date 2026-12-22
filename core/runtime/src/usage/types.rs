@@ -6,10 +6,7 @@ use pamu_provider_api::{
     USAGE_RAW_MAX_ROWS, USAGE_RAW_RETENTION_DAYS, USAGE_THREAD_RANKING_LIMIT,
 };
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use uuid::Uuid;
-
-use crate::model::CONTRACTS_FILE;
 
 /// Integer scaling factor from USD to nanodollars (`10^-9` USD).
 pub const NANODOLLARS_PER_USD: i64 = 1_000_000_000;
@@ -47,8 +44,7 @@ impl Default for UsagePolicy {
 }
 
 /// Date range selector for the Settings Usage Stats dashboard.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[ts(export_to = CONTRACTS_FILE)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 pub enum UsageDateRange {
     #[serde(rename = "today")]
     Today,
@@ -74,36 +70,26 @@ impl UsageDateRange {
 }
 
 /// Query parameters for `agent_get_usage_dashboard`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageDashboardQuery {
     #[serde(default)]
     pub date_range: UsageDateRange,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub workspace_id: Option<Uuid>,
     #[serde(default)]
-    #[ts(optional = nullable)]
     pub thread_limit: Option<u32>,
 }
 
 /// Non-overlapping five-bucket token totals plus their saturating sum.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageTokenBuckets {
-    #[ts(type = "number")]
     pub input_tokens: u64,
-    #[ts(type = "number")]
     pub output_tokens: u64,
-    #[ts(type = "number")]
     pub cache_read_tokens: u64,
-    #[ts(type = "number")]
     pub cache_write_tokens: u64,
-    #[ts(type = "number")]
     pub reasoning_tokens: u64,
-    #[ts(type = "number")]
     pub total_tokens: u64,
 }
 
@@ -165,24 +151,16 @@ impl UsageTokenBuckets {
 
 /// Three-state cost summary accumulating exact integer nanodollars and keeping known,
 /// estimated, and unknown turn counts explicitly separated.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageCostSummary {
     pub confidence: CostConfidence,
-    #[ts(type = "number")]
     pub known_cost_nanodollars: i64,
-    #[ts(type = "number")]
     pub estimated_cost_nanodollars: i64,
-    #[ts(type = "number | null")]
     pub total_priced_cost_nanodollars: Option<i64>,
-    #[ts(type = "number")]
     pub cache_savings_nanodollars: i64,
-    #[ts(type = "number")]
     pub known_cost_turns: u64,
-    #[ts(type = "number")]
     pub estimated_cost_turns: u64,
-    #[ts(type = "number")]
     pub unknown_cost_turns: u64,
 }
 
@@ -273,11 +251,9 @@ impl UsageCostSummary {
 }
 
 /// Top-level five-card summary metrics for the selected date range and optional workspace filter.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageSummary {
-    #[ts(type = "number")]
     pub total_turns: u64,
     pub active_days: u32,
     pub active_providers: u32,
@@ -285,45 +261,36 @@ pub struct UsageSummary {
     pub tokens: UsageTokenBuckets,
     pub cache_hit_rate: Option<f64>,
     pub cost: UsageCostSummary,
-    #[ts(type = "number")]
     pub duration_ms_sum: u64,
 }
 
 /// One local calendar day data point in the daily trend chart.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageDailyPoint {
     pub date: String,
-    #[ts(type = "number")]
     pub turns: u64,
     pub tokens: UsageTokenBuckets,
     pub cost: UsageCostSummary,
 }
 
 /// One day cell in the 365-day annual activity heatmap.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageHeatmapDay {
     pub date: String,
-    #[ts(type = "number")]
     pub turns: u64,
-    #[ts(type = "number")]
     pub total_tokens: u64,
     pub cost_confidence: CostConfidence,
-    #[ts(type = "number | null")]
     pub total_priced_cost_nanodollars: Option<i64>,
 }
 
 /// Aggregated usage row grouped by provider (and optional instance ID).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageProviderBreakdown {
     pub provider: String,
     pub instance_id: Option<String>,
-    #[ts(type = "number")]
     pub turns: u64,
     pub tokens: UsageTokenBuckets,
     pub cache_hit_rate: Option<f64>,
@@ -331,13 +298,11 @@ pub struct UsageProviderBreakdown {
 }
 
 /// Aggregated usage row grouped by observed model ID and provider.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageModelBreakdown {
     pub model_id: String,
     pub provider: String,
-    #[ts(type = "number")]
     pub turns: u64,
     pub tokens: UsageTokenBuckets,
     pub token_share: f64,
@@ -347,34 +312,28 @@ pub struct UsageModelBreakdown {
 
 /// Per-thread usage ranking entry (capped at `USAGE_THREAD_RANKING_LIMIT`), retaining deleted threads
 /// via `thread_title_snapshot` and `thread_deleted = true`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageThreadBreakdown {
     pub thread_id: Option<Uuid>,
     pub thread_title: Option<String>,
     pub thread_deleted: bool,
     pub provider: String,
     pub instance_id: Option<String>,
-    #[ts(type = "number")]
     pub turns: u64,
     pub tokens: UsageTokenBuckets,
     pub cost: UsageCostSummary,
-    #[ts(type = "number")]
     pub last_completed_at: i64,
 }
 
 /// Status of the remote dynamic model pricing catalog and local disk cache.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct PricingSyncStatus {
-    #[ts(type = "number | null")]
     pub synced_at_ms: Option<i64>,
     pub model_count: u32,
     pub source_url: String,
     pub using_cached_fallback: bool,
-    #[ts(type = "number | null")]
     pub cooldown_until_ms: Option<i64>,
     pub last_error: Option<String>,
 }
@@ -394,9 +353,8 @@ impl Default for PricingSyncStatus {
 }
 
 /// Complete Settings Usage Stats payload combining raw `usage_records` and `usage_daily_rollups`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageDashboardSnapshot {
     pub date_range: UsageDateRange,
     pub workspace_id: Option<Uuid>,
@@ -407,64 +365,51 @@ pub struct UsageDashboardSnapshot {
     pub models: Vec<UsageModelBreakdown>,
     pub threads: Vec<UsageThreadBreakdown>,
     pub pricing_status: PricingSyncStatus,
-    #[ts(type = "number")]
     pub raw_record_count: u64,
-    #[ts(type = "number")]
     pub rollup_row_count: u64,
 }
 
 /// Lightweight per-thread cumulative usage summary rendered inside the composer popover.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadUsageSummary {
     pub thread_id: Uuid,
-    #[ts(type = "number")]
     pub turns: u64,
     pub tokens: UsageTokenBuckets,
     pub cache_hit_rate: Option<f64>,
     pub cost: UsageCostSummary,
     pub latest_model_id: Option<String>,
-    #[ts(type = "number | null")]
     pub last_completed_at: Option<i64>,
 }
 
 /// Row counts cleared by explicit user-triggered `reset_usage_stats`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageResetResult {
-    #[ts(type = "number")]
     pub deleted_raw_records: u64,
-    #[ts(type = "number")]
     pub deleted_rollup_rows: u64,
 }
 
 pub use pamu_provider_api::QuotaWindowSlot;
 
 /// Most recent structured turn failure observed on a provider instance for Runtime Status display.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct RuntimeInstanceFailureSummary {
     pub category: FailureCategory,
     pub code: Option<String>,
     pub summary: String,
     pub error_id: Uuid,
     pub retryable: bool,
-    #[ts(type = "number | null")]
     pub reset_at_ms: Option<i64>,
-    #[ts(type = "number | null")]
     pub retry_after_ms: Option<u64>,
-    #[ts(type = "number")]
     pub occurred_at_ms: i64,
     pub thread_id: Option<Uuid>,
 }
 
 /// Runtime readiness and latest failure diagnostic card for one configured provider instance.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct ProviderRuntimeStatusItem {
     pub instance_id: String,
     pub display_name: String,
@@ -474,7 +419,6 @@ pub struct ProviderRuntimeStatusItem {
     pub unavailable_kind: Option<ProviderUnavailableKind>,
     pub status_message: Option<String>,
     pub latest_model_id: Option<String>,
-    #[ts(type = "number | null")]
     pub last_probe_at_ms: Option<i64>,
     pub last_failure: Option<RuntimeInstanceFailureSummary>,
     pub quota_windows: Vec<QuotaWindowSlot>,
@@ -482,20 +426,17 @@ pub struct ProviderRuntimeStatusItem {
 
 /// Runtime status view snapshot listing all enabled provider instances, recent failures,
 /// and pricing catalog sync status.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct RuntimeStatusSnapshot {
-    #[ts(type = "number")]
     pub generated_at_ms: i64,
     pub instances: Vec<ProviderRuntimeStatusItem>,
     pub pricing_status: PricingSyncStatus,
 }
 
 /// Throttled live event emitted over `pamu://runtime-quota-updated` when an instance's quota windows change.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct RuntimeQuotaUpdatedEvent {
     pub instance_id: String,
     pub quota_windows: Vec<QuotaWindowSlot>,

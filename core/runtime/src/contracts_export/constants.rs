@@ -83,336 +83,333 @@ fn push_string_consts(out: &mut String, entries: &[(&str, &str)]) {
     }
 }
 
+const CORE_STORAGE_AND_TERMINAL_CONSTS: &[(&str, u128)] = &[
+    ("CURRENT_SETTINGS_VERSION", CURRENT_SETTINGS_VERSION as u128),
+    ("DEFAULT_UI_ZOOM_PERCENT", DEFAULT_UI_ZOOM_PERCENT as u128),
+    ("MIN_UI_ZOOM_PERCENT", MIN_UI_ZOOM_PERCENT as u128),
+    ("MAX_UI_ZOOM_PERCENT", MAX_UI_ZOOM_PERCENT as u128),
+    ("DEFAULT_UI_FONT_SIZE", DEFAULT_UI_FONT_SIZE as u128),
+    ("MIN_UI_FONT_SIZE", MIN_UI_FONT_SIZE as u128),
+    ("MAX_UI_FONT_SIZE", MAX_UI_FONT_SIZE as u128),
+    ("DEFAULT_CODE_FONT_SIZE", DEFAULT_CODE_FONT_SIZE as u128),
+    ("MIN_CODE_FONT_SIZE", MIN_CODE_FONT_SIZE as u128),
+    ("MAX_CODE_FONT_SIZE", MAX_CODE_FONT_SIZE as u128),
+    ("MAX_DISABLED_USER_SKILLS", MAX_DISABLED_USER_SKILLS as u128),
+    (
+        "MAX_EXTERNAL_EDITOR_CHARS",
+        MAX_EXTERNAL_EDITOR_CHARS as u128,
+    ),
+    ("MAX_PROVIDER_INSTANCES", MAX_PROVIDER_INSTANCES as u128),
+    ("MAX_SUBAGENT_TRACE_ITEMS", MAX_SUBAGENT_TRACE_ITEMS as u128),
+    (
+        "MAX_SUBAGENT_TRACE_ITEM_BYTES",
+        MAX_SUBAGENT_TRACE_ITEM_BYTES as u128,
+    ),
+    (
+        "MAX_SUBAGENT_TRACE_TOTAL_BYTES",
+        MAX_SUBAGENT_TRACE_TOTAL_BYTES as u128,
+    ),
+    ("MAX_OPEN_SUBAGENT_TABS", MAX_OPEN_SUBAGENT_TABS as u128),
+    ("MAX_CONNECTION_NOTICES", MAX_CONNECTION_NOTICES as u128),
+    ("MAX_THREAD_TITLE_CHARS", MAX_THREAD_TITLE_CHARS as u128),
+    (
+        "AUTO_THREAD_TITLE_MAX_CHARS",
+        AUTO_THREAD_TITLE_MAX_CHARS as u128,
+    ),
+    ("HISTORY_PAGE_MAX_TURNS", HISTORY_PAGE_MAX_TURNS as u128),
+    ("HISTORY_PAGE_MAX_BYTES", HISTORY_PAGE_MAX_BYTES as u128),
+    ("SEARCH_MAX_QUERY_CHARS", SEARCH_MAX_QUERY_CHARS as u128),
+    ("SEARCH_FTS_MIN_CHARS", SEARCH_FTS_MIN_CHARS as u128),
+    ("SEARCH_MAX_RESULTS", SEARCH_MAX_RESULTS as u128),
+    ("SEARCH_SNIPPET_MAX_CHARS", SEARCH_SNIPPET_MAX_CHARS as u128),
+    ("MAX_TURN_ATTACHMENTS", MAX_TURN_ATTACHMENTS as u128),
+    (
+        "MAX_TURN_ATTACHMENTS_TOTAL_BYTES",
+        MAX_TURN_ATTACHMENTS_TOTAL_BYTES as u128,
+    ),
+    (
+        "OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES",
+        OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES as u128,
+    ),
+    ("COMPOSER_DRAFT_MAX_BYTES", COMPOSER_DRAFT_MAX_BYTES as u128),
+    ("MAX_COMPOSER_DRAFTS", MAX_COMPOSER_DRAFTS as u128),
+    (
+        "MAX_STAGING_CONCURRENCY_PER_SCOPE",
+        MAX_STAGING_CONCURRENCY_PER_SCOPE as u128,
+    ),
+    (
+        "MAX_TERMINALS_PER_EXECUTION_ROOT",
+        MAX_TERMINALS_PER_EXECUTION_ROOT as u128,
+    ),
+    (
+        "MAX_ACTIVE_TERMINALS_GLOBAL",
+        MAX_ACTIVE_TERMINALS_GLOBAL as u128,
+    ),
+    (
+        "TERMINAL_SCROLLBACK_MAX_LINES",
+        TERMINAL_SCROLLBACK_MAX_LINES as u128,
+    ),
+    (
+        "TERMINAL_SCROLLBACK_MAX_BYTES",
+        TERMINAL_SCROLLBACK_MAX_BYTES as u128,
+    ),
+    (
+        "TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES",
+        TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES as u128,
+    ),
+    (
+        "TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES",
+        TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES as u128,
+    ),
+    ("TERMINAL_MAX_WRITE_BYTES", TERMINAL_MAX_WRITE_BYTES as u128),
+    ("MAX_TERMINAL_SHELL_CHARS", MAX_TERMINAL_SHELL_CHARS as u128),
+    ("TERMINAL_DEFAULT_COLS", TERMINAL_DEFAULT_COLS as u128),
+    ("TERMINAL_DEFAULT_ROWS", TERMINAL_DEFAULT_ROWS as u128),
+    ("TERMINAL_MIN_COLS", TERMINAL_MIN_COLS as u128),
+    ("TERMINAL_MIN_ROWS", TERMINAL_MIN_ROWS as u128),
+    (
+        "WORKSPACE_DIR_MAX_ENTRIES",
+        WORKSPACE_DIR_MAX_ENTRIES as u128,
+    ),
+    (
+        "WORKSPACE_PREVIEW_MAX_BYTES",
+        WORKSPACE_PREVIEW_MAX_BYTES as u128,
+    ),
+    ("MAX_WATCHED_DIRS", MAX_WATCHED_DIRS as u128),
+    (
+        "WORKTREE_CREATE_TIMEOUT_SECS",
+        WORKTREE_CREATE_TIMEOUT_SECS as u128,
+    ),
+    (
+        "MAX_PREVIOUS_WORKTREE_DIRS",
+        MAX_PREVIOUS_WORKTREE_DIRS as u128,
+    ),
+    (
+        "MAX_WORKTREE_DIRECTORY_CHARS",
+        MAX_WORKTREE_DIRECTORY_CHARS as u128,
+    ),
+    (
+        "CHECKPOINT_BASELINE_TIMEOUT_MS",
+        CHECKPOINT_BASELINE_TIMEOUT_MS as u128,
+    ),
+    (
+        "CHECKPOINT_GIT_OP_TIMEOUT_MS",
+        CHECKPOINT_GIT_OP_TIMEOUT_MS as u128,
+    ),
+    (
+        "MAX_CHECKPOINTS_PER_THREAD",
+        MAX_CHECKPOINTS_PER_THREAD as u128,
+    ),
+    (
+        "MAX_CHECKPOINT_FILES_SUMMARY",
+        MAX_CHECKPOINT_FILES_SUMMARY as u128,
+    ),
+    (
+        "CHECKPOINT_DIFF_MAX_BYTES",
+        CHECKPOINT_DIFF_MAX_BYTES as u128,
+    ),
+];
+
+const CORE_GIT_AND_HOST_CONSTS: &[(&str, u128)] = &[
+    ("GIT_PUSH_TIMEOUT_MS", GIT_PUSH_TIMEOUT_MS as u128),
+    (
+        "GIT_PUSH_MAX_OUTPUT_BYTES",
+        GIT_PUSH_MAX_OUTPUT_BYTES as u128,
+    ),
+    (
+        "GIT_PUSH_PREVIEW_MAX_COMMITS",
+        GIT_PUSH_PREVIEW_MAX_COMMITS as u128,
+    ),
+    ("GH_CLI_TIMEOUT_MS", GH_CLI_TIMEOUT_MS as u128),
+    ("GH_CLI_MAX_CONCURRENCY", GH_CLI_MAX_CONCURRENCY as u128),
+    ("PR_CACHE_MAX_ENTRIES", PR_CACHE_MAX_ENTRIES as u128),
+    ("PR_CACHE_TTL_MS", PR_CACHE_TTL_MS as u128),
+    (
+        "DIAGNOSTIC_BUNDLE_MAX_BYTES",
+        DIAGNOSTIC_BUNDLE_MAX_BYTES as u128,
+    ),
+    (
+        "AUTO_UPDATE_STARTUP_DELAY_MS",
+        AUTO_UPDATE_STARTUP_DELAY_MS as u128,
+    ),
+    (
+        "AUTO_UPDATE_CHECK_INTERVAL_MS",
+        AUTO_UPDATE_CHECK_INTERVAL_MS as u128,
+    ),
+];
+
+const SESSION_OPS_AND_EXT_CONSTS: &[(&str, u128)] = &[
+    (
+        "CONTEXT_HANDOFF_MAX_TOKENS",
+        CONTEXT_HANDOFF_MAX_TOKENS as u128,
+    ),
+    (
+        "CONTEXT_HANDOFF_MAX_BYTES",
+        CONTEXT_HANDOFF_MAX_BYTES as u128,
+    ),
+    (
+        "CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW",
+        CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW as u128,
+    ),
+    (
+        "CONTEXT_HANDOFF_MIN_RESERVE_TOKENS",
+        CONTEXT_HANDOFF_MIN_RESERVE_TOKENS as u128,
+    ),
+    (
+        "CONTEXT_HANDOFF_RESERVE_PERCENT",
+        CONTEXT_HANDOFF_RESERVE_PERCENT as u128,
+    ),
+    (
+        "CONTEXT_HANDOFF_MAX_MESSAGE_BYTES",
+        CONTEXT_HANDOFF_MAX_MESSAGE_BYTES as u128,
+    ),
+    (
+        "CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES",
+        CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES as u128,
+    ),
+    (
+        "NATIVE_SESSION_SCAN_PAGE_SIZE",
+        NATIVE_SESSION_SCAN_PAGE_SIZE as u128,
+    ),
+    (
+        "NATIVE_SESSION_SCAN_MAX_TOTAL",
+        NATIVE_SESSION_SCAN_MAX_TOTAL as u128,
+    ),
+    (
+        "NATIVE_SESSION_META_MAX_LINES",
+        NATIVE_SESSION_META_MAX_LINES as u128,
+    ),
+    (
+        "NATIVE_SESSION_META_MAX_BYTES",
+        NATIVE_SESSION_META_MAX_BYTES as u128,
+    ),
+    (
+        "NATIVE_SESSION_FILE_TIMEOUT_MS",
+        NATIVE_SESSION_FILE_TIMEOUT_MS as u128,
+    ),
+    (
+        "NATIVE_SESSION_SCAN_TIMEOUT_MS",
+        NATIVE_SESSION_SCAN_TIMEOUT_MS as u128,
+    ),
+    (
+        "NATIVE_SESSION_IMPORT_MAX_TURNS",
+        NATIVE_SESSION_IMPORT_MAX_TURNS as u128,
+    ),
+    (
+        "NATIVE_SESSION_IMPORT_MAX_BYTES",
+        NATIVE_SESSION_IMPORT_MAX_BYTES as u128,
+    ),
+    (
+        "CONTEXT_COMPACTION_TIMEOUT_MS",
+        CONTEXT_COMPACTION_TIMEOUT_MS as u128,
+    ),
+    (
+        "CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS",
+        CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS as u128,
+    ),
+    (
+        "MAX_QUEUED_COMPACTIONS_PER_THREAD",
+        MAX_QUEUED_COMPACTIONS_PER_THREAD as u128,
+    ),
+    (
+        "THREAD_FORK_NATIVE_TIMEOUT_MS",
+        THREAD_FORK_NATIVE_TIMEOUT_MS as u128,
+    ),
+    ("ACP_REGISTRY_MAX_BYTES", ACP_REGISTRY_MAX_BYTES as u128),
+    ("ACP_REGISTRY_MAX_AGENTS", ACP_REGISTRY_MAX_AGENTS as u128),
+    (
+        "ACP_REGISTRY_FETCH_TIMEOUT_MS",
+        ACP_REGISTRY_FETCH_TIMEOUT_MS as u128,
+    ),
+    ("MARKETPLACE_CACHE_TTL_MS", MARKETPLACE_CACHE_TTL_MS as u128),
+    (
+        "MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS",
+        MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS as u128,
+    ),
+    (
+        "MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS",
+        MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS as u128,
+    ),
+    (
+        "MARKETPLACE_PROBE_MAX_CONCURRENCY",
+        MARKETPLACE_PROBE_MAX_CONCURRENCY as u128,
+    ),
+    (
+        "MAX_USER_EXTERNAL_MCP_SERVERS",
+        MAX_USER_EXTERNAL_MCP_SERVERS as u128,
+    ),
+    (
+        "MAX_WORKSPACE_EXTERNAL_MCP_SERVERS",
+        MAX_WORKSPACE_EXTERNAL_MCP_SERVERS as u128,
+    ),
+    (
+        "MAX_WORKSPACE_EXTENSION_TRUST_RECORDS",
+        MAX_WORKSPACE_EXTENSION_TRUST_RECORDS as u128,
+    ),
+    (
+        "MAX_WORKSPACE_PROJECT_RULES",
+        MAX_WORKSPACE_PROJECT_RULES as u128,
+    ),
+    (
+        "MAX_PROJECT_RULE_PREVIEW_BYTES",
+        MAX_PROJECT_RULE_PREVIEW_BYTES as u128,
+    ),
+    ("MAX_WORKSPACE_SKILLS", MAX_WORKSPACE_SKILLS as u128),
+    (
+        "MAX_SKILL_DESCRIPTION_CHARS",
+        MAX_SKILL_DESCRIPTION_CHARS as u128,
+    ),
+    (
+        "EXTERNAL_MCP_STDERR_MAX_BYTES",
+        EXTERNAL_MCP_STDERR_MAX_BYTES as u128,
+    ),
+    (
+        "EXTERNAL_MCP_PROBE_TIMEOUT_MS",
+        EXTERNAL_MCP_PROBE_TIMEOUT_MS as u128,
+    ),
+    (
+        "EXTERNAL_MCP_PING_TIMEOUT_MS",
+        EXTERNAL_MCP_PING_TIMEOUT_MS as u128,
+    ),
+    (
+        "EXTERNAL_MCP_PROBE_MAX_CONCURRENCY",
+        EXTERNAL_MCP_PROBE_MAX_CONCURRENCY as u128,
+    ),
+    ("USAGE_RAW_RETENTION_DAYS", USAGE_RAW_RETENTION_DAYS as u128),
+    ("USAGE_RAW_MAX_ROWS", USAGE_RAW_MAX_ROWS as u128),
+    (
+        "USAGE_THREAD_RANKING_LIMIT",
+        USAGE_THREAD_RANKING_LIMIT as u128,
+    ),
+    (
+        "PRICING_CATALOG_MAX_BYTES",
+        PRICING_CATALOG_MAX_BYTES as u128,
+    ),
+    ("PRICING_CATALOG_TTL_SECS", PRICING_CATALOG_TTL_SECS as u128),
+    (
+        "PRICING_SYNC_COOLDOWN_SECS",
+        PRICING_SYNC_COOLDOWN_SECS as u128,
+    ),
+    (
+        "PRICING_FETCH_TIMEOUT_SECS",
+        PRICING_FETCH_TIMEOUT_SECS as u128,
+    ),
+];
+
 /// Emits core storage, terminal, workspace, worktree, checkpoint, Git/PR, and host numeric constants.
 fn push_core_number_consts(out: &mut String) {
-    push_number_consts(
-        out,
-        &[
-            ("CURRENT_SETTINGS_VERSION", CURRENT_SETTINGS_VERSION as u128),
-            ("DEFAULT_UI_ZOOM_PERCENT", DEFAULT_UI_ZOOM_PERCENT as u128),
-            ("MIN_UI_ZOOM_PERCENT", MIN_UI_ZOOM_PERCENT as u128),
-            ("MAX_UI_ZOOM_PERCENT", MAX_UI_ZOOM_PERCENT as u128),
-            ("DEFAULT_UI_FONT_SIZE", DEFAULT_UI_FONT_SIZE as u128),
-            ("MIN_UI_FONT_SIZE", MIN_UI_FONT_SIZE as u128),
-            ("MAX_UI_FONT_SIZE", MAX_UI_FONT_SIZE as u128),
-            ("DEFAULT_CODE_FONT_SIZE", DEFAULT_CODE_FONT_SIZE as u128),
-            ("MIN_CODE_FONT_SIZE", MIN_CODE_FONT_SIZE as u128),
-            ("MAX_CODE_FONT_SIZE", MAX_CODE_FONT_SIZE as u128),
-            ("MAX_DISABLED_USER_SKILLS", MAX_DISABLED_USER_SKILLS as u128),
-            (
-                "MAX_EXTERNAL_EDITOR_CHARS",
-                MAX_EXTERNAL_EDITOR_CHARS as u128,
-            ),
-            ("MAX_PROVIDER_INSTANCES", MAX_PROVIDER_INSTANCES as u128),
-            ("MAX_SUBAGENT_TRACE_ITEMS", MAX_SUBAGENT_TRACE_ITEMS as u128),
-            (
-                "MAX_SUBAGENT_TRACE_ITEM_BYTES",
-                MAX_SUBAGENT_TRACE_ITEM_BYTES as u128,
-            ),
-            (
-                "MAX_SUBAGENT_TRACE_TOTAL_BYTES",
-                MAX_SUBAGENT_TRACE_TOTAL_BYTES as u128,
-            ),
-            ("MAX_OPEN_SUBAGENT_TABS", MAX_OPEN_SUBAGENT_TABS as u128),
-            ("MAX_CONNECTION_NOTICES", MAX_CONNECTION_NOTICES as u128),
-            ("MAX_THREAD_TITLE_CHARS", MAX_THREAD_TITLE_CHARS as u128),
-            (
-                "AUTO_THREAD_TITLE_MAX_CHARS",
-                AUTO_THREAD_TITLE_MAX_CHARS as u128,
-            ),
-            ("HISTORY_PAGE_MAX_TURNS", HISTORY_PAGE_MAX_TURNS as u128),
-            ("HISTORY_PAGE_MAX_BYTES", HISTORY_PAGE_MAX_BYTES as u128),
-            ("SEARCH_MAX_QUERY_CHARS", SEARCH_MAX_QUERY_CHARS as u128),
-            ("SEARCH_FTS_MIN_CHARS", SEARCH_FTS_MIN_CHARS as u128),
-            ("SEARCH_MAX_RESULTS", SEARCH_MAX_RESULTS as u128),
-            ("SEARCH_SNIPPET_MAX_CHARS", SEARCH_SNIPPET_MAX_CHARS as u128),
-            ("MAX_TURN_ATTACHMENTS", MAX_TURN_ATTACHMENTS as u128),
-            (
-                "MAX_TURN_ATTACHMENTS_TOTAL_BYTES",
-                MAX_TURN_ATTACHMENTS_TOTAL_BYTES as u128,
-            ),
-            (
-                "OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES",
-                OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES as u128,
-            ),
-            ("COMPOSER_DRAFT_MAX_BYTES", COMPOSER_DRAFT_MAX_BYTES as u128),
-            ("MAX_COMPOSER_DRAFTS", MAX_COMPOSER_DRAFTS as u128),
-            (
-                "MAX_STAGING_CONCURRENCY_PER_SCOPE",
-                MAX_STAGING_CONCURRENCY_PER_SCOPE as u128,
-            ),
-            (
-                "MAX_TERMINALS_PER_EXECUTION_ROOT",
-                MAX_TERMINALS_PER_EXECUTION_ROOT as u128,
-            ),
-            (
-                "MAX_ACTIVE_TERMINALS_GLOBAL",
-                MAX_ACTIVE_TERMINALS_GLOBAL as u128,
-            ),
-            (
-                "TERMINAL_SCROLLBACK_MAX_LINES",
-                TERMINAL_SCROLLBACK_MAX_LINES as u128,
-            ),
-            (
-                "TERMINAL_SCROLLBACK_MAX_BYTES",
-                TERMINAL_SCROLLBACK_MAX_BYTES as u128,
-            ),
-            (
-                "TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES",
-                TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES as u128,
-            ),
-            (
-                "TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES",
-                TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES as u128,
-            ),
-            ("TERMINAL_MAX_WRITE_BYTES", TERMINAL_MAX_WRITE_BYTES as u128),
-            ("MAX_TERMINAL_SHELL_CHARS", MAX_TERMINAL_SHELL_CHARS as u128),
-            ("TERMINAL_DEFAULT_COLS", TERMINAL_DEFAULT_COLS as u128),
-            ("TERMINAL_DEFAULT_ROWS", TERMINAL_DEFAULT_ROWS as u128),
-            ("TERMINAL_MIN_COLS", TERMINAL_MIN_COLS as u128),
-            ("TERMINAL_MIN_ROWS", TERMINAL_MIN_ROWS as u128),
-            (
-                "WORKSPACE_DIR_MAX_ENTRIES",
-                WORKSPACE_DIR_MAX_ENTRIES as u128,
-            ),
-            (
-                "WORKSPACE_PREVIEW_MAX_BYTES",
-                WORKSPACE_PREVIEW_MAX_BYTES as u128,
-            ),
-            ("MAX_WATCHED_DIRS", MAX_WATCHED_DIRS as u128),
-            (
-                "WORKTREE_CREATE_TIMEOUT_SECS",
-                WORKTREE_CREATE_TIMEOUT_SECS as u128,
-            ),
-            (
-                "MAX_PREVIOUS_WORKTREE_DIRS",
-                MAX_PREVIOUS_WORKTREE_DIRS as u128,
-            ),
-            (
-                "MAX_WORKTREE_DIRECTORY_CHARS",
-                MAX_WORKTREE_DIRECTORY_CHARS as u128,
-            ),
-            (
-                "CHECKPOINT_BASELINE_TIMEOUT_MS",
-                CHECKPOINT_BASELINE_TIMEOUT_MS as u128,
-            ),
-            (
-                "CHECKPOINT_GIT_OP_TIMEOUT_MS",
-                CHECKPOINT_GIT_OP_TIMEOUT_MS as u128,
-            ),
-            (
-                "MAX_CHECKPOINTS_PER_THREAD",
-                MAX_CHECKPOINTS_PER_THREAD as u128,
-            ),
-            (
-                "MAX_CHECKPOINT_FILES_SUMMARY",
-                MAX_CHECKPOINT_FILES_SUMMARY as u128,
-            ),
-            (
-                "CHECKPOINT_DIFF_MAX_BYTES",
-                CHECKPOINT_DIFF_MAX_BYTES as u128,
-            ),
-        ],
-    );
+    push_number_consts(out, CORE_STORAGE_AND_TERMINAL_CONSTS);
     push_string_const(
         out,
         "CHECKPOINT_DIFF_TRUNCATED_MARKER",
         CHECKPOINT_DIFF_TRUNCATED_MARKER,
     );
-    push_number_consts(
-        out,
-        &[
-            ("GIT_PUSH_TIMEOUT_MS", GIT_PUSH_TIMEOUT_MS as u128),
-            (
-                "GIT_PUSH_MAX_OUTPUT_BYTES",
-                GIT_PUSH_MAX_OUTPUT_BYTES as u128,
-            ),
-            (
-                "GIT_PUSH_PREVIEW_MAX_COMMITS",
-                GIT_PUSH_PREVIEW_MAX_COMMITS as u128,
-            ),
-            ("GH_CLI_TIMEOUT_MS", GH_CLI_TIMEOUT_MS as u128),
-            ("GH_CLI_MAX_CONCURRENCY", GH_CLI_MAX_CONCURRENCY as u128),
-            ("PR_CACHE_MAX_ENTRIES", PR_CACHE_MAX_ENTRIES as u128),
-            ("PR_CACHE_TTL_MS", PR_CACHE_TTL_MS as u128),
-            (
-                "DIAGNOSTIC_BUNDLE_MAX_BYTES",
-                DIAGNOSTIC_BUNDLE_MAX_BYTES as u128,
-            ),
-            (
-                "AUTO_UPDATE_STARTUP_DELAY_MS",
-                AUTO_UPDATE_STARTUP_DELAY_MS as u128,
-            ),
-            (
-                "AUTO_UPDATE_CHECK_INTERVAL_MS",
-                AUTO_UPDATE_CHECK_INTERVAL_MS as u128,
-            ),
-        ],
-    );
+    push_number_consts(out, CORE_GIT_AND_HOST_CONSTS);
 }
 
-/// Emits native session operation upper-bound constants (ADR 0014).
+/// Emits native session operation, marketplace, extension, and usage upper-bound constants.
 fn push_session_ops_number_consts(out: &mut String) {
-    push_number_consts(
-        out,
-        &[
-            (
-                "CONTEXT_HANDOFF_MAX_TOKENS",
-                CONTEXT_HANDOFF_MAX_TOKENS as u128,
-            ),
-            (
-                "CONTEXT_HANDOFF_MAX_BYTES",
-                CONTEXT_HANDOFF_MAX_BYTES as u128,
-            ),
-            (
-                "CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW",
-                CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW as u128,
-            ),
-            (
-                "CONTEXT_HANDOFF_MIN_RESERVE_TOKENS",
-                CONTEXT_HANDOFF_MIN_RESERVE_TOKENS as u128,
-            ),
-            (
-                "CONTEXT_HANDOFF_RESERVE_PERCENT",
-                CONTEXT_HANDOFF_RESERVE_PERCENT as u128,
-            ),
-            (
-                "CONTEXT_HANDOFF_MAX_MESSAGE_BYTES",
-                CONTEXT_HANDOFF_MAX_MESSAGE_BYTES as u128,
-            ),
-            (
-                "CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES",
-                CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES as u128,
-            ),
-            (
-                "NATIVE_SESSION_SCAN_PAGE_SIZE",
-                NATIVE_SESSION_SCAN_PAGE_SIZE as u128,
-            ),
-            (
-                "NATIVE_SESSION_SCAN_MAX_TOTAL",
-                NATIVE_SESSION_SCAN_MAX_TOTAL as u128,
-            ),
-            (
-                "NATIVE_SESSION_META_MAX_LINES",
-                NATIVE_SESSION_META_MAX_LINES as u128,
-            ),
-            (
-                "NATIVE_SESSION_META_MAX_BYTES",
-                NATIVE_SESSION_META_MAX_BYTES as u128,
-            ),
-            (
-                "NATIVE_SESSION_FILE_TIMEOUT_MS",
-                NATIVE_SESSION_FILE_TIMEOUT_MS as u128,
-            ),
-            (
-                "NATIVE_SESSION_SCAN_TIMEOUT_MS",
-                NATIVE_SESSION_SCAN_TIMEOUT_MS as u128,
-            ),
-            (
-                "NATIVE_SESSION_IMPORT_MAX_TURNS",
-                NATIVE_SESSION_IMPORT_MAX_TURNS as u128,
-            ),
-            (
-                "NATIVE_SESSION_IMPORT_MAX_BYTES",
-                NATIVE_SESSION_IMPORT_MAX_BYTES as u128,
-            ),
-            (
-                "CONTEXT_COMPACTION_TIMEOUT_MS",
-                CONTEXT_COMPACTION_TIMEOUT_MS as u128,
-            ),
-            (
-                "CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS",
-                CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS as u128,
-            ),
-            (
-                "MAX_QUEUED_COMPACTIONS_PER_THREAD",
-                MAX_QUEUED_COMPACTIONS_PER_THREAD as u128,
-            ),
-            (
-                "THREAD_FORK_NATIVE_TIMEOUT_MS",
-                THREAD_FORK_NATIVE_TIMEOUT_MS as u128,
-            ),
-            ("ACP_REGISTRY_MAX_BYTES", ACP_REGISTRY_MAX_BYTES as u128),
-            ("ACP_REGISTRY_MAX_AGENTS", ACP_REGISTRY_MAX_AGENTS as u128),
-            (
-                "ACP_REGISTRY_FETCH_TIMEOUT_MS",
-                ACP_REGISTRY_FETCH_TIMEOUT_MS as u128,
-            ),
-            ("MARKETPLACE_CACHE_TTL_MS", MARKETPLACE_CACHE_TTL_MS as u128),
-            (
-                "MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS",
-                MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS as u128,
-            ),
-            (
-                "MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS",
-                MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS as u128,
-            ),
-            (
-                "MARKETPLACE_PROBE_MAX_CONCURRENCY",
-                MARKETPLACE_PROBE_MAX_CONCURRENCY as u128,
-            ),
-            (
-                "MAX_USER_EXTERNAL_MCP_SERVERS",
-                MAX_USER_EXTERNAL_MCP_SERVERS as u128,
-            ),
-            (
-                "MAX_WORKSPACE_EXTERNAL_MCP_SERVERS",
-                MAX_WORKSPACE_EXTERNAL_MCP_SERVERS as u128,
-            ),
-            (
-                "MAX_WORKSPACE_EXTENSION_TRUST_RECORDS",
-                MAX_WORKSPACE_EXTENSION_TRUST_RECORDS as u128,
-            ),
-            (
-                "MAX_WORKSPACE_PROJECT_RULES",
-                MAX_WORKSPACE_PROJECT_RULES as u128,
-            ),
-            (
-                "MAX_PROJECT_RULE_PREVIEW_BYTES",
-                MAX_PROJECT_RULE_PREVIEW_BYTES as u128,
-            ),
-            ("MAX_WORKSPACE_SKILLS", MAX_WORKSPACE_SKILLS as u128),
-            (
-                "MAX_SKILL_DESCRIPTION_CHARS",
-                MAX_SKILL_DESCRIPTION_CHARS as u128,
-            ),
-            (
-                "EXTERNAL_MCP_STDERR_MAX_BYTES",
-                EXTERNAL_MCP_STDERR_MAX_BYTES as u128,
-            ),
-            (
-                "EXTERNAL_MCP_PROBE_TIMEOUT_MS",
-                EXTERNAL_MCP_PROBE_TIMEOUT_MS as u128,
-            ),
-            (
-                "EXTERNAL_MCP_PING_TIMEOUT_MS",
-                EXTERNAL_MCP_PING_TIMEOUT_MS as u128,
-            ),
-            (
-                "EXTERNAL_MCP_PROBE_MAX_CONCURRENCY",
-                EXTERNAL_MCP_PROBE_MAX_CONCURRENCY as u128,
-            ),
-            ("USAGE_RAW_RETENTION_DAYS", USAGE_RAW_RETENTION_DAYS as u128),
-            ("USAGE_RAW_MAX_ROWS", USAGE_RAW_MAX_ROWS as u128),
-            (
-                "USAGE_THREAD_RANKING_LIMIT",
-                USAGE_THREAD_RANKING_LIMIT as u128,
-            ),
-            (
-                "PRICING_CATALOG_MAX_BYTES",
-                PRICING_CATALOG_MAX_BYTES as u128,
-            ),
-            ("PRICING_CATALOG_TTL_SECS", PRICING_CATALOG_TTL_SECS as u128),
-            (
-                "PRICING_SYNC_COOLDOWN_SECS",
-                PRICING_SYNC_COOLDOWN_SECS as u128,
-            ),
-            (
-                "PRICING_FETCH_TIMEOUT_SECS",
-                PRICING_FETCH_TIMEOUT_SECS as u128,
-            ),
-        ],
-    );
+    push_number_consts(out, SESSION_OPS_AND_EXT_CONSTS);
 }
 
 /// Emits shared interruption reasons and desktop IPC event channel names.
@@ -516,9 +513,9 @@ fn push_provider_baselines(out: &mut String) {
 
 /// Renders `packages/contracts/constants.ts` from Rust single-source capacity bounds,
 /// provider baseline defaults, interruption reasons, and IPC event channel names.
-pub(super) fn render_constants_ts() -> String {
+pub fn render_constants_ts() -> String {
     let mut out = String::from(
-        "// This file was generated from Rust single-source constants. Do not edit this file manually.\n\nimport type {\n  ProviderAccentColor,\n  ProviderCapabilities,\n  ProviderDriverKind,\n} from \"./provider\";\n\n",
+        "// This file was generated from Rust single-source constants. Do not edit this file manually.\n\nimport type {\n  ProviderAccentColor,\n  ProviderCapabilities,\n  ProviderDriverKind,\n} from \"./bindings\";\n\n",
     );
     push_core_number_consts(&mut out);
     push_session_ops_number_consts(&mut out);
