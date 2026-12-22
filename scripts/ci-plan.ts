@@ -3,7 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const FRONTEND_CI_TARGETS = [
+export interface CiJobPlan {
+  baseSha: string;
+  workflowLint: boolean;
+  docs: boolean;
+  frontend: boolean;
+  desktopBuild: boolean;
+  rustLint: boolean;
+  rustTest: boolean;
+}
+
+export const FRONTEND_CI_TARGETS: readonly string[] = [
   "workspace:lint",
   "workspace:ast-grep-test",
   "workspace:ast-grep-scan",
@@ -19,7 +29,7 @@ export const FRONTEND_CI_TARGETS = [
   "workspace:scripts-test",
 ];
 
-const CORE_FRONTEND_TASKS = [
+const CORE_FRONTEND_TASKS: readonly string[] = [
   "workspace:ast-grep-test",
   "workspace:ast-grep-scan",
   "workspace:ast-grep",
@@ -34,7 +44,7 @@ const CORE_FRONTEND_TASKS = [
   "desktop:test",
 ];
 
-const RUST_LINT_TASKS = [
+const RUST_LINT_TASKS: readonly string[] = [
   "workspace:rust-fmt",
   "workspace:cargo-deny",
   "workspace:cargo-shear",
@@ -43,8 +53,11 @@ const RUST_LINT_TASKS = [
   "workspace:rust-clippy",
 ];
 
-const RUST_TEST_TASKS = ["workspace:rust-test", "workspace:contracts-check"];
-const WORKFLOW_LINT_TASKS = [
+const RUST_TEST_TASKS: readonly string[] = [
+  "workspace:rust-test",
+  "workspace:contracts-check",
+];
+const WORKFLOW_LINT_TASKS: readonly string[] = [
   "workspace:actionlint",
   "workspace:zizmor",
   "workspace:workflow-lint",
@@ -52,23 +65,28 @@ const WORKFLOW_LINT_TASKS = [
   "workspace:pwsh-lint",
   "workspace:script-lint",
 ];
-const DOCS_TASKS = [
+const DOCS_TASKS: readonly string[] = [
   "workspace:docs-test",
   "workspace:docs-links",
   "workspace:repo-invariants-docs",
 ];
 
 // Returns true when a POSIX path belongs solely to documentation or release changelog config.
-const isDocsOnlyFile = (filePath) =>
+const isDocsOnlyFile = (filePath: string): boolean =>
   filePath.startsWith("docs/") ||
   filePath.endsWith(".md") ||
   filePath === ".config/cliff.toml";
 
 // Maps Moon affected task IDs and changed files to CI job flags with fail-safe base_sha clearing.
-export function planCiJobs(affectedTaskIds, changedFiles, resolvedBaseSha) {
+export function planCiJobs(
+  affectedTaskIds: readonly string[],
+  changedFiles: readonly string[],
+  resolvedBaseSha: string | undefined,
+): CiJobPlan {
   const tasks = new Set(affectedTaskIds);
   const changed = changedFiles.map((line) => line.trim()).filter(Boolean);
-  const hasAny = (list) => list.some((task) => tasks.has(task));
+  const hasAny = (list: readonly string[]): boolean =>
+    list.some((task) => tasks.has(task));
   const allDocsOnly = changed.length > 0 && changed.every(isDocsOnlyFile);
 
   const workflowLint = hasAny(WORKFLOW_LINT_TASKS);
@@ -115,13 +133,18 @@ export function planCiJobs(affectedTaskIds, changedFiles, resolvedBaseSha) {
   };
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 const selfPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
   const isFallback = process.argv.includes("--fallback");
-  const taskIds = isFallback
-    ? []
-    : Object.keys(JSON.parse(fs.readFileSync(0, "utf8")).tasks ?? {});
-  const plan = isFallback
+  const rawParsed: unknown = isFallback
+    ? null
+    : JSON.parse(fs.readFileSync(0, "utf8"));
+  const tasksField = isRecord(rawParsed) ? rawParsed.tasks : undefined;
+  const taskIds = isRecord(tasksField) ? Object.keys(tasksField) : [];
+  const plan: CiJobPlan = isFallback
     ? {
         baseSha: "",
         workflowLint: true,

@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { FRONTEND_CI_TARGETS, planCiJobs } from "#scripts/ci-plan.mjs";
+import { FRONTEND_CI_TARGETS, planCiJobs } from "#scripts/ci-plan.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
@@ -140,7 +140,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(ciWorkflow).toContain(
       'moon ci --downstream none --base "$BASE_SHA"',
     );
-    expect(ciWorkflow).toContain("node scripts/ci-plan.mjs");
+    expect(ciWorkflow).toContain("node scripts/ci-plan.ts");
     expect(ciWorkflow).toContain("needs.plan.outputs.frontend_targets");
     expect(FRONTEND_CI_TARGETS.length).toBeGreaterThan(0);
 
@@ -203,8 +203,8 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       queryMoonAffected(["apps/desktop/test/foo.test.ts"]),
       queryMoonAffected([".github/workflows/ci.yml"]),
       queryMoonAffected(["knip.json"]),
-      queryMoonAffected(["scripts/release/ci/build-macos-release.sh"]),
-      queryMoonAffected(["scripts/release/ci/build-windows-release.ps1"]),
+      queryMoonAffected(["scripts/release/build-macos-release.sh"]),
+      queryMoonAffected(["scripts/release/build-windows-release.ps1"]),
       queryMoonAffected(["apps/desktop/public/icon.png"], { CI: "true" }),
       queryMoonAffected(["docs/README.md"], { CI: "true" }),
       queryMoonAffected([
@@ -301,7 +301,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(shellAffected.tasks).toContain("workspace:script-lint");
     const shellPlan = planCiJobs(
       shellAffected.tasks,
-      ["scripts/release/ci/build-macos-release.sh"],
+      ["scripts/release/build-macos-release.sh"],
       "deadbeef",
     );
     expect(shellPlan.workflowLint).toBe(true);
@@ -312,7 +312,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(pwshAffected.tasks).toContain("workspace:script-lint");
     const pwshPlan = planCiJobs(
       pwshAffected.tasks,
-      ["scripts/release/ci/build-windows-release.ps1"],
+      ["scripts/release/build-windows-release.ps1"],
       "deadbeef",
     );
     expect(pwshPlan.workflowLint).toBe(true);

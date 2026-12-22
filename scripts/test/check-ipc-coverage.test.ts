@@ -1,5 +1,5 @@
 /**
- * Unit tests for the runtime IPC wrapper & event coverage gate (`scripts/check-ipc-coverage.mjs`).
+ * Unit tests for the runtime IPC wrapper & event coverage gate (`scripts/check-ipc-coverage.ts`).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -9,7 +9,7 @@ import {
   extractGeneratedCommands,
   extractGeneratedEvents,
   parseFileLineHits,
-} from "#scripts/check-ipc-coverage.mjs";
+} from "#scripts/check-ipc-coverage.ts";
 
 const SAMPLE_BINDINGS = [
   "// Auto-generated",

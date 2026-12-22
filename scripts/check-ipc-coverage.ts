@@ -10,19 +10,46 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+export interface GeneratedCommand {
+  tsName: string;
+  rustName: string;
+  bodyLine: number;
+}
+
+export interface GeneratedEvent {
+  tsName: string;
+  eventName: string;
+}
+
+export interface IpcCoverageViolation {
+  rule: string;
+  message: string;
+}
+
+export interface IpcCoverageReport {
+  violations: IpcCoverageViolation[];
+  total: number;
+  covered: number;
+  uncovered: GeneratedCommand[];
+  totalEvents: number;
+  coveredEvents: number;
+}
+
 const BINDINGS_REL = "packages/contracts/bindings.ts";
 const BRIDGE_REL = "apps/desktop/ui/agent/bridge.ts";
 const DEFAULT_LCOV_REL = "apps/desktop/.cache/coverage/lcov.info";
 const DEFAULT_LCOV_BASE = "apps/desktop";
 
 // Extracts every generated command wrapper `{ tsName, rustName, bodyLine }` from `bindings.ts`.
-export function extractGeneratedCommands(bindingsSource) {
+export function extractGeneratedCommands(
+  bindingsSource: string,
+): GeneratedCommand[] {
   const lines = bindingsSource.split(/\r?\n/);
-  const commands = [];
+  const commands: GeneratedCommand[] = [];
   let inCommands = false;
 
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
+    const line = lines[i] ?? "";
     if (line.startsWith("export const commands = {")) {
       inCommands = true;
       continue;
@@ -41,8 +68,8 @@ export function extractGeneratedCommands(bindingsSource) {
     if (!tsMatch) continue;
 
     commands.push({
-      tsName: tsMatch[1],
-      rustName: invokeMatch[1],
+      tsName: tsMatch[1] ?? "",
+      rustName: invokeMatch[1] ?? "",
       bodyLine: i + 1,
     });
   }
@@ -51,9 +78,11 @@ export function extractGeneratedCommands(bindingsSource) {
 }
 
 // Extracts every generated backend push event `{ tsName, eventName }` from `bindings.ts`.
-export function extractGeneratedEvents(bindingsSource) {
+export function extractGeneratedEvents(
+  bindingsSource: string,
+): GeneratedEvent[] {
   const lines = bindingsSource.split(/\r?\n/);
-  const events = [];
+  const events: GeneratedEvent[] = [];
   let inEvents = false;
 
   for (const line of lines) {
@@ -68,7 +97,7 @@ export function extractGeneratedEvents(bindingsSource) {
 
     const match = line.match(/^\t(\w+):\s*makeEvent<[^>]+>\("([^"]+)"\)/);
     if (match) {
-      events.push({ tsName: match[1], eventName: match[2] });
+      events.push({ tsName: match[1] ?? "", eventName: match[2] ?? "" });
     }
   }
 
@@ -76,22 +105,28 @@ export function extractGeneratedEvents(bindingsSource) {
 }
 
 // Extracts executable `listenGeneratedEvent(ipcEvents.<tsName>, ...)` line numbers from `bridge.ts`.
-export function extractBridgeEventLines(bridgeSource) {
+export function extractBridgeEventLines(
+  bridgeSource: string,
+): Map<string, number> {
   const lines = bridgeSource.split(/\r?\n/);
-  const lineByTsName = new Map();
+  const lineByTsName = new Map<string, number>();
   for (let i = 0; i < lines.length; i += 1) {
-    const match = lines[i].match(
+    const match = (lines[i] ?? "").match(
       /listenGeneratedEvent\(\s*ipcEvents\.(\w+)\s*,/,
     );
     if (match) {
-      lineByTsName.set(match[1], i + 1);
+      lineByTsName.set(match[1] ?? "", i + 1);
     }
   }
   return lineByTsName;
 }
 
 // Parses lcov `DA:<line>,<hits>` execution counts for one POSIX-relative source path.
-export function parseFileLineHits(lcovText, relPosixPath, lcovBaseDir = "") {
+export function parseFileLineHits(
+  lcovText: string,
+  relPosixPath: string,
+  lcovBaseDir = "",
+): Map<number, number> | null {
   const target = path.posix.normalize(relPosixPath);
   const resolvedTarget = path.posix.resolve("/__root", target);
   const section = lcovText.split("end_of_record").find((entry) => {
@@ -99,7 +134,9 @@ export function parseFileLineHits(lcovText, relPosixPath, lcovBaseDir = "") {
     if (!match) {
       return false;
     }
-    const sfPosix = path.posix.normalize(match[1].replaceAll("\\", "/"));
+    const sfPosix = path.posix.normalize(
+      (match[1] ?? "").replaceAll("\\", "/"),
+    );
     if (sfPosix === target || sfPosix.endsWith(`/${target}`)) {
       return true;
     }
@@ -112,7 +149,7 @@ export function parseFileLineHits(lcovText, relPosixPath, lcovBaseDir = "") {
     return null;
   }
 
-  const hitsByLine = new Map();
+  const hitsByLine = new Map<number, number>();
   for (const match of section.matchAll(/^DA:(\d+),(\d+)/gm)) {
     const line = Number(match[1]);
     const hits = Number(match[2]);
@@ -123,12 +160,12 @@ export function parseFileLineHits(lcovText, relPosixPath, lcovBaseDir = "") {
 
 // Evaluates lcov line-hit data against all generated command wrappers and event listeners.
 export function checkIpcWrapperCoverage(
-  bindingsSource,
-  lcovText,
+  bindingsSource: string,
+  lcovText: string,
   bridgeSource = "",
   lcovBaseDir = "",
-) {
-  const violations = [];
+): IpcCoverageReport {
+  const violations: IpcCoverageViolation[] = [];
   const commands = extractGeneratedCommands(bindingsSource);
   const events = extractGeneratedEvents(bindingsSource);
   if (commands.length === 0) {
@@ -163,7 +200,7 @@ export function checkIpcWrapperCoverage(
   }
 
   let covered = 0;
-  const uncovered = [];
+  const uncovered: GeneratedCommand[] = [];
   for (const cmd of commands) {
     if ((bindingsHits.get(cmd.bodyLine) ?? 0) > 0) {
       covered += 1;
@@ -217,7 +254,7 @@ export function checkIpcWrapperCoverage(
   };
 }
 
-function main() {
+function main(): void {
   const rootDir = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "..",
@@ -226,12 +263,12 @@ function main() {
   const lcovFlagIndex = args.indexOf("--lcov");
   const lcovRel =
     lcovFlagIndex >= 0 && args[lcovFlagIndex + 1]
-      ? args[lcovFlagIndex + 1]
+      ? (args[lcovFlagIndex + 1] ?? DEFAULT_LCOV_REL)
       : DEFAULT_LCOV_REL;
   const baseFlagIndex = args.indexOf("--base");
   const lcovBaseDir =
     baseFlagIndex >= 0 && args[baseFlagIndex + 1] !== undefined
-      ? args[baseFlagIndex + 1]
+      ? (args[baseFlagIndex + 1] ?? "")
       : DEFAULT_LCOV_BASE;
   const lcovPath = path.resolve(rootDir, lcovRel);
   if (!fs.existsSync(lcovPath)) {

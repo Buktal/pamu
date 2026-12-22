@@ -92,7 +92,7 @@ tasks:
       - "apps/desktop/ui/**/*.{ts,tsx,css}"
       - "packages/*/src/**/*.{ts,tsx}"
       - "core/adapters/pi/src/extension.js"
-      - "scripts/**/*.{ts,js,mjs}"
+      - "scripts/**/*.ts"
       - "!scripts/test/**/*"
       - "core/**/*.rs"
       - "apps/desktop/src-tauri/**/*.rs"
@@ -168,9 +168,9 @@ tasks:
 
   repo-invariants:
     description: "Run repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
-    command: "bun scripts/check-repo-invariants.mjs"
+    command: "bun scripts/check-repo-invariants.ts"
     inputs:
-      - "scripts/check-repo-invariants.mjs"
+      - "scripts/check-repo-invariants.ts"
       - "@group(repoConfigs)"
       - "@group(tsConfigs)"
       - "@group(rustSources)"
@@ -188,9 +188,9 @@ tasks:
 
   repo-invariants-docs:
     description: "Run repository meta-invariant checks without Cargo for docs-only CI fast path."
-    command: "bun scripts/check-repo-invariants.mjs --no-cargo"
+    command: "bun scripts/check-repo-invariants.ts --no-cargo"
     inputs:
-      - "scripts/check-repo-invariants.mjs"
+      - "scripts/check-repo-invariants.ts"
       - "@group(docs)"
     options:
       runFromWorkspaceRoot: true
@@ -242,11 +242,11 @@ tasks:
 
   check-ipc-coverage:
     description: "Verify runtime lcov coverage for every generated IPC command wrapper and host event listener."
-    command: "bun scripts/check-ipc-coverage.mjs --lcov apps/desktop/.cache/coverage/lcov.info --base apps/desktop"
+    command: "bun scripts/check-ipc-coverage.ts --lcov apps/desktop/.cache/coverage/lcov.info --base apps/desktop"
     deps:
       - "desktop:test"
     inputs:
-      - "scripts/check-ipc-coverage.mjs"
+      - "scripts/check-ipc-coverage.ts"
       - "packages/contracts/bindings.ts"
       - "apps/desktop/ui/agent/bridge.ts"
       - "apps/desktop/.cache/coverage/lcov.info"
@@ -295,7 +295,8 @@ tasks:
       - "apps/desktop/ui/lib/shortcuts.ts"
       - "apps/desktop/ui/lib/feedbackLinks.ts"
       - "core/runtime/src/host_contracts/settings.rs"
-      - "scripts/release/generate-release-notes.mjs"
+      - "xtask/src/release_notes.rs"
+      - "scripts/release/publish-release.sh"
       - "scripts/test/markdown-ast.ts"
       - "scripts/test/early-preview-docs.test.ts"
       - "scripts/test/docs-reference-sync.test.ts"
@@ -343,10 +344,10 @@ tasks:
 
   shellcheck:
     description: "Lint shell scripts under scripts/ via shellcheck."
-    command: "bun scripts/lint-shell.mjs"
+    command: "bun scripts/lint-shell.ts"
     inputs:
       - "scripts/**/*.sh"
-      - "scripts/lint-shell.mjs"
+      - "scripts/lint-shell.ts"
       - "mise.toml"
       - "moon.yml"
     options:
@@ -438,6 +439,7 @@ tasks:
       - "claude-bridge:build"
     inputs:
       - "@group(rustSources)"
+      - ".config/cliff.toml"
       - "moon.yml"
       - ".moon/**/*"
       - "docker/ci.Dockerfile"
@@ -507,7 +509,6 @@ tasks:
       - "apps/desktop/ui/lib/shortcuts.ts"
       - "apps/desktop/ui/lib/feedbackLinks.ts"
     options:
-      mutex: "cargo"
       runFromWorkspaceRoot: true
       inferInputs: false
 

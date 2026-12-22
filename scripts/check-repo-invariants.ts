@@ -1,4 +1,4 @@
-// Thin repository meta-invariant gate (zero TypeScript compiler API, <= 240 lines).
+// Thin repository meta-invariant gate (zero TypeScript compiler API, <= 320 lines).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,6 +8,20 @@ import { parse as parseToml } from "smol-toml";
 export const MAX_PROD_LINES = 800;
 export const MAX_DIR_FILES = 15;
 
+export interface CargoPackage {
+  name: string;
+  dependencies?: Array<{ name: string; kind?: string | null }>;
+}
+
+export interface RepoInvariantsOptions {
+  files?: string[];
+  cargoPackages?: CargoPackage[];
+  skipCargo?: boolean;
+  skipPrivateStrings?: boolean;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 const ALLOWED_DTS = new Set(["apps/desktop/ui/vite-env.d.ts"]);
 const PROD_SOURCE_EXT = /\.(?:ts|tsx|rs|js|mjs|css)$/;
 const TS_TEST_FILE = /(?:\.(?:test|spec)|^testing)\.(?:ts|tsx|js|mjs)$/;
@@ -30,38 +44,64 @@ const PRIVATE_HOST_RE =
   /(?:\b[a-z0-9-]+\.ts\.net\b|\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b|(?:hostname\(\)|COMPUTERNAME|process\.env\.HOSTNAME)\s*={2,3}\s*["'])/i;
 const LOCAL_REF_RE =
   /(?<![A-Za-z0-9_])\.(?:local\/(?!share\b|bin\b)|references\/)/;
-const isConcreteAdapter = (name) => /^pamu-adapter-(?!support$)/.test(name);
+const isConcreteAdapter = (name: string): boolean =>
+  /^pamu-adapter-(?!support$)/.test(name);
+
+// Validates `cargo metadata` package entries at the external JSON boundary.
+function parseCargoPackages(raw: unknown): CargoPackage[] {
+  if (!isRecord(raw) || !Array.isArray(raw.packages)) {
+    throw new Error("Invalid cargo metadata JSON: missing packages array");
+  }
+  return raw.packages.flatMap((pkg) => {
+    if (!isRecord(pkg) || typeof pkg.name !== "string") return [];
+    const deps = Array.isArray(pkg.dependencies)
+      ? pkg.dependencies.flatMap((d) =>
+          isRecord(d) && typeof d.name === "string"
+            ? [
+                {
+                  name: d.name,
+                  kind: typeof d.kind === "string" ? d.kind : null,
+                },
+              ]
+            : [],
+        )
+      : [];
+    return [{ name: pkg.name, dependencies: deps }];
+  });
+}
 
 // Enforces transitive Cargo workspace dependency layering, dev-only test crates, and xtask isolation.
-export function checkCargoGraph(packages, violations) {
+export function checkCargoGraph(
+  packages: readonly CargoPackage[],
+  violations: string[],
+): void {
   const ws = new Set(packages.map((pkg) => pkg.name));
-  const adj = new Map(packages.map((pkg) => [pkg.name, []]));
-  const rec = (msg) => violations.push(`Cargo.toml [cargo-graph] ${msg}`);
+  const adj = new Map<string, string[]>(packages.map((pkg) => [pkg.name, []]));
+  const rec = (msg: string): void => {
+    violations.push(`Cargo.toml [cargo-graph] ${msg}`);
+  };
   for (const { name: pkg, dependencies = [] } of packages) {
     for (const { name: dep, kind } of dependencies) {
       if (!ws.has(dep)) continue;
       const nonDev = (kind ?? "normal") !== "dev";
-      if (nonDev) adj.get(pkg).push(dep);
+      if (nonDev) adj.get(pkg)?.push(dep);
       if (dep === "xtask") rec(`${pkg} -> ${dep}`);
-      if (dep === "pamu-runtime-testing" && nonDev)
+      if (dep === "pamu-runtime-testing" && nonDev) {
         rec(`${pkg} non-dev ${dep}`);
+      }
       const isLeaf = pkg === "pamu-provider-api" || pkg === "pamu-platform";
-      const supportAllowed =
-        dep === "pamu-provider-api" || dep === "pamu-platform";
-      if (
-        !nonDev &&
-        (isLeaf || (pkg === "pamu-adapter-support" && !supportAllowed))
-      ) {
+      const okSup = dep === "pamu-provider-api" || dep === "pamu-platform";
+      if (!nonDev && (isLeaf || (pkg === "pamu-adapter-support" && !okSup))) {
         rec(`${pkg} -> ${dep}`);
       }
     }
   }
   for (const pkg of ws) {
-    const seen = new Set();
+    const seen = new Set<string>();
     const stack = [...(adj.get(pkg) ?? [])];
     while (stack.length > 0) {
       const target = stack.pop();
-      if (seen.has(target)) continue;
+      if (!target || seen.has(target)) continue;
       seen.add(target);
       for (const next of adj.get(target) ?? []) stack.push(next);
       if (target === pkg) rec(`cycle ${pkg} -> ${target}`);
@@ -82,19 +122,31 @@ export function checkCargoGraph(packages, violations) {
 }
 
 // Scans one text file for Cargo/tsconfig path anchoring and private-string leaks.
-function scanTextFile(relPath, text, violations, skipPrivateStrings) {
+function scanTextFile(
+  relPath: string,
+  text: string,
+  violations: string[],
+  skipPrivateStrings: boolean,
+): void {
   if (relPath.endsWith("/Cargo.toml")) {
-    const manifest = parseToml(text);
-    const tables = [manifest, ...Object.values(manifest.target ?? {})];
-    for (const tbl of tables) {
+    const manifest: unknown = parseToml(text);
+    const targets =
+      isRecord(manifest) && isRecord(manifest.target)
+        ? Object.values(manifest.target)
+        : [];
+    for (const tbl of [manifest, ...targets]) {
+      if (!isRecord(tbl)) continue;
       for (const key of [
         "dependencies",
         "dev-dependencies",
         "build-dependencies",
       ]) {
-        for (const [dep, spec] of Object.entries(tbl?.[key] ?? {})) {
+        const deps = tbl[key];
+        if (!isRecord(deps)) continue;
+        for (const [dep, spec] of Object.entries(deps)) {
           if (
-            typeof spec?.path === "string" &&
+            isRecord(spec) &&
+            typeof spec.path === "string" &&
             (spec.path === ".." || /^\.\.[/\\]/.test(spec.path))
           ) {
             violations.push(
@@ -106,14 +158,17 @@ function scanTextFile(relPath, text, violations, skipPrivateStrings) {
     }
   }
   if (/(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(relPath)) {
-    const cfg = Bun.JSONC.parse(text);
-    const opts = cfg.compilerOptions ?? {};
+    const cfg: unknown = Bun.JSONC.parse(text);
+    const opts =
+      isRecord(cfg) && isRecord(cfg.compilerOptions) ? cfg.compilerOptions : {};
+    const ext = isRecord(cfg) ? cfg.extends : undefined;
+    const paths = isRecord(opts.paths) ? Object.values(opts.paths).flat() : [];
     const vals = [
-      ...(Array.isArray(cfg.extends) ? cfg.extends : [cfg.extends]),
+      ...(Array.isArray(ext) ? ext : [ext]),
       opts.declarationDir,
       opts.tsBuildInfoFile,
       opts.outDir,
-      ...Object.values(opts.paths ?? {}).flat(),
+      ...paths,
     ];
     for (const v of vals) {
       if (typeof v === "string" && /(?:^|[/\\])\.\.(?:[/\\]|$)/.test(v)) {
@@ -125,10 +180,11 @@ function scanTextFile(relPath, text, violations, skipPrivateStrings) {
   text.split(/\r?\n/).forEach((line, idx) => {
     const loc = `${relPath}:${idx + 1} [private-strings]`;
     for (const m of line.matchAll(USER_HOME_RE)) {
-      if (!ALLOWED_USER.test(m[2])) violations.push(`${loc} ${m[1]}`);
+      if (!ALLOWED_USER.test(m[2] ?? "")) violations.push(`${loc} ${m[1]}`);
     }
     for (const m of line.matchAll(DRIVE_PATH_RE)) {
-      if (!ALLOWED_DRIVE.test(m[2])) violations.push(`${loc} ${m[1]}${m[2]}`);
+      if (!ALLOWED_DRIVE.test(m[2] ?? ""))
+        violations.push(`${loc} ${m[1]}${m[2]}`);
     }
     if (PRIVATE_HOST_RE.test(line))
       violations.push(`${loc} forbidden host/network literal`);
@@ -139,14 +195,17 @@ function scanTextFile(relPath, text, violations, skipPrivateStrings) {
 }
 
 // Runs all repository meta-invariants on Git-tracked files (`git ls-files -z`) and Cargo metadata.
-export function runRepoInvariantsCheck(rootDir, opts = {}) {
+export function runRepoInvariantsCheck(
+  rootDir: string,
+  opts: RepoInvariantsOptions = {},
+): { violations: string[]; fileCount: number; dirCount: number } {
   const files =
     opts.files ??
     execFileSync("git", ["ls-files", "-z"], { cwd: rootDir, encoding: "utf8" })
       .split("\0")
       .filter(Boolean);
-  const violations = [];
-  const dirFileCounts = new Map();
+  const violations: string[] = [];
+  const dirFileCounts = new Map<string, number>();
 
   for (const rawPath of files) {
     const relPath = rawPath.replace(/\\/g, "/");
@@ -201,22 +260,27 @@ export function runRepoInvariantsCheck(rootDir, opts = {}) {
     if (isText)
       scanTextFile(relPath, text, violations, Boolean(opts.skipPrivateStrings));
   }
-
   for (const [dir, count] of dirFileCounts) {
     if (count > MAX_DIR_FILES)
       violations.push(`${dir}:1 [dir-size] ${count} > ${MAX_DIR_FILES}`);
   }
   if (!opts.skipCargo) {
-    const pkgs =
-      opts.cargoPackages ??
-      JSON.parse(
-        execFileSync(
-          "cargo",
-          ["metadata", "--no-deps", "--format-version", "1"],
-          { cwd: rootDir, encoding: "utf8" },
-        ),
-      ).packages;
-    checkCargoGraph(pkgs, violations);
+    const rawMeta: unknown = opts.cargoPackages
+      ? null
+      : JSON.parse(
+          execFileSync(
+            "cargo",
+            ["metadata", "--no-deps", "--format-version", "1"],
+            {
+              cwd: rootDir,
+              encoding: "utf8",
+            },
+          ),
+        );
+    checkCargoGraph(
+      opts.cargoPackages ?? parseCargoPackages(rawMeta),
+      violations,
+    );
   }
   return { violations, fileCount: files.length, dirCount: dirFileCounts.size };
 }

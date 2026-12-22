@@ -11,7 +11,7 @@ dependsOn:
 tasks:
   build:
     description: "Bundle Claude SDK bridge and stage copy for Tauri packaging."
-    command: "bun scripts/build-claude-bridge.mjs"
+    command: "bun scripts/build-claude-bridge.ts"
     inputs:
       - "package.json"
       - "tsconfig.json"
@@ -19,7 +19,7 @@ tasks:
       - "/bun.lock"
       - "/packages/tsconfig/base.json"
       - "/packages/contracts/*.ts"
-      - "/scripts/build-claude-bridge.mjs"
+      - "/scripts/build-claude-bridge.ts"
     outputs:
       - "dist/claude-bridge.mjs"
       - "/apps/desktop/.stage/providers/claude-bridge.mjs"

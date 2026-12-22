@@ -15,6 +15,6 @@ docker pull "$smoke_image"
 
 docker run --rm \
   --mount "type=bind,src=${package_dir},dst=/package,readonly" \
-  --mount "type=bind,src=${PWD}/scripts/release/smoke-ubuntu-package.sh,dst=/smoke.sh,readonly" \
+  --mount "type=bind,src=${PWD}/scripts/packaging/smoke-ubuntu-package.sh,dst=/smoke.sh,readonly" \
   --mount "type=bind,src=${fixtures_dir},dst=/fixtures,readonly" \
   "$smoke_image" bash /smoke.sh

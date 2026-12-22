@@ -1,7 +1,7 @@
 /**
  * Regression invariants for Biome `noRestrictedImports` single-source path anchoring rules.
  * Cargo.toml, tsconfig*.json, and Rust `super::super::` anchoring are enforced directly by
- * `scripts/check-repo-invariants.mjs` and `.config/ast-grep/rules/rust/no-super-super.yml`.
+ * `scripts/check-repo-invariants.ts` and `.config/ast-grep/rules/rust/no-super-super.yml`.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -82,10 +82,10 @@ describe("Single-source path anchoring invariants (Biome)", () => {
           'import { helper } from "#test/helper";\nexport const h = helper;\n',
         "packages/claude-bridge/test/bad-parent.ts":
           'import { helper } from "../src/helper";\nexport const h = helper;\n',
-        "scripts/bad-parent.mjs":
-          'import { util } from "../util.mjs";\nexport const u = util;\n',
+        "scripts/bad-parent.ts":
+          'import { util } from "../util.ts";\nexport const u = util;\n',
         "scripts/test/bad-parent.ts":
-          'import { runRepoInvariantsCheck } from "../check-repo-invariants.mjs";\nexport const r = runRepoInvariantsCheck;\n',
+          'import { runRepoInvariantsCheck } from "../check-repo-invariants.ts";\nexport const r = runRepoInvariantsCheck;\n',
       });
       expect(badBatch.status).not.toBe(0);
       const normalizedOutput = badBatch.output.replace(/\\/g, "/");
@@ -96,7 +96,7 @@ describe("Single-source path anchoring invariants (Biome)", () => {
         "packages/claude-bridge/src/bad-parent.ts",
         "packages/claude-bridge/src/bad-test-import.ts",
         "packages/claude-bridge/test/bad-parent.ts",
-        "scripts/bad-parent.mjs",
+        "scripts/bad-parent.ts",
         "scripts/test/bad-parent.ts",
       ]) {
         expect(normalizedOutput).toContain(expectedFile);
@@ -109,7 +109,7 @@ describe("Single-source path anchoring invariants (Biome)", () => {
         "apps/desktop/test/valid.ts":
           'import { installTestTransports } from "#test/support/transportHarness";\n\nexport const ok = installTestTransports;\n',
         "scripts/test/valid.ts":
-          'import { runRepoInvariantsCheck } from "#scripts/check-repo-invariants.mjs";\n\nexport const ok = runRepoInvariantsCheck;\n',
+          'import { runRepoInvariantsCheck } from "#scripts/check-repo-invariants.ts";\n\nexport const ok = runRepoInvariantsCheck;\n',
       });
       expect(goodBatch.status).toBe(0);
     } finally {

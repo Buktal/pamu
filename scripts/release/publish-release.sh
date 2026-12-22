@@ -11,18 +11,19 @@ case "$mode" in
     version="${RELEASE_VERSION:?RELEASE_VERSION is required}"
     pub_date="${RELEASE_PUB_DATE:?RELEASE_PUB_DATE is required}"
     repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+    xtask_bin="${PAMU_XTASK_BIN:?PAMU_XTASK_BIN is required}"
 
     for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
       (cd "release-artifacts/$platform" && sha256sum -c SHA256SUMS)
     done
 
     # Build structured Markdown release notes shared between `latest.json` and the GitHub Release body.
-    node scripts/release/generate-release-notes.mjs \
+    "$xtask_bin" generate-release-notes \
       --tag "$tag" \
       --output release-notes.md
 
     mkdir -p release-publish
-    node scripts/release/build-update-manifest.mjs \
+    "$xtask_bin" build-update-manifest \
       --version "$version" \
       --pub-date "$pub_date" \
       --base-url "https://github.com/${repo}/releases/download/${tag}" \

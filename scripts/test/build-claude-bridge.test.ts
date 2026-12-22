@@ -1,5 +1,5 @@
 /**
- * Unit tests for `scripts/build-claude-bridge.mjs` verifying Tauri staging sync
+ * Unit tests for `scripts/build-claude-bridge.ts` verifying Tauri staging sync
  * and fail-closed rejection of missing or 0-byte Claude bridge bundles.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { stageBridgeBundle } from "#scripts/build-claude-bridge.mjs";
+import { stageBridgeBundle } from "#scripts/build-claude-bridge.ts";
 
 const tempDirs: string[] = [];
 
@@ -39,7 +39,7 @@ afterEach(() => {
   }
 });
 
-describe("build-claude-bridge.mjs", () => {
+describe("build-claude-bridge.ts", () => {
   test("stages built bundle into apps/desktop/.stage/providers/claude-bridge.mjs and fails closed on missing or empty output", () => {
     const root = makeTempRepo();
     const bridgeDir = join(root, "packages", "claude-bridge");

@@ -3,15 +3,11 @@
   "ignoreExportsUsedInFile": true,
   "ignore": ["apps/desktop/ui/components/ui/**"],
   "ignoreDependencies": ["remark-cli"],
-  "ignoreBinaries": ["moon", "git-cliff", "shellcheck"],
+  "ignoreBinaries": ["moon", "shellcheck"],
   "workspaces": {
     ".": {
-      "entry": [
-        "scripts/*.mjs",
-        "scripts/release/*.mjs",
-        "scripts/test/**/*.ts"
-      ],
-      "project": ["scripts/**/*.{ts,mjs,js}"]
+      "entry": ["scripts/*.ts", "scripts/test/**/*.ts"],
+      "project": ["scripts/**/*.ts"]
     },
     "apps/desktop": {
       "entry": ["ui/main.tsx", "test/**/*.{ts,tsx}"],

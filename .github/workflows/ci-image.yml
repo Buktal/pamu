@@ -10,7 +10,7 @@ on:
       - "docker/smoke.Dockerfile.dockerignore"
       - "mise.toml"
       - "rust-toolchain.toml"
-      - "scripts/release/install-ubuntu-build-dependencies.sh"
+      - "scripts/packaging/install-ubuntu-build-dependencies.sh"
       - ".github/workflows/ci-image.yml"
   pull_request:
     paths:
@@ -20,7 +20,7 @@ on:
       - "docker/smoke.Dockerfile.dockerignore"
       - "mise.toml"
       - "rust-toolchain.toml"
-      - "scripts/release/install-ubuntu-build-dependencies.sh"
+      - "scripts/packaging/install-ubuntu-build-dependencies.sh"
       - ".github/workflows/ci-image.yml"
   schedule:
     # Weekly refresh every Sunday at 03:00 UTC to pick up OS security updates.

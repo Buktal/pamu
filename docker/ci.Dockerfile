@@ -11,7 +11,7 @@ ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
     PATH="/usr/local/cargo/bin:/usr/local/bin:${PATH}"
 
-COPY scripts/release/install-ubuntu-build-dependencies.sh /tmp/install-ubuntu-build-dependencies.sh
+COPY scripts/packaging/install-ubuntu-build-dependencies.sh /tmp/install-ubuntu-build-dependencies.sh
 COPY rust-toolchain.toml /tmp/rust-toolchain.toml
 COPY mise.toml /tmp/mise.toml
 

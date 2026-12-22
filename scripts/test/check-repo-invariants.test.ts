@@ -1,5 +1,5 @@
 /**
- * Unit and synthetic fixture tests for `scripts/check-repo-invariants.mjs` covering all 7
+ * Unit and synthetic fixture tests for `scripts/check-repo-invariants.ts` covering all 7
  * repository-level meta-invariants (positive and negative cases) plus self-cap enforcement.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -11,7 +11,7 @@ import {
   MAX_DIR_FILES,
   MAX_PROD_LINES,
   runRepoInvariantsCheck,
-} from "#scripts/check-repo-invariants.mjs";
+} from "#scripts/check-repo-invariants.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const tempDirs: string[] = [];
@@ -115,16 +115,16 @@ afterEach(() => {
   }
 });
 
-describe("check-repo-invariants.mjs", () => {
+describe("check-repo-invariants.ts", () => {
   test("passes on the real repository and honors self-cap and zero-typescript constraints", () => {
     const scriptPath = path.join(
       REPO_ROOT,
       "scripts",
-      "check-repo-invariants.mjs",
+      "check-repo-invariants.ts",
     );
     const source = fs.readFileSync(scriptPath, "utf8");
     const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
-    expect(lineCount).toBeLessThanOrEqual(240);
+    expect(lineCount).toBeLessThanOrEqual(320);
     expect(source).not.toMatch(/from\s+["']typescript["']/);
 
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);

@@ -57,7 +57,7 @@ jobs:
           fi
 
           if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
-            node scripts/ci-plan.mjs --fallback
+            node scripts/ci-plan.ts --fallback
             exit 0
           fi
 
@@ -68,7 +68,7 @@ jobs:
 
           changed_files="$(git diff --name-only "$diff_range")"
           affected_json="$(printf '%s\n' "$changed_files" | moon query affected --downstream deep)"
-          printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" RESOLVED_BASE_SHA="$base_sha" node scripts/ci-plan.mjs
+          printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" RESOLVED_BASE_SHA="$base_sha" node scripts/ci-plan.ts
 
   workflow-lint:
     name: Workflow Syntax & Security
@@ -109,7 +109,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "bun node moon git-cliff"
+          install_args: "bun node moon"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -139,7 +139,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "bun node moon ast-grep git-cliff"
+          install_args: "bun node moon ast-grep"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -163,23 +163,6 @@ jobs:
           restore-keys: |
             tsc-moon-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
             tsc-moon-v1-${{ runner.os }}-
-      - name: Read locked Rust toolchain channel
-        id: rust-toolchain
-        run: |
-          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n 1)"
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ci-xtask-v1
-          cache-on-failure: false
-      - name: Build xtask verify-sig helper for release script tests
-        run: |
-          cargo build --locked --package xtask --no-default-features
-          echo "PAMU_XTASK_BIN=${PWD}/target/debug/xtask" >> "$GITHUB_ENV"
       - name: Run affected frontend, static, and script verification via moon
         env:
           BASE_SHA: ${{ needs.plan.outputs.base_sha }}
@@ -256,7 +239,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "moon"
+          install_args: "moon git-cliff"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

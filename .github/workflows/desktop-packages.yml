@@ -22,8 +22,8 @@ on:
       - "apps/desktop/src-tauri/icons/**"
       - "apps/desktop/src-tauri/windows/**"
       - "docker/smoke.Dockerfile"
-      - "scripts/build-claude-bridge.mjs"
-      - "scripts/release/**"
+      - "scripts/build-claude-bridge.ts"
+      - "scripts/packaging/**"
       - "xtask/**"
       - ".github/workflows/desktop-packages.yml"
   pull_request:
@@ -46,8 +46,8 @@ on:
       - "apps/desktop/src-tauri/icons/**"
       - "apps/desktop/src-tauri/windows/**"
       - "docker/smoke.Dockerfile"
-      - "scripts/build-claude-bridge.mjs"
-      - "scripts/release/**"
+      - "scripts/build-claude-bridge.ts"
+      - "scripts/packaging/**"
       - "xtask/**"
       - ".github/workflows/desktop-packages.yml"
   schedule:
@@ -186,18 +186,18 @@ jobs:
         run: git diff --exit-code -- Cargo.lock bun.lock
       - name: Record package and checksum
         timeout-minutes: 3
-        run: node scripts/release/collect-desktop-package.mjs ${{ matrix.target }} ${{ matrix.format }}
+        run: cargo run --locked --quiet --package xtask --no-default-features -- collect-desktop-package ${{ matrix.target }} ${{ matrix.format }}
       - name: Install and start on Windows
         if: runner.os == 'Windows'
         timeout-minutes: 10
         shell: pwsh
         run: |
           $build = Get-Content -LiteralPath desktop-package/build.json -Raw | ConvertFrom-Json
-          & scripts/release/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact)
+          & scripts/packaging/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact)
       - name: Open the installed macOS app and verify target architecture
         if: runner.os == 'macOS'
         timeout-minutes: 10
-        run: bash scripts/release/smoke-macos-package.sh ${{ matrix.architecture }}
+        run: bash scripts/packaging/smoke-macos-package.sh ${{ matrix.architecture }}
       - name: Upload platform package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         timeout-minutes: 5
@@ -270,7 +270,7 @@ jobs:
       - name: Record package and checksum
         timeout-minutes: 3
         run: |
-          node scripts/release/collect-desktop-package.mjs x86_64-unknown-linux-gnu deb,appimage
+          cargo run --locked --quiet --package xtask --no-default-features -- collect-desktop-package x86_64-unknown-linux-gnu deb,appimage
           shopt -s nullglob
           appimages=(desktop-package/*.AppImage)
           test "${#appimages[@]}" -eq 1
@@ -340,7 +340,7 @@ jobs:
       - name: Run Ubuntu ${{ matrix.ubuntu }} package smoke test
         timeout-minutes: 10
         run: >
-          bash scripts/release/ci/run-ubuntu-smoke-container.sh
+          bash scripts/packaging/run-ubuntu-smoke-container.sh
           "${{ matrix.image }}"
           "${PWD}/desktop-package"
           "${PWD}/startup-fixtures"

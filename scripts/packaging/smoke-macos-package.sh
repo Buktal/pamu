@@ -10,9 +10,9 @@ cd desktop-package
 shasum -a 256 -c SHA256SUMS
 images=(./*.dmg)
 test "${#images[@]}" -eq 1
-product=$(node -p 'require("./build.json").product')
-identifier=$(node -p 'require("./build.json").identifier')
-version=$(node -p 'require("./build.json").version')
+product=$(plutil -extract product raw build.json)
+identifier=$(plutil -extract identifier raw build.json)
+version=$(plutil -extract version raw build.json)
 
 work=$(mktemp -d)
 mounted=false

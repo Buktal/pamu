@@ -10,8 +10,8 @@ shopt -s nullglob
 usage() {
   cat <<'USAGE'
 Usage:
-  PAMU_ENABLE_MAC_SIGN=1 bash scripts/release/doctor-macos-release.sh [--expected-arch arm64|x86_64] [--tarball <tarball-path>] <app-path> [dmg-path]
-  bash scripts/release/doctor-macos-release.sh --require-signed [--expected-arch arm64|x86_64] [--tarball <tarball-path>] <app-path> [dmg-path]
+  PAMU_ENABLE_MAC_SIGN=1 bash scripts/packaging/doctor-macos-release.sh [--expected-arch arm64|x86_64] [--tarball <tarball-path>] <app-path> [dmg-path]
+  bash scripts/packaging/doctor-macos-release.sh --require-signed [--expected-arch arm64|x86_64] [--tarball <tarball-path>] <app-path> [dmg-path]
 
 Checks performed when --expected-arch is supplied (both signed and unsigned modes):
   1. `lipo -archs` and `file -b` on `<app-path>/Contents/MacOS/<executable>`

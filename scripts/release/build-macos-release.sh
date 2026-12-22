@@ -65,7 +65,7 @@ test "${#dmgs[@]}" -eq 1
 test "${#tarballs[@]}" -eq 1
 test -f "${tarballs[0]}.sig"
 
-bash scripts/release/doctor-macos-release.sh \
+bash scripts/packaging/doctor-macos-release.sh \
   --expected-arch "$expected_arch" \
   --tarball "${tarballs[0]}" \
   "${apps[0]}" \

@@ -23,9 +23,9 @@ const STAGED_BUNDLE_REL_PATH = path.join(
 
 // Copies the compiled bridge bundle into `apps/desktop/.stage/providers/claude-bridge.mjs`.
 export function stageBridgeBundle(
-  bridgeDir,
-  repoRoot = path.resolve(bridgeDir, "..", ".."),
-) {
+  bridgeDir: string,
+  repoRoot: string = path.resolve(bridgeDir, "..", ".."),
+): string {
   const sourcePath = path.join(bridgeDir, BUNDLE_REL_PATH);
   if (!fs.existsSync(sourcePath) || fs.statSync(sourcePath).size === 0) {
     throw new Error(`Missing or empty Claude bridge bundle: ${sourcePath}`);
@@ -37,7 +37,7 @@ export function stageBridgeBundle(
 }
 
 // Runs `bun run build` inside `bridgeDir`, exiting non-zero on failure.
-function buildBridgeBundle(bridgeDir) {
+function buildBridgeBundle(bridgeDir: string): void {
   const result = process.versions.bun
     ? spawnSync(process.execPath, ["run", "build"], {
         cwd: bridgeDir,

@@ -32,7 +32,7 @@ function Import-ReleaseSigningCertificate {
     return Import-PfxCertificate -FilePath $PfxFilePath -CertStoreLocation 'Cert:\CurrentUser\My' -Password $securePassword
 }
 
-$signEnabled = (($env:PAMU_ENABLE_WINDOWS_SIGN ?? '').Trim()) -eq '1'
+$signEnabled = (([string]$env:PAMU_ENABLE_WINDOWS_SIGN).Trim()) -eq '1'
 $pfxPath = $null
 $importedThumbprint = $null
 $signConfigPath = $null
@@ -93,7 +93,7 @@ try {
     }
 
     if ($signEnabled) {
-        $expectedPublisherCn = ($env:PAMU_WINDOWS_PUBLISHER_CN ?? '').Trim()
+        $expectedPublisherCn = ([string]$env:PAMU_WINDOWS_PUBLISHER_CN).Trim()
         foreach ($binaryPath in @("target/$Target/release/pamu.exe", $setupFile.FullName)) {
             $signature = Get-AuthenticodeSignature -LiteralPath $binaryPath
             if ($signature.Status -ne 'Valid') {
