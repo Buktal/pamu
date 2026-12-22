@@ -21,7 +21,7 @@ mod node_version {
 mod env {
     use std::path::{Path, PathBuf};
 
-    use pamu_adapter_support::process;
+    use pamu_platform::process;
     use pamu_provider_api::{
         ClaudeInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderSettings,
         ResolvedRuntimeContext,

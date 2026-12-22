@@ -78,17 +78,8 @@ pub(crate) fn resolve_pi_sessions_dir(settings: &ProviderSettings) -> Option<Pat
     {
         return Some(PathBuf::from(raw).join("sessions"));
     }
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(
-        PathBuf::from(home)
-            .join(".pi")
-            .join("agent")
-            .join("sessions"),
-    )
+    let home = pamu_platform::paths::user_home_dir()?;
+    Some(home.join(".pi").join("agent").join("sessions"))
 }
 
 /// Scans local Pi `.jsonl` session files using bounded 16-line / 64 KiB per-file pre-reads.
@@ -334,10 +325,7 @@ fn truncate_to_utf8_byte_budget(text: &str, max_bytes: usize) -> (String, bool) 
     if text.len() <= max_bytes {
         return (text.to_string(), false);
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(max_bytes);
     (text[..end].to_string(), true)
 }
 

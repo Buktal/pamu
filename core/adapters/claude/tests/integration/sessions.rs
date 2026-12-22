@@ -6,7 +6,7 @@
 use std::{fs, path::PathBuf, process::Stdio};
 
 use pamu_adapter_claude::ClaudeAdapter;
-use pamu_adapter_support::process::{self, ManagedChild};
+use pamu_platform::process::{self, ManagedChild};
 use pamu_provider_api::{
     ClaudeInstanceConfig, ExternalSessionLockStatus, NativeSessionListRequest, ProviderAdapter,
     ProviderDriverConfig, ProviderSettings,

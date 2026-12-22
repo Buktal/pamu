@@ -13,8 +13,10 @@ use tokio::{
 };
 
 use pamu_adapter_support::{
-    process, sessions::DEFAULT_SCAN_MAX_TOTAL, stdio::MAX_NDJSON_LINE_BYTES,
+    sessions::DEFAULT_SCAN_MAX_TOTAL,
+    stdio::{MAX_NDJSON_LINE_BYTES, spawn_piped},
 };
+use pamu_platform::process;
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionOpError,
     NativeSessionSummary, ProviderSettings,
@@ -158,7 +160,7 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         .transpose()
         .map_err(|err| NativeSessionOpError::Protocol(err.to_string()))?;
     let (mut child, mut stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
+        spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let write_res = match payload_bytes {
         Some(bytes) => stdin.write_all(&bytes).await,
         None => Ok(()),

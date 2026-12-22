@@ -661,7 +661,7 @@ impl crate::runtime::state::RuntimeInner {
             .expect("lock poisoned")
             .clone();
         if let Ok(bytes) = serde_json::to_vec(&snapshot) {
-            let _ = crate::support::fs_atomic::write_bytes_atomic(cache_path, &bytes);
+            let _ = pamu_platform::fs_atomic::write_bytes_atomic(cache_path, &bytes);
         }
     }
 

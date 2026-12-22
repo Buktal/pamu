@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 serde_json = { workspace = true }

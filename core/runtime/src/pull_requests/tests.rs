@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
+
 use crate::{CommandFailureCode, PullRequestError, RuntimeError};
 
 use super::{
@@ -19,8 +21,7 @@ use super::{
     PullRequestReviewDecision, PullRequestReviewerState, PullRequestState, RawPullRequestCheck,
     build_compare_url, check_group_for_status, classify_gh_cli_failure, dedupe_and_sort_checks,
     parse_gh_auth_status_json, parse_gh_auth_status_text, parse_gh_pr_list_json,
-    parse_gh_pr_view_json, parse_gh_version_output, parse_remote_repository,
-    redact_remote_url_credentials, rollup_check_statuses,
+    parse_gh_pr_view_json, parse_gh_version_output, parse_remote_repository, rollup_check_statuses,
 };
 
 /// Verifies HTTPS, SSH, SCP, port-bearing, and GitHub SSH-alias remote URLs parse accurately while local paths fail safely.
@@ -95,30 +96,46 @@ fn builds_compare_urls_for_github_gitlab_gitea_and_bitbucket() {
 #[test]
 fn redacts_embedded_credentials_in_urls_and_multiline_stderr() {
     assert_eq!(
-        redact_remote_url_credentials("https://ghp_secretToken123@github.com/Buktal/pamu.git"),
+        redact_url(
+            "https://ghp_secretToken123@github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "https://[REDACTED]@github.com/Buktal/pamu.git"
     );
     assert_eq!(
-        redact_remote_url_credentials("https://alice:s3cr3t!@github.com/Buktal/pamu.git"),
+        redact_url(
+            "https://alice:s3cr3t!@github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "https://[REDACTED]@github.com/Buktal/pamu.git"
     );
     assert_eq!(
-        redact_remote_url_credentials(
-            "remote: Invalid username or token.\nfatal: Authentication failed for 'https://x-access-token:ghs_abc999@github.com/Buktal/pamu.git/'"
+        redact_url(
+            "remote: Invalid username or token.\nfatal: Authentication failed for 'https://x-access-token:ghs_abc999@github.com/Buktal/pamu.git/'",
+            UrlRedactionPolicy::GitRemote,
         ),
         "remote: Invalid username or token.\nfatal: Authentication failed for 'https://[REDACTED]@github.com/Buktal/pamu.git/'"
     );
     assert_eq!(
-        redact_remote_url_credentials("ssh://alice:topsecret@git.example.com:22/org/repo.git"),
+        redact_url(
+            "ssh://alice:topsecret@git.example.com:22/org/repo.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "ssh://[REDACTED]@git.example.com:22/org/repo.git"
     );
     // Clean URLs without embedded secrets remain readable.
     assert_eq!(
-        redact_remote_url_credentials("https://github.com/Buktal/pamu.git"),
+        redact_url(
+            "https://github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "https://github.com/Buktal/pamu.git"
     );
     assert_eq!(
-        redact_remote_url_credentials("ssh://git@github.com/Buktal/pamu.git"),
+        redact_url(
+            "ssh://git@github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "ssh://git@github.com/Buktal/pamu.git"
     );
 }

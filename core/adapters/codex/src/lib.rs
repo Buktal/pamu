@@ -26,10 +26,11 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use pamu_adapter_support::{
-    process::{self, CliProbeError},
+    failure::CliProbeError,
     session::{self as support_session, CorrelationAction, NdjsonChannel},
     stdio::JsonProcess,
 };
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
@@ -131,7 +132,7 @@ impl ProviderAdapter for CodexAdapter {
 pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
     let configured = home::configured_binary_path(settings);
     let mut fallbacks = Vec::new();
-    if let Some(dir) = process::local_app_data_dir() {
+    if let Some(dir) = platform_paths::local_app_data_dir() {
         fallbacks.push(
             dir.join("Programs")
                 .join("OpenAI")
@@ -139,12 +140,13 @@ pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeErr
                 .join("bin"),
         );
     }
-    if let Some(dir) = process::local_bin_dir() {
+    if let Some(dir) = platform_paths::local_bin_dir() {
         fallbacks.push(dir);
     }
     process::resolve_executable_with_fallbacks("codex", configured.as_deref(), &fallbacks, |path| {
         process::npm_entry(path, &["@openai/codex/bin/codex.js"])
     })
+    .map_err(CliProbeError::from)
 }
 
 /// Thin JSON-RPC request/response framing wrapper over a spawned `codex app-server` process,

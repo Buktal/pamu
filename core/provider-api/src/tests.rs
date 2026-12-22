@@ -275,63 +275,17 @@ fn question_validation_and_canonical_root_containment_hold() {
     assert!(!text_only_q.accepts_answer(Some(&QuestionAnswer::Choices {
         option_ids: Vec::new(),
     })));
-
-    #[cfg(windows)]
-    {
-        use crate::util::is_within_canonical_root;
-        use std::path::Path;
-        assert!(is_within_canonical_root(
-            Path::new(r"\\?\C:\Data"),
-            Path::new(r"C:/data/sub/file.db"),
-        ));
-        assert!(!is_within_canonical_root(
-            Path::new(r"C:\Data"),
-            Path::new(r"C:\Data2\file.db"),
-        ));
-    }
 }
 
-/// Verifies `read_bounded_regular_file`, `is_symlink_or_reparse_point`, and config length bounds.
+/// Verifies config length bounds enforce exact limits across external MCP and provider instances.
 #[test]
-fn shared_file_helpers_and_config_length_bounds_enforce_exact_limits() {
+fn config_length_bounds_enforce_exact_limits() {
     use crate::{
         ClaudeInstanceConfig, ExternalMcpAuthConfig, ExternalMcpServerConfig,
         ExternalMcpTransportConfig, MAX_CONFIG_PATH_LEN, MAX_EXTERNAL_MCP_NAME_CHARS,
         MAX_EXTERNAL_MCP_URL_LEN, ProviderDriverConfig, default_builtin_instances,
-        util::{BoundedFileReadError, is_symlink_or_reparse_point, read_bounded_regular_file},
         validate_external_mcp_config, validate_provider_instance_config,
     };
-
-    let dir = std::env::temp_dir().join(format!("pamu-provider-api-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let exact_file = dir.join("exact.bin");
-    let over_file = dir.join("over.bin");
-    std::fs::write(&exact_file, vec![b'a'; 32]).unwrap();
-    std::fs::write(&over_file, vec![b'b'; 33]).unwrap();
-
-    assert_eq!(
-        read_bounded_regular_file(&exact_file, 32).unwrap().len(),
-        32
-    );
-    assert!(matches!(
-        read_bounded_regular_file(&over_file, 32),
-        Err(BoundedFileReadError::TooLarge)
-    ));
-    // Windows rejects `File::open` on directories with `PermissionDenied`; Unix opens and fails `is_file()`.
-    #[cfg(windows)]
-    assert!(matches!(
-        read_bounded_regular_file(&dir, 32),
-        Err(BoundedFileReadError::NotRegularFile | BoundedFileReadError::Io(_))
-    ));
-    #[cfg(not(windows))]
-    assert!(matches!(
-        read_bounded_regular_file(&dir, 32),
-        Err(BoundedFileReadError::NotRegularFile)
-    ));
-    assert!(!is_symlink_or_reparse_point(
-        &std::fs::symlink_metadata(&exact_file).unwrap()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
 
     let mcp_ok = ExternalMcpServerConfig {
         id: "srv-1".into(),
@@ -372,4 +326,117 @@ fn shared_file_helpers_and_config_length_bounds_enforce_exact_limits() {
         custom_models: Vec::new(),
     });
     assert!(validate_provider_instance_config(&instance).is_err());
+}
+
+/// Verifies representative native tools map consistently into the seven `ToolKind` categories.
+#[test]
+fn classifies_all_seven_tool_kinds_consistently() {
+    use crate::{ToolKind, classify_tool_kind, classify_tool_kind_with_hint};
+
+    for name in [
+        "Bash",
+        "shell",
+        "execute_command",
+        "commandExecution",
+        "terminal",
+        "run_command",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::Command,
+            "failed on {name}"
+        );
+    }
+    for name in ["Read", "View", "NotebookRead", "file_read", "read_file"] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::FileRead,
+            "failed on {name}"
+        );
+    }
+    for name in [
+        "Edit",
+        "Write",
+        "MultiEdit",
+        "NotebookEdit",
+        "fileChange",
+        "apply_patch",
+        "write_file",
+        "edit_file",
+        "delete",
+        "move",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::FileChange,
+            "failed on {name}"
+        );
+    }
+    for name in [
+        "Grep",
+        "Glob",
+        "LS",
+        "Find",
+        "Ripgrep",
+        "search",
+        "find_files",
+        "list_dir",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::Search,
+            "failed on {name}"
+        );
+    }
+    for name in [
+        "WebSearch",
+        "WebFetch",
+        "webSearch",
+        "fetch",
+        "fetch_url",
+        "search_web",
+    ] {
+        assert_eq!(classify_tool_kind(name), ToolKind::Web, "failed on {name}");
+    }
+    for name in [
+        "mcp__github__search_code",
+        "mcp_t3_read",
+        "mcpToolCall",
+        "call_mcp_tool",
+    ] {
+        assert_eq!(classify_tool_kind(name), ToolKind::Mcp, "failed on {name}");
+    }
+    for name in [
+        "Agent",
+        "Task",
+        "TodoWrite",
+        "Skill",
+        "think",
+        "switch_mode",
+        "unknown_tool",
+        "",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::Other,
+            "failed on {name}"
+        );
+    }
+
+    assert_eq!(
+        classify_tool_kind_with_hint(Some("mcp__linear__list_issues"), Some("execute")),
+        ToolKind::Mcp
+    );
+    assert_eq!(
+        classify_tool_kind_with_hint(Some("custom_tool"), Some("execute")),
+        ToolKind::Command
+    );
+    assert_eq!(
+        classify_tool_kind_with_hint(Some("read_file"), Some("other")),
+        ToolKind::FileRead
+    );
+    assert_eq!(
+        classify_tool_kind_with_hint(None, Some("fetch")),
+        ToolKind::Web
+    );
 }

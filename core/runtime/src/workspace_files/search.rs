@@ -10,7 +10,8 @@ use std::{
 };
 
 use ignore::WalkBuilder;
-use pamu_provider_api::{WorkspaceReferenceKind, util::is_within_canonical_root};
+use pamu_platform::paths::is_within_canonical_root;
+use pamu_provider_api::WorkspaceReferenceKind;
 
 use super::{
     CachedWorkspaceIndex, WORKSPACE_INDEX_MAX_ENTRIES, WorkspaceFileEntry,

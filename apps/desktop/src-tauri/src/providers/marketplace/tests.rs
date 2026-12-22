@@ -385,10 +385,10 @@ fn write_node_wrapper_cli(
     stem: &str,
     script_body: &str,
 ) -> std::path::PathBuf {
-    let node = pamu_adapter_support::process::resolve_executable(
+    let node = pamu_platform::process::resolve_executable(
         "node",
         None,
-        pamu_adapter_support::process::native_entry,
+        pamu_platform::process::native_entry,
     )
     .expect("node executable required for process-tree test");
     let js_path = dir.join(format!("{stem}.cjs"));
@@ -422,10 +422,10 @@ fn write_node_wrapper_cli(
 /// Verifies `probe_local_cli_version` bounds >64 KiB output and reaps hanging child+grandchild trees.
 #[tokio::test]
 async fn probe_local_cli_version_reaps_timed_out_tree_and_bounds_output() {
-    if pamu_adapter_support::process::resolve_executable(
+    if pamu_platform::process::resolve_executable(
         "node",
         None,
-        pamu_adapter_support::process::native_entry,
+        pamu_platform::process::native_entry,
     )
     .is_err()
     {
@@ -482,7 +482,7 @@ setTimeout(() => process.exit(0), 15000);
         .trim()
         .parse()
         .unwrap();
-    let owned_while_live = pamu_adapter_support::process::is_pamu_owned_pid(child_pid);
+    let owned_while_live = pamu_platform::process::is_pamu_owned_pid(child_pid);
 
     let hang_res = probe_task.await.unwrap();
     assert!(
@@ -495,18 +495,18 @@ setTimeout(() => process.exit(0), 15000);
     );
 
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-    while (pamu_adapter_support::process::is_process_alive(child_pid)
-        || pamu_adapter_support::process::is_process_alive(grand_pid))
+    while (pamu_platform::process::is_process_alive(child_pid)
+        || pamu_platform::process::is_process_alive(grand_pid))
         && tokio::time::Instant::now() < deadline
     {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert!(
-        !pamu_adapter_support::process::is_process_alive(child_pid),
+        !pamu_platform::process::is_process_alive(child_pid),
         "version probe child {child_pid} must be terminated on timeout"
     );
     assert!(
-        !pamu_adapter_support::process::is_process_alive(grand_pid),
+        !pamu_platform::process::is_process_alive(grand_pid),
         "version probe grandchild {grand_pid} must be terminated on timeout"
     );
 }

@@ -15,6 +15,7 @@ workspace = true
 agent-client-protocol = { workspace = true }
 pamu-adapter-acp = { workspace = true }
 pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 serde_json = { workspace = true }

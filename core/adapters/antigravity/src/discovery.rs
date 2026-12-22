@@ -5,7 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use pamu_adapter_support::process::{self, CliProbeError};
+use pamu_adapter_support::failure::CliProbeError;
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{ProviderDriverConfig, ProviderSettings, ProviderUnavailableKind};
 
 use pamu_adapter_acp::flavor::resolve_acp_entry;
@@ -51,7 +52,7 @@ pub fn candidate_search_dirs(
 pub fn locate_agy(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
     let configured = configured_binary_path(settings);
     let home = current_home_dir();
-    let local_app_data = process::local_app_data_dir();
+    let local_app_data = platform_paths::local_app_data_dir();
     let fallbacks =
         candidate_search_dirs(local_app_data.as_deref(), home.as_deref(), cfg!(windows));
 
@@ -61,7 +62,8 @@ pub fn locate_agy(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError>
             configured.as_deref(),
             &fallbacks,
             resolve_acp_entry,
-        );
+        )
+        .map_err(CliProbeError::from);
     }
 
     process::resolve_executable_with_fallbacks("agy", None, &fallbacks, resolve_acp_entry)
@@ -79,7 +81,7 @@ pub fn locate_agy(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError>
         })
 }
 
-/// Returns the current user's home directory via the shared adapter support helper.
+/// Returns the current user's home directory via the shared platform helper.
 pub(crate) fn current_home_dir() -> Option<PathBuf> {
-    process::user_home_dir()
+    platform_paths::user_home_dir()
 }

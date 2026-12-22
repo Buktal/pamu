@@ -13,7 +13,7 @@ use agent_client_protocol::{
         },
     },
 };
-use pamu_adapter_support::{process, stdio::StderrCapture};
+use pamu_adapter_support::stdio::{StderrCapture, spawn_piped};
 use pamu_provider_api::{
     ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
 };
@@ -155,7 +155,7 @@ pub(crate) async fn probe_antigravity_catalog(
     let resolved = flavor.resolve_command(&settings)?;
     let _temp_guard = resolved.temp_guard.clone();
     let command = build_spawn_command(&resolved, Some(&workspace))?;
-    let (mut child, stdin, stdout, stderr) = process::spawn_piped(command)?;
+    let (mut child, stdin, stdout, stderr) = spawn_piped(command)?;
     let peer = transport::bridge(stdin, stdout);
 
     let auth_method = configured_auth_method(&settings);

@@ -195,7 +195,7 @@ pub fn link_user_skills_into_profile(
     }
     #[cfg(windows)]
     {
-        pamu_adapter_support::process::create_windows_junction(&link, user_skills_dir)
+        pamu_platform::process::create_windows_junction(&link, user_skills_dir)
     }
 }
 

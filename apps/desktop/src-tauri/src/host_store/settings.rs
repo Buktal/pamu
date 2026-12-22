@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pamu_agent_runtime::fs_atomic::{rename_with_retry, write_bytes_atomic};
+use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
     CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,

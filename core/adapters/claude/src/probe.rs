@@ -9,7 +9,8 @@ use std::{
 
 use serde_json::Value;
 
-use pamu_adapter_support::process::{self, CliProbeError};
+use pamu_adapter_support::failure::CliProbeError;
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderSettings,
     ProviderStatus,
@@ -273,9 +274,8 @@ pub(crate) fn read_cached_quota_windows(
     let mut candidates = Vec::new();
     if let Some(config_dir) = env::configured_home_path(settings) {
         candidates.push(config_dir.join(".claude.json"));
-    } else if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    {
-        candidates.push(PathBuf::from(home).join(".claude.json"));
+    } else if let Some(home) = platform_paths::user_home_dir() {
+        candidates.push(home.join(".claude.json"));
     }
     for path in candidates {
         let Ok(file) = std::fs::File::open(&path) else {

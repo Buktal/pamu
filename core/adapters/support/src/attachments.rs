@@ -80,7 +80,7 @@ fn read_inline_image_base64(
         return None;
     }
     let path = attachment.claimed_path.as_deref()?;
-    let bytes = pamu_provider_api::util::read_bounded_regular_file(Path::new(path), limit).ok()?;
+    let bytes = pamu_platform::fs_atomic::read_bounded_regular_file(Path::new(path), limit).ok()?;
     let actual_len = bytes.len() as u64;
     if actual_len == 0 {
         return None;

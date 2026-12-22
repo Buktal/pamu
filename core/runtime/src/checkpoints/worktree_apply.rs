@@ -9,11 +9,14 @@ use std::{
     time::Duration,
 };
 
+use pamu_platform::{
+    fs_atomic::has_symlink_or_reparse_ancestor, paths::is_symlink_or_reparse_point,
+};
+
 use crate::{
     RuntimeError,
     error::{CheckpointError, GitError},
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
-    support::fs_atomic::is_symlink_or_reparse_point,
     workspace::normalize_identity_key,
 };
 
@@ -197,7 +200,7 @@ pub(super) fn run_git_restore_worktree(
     for rel_path in paths {
         if let Some(parent) = Path::new(rel_path).parent()
             && !parent.as_os_str().is_empty()
-            && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(repo_root, parent)
+            && has_symlink_or_reparse_ancestor(repo_root, parent)
         {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                 format!("Refused to restore through symlink or junction ancestor: {rel_path}"),

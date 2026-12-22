@@ -13,9 +13,11 @@ use std::{
     path::Path,
 };
 
+use pamu_platform::fs_atomic::{BoundedFileReadError, read_bounded_regular_file};
 use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportKind, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
     WorkspaceSessionTrustPolicy,
+    redaction::{UrlRedactionPolicy, redact_url},
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -29,7 +31,7 @@ use crate::{
         ExtensionDiscoveryDiagnostic, McpConflictState, McpServerSource, McpServerState,
         McpServerStatus, WorkspaceExtensionKind, WorkspaceExtensionOverride,
         WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, compute_declaration_digest,
-        is_valid_declaration_digest, redact_declaration_url,
+        is_valid_declaration_digest,
     },
     redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets},
     storage::Store,
@@ -110,13 +112,10 @@ fn read_validated_workspace_mcp_json(
         return None;
     }
 
-    let bytes = match pamu_provider_api::util::read_bounded_regular_file(
-        &mcp_path,
-        MAX_WORKSPACE_MCP_FILE_BYTES,
-    ) {
+    let bytes = match read_bounded_regular_file(&mcp_path, MAX_WORKSPACE_MCP_FILE_BYTES) {
         Ok(bytes) => bytes,
-        Err(pamu_provider_api::util::BoundedFileReadError::NotRegularFile) => return None,
-        Err(pamu_provider_api::util::BoundedFileReadError::TooLarge) => {
+        Err(BoundedFileReadError::NotRegularFile) => return None,
+        Err(BoundedFileReadError::TooLarge) => {
             diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_too_large".into(),
                 severity: "warning".into(),
@@ -125,7 +124,7 @@ fn read_validated_workspace_mcp_json(
             });
             return None;
         }
-        Err(pamu_provider_api::util::BoundedFileReadError::Io(err)) => {
+        Err(BoundedFileReadError::Io(err)) => {
             diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_unreadable".into(),
                 severity: "warning".into(),
@@ -602,7 +601,7 @@ fn build_redacted_declaration_json(
                     pending_sensitive_flag = true;
                 }
                 let url_scrubbed = if arg.contains("://") {
-                    redact_declaration_url(arg)
+                    redact_url(arg, UrlRedactionPolicy::ExtensionDeclaration)
                 } else {
                     arg.clone()
                 };
@@ -616,7 +615,13 @@ fn build_redacted_declaration_json(
         root.insert("cwd".into(), Value::String(dir.to_string()));
     }
     if let Some(raw_url) = url {
-        root.insert("url".into(), Value::String(redact_declaration_url(raw_url)));
+        root.insert(
+            "url".into(),
+            Value::String(redact_url(
+                raw_url,
+                UrlRedactionPolicy::ExtensionDeclaration,
+            )),
+        );
     }
     if !env.is_empty() {
         let mut redacted_env = Map::new();

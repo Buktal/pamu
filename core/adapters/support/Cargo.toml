@@ -16,22 +16,12 @@ dunce = { workspace = true }
 humantime = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
-process-wrap = { workspace = true }
-reqwest = { workspace = true }
-semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
 uuid = { workspace = true, features = ["serde"] }
-which = { workspace = true }
-
-[target.'cfg(windows)'.dependencies]
-junction = { workspace = true }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

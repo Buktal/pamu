@@ -14,7 +14,11 @@ use agent_client_protocol::{
 };
 use tokio::time::timeout;
 
-use pamu_adapter_support::{process, sessions, stdio::StderrCapture};
+use pamu_adapter_support::{
+    sessions,
+    stdio::{StderrCapture, spawn_piped},
+};
+use pamu_platform::process;
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ProviderSettings,
@@ -100,7 +104,7 @@ pub(crate) async fn run_list_native_sessions(
     let command = build_spawn_command(&resolved, request.workspace.as_deref())
         .map_err(NativeSessionOpError::Io)?;
     let (mut child, stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
+        spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let peer = transport::bridge(stdin, stdout);
 
     let outcome = timeout(ACP_SESSIONS_TIMEOUT, async {
@@ -189,7 +193,7 @@ pub(crate) async fn run_read_native_session_history(
     let command =
         build_spawn_command(&resolved, Some(&canonical_cwd)).map_err(NativeSessionOpError::Io)?;
     let (mut child, stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
+        spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let peer = transport::bridge(stdin, stdout);
 
     let outcome = timeout(ACP_SESSIONS_TIMEOUT, async {

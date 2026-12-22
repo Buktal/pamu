@@ -8,7 +8,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use pamu_provider_api::util::strip_outer_quotes;
+use pamu_platform::{
+    paths::{canonicalize_future_path, is_symlink_or_reparse_point, is_within_canonical_root},
+    process::strip_outer_quotes,
+};
 
 use super::canonical::{find_git_dir, normalize_identity_key};
 
@@ -310,9 +313,7 @@ fn verify_linked_git_worktree_inner(
     // A linked worktree MUST have a regular non-symlink `.git` file (never a symlink or `.git/` directory).
     let wt_dot_git = wt_toplevel.join(".git");
     let wt_dot_git_meta = fs::symlink_metadata(&wt_dot_git).ok()?;
-    if crate::support::fs_atomic::is_symlink_or_reparse_point(&wt_dot_git_meta)
-        || !wt_dot_git_meta.file_type().is_file()
-    {
+    if is_symlink_or_reparse_point(&wt_dot_git_meta) || !wt_dot_git_meta.file_type().is_file() {
         return None;
     }
     if normalize_identity_key(&wt_toplevel.to_string_lossy())
@@ -345,9 +346,10 @@ fn verify_linked_git_worktree_inner(
         let expected_subdir = wt_toplevel.join(workspace_subpath);
         let candidate_key = normalize_identity_key(&canonical_candidate.to_string_lossy());
         let toplevel_key = normalize_identity_key(&wt_toplevel.to_string_lossy());
-        match dunce::canonicalize(&expected_subdir).ok().filter(|path| {
-            path.is_dir() && pamu_provider_api::util::is_within_canonical_root(&wt_toplevel, path)
-        }) {
+        match dunce::canonicalize(&expected_subdir)
+            .ok()
+            .filter(|path| path.is_dir() && is_within_canonical_root(&wt_toplevel, path))
+        {
             Some(canonical_expected) => {
                 let expected_key = normalize_identity_key(&canonical_expected.to_string_lossy());
                 if candidate_key != toplevel_key && candidate_key != expected_key {
@@ -409,9 +411,7 @@ fn verify_gitdir_backlink(wt_git_dir: &Path, expected_dot_git: &Path) -> bool {
     let Ok(backlink_meta) = fs::symlink_metadata(&backlink_file) else {
         return false;
     };
-    if crate::support::fs_atomic::is_symlink_or_reparse_point(&backlink_meta)
-        || !backlink_meta.file_type().is_file()
-    {
+    if is_symlink_or_reparse_point(&backlink_meta) || !backlink_meta.file_type().is_file() {
         return false;
     }
     let Ok(raw) = fs::read_to_string(&backlink_file) else {
@@ -439,7 +439,7 @@ fn verify_gitdir_backlink(wt_git_dir: &Path, expected_dot_git: &Path) -> bool {
 
 /// Resolves authorized root identities while retaining unreachable stored paths for discovery.
 pub(crate) fn resolve_nearest_real_path(path: &Path) -> PathBuf {
-    pamu_provider_api::util::canonicalize_future_path(path)
+    canonicalize_future_path(path)
         .map(|resolved| dunce::simplified(&resolved).to_path_buf())
         .unwrap_or_else(|_| path.to_path_buf())
 }

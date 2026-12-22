@@ -19,7 +19,6 @@ use std::{
 };
 
 use pamu_adapter_opencode::OpenCodeAdapter;
-use pamu_adapter_support::process;
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeServices,
     attachments::StageAttachmentInput,
@@ -32,6 +31,7 @@ use pamu_agent_runtime::{
         TurnInput, TurnItem, TurnStatus,
     },
 };
+use pamu_platform::process;
 use pamu_provider_api::{
     CompactionTrigger, ContextUsage, HydratedExternalMcpTransport, ProviderAdapter,
     ProviderCommand, ProviderEvent, ProviderNotice, ResolvedExternalMcpServer, SessionContext,

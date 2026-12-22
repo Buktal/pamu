@@ -131,7 +131,6 @@ pub use storage::{
     validate_restore_snapshot,
 };
 pub use storage::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
-pub use support::fs_atomic;
 pub use support::time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp};
 pub use terminal::{
     MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINAL_SHELL_CHARS, MAX_TERMINALS_PER_EXECUTION_ROOT,

@@ -15,9 +15,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pamu_adapter_support::process::{StdManagedChild, spawn_std_wrapped, std_command};
-
-use pamu_provider_api::util::{find_executable_in_path, strip_outer_quotes};
+use pamu_platform::{
+    paths::local_app_data_dir,
+    process::{
+        StdManagedChild, find_executable_in_path, spawn_std_wrapped, std_command,
+        strip_outer_quotes,
+    },
+};
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 
 use crate::RuntimeError;
 
@@ -444,8 +449,8 @@ fn fallback_git_paths() -> Vec<PathBuf> {
             PathBuf::from(r"C:\Program Files\Git\bin\git.exe"),
             PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
         ];
-        if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
-            paths.push(PathBuf::from(local_app_data).join(r"Programs\Git\cmd\git.exe"));
+        if let Some(local_app_data) = local_app_data_dir() {
+            paths.push(local_app_data.join(r"Programs\Git\cmd\git.exe"));
         }
         paths
     }
@@ -619,7 +624,7 @@ fn wait_child_with_timeout(
 /// Maps a non-zero `git` command result into a controlled `RuntimeError`, classifying `index.lock`
 /// contention cleanly and redacting any embedded remote URL credentials from stderr.
 pub(crate) fn map_git_command_error(label: &str, output: &GitOutput) -> RuntimeError {
-    let redacted = crate::pull_requests::redact_remote_url_credentials(output.stderr.trim());
+    let redacted = redact_url(output.stderr.trim(), UrlRedactionPolicy::GitRemote);
     let detail = redacted.trim();
     if output.timed_out {
         let summary = if detail.is_empty() {

@@ -18,7 +18,8 @@ use agent_client_protocol::{
 };
 use tokio::time::timeout;
 
-use pamu_adapter_support::process::{self, CliProbeError};
+use pamu_adapter_support::{failure::CliProbeError, stdio::spawn_piped};
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpSourceKind, PermissionMode, ProviderAuthStatus,
     ProviderCapabilities, ProviderCatalog, ProviderDriverConfig, ProviderDriverKind,
@@ -219,11 +220,12 @@ pub(crate) fn resolve_local_command_path(raw: &str) -> Result<PathBuf, CliProbeE
             message: format!("找不到可执行的 ACP 命令：{}", cleaned.display()),
         });
     }
-    let fallbacks: Vec<PathBuf> = process::local_bin_dir().into_iter().collect();
+    let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
     let name = cleaned
         .to_str()
         .ok_or_else(|| "ACP 命令名称无法用 UTF-8 表示".to_string())?;
     process::resolve_executable_with_fallbacks(name, None, &fallbacks, resolve_acp_entry)
+        .map_err(CliProbeError::from)
 }
 
 /// Applies resolved literal args, env removals, and env additions onto a `tokio::process::Command`.
@@ -638,7 +640,7 @@ pub(crate) async fn probe_via_initialize(
         message,
     })?;
     let (mut child, stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(|message| CliProbeError {
+        spawn_piped(command).map_err(|message| CliProbeError {
             kind: ProviderUnavailableKind::LaunchFailed,
             message,
         })?;
@@ -700,7 +702,7 @@ pub(crate) async fn authenticate_via_acp(
         return Err("认证方法 ID 不能为空".into());
     }
     let command = build_spawn_command(resolved, None)?;
-    let (mut child, stdin, stdout, stderr) = process::spawn_piped(command)?;
+    let (mut child, stdin, stdout, stderr) = spawn_piped(command)?;
     let peer = transport::bridge(stdin, stdout);
     let target_method = trimmed.to_string();
 

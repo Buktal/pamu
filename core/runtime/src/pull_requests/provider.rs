@@ -199,51 +199,6 @@ pub fn build_compare_url(
     Some(url)
 }
 
-/// Redacts embedded URL credentials (`https://token@host`, `https://user:pass@host`, `ssh://user:pass@host`)
-/// anywhere inside a single remote URL or multi-line Git/SSH diagnostic text.
-pub fn redact_remote_url_credentials(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut cursor = 0usize;
-
-    while let Some((rel_pos, scheme_len, is_http_like)) = find_next_scheme(&input[cursor..]) {
-        let start = cursor + rel_pos;
-        out.push_str(&input[cursor..start]);
-
-        let scheme_end = start + scheme_len;
-        let rest = &input[scheme_end..];
-        let token_end = rest
-            .find(|ch: char| {
-                ch.is_whitespace() || matches!(ch, '\'' | '"' | '`' | '<' | '>' | ')' | ']' | ',')
-            })
-            .unwrap_or(rest.len());
-        let after_scheme = &rest[..token_end];
-        let authority_end = after_scheme
-            .find(['/', '?', '#'])
-            .unwrap_or(after_scheme.len());
-        let authority = &after_scheme[..authority_end];
-
-        out.push_str(&input[start..scheme_end]);
-        if let Some(at_pos) = authority.rfind('@') {
-            let userinfo = &authority[..at_pos];
-            let host_part = &authority[at_pos + 1..];
-            if should_redact_userinfo(userinfo, is_http_like) {
-                out.push_str("[REDACTED]@");
-                out.push_str(host_part);
-            } else {
-                out.push_str(authority);
-            }
-            out.push_str(&after_scheme[authority_end..]);
-        } else {
-            out.push_str(after_scheme);
-        }
-
-        cursor = scheme_end + token_end;
-    }
-
-    out.push_str(&input[cursor..]);
-    out
-}
-
 /// Parses scheme-prefixed remote URLs (`https://`, `http://`, `ssh://`, `git://`) via `url::Url`.
 fn parse_scheme_remote_url(raw: &str) -> Option<(String, String, bool)> {
     let parsed = url::Url::parse(raw).ok()?;
@@ -350,39 +305,6 @@ pub fn infer_forge_kind(host: &str) -> PullRequestForgeKind {
         return PullRequestForgeKind::Gitea;
     }
     PullRequestForgeKind::Unknown
-}
-
-/// Finds the earliest `http://`, `https://`, `ssh://`, or `git://` scheme occurrence in `text`.
-fn find_next_scheme(text: &str) -> Option<(usize, usize, bool)> {
-    let lower = text.to_ascii_lowercase();
-    let candidates = [
-        ("https://", true),
-        ("http://", true),
-        ("ssh://", false),
-        ("git://", false),
-    ];
-    let mut best: Option<(usize, usize, bool)> = None;
-    for (needle, is_http_like) in candidates {
-        if let Some(pos) = lower.find(needle) {
-            let replace = match best {
-                None => true,
-                Some((best_pos, _, _)) => pos < best_pos,
-            };
-            if replace {
-                best = Some((pos, needle.len(), is_http_like));
-            }
-        }
-    }
-    best
-}
-
-/// Returns whether a URL's userinfo section may carry credentials and must be redacted.
-fn should_redact_userinfo(userinfo: &str, is_http_like: bool) -> bool {
-    if userinfo.is_empty() {
-        return false;
-    }
-    // HTTP(S) URLs routinely embed personal access tokens directly as username (`https://<token>@host`).
-    is_http_like || userinfo.contains(':')
 }
 
 const UNRESERVED_BRANCH_ASCII_SET: &percent_encoding::AsciiSet =

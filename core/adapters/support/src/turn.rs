@@ -579,10 +579,7 @@ fn append_bounded_utf8(prefix: &mut String, addition: &str, max_bytes: usize) {
         return;
     }
     let remaining = max_bytes - prefix.len();
-    let mut take = remaining.min(addition.len());
-    while take > 0 && !addition.is_char_boundary(take) {
-        take -= 1;
-    }
+    let take = addition.floor_char_boundary(remaining.min(addition.len()));
     if take > 0 {
         prefix.push_str(&addition[..take]);
     }

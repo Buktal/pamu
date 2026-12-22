@@ -27,7 +27,7 @@ use std::{
     sync::Arc,
 };
 
-use pamu_provider_api::util::{canonicalize_future_path, is_within_canonical_root};
+use pamu_platform::paths::{canonicalize_future_path, is_within_canonical_root};
 
 use rusqlite::{Connection, Transaction, params};
 use uuid::Uuid;

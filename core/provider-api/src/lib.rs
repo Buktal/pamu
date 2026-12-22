@@ -12,6 +12,7 @@ mod interactions;
 mod protocol;
 pub mod redaction;
 mod session_ops;
+mod tools;
 mod turn;
 pub mod usage;
 pub mod util;
@@ -73,6 +74,7 @@ pub use session_ops::{
     NativeSessionSummary, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate,
     SubagentOrigin, SubagentStatus,
 };
+pub use tools::{classify_tool_kind, classify_tool_kind_with_hint};
 pub use turn::{
     ExecutionPlan, FailureCategory, FailureDetail, PermissionMode, PlanStep, PlanStepStatus,
     ProviderFailure, ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta,

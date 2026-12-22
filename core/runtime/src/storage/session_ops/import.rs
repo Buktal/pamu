@@ -3,8 +3,9 @@
 //! truncation (recent turns + cumulative UTF-8 byte cap), `TurnKind::Imported` turns with compact
 //! `TurnItem::ToolCall` summaries and zero checkpoints, and FTS5 search indexing.
 
-use pamu_adapter_support::tools::classify_tool_kind;
-use pamu_provider_api::{ImportedToolSummary, ImportedTurnRecord, ToolCallStatus};
+use pamu_provider_api::{
+    ImportedToolSummary, ImportedTurnRecord, ToolCallStatus, classify_tool_kind,
+};
 use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
 

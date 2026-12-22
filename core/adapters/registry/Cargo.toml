@@ -19,7 +19,7 @@ pamu-adapter-claude = { workspace = true }
 pamu-adapter-codex = { workspace = true }
 pamu-adapter-opencode = { workspace = true }
 pamu-adapter-pi = { workspace = true }
-pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 
 [dev-dependencies]

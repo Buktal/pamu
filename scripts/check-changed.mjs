@@ -18,6 +18,7 @@ import {
 } from "./check-ci.mjs";
 
 const RUST_CRATE_RULES = [
+  { prefix: "core/platform/", packages: null, contracts: false },
   { prefix: "core/provider-api/", packages: null, contracts: true },
   { prefix: "core/runtime/", packages: null, contracts: true },
   { prefix: "core/testing/", packages: null, contracts: false },

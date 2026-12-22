@@ -23,11 +23,8 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use pamu_adapter_support::{
-    process::{self, CliProbeError},
-    session,
-    stdio::JsonProcess,
-};
+use pamu_adapter_support::{failure::CliProbeError, session, stdio::JsonProcess};
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ExternalSessionLockStatus, ForkNativeSessionRequest, ForkNativeSessionResult,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
@@ -229,13 +226,14 @@ async fn run_catalog_probe(
 /// Resolves the Claude CLI executable path from typed config, fallback `executable_path`, `PATH`, or `~/.local/bin`.
 pub(crate) fn resolve_claude_binary(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
     let configured = env::configured_binary_path(settings);
-    let fallbacks: Vec<PathBuf> = process::local_bin_dir().into_iter().collect();
+    let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
     process::resolve_executable_with_fallbacks(
         "claude",
         configured.as_deref(),
         &fallbacks,
         claude_entry,
     )
+    .map_err(CliProbeError::from)
 }
 
 /// Minimum Node.js `(major, minor, patch)` required by the Claude Agent SDK bridge.

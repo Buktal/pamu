@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 agent-client-protocol = { workspace = true, features = ["unstable_session_fork", "unstable_end_turn_token_usage"] }
 pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 futures = "0.3"

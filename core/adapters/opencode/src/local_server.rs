@@ -18,9 +18,11 @@ use tokio::{
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    auth::inspect_local_api_or_auth_json,
+    auth::inspect_local_api_or_auth_json, failure::CliProbeError, stdio::StderrCapture,
+};
+use pamu_platform::{
+    paths as platform_paths,
     process::{self, ManagedChild},
-    stdio::StderrCapture,
 };
 use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
 
@@ -79,13 +81,13 @@ pub(crate) struct LocalServer {
 }
 
 /// Resolves the OpenCode CLI executable from instance overrides, `PATH`, or standard install locations.
-pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, process::CliProbeError> {
+pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
     let configured = effective_binary_path(settings);
     let mut fallbacks = Vec::new();
     if let Some(dir) = opencode_native_bin_dir() {
         fallbacks.push(dir);
     }
-    if let Some(dir) = process::local_bin_dir() {
+    if let Some(dir) = platform_paths::local_bin_dir() {
         fallbacks.push(dir);
     }
     process::resolve_executable_with_fallbacks(
@@ -103,6 +105,7 @@ pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, process::Cl
             )
         },
     )
+    .map_err(CliProbeError::from)
 }
 
 /// Probes the local OpenCode CLI binary version with custom instance environment variables applied.
@@ -313,12 +316,9 @@ fn compute_env_fingerprint(entries: &[(String, String)]) -> String {
 
 /// Returns `$HOME/.opencode/bin` or `%USERPROFILE%\.opencode\bin` where OpenCode's native installer places binaries.
 fn opencode_native_bin_dir() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE")
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    let path = PathBuf::from(home).join(".opencode").join("bin");
+    let path = platform_paths::user_home_dir()?
+        .join(".opencode")
+        .join("bin");
     path.is_absolute().then_some(path)
 }
 
@@ -336,34 +336,18 @@ pub(crate) fn opencode_auth_json_candidates(settings: &ProviderSettings) -> Vec<
             paths.push(PathBuf::from(trimmed).join("opencode").join("auth.json"));
         }
     }
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
-        && !xdg.is_empty()
-    {
-        paths.push(PathBuf::from(xdg).join("opencode").join("auth.json"));
+    if let Some(local_data) = platform_paths::local_app_data_dir() {
+        paths.push(local_data.join("opencode").join("auth.json"));
     }
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    } else {
-        std::env::var_os("HOME")
-    };
-    if let Some(home_dir) = home {
-        paths.push(
-            PathBuf::from(home_dir)
-                .join(".local")
-                .join("share")
-                .join("opencode")
-                .join("auth.json"),
-        );
-    }
-    if cfg!(windows)
-        && let Some(local_app_data) = std::env::var_os("LOCALAPPDATA")
-        && !local_app_data.is_empty()
-    {
-        paths.push(
-            PathBuf::from(local_app_data)
-                .join("opencode")
-                .join("auth.json"),
-        );
+    if let Some(home_dir) = platform_paths::user_home_dir() {
+        let xdg_default = home_dir
+            .join(".local")
+            .join("share")
+            .join("opencode")
+            .join("auth.json");
+        if !paths.contains(&xdg_default) {
+            paths.push(xdg_default);
+        }
     }
     paths
 }

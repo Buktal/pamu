@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pamu_adapter_support::process::{ManagedChild, ManagedSpawnError};
+use pamu_platform::process::{ManagedChild, ManagedSpawnError};
 use pamu_provider_api::{
     ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpTransportKind,
     HydratedExternalMcpTransport, ResolvedExternalMcpServer,
@@ -318,14 +318,13 @@ fn spawn_stdio_transport(
     ),
     McpFailureDiagnostic,
 > {
-    let mut cmd =
-        pamu_adapter_support::process::cli_command(Path::new(command)).map_err(|err| {
-            ctx.simple(
-                McpFailureKind::CommandNotFound,
-                McpFailureStage::ProcessSpawn,
-                format!("Failed to prepare stdio command '{command}': {err}"),
-            )
-        })?;
+    let mut cmd = pamu_platform::process::cli_command(Path::new(command)).map_err(|err| {
+        ctx.simple(
+            McpFailureKind::CommandNotFound,
+            McpFailureStage::ProcessSpawn,
+            format!("Failed to prepare stdio command '{command}': {err}"),
+        )
+    })?;
     cmd.args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -401,7 +400,7 @@ async fn probe_remote_rmcp(
     budget: Duration,
 ) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
     let started = Instant::now();
-    let client = pamu_adapter_support::http::shared_http_client();
+    let client = pamu_platform::http::shared_http_client();
     if is_sse {
         let transport = super::legacy_sse::LegacySseTransport::connect(
             client,

@@ -10,7 +10,6 @@ use std::{
 };
 
 use lru::LruCache;
-use pamu_adapter_support::process;
 use pamu_agent_runtime::{
     current_epoch_ms,
     host_contracts::{
@@ -19,6 +18,7 @@ use pamu_agent_runtime::{
         MarketplaceVersionState,
     },
 };
+use pamu_platform::process;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use tokio::{sync::Semaphore, time::timeout};

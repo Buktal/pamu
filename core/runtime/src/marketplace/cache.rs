@@ -7,6 +7,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use pamu_platform::fs_atomic::{
+    BoundedFileReadError, read_bounded_regular_file, write_bytes_atomic,
+};
 use serde::{Deserialize, Serialize};
 
 use super::validate::{ValidatedRegistryIndex, parse_and_validate_registry};
@@ -14,7 +17,6 @@ use crate::{
     diagnostics,
     diagnostics::stage,
     host_contracts::{ACP_REGISTRY_MAX_BYTES, AcpRegistryEntry, MARKETPLACE_CACHE_TTL_MS},
-    support::fs_atomic::write_bytes_atomic,
 };
 
 /// Relative cache filename inside `<data_dir>/cache/` storing the last validated ACP Registry index.
@@ -70,19 +72,18 @@ impl AcpRegistryCache {
     /// Reads and validates the on-disk cache if present and within the 1 MiB safety limit.
     pub fn read_cached(&self) -> Option<CachedAcpRegistry> {
         let limit = ACP_REGISTRY_MAX_BYTES as u64;
-        let bytes =
-            match pamu_provider_api::util::read_bounded_regular_file(&self.cache_path, limit) {
-                Ok(bytes) => bytes,
-                Err(pamu_provider_api::util::BoundedFileReadError::TooLarge) => {
-                    log::warn!(
-                        target: diagnostics::LOG_TARGET,
-                        stage = stage::PROVIDER;
-                        "本地 ACP Registry 缓存体积超过 1 MiB 上限，已忽略"
-                    );
-                    return None;
-                }
-                Err(_) => return None,
-            };
+        let bytes = match read_bounded_regular_file(&self.cache_path, limit) {
+            Ok(bytes) => bytes,
+            Err(BoundedFileReadError::TooLarge) => {
+                log::warn!(
+                    target: diagnostics::LOG_TARGET,
+                    stage = stage::PROVIDER;
+                    "本地 ACP Registry 缓存体积超过 1 MiB 上限，已忽略"
+                );
+                return None;
+            }
+            Err(_) => return None,
+        };
         serde_json::from_slice::<CachedAcpRegistry>(&bytes).ok()
     }
 

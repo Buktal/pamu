@@ -56,6 +56,46 @@ async fn running_memory_stores_export_valid_snapshots() {
     validate_restore_snapshot(&target).unwrap();
 }
 
+/// Rejects snapshot export paths whose `..` traversal crosses a symlink/junction into the active data dir.
+#[test]
+fn export_snapshot_rejects_nonexistent_dotdot_symlink_into_data_dir() {
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let db_path = data_dir.join("agent.sqlite3");
+    let (store, _) = Store::open(&db_path).unwrap();
+
+    let link = outside.join("link_to_data");
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(&data_dir, &link).is_err() {
+            junction::create(&data_dir, &link).expect("create junction for snapshot target test");
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&data_dir, &link)
+            .expect("create symlink for snapshot target test");
+    }
+
+    let sneaky_target = outside
+        .join("nonexistent")
+        .join("..")
+        .join("link_to_data")
+        .join("agent.sqlite3");
+    let err = store.export_snapshot(&sneaky_target).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            crate::RuntimeError::Storage(crate::StorageError::UnsafeSnapshotTarget)
+        ),
+        "expected UnsafeSnapshotTarget for symlink traversal into data dir, got {err:?}"
+    );
+}
+
 use std::{collections::HashMap, path::PathBuf};
 
 use rusqlite::OptionalExtension;

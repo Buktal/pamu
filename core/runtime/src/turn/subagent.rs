@@ -47,10 +47,7 @@ fn cap_optional_utf8_tail(value: Option<&str>, max_bytes: usize) -> Option<Strin
     if trimmed.len() <= max_bytes {
         return Some(trimmed.to_string());
     }
-    let mut start = trimmed.len().saturating_sub(max_bytes);
-    while start < trimmed.len() && !trimmed.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = trimmed.ceil_char_boundary(trimmed.len().saturating_sub(max_bytes));
     Some(trimmed[start..].to_string())
 }
 

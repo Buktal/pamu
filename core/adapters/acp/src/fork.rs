@@ -8,7 +8,7 @@ use std::time::Duration;
 use agent_client_protocol::{Client, v1::schema::ForkSessionRequest};
 use tokio::time::timeout;
 
-use pamu_adapter_support::process;
+use pamu_adapter_support::stdio::spawn_piped;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderSettings,
 };
@@ -58,7 +58,7 @@ pub(crate) async fn run_fork_native_session(
     let command =
         build_spawn_command(&resolved, Some(target_workspace)).map_err(NativeSessionOpError::Io)?;
     let (mut child, stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
+        spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let peer = transport::bridge(stdin, stdout);
 
     let outcome = timeout(ACP_FORK_TIMEOUT, async {

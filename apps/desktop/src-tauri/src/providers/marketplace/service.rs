@@ -49,7 +49,7 @@ pub struct MarketplaceManager {
 impl MarketplaceManager {
     /// Fetches the official ACP Registry bytes with a 15-second timeout and strict 1 MiB streaming cap.
     pub async fn fetch_registry_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
-        let mut response = pamu_adapter_support::http::shared_http_client()
+        let mut response = pamu_platform::http::shared_http_client()
             .get(url)
             .timeout(Duration::from_millis(ACP_REGISTRY_FETCH_TIMEOUT_MS))
             .send()
@@ -218,7 +218,7 @@ impl MarketplaceManager {
             None => {
                 let bin_path = discovery.binary_path.clone();
                 let dir = data_dir.to_path_buf();
-                let client = pamu_adapter_support::http::shared_http_client();
+                let client = pamu_platform::http::shared_http_client();
                 let fresh = self
                     .coordinator
                     .run_bounded(async move {

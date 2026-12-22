@@ -10,10 +10,10 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    process,
     session::{CorrelationAction, NdjsonChannel},
     stdio::JsonProcess,
 };
+use pamu_platform::process;
 use pamu_provider_api::{
     ModelInfo, PermissionMode, ProviderCatalog, ProviderSettings, SlashCommandInfo,
     SlashCommandSource,

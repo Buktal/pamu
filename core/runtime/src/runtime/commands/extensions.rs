@@ -24,7 +24,7 @@ use crate::{
         evaluate_declaration_trust_status, fingerprint_user_mcp_config, fingerprint_workspace_mcp,
         mcp_router::probe::{expand_server_for_connect, resolve_server_for_connect},
         project_user_mcp_state, project_workspace_mcp_states, reconcile_conflict_states,
-        resolve_native_mcp_import_input, resolve_user_home_dir,
+        resolve_native_mcp_import_input,
     },
     model::Thread,
     support::now_epoch_millis,
@@ -50,7 +50,7 @@ async fn discover_workspace_mcp_bundle(
 > {
     let driver_owned = active_driver.map(str::to_string);
     tokio::task::spawn_blocking(move || {
-        let home = resolve_user_home_dir();
+        let home = pamu_platform::paths::user_home_dir();
         let native_mcps = discover_provider_native_mcps(home.as_deref(), driver_owned.as_deref());
         match exec_path {
             Some(path) => {
@@ -483,7 +483,7 @@ impl AgentRuntime {
     ) -> Result<(CreateExternalMcpServerInput, Vec<String>), RuntimeError> {
         self.ensure_not_shutting_down().await?;
         tokio::task::spawn_blocking(move || {
-            let home = resolve_user_home_dir();
+            let home = pamu_platform::paths::user_home_dir();
             resolve_native_mcp_import_input(home.as_deref(), &request)
                 .map_err(RuntimeError::Extensions)
         })
@@ -527,7 +527,7 @@ impl AgentRuntime {
         }
         let driver_owned = active_driver.map(str::to_string);
         let computed = tokio::task::spawn_blocking(move || {
-            let home = resolve_user_home_dir();
+            let home = pamu_platform::paths::user_home_dir();
             let rules = discover_project_rules(
                 workspace_id,
                 execution_path.as_deref(),

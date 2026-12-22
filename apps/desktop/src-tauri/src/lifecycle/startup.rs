@@ -300,10 +300,8 @@ pub(super) fn open_storage_at(
             .commit()
             .map_err(|error| classify_settings_open_failure(&error))?,
     );
-    if pamu_adapter_support::http::configure_outbound_proxy(
-        settings.current().outbound_proxy.into(),
-    )
-    .is_err()
+    if pamu_platform::http::configure_outbound_proxy(settings.current().outbound_proxy.into())
+        .is_err()
     {
         diagnostics::failure(stage::HOST, "应用全局出站代理配置失败");
     }

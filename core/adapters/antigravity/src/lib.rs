@@ -19,7 +19,8 @@ pub mod version_cache;
 mod tests;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use pamu_adapter_support::process::{self, CliProbeError};
+use pamu_adapter_support::failure::CliProbeError;
+use pamu_platform::process;
 use pamu_provider_api::{
     PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderDriverConfig,
     ProviderDriverKind, ProviderFuture, ProviderSettings, ProviderStatus,
@@ -357,5 +358,7 @@ async fn probe_version_cold(
     for (key, value) in &env_set {
         command.env(key, value);
     }
-    process::read_version_within(command, "Google Antigravity", ANTIGRAVITY_VERSION_TIMEOUT).await
+    process::read_version_within(command, "Google Antigravity", ANTIGRAVITY_VERSION_TIMEOUT)
+        .await
+        .map_err(CliProbeError::from)
 }

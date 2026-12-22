@@ -7,7 +7,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tokio::time::timeout;
 
-use pamu_adapter_support::{process, stdio::JsonProcess};
+use pamu_adapter_support::stdio::JsonProcess;
+use pamu_platform::process;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderSettings,
 };

@@ -7,10 +7,10 @@
 
 use std::{fs, path::Path, time::Duration};
 
-use pamu_adapter_support::process::reclaim_all_managed_processes;
 use pamu_agent_runtime::{
     RuntimeServices, RuntimeServicesOptions, TerminalPolicy, terminal::CreateTerminalInput,
 };
+use pamu_platform::process::reclaim_all_managed_processes;
 use uuid::Uuid;
 
 /// Returns a deterministic fast shell available on the current test OS (`cmd.exe` on Windows, `/bin/sh` on Unix).

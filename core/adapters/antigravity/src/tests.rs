@@ -5,7 +5,7 @@
 mod auth {
     use std::{process::Stdio, time::Duration};
 
-    use pamu_adapter_support::process::ManagedChild;
+    use pamu_platform::process::ManagedChild;
     use pamu_provider_api::ProviderSettings;
     use tokio::sync::{mpsc, oneshot};
 

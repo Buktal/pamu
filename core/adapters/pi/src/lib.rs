@@ -26,10 +26,9 @@ use std::{
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    process::{self, CliProbeError},
-    session as support_session,
-    stdio::JsonProcess,
+    failure::CliProbeError, session as support_session, stdio::JsonProcess,
 };
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
@@ -252,7 +251,7 @@ pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeErr
         .map(Path::new)
         .or(settings.executable_path.as_deref());
     let mut fallbacks = Vec::new();
-    if let Some(dir) = process::local_bin_dir() {
+    if let Some(dir) = platform_paths::local_bin_dir() {
         fallbacks.push(dir);
     }
     process::resolve_executable_with_fallbacks("pi", configured, &fallbacks, |path| {
@@ -264,4 +263,5 @@ pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeErr
             ],
         )
     })
+    .map_err(CliProbeError::from)
 }

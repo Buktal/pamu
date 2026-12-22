@@ -7,8 +7,8 @@ use std::{path::PathBuf, time::Duration};
 use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde_json::Value;
 
-use pamu_adapter_support::{
-    auth::format_provider_list,
+use pamu_adapter_support::{auth::format_provider_list, failure::CliProbeError};
+use pamu_platform::{
     http::{shared_loopback_http_client, shared_no_redirect_http_client},
     process,
 };
@@ -67,7 +67,8 @@ impl ProbeError {
     }
 
     /// Builds a probe error preserving the structured unavailability kind of a typed CLI failure.
-    pub(crate) fn from_cli_error(error: process::CliProbeError) -> Self {
+    pub(crate) fn from_cli_error(error: impl Into<CliProbeError>) -> Self {
+        let error = error.into();
         Self {
             kind: error.kind,
             message: error.message,

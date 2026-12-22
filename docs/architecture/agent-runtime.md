@@ -4,12 +4,13 @@
 
 ## 包边界
 
-| 包                                           | 职责                                                                                                                                                                                                                              |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core/provider-api/`（`pamu-provider-api`）  | 定义 `ProviderAdapter`、`ProviderSession`、`ProviderInstanceResolver`、`ExternalMcpResolver`、能力声明、多实例配置、凭据校验、脱敏原语与交互/用量/配额共享类型。零上游业务依赖（静态门禁守护）。                                  |
-| `core/runtime/`（`pamu-agent-runtime`）      | 以 `AgentRuntime` 与 `RuntimeServices` 为装配根，承担工作区/线程/轮次编排、写租约、SQLite 单一基线持久化、原生会话运维及 7 个同级深模块服务。                                                                                     |
-| `core/adapters/`（`pamu-adapters` 及各子包） | 注册 **5 家原生集成 Provider**（`claude`、`codex`、`antigravity`、`opencode`、`pi`）与 **1 个通用 ACP 入口**（`acp`）。公共轮次骨架、NDJSON 缓冲、进程树回收、共享 `reqwest::Client`、路径/semver/推理强度工具沉淀在 `support/`。 |
-| `core/testing/`                              | 基于真实 Runtime 驱动适配器的协议回放 harness。                                                                                                                                                                                   |
+| 包                                           | 职责                                                                                                                                                                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `core/platform/`（`pamu-platform`）          | 承载全仓共享的 OS 进程树托管（`process-wrap` + Win32 JobObject / Unix PGID）、共享出站 `reqwest::Client` 代理池、原子文件 I/O 与瞬时重试、以及 `dirs`/符号链接安全路径原语。零内部依赖（与 `pamu-provider-api` 互不依赖）。    |
+| `core/provider-api/`（`pamu-provider-api`）  | 定义 `ProviderAdapter`、`ProviderSession`、`ProviderInstanceResolver`、`ExternalMcpResolver`、能力声明、多实例配置、工具分类、凭据校验、脱敏原语与交互/用量/配额共享类型。零内部依赖（静态门禁守护）。                         |
+| `core/runtime/`（`pamu-agent-runtime`）      | 以 `AgentRuntime` 与 `RuntimeServices` 为装配根，承担工作区/线程/轮次编排、写租约、SQLite 单一基线持久化、原生会话运维及 7 个同级深模块服务；仅向下依赖 `pamu-platform` 与 `pamu-provider-api`，零反向依赖 `core/adapters/*`。 |
+| `core/adapters/`（`pamu-adapters` 及各子包） | 注册 **5 家原生集成 Provider**（`claude`、`codex`、`antigravity`、`opencode`、`pi`）与 **1 个通用 ACP 入口**（`acp`）。公共轮次骨架、NDJSON 缓冲、附件/认证/路径/推理强度与工具展示辅助沉淀在 `support/`。                     |
+| `core/testing/`                              | 基于真实 Runtime 驱动适配器的协议回放 harness。                                                                                                                                                                                |
 
 ## Provider 适配矩阵
 

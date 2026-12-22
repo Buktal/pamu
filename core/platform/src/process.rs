@@ -1,5 +1,5 @@
 //! Shared CLI discovery, executable resolution, Windows `.cmd`/`.bat` shim parsing,
-//! version probing, and managed subprocess launching for provider adapters.
+//! version probing, and supervised subprocess launching across runtime, adapters, and host.
 
 use std::{
     env,
@@ -12,70 +12,91 @@ use std::{
     time::Duration,
 };
 
-use pamu_provider_api::{ProviderUnavailableKind, util};
 pub use process_wrap::std::ChildWrapper as StdChildWrapper;
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::Command;
 use tokio::{io::AsyncReadExt, time::timeout};
 
 pub use crate::process_tree::{
     MAX_MANAGED_PROCESSES, ManagedChild, ManagedProcessGuard, ManagedSpawnError, is_pamu_owned_pid,
     is_process_alive, reclaim_all_managed_processes,
 };
-use crate::stdio::StderrCapture;
+
+/// Windows `CreateProcess` flag (`CREATE_NO_WINDOW`) suppressing transient console windows
+/// when spawning background CLI subprocesses.
+pub const WINDOWS_CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // npm/pnpm/scoop `.cmd` wrappers are tiny scripts; cap reads to avoid scanning real binaries.
 const MAX_CMD_SHIM_BYTES: u64 = 64 * 1024;
 
-/// Typed CLI resolution or version-probe failure carrying the structured
-/// `ProviderUnavailableKind` alongside its display message, produced where the message is
-/// formatted so probes can build structured `ProviderStatus::Unavailable` outcomes without
-/// re-parsing text. Converts losslessly to a plain `String` for message-only call sites.
+/// Structured platform-level classification for executable lookup and subprocess probe failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessProbeErrorKind {
+    ExecutableNotFound,
+    NotOnPath,
+    LaunchFailed,
+    Other,
+}
+
+/// Typed CLI resolution or version-probe failure carrying its structured kind and display message.
 #[derive(Clone, Debug)]
-pub struct CliProbeError {
-    /// Structured readiness classification matching the formatted failure message.
-    pub kind: ProviderUnavailableKind,
-    /// Display message surfaced as `ProviderStatus::Unavailable` reason text.
+pub struct ProcessProbeError {
+    pub kind: ProcessProbeErrorKind,
     pub message: String,
 }
 
-impl CliProbeError {
+impl ProcessProbeError {
     /// Wraps a plain failure message as an unclassified (`Other`) probe error.
     pub fn other(message: impl Into<String>) -> Self {
         Self {
-            kind: ProviderUnavailableKind::Other,
+            kind: ProcessProbeErrorKind::Other,
             message: message.into(),
         }
     }
 }
 
-impl fmt::Display for CliProbeError {
+impl fmt::Display for ProcessProbeError {
     /// Renders the underlying failure message.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
     }
 }
 
-impl std::error::Error for CliProbeError {}
+impl std::error::Error for ProcessProbeError {}
 
-impl From<CliProbeError> for String {
+impl From<ProcessProbeError> for String {
     /// Flattens the typed error into its display message for message-only call chains.
-    fn from(error: CliProbeError) -> String {
+    fn from(error: ProcessProbeError) -> String {
         error.message
     }
 }
 
-impl From<String> for CliProbeError {
+impl From<String> for ProcessProbeError {
     /// Wraps a plain message error as an unclassified (`Other`) probe error.
     fn from(message: String) -> Self {
         Self::other(message)
     }
 }
 
-impl From<&str> for CliProbeError {
+impl From<&str> for ProcessProbeError {
     /// Wraps a plain message error as an unclassified (`Other`) probe error.
     fn from(message: &str) -> Self {
         Self::other(message)
     }
+}
+
+/// Trims surrounding whitespace and at most one matching pair of outer single or double quotes.
+pub fn strip_outer_quotes(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+        })
+        .unwrap_or(trimmed)
+        .trim()
 }
 
 /// Returns a trimmed owned string only when the optional input contains visible characters.
@@ -86,24 +107,13 @@ pub fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
 
 /// Normalizes a manually configured executable path by trimming whitespace and outer quotes.
 pub fn sanitize_configured_path(raw: Option<&Path>) -> Option<PathBuf> {
-    let unquoted = util::strip_outer_quotes(raw?.to_str()?);
+    let unquoted = strip_outer_quotes(raw?.to_str()?);
     (!unquoted.is_empty()).then(|| PathBuf::from(unquoted))
 }
 
-/// Returns the current user's home directory (`%USERPROFILE%` on Windows, `$HOME` on Unix).
-pub fn user_home_dir() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        env::var_os("USERPROFILE")
-    } else {
-        env::var_os("HOME")
-    }?;
-    let path = PathBuf::from(home);
-    path.is_absolute().then_some(path)
-}
-
-/// Returns the user-local binary directory (`%USERPROFILE%\.local\bin` or `$HOME/.local/bin`).
-pub fn local_bin_dir() -> Option<PathBuf> {
-    Some(user_home_dir()?.join(".local").join("bin"))
+/// Resolves an executable command name or explicit path on the local host (`PATH` / `PATHEXT` via `which`).
+pub fn find_executable_in_path(candidate: &str) -> Option<PathBuf> {
+    which::which(candidate).ok()
 }
 
 /// Returns whether `path` points inside Windows' `Microsoft\WindowsApps` execution-alias directory.
@@ -149,21 +159,12 @@ pub fn is_semver_at_least(raw: &str, min_major: u64, min_minor: u64, min_patch: 
     parse_semver_tuple(raw).is_some_and(|version| version >= (min_major, min_minor, min_patch))
 }
 
-/// Returns `%LOCALAPPDATA%` on Windows for vendor-managed CLI installer locations.
-pub fn local_app_data_dir() -> Option<PathBuf> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let path = PathBuf::from(env::var_os("LOCALAPPDATA")?);
-    path.is_absolute().then_some(path)
-}
-
 /// Resolves an executable from a custom path override or from `PATH`.
 pub fn resolve_executable(
     name: &str,
     configured: Option<&Path>,
     entry_point: impl Fn(&Path) -> Option<PathBuf>,
-) -> Result<PathBuf, CliProbeError> {
+) -> Result<PathBuf, ProcessProbeError> {
     resolve_executable_with_fallbacks(name, configured, &[], entry_point)
 }
 
@@ -174,10 +175,10 @@ pub fn resolve_executable_with_fallbacks(
     configured: Option<&Path>,
     fallback_dirs: &[PathBuf],
     entry_point: impl Fn(&Path) -> Option<PathBuf>,
-) -> Result<PathBuf, CliProbeError> {
+) -> Result<PathBuf, ProcessProbeError> {
     if let Some(path) = sanitize_configured_path(configured) {
-        return entry_point(&path).ok_or_else(|| CliProbeError {
-            kind: ProviderUnavailableKind::ExecutableNotFound,
+        return entry_point(&path).ok_or_else(|| ProcessProbeError {
+            kind: ProcessProbeErrorKind::ExecutableNotFound,
             message: format!("找不到可执行的 {}：{}", name, path.display()),
         });
     }
@@ -196,12 +197,13 @@ pub fn resolve_executable_with_fallbacks(
     {
         return Ok(resolved);
     }
-    Err(CliProbeError {
-        kind: ProviderUnavailableKind::NotOnPath,
+    Err(ProcessProbeError {
+        kind: ProcessProbeErrorKind::NotOnPath,
         message: format!("在 PATH 中找不到 {name}"),
     })
 }
 
+/// Returns the absolute path when `path` is a directly launchable native executable on this platform.
 pub fn native_entry(path: &Path) -> Option<PathBuf> {
     let metadata = path.metadata().ok()?;
     if !metadata.is_file() {
@@ -224,6 +226,7 @@ pub fn native_entry(path: &Path) -> Option<PathBuf> {
     std::path::absolute(path).ok()
 }
 
+/// Returns whether `path` ends with a Node.js script extension (`.js`, `.mjs`, `.cjs`).
 pub fn is_node_script(path: &Path) -> bool {
     path.extension().is_some_and(|extension| {
         ["js", "mjs", "cjs"]
@@ -232,6 +235,7 @@ pub fn is_node_script(path: &Path) -> bool {
     })
 }
 
+/// Returns the absolute path when `path` is an existing Node.js script file.
 pub fn node_script_entry(path: &Path) -> Option<PathBuf> {
     if is_node_script(path) && path.is_file() {
         return std::path::absolute(path).ok();
@@ -261,29 +265,33 @@ pub fn cmd_shim_entry(path: &Path) -> Option<PathBuf> {
     native_entry(&target).or_else(|| node_script_entry(&target))
 }
 
-/// Extracts the last relative `%dp0%...` or `%~dp0...` executable target from a Windows shim.
-pub(crate) fn parse_cmd_shim_target(text: &str, shim: &Path) -> Option<PathBuf> {
+/// Extracts the last relative `%dp0%...`/`%~dp0...` or static absolute `.exe` target from a Windows shim.
+pub fn parse_cmd_shim_target(text: &str, shim: &Path) -> Option<PathBuf> {
     let base = shim.parent()?;
     let mut candidate: Option<PathBuf> = None;
     let mut rest = text;
     while let Some(start) = rest.find('"') {
         rest = &rest[start + 1..];
         let Some(end) = rest.find('"') else { break };
-        let token = &rest[..end];
+        let token = rest[..end].trim();
         rest = &rest[end + 1..];
-        let relative = token
+        let target = if let Some(relative) = token
             .strip_prefix("%dp0%\\")
             .or_else(|| token.strip_prefix("%~dp0\\"))
             .or_else(|| token.strip_prefix("%dp0%/"))
             .or_else(|| token.strip_prefix("%~dp0/"))
-            .or_else(|| token.strip_prefix("%~dp0"));
-        let Some(relative) = relative.filter(|value| !value.is_empty()) else {
+            .or_else(|| token.strip_prefix("%~dp0"))
+            .filter(|value| !value.is_empty() && !value.contains('%'))
+        {
+            base.join(relative)
+        } else if !token.contains('%')
+            && token.to_ascii_lowercase().ends_with(".exe")
+            && Path::new(token).is_absolute()
+        {
+            PathBuf::from(token)
+        } else {
             continue;
         };
-        if relative.contains('%') {
-            continue;
-        }
-        let target = base.join(relative);
         let is_node = target
             .file_name()
             .and_then(|name| name.to_str())
@@ -297,6 +305,7 @@ pub(crate) fn parse_cmd_shim_target(text: &str, shim: &Path) -> Option<PathBuf> 
     candidate
 }
 
+/// Resolves an npm-installed CLI entry point across native binaries, scripts, and Windows shims.
 pub fn npm_entry(path: &Path, scripts: &[&str]) -> Option<PathBuf> {
     native_entry(path)
         .or_else(|| node_script_entry(path))
@@ -317,6 +326,7 @@ pub fn npm_entry(path: &Path, scripts: &[&str]) -> Option<PathBuf> {
         })
 }
 
+/// Builds a supervised `tokio::process::Command`, routing Node.js script paths through `node`.
 pub fn cli_command(path: &Path) -> Result<Command, String> {
     if !is_node_script(path) {
         return Ok(command(path));
@@ -362,7 +372,7 @@ pub fn command(path: &Path) -> Command {
     command.kill_on_drop(true).env("MISE_OFFLINE", "1");
     apply_outbound_proxy_tokio_env(&mut command);
     #[cfg(windows)]
-    command.creation_flags(util::WINDOWS_CREATE_NO_WINDOW);
+    command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
     command
 }
 
@@ -374,7 +384,7 @@ pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(util::WINDOWS_CREATE_NO_WINDOW);
+        command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
     }
     command
 }
@@ -431,9 +441,7 @@ pub fn spawn_std_wrapped(command: std::process::Command) -> std::io::Result<StdM
     #[cfg(windows)]
     {
         wrapped
-            .wrap(process_wrap::std::CreationFlags(
-                util::WINDOWS_CREATE_NO_WINDOW,
-            ))
+            .wrap(process_wrap::std::CreationFlags(WINDOWS_CREATE_NO_WINDOW))
             .wrap(process_wrap::std::JobObject);
     }
     #[cfg(unix)]
@@ -451,7 +459,7 @@ pub fn create_windows_junction(link: &Path, target: &Path) -> Result<(), String>
 }
 
 /// Runs `--version` against a CLI command with the default 6-second probe timeout.
-pub async fn read_version(command: Command, name: &str) -> Result<String, CliProbeError> {
+pub async fn read_version(command: Command, name: &str) -> Result<String, ProcessProbeError> {
     read_version_within(command, name, Duration::from_secs(6)).await
 }
 
@@ -478,26 +486,26 @@ async fn read_bounded_output_labeled(
     capture_stderr: bool,
     failure_label: &str,
     timeout_label: &str,
-) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), CliProbeError> {
+) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), ProcessProbeError> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
     let mut child = ManagedChild::spawn_classified(command).map_err(|err| match err {
-        ManagedSpawnError::Io(error) => CliProbeError {
-            kind: ProviderUnavailableKind::LaunchFailed,
+        ManagedSpawnError::Io(error) => ProcessProbeError {
+            kind: ProcessProbeErrorKind::LaunchFailed,
             message: format!("无法启动 {name}：{error}"),
         },
-        ManagedSpawnError::CapReached(msg) => CliProbeError::other(msg),
+        ManagedSpawnError::CapReached(msg) => ProcessProbeError::other(msg),
     })?;
 
     let stdout_pipe = child
         .take_stdout()
-        .ok_or_else(|| CliProbeError::other(format!("{name} 缺少 stdout")))?;
+        .ok_or_else(|| ProcessProbeError::other(format!("{name} 缺少 stdout")))?;
     let mut stderr_pipe = child
         .take_stderr()
-        .ok_or_else(|| CliProbeError::other(format!("{name} 缺少 stderr")))?;
+        .ok_or_else(|| ProcessProbeError::other(format!("{name} 缺少 stderr")))?;
 
     let wait_outcome = timeout(deadline, async {
         let read_stdout = read_bounded_stream(stdout_pipe, max_bytes);
@@ -517,13 +525,13 @@ async fn read_bounded_output_labeled(
         Ok(Ok(parts)) => Ok(parts),
         Ok(Err(error)) => {
             let _ = child.kill_tree().await;
-            Err(CliProbeError::other(format!(
+            Err(ProcessProbeError::other(format!(
                 "{name} {failure_label}：{error}"
             )))
         }
         Err(_) => {
             let _ = child.kill_tree().await;
-            Err(CliProbeError::other(format!("{name} {timeout_label}")))
+            Err(ProcessProbeError::other(format!("{name} {timeout_label}")))
         }
     }
 }
@@ -536,7 +544,7 @@ pub async fn read_bounded_output_within(
     deadline: Duration,
     max_bytes: u64,
     capture_stderr: bool,
-) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), CliProbeError> {
+) -> Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), ProcessProbeError> {
     read_bounded_output_labeled(
         command,
         name,
@@ -555,7 +563,7 @@ async fn run_bounded_version_probe(
     name: &str,
     deadline: Duration,
     capture_stderr: bool,
-) -> Result<(Vec<u8>, Vec<u8>), CliProbeError> {
+) -> Result<(Vec<u8>, Vec<u8>), ProcessProbeError> {
     const MAX_VERSION_STREAM_BYTES: u64 = 64 * 1024;
     command.arg("--version");
     let (stdout_bytes, stderr_bytes, status) = read_bounded_output_labeled(
@@ -569,7 +577,7 @@ async fn run_bounded_version_probe(
     )
     .await?;
     if !status.success() {
-        return Err(CliProbeError::other(format!(
+        return Err(ProcessProbeError::other(format!(
             "{name} 版本探测失败（{status}）"
         )));
     }
@@ -583,14 +591,14 @@ pub async fn read_version_within(
     command: Command,
     name: &str,
     deadline: Duration,
-) -> Result<String, CliProbeError> {
+) -> Result<String, ProcessProbeError> {
     let (stdout_bytes, _) = run_bounded_version_probe(command, name, deadline, false).await?;
     let stdout = String::from_utf8_lossy(&stdout_bytes);
     stdout
         .lines()
         .find(|line| !line.trim().is_empty())
         .map(|line| line.trim().into())
-        .ok_or_else(|| CliProbeError::other(format!("{name} 未返回版本")))
+        .ok_or_else(|| ProcessProbeError::other(format!("{name} 未返回版本")))
 }
 
 /// Runs `--version` under `ManagedChild` tree ownership, returning combined stdout/stderr capped at 64 KiB each.
@@ -598,7 +606,7 @@ pub async fn read_version_combined_within(
     command: Command,
     name: &str,
     deadline: Duration,
-) -> Result<String, CliProbeError> {
+) -> Result<String, ProcessProbeError> {
     let (stdout_bytes, stderr_bytes) =
         run_bounded_version_probe(command, name, deadline, true).await?;
     Ok(format!(
@@ -606,21 +614,4 @@ pub async fn read_version_combined_within(
         String::from_utf8_lossy(&stdout_bytes),
         String::from_utf8_lossy(&stderr_bytes)
     ))
-}
-
-/// Spawns the line-protocol subprocess under verified process-tree ownership and splits out its
-/// piped stdio handles along with a 4 KiB redacted stderr ring collector.
-pub fn spawn_piped(
-    mut command: Command,
-) -> Result<(ManagedChild, ChildStdin, ChildStdout, StderrCapture), String> {
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = ManagedChild::spawn(command)?;
-    let stdin = child.take_stdin().ok_or("Provider 缺少 stdin")?;
-    let stdout = child.take_stdout().ok_or("Provider 缺少 stdout")?;
-    let stderr = child.take_stderr().ok_or("Provider 缺少 stderr")?;
-    let stderr_capture = StderrCapture::spawn(stderr);
-    Ok((child, stdin, stdout, stderr_capture))
 }

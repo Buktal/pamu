@@ -190,12 +190,8 @@ pub(crate) fn resolve_pi_agent_dir(settings: &ProviderSettings) -> Option<PathBu
     {
         return Some(PathBuf::from(raw));
     }
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(PathBuf::from(home).join(".pi").join("agent"))
+    let home = pamu_platform::paths::user_home_dir()?;
+    Some(home.join(".pi").join("agent"))
 }
 
 /// Inspects Pi authentication readiness from `--api-key` launch args, instance env, `auth.json`, and ambient env.

@@ -25,8 +25,7 @@ pub use contracts::{
     WorkspaceExtensionsSnapshot, WorkspaceNativeConfigNotice,
 };
 pub use digest::{
-    compute_declaration_digest, is_valid_declaration_digest, redact_declaration_url,
-    scrub_text_with_external_mcp_resolver,
+    compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };
 pub use mcp_router::{
     DiagnosticExternalMcpSnapshot, ExternalMcpRouter,
@@ -42,10 +41,7 @@ pub use mcp_router::{
     stderr_ring::StderrRingBuffer,
 };
 pub use project_trust::{compute_workspace_project_config_digest, discover_native_config_notices};
-pub use rules::{
-    DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules,
-    resolve_user_home_dir,
-};
+pub use rules::{DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules};
 pub use skills::{
     DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, append_provider_native_skills_bounded,
     discover_skills,

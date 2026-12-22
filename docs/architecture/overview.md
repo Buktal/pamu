@@ -36,7 +36,8 @@ Pamu/
 │  ├─ claude-bridge/       # Claude Code TypeScript SDK 桥接包（单锁 Workspace，构建后暂存至 apps/desktop/.stage/）
 │  └─ tsconfig/            # @pamu/tsconfig 共享 TypeScript 编译基准配置
 ├─ core/                   # 宿主无关 Rust 工作区容器
-│  ├─ provider-api/        # 适配器契约、多实例、外部 MCP 与交互/用量共享类型（零上游依赖）
+│  ├─ platform/            # OS 进程树托管、共享出站 HTTP 池、原子文件 I/O 与路径边界原语（零内部依赖）
+│  ├─ provider-api/        # 适配器契约、多实例、外部 MCP、脱敏原语与交互/用量共享类型（零内部依赖）
 │  ├─ runtime/             # 编排核心、SQLite 存储与全部同级子系统（tests/ 为黑盒集成套件）
 │  ├─ adapters/            # registry/、claude/、codex/、antigravity/、opencode/、pi/、acp/、support/
 │  └─ testing/             # 真实 Runtime 协议回放基座

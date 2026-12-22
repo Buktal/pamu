@@ -9,10 +9,8 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::{
-    process::{self, ManagedChild},
-    stdio::read_bounded_line,
-};
+use pamu_adapter_support::stdio::read_bounded_line;
+use pamu_platform::process::{self, ManagedChild};
 use pamu_provider_api::{
     AntigravityAuthMethod, ProviderAuthStatus, ProviderDriverConfig, ProviderSettings,
     redaction::redact_secrets_with_values,
@@ -71,15 +69,12 @@ fn has_agent_platform_adc_credentials(settings: &ProviderSettings) -> bool {
     {
         return true;
     }
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .is_some_and(|home| {
-            PathBuf::from(home)
-                .join(".config")
-                .join("gcloud")
-                .join("application_default_credentials.json")
-                .is_file()
-        })
+    pamu_platform::paths::user_home_dir().is_some_and(|home| {
+        home.join(".config")
+            .join("gcloud")
+            .join("application_default_credentials.json")
+            .is_file()
+    })
 }
 
 /// Default timeout budgets for in-app Antigravity OAuth login flows.
@@ -218,7 +213,7 @@ fn read_profile_oauth_account(profile_dir: &Path) -> Option<Option<String>> {
     for filename in ANTIGRAVITY_OAUTH_CREDENTIAL_FILES {
         let path = profile_dir.join(filename);
         let Ok(bytes) =
-            pamu_provider_api::util::read_bounded_regular_file(&path, MAX_OAUTH_CREDENTIAL_BYTES)
+            pamu_platform::fs_atomic::read_bounded_regular_file(&path, MAX_OAUTH_CREDENTIAL_BYTES)
         else {
             continue;
         };

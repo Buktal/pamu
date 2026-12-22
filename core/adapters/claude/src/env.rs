@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pamu_adapter_support::process;
+use pamu_platform::process;
 use pamu_provider_api::{ModelInfo, ProviderDriverConfig, ProviderSettings};
 
 /// Host Claude Code and Electron session variables stripped before spawning any Claude child process.

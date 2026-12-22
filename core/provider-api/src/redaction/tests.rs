@@ -173,6 +173,53 @@ mod secrets {
             );
         }
     }
+
+    /// Verifies `UrlRedactionPolicy` enforces distinct semantics across Freeform, GitRemote, and ExtensionDeclaration modes.
+    #[test]
+    fn enforces_all_three_url_redaction_policies() {
+        assert_eq!(
+            redact_url(
+                "Proxy https://alice:pass@proxy.example.com:8443/v1 failed",
+                UrlRedactionPolicy::Freeform,
+            ),
+            "Proxy https://[REDACTED]@proxy.example.com:8443/v1 failed"
+        );
+        assert_eq!(
+            redact_url(
+                "https://ghp_secretToken123@github.com/Buktal/pamu.git",
+                UrlRedactionPolicy::GitRemote,
+            ),
+            "https://[REDACTED]@github.com/Buktal/pamu.git"
+        );
+        assert_eq!(
+            redact_url(
+                "ssh://git@github.com/Buktal/pamu.git",
+                UrlRedactionPolicy::GitRemote,
+            ),
+            "ssh://git@github.com/Buktal/pamu.git"
+        );
+        assert_eq!(
+            redact_url(
+                "ssh://alice:topsecret@git.example.com:22/org/repo.git",
+                UrlRedactionPolicy::GitRemote,
+            ),
+            "ssh://[REDACTED]@git.example.com:22/org/repo.git"
+        );
+        assert_eq!(
+            redact_url(
+                "https://user:pass@${env:HOST}/mcp?token=1#frag",
+                UrlRedactionPolicy::ExtensionDeclaration,
+            ),
+            "https://${env:HOST}/mcp"
+        );
+        assert_eq!(
+            redact_url(
+                "https://alice:pw@mcp.example.com:8443/v1/sse?api_key=abc#frag",
+                UrlRedactionPolicy::ExtensionDeclaration,
+            ),
+            "https://mcp.example.com:8443/v1/sse"
+        );
+    }
 }
 
 mod paths {

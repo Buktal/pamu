@@ -6,11 +6,11 @@
 use pamu_provider_api::{
     ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
     ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    redaction::{UrlRedactionPolicy, redact_url},
 };
 
 use super::{
-    compute_declaration_digest, is_valid_declaration_digest, redact_declaration_url,
-    scrub_text_with_external_mcp_resolver,
+    compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };
 
 /// Host-independent in-memory `ExternalMcpResolver` test double verifying runtime decoupling.
@@ -68,25 +68,38 @@ fn declaration_digest_is_deterministic_and_detects_single_byte_change() {
 #[test]
 fn redacts_userinfo_query_and_fragment_from_declaration_urls() {
     assert_eq!(
-        redact_declaration_url(
-            "https://alice:top-secret-pw@mcp.example.com:8443/v1/sse?api_key=abc&token=xyz#frag"
+        redact_url(
+            "https://alice:top-secret-pw@mcp.example.com:8443/v1/sse?api_key=abc&token=xyz#frag",
+            UrlRedactionPolicy::ExtensionDeclaration,
         ),
         "https://mcp.example.com:8443/v1/sse"
     );
     assert_eq!(
-        redact_declaration_url("http://127.0.0.1:4100/mcp"),
+        redact_url(
+            "http://127.0.0.1:4100/mcp",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "http://127.0.0.1:4100/mcp"
     );
     assert_eq!(
-        redact_declaration_url("https://user:pass@${env:HOST}/mcp?token=1#frag"),
+        redact_url(
+            "https://user:pass@${env:HOST}/mcp?token=1#frag",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/mcp"
     );
     assert_eq!(
-        redact_declaration_url("https://a@b:p@ss@${env:HOST}/v1"),
+        redact_url(
+            "https://a@b:p@ss@${env:HOST}/v1",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/v1"
     );
     assert_eq!(
-        redact_declaration_url("https://${env:HOST}/user@org/mcp"),
+        redact_url(
+            "https://${env:HOST}/user@org/mcp",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/user@org/mcp"
     );
 }
@@ -640,10 +653,10 @@ mod legacy_sse_and_cache_tests {
     /// Verifies timed-out stdio MCP probes reap both direct child and spawned grandchildren via process tree.
     #[tokio::test]
     async fn probe_stdio_timeout_reaps_child_and_grandchild_tree() {
-        let Ok(node) = pamu_adapter_support::process::resolve_executable(
+        let Ok(node) = pamu_platform::process::resolve_executable(
             "node",
             None,
-            pamu_adapter_support::process::native_entry,
+            pamu_platform::process::native_entry,
         ) else {
             return;
         };
@@ -709,8 +722,8 @@ setTimeout(() => process.exit(0), 15000);
             .trim()
             .parse()
             .unwrap();
-        let owned_child_while_live = pamu_adapter_support::process::is_pamu_owned_pid(child_pid);
-        let owned_grand_while_live = pamu_adapter_support::process::is_pamu_owned_pid(grand_pid);
+        let owned_child_while_live = pamu_platform::process::is_pamu_owned_pid(child_pid);
+        let owned_grand_while_live = pamu_platform::process::is_pamu_owned_pid(grand_pid);
 
         let err = probe_handle.await.unwrap().unwrap_err();
         assert_eq!(err.kind, McpFailureKind::Timeout);
@@ -724,18 +737,18 @@ setTimeout(() => process.exit(0), 15000);
         );
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-        while (pamu_adapter_support::process::is_process_alive(child_pid)
-            || pamu_adapter_support::process::is_process_alive(grand_pid))
+        while (pamu_platform::process::is_process_alive(child_pid)
+            || pamu_platform::process::is_process_alive(grand_pid))
             && tokio::time::Instant::now() < deadline
         {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert!(
-            !pamu_adapter_support::process::is_process_alive(child_pid),
+            !pamu_platform::process::is_process_alive(child_pid),
             "stdio child {child_pid} must be terminated on timeout"
         );
         assert!(
-            !pamu_adapter_support::process::is_process_alive(grand_pid),
+            !pamu_platform::process::is_process_alive(grand_pid),
             "stdio grandchild {grand_pid} must be terminated on timeout"
         );
     }

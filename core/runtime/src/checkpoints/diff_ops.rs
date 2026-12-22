@@ -635,7 +635,7 @@ fn append_deleted_untracked_diffs(
     for rel_path in paths {
         if let Some(parent) = Path::new(rel_path).parent()
             && !parent.as_os_str().is_empty()
-            && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(&repo_root, parent)
+            && pamu_platform::fs_atomic::has_symlink_or_reparse_ancestor(&repo_root, parent)
         {
             continue;
         }
@@ -644,9 +644,7 @@ fn append_deleted_untracked_diffs(
         let Ok(meta) = fs::symlink_metadata(&disk_path) else {
             continue;
         };
-        if crate::support::fs_atomic::is_symlink_or_reparse_point(&meta)
-            || !meta.file_type().is_file()
-        {
+        if pamu_platform::paths::is_symlink_or_reparse_point(&meta) || !meta.file_type().is_file() {
             continue;
         }
         let remaining = acc.remaining();

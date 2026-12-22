@@ -1,0 +1,809 @@
+//! Unit tests for platform process supervision, outbound HTTP proxy validation, atomic filesystem
+//! retries, directory resolution, and symlink-safe future-path canonicalization.
+
+#![allow(clippy::too_many_lines)]
+
+mod process {
+    use std::path::{Path, PathBuf};
+
+    use crate::process::*;
+
+    /// Verifies typed CLI resolution failures carry structured platform kinds matching their messages.
+    #[test]
+    fn resolve_failures_carry_structured_probe_error_kinds() {
+        let missing = resolve_executable(
+            "claude",
+            Some(Path::new(r"Z:\definitely-missing\claude.exe")),
+            |_| None,
+        )
+        .unwrap_err();
+        assert_eq!(missing.kind, ProcessProbeErrorKind::ExecutableNotFound);
+        assert!(missing.message.contains("找不到可执行的 claude"));
+
+        let not_on_path = resolve_executable("pamu-no-such-cli-xyz", None, |_| None).unwrap_err();
+        assert_eq!(not_on_path.kind, ProcessProbeErrorKind::NotOnPath);
+        assert!(not_on_path.message.contains("在 PATH 中找不到"));
+
+        #[cfg(windows)]
+        {
+            let temp = tempfile::tempdir().unwrap();
+            let expected = temp.path().join("demo-editor.cmd");
+            std::fs::write(&expected, "@echo off\r\n").unwrap();
+            let fallback_dir = temp.path().to_path_buf();
+            let resolved = resolve_executable_with_fallbacks(
+                "demo-editor.cmd",
+                None,
+                std::slice::from_ref(&fallback_dir),
+                |candidate| {
+                    dunce::canonicalize(candidate)
+                        .ok()
+                        .zip(dunce::canonicalize(&expected).ok())
+                        .is_some_and(|(a, b)| a == b)
+                        .then(|| candidate.to_path_buf())
+                },
+            )
+            .unwrap();
+            assert_eq!(resolved, expected);
+        }
+    }
+
+    /// Verifies spawn launch failures classify as `LaunchFailed` with the readable message.
+    #[tokio::test]
+    async fn launch_failures_carry_launch_failed_kind() {
+        let error = read_version(
+            command(Path::new(r"Z:\definitely-missing-tool.exe")),
+            "Tool",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind, ProcessProbeErrorKind::LaunchFailed);
+        assert!(error.message.contains("无法启动"));
+    }
+
+    /// Verifies pasted paths strip surrounding whitespace and one matching quote pair.
+    #[test]
+    fn sanitizes_quoted_and_blank_paths() {
+        assert_eq!(sanitize_configured_path(None), None);
+        assert_eq!(sanitize_configured_path(Some(Path::new("   "))), None);
+        assert_eq!(
+            sanitize_configured_path(Some(Path::new(r#"  "C:\Tools\agy.exe"  "#))),
+            Some(PathBuf::from(r#"C:\Tools\agy.exe"#))
+        );
+        assert_eq!(
+            sanitize_configured_path(Some(Path::new("'/usr/local/bin/claude'"))),
+            Some(PathBuf::from("/usr/local/bin/claude"))
+        );
+        assert_eq!(strip_outer_quotes("\"mismatched'"), "\"mismatched'");
+        assert_eq!(WINDOWS_CREATE_NO_WINDOW, 0x0800_0000);
+    }
+
+    /// Verifies `find_executable_in_path` resolves existing direct file paths and rejects missing ones.
+    #[test]
+    fn finds_existing_direct_executable_and_rejects_missing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_name = if cfg!(windows) {
+            "pamu-test-bin.cmd"
+        } else {
+            "pamu-test-bin"
+        };
+        let fake_bin = dir.path().join(bin_name);
+        std::fs::write(
+            &fake_bin,
+            if cfg!(windows) {
+                b"@echo off\r\n".as_slice()
+            } else {
+                b"#!/bin/sh\n".as_slice()
+            },
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&fake_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&fake_bin, perms).unwrap();
+        }
+
+        assert_eq!(
+            find_executable_in_path(&fake_bin.to_string_lossy()),
+            Some(fake_bin.clone())
+        );
+        assert_eq!(find_executable_in_path(&dir.path().to_string_lossy()), None);
+        assert_eq!(
+            find_executable_in_path("pamu-definitely-nonexistent-binary-xyz-999"),
+            None
+        );
+    }
+
+    /// Verifies Windows `.cmd`/`.bat` shim parsing handles `%dp0%\...`, `%~dp0...`, and static `.exe` paths.
+    #[test]
+    fn parses_npm_cmd_shim_target() {
+        let dir = Path::new("/npm");
+        let shim = dir.join("agy.cmd");
+        let text =
+            "@ECHO off\r\n\"%dp0%\\node.exe\"  \"%dp0%\\node_modules\\agy\\bin\\agy.js\" %*\r\n";
+        assert_eq!(
+            parse_cmd_shim_target(text, &shim),
+            Some(dir.join(r"node_modules\agy\bin\agy.js"))
+        );
+        let direct_bat = "@ECHO off\r\n\"%~dp0agy.exe\" %*\r\n";
+        assert_eq!(
+            parse_cmd_shim_target(direct_bat, &shim),
+            Some(dir.join("agy.exe"))
+        );
+        let parent_exe = "@ECHO off\r\n\"%~dp0\\..\\MyEditor.exe\" %*\r\n";
+        assert_eq!(
+            parse_cmd_shim_target(parent_exe, &shim),
+            Some(dir.join(r"..\MyEditor.exe"))
+        );
+    }
+
+    /// Verifies `std_command` applies process-wide custom outbound proxy env variables.
+    #[test]
+    fn std_command_propagates_active_outbound_proxy_env() {
+        use crate::http::{OutboundProxyConfig, OutboundProxyMode, configure_outbound_proxy};
+
+        configure_outbound_proxy(OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://127.0.0.1:7890".into()),
+            no_proxy: Some("localhost".into()),
+        })
+        .expect("valid custom proxy should configure");
+        let cmd = std_command(Path::new("echo"));
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|val| val.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(envs.contains(&(
+            "HTTP_PROXY".to_string(),
+            Some("http://127.0.0.1:7890".to_string())
+        )));
+        assert!(envs.contains(&(
+            "HTTPS_PROXY".to_string(),
+            Some("http://127.0.0.1:7890".to_string())
+        )));
+        assert!(envs.contains(&("NO_PROXY".to_string(), Some("localhost".to_string()))));
+        configure_outbound_proxy(OutboundProxyConfig::default())
+            .expect("default proxy should restore");
+    }
+
+    /// Verifies WindowsApps execution-alias path detection and semver tuple helpers.
+    #[test]
+    fn detects_windows_apps_and_parses_semver_tuples() {
+        assert!(is_windows_apps_dir(Path::new(
+            r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps"
+        )));
+        assert!(is_windows_apps_dir(Path::new(
+            "/c/Users/dev/AppData/Local/microsoft/windowsapps"
+        )));
+        assert!(!is_windows_apps_dir(Path::new(
+            r"C:\Users\dev\AppData\Local\Programs\nodejs"
+        )));
+
+        assert_eq!(parse_semver_tuple("v18.14.0"), Some((18, 14, 0)));
+        assert_eq!(parse_semver_tuple("2.2.5-beta.1"), Some((2, 2, 5)));
+        assert_eq!(
+            parse_semver_tuple("claude 1.0.32 (Claude Code)"),
+            Some((1, 0, 32))
+        );
+        assert_eq!(parse_semver_tuple("unknown"), None);
+        assert!(!is_semver_at_least("v18.13.9", 18, 14, 0));
+        assert!(is_semver_at_least("v18.14.0", 18, 14, 0));
+        assert!(is_semver_at_least("v20.0.0", 18, 14, 0));
+    }
+
+    /// Verifies `read_version_within` classifies timeouts cleanly and terminates the child tree.
+    #[tokio::test]
+    async fn read_version_within_reaps_timed_out_probe_process() {
+        let _registry_lock = super::process_tree::global_registry_test_lock()
+            .lock()
+            .await;
+        let cmd = if cfg!(windows) {
+            let mut c = command(Path::new("cmd.exe"));
+            c.args(["/C", "ping -n 10 127.0.0.1 >nul & rem"]);
+            c
+        } else {
+            let mut c = command(Path::new("sh"));
+            c.args(["-c", "sleep 10"]);
+            c
+        };
+        let err = read_version_within(cmd, "SlowTool", std::time::Duration::from_millis(80))
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("超时"),
+            "unexpected err: {}",
+            err.message
+        );
+    }
+
+    /// Verifies `read_version_combined_within` bounds >64 KiB stdout+stderr and terminates timed-out trees.
+    #[tokio::test]
+    async fn read_version_combined_within_bounds_output_and_reaps_tree() {
+        let _registry_lock = super::process_tree::global_registry_test_lock()
+            .lock()
+            .await;
+        let Ok(node) = resolve_executable("node", None, native_entry) else {
+            return;
+        };
+
+        let mut loud = command(&node);
+        loud.args([
+            "-e",
+            "process.stdout.write('v1.2.3\\n'+'a'.repeat(96*1024));process.stderr.write('b'.repeat(96*1024));",
+            "--",
+        ]);
+        let combined =
+            read_version_combined_within(loud, "LoudTool", std::time::Duration::from_secs(3))
+                .await
+                .unwrap();
+        assert!(
+            combined.starts_with("v1.2.3"),
+            "got: {:?}",
+            &combined[..combined.len().min(64)]
+        );
+        assert!(combined.len() <= 132 * 1024);
+
+        let dir = tempfile::tempdir().unwrap();
+        let grand_pid_path = dir.path().join("grand.pid");
+        let script_path = dir.path().join("hang.cjs");
+        std::fs::write(
+            &script_path,
+            r#"const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 10000);"], { stdio: "ignore" });
+fs.writeFileSync(process.env.PAMU_TEST_GRAND_PID, String(grand.pid));
+setTimeout(() => process.exit(0), 10000);
+"#,
+        )
+        .unwrap();
+        let mut hang = command(&node);
+        hang.arg(&script_path)
+            .env("PAMU_TEST_GRAND_PID", &grand_pid_path);
+        let err =
+            read_version_combined_within(hang, "SlowTool", std::time::Duration::from_millis(250))
+                .await
+                .unwrap_err();
+        assert!(err.message.contains("超时"), "unexpected: {}", err.message);
+        if let Ok(raw) = std::fs::read_to_string(&grand_pid_path)
+            && let Ok(grand_pid) = raw.trim().parse::<u32>()
+        {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+            while is_process_alive(grand_pid) && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            assert!(!is_process_alive(grand_pid));
+        }
+    }
+}
+
+mod process_tree {
+    use std::{
+        process::Stdio,
+        sync::{Arc, OnceLock, atomic::AtomicBool},
+        time::Duration,
+    };
+
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    use crate::process;
+    use crate::process_tree::*;
+
+    // Serializes tests that interact with the process-wide managed-process registry so bulk
+    // reclamation never terminates another concurrent test's live child process.
+    pub(super) fn global_registry_test_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
+    // Verifies the process registry accepts up to MAX_MANAGED_PROCESSES, rejects overflow, and reclaims pruned slots.
+    #[test]
+    fn registry_enforces_upper_bound_and_prunes_reaped_entries() {
+        let mut registry = ProcessRegistry::default();
+        let mut owners = Vec::with_capacity(MAX_MANAGED_PROCESSES);
+
+        for _ in 0..MAX_MANAGED_PROCESSES {
+            let owner = Arc::new(ProcessOwner {
+                reaped: AtomicBool::new(false),
+                platform: PlatformOwner::default(),
+            });
+            let id = registry.register(Arc::clone(&owner)).unwrap();
+            owners.push((id, owner));
+        }
+
+        let overflow_owner = Arc::new(ProcessOwner {
+            reaped: AtomicBool::new(false),
+            platform: PlatformOwner::default(),
+        });
+        assert!(registry.register(Arc::clone(&overflow_owner)).is_err());
+
+        owners[0].1.mark_reaped();
+        assert!(registry.register(overflow_owner).is_ok());
+        assert_eq!(registry.entries.len(), MAX_MANAGED_PROCESSES);
+    }
+
+    // Verifies reclaiming managed processes kills both the direct child and its grandchild while leaving external processes untouched.
+    #[tokio::test]
+    async fn reclaims_managed_child_and_grandchild_without_touching_external_process() {
+        let _registry_lock = global_registry_test_lock().lock().await;
+        let Ok(node) = process::resolve_executable("node", None, process::native_entry) else {
+            return;
+        };
+
+        let mut external_cmd = process::command(&node);
+        external_cmd
+            .args(["-e", "setInterval(() => {}, 10000);"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut external_child = external_cmd.spawn().unwrap();
+        let external_pid = external_child.id().unwrap();
+
+        let script = r#"
+const { spawn } = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 10000);"], { stdio: "ignore" });
+console.log(String(grand.pid));
+setInterval(() => {}, 10000);
+"#;
+        let mut managed_cmd = process::command(&node);
+        managed_cmd
+            .args(["-e", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut managed = ManagedChild::spawn(managed_cmd).unwrap();
+        let managed_pid = managed.id().unwrap();
+        let stdout = managed.take_stdout().unwrap();
+        let mut lines = BufReader::new(stdout).lines();
+        let grandchild_pid: u32 = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .expect("timed out waiting for grandchild pid")
+            .expect("failed reading grandchild pid from child stdout")
+            .expect("child closed stdout before printing grandchild pid")
+            .trim()
+            .parse()
+            .unwrap();
+
+        assert!(is_process_alive(managed_pid));
+        assert!(is_process_alive(grandchild_pid));
+        assert!(is_process_alive(external_pid));
+
+        let reclaimed = reclaim_all_managed_processes();
+        assert!(reclaimed >= 1);
+
+        let _ = tokio::time::timeout(Duration::from_secs(3), managed.wait()).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while is_process_alive(grandchild_pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        assert!(
+            !is_process_alive(managed_pid),
+            "managed child {managed_pid} should be terminated"
+        );
+        assert!(
+            !is_process_alive(grandchild_pid),
+            "managed grandchild {grandchild_pid} should be terminated"
+        );
+        assert!(
+            is_process_alive(external_pid),
+            "unowned external process {external_pid} must not be terminated"
+        );
+
+        let _ = external_child.kill().await;
+        let _ = external_child.wait().await;
+    }
+
+    // Verifies ManagedProcessGuard::attach_pid reclaims an externally spawned child and its grandchild via the global registry.
+    #[tokio::test]
+    async fn managed_process_guard_attaches_pid_and_reclaims_subtree() {
+        let _registry_lock = global_registry_test_lock().lock().await;
+        let Ok(node) = process::resolve_executable("node", None, process::native_entry) else {
+            return;
+        };
+
+        let script = r#"
+const { spawn } = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 10000);"], { stdio: "ignore" });
+console.log(String(grand.pid));
+setInterval(() => {}, 10000);
+"#;
+        let mut cmd = process::command(&node);
+        cmd.args(["-e", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        cmd.process_group(0);
+
+        let mut child = cmd.spawn().unwrap();
+        let child_pid = child.id().unwrap();
+        let guard = ManagedProcessGuard::attach_pid(child_pid).unwrap();
+
+        let stdout = child.stdout.take().unwrap();
+        let mut lines = BufReader::new(stdout).lines();
+        let grandchild_pid: u32 = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .expect("timed out waiting for grandchild pid")
+            .expect("failed reading grandchild pid from child stdout")
+            .expect("child closed stdout before printing grandchild pid")
+            .trim()
+            .parse()
+            .unwrap();
+
+        assert!(is_process_alive(child_pid));
+        assert!(is_process_alive(grandchild_pid));
+
+        assert!(guard.terminate_tree());
+        let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+        guard.mark_reaped();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while is_process_alive(grandchild_pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!is_process_alive(child_pid));
+        assert!(!is_process_alive(grandchild_pid));
+    }
+}
+
+mod http {
+    use crate::http::{
+        OutboundProxyConfig, OutboundProxyMode, configure_outbound_proxy, current_outbound_proxy,
+        shared_http_client, shared_loopback_http_client, shared_no_redirect_http_client,
+    };
+
+    /// Verifies custom proxy validation enforces supported schemes, non-empty host, clean inputs,
+    /// and rejects embedded `user:pass@` credentials without echoing the raw URL or secret.
+    #[test]
+    fn validates_outbound_proxy_configurations_and_rejects_embedded_credentials() {
+        assert!(OutboundProxyConfig::default().validate().is_ok());
+        assert!(
+            OutboundProxyConfig {
+                mode: OutboundProxyMode::Direct,
+                custom_url: None,
+                no_proxy: Some("localhost,127.0.0.1".into()),
+            }
+            .validate()
+            .is_ok()
+        );
+        for valid_url in [
+            "http://127.0.0.1:7890",
+            "https://proxy.corp.local:8443",
+            "socks5://127.0.0.1:1080",
+            "socks5h://127.0.0.1:1080",
+        ] {
+            assert!(
+                OutboundProxyConfig {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some(valid_url.into()),
+                    no_proxy: None,
+                }
+                .validate()
+                .is_ok(),
+                "expected {valid_url} to validate"
+            );
+        }
+
+        // Embedded user:pass credentials must be rejected and never echoed in the error message.
+        let cred_url = "http://user:secret@proxy:8080";
+        let cred_err = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some(cred_url.into()),
+            no_proxy: None,
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            !cred_err.contains("secret") && !cred_err.contains(cred_url),
+            "credential proxy error leaked raw input: {cred_err}"
+        );
+
+        let user_only_url = "http://tok_only@proxy:8080";
+        let user_only_err = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some(user_only_url.into()),
+            no_proxy: None,
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            !user_only_err.contains("tok_only") && !user_only_err.contains(user_only_url),
+            "username-only proxy error leaked raw input: {user_only_err}"
+        );
+
+        // Malformed URLs containing secrets must not echo raw customUrl either.
+        let bad_url = "not a url secret_leak_999";
+        let bad_err = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some(bad_url.into()),
+            no_proxy: None,
+        }
+        .validate()
+        .unwrap_err();
+        assert!(
+            !bad_err.contains("secret_leak_999") && !bad_err.contains(bad_url),
+            "parse error leaked raw customUrl: {bad_err}"
+        );
+
+        for invalid in [
+            "   ",
+            "ftp://127.0.0.1:21",
+            "http://127.0.0.1:7890\r\nX-Test: 1",
+        ] {
+            assert!(
+                OutboundProxyConfig {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some(invalid.into()),
+                    no_proxy: None,
+                }
+                .validate()
+                .is_err()
+            );
+        }
+    }
+
+    /// Verifies child process environment variable overrides for system, direct, and custom proxy modes.
+    #[test]
+    fn builds_child_proxy_env_overrides() {
+        let system = OutboundProxyConfig::default();
+        assert!(system.child_env_overrides().is_empty());
+
+        let direct = OutboundProxyConfig {
+            mode: OutboundProxyMode::Direct,
+            custom_url: None,
+            no_proxy: None,
+        };
+        let direct_env = direct.child_env_overrides();
+        assert_eq!(direct_env.len(), 6);
+        assert!(direct_env.iter().all(|(_, value)| value.is_none()));
+
+        let custom = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some(" http://127.0.0.1:7890 ".into()),
+            no_proxy: Some(" localhost,127.0.0.1 ".into()),
+        };
+        let custom_env = custom.child_env_overrides();
+        assert!(custom_env.contains(&("HTTPS_PROXY", Some("http://127.0.0.1:7890".into()))));
+        assert!(custom_env.contains(&("NO_PROXY", Some("localhost,127.0.0.1".into()))));
+    }
+
+    /// Verifies shared pool reconfiguration applies normalized settings and restores defaults cleanly.
+    #[test]
+    fn configures_and_restores_shared_http_pool() {
+        let custom = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some(" http://127.0.0.1:7890 ".into()),
+            no_proxy: Some("localhost".into()),
+        };
+        configure_outbound_proxy(custom).expect("valid proxy should apply");
+        assert_eq!(current_outbound_proxy().mode, OutboundProxyMode::Custom);
+        assert_eq!(
+            current_outbound_proxy().custom_url.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        let _ = shared_http_client();
+        let _ = shared_no_redirect_http_client();
+        let _ = shared_loopback_http_client();
+
+        configure_outbound_proxy(OutboundProxyConfig::default()).expect("default should restore");
+        assert_eq!(current_outbound_proxy(), OutboundProxyConfig::default());
+    }
+
+    /// Verifies custom proxy env overrides clear inherited `NO_PROXY`/`no_proxy` when unset.
+    #[test]
+    fn custom_proxy_without_no_proxy_clears_inherited_no_proxy_env() {
+        let cfg = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://127.0.0.1:7890".into()),
+            no_proxy: None,
+        };
+        let overrides = cfg.child_env_overrides();
+        assert!(overrides.contains(&("HTTP_PROXY", Some("http://127.0.0.1:7890".into()))));
+        assert!(overrides.contains(&("NO_PROXY", None)));
+        assert!(overrides.contains(&("no_proxy", None)));
+    }
+}
+
+mod fs_atomic {
+    use std::{
+        io::{self, ErrorKind},
+        path::Path,
+    };
+
+    use crate::fs_atomic::*;
+    use crate::paths::is_symlink_or_reparse_point;
+
+    /// Verifies retryable error classification covers PermissionDenied, ResourceBusy, and Windows 5/32/33 only.
+    #[test]
+    fn classifies_retryable_and_non_retryable_rename_errors() {
+        assert!(is_retryable_rename_error(&io::Error::new(
+            ErrorKind::PermissionDenied,
+            "denied"
+        )));
+        assert!(is_retryable_rename_error(&io::Error::new(
+            ErrorKind::ResourceBusy,
+            "busy"
+        )));
+        #[cfg(windows)]
+        {
+            assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
+                WIN_ERROR_ACCESS_DENIED
+            )));
+            assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
+                WIN_ERROR_SHARING_VIOLATION
+            )));
+            assert!(is_retryable_rename_error(&io::Error::from_raw_os_error(
+                WIN_ERROR_LOCK_VIOLATION
+            )));
+        }
+        #[cfg(unix)]
+        {
+            assert!(!is_retryable_rename_error(&io::Error::from_raw_os_error(5)));
+        }
+        assert!(!is_retryable_rename_error(&io::Error::new(
+            ErrorKind::NotFound,
+            "missing"
+        )));
+    }
+
+    /// Verifies `write_bytes_atomic` creates missing parent dirs and atomically replaces existing content.
+    #[test]
+    fn write_bytes_atomic_creates_parents_and_replaces_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("nested").join("state.json");
+        write_bytes_atomic(&target, b"v1").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"v1");
+        write_bytes_atomic(&target, b"v2-longer").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"v2-longer");
+    }
+
+    /// Verifies `retry_transient_io` and `rename_with_retry_fn` retry bounded transient errors and stop on fatal errors.
+    #[test]
+    fn retries_transient_errors_and_stops_on_exhaustion_or_fatal_error() {
+        let mut calls = 0usize;
+        let ok = rename_with_retry_fn(Path::new("a"), Path::new("b"), &[0, 0, 0], &mut |_, _| {
+            calls += 1;
+            if calls < 3 {
+                Err(io::Error::new(ErrorKind::ResourceBusy, "transient lock"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(ok.is_ok());
+        assert_eq!(calls, 3);
+
+        let mut exhausted_calls = 0usize;
+        let err = rename_with_retry_fn(Path::new("a"), Path::new("b"), &[0, 0], &mut |_, _| {
+            exhausted_calls += 1;
+            Err(io::Error::new(ErrorKind::ResourceBusy, "still locked"))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ResourceBusy);
+        assert_eq!(exhausted_calls, 3);
+
+        let mut fatal_calls = 0usize;
+        let fatal = rename_with_retry_fn(Path::new("a"), Path::new("b"), &[0, 0], &mut |_, _| {
+            fatal_calls += 1;
+            Err(io::Error::new(ErrorKind::NotFound, "missing"))
+        })
+        .unwrap_err();
+        assert_eq!(fatal.kind(), ErrorKind::NotFound);
+        assert_eq!(fatal_calls, 1);
+    }
+
+    /// Verifies `read_bounded_regular_file` enforces exact size limits and rejects directories.
+    #[test]
+    fn read_bounded_regular_file_enforces_exact_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let exact_file = dir.path().join("exact.bin");
+        let over_file = dir.path().join("over.bin");
+        std::fs::write(&exact_file, vec![b'a'; 32]).unwrap();
+        std::fs::write(&over_file, vec![b'b'; 33]).unwrap();
+
+        assert_eq!(
+            read_bounded_regular_file(&exact_file, 32).unwrap().len(),
+            32
+        );
+        assert!(matches!(
+            read_bounded_regular_file(&over_file, 32),
+            Err(BoundedFileReadError::TooLarge)
+        ));
+        #[cfg(windows)]
+        assert!(matches!(
+            read_bounded_regular_file(dir.path(), 32),
+            Err(BoundedFileReadError::NotRegularFile | BoundedFileReadError::Io(_))
+        ));
+        #[cfg(not(windows))]
+        assert!(matches!(
+            read_bounded_regular_file(dir.path(), 32),
+            Err(BoundedFileReadError::NotRegularFile)
+        ));
+        assert!(!is_symlink_or_reparse_point(
+            &std::fs::symlink_metadata(&exact_file).unwrap()
+        ));
+    }
+}
+
+mod paths {
+    use std::path::Path;
+
+    use crate::paths::*;
+
+    /// Verifies canonical root containment rejects sibling directory prefixes across OSes.
+    #[test]
+    fn rejects_sibling_prefix_escape() {
+        let root = Path::new("/tmp/workspace");
+        assert!(is_within_canonical_root(root, Path::new("/tmp/workspace")));
+        assert!(is_within_canonical_root(
+            root,
+            Path::new("/tmp/workspace/src/main.rs")
+        ));
+        assert!(!is_within_canonical_root(
+            root,
+            Path::new("/tmp/workspace-other/secret.txt")
+        ));
+
+        #[cfg(windows)]
+        {
+            assert!(is_within_canonical_root(
+                Path::new(r"\\?\C:\Data"),
+                Path::new(r"C:/data/sub/file.db"),
+            ));
+            assert!(!is_within_canonical_root(
+                Path::new(r"C:\Data"),
+                Path::new(r"C:\Data2\file.db"),
+            ));
+        }
+    }
+
+    /// Verifies `user_home_dir` and `local_app_data_dir` resolve absolute paths on the host OS.
+    #[test]
+    fn resolves_user_directories_as_absolute_paths() {
+        let home = user_home_dir().expect("host must resolve a user home directory");
+        assert!(home.is_absolute());
+        let local_data =
+            local_app_data_dir().expect("host must resolve a local app data directory");
+        assert!(local_data.is_absolute());
+    }
+
+    /// Verifies `canonicalize_future_path` re-canonicalizes symlinks/junctions even after `..`
+    /// pops a nonexistent prefix segment and rejects parent traversal above filesystem root.
+    #[test]
+    fn canonicalize_future_path_resolves_symlink_after_missing_parent_dir_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data_dir");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+
+        let link_path = outside.join("symlink_to_data_dir");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&data_dir, &link_path).unwrap();
+        #[cfg(windows)]
+        crate::process::create_windows_junction(&link_path, &data_dir).unwrap();
+
+        let sneaky = outside
+            .join("nonexistent")
+            .join("..")
+            .join("symlink_to_data_dir")
+            .join("agent.sqlite3");
+        let resolved = canonicalize_future_path(&sneaky).unwrap();
+        let canonical_data_dir = dunce::canonicalize(&data_dir).unwrap();
+        assert_eq!(resolved, canonical_data_dir.join("agent.sqlite3"));
+        assert!(is_within_canonical_root(&canonical_data_dir, &resolved));
+
+        // Traversing above the filesystem root must fail closed.
+        let root_escape = if cfg!(windows) {
+            Path::new(r"C:\..\..\escape.sqlite3")
+        } else {
+            Path::new("/../../escape.sqlite3")
+        };
+        assert!(canonicalize_future_path(root_escape).is_err());
+    }
+}

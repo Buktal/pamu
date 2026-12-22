@@ -2,8 +2,79 @@
 //! Maps native error codes, HTTP statuses, JSON-RPC codes, and error messages into Pamu's
 //! `ProviderFailure` contract before runtime redaction and error numbering.
 
-use pamu_provider_api::{FailureCategory, ProviderFailure};
+use std::fmt;
+
+use pamu_platform::process::{ProcessProbeError, ProcessProbeErrorKind};
+use pamu_provider_api::{FailureCategory, ProviderFailure, ProviderUnavailableKind};
 use serde_json::Value;
+
+/// Typed CLI resolution or version-probe failure carrying the structured
+/// `ProviderUnavailableKind` alongside its display message. Converts losslessly from
+/// `pamu_platform::process::ProcessProbeError` and into plain `String` error chains.
+#[derive(Clone, Debug)]
+pub struct CliProbeError {
+    /// Structured readiness classification matching the formatted failure message.
+    pub kind: ProviderUnavailableKind,
+    /// Display message surfaced as `ProviderStatus::Unavailable` reason text.
+    pub message: String,
+}
+
+impl CliProbeError {
+    /// Wraps a plain failure message as an unclassified (`Other`) probe error.
+    pub fn other(message: impl Into<String>) -> Self {
+        Self {
+            kind: ProviderUnavailableKind::Other,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for CliProbeError {
+    /// Renders the underlying failure message.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CliProbeError {}
+
+impl From<ProcessProbeError> for CliProbeError {
+    /// Maps platform process probe failure kinds onto provider unavailability classifications.
+    fn from(error: ProcessProbeError) -> Self {
+        Self {
+            kind: match error.kind {
+                ProcessProbeErrorKind::ExecutableNotFound => {
+                    ProviderUnavailableKind::ExecutableNotFound
+                }
+                ProcessProbeErrorKind::NotOnPath => ProviderUnavailableKind::NotOnPath,
+                ProcessProbeErrorKind::LaunchFailed => ProviderUnavailableKind::LaunchFailed,
+                ProcessProbeErrorKind::Other => ProviderUnavailableKind::Other,
+            },
+            message: error.message,
+        }
+    }
+}
+
+impl From<CliProbeError> for String {
+    /// Flattens the typed error into its display message for message-only call chains.
+    fn from(error: CliProbeError) -> String {
+        error.message
+    }
+}
+
+impl From<String> for CliProbeError {
+    /// Wraps a plain message error as an unclassified (`Other`) probe error.
+    fn from(message: String) -> Self {
+        Self::other(message)
+    }
+}
+
+impl From<&str> for CliProbeError {
+    /// Wraps a plain message error as an unclassified (`Other`) probe error.
+    fn from(message: &str) -> Self {
+        Self::other(message)
+    }
+}
 
 /// Classifies a provider failure by optional error code, HTTP status, and error message.
 pub fn classify_provider_failure(

@@ -359,6 +359,7 @@ function checkFeatureDomainImports(relPosixFile, content, violations) {
 // Returns whether a Cargo crate name is forbidden as a dependency of `core/provider-api`.
 function isForbiddenProviderApiDep(crateName) {
   return (
+    crateName === "pamu-platform" ||
     crateName === "pamu-agent-runtime" ||
     crateName === "pamu" ||
     crateName === "pamu-adapters" ||
@@ -367,8 +368,22 @@ function isForbiddenProviderApiDep(crateName) {
   );
 }
 
-// Validates that `core/provider-api/Cargo.toml` does not depend on runtime, adapter, or desktop crates.
-export function checkProviderApiManifest(manifestContent, relPath) {
+// Returns whether a Cargo crate name is forbidden as a dependency of `core/platform`.
+function isForbiddenPlatformDep(crateName) {
+  return crateName === "pamu" || crateName.startsWith("pamu-");
+}
+
+// Returns whether a Cargo crate name is forbidden as a dependency of `core/runtime`.
+function isForbiddenRuntimeDep(crateName) {
+  return (
+    crateName === "pamu" ||
+    crateName === "pamu-adapters" ||
+    crateName.startsWith("pamu-adapter-")
+  );
+}
+
+// Validates that a Cargo manifest does not declare any crate matched by `isForbidden`.
+function checkManifestForbiddenDeps(manifestContent, relPath, isForbidden) {
   let manifest;
   try {
     manifest = parseToml(manifestContent);
@@ -384,10 +399,7 @@ export function checkProviderApiManifest(manifestContent, relPath) {
         spec && typeof spec === "object" && typeof spec.package === "string"
           ? spec.package
           : depName;
-      if (
-        isForbiddenProviderApiDep(depName) ||
-        isForbiddenProviderApiDep(targetCrate)
-      ) {
+      if (isForbidden(depName) || isForbidden(targetCrate)) {
         violations.push(
           `${relPath}:1 [unidirectional-dep] ${sectionLabel} cannot depend on "${targetCrate}"`,
         );
@@ -412,6 +424,15 @@ export function checkProviderApiManifest(manifestContent, relPath) {
     }
   }
   return violations;
+}
+
+// Validates that `core/provider-api/Cargo.toml` does not depend on platform, runtime, adapter, or desktop crates.
+export function checkProviderApiManifest(manifestContent, relPath) {
+  return checkManifestForbiddenDeps(
+    manifestContent,
+    relPath,
+    isForbiddenProviderApiDep,
+  );
 }
 
 // Checks a single production source file against test-isolation, size, UI layering, and AST code rules.
@@ -534,17 +555,17 @@ export function validateStructure(rootDir = process.cwd(), options = {}) {
     scanDirectory(rootDir, absRoot, violations, stats);
   }
 
-  const providerApiManifest = path.resolve(
-    rootDir,
-    "core/provider-api/Cargo.toml",
-  );
-  if (fs.existsSync(providerApiManifest)) {
-    const manifestContent = fs.readFileSync(providerApiManifest, "utf8");
+  const manifestChecks = [
+    ["core/provider-api/Cargo.toml", isForbiddenProviderApiDep],
+    ["core/platform/Cargo.toml", isForbiddenPlatformDep],
+    ["core/runtime/Cargo.toml", isForbiddenRuntimeDep],
+  ];
+  for (const [relManifest, isForbidden] of manifestChecks) {
+    const absManifest = path.resolve(rootDir, relManifest);
+    if (!fs.existsSync(absManifest)) continue;
+    const manifestContent = fs.readFileSync(absManifest, "utf8");
     violations.push(
-      ...checkProviderApiManifest(
-        manifestContent,
-        "core/provider-api/Cargo.toml",
-      ),
+      ...checkManifestForbiddenDeps(manifestContent, relManifest, isForbidden),
     );
   }
 

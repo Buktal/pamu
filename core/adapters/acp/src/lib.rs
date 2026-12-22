@@ -28,7 +28,11 @@ use std::{
 use agent_client_protocol::Client;
 use tokio::{sync::mpsc, time::timeout};
 
-use pamu_adapter_support::{process, session as support_session, stdio::StderrCapture};
+use pamu_adapter_support::{
+    session as support_session,
+    stdio::{StderrCapture, spawn_piped},
+};
+use pamu_platform::process;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
@@ -169,7 +173,7 @@ impl ProviderAdapter for AcpAdapter {
             let resolved = flavor.resolve_command(&context.settings)?;
             let temp_guard = resolved.temp_guard.clone();
             let command = flavor::build_spawn_command(&resolved, Some(&context.workspace))?;
-            let (child, stdin, stdout, stderr) = process::spawn_piped(command)?;
+            let (child, stdin, stdout, stderr) = spawn_piped(command)?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(run(
                 child, stdin, stdout, stderr, flavor, context, input, output, temp_guard,

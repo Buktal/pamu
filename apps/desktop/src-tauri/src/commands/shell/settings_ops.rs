@@ -47,8 +47,7 @@ pub fn shell_update_settings(
     let _ = main
         .webview_window()
         .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
-    if pamu_adapter_support::http::configure_outbound_proxy(updated.outbound_proxy.clone().into())
-        .is_err()
+    if pamu_platform::http::configure_outbound_proxy(updated.outbound_proxy.clone().into()).is_err()
     {
         diagnostics::failure(stage::HOST, "应用全局出站代理配置失败");
         return Err(HostCommandError::host(

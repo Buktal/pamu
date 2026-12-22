@@ -24,9 +24,9 @@ test = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-pamu-adapter-support = { workspace = true }
 pamu-adapters = { workspace = true }
 pamu-agent-runtime = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 chacha20poly1305 = { workspace = true }
 dunce = { workspace = true }

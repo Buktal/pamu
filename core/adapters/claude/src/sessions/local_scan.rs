@@ -13,13 +13,11 @@ use std::{
 use serde_json::Value;
 use tokio::time::{Instant, timeout};
 
-use pamu_adapter_support::{
-    process,
-    sessions::{
-        self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
-        DEFAULT_TOTAL_SCAN_TIMEOUT, MAX_LOCAL_HISTORY_LINES, TurnPairAccumulator,
-    },
+use pamu_adapter_support::sessions::{
+    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
+    DEFAULT_TOTAL_SCAN_TIMEOUT, MAX_LOCAL_HISTORY_LINES, TurnPairAccumulator,
 };
+use pamu_platform::{fs_atomic::read_bounded_regular_file, paths::user_home_dir, process};
 use pamu_provider_api::{
     ExternalSessionLockStatus, ImportedToolSummary, NativeSessionHistory, NativeSessionOpError,
     NativeSessionSummary, PermissionMode, ProviderSettings,
@@ -48,12 +46,8 @@ pub(super) fn resolve_claude_config_dir(settings: &ProviderSettings) -> Option<P
     {
         return Some(PathBuf::from(raw));
     }
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(PathBuf::from(home).join(".claude"))
+    let home = user_home_dir()?;
+    Some(home.join(".claude"))
 }
 
 const MAX_LOCK_FILE_BYTES: u64 = 64 * 1024;
@@ -72,9 +66,7 @@ pub(super) fn scan_active_external_locks(
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let Ok(bytes) =
-            pamu_provider_api::util::read_bounded_regular_file(&path, MAX_LOCK_FILE_BYTES)
-        else {
+        let Ok(bytes) = read_bounded_regular_file(&path, MAX_LOCK_FILE_BYTES) else {
             continue;
         };
         let Ok(raw) = String::from_utf8(bytes) else {

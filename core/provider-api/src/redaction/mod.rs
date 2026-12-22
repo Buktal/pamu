@@ -1,8 +1,13 @@
 //! Shared credential-redaction engine used by turn failure construction, offline diagnostic
-//! bundles, desktop host IPC error sanitization, and desktop updater error sanitization.
-//! Scrubs URL userinfo, URL query secrets, Bearer/Basic headers, standalone API keys/JWTs,
-//! sensitive key-value assignments, absolute filesystem paths, and transient instance secrets
-//! while honoring explicit LLM token-count/budget allowlist keys.
+//! bundles, desktop host IPC error sanitization, Git/PR diagnostics, extension review views, and
+//! desktop updater error sanitization. Scrubs URL userinfo, URL query secrets, Bearer/Basic
+//! headers, standalone API keys/JWTs, sensitive key-value assignments, absolute filesystem paths,
+//! and transient instance secrets while honoring explicit LLM token-count/budget allowlist keys.
+
+use std::sync::LazyLock;
+
+use aho_corasick::{AhoCorasick, MatchKind};
+use regex::Regex;
 
 mod paths;
 
@@ -13,37 +18,81 @@ pub use paths::{REDACTED_PATH_MARKER, redact_absolute_paths};
 /// Replacement marker substituted for redacted secret values.
 pub const REDACTED_MARKER: &str = "[REDACTED]";
 
+/// Policy controlling how embedded URL credentials, query strings, and fragments are redacted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlRedactionPolicy {
+    /// Redacts `scheme://userinfo@host` to `scheme://[REDACTED]@host` across any scheme in prose.
+    Freeform,
+    /// Redacts HTTP(S) userinfo and `ssh://`/`git://` `user:pass@` while keeping `ssh://git@host`.
+    GitRemote,
+    /// Strips userinfo, query parameters, and fragments from a single declaration URL while
+    /// preserving template host expressions such as `${env:HOST}`.
+    ExtensionDeclaration,
+}
+
+static AUTH_SCHEME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:^|[^A-Za-z0-9])(?P<scheme>Bearer|Basic)[ \t]+(?P<token>[A-Za-z0-9._+/=-]+(?::[A-Za-z0-9._+/=-]+)*)",
+    )
+    .expect("valid auth scheme redaction regex")
+});
+
+static KNOWN_SECRET_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?:sk-ant-|sk-proj-|sk-|AIza|gh[pousr]_|github_pat_|xox[bpar]-|npm_|AKIA|eyJ)",
+        r"[A-Za-z0-9_.-]+"
+    ))
+    .expect("valid known secret token regex")
+});
+
 /// Redacts common credential patterns (URL userinfo, URL query secrets, Bearer/Basic headers, API keys, JWTs, and secret key-value pairs).
 pub fn redact_secrets(input: &str) -> String {
     if input.is_empty() {
         return String::new();
     }
-    let step1 = redact_url_credentials(input);
+    let step1 = redact_url(input, UrlRedactionPolicy::Freeform);
     let step2 = redact_url_query_secrets(&step1);
     let step3 = redact_auth_schemes(&step2);
     let step4 = redact_key_value_secrets(&step3);
     redact_known_key_tokens(&step4)
 }
 
-/// Scrubs both exact active instance secret values and general credential patterns from text.
+/// Scrubs both exact active instance secret values (single-pass `aho-corasick` `LeftmostLongest`)
+/// and general credential patterns from text.
 pub fn redact_secrets_with_values(input: &str, known_secrets: &[String]) -> String {
     if input.is_empty() {
         return String::new();
     }
-    let mut scrubbed = input.to_string();
-    // Trim outer whitespace and replace longer secrets first so substrings never leave partial matches behind.
-    let mut sorted: Vec<&str> = known_secrets
+    let mut patterns: Vec<&str> = known_secrets
         .iter()
         .map(|value| value.trim())
         .filter(|value| value.len() >= 4)
         .collect();
-    sorted.sort_by_key(|value| std::cmp::Reverse(value.len()));
-    for secret in sorted {
-        if scrubbed.contains(secret) {
-            scrubbed = scrubbed.replace(secret, REDACTED_MARKER);
-        }
+    if patterns.is_empty() {
+        return redact_secrets(input);
     }
+    patterns.sort_unstable();
+    patterns.dedup();
+    let scrubbed = match AhoCorasick::builder()
+        .match_kind(MatchKind::LeftmostLongest)
+        .build(&patterns)
+    {
+        Ok(ac) => {
+            let replacements = vec![REDACTED_MARKER; patterns.len()];
+            ac.replace_all(input, &replacements)
+        }
+        Err(_) => input.to_string(),
+    };
     redact_secrets(&scrubbed)
+}
+
+/// Redacts URL credentials (and optionally query/fragment components) according to `policy`.
+pub fn redact_url(input: &str, policy: UrlRedactionPolicy) -> String {
+    match policy {
+        UrlRedactionPolicy::Freeform => redact_freeform_url_credentials(input),
+        UrlRedactionPolicy::GitRemote => redact_git_remote_url_credentials(input),
+        UrlRedactionPolicy::ExtensionDeclaration => redact_extension_declaration_url(input),
+    }
 }
 
 /// Identifies key names whose assigned values carry credentials or secrets.
@@ -83,8 +132,8 @@ pub fn is_sensitive_key(key: &str) -> bool {
         .any(|needle| compact.contains(needle))
 }
 
-/// Replaces embedded `scheme://userinfo@host` credentials with `scheme://[REDACTED]@host`.
-fn redact_url_credentials(input: &str) -> String {
+/// Replaces embedded `scheme://userinfo@host` credentials with `scheme://[REDACTED]@host` in freeform text.
+fn redact_freeform_url_credentials(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
 
@@ -113,6 +162,112 @@ fn redact_url_credentials(input: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Redacts embedded credentials in HTTP(S)/SSH/Git remote URLs while keeping `ssh://git@host` intact.
+fn redact_git_remote_url_credentials(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+
+    while let Some((rel_pos, scheme_len, is_http_like)) = find_next_git_scheme(&input[cursor..]) {
+        let start = cursor + rel_pos;
+        out.push_str(&input[cursor..start]);
+
+        let scheme_end = start + scheme_len;
+        let rest = &input[scheme_end..];
+        let token_end = rest
+            .find(|ch: char| {
+                ch.is_whitespace() || matches!(ch, '\'' | '"' | '`' | '<' | '>' | ')' | ']' | ',')
+            })
+            .unwrap_or(rest.len());
+        let after_scheme = &rest[..token_end];
+        let authority_end = after_scheme
+            .find(['/', '?', '#'])
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..authority_end];
+
+        out.push_str(&input[start..scheme_end]);
+        if let Some(at_pos) = authority.rfind('@') {
+            let userinfo = &authority[..at_pos];
+            let host_part = &authority[at_pos + 1..];
+            if !userinfo.is_empty() && (is_http_like || userinfo.contains(':')) {
+                out.push_str(REDACTED_MARKER);
+                out.push('@');
+                out.push_str(host_part);
+            } else {
+                out.push_str(authority);
+            }
+            out.push_str(&after_scheme[authority_end..]);
+        } else {
+            out.push_str(after_scheme);
+        }
+
+        cursor = scheme_end + token_end;
+    }
+
+    out.push_str(&input[cursor..]);
+    out
+}
+
+/// Finds the earliest `http://`, `https://`, `ssh://`, or `git://` scheme occurrence in `text`.
+fn find_next_git_scheme(text: &str) -> Option<(usize, usize, bool)> {
+    let lower = text.to_ascii_lowercase();
+    let candidates = [
+        ("https://", true),
+        ("http://", true),
+        ("ssh://", false),
+        ("git://", false),
+    ];
+    let mut best: Option<(usize, usize, bool)> = None;
+    for (needle, is_http_like) in candidates {
+        if let Some(pos) = lower.find(needle)
+            && best.is_none_or(|(best_pos, _, _)| pos < best_pos)
+        {
+            best = Some((pos, needle.len(), is_http_like));
+        }
+    }
+    best
+}
+
+/// Strips userinfo, query parameters, and fragments from a single declaration URL while keeping
+/// template host expressions like `${env:HOST}` intact.
+fn redact_extension_declaration_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(mut parsed) = url::Url::parse(trimmed) {
+        let had_no_path = parsed
+            .as_str()
+            .find("://")
+            .and_then(|pos| trimmed.get(pos + 3..))
+            .is_some_and(|after| {
+                !after
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .contains('/')
+            });
+        let _ = parsed.set_username("");
+        let _ = parsed.set_password(None);
+        parsed.set_query(None);
+        parsed.set_fragment(None);
+        let serialized = parsed.to_string();
+        if had_no_path && serialized.ends_with('/') {
+            return serialized.trim_end_matches('/').to_string();
+        }
+        return serialized;
+    }
+    let head = trimmed.split(['?', '#']).next().unwrap_or_default();
+    if let Some((scheme, rest)) = head.split_once("://") {
+        let (authority, suffix) = match rest.find('/') {
+            Some(idx) => (&rest[..idx], &rest[idx..]),
+            None => (rest, ""),
+        };
+        let sanitized_authority = authority
+            .rsplit_once('@')
+            .map(|(_, host)| host)
+            .unwrap_or(authority);
+        return format!("{scheme}://{sanitized_authority}{suffix}");
+    }
+    head.to_string()
 }
 
 /// Redacts sensitive URL query parameter values (such as `?api_key=...&access_token=...`) while preserving benign params.
@@ -173,50 +328,37 @@ fn redact_url_query_secrets(input: &str) -> String {
     out
 }
 
-/// Redacts HTTP `Bearer <token>` and `Basic <token>` authorization values case-insensitively.
+/// Redacts HTTP `Bearer <token>` and `Basic <token>` authorization values case-insensitively via precompiled regex.
 fn redact_auth_schemes(input: &str) -> String {
-    let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
-    let mut idx = 0;
+    let mut last_copied = 0usize;
 
-    while idx < bytes.len() {
-        let matched_scheme = if starts_with_word_ci(input, idx, "Bearer") {
-            Some("Bearer")
-        } else if starts_with_word_ci(input, idx, "Basic") {
-            Some("Basic")
-        } else {
-            None
+    for captures in AUTH_SCHEME_RE.captures_iter(input) {
+        let Some(scheme_match) = captures.name("scheme") else {
+            continue;
         };
-
-        if let Some(scheme) = matched_scheme {
-            let after_scheme = idx + scheme.len();
-            let ws_len = input[after_scheme..]
-                .bytes()
-                .take_while(|b| *b == b' ' || *b == b'\t')
-                .count();
-            if ws_len > 0 {
-                let token_start = after_scheme + ws_len;
-                let token_len = auth_scheme_token_len(&input[token_start..]);
-                let token = &input[token_start..token_start + token_len];
-                let looks_like_basic_credential = scheme != "Basic"
-                    || token.bytes().any(|b| {
-                        b.is_ascii_uppercase()
-                            || b.is_ascii_digit()
-                            || matches!(b, b'+' | b'/' | b'=' | b':' | b'_' | b'-')
-                    });
-                if token_len >= 1 && looks_like_basic_credential {
-                    out.push_str(&input[idx..token_start]);
-                    out.push_str(REDACTED_MARKER);
-                    idx = token_start + token_len;
-                    continue;
-                }
-            }
+        let Some(token_match) = captures.name("token") else {
+            continue;
+        };
+        let scheme = scheme_match.as_str();
+        let token = token_match.as_str();
+        let looks_like_basic_credential = !scheme.eq_ignore_ascii_case("Basic")
+            || token.bytes().any(|b| {
+                b.is_ascii_uppercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'+' | b'/' | b'=' | b':' | b'_' | b'-')
+            });
+        if looks_like_basic_credential {
+            out.push_str(&input[last_copied..token_match.start()]);
+            out.push_str(REDACTED_MARKER);
+            last_copied = token_match.end();
         }
-
-        let ch = input[idx..].chars().next().unwrap();
-        out.push(ch);
-        idx += ch.len_utf8();
     }
+
+    if last_copied == 0 {
+        return input.to_string();
+    }
+    out.push_str(&input[last_copied..]);
     out
 }
 
@@ -299,47 +441,35 @@ fn redact_auth_header_scheme(
     Some(cred_start + cred_len)
 }
 
-/// Redacts standalone provider API keys and JWTs wherever they appear in text.
+/// Redacts standalone provider API keys and JWTs via precompiled prefix regex and strict validation.
 fn redact_known_key_tokens(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
-    let mut idx = 0;
+    let mut last_copied = 0usize;
 
-    while idx < bytes.len() {
-        if is_secret_token_byte(bytes[idx]) && (idx == 0 || !is_secret_token_byte(bytes[idx - 1])) {
-            let mut token_end = idx
-                + input[idx..]
-                    .bytes()
-                    .take_while(|b| is_secret_token_byte(*b))
-                    .count();
-            // Exclude trailing sentence periods so `... AKIA... .` or `... <jwt>.` still matches.
-            while token_end > idx && bytes[token_end - 1] == b'.' {
-                token_end -= 1;
-            }
-            let token = &input[idx..token_end];
-            if is_known_secret_token(token) {
-                out.push_str(REDACTED_MARKER);
-                idx = token_end;
-                continue;
-            }
+    for matched in KNOWN_SECRET_TOKEN_RE.find_iter(input) {
+        let start = matched.start();
+        if start > 0 && is_secret_token_byte(bytes[start - 1]) {
+            continue;
         }
-
-        let ch = input[idx..].chars().next().unwrap();
-        out.push(ch);
-        idx += ch.len_utf8();
+        let mut end = matched.end();
+        // Exclude trailing sentence periods so `... AKIA... .` or `... <jwt>.` still matches.
+        while end > start && bytes[end - 1] == b'.' {
+            end -= 1;
+        }
+        let token = &input[start..end];
+        if is_known_secret_token(token) {
+            out.push_str(&input[last_copied..start]);
+            out.push_str(REDACTED_MARKER);
+            last_copied = end;
+        }
     }
+
+    if last_copied == 0 {
+        return input.to_string();
+    }
+    out.push_str(&input[last_copied..]);
     out
-}
-
-/// Checks whether `input[idx..]` begins with ASCII `word` on a leading word boundary.
-fn starts_with_word_ci(input: &str, idx: usize, word: &str) -> bool {
-    if idx > 0 && input.as_bytes()[idx - 1].is_ascii_alphanumeric() {
-        return false;
-    }
-    let Some(slice) = input.get(idx..idx + word.len()) else {
-        return false;
-    };
-    slice.eq_ignore_ascii_case(word)
 }
 
 /// Checks whether a normalized lowercase key without `_`/`-` belongs to the explicit non-sensitive allowlist.
@@ -627,28 +757,6 @@ fn is_key_start_byte(byte: u8) -> bool {
 /// Returns true for ASCII characters valid inside an identifier/header key.
 fn is_key_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
-}
-
-/// Returns the byte length of one `Bearer`/`Basic` token, allowing interior `:` (`user:pass`) while
-/// excluding trailing colons followed by whitespace (`Basic error: ...`).
-fn auth_scheme_token_len(rest: &str) -> usize {
-    let bytes = rest.as_bytes();
-    let mut len = 0usize;
-    while len < bytes.len() {
-        let is_interior_colon =
-            bytes[len] == b':' && len > 0 && len + 1 < bytes.len() && is_token_byte(bytes[len + 1]);
-        if is_token_byte(bytes[len]) || is_interior_colon {
-            len += 1;
-        } else {
-            break;
-        }
-    }
-    len
-}
-
-/// Returns true for ASCII characters valid inside `Bearer`/`Basic` auth scheme credentials.
-fn is_token_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
 }
 
 /// Returns true for ASCII characters valid inside standalone API keys and base64url JWTs.

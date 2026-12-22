@@ -17,11 +17,11 @@ use std::{
     },
 };
 
+use pamu_platform::fs_atomic::rename_with_retry;
 use uuid::Uuid;
 use zip::{CompressionMethod, DateTime, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
-    fs_atomic::rename_with_retry,
     redaction::{REDACTED_MARKER, is_sensitive_key},
     support::format_utc_compact_timestamp,
 };

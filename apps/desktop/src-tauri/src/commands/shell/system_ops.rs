@@ -67,14 +67,13 @@ pub async fn shell_open_in_external_editor(
             .await
             .map_err(HostCommandError::from)?
     } else if let Some(ext_path) = user_extension_path {
-        let home_dir =
-            pamu_agent_runtime::extensions::resolve_user_home_dir().ok_or_else(|| {
-                HostCommandError::host(
-                    CommandFailureCode::HostOpenFailed,
-                    stage::HOST,
-                    "无法定位当前用户主目录",
-                )
-            })?;
+        let home_dir = pamu_platform::paths::user_home_dir().ok_or_else(|| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法定位当前用户主目录",
+            )
+        })?;
         resolve_allowlisted_user_extension_path(&home_dir, &ext_path).map_err(|summary| {
             HostCommandError::host(CommandFailureCode::InvalidPath, stage::HOST, summary)
         })?

@@ -4,10 +4,12 @@
 use std::{
     collections::VecDeque,
     fmt, io,
+    process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use pamu_platform::process::ManagedChild;
 use pamu_provider_api::redaction::redact_secrets_with_values;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
@@ -17,7 +19,22 @@ use tokio::{
     time::timeout,
 };
 
-use crate::process::{ManagedChild, spawn_piped};
+/// Spawns a line-protocol subprocess under verified process-tree ownership and splits out its
+/// piped stdio handles along with a 4 KiB redacted stderr ring collector.
+pub fn spawn_piped(
+    mut command: Command,
+) -> Result<(ManagedChild, ChildStdin, ChildStdout, StderrCapture), String> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = ManagedChild::spawn(command)?;
+    let stdin = child.take_stdin().ok_or("Provider 缺少 stdin")?;
+    let stdout = child.take_stdout().ok_or("Provider 缺少 stdout")?;
+    let stderr = child.take_stderr().ok_or("Provider 缺少 stderr")?;
+    let stderr_capture = StderrCapture::spawn(stderr);
+    Ok((child, stdin, stdout, stderr_capture))
+}
 
 /// Hard single-line byte cap (4 MiB) enforced on all adapter stdout/stdin NDJSON streams.
 pub const MAX_NDJSON_LINE_BYTES: usize = 4 * 1024 * 1024;

@@ -3,12 +3,12 @@
 //! while symlinking/junctioning shared state directories from the base home (`homePath` or `~/.codex`).
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
-use pamu_adapter_support::process;
+use pamu_platform::{paths::user_home_dir, process};
 use pamu_provider_api::{
     HydratedExternalMcpTransport, ModelInfo, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
     ProviderDriverConfig, ProviderNotice, ProviderSettings, ResolvedExternalMcpServer,
@@ -120,14 +120,9 @@ pub(crate) fn custom_models(settings: &ProviderSettings) -> &[String] {
     }
 }
 
-/// Returns the user's default `~/.codex` directory based on `USERPROFILE` (Windows) or `HOME` (Unix).
+/// Returns the user's default `~/.codex` directory via the shared platform home resolver.
 fn default_user_codex_home() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        env::var_os("USERPROFILE")
-    } else {
-        env::var_os("HOME")
-    }?;
-    let path = PathBuf::from(home).join(".codex");
+    let path = user_home_dir()?.join(".codex");
     path.is_absolute().then_some(path)
 }
 
@@ -584,6 +579,6 @@ fn create_dir_link(link: &Path, target: &Path) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        pamu_adapter_support::process::create_windows_junction(link, target)
+        process::create_windows_junction(link, target)
     }
 }

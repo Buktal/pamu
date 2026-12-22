@@ -11,14 +11,16 @@ use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpAuthPatch, ExternalMcpHeaderPatch,
     ExternalMcpTransportInput, ExternalMcpTransportKind, ProviderEnvVarPatch, SecretFieldPatch,
     is_valid_env_var_name, is_valid_header_name,
-    redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets},
+    redaction::{
+        REDACTED_MARKER, UrlRedactionPolicy, is_sensitive_key, redact_secrets, redact_url,
+    },
 };
 
 use crate::{
     ExtensionsError,
     extensions::{
         ImportNativeMcpServerRequest, NativeMcpImportPreview, NativeMcpKeyValueEntry,
-        NativeMcpSecretFill, redact_declaration_url,
+        NativeMcpSecretFill,
     },
 };
 
@@ -304,7 +306,7 @@ fn sanitize_native_url(provider: &str, raw_url: &str, redacted_fields: &mut Vec<
     let has_secret_in_url = redact_secrets(&remainder).contains(REDACTED_MARKER);
     if has_secret_in_url {
         redacted_fields.push("url".to_string());
-        redact_declaration_url(&normalized)
+        redact_url(&normalized, UrlRedactionPolicy::ExtensionDeclaration)
     } else {
         normalized
     }
