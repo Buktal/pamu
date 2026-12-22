@@ -13,10 +13,15 @@ use crate::{
     model::Workspace,
     storage::StoredWorkspace,
     support::now_epoch_millis,
-    workspace::{canonicalize_local_workspace, inspect_workspace},
+    workspace::{canonicalize_local_workspace, identity_key_for_stored_path, inspect_workspace},
 };
 
-use crate::runtime::{AgentRuntime, catalog::effective_config_fingerprint, state::State};
+use crate::runtime::{
+    AgentRuntime,
+    catalog::effective_config_fingerprint,
+    connection::{settle_drained_connection_subagents, teardown_provider_connection},
+    state::State,
+};
 
 impl AgentRuntime {
     /// Resolves `instance_id` via the runtime instance resolver and probes its availability, auth, and capabilities.
@@ -168,6 +173,7 @@ impl AgentRuntime {
 
     /// Canonicalizes and registers a local workspace directory, deduplicating physical aliases.
     pub async fn register_workspace(&self, path: PathBuf) -> Result<Workspace, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
         let canonical = canonicalize_local_workspace(&path)?;
         let now_ms = now_epoch_millis();
         let stored = self
@@ -178,20 +184,90 @@ impl AgentRuntime {
         Ok(hydrate_workspace(stored))
     }
 
-    /// Relocates a registered workspace and all of its threads to a new canonical local directory.
+    /// Relocates a registered workspace and all of its threads to a new canonical local directory,
+    /// invalidating stale watchers, file/catalog/extension caches, and idle old-path connections.
     pub async fn relocate_workspace(
         &self,
         workspace_id: Uuid,
         path: PathBuf,
     ) -> Result<Workspace, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
         let canonical = canonicalize_local_workspace(&path)?;
         let now_ms = now_epoch_millis();
-        let stored = self
+        let (old_path, stored) = self
             .inner
             .store
-            .write(move |store| store.relocate_workspace(workspace_id, &canonical, now_ms))
+            .write(move |store| {
+                let previous = store.workspace(workspace_id)?.path;
+                let updated = store.relocate_workspace(workspace_id, &canonical, now_ms)?;
+                Ok((previous, updated))
+            })
             .await?;
+        self.cleanup_after_workspace_relocate(workspace_id, stored.id, &old_path)
+            .await;
         Ok(hydrate_workspace(stored))
+    }
+
+    /// Tears down stale watchers, caches, and idle provider connections bound to `old_path`.
+    async fn cleanup_after_workspace_relocate(
+        &self,
+        source_workspace_id: Uuid,
+        surviving_workspace_id: Uuid,
+        old_path: &std::path::Path,
+    ) {
+        self.run_workspace_removed_hooks(source_workspace_id).await;
+        if surviving_workspace_id != source_workspace_id {
+            self.run_workspace_removed_hooks(surviving_workspace_id)
+                .await;
+        }
+        self.inner
+            .catalog_cache
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_workspace(old_path);
+        self.inner.extensions.invalidate_discovery_cache();
+
+        let (_, old_key, _) = identity_key_for_stored_path(&old_path.to_string_lossy());
+        let stale_connections = {
+            let mut state = self.inner.state.lock().await;
+            if surviving_workspace_id != source_workspace_id {
+                for (_, meta) in state.thread_meta.iter_mut() {
+                    if meta.workspace_id == Some(source_workspace_id) {
+                        meta.workspace_id = Some(surviving_workspace_id);
+                    }
+                }
+            }
+            let matching_ids: Vec<(Uuid, bool)> = state
+                .connections
+                .iter()
+                .filter(|(_, conn)| {
+                    identity_key_for_stored_path(&conn.workspace.to_string_lossy()).1 == old_key
+                })
+                .map(|(&thread_id, conn)| {
+                    let is_idle = conn.turn.is_none()
+                        && conn.requests.is_empty()
+                        && !state.has_active_subagents(thread_id);
+                    (thread_id, is_idle)
+                })
+                .collect();
+            let mut removed = Vec::new();
+            for (thread_id, is_idle) in matching_ids {
+                if is_idle {
+                    let drained = state.drain_connection_subagents(thread_id);
+                    if let Some(conn) = state.connections.remove(&thread_id) {
+                        removed.push((thread_id, conn.commands, conn.closed, drained));
+                    }
+                } else if let Some(conn) = state.connections.get_mut(&thread_id) {
+                    conn.needs_restart = true;
+                }
+            }
+            removed
+        };
+        let now_ms = now_epoch_millis();
+        for (thread_id, commands, closed, drained) in stale_connections {
+            settle_drained_connection_subagents(&self.inner, thread_id, drained, now_ms).await;
+            tokio::spawn(teardown_provider_connection(None, commands, closed));
+        }
     }
 
     /// Persists workspace-scoped default provider instance, model, and permission mode presets.
@@ -202,6 +278,7 @@ impl AgentRuntime {
         default_model_id: Option<String>,
         default_permission_mode: Option<PermissionMode>,
     ) -> Result<Workspace, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
         let normalized_instance = default_instance_id.and_then(|value| {
             let trimmed = value.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -227,6 +304,7 @@ impl AgentRuntime {
 
     /// Removes a registered workspace from the recent list when it has no bound threads.
     pub async fn remove_workspace(&self, workspace_id: Uuid) -> Result<(), RuntimeError> {
+        self.ensure_not_shutting_down().await?;
         let (workspace_path, collected_refs) = self
             .inner
             .store

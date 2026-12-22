@@ -7,6 +7,9 @@ mod pricing;
 pub(crate) mod quota_cache;
 mod types;
 
+#[cfg(test)]
+mod tests;
+
 pub use coordinator::UsageCoordinator;
 pub use models_dev_parser::parse_models_dev_pricing_json;
 pub use pricing::{MODEL_PRICING_CACHE_FILENAME, ModelPricingEntry, PricingCatalogService};

@@ -3039,3 +3039,279 @@ fn short_scan_batches_256_rows_and_exits_early_without_reading_older_turn_items(
         "expected Blob trap error when scanning into older batch, got: {overflow_err:?}"
     );
 }
+
+/// Verifies merging two workspaces in `relocate_workspace` preserves extension trusts and
+/// overrides from both workspaces and resolves key conflicts by newest `updated_at`.
+#[test]
+fn relocate_workspace_merge_preserves_extension_trusts_and_overrides_by_latest_updated_at() {
+    use crate::extensions::{TrustWorkspaceExtensionItem, WorkspaceExtensionKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("relocate-merge.sqlite3")).unwrap();
+    let src_ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/src-ws"),
+        path_str: "/virtual/src-ws".into(),
+        identity_key: "/virtual/src-ws".into(),
+        name: "src-ws".into(),
+    };
+    let dst_ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/dst-ws"),
+        path_str: "/virtual/dst-ws".into(),
+        identity_key: "/virtual/dst-ws".into(),
+        name: "dst-ws".into(),
+    };
+    let src_id = store.upsert_workspace(&src_ws, 100).unwrap().id;
+    let dst_id = store.upsert_workspace(&dst_ws, 100).unwrap().id;
+
+    let digest_old = "a".repeat(64);
+    let digest_new = "b".repeat(64);
+    let digest_only_src = "c".repeat(64);
+
+    // Non-overlapping source trust + source newer conflict + target newer conflict.
+    store
+        .grant_workspace_extension_trusts(
+            src_id,
+            &[
+                TrustWorkspaceExtensionItem {
+                    extension_kind: WorkspaceExtensionKind::McpServer,
+                    item_key: "only-src".into(),
+                    declaration_digest: digest_only_src.clone(),
+                },
+                TrustWorkspaceExtensionItem {
+                    extension_kind: WorkspaceExtensionKind::McpServer,
+                    item_key: "conflict-src-wins".into(),
+                    declaration_digest: digest_new.clone(),
+                },
+            ],
+            500,
+        )
+        .unwrap();
+    store
+        .grant_workspace_extension_trusts(
+            src_id,
+            &[TrustWorkspaceExtensionItem {
+                extension_kind: WorkspaceExtensionKind::McpServer,
+                item_key: "conflict-dst-wins".into(),
+                declaration_digest: digest_old.clone(),
+            }],
+            200,
+        )
+        .unwrap();
+    store
+        .grant_workspace_extension_trusts(
+            dst_id,
+            &[TrustWorkspaceExtensionItem {
+                extension_kind: WorkspaceExtensionKind::McpServer,
+                item_key: "conflict-src-wins".into(),
+                declaration_digest: digest_old.clone(),
+            }],
+            300,
+        )
+        .unwrap();
+    store
+        .grant_workspace_extension_trusts(
+            dst_id,
+            &[TrustWorkspaceExtensionItem {
+                extension_kind: WorkspaceExtensionKind::McpServer,
+                item_key: "conflict-dst-wins".into(),
+                declaration_digest: digest_new.clone(),
+            }],
+            600,
+        )
+        .unwrap();
+
+    // Overrides: non-overlapping + both conflict directions.
+    store
+        .set_workspace_extension_override(
+            src_id,
+            WorkspaceExtensionKind::Skill,
+            "skill-only-src",
+            false,
+            400,
+        )
+        .unwrap();
+    store
+        .set_workspace_extension_override(
+            src_id,
+            WorkspaceExtensionKind::Skill,
+            "skill-src-wins",
+            false,
+            700,
+        )
+        .unwrap();
+    store
+        .set_workspace_extension_override(
+            dst_id,
+            WorkspaceExtensionKind::Skill,
+            "skill-src-wins",
+            true,
+            300,
+        )
+        .unwrap();
+    store
+        .set_workspace_extension_override(
+            src_id,
+            WorkspaceExtensionKind::Skill,
+            "skill-dst-wins",
+            false,
+            250,
+        )
+        .unwrap();
+    store
+        .set_workspace_extension_override(
+            dst_id,
+            WorkspaceExtensionKind::Skill,
+            "skill-dst-wins",
+            true,
+            800,
+        )
+        .unwrap();
+
+    let relocated = store.relocate_workspace(src_id, &dst_ws, 900).unwrap();
+    assert_eq!(relocated.id, dst_id);
+
+    let trusts = store.list_workspace_extension_trusts(dst_id).unwrap();
+    let trust_digest = |key: &str| {
+        trusts
+            .iter()
+            .find(|r| r.item_key == key)
+            .map(|r| r.declaration_digest.as_str())
+    };
+    assert_eq!(trust_digest("only-src"), Some(digest_only_src.as_str()));
+    assert_eq!(trust_digest("conflict-src-wins"), Some(digest_new.as_str()));
+    assert_eq!(trust_digest("conflict-dst-wins"), Some(digest_new.as_str()));
+
+    let overrides = store.list_workspace_extension_overrides(dst_id).unwrap();
+    let override_enabled = |key: &str| {
+        overrides
+            .iter()
+            .find(|r| r.item_key == key)
+            .map(|r| r.enabled)
+    };
+    assert_eq!(override_enabled("skill-only-src"), Some(false));
+    assert_eq!(override_enabled("skill-src-wins"), Some(false));
+    assert_eq!(override_enabled("skill-dst-wins"), Some(true));
+}
+
+/// Verifies `find_threads_by_worktree_path` and `has_thread_for_workspace_worktree` match a
+/// real symlink/junction alias to a stored worktree directory via `dunce::canonicalize`.
+#[test]
+fn worktree_lookup_matches_symlink_or_junction_alias_via_canonicalize() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("wt-alias.sqlite3")).unwrap();
+    let ws_dir = dir.path().join("repo");
+    let real_wt = dir.path().join("wt-real");
+    let alias_wt = dir.path().join("wt-alias");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    std::fs::create_dir_all(&real_wt).unwrap();
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(&real_wt, &alias_wt).is_err() {
+            junction::create(&real_wt, &alias_wt).expect("create junction for worktree alias test");
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&real_wt, &alias_wt)
+            .expect("create symlink for worktree alias test");
+    }
+
+    let ws = crate::workspace::canonicalize_local_workspace(&ws_dir).unwrap();
+    let real_wt_canon = dunce::canonicalize(&real_wt).unwrap();
+    let mut thread = sample_thread(ws.path.clone(), "codex");
+    thread.worktree_path = Some(real_wt_canon.clone());
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+    let workspace_id = thread.workspace_id.unwrap();
+
+    let found: Vec<Uuid> = store
+        .find_threads_by_worktree_path(&alias_wt)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(found, vec![thread.id]);
+    assert!(
+        store
+            .has_thread_for_workspace_worktree(workspace_id, &alias_wt)
+            .unwrap()
+    );
+}
+
+/// Verifies `list_workspace_extension_trusts` maps malformed enum/column decode to
+/// `TrustStoreCorrupt` while propagating SQLite query failures as `RuntimeError::Storage`.
+#[test]
+fn list_workspace_extension_trusts_distinguishes_corrupt_rows_from_sqlite_errors() {
+    use crate::ExtensionsError;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("trust-errors.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/trust-err"),
+        path_str: "/virtual/trust-err".into(),
+        identity_key: "/virtual/trust-err".into(),
+        name: "trust-err".into(),
+    };
+    let ws_id = store.upsert_workspace(&ws, 100).unwrap().id;
+
+    // 1. Invalid `extension_kind` string inside a live row -> TrustStoreCorrupt.
+    store
+        .connection
+        .execute(
+            "INSERT INTO workspace_extension_trust
+             (workspace_id, extension_kind, item_key, declaration_digest, granted_at, updated_at)
+             VALUES (?, 'bogus_kind', 'srv', ?, 100, 100)",
+            rusqlite::params![ws_id, "a".repeat(64)],
+        )
+        .unwrap();
+    let corrupt_err = store
+        .list_workspace_extension_trusts(ws_id)
+        .expect_err("bogus kind must fail as TrustStoreCorrupt");
+    assert!(matches!(
+        corrupt_err,
+        crate::RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt)
+    ));
+
+    // 2. SQLite schema/operational failure -> RuntimeError::Storage (never misclassified as corrupt).
+    store
+        .connection
+        .execute_batch("DROP TABLE workspace_extension_trust;")
+        .unwrap();
+    let storage_err = store
+        .list_workspace_extension_trusts(ws_id)
+        .expect_err("missing table must fail as RuntimeError::Storage");
+    assert!(matches!(storage_err, crate::RuntimeError::Storage(_)));
+}
+
+/// Verifies `prepare_database_restore` rejects a small (`<= 1 GiB`) live database whose
+/// `PRAGMA user_version` exceeds `CURRENT_SCHEMA_VERSION` before host shutdown/commit.
+#[test]
+fn prepare_database_restore_rejects_small_live_db_with_higher_schema_version_pre_shutdown() {
+    use crate::StorageError;
+
+    let dir = tempfile::tempdir().unwrap();
+    let live_db = dir.path().join("live.sqlite3");
+    let snap_db = dir.path().join("snapshot.sqlite3");
+
+    {
+        let (store, _) = Store::open(&snap_db).unwrap();
+        drop(store);
+    }
+    {
+        let (store, _) = Store::open(&live_db).unwrap();
+        store
+            .connection
+            .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 5)
+            .unwrap();
+    }
+
+    let err = match prepare_database_restore(&live_db, &snap_db) {
+        Ok(_) => panic!("small live DB with higher user_version must reject during prepare"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(err, StorageError::UnsupportedDatabaseVersion),
+        "expected UnsupportedDatabaseVersion, got: {err:?}"
+    );
+}

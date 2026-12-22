@@ -27,6 +27,36 @@ const MAX_PRE_ENDPOINT_SSE_EVENTS: usize = 64;
 /// Channel depth for inbound JSON-RPC responses streamed from the GET SSE connection.
 const LEGACY_SSE_RX_CAPACITY: usize = 64;
 
+/// Maximum response body size accepted for direct HTTP POST replies on legacy SSE endpoints (4 MiB).
+const MAX_LEGACY_SSE_POST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Reads an HTTP response body into memory up to `max_bytes`, aborting immediately on overflow.
+async fn read_bounded_response_bytes(
+    resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, LegacySseError> {
+    if let Some(len) = resp.content_length()
+        && len > max_bytes as u64
+    {
+        return Err(LegacySseError(format!(
+            "HTTP POST response exceeded {max_bytes}-byte limit"
+        )));
+    }
+    let mut stream = resp.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk
+            .map_err(|err| LegacySseError(format!("Failed reading HTTP POST response: {err}")))?;
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(LegacySseError(format!(
+                "HTTP POST response exceeded {max_bytes}-byte limit"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
 /// Transport error emitted by the legacy HTTP+SSE transport layer.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -317,9 +347,8 @@ impl Transport<RoleClient> for LegacySseTransport {
                 return Ok(());
             }
 
-            let payload = resp.bytes().await.map_err(|err| {
-                LegacySseError(format!("Failed reading HTTP POST response: {err}"))
-            })?;
+            let payload =
+                read_bounded_response_bytes(resp, MAX_LEGACY_SSE_POST_RESPONSE_BYTES).await?;
             if !payload.is_empty()
                 && let Ok(msg) = serde_json::from_slice::<RxJsonRpcMessage<RoleClient>>(&payload)
                 && let Some(tx) = rx_tx.upgrade()

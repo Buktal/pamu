@@ -30,6 +30,53 @@ pub(crate) struct StoredWorkspace {
 /// Shared column list selected from `workspaces`.
 const WORKSPACE_COLUMNS: &str = "id, path, name, last_opened_at, default_instance_id, default_model_id, default_permission_mode";
 
+/// Migrates extension trust grants and enable/disable overrides before a merged workspace row is
+/// deleted, keeping the newest `updated_at` row on primary-key conflicts.
+fn migrate_workspace_extensions_tx(
+    tx: &Transaction<'_>,
+    workspace_id: Uuid,
+    existing_id: Uuid,
+) -> Result<(), RuntimeError> {
+    tx.execute(
+        "INSERT INTO workspace_extension_trust (
+             workspace_id, extension_kind, item_key, declaration_digest, granted_at, updated_at
+         )
+         SELECT ?1, extension_kind, item_key, declaration_digest, granted_at, updated_at
+         FROM workspace_extension_trust
+         WHERE workspace_id = ?2
+         ON CONFLICT(workspace_id, extension_kind, item_key) DO UPDATE SET
+             declaration_digest = CASE
+                 WHEN excluded.updated_at >= workspace_extension_trust.updated_at
+                     THEN excluded.declaration_digest
+                 ELSE workspace_extension_trust.declaration_digest
+             END,
+             granted_at = CASE
+                 WHEN excluded.updated_at >= workspace_extension_trust.updated_at
+                     THEN excluded.granted_at
+                 ELSE workspace_extension_trust.granted_at
+             END,
+             updated_at = MAX(workspace_extension_trust.updated_at, excluded.updated_at)",
+        params![existing_id, workspace_id],
+    )?;
+    tx.execute(
+        "INSERT INTO workspace_extension_overrides (
+             workspace_id, extension_kind, item_key, enabled, updated_at
+         )
+         SELECT ?1, extension_kind, item_key, enabled, updated_at
+         FROM workspace_extension_overrides
+         WHERE workspace_id = ?2
+         ON CONFLICT(workspace_id, extension_kind, item_key) DO UPDATE SET
+             enabled = CASE
+                 WHEN excluded.updated_at >= workspace_extension_overrides.updated_at
+                     THEN excluded.enabled
+                 ELSE workspace_extension_overrides.enabled
+             END,
+             updated_at = MAX(workspace_extension_overrides.updated_at, excluded.updated_at)",
+        params![existing_id, workspace_id],
+    )?;
+    Ok(())
+}
+
 /// Merges a relocated workspace into an already-registered conflicting `existing_id` transactionally.
 fn merge_workspace_records_tx(
     tx: &Transaction<'_>,
@@ -89,6 +136,7 @@ fn merge_workspace_records_tx(
         "DELETE FROM usage_daily_rollups WHERE workspace_id = ?",
         [from_ws],
     )?;
+    migrate_workspace_extensions_tx(tx, workspace_id, existing_id)?;
     tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
     tx.execute(
         "UPDATE workspaces SET path = ?, name = ?, last_opened_at = ? WHERE id = ?",

@@ -145,6 +145,10 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<Option<ComposerDraftRecord>, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
         self.inner
             .store
             .read(move |store| store.get_composer_draft(thread_id))
@@ -156,6 +160,10 @@ impl AgentRuntime {
         &self,
         input: UpsertComposerDraftInput,
     ) -> Result<ComposerDraftRecord, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(input.thread_id)?;
+        }
         let now = now_epoch_millis();
         self.inner
             .store
@@ -173,6 +181,10 @@ impl AgentRuntime {
 
     /// Removes any persisted composer draft for `thread_id`.
     pub async fn delete_composer_draft(&self, thread_id: Uuid) -> Result<bool, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+        }
         self.inner
             .store
             .write(move |store| store.delete_composer_draft(thread_id))

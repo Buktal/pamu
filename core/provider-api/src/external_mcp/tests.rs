@@ -178,3 +178,19 @@ fn validate_remote_transport_rejects_bearer_with_case_insensitive_authorization_
         );
     }
 }
+
+/// Verifies `is_valid_external_mcp_id` matches `[a-z0-9][a-z0-9_-]{0,63}` including leading digits.
+#[test]
+fn external_mcp_id_validation_matches_regex_contract() {
+    assert!(is_valid_external_mcp_id("123-mcp"));
+    assert!(is_valid_external_mcp_id("a_b-1"));
+    assert!(is_valid_external_mcp_id("0"));
+    assert!(is_valid_external_mcp_id(&"a".repeat(64)));
+
+    assert!(!is_valid_external_mcp_id(""));
+    assert!(!is_valid_external_mcp_id("BadId"));
+    assert!(!is_valid_external_mcp_id("-leading-dash"));
+    assert!(!is_valid_external_mcp_id("_leading_underscore"));
+    assert!(!is_valid_external_mcp_id("bad.dot"));
+    assert!(!is_valid_external_mcp_id(&"a".repeat(65)));
+}

@@ -14,7 +14,9 @@ use pamu_provider_api::{
 };
 use uuid::Uuid;
 
-use super::{ExtensionDiscoveryDiagnostic, SkillEntry, SkillScope};
+use crate::extensions::{ExtensionDiscoveryDiagnostic, SkillEntry, SkillScope};
+
+use super::parse_skill_frontmatter;
 
 /// Maximum bytes read from a single `SKILL.md` file when parsing metadata (64 KiB).
 const MAX_SKILL_META_READ_BYTES: usize = 64 * 1024;
@@ -100,8 +102,73 @@ const USER_SKILL_ROOTS: &[SkillRootSpec] = &[
     },
 ];
 
+/// Incremental within-scope skill collector deduplicating by lowercase name while enforcing a hard cap.
+struct SkillScopeAccumulator {
+    skills: Vec<SkillEntry>,
+    index_by_name: HashMap<String, usize>,
+    max_entries: usize,
+    truncated: bool,
+}
+
+impl SkillScopeAccumulator {
+    /// Creates an empty collector accepting at most `max_entries` unique skills.
+    fn new(max_entries: usize) -> Self {
+        Self {
+            skills: Vec::new(),
+            index_by_name: HashMap::new(),
+            max_entries,
+            truncated: false,
+        }
+    }
+
+    /// Returns whether the unique skill budget has been reached.
+    fn is_at_capacity(&self) -> bool {
+        self.skills.len() >= self.max_entries
+    }
+
+    /// Merges `entry` by lowercase name or inserts it when budget remains.
+    fn push(&mut self, entry: SkillEntry) {
+        let key = entry.name.to_ascii_lowercase();
+        if let Some(&idx) = self.index_by_name.get(&key) {
+            for driver in entry.recognized_by {
+                if !self.skills[idx].recognized_by.contains(&driver) {
+                    self.skills[idx].recognized_by.push(driver);
+                }
+            }
+        } else if self.skills.len() < self.max_entries {
+            self.index_by_name.insert(key, self.skills.len());
+            self.skills.push(entry);
+        } else {
+            self.truncated = true;
+        }
+    }
+}
+
+/// Shared immutable parameters for scanning one standard skill root directory.
+struct SkillRootScanContext<'a> {
+    workspace_boundary: Option<&'a Path>,
+    workspace_id: Option<Uuid>,
+    scope: SkillScope,
+    spec: &'a SkillRootSpec,
+}
+
+/// Records the single `skills_truncated` warning diagnostic on `out` when truncation first occurs.
+fn mark_skills_truncated(out: &mut DiscoveredSkills) {
+    if !out.truncated {
+        out.truncated = true;
+        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
+            code: "skills_truncated".into(),
+            severity: "warning".into(),
+            path: None,
+            message: format!(
+                "Discovered skills exceeded cap of {MAX_WORKSPACE_SKILLS}; remaining entries omitted"
+            ),
+        });
+    }
+}
+
 /// Discovers read-only workspace skills, user-global skills, and optional provider-native skills,
-/// annotating workspace-over-user shadowing while isolating any corrupt Frontmatter diagnostics.
+/// stopping traversal once `MAX_WORKSPACE_SKILLS` is reached without parsing remaining YAML files.
 pub fn discover_skills(
     workspace_id: Option<Uuid>,
     execution_root: Option<&Path>,
@@ -110,19 +177,29 @@ pub fn discover_skills(
     active_driver: Option<&str>,
 ) -> DiscoveredSkills {
     let mut out = DiscoveredSkills::default();
-    let workspace_skills =
-        scan_workspace_skill_roots(execution_root, workspace_id, &mut out.diagnostics);
-    let user_skills = scan_user_skill_roots(home_dir, &mut out.diagnostics);
+    let mut ws_acc = SkillScopeAccumulator::new(MAX_WORKSPACE_SKILLS);
+    scan_workspace_skill_roots(
+        execution_root,
+        workspace_id,
+        &mut ws_acc,
+        &mut out.diagnostics,
+    );
 
-    // Deduplicate same-name skills within each scope and annotate workspace > user shadowing.
-    let mut ws_dedup = dedup_within_scope(workspace_skills);
-    let mut user_dedup = dedup_within_scope(user_skills);
+    let remaining_budget = MAX_WORKSPACE_SKILLS.saturating_sub(ws_acc.skills.len());
+    let mut user_acc = SkillScopeAccumulator::new(remaining_budget);
+    scan_user_skill_roots(home_dir, &mut user_acc, &mut out.diagnostics);
+
+    let mut ws_dedup = ws_acc.skills;
+    let mut user_dedup = user_acc.skills;
     annotate_skill_shadowing(&mut ws_dedup, &mut user_dedup);
 
     let mut combined = Vec::with_capacity(ws_dedup.len() + user_dedup.len());
     combined.extend(ws_dedup);
     combined.extend(user_dedup);
     out.skills = combined;
+    if ws_acc.truncated || user_acc.truncated {
+        mark_skills_truncated(&mut out);
+    }
     append_provider_native_skills_bounded(
         &mut out,
         provider_native_commands,
@@ -139,25 +216,15 @@ pub fn append_provider_native_skills_bounded(
     active_driver: Option<&str>,
     workspace_id: Option<Uuid>,
 ) {
-    append_provider_native_skills(
+    let overflowed = append_provider_native_skills(
         &mut out.skills,
         provider_native_commands,
         active_driver,
         workspace_id,
     );
-    if out.skills.len() > MAX_WORKSPACE_SKILLS {
+    if overflowed || out.skills.len() > MAX_WORKSPACE_SKILLS {
         out.skills.truncate(MAX_WORKSPACE_SKILLS);
-        if !out.truncated {
-            out.truncated = true;
-            out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "skills_truncated".into(),
-                severity: "warning".into(),
-                path: None,
-                message: format!(
-                    "Discovered skills exceeded cap of {MAX_WORKSPACE_SKILLS}; remaining entries omitted"
-                ),
-            });
-        }
+        mark_skills_truncated(out);
     }
 }
 
@@ -165,11 +232,11 @@ pub fn append_provider_native_skills_bounded(
 fn scan_workspace_skill_roots(
     execution_root: Option<&Path>,
     workspace_id: Option<Uuid>,
+    acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
-) -> Vec<SkillEntry> {
-    let mut skills = Vec::new();
+) {
     let Some(exec_root) = execution_root else {
-        return skills;
+        return;
     };
     let Ok(canonical_exec) = dunce::canonicalize(exec_root) else {
         diagnostics.push(ExtensionDiscoveryDiagnostic {
@@ -178,56 +245,54 @@ fn scan_workspace_skill_roots(
             path: Some(exec_root.to_string_lossy().into_owned()),
             message: "Unable to resolve execution root for skill discovery".into(),
         });
-        return skills;
+        return;
     };
     let mut seen_files = HashSet::new();
     for spec in WORKSPACE_SKILL_ROOTS {
+        if acc.truncated {
+            break;
+        }
         let mut root = canonical_exec.clone();
         for seg in spec.segments {
             root.push(seg);
         }
-        scan_skill_root(
-            &root,
-            Some(&canonical_exec),
+        let ctx = SkillRootScanContext {
+            workspace_boundary: Some(&canonical_exec),
             workspace_id,
-            SkillScope::Workspace,
+            scope: SkillScope::Workspace,
             spec,
-            &mut skills,
-            &mut seen_files,
-            diagnostics,
-        );
+        };
+        scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
     }
-    skills
 }
 
 /// Scans all user-global skill roots beneath `home_dir`.
 fn scan_user_skill_roots(
     home_dir: Option<&Path>,
+    acc: &mut SkillScopeAccumulator,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
-) -> Vec<SkillEntry> {
-    let mut skills = Vec::new();
+) {
     let Some(home) = home_dir else {
-        return skills;
+        return;
     };
     let canonical_home = dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     let mut seen_files = HashSet::new();
     for spec in USER_SKILL_ROOTS {
+        if acc.truncated {
+            break;
+        }
         let mut root = canonical_home.clone();
         for seg in spec.segments {
             root.push(seg);
         }
-        scan_skill_root(
-            &root,
-            None,
-            None,
-            SkillScope::UserGlobal,
+        let ctx = SkillRootScanContext {
+            workspace_boundary: None,
+            workspace_id: None,
+            scope: SkillScope::UserGlobal,
             spec,
-            &mut skills,
-            &mut seen_files,
-            diagnostics,
-        );
+        };
+        scan_skill_root(&root, &ctx, acc, &mut seen_files, diagnostics);
     }
-    skills
 }
 
 /// Annotates `shadows_user_global` and `shadowed_by_workspace` across deduplicated scope lists.
@@ -252,18 +317,19 @@ fn annotate_skill_shadowing(ws_dedup: &mut [SkillEntry], user_dedup: &mut [Skill
     }
 }
 
-/// Appends provider-native skills not already discovered on disk in workspace or user scope.
+/// Appends provider-native skills not already discovered on disk, returning whether any were omitted by the cap.
 fn append_provider_native_skills(
     combined: &mut Vec<SkillEntry>,
     provider_native_commands: &[SlashCommandInfo],
     active_driver: Option<&str>,
     workspace_id: Option<Uuid>,
-) {
+) -> bool {
     let mut existing_names: HashSet<String> = combined
         .iter()
         .map(|s| s.name.to_ascii_lowercase())
         .collect();
     let driver_label = active_driver.unwrap_or("provider");
+    let mut overflowed = false;
     for cmd in provider_native_commands {
         if cmd.source != SlashCommandSource::Native {
             continue;
@@ -272,6 +338,10 @@ fn append_provider_native_skills(
         let clean_lower = clean_name.to_ascii_lowercase();
         if clean_name.is_empty() || existing_names.contains(&clean_lower) {
             continue;
+        }
+        if combined.len() >= MAX_WORKSPACE_SKILLS {
+            overflowed = true;
+            break;
         }
         existing_names.insert(clean_lower.clone());
         let (description, description_truncated) =
@@ -292,17 +362,15 @@ fn append_provider_native_skills(
             recognized_by: vec![driver_label.to_string()],
         });
     }
+    overflowed
 }
 
-/// Scans single-level `<skill_root>/<folder>/SKILL.md` directories with boundary validation.
-#[allow(clippy::too_many_arguments)]
+/// Scans single-level `<skill_root>/<folder>/SKILL.md` directories with boundary validation,
+/// truncating immediately once `acc` reaches its skill budget without parsing remaining YAML files.
 fn scan_skill_root(
     skill_root: &Path,
-    workspace_boundary: Option<&Path>,
-    workspace_id: Option<Uuid>,
-    scope: SkillScope,
-    spec: &SkillRootSpec,
-    out_skills: &mut Vec<SkillEntry>,
+    ctx: &SkillRootScanContext<'_>,
+    acc: &mut SkillScopeAccumulator,
     seen_files: &mut HashSet<PathBuf>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) {
@@ -315,19 +383,19 @@ fn scan_skill_root(
             diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "skill_root_unreadable".into(),
                 severity: "error".into(),
-                path: Some(spec.source_label.to_string()),
+                path: Some(ctx.spec.source_label.to_string()),
                 message: format!("Cannot access skill directory: {}", classify_io_err(&err)),
             });
             return;
         }
     };
-    if let Some(boundary) = workspace_boundary
+    if let Some(boundary) = ctx.workspace_boundary
         && !pamu_platform::paths::is_within_canonical_root(boundary, &canonical_root)
     {
         diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
             severity: "warning".into(),
-            path: Some(spec.source_label.to_string()),
+            path: Some(ctx.spec.source_label.to_string()),
             message: "Blocked skill root symlink/junction pointing outside workspace boundary"
                 .into(),
         });
@@ -340,7 +408,7 @@ fn scan_skill_root(
             diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "skill_root_unreadable".into(),
                 severity: "error".into(),
-                path: Some(spec.source_label.to_string()),
+                path: Some(ctx.spec.source_label.to_string()),
                 message: format!("Cannot read skill directory: {}", classify_io_err(&err)),
             });
             return;
@@ -355,7 +423,7 @@ fn scan_skill_root(
                 diagnostics.push(ExtensionDiscoveryDiagnostic {
                     code: "skill_root_unreadable".into(),
                     severity: "error".into(),
-                    path: Some(spec.source_label.to_string()),
+                    path: Some(ctx.spec.source_label.to_string()),
                     message: format!("Error reading skill directory: {}", classify_io_err(&err)),
                 });
             }
@@ -364,16 +432,23 @@ fn scan_skill_root(
     subdirs.sort();
 
     for folder in subdirs {
+        if acc.is_at_capacity() {
+            if fs::symlink_metadata(folder.join("SKILL.md")).is_ok() {
+                acc.truncated = true;
+                return;
+            }
+            continue;
+        }
         if let Some(entry) = load_skill_folder_entry(
             &folder,
-            workspace_boundary,
-            workspace_id,
-            scope,
-            spec,
+            ctx.workspace_boundary,
+            ctx.workspace_id,
+            ctx.scope,
+            ctx.spec,
             seen_files,
             diagnostics,
         ) {
-            out_skills.push(entry);
+            acc.push(entry);
         }
     }
 }
@@ -496,213 +571,8 @@ fn load_skill_folder_entry(
     })
 }
 
-/// Parsed metadata extracted from a `SKILL.md` document.
-pub(crate) struct ParsedSkillMeta {
-    pub(crate) name: String,
-    pub(crate) description: String,
-}
-
-/// Parses optional YAML-like Frontmatter (`--- ... ---`) from `SKILL.md`, rejecting malformed blocks
-/// cleanly so one corrupt skill produces an isolated diagnostic without impacting other skills.
-pub(crate) fn parse_skill_frontmatter(
-    content: &str,
-    fallback_name: &str,
-) -> Result<ParsedSkillMeta, String> {
-    let normalized = content.trim_start_matches('\u{feff}');
-    let mut lines = normalized.lines();
-    let Some(first_line) = lines.next() else {
-        return Err("SKILL.md is empty".into());
-    };
-
-    if first_line.trim() != "---" {
-        let fallback_desc = normalized
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.starts_with('#'))
-            .unwrap_or("")
-            .to_string();
-        return Ok(ParsedSkillMeta {
-            name: fallback_name.to_string(),
-            description: fallback_desc,
-        });
-    }
-
-    let mut fm_lines = Vec::new();
-    let mut closed = false;
-    for line in lines {
-        if line.trim_end() == "---" {
-            closed = true;
-            break;
-        }
-        fm_lines.push(line);
-    }
-    if !closed {
-        return Err("SKILL.md Frontmatter is missing closing '---' delimiter".into());
-    }
-
-    let frontmatter_src = fm_lines.join("\n");
-    let (name, description) = parse_safe_frontmatter_yaml(&frontmatter_src)?;
-
-    let resolved_name = name.unwrap_or_else(|| fallback_name.to_string());
-    if resolved_name.trim().is_empty() {
-        return Err("SKILL.md Frontmatter resolved an empty skill name".into());
-    }
-    Ok(ParsedSkillMeta {
-        name: resolved_name,
-        description,
-    })
-}
-
-/// Maximum YAML parser events accepted inside a single `SKILL.md` frontmatter block.
-const MAX_SKILL_FRONTMATTER_EVENTS: usize = 1024;
-/// Maximum nested container depth accepted inside a `SKILL.md` frontmatter block.
-const MAX_SKILL_FRONTMATTER_DEPTH: usize = 8;
-
-/// Streaming `yaml_rust2` event receiver extracting top-level `name` and `description` scalars
-/// while rejecting YAML aliases (`*anchor`) and unbounded nesting to prevent YAML Alias Bomb OOM.
-struct SkillFrontmatterReceiver {
-    events: usize,
-    depth: usize,
-    saw_document: bool,
-    root_is_mapping: bool,
-    expecting_key: bool,
-    current_key: Option<String>,
-    name: Option<String>,
-    description: String,
-    error: Option<String>,
-}
-
-impl SkillFrontmatterReceiver {
-    /// Creates a bounded streaming frontmatter event receiver for one `SKILL.md` file.
-    fn new() -> Self {
-        Self {
-            events: 0,
-            depth: 0,
-            saw_document: false,
-            root_is_mapping: false,
-            expecting_key: true,
-            current_key: None,
-            name: None,
-            description: String::new(),
-            error: None,
-        }
-    }
-}
-
-impl yaml_rust2::parser::EventReceiver for SkillFrontmatterReceiver {
-    /// Validates and extracts `name` and `description` from streamed YAML frontmatter events.
-    fn on_event(&mut self, ev: yaml_rust2::parser::Event) {
-        use yaml_rust2::parser::Event;
-        if self.error.is_some() {
-            return;
-        }
-        self.events += 1;
-        if self.events > MAX_SKILL_FRONTMATTER_EVENTS {
-            self.error = Some("SKILL.md Frontmatter exceeds maximum YAML complexity".into());
-            return;
-        }
-        match ev {
-            Event::Alias(_) => {
-                self.error = Some("YAML aliases are not allowed in SKILL.md Frontmatter".into());
-            }
-            Event::StreamStart | Event::StreamEnd | Event::Nothing | Event::DocumentEnd => {}
-            Event::DocumentStart => {
-                if self.saw_document {
-                    self.error =
-                        Some("SKILL.md Frontmatter must contain a single YAML document".into());
-                    return;
-                }
-                self.saw_document = true;
-            }
-            Event::MappingStart(_, _) => {
-                if self.depth == 0 {
-                    self.root_is_mapping = true;
-                    self.expecting_key = true;
-                } else if self.depth == 1 && !self.expecting_key {
-                    self.current_key = None;
-                    self.expecting_key = true;
-                }
-                self.depth += 1;
-                if self.depth > MAX_SKILL_FRONTMATTER_DEPTH {
-                    self.error = Some("SKILL.md Frontmatter exceeds maximum nesting depth".into());
-                }
-            }
-            Event::MappingEnd => {
-                self.depth = self.depth.saturating_sub(1);
-                if self.depth == 1 {
-                    self.expecting_key = true;
-                    self.current_key = None;
-                }
-            }
-            Event::SequenceStart(_, _) => {
-                if self.depth == 0 {
-                    self.error = Some("SKILL.md Frontmatter must be a YAML mapping".into());
-                    return;
-                }
-                if self.depth == 1 && !self.expecting_key {
-                    self.current_key = None;
-                    self.expecting_key = true;
-                }
-                self.depth += 1;
-                if self.depth > MAX_SKILL_FRONTMATTER_DEPTH {
-                    self.error = Some("SKILL.md Frontmatter exceeds maximum nesting depth".into());
-                }
-            }
-            Event::SequenceEnd => {
-                self.depth = self.depth.saturating_sub(1);
-                if self.depth == 1 {
-                    self.expecting_key = true;
-                    self.current_key = None;
-                }
-            }
-            Event::Scalar(value, style, _, _) => {
-                if self.depth == 0 {
-                    // Empty/null frontmatter document is allowed; non-null scalar root is rejected.
-                    let is_null = matches!(style, yaml_rust2::scanner::TScalarStyle::Plain)
-                        && (value.is_empty() || value == "~" || value.eq_ignore_ascii_case("null"));
-                    if !is_null {
-                        self.error = Some("SKILL.md Frontmatter must be a YAML mapping".into());
-                    }
-                    return;
-                }
-                if self.depth == 1 && self.root_is_mapping {
-                    if self.expecting_key {
-                        self.current_key = Some(value);
-                        self.expecting_key = false;
-                    } else {
-                        if let Some(key) = self.current_key.take() {
-                            if key == "name" {
-                                let trimmed = value.trim();
-                                if !trimmed.is_empty() {
-                                    self.name = Some(trimmed.to_string());
-                                }
-                            } else if key == "description" {
-                                self.description = value.trim().to_string();
-                            }
-                        }
-                        self.expecting_key = true;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Parses YAML frontmatter via `yaml_rust2::parser::Parser` without alias expansion (OOM-safe).
-fn parse_safe_frontmatter_yaml(src: &str) -> Result<(Option<String>, String), String> {
-    let mut parser = yaml_rust2::parser::Parser::new_from_str(src);
-    let mut receiver = SkillFrontmatterReceiver::new();
-    parser
-        .load(&mut receiver, false)
-        .map_err(|err| format!("Malformed YAML in SKILL.md Frontmatter: {err}"))?;
-    if let Some(err) = receiver.error {
-        return Err(err);
-    }
-    Ok((receiver.name, receiver.description))
-}
-
 /// Truncates a skill description to at most `MAX_SKILL_DESCRIPTION_CHARS` (250) Unicode scalar chars.
-pub(crate) fn truncate_skill_description(raw: &str) -> (String, bool) {
+fn truncate_skill_description(raw: &str) -> (String, bool) {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = collapsed.chars();
     let truncated_str: String = chars.by_ref().take(MAX_SKILL_DESCRIPTION_CHARS).collect();
@@ -711,26 +581,6 @@ pub(crate) fn truncate_skill_description(raw: &str) -> (String, bool) {
     } else {
         (truncated_str, false)
     }
-}
-
-/// Deduplicates skills sharing the same lowercase name within one scope, merging `recognized_by`.
-fn dedup_within_scope(skills: Vec<SkillEntry>) -> Vec<SkillEntry> {
-    let mut out: Vec<SkillEntry> = Vec::new();
-    let mut index_by_name: HashMap<String, usize> = HashMap::new();
-    for entry in skills {
-        let key = entry.name.to_ascii_lowercase();
-        if let Some(&idx) = index_by_name.get(&key) {
-            for driver in entry.recognized_by {
-                if !out[idx].recognized_by.contains(&driver) {
-                    out[idx].recognized_by.push(driver);
-                }
-            }
-        } else {
-            index_by_name.insert(key, out.len());
-            out.push(entry);
-        }
-    }
-    out
 }
 
 /// Reads up to `MAX_SKILL_META_READ_BYTES` from a `SKILL.md` file as UTF-8.

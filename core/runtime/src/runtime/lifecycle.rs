@@ -302,31 +302,44 @@ impl AgentRuntime {
         summary
     }
 
-    /// Sends bounded shutdown signals to all live provider connections and awaits completion.
-    async fn await_graceful_connection_shutdown(
+    /// Sends bounded shutdown signals to all live provider connections, aborting any waiter and
+    /// underlying connection task still running past `deadline` so zero orphan tasks survive.
+    pub(in crate::runtime) async fn await_graceful_connection_shutdown_with_deadline(
         connections: Vec<(
             tokio::sync::mpsc::Sender<ProviderCommand>,
             tokio::sync::watch::Receiver<()>,
+            tokio::task::AbortHandle,
         )>,
+        deadline: Duration,
     ) -> bool {
-        tokio::time::timeout(RUNTIME_SHUTDOWN_DEADLINE, async {
-            let mut handles = Vec::with_capacity(connections.len());
-            for (commands, mut closed) in connections {
-                handles.push(tokio::spawn(async move {
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(2),
-                        commands.send(ProviderCommand::Shutdown),
-                    )
-                    .await;
-                    let _ = closed.changed().await;
-                }));
-            }
-            for handle in handles {
-                let _ = handle.await;
+        let mut handles = Vec::with_capacity(connections.len());
+        for (commands, mut closed, task_abort) in connections {
+            let waiter = tokio::spawn(async move {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    commands.send(ProviderCommand::Shutdown),
+                )
+                .await;
+                let _ = closed.changed().await;
+            });
+            handles.push((waiter, task_abort));
+        }
+        let all_done = tokio::time::timeout(deadline, async {
+            for (waiter, _) in &mut handles {
+                let _ = waiter.await;
             }
         })
         .await
-        .is_ok()
+        .is_ok();
+        if !all_done {
+            for (waiter, task_abort) in handles {
+                if !waiter.is_finished() {
+                    waiter.abort();
+                    task_abort.abort();
+                }
+            }
+        }
+        all_done
     }
 
     /// Force-settles any connection-attached or pre-dispatch turns remaining after shutdown timeout.
@@ -420,17 +433,31 @@ impl AgentRuntime {
             let conns = state
                 .connections
                 .values()
-                .map(|connection| (connection.commands.clone(), connection.closed.clone()))
+                .map(|connection| {
+                    (
+                        connection.commands.clone(),
+                        connection.closed.clone(),
+                        connection.task_abort.clone(),
+                    )
+                })
                 .collect::<Vec<_>>();
             (conns, state.take_persist_batch())
         };
         let _ = initial_persist.finish(&self.inner).await;
 
+        // Cancel periodic maintenance and live timers immediately once shutdown begins.
+        self.inner.shutdown_token.cancel();
+        self.inner.task_tracker.close();
+
         // Run sibling shutdown hooks after `shutting_down = true` so no new mutations or watches can slip in.
         self.run_shutdown_hooks().await;
         self.inner.extensions.shutdown().await;
 
-        let graceful = Self::await_graceful_connection_shutdown(connections).await;
+        let graceful = Self::await_graceful_connection_shutdown_with_deadline(
+            connections,
+            RUNTIME_SHUTDOWN_DEADLINE,
+        )
+        .await;
         let (forced_turns, drained_subagents, final_persist) = {
             let mut state = self.inner.state.lock().await;
             let (forced, drained) = Self::force_settle_remaining_turns_on_shutdown(&mut state);
@@ -441,6 +468,7 @@ impl AgentRuntime {
         for (thread_id, entries) in drained_subagents {
             settle_drained_connection_subagents(&self.inner, thread_id, entries, now_ms).await;
         }
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.inner.task_tracker.wait()).await;
 
         self.inner.usage.flush_quota_cache_on_shutdown().await;
 

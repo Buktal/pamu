@@ -88,7 +88,7 @@ impl State {
                 reasoning_effort: reasoning_effort.clone(),
                 workspace_trust: workspace_trust.clone(),
             };
-            tokio::spawn(run_connection(ConnectionTask {
+            let task_abort = tokio::spawn(run_connection(ConnectionTask {
                 runtime: weak_inner,
                 thread_id,
                 generation,
@@ -96,11 +96,13 @@ impl State {
                 context,
                 input: rx,
                 _close_signal: close_signal,
-            }));
+            }))
+            .abort_handle();
             Connection {
                 generation,
                 commands,
                 closed,
+                task_abort,
                 turn: None,
                 requests: Vec::new(),
                 provider_launch: cached_launch,

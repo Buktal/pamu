@@ -124,17 +124,31 @@ impl State {
             (leading, delay, checkpoint)
         };
 
+        let timer_controls = weak_inner
+            .upgrade()
+            .map(|inner| (inner.shutdown_token.clone(), inner.task_tracker.clone()));
         if leading_flush {
             self.flush_pending_deltas(thread_id);
         } else if let Some(delay) = batch_delay {
             let weak = weak_inner.clone();
-            let handle = tokio::spawn(async move {
-                tokio::time::sleep(delay).await;
+            let token = timer_controls.as_ref().map(|(token, _)| token.clone());
+            let fut = async move {
+                match token {
+                    Some(token) => tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return,
+                        _ = tokio::time::sleep(delay) => {}
+                    },
+                    None => tokio::time::sleep(delay).await,
+                }
                 if let Some(inner) = weak.upgrade() {
                     inner.state.lock().await.on_batch_timer(thread_id, turn_id);
                 }
-            })
-            .abort_handle();
+            };
+            let handle = match timer_controls.as_ref() {
+                Some((_, tracker)) => tokio::spawn(tracker.track_future(fut)).abort_handle(),
+                None => tokio::spawn(fut).abort_handle(),
+            };
             self.live_turn_timers
                 .entry(thread_id)
                 .or_default()
@@ -143,8 +157,16 @@ impl State {
         if arm_checkpoint {
             let weak = weak_inner.clone();
             let delay = streaming.checkpoint_interval;
-            let handle = tokio::spawn(async move {
-                tokio::time::sleep(delay).await;
+            let token = timer_controls.as_ref().map(|(token, _)| token.clone());
+            let fut = async move {
+                match token {
+                    Some(token) => tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return,
+                        _ = tokio::time::sleep(delay) => {}
+                    },
+                    None => tokio::time::sleep(delay).await,
+                }
                 if let Some(inner) = weak.upgrade() {
                     let persist = inner
                         .state
@@ -155,8 +177,11 @@ impl State {
                         diagnostics::failure(diagnostics::stage::STORAGE, error.summary());
                     }
                 }
-            })
-            .abort_handle();
+            };
+            let handle = match timer_controls.as_ref() {
+                Some((_, tracker)) => tokio::spawn(tracker.track_future(fut)).abort_handle(),
+                None => tokio::spawn(fut).abort_handle(),
+            };
             self.live_turn_timers
                 .entry(thread_id)
                 .or_default()

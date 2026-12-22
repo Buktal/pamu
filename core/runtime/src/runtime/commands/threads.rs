@@ -463,6 +463,10 @@ impl AgentRuntime {
         turn_id: Uuid,
         item_id: &str,
     ) -> Result<TurnItemDetail, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
         let _ = self
             .inner
             .store
@@ -470,6 +474,7 @@ impl AgentRuntime {
             .await?;
         {
             let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
             if let Some(live) = state.live_turns.get(&thread_id)
                 && live.turn_id() == turn_id
                 && let Some(detail) = live.get_item_detail(item_id)

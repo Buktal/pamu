@@ -9,9 +9,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    ProviderEnvVarEntry, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-};
+use crate::{ProviderEnvVarEntry, is_valid_env_var_name, is_valid_secret_ref};
 
 /// Upper bound on user-level external MCP server definitions persisted in `settings.json`.
 pub const MAX_USER_EXTERNAL_MCP_SERVERS: usize = 64;
@@ -267,7 +265,14 @@ impl ExternalMcpServerConfig {
 
 /// Validates an external MCP server identifier (`[a-z0-9][a-z0-9_-]{0,63}`).
 pub fn is_valid_external_mcp_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= MAX_EXTERNAL_MCP_ID_LEN && is_valid_instance_id(id)
+    let bytes = id.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_EXTERNAL_MCP_ID_LEN {
+        return false;
+    }
+    (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
 }
 
 /// Validates an HTTP header name against RFC 7230 token characters without CR/LF or whitespace.

@@ -197,6 +197,11 @@ impl ExtensionsCoordinator {
         self.external_mcp_router.shutdown().await;
     }
 
+    /// Invalidates cached rule/skill discovery snapshots (e.g. after workspace relocation).
+    pub(crate) fn invalidate_discovery_cache(&self) {
+        self.discovery_cache.lock().expect("lock poisoned").clear();
+    }
+
     /// Loads persisted trust and override rows for an optional resolved workspace root.
     async fn load_workspace_policies(
         &self,

@@ -21,6 +21,7 @@ use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
     task::AbortHandle,
 };
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 use crate::{
@@ -69,7 +70,17 @@ pub(super) struct RuntimeInner {
     pub store: StoreHandle,
     pub attachments: AttachmentManager,
     pub probe_coordinator: Arc<ProbePreemptionCoordinator>,
+    pub shutdown_token: CancellationToken,
+    pub task_tracker: TaskTracker,
     pub state: Mutex<State>,
+}
+
+impl Drop for RuntimeInner {
+    /// Cancels tracked background tasks when the last runtime handle drops.
+    fn drop(&mut self) {
+        self.shutdown_token.cancel();
+        self.task_tracker.close();
+    }
 }
 
 impl RuntimeInner {
@@ -296,6 +307,7 @@ pub(super) struct Connection {
     pub generation: Uuid,
     pub commands: mpsc::Sender<ProviderCommand>,
     pub closed: watch::Receiver<()>,
+    pub task_abort: AbortHandle,
     pub turn: Option<ActiveTurn>,
     // Preserves FIFO arrival order so snapshots and live deltas present the same queue head.
     pub requests: Vec<InteractionRequest>,

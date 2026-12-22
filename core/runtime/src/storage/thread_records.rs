@@ -27,11 +27,6 @@ pub(super) const THREAD_TITLE_SQL: &str = "COALESCE(
     (SELECT substr(prompt, 1, 80) FROM turns WHERE thread_id = t.id ORDER BY ordinal ASC, id ASC LIMIT 1)
 )";
 
-/// Shared SQL expression mirroring `idx_threads_worktree_path_norm` for indexed worktree reverse lookups.
-const WORKTREE_PATH_NORM_SQL: &str = "CASE WHEN t.worktree_path IS NOT NULL
-     THEN lower(rtrim(replace(trim(t.worktree_path), '\\', '/'), '/'))
-END";
-
 /// Shared SQL projection selecting all `Thread` columns from `threads t`.
 pub(super) const THREAD_SELECT: &str = "SELECT t.id, t.workspace_id, t.workspace, t.worktree_path, t.worktree_branch,
      t.provider, t.executable_path, t.native_session,
@@ -47,26 +42,46 @@ pub(super) const THREAD_SELECT: &str = "SELECT t.id, t.workspace_id, t.workspace
      ) AS title
   FROM threads t";
 
-/// Computes the exact SQLite index lookup key matching `idx_threads_worktree_path_norm`.
-fn normalize_worktree_sql_key(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let unified = raw.trim().replace('\\', "/");
-    let stripped = unified.trim_end_matches('/');
-    stripped.to_ascii_lowercase()
+/// Pre-normalized raw and canonical identity keys for one target worktree path.
+struct WorktreeLookupKeys {
+    raw_key: String,
+    canonical_key: Option<String>,
 }
 
-/// Checks whether a stored `worktree_path` matches `target` using platform-aware canonical normalization.
-fn matches_worktree_identity(stored: &Path, target: &Path) -> bool {
-    let stored_key = normalize_identity_key(&stored.to_string_lossy().replace('\\', "/"));
-    let target_key = normalize_identity_key(&target.to_string_lossy().replace('\\', "/"));
-    if stored_key == target_key {
-        return true;
+impl WorktreeLookupKeys {
+    /// Builds raw and optional canonicalized identity keys for `target` once per lookup.
+    fn from_path(target: &Path) -> Option<Self> {
+        let raw_trimmed = target.to_string_lossy();
+        let trimmed = raw_trimmed.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let raw_key = normalize_identity_key(&trimmed.replace('\\', "/"));
+        let canonical_key = dunce::canonicalize(target)
+            .ok()
+            .map(|canon| normalize_identity_key(&canon.to_string_lossy().replace('\\', "/")));
+        Some(Self {
+            raw_key,
+            canonical_key,
+        })
     }
-    if let (Ok(a), Ok(b)) = (dunce::canonicalize(stored), dunce::canonicalize(target)) {
-        return normalize_identity_key(&a.to_string_lossy().replace('\\', "/"))
-            == normalize_identity_key(&b.to_string_lossy().replace('\\', "/"));
+
+    /// Checks whether a stored `worktree_path` resolves to the same physical directory as this target.
+    fn matches(&self, stored: &Path) -> bool {
+        let stored_raw = normalize_identity_key(&stored.to_string_lossy().replace('\\', "/"));
+        if stored_raw == self.raw_key {
+            return true;
+        }
+        let Some(target_canon) = self.canonical_key.as_deref() else {
+            return false;
+        };
+        if stored_raw == target_canon {
+            return true;
+        }
+        dunce::canonicalize(stored).ok().is_some_and(|canon| {
+            normalize_identity_key(&canon.to_string_lossy().replace('\\', "/")) == target_canon
+        })
     }
-    false
 }
 
 impl Store {
@@ -165,31 +180,28 @@ impl Store {
     }
 
     /// Finds all threads (active and archived) whose persisted `worktree_path` matches `worktree_path`
-    /// via the normalized `idx_threads_worktree_path_norm` index plus platform-aware identity filtering.
+    /// using canonical identity resolution across symlinks, `/private/var`, and short-path aliases.
     pub fn find_threads_by_worktree_path(
         &self,
         worktree_path: &Path,
     ) -> Result<Vec<Thread>, RuntimeError> {
-        let lookup_key = normalize_worktree_sql_key(worktree_path);
-        if lookup_key.is_empty() {
+        let Some(keys) = WorktreeLookupKeys::from_path(worktree_path) else {
             return Ok(Vec::new());
-        }
+        };
         let sql = format!(
             "{THREAD_SELECT}
-             WHERE {WORKTREE_PATH_NORM_SQL} = ?
+             WHERE t.worktree_path IS NOT NULL AND trim(t.worktree_path) != ''
              ORDER BY t.updated_at DESC, t.rowid DESC"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
-        let candidates: Vec<Thread> = stmt
-            .query_map([lookup_key], read_thread)?
-            .collect::<Result<_, _>>()?;
+        let candidates: Vec<Thread> = stmt.query_map([], read_thread)?.collect::<Result<_, _>>()?;
         Ok(candidates
             .into_iter()
             .filter(|thread| {
                 thread
                     .worktree_path
                     .as_deref()
-                    .is_some_and(|stored| matches_worktree_identity(stored, worktree_path))
+                    .is_some_and(|stored| keys.matches(stored))
             })
             .collect())
     }
@@ -200,10 +212,20 @@ impl Store {
         workspace_id: Uuid,
         worktree_path: &Path,
     ) -> Result<bool, RuntimeError> {
-        Ok(self
-            .find_threads_by_worktree_path(worktree_path)?
+        let Some(keys) = WorktreeLookupKeys::from_path(worktree_path) else {
+            return Ok(false);
+        };
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT worktree_path
+             FROM threads
+             WHERE workspace_id = ? AND worktree_path IS NOT NULL AND trim(worktree_path) != ''",
+        )?;
+        let paths = stmt
+            .query_map([workspace_id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(paths
             .into_iter()
-            .any(|thread| thread.workspace_id == Some(workspace_id)))
+            .any(|stored| keys.matches(Path::new(&stored))))
     }
 
     /// Updates a thread's bound execution directory, worktree path, and worktree branch (e.g. on rebuild).

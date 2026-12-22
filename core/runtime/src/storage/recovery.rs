@@ -16,8 +16,9 @@ use crate::{error::StorageError, support::now_epoch_millis};
 use super::{
     backup::{
         BACKUP_TEMP_PREFIX, MAX_BACKUP_TOTAL_BYTES, SQLITE_SIDECAR_SUFFIXES, atomic_publish_file,
-        create_database_snapshot_from_conn, create_pre_restore_snapshot, remove_file_and_sidecars,
-        sidecar_path, verify_connection_integrity,
+        backups_dir_for_data_dir, create_database_snapshot_from_conn, create_pre_restore_snapshot,
+        protected_backup_bytes, remove_file_and_sidecars, sidecar_path,
+        verify_connection_integrity,
     },
     schema::{CURRENT_SCHEMA_VERSION, read_schema_version, verify_required_tables},
 };
@@ -95,9 +96,9 @@ pub fn prepare_database_restore(
         ))
     })?;
     fs::create_dir_all(data_dir)?;
-    // Pre-check safety-backup retention feasibility before host shutdown starts so >1 GiB live DBs
-    // reject cleanly without tearing down the active runtime first.
-    precheck_pre_restore_backup_retention(database_path)?;
+    // Pre-check schema-version compatibility and safety-backup retention feasibility before host
+    // shutdown starts so incompatible or oversized live DBs reject cleanly without tearing down runtime.
+    precheck_pre_restore_backup_retention(database_path, data_dir, snapshot_path)?;
     let staging_path = data_dir.join(format!(
         "{BACKUP_TEMP_PREFIX}restore-{}.tmp",
         Uuid::new_v4().simple()
@@ -276,13 +277,17 @@ fn try_create_pre_restore_backup(
     create_pre_restore_snapshot(&conn, data_dir, &[snapshot_path]).map(Some)
 }
 
-/// Checks before host shutdown whether a readable current database would exceed the 1 GiB
-/// safety-backup retention ceiling, avoiding unnecessary shutdown on doomed restores.
-fn precheck_pre_restore_backup_retention(db_path: &Path) -> Result<(), StorageError> {
+/// Checks before host shutdown whether the live database has an unsupported higher schema version
+/// or would exceed the 1 GiB safety-backup retention budget (including WAL and protected snapshots).
+fn precheck_pre_restore_backup_retention(
+    db_path: &Path,
+    data_dir: &Path,
+    snapshot_path: &Path,
+) -> Result<(), StorageError> {
     let Ok(meta) = fs::metadata(db_path) else {
         return Ok(());
     };
-    if !meta.is_file() || meta.len() <= MAX_BACKUP_TOTAL_BYTES {
+    if !meta.is_file() {
         return Ok(());
     }
     if verify_sqlite_magic_header(db_path).is_err() {
@@ -307,10 +312,19 @@ fn precheck_pre_restore_backup_retention(db_path: &Path) -> Result<(), StorageEr
     let page_count: i64 = conn
         .pragma_query_value(None, "page_count", |row| row.get(0))
         .unwrap_or(0);
-    if page_size > 0
-        && page_count > 0
-        && (page_size as u64).saturating_mul(page_count as u64) > MAX_BACKUP_TOTAL_BYTES
-    {
+    let logical_bytes = if page_size > 0 && page_count > 0 {
+        (page_size as u64).saturating_mul(page_count as u64)
+    } else {
+        0
+    };
+    let wal_bytes = fs::metadata(sidecar_path(db_path, "-wal"))
+        .ok()
+        .filter(|m| m.is_file())
+        .map_or(0, |m| m.len());
+    let estimated_backup_bytes = logical_bytes.max(meta.len().saturating_add(wal_bytes));
+    let protected_bytes =
+        protected_backup_bytes(&backups_dir_for_data_dir(data_dir), &[snapshot_path]);
+    if estimated_backup_bytes.saturating_add(protected_bytes) > MAX_BACKUP_TOTAL_BYTES {
         return Err(StorageError::SnapshotRetentionExceeded);
     }
     Ok(())

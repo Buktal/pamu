@@ -269,8 +269,8 @@ impl PricingResolver for PricingCatalogService {
     }
 }
 
-/// Computes estimated integer nanodollars via `i128` accumulation of `(tokens * rate_per_million) / 1_000_000`.
-fn compute_estimated_cost_nanodollars(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> i64 {
+/// Returns `(above_200k, effective_input_rate)` aligned across cost estimation and cache savings.
+fn effective_input_rate(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> (bool, i64) {
     let total_input_context = tokens
         .input_tokens
         .saturating_add(tokens.cache_read_tokens)
@@ -283,6 +283,12 @@ fn compute_estimated_cost_nanodollars(entry: ModelPricingEntry, tokens: &UsageTo
     } else {
         entry.input_nanodollars_per_million
     };
+    (above_200k, input_rate)
+}
+
+/// Computes estimated integer nanodollars via `i128` accumulation of `(tokens * rate_per_million) / 1_000_000`.
+fn compute_estimated_cost_nanodollars(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> i64 {
+    let (above_200k, input_rate) = effective_input_rate(entry, tokens);
     let output_rate = if above_200k {
         entry
             .output_above_200k_nanodollars_per_million
@@ -306,16 +312,18 @@ fn compute_estimated_cost_nanodollars(entry: ModelPricingEntry, tokens: &UsageTo
 }
 
 /// Computes honest prompt-cache savings in integer nanodollars when cache reads are discounted below input rate.
-fn compute_cache_savings_nanodollars(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> i64 {
+pub(super) fn compute_cache_savings_nanodollars(
+    entry: ModelPricingEntry,
+    tokens: &UsageTokenBuckets,
+) -> i64 {
     if tokens.cache_read_tokens == 0 {
         return 0;
     }
     let Some(cache_read_rate) = entry.cache_read_nanodollars_per_million else {
         return 0;
     };
-    let diff = entry
-        .input_nanodollars_per_million
-        .saturating_sub(cache_read_rate);
+    let (_, input_rate) = effective_input_rate(entry, tokens);
+    let diff = input_rate.saturating_sub(cache_read_rate);
     if diff <= 0 {
         return 0;
     }

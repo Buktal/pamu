@@ -761,4 +761,152 @@ setTimeout(() => process.exit(0), 15000);
             "stdio grandchild {grand_pid} must be terminated on timeout"
         );
     }
+
+    /// Verifies workspace stdio MCP declarations resolve relative `cwd` against `execution_root`
+    /// and only register sensitive env/header values in `secret_values` (leaving `NODE_ENV=production` unredacted).
+    #[tokio::test]
+    async fn stdio_mcp_relative_cwd_resolves_against_execution_root_and_preserves_non_sensitive_env()
+     {
+        use std::collections::BTreeMap;
+
+        use pamu_provider_api::ExternalMcpTransportKind;
+
+        use crate::extensions::WorkspaceMcpDeclaration;
+
+        let Ok(node) = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        ) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let sub_dir = dir.path().join("sub");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+
+        let decl = WorkspaceMcpDeclaration {
+            name: "ws-rel".into(),
+            transport_kind: ExternalMcpTransportKind::Stdio,
+            command: Some(node.to_string_lossy().into_owned()),
+            args: vec![
+                "-e".into(),
+                "console.error('CWD=' + process.cwd() + ' ENV=' + process.env.NODE_ENV + ' SEC=' + process.env.API_TOKEN); process.exit(1);".into(),
+            ],
+            cwd: Some("./sub".into()),
+            url: None,
+            env: BTreeMap::from([
+                ("NODE_ENV".into(), "production".into()),
+                ("API_TOKEN".into(), "super-secret-value-999".into()),
+            ]),
+            headers: BTreeMap::from([
+                ("X-Env-Tag".into(), "staging".into()),
+                ("X-Api-Key".into(), "header-secret-777".into()),
+            ]),
+            declaration_digest: "d".repeat(64),
+            redacted_declaration_json: "{}".into(),
+        };
+        let resolver = SseResolver {
+            urls: HashMap::new(),
+        };
+        let resolved = crate::extensions::mcp_router::probe::build_workspace_resolved_server(
+            "ws-rel", &decl, &resolver,
+        )
+        .unwrap();
+
+        assert!(
+            !resolved.secret_values.iter().any(|v| v == "production"),
+            "non-sensitive NODE_ENV value must not be added to secret_values"
+        );
+        assert!(
+            !resolved.secret_values.iter().any(|v| v == "staging"),
+            "non-sensitive header value must not be added to secret_values"
+        );
+        assert!(
+            resolved
+                .secret_values
+                .iter()
+                .any(|v| v == "super-secret-value-999")
+        );
+        assert!(
+            resolved
+                .secret_values
+                .iter()
+                .any(|v| v == "header-secret-777")
+        );
+
+        let err = crate::extensions::mcp_router::probe::probe_server_with_rmcp(
+            &resolved,
+            Some(dir.path()),
+            &resolver,
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .expect_err("test script exits with code 1 after logging cwd/env");
+        let combined = format!(
+            "{} {}",
+            err.summary,
+            err.stderr_tail.as_deref().unwrap_or_default()
+        );
+        let expected_sub = dunce::canonicalize(&sub_dir).unwrap_or(sub_dir);
+        let expected_sub_str = expected_sub.to_string_lossy();
+        assert!(
+            combined.contains(expected_sub_str.as_ref()) || combined.contains("sub"),
+            "stderr must show process spawned inside relative execution_root/sub, got: {combined}"
+        );
+        assert!(
+            combined.contains("ENV=production"),
+            "non-sensitive NODE_ENV=production must not be redacted in stderr, got: {combined}"
+        );
+        assert!(
+            !combined.contains("super-secret-value-999"),
+            "sensitive API_TOKEN value must still be redacted in stderr, got: {combined}"
+        );
+    }
+
+    /// Verifies `discover_skills` stops traversing once `MAX_WORKSPACE_SKILLS` is reached without
+    /// opening or YAML-parsing skill files beyond the cap.
+    #[test]
+    fn discover_skills_stops_traversal_at_cap_without_parsing_remaining_yaml_files() {
+        use pamu_provider_api::MAX_WORKSPACE_SKILLS;
+
+        use crate::extensions::discover_skills;
+
+        let dir = tempfile::tempdir().unwrap();
+        let skills_root = dir.path().join(".claude").join("skills");
+        std::fs::create_dir_all(&skills_root).unwrap();
+
+        // Populate MAX_WORKSPACE_SKILLS valid skills with lexicographically early names.
+        for idx in 0..MAX_WORKSPACE_SKILLS {
+            let folder = skills_root.join(format!("a-{idx:04}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                format!("---\nname: skill-{idx:04}\ndescription: Valid skill {idx}\n---\nBody\n"),
+            )
+            .unwrap();
+        }
+        // Populate 20 extra folders beyond the cap containing invalid YAML frontmatter that
+        // would emit parse warnings if opened.
+        for idx in 0..20 {
+            let folder = skills_root.join(format!("z-overflow-{idx:02}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                "---\nname: [unterminated_yaml_beyond_cap\ndescription: broken\n---\n",
+            )
+            .unwrap();
+        }
+
+        let res = discover_skills(None, Some(dir.path()), None, &[], None);
+        assert_eq!(res.skills.len(), MAX_WORKSPACE_SKILLS);
+        assert!(res.truncated);
+        assert!(
+            !res.diagnostics
+                .iter()
+                .any(|w| w.message.contains("unterminated")
+                    || w.path.as_deref().is_some_and(|p| p.contains("z-overflow"))),
+            "overflow skill files beyond MAX_WORKSPACE_SKILLS must not be opened/parsed; diagnostics: {:?}",
+            res.diagnostics
+        );
+    }
 }

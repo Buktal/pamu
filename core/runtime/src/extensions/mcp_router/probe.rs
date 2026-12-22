@@ -39,7 +39,7 @@ use crate::{
         McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpToolSummary,
         WorkspaceMcpDeclaration, scrub_text_with_external_mcp_resolver,
     },
-    redaction::redact_secrets_with_values,
+    redaction::{is_sensitive_key, redact_secrets_with_values},
 };
 
 pub use super::env_expand::expand_resolved_server;
@@ -339,8 +339,17 @@ fn spawn_stdio_transport(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dir) = cwd.filter(|s| !s.trim().is_empty()) {
-        cmd.current_dir(dir);
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        let dir_path = Path::new(dir);
+        if dir_path.is_relative() {
+            if let Some(root) = execution_root {
+                cmd.current_dir(root.join(dir_path));
+            } else {
+                cmd.current_dir(dir_path);
+            }
+        } else {
+            cmd.current_dir(dir_path);
+        }
     } else if let Some(root) = execution_root {
         cmd.current_dir(root);
     }
@@ -583,7 +592,7 @@ async fn drain_stderr(
 }
 
 /// Converts a workspace `.mcp.json` declaration into a hydrated `ResolvedExternalMcpServer`.
-fn build_workspace_resolved_server(
+pub(crate) fn build_workspace_resolved_server(
     server_id: &str,
     decl: &WorkspaceMcpDeclaration,
     resolver: &dyn ExternalMcpResolver,
@@ -608,8 +617,14 @@ fn build_workspace_resolved_server(
     }
     let mut secret_values: Vec<String> = env_vec
         .iter()
+        .filter(|(k, _)| is_sensitive_key(k))
         .map(|(_, v)| v.clone())
-        .chain(headers_vec.iter().map(|(_, v)| v.clone()))
+        .chain(
+            headers_vec
+                .iter()
+                .filter(|(k, _)| is_sensitive_key(k))
+                .map(|(_, v)| v.clone()),
+        )
         .filter(|v| !v.is_empty() && !v.contains("${env:"))
         .collect();
     if let Some(tok) = bearer_token.as_ref().filter(|t| !t.is_empty()) {

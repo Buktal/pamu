@@ -12,6 +12,7 @@ use pamu_provider_api::{
     DefaultExternalMcpResolver, ExternalMcpResolver, ProviderAdapter, ProviderInstanceResolver,
 };
 use tokio::sync::{Mutex, broadcast};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     RuntimeError,
@@ -217,6 +218,8 @@ impl RuntimeBuilder {
             store: store.clone(),
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
+            shutdown_token: CancellationToken::new(),
+            task_tracker: TaskTracker::new(),
             state: build_initial_runtime_state(weak_inner.clone()),
         });
         spawn_periodic_maintenance_task(&inner);
@@ -269,18 +272,31 @@ fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mut
     })
 }
 
-/// Spawns background attachment sweeps, idle connection reclamation, usage rollups, and pricing refresh.
+/// Spawns background attachment sweeps, idle connection reclamation, usage rollups, and pricing refresh,
+/// bound to `inner.shutdown_token` and `inner.task_tracker` so shutdown cancels it immediately.
 fn spawn_periodic_maintenance_task(inner: &Arc<RuntimeInner>) {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return;
     };
     let weak = Arc::downgrade(inner);
-    handle.spawn(async move {
+    let token = inner.shutdown_token.clone();
+    let tracked = inner.task_tracker.track_future(async move {
         let mut ticker = tokio::time::interval(PERIODIC_SWEEP_INTERVAL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        ticker.tick().await;
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => return,
+            _ = ticker.tick() => {}
+        }
         loop {
-            ticker.tick().await;
+            tokio::select! {
+                biased;
+                _ = token.cancelled() => break,
+                _ = ticker.tick() => {}
+            }
+            if token.is_cancelled() {
+                break;
+            }
             let Some(inner) = weak.upgrade() else {
                 break;
             };
@@ -289,17 +305,24 @@ fn spawn_periodic_maintenance_task(inner: &Arc<RuntimeInner>) {
                 let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
             })
             .await;
+            if token.is_cancelled() {
+                break;
+            }
             let runtime = AgentRuntime { inner };
             let _ = runtime
                 .reclaim_idle_connections(std::time::Duration::from_secs(30 * 60))
                 .await;
+            if token.is_cancelled() {
+                break;
+            }
             let _ = runtime.inner.store.shrink_memory().await;
             let _ = runtime
                 .run_usage_rollup_now(crate::support::now_epoch_millis())
                 .await;
-            if runtime.inner.usage.pricing_auto_refresh() {
+            if !token.is_cancelled() && runtime.inner.usage.pricing_auto_refresh() {
                 let _ = runtime.sync_model_pricing_mode(false).await;
             }
         }
     });
+    handle.spawn(tracked);
 }

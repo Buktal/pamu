@@ -218,14 +218,10 @@ fn normalize_optional_field(raw: Option<&str>) -> Option<String> {
 }
 
 /// Resolves the initial `(status, completed_at)` for a committed context handoff audit row.
-fn initial_handoff_status(plan: &SwitchPlan, now_ms: i64) -> (ContextHandoffStatus, Option<i64>) {
-    let needs_delivery =
-        plan.strategy == ContextHandoffStrategy::FullSummary && plan.payload.carried_turn_count > 0;
-    if needs_delivery {
-        (ContextHandoffStatus::Pending, None)
-    } else {
-        (ContextHandoffStatus::Delivered, Some(now_ms))
-    }
+/// Every committed switch stages an identical pending handoff in SQLite and memory until the
+/// thread's next normal turn emits `TurnItem::Handoff` and binds or starts on the target provider.
+fn initial_handoff_status(_plan: &SwitchPlan, _now_ms: i64) -> (ContextHandoffStatus, Option<i64>) {
+    (ContextHandoffStatus::Pending, None)
 }
 
 /// Bundled parameters for persisting a provider switch + handoff row off-lock.

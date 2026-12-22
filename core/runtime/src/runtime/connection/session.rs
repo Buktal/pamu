@@ -2,13 +2,13 @@
 //! Connection tasks do not keep the runtime alive and perform all SQLite I/O outside `Mutex<State>`.
 
 use std::{
+    collections::VecDeque,
     sync::{Arc, Weak},
     time::Duration,
 };
 
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderNotice, ProviderSession,
-    SessionContext, SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus, TurnStatus,
+    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderSession, SessionContext, TurnStatus,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -19,23 +19,19 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     checkpoints::{CheckpointStatus, TurnCheckpointSummary},
-    model::ThreadChange,
-    redaction::redact_secrets_with_values,
+    runtime::{
+        AgentRuntime,
+        dispatch::DeferredReceiveAction,
+        state::{ActiveTurn, RuntimeInner},
+    },
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
     support::now_epoch_millis,
-    turn::{
-        subagent::{
-            merge_subagent_delta_item, merge_subagent_lifecycle_item, subagent_item_identity,
-        },
-        terminal::truncate_utf8_head,
+    turn::subagent::{
+        merge_subagent_delta_item, merge_subagent_lifecycle_item, subagent_item_identity,
     },
 };
 
-use super::{
-    AgentRuntime,
-    dispatch::DeferredReceiveAction,
-    state::{ActiveTurn, RuntimeInner, State, TrackedSubagentState},
-};
+use super::subagents::{persist_detached_subagent_item, settle_drained_connection_subagents};
 
 /// Maximum wait for the provider to acknowledge an interrupt before forced settlement.
 pub const INTERRUPT_DEADLINE: Duration = Duration::from_secs(15);
@@ -43,90 +39,8 @@ pub const INTERRUPT_DEADLINE: Duration = Duration::from_secs(15);
 /// Bounded wait for a deleted thread's active provider session to terminate before deleting SQLite rows.
 const THREAD_DELETE_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
 
-/// Maximum UTF-8 byte length retained on diagnostic notice detail strings broadcast to logs and UI.
-pub(in crate::runtime) const MAX_PROVIDER_NOTICE_DETAIL_BYTES: usize = 512;
-
-/// Maximum UTF-8 byte length retained on notice entity names (such as MCP server names).
-const MAX_PROVIDER_NOTICE_NAME_BYTES: usize = 128;
-
-/// Maximum UTF-8 byte length retained on sanitized server origin URLs in notices.
-const MAX_PROVIDER_NOTICE_URL_BYTES: usize = 256;
-
-/// Maximum unsynced server names included in a remote MCP isolation notice.
-const MAX_PROVIDER_NOTICE_LIST_ITEMS: usize = 16;
-
-/// Redacts secrets from `raw`, trims whitespace, and caps output to `max_bytes` UTF-8 bytes.
-fn sanitize_notice_text(raw: &str, known_secrets: &[String], max_bytes: usize) -> String {
-    let redacted = redact_secrets_with_values(raw.trim(), known_secrets);
-    let (bounded, _) = truncate_utf8_head(&redacted, max_bytes);
-    bounded
-}
-
-/// Scrubs known credentials and bounds verbose upstream detail strings on a `ProviderNotice`.
-pub(in crate::runtime) fn sanitize_provider_notice(
-    notice: ProviderNotice,
-    known_secrets: &[String],
-) -> ProviderNotice {
-    match notice {
-        ProviderNotice::ModelCatalogRefreshFailed { detail } => {
-            ProviderNotice::ModelCatalogRefreshFailed {
-                detail: sanitize_notice_text(
-                    &detail,
-                    known_secrets,
-                    MAX_PROVIDER_NOTICE_DETAIL_BYTES,
-                ),
-            }
-        }
-        ProviderNotice::ExternalMcpRegistrationFailed {
-            server_name,
-            detail,
-        } => ProviderNotice::ExternalMcpRegistrationFailed {
-            server_name: sanitize_notice_text(
-                &server_name,
-                known_secrets,
-                MAX_PROVIDER_NOTICE_NAME_BYTES,
-            ),
-            detail: sanitize_notice_text(&detail, known_secrets, MAX_PROVIDER_NOTICE_DETAIL_BYTES),
-        },
-        ProviderNotice::ExternalMcpTransportUnsupported {
-            server_name,
-            transport,
-        } => ProviderNotice::ExternalMcpTransportUnsupported {
-            server_name: sanitize_notice_text(
-                &server_name,
-                known_secrets,
-                MAX_PROVIDER_NOTICE_NAME_BYTES,
-            ),
-            transport: sanitize_notice_text(
-                &transport,
-                known_secrets,
-                MAX_PROVIDER_NOTICE_NAME_BYTES,
-            ),
-        },
-        ProviderNotice::RemoteMcpIsolationNotice {
-            server_url,
-            unsynced_servers,
-        } => ProviderNotice::RemoteMcpIsolationNotice {
-            server_url: sanitize_notice_text(
-                &server_url,
-                known_secrets,
-                MAX_PROVIDER_NOTICE_URL_BYTES,
-            ),
-            unsynced_servers: unsynced_servers
-                .into_iter()
-                .take(MAX_PROVIDER_NOTICE_LIST_ITEMS)
-                .map(|name| {
-                    sanitize_notice_text(&name, known_secrets, MAX_PROVIDER_NOTICE_NAME_BYTES)
-                })
-                .filter(|name| !name.is_empty())
-                .collect(),
-        },
-        other => other,
-    }
-}
-
 /// Interrupts an optional active turn, sends `Shutdown`, and waits up to the bounded deadline for exit.
-pub(super) async fn teardown_provider_connection(
+pub(in crate::runtime) async fn teardown_provider_connection(
     active_turn: Option<ActiveTurn>,
     commands: mpsc::Sender<ProviderCommand>,
     mut closed: watch::Receiver<()>,
@@ -143,7 +57,7 @@ pub(super) async fn teardown_provider_connection(
 }
 
 /// Owns one provider connection and signals the runtime when it closes.
-pub(super) struct ConnectionTask {
+pub(in crate::runtime) struct ConnectionTask {
     pub runtime: Weak<RuntimeInner>,
     pub thread_id: Uuid,
     pub generation: Uuid,
@@ -273,129 +187,150 @@ async fn run_deferred_receive_action(
     }
 }
 
-/// Broadcasts and persists one detached subagent summary item after off-lock SQLite merge.
-async fn persist_detached_subagent_item(
-    runtime: &RuntimeInner,
-    thread_id: Uuid,
-    turn_id: Uuid,
-    item: crate::model::TurnItem,
-    now_ms: i64,
-) -> Result<(), RuntimeError> {
-    let persist = {
-        let mut state = runtime.state.lock().await;
-        if state.deleting_threads.contains(&thread_id) {
-            return Ok(());
-        }
-        state.flush_pending_deltas(thread_id);
-        let seq = state.broadcast_change(
-            thread_id,
-            ThreadChange::TurnItemUpserted {
-                turn_id,
-                item: item.clone(),
-            },
-        );
-        state.enqueue_store_write(move |store| {
-            store.upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
-        });
-        state.take_persist_batch()
-    };
-    persist.finish(runtime).await
+/// Outcome of opening a provider session while staying responsive to shutdown or interrupt commands.
+enum ConnectOutcome {
+    Connected {
+        session: ProviderSession,
+        buffered: VecDeque<ProviderCommand>,
+    },
+    Aborted {
+        reason: String,
+        closing: bool,
+    },
 }
 
-/// Settles any non-terminal subagent items drained from a disconnecting or torn-down connection
-/// without holding `Mutex<State>` across SQLite I/O.
-pub(in crate::runtime) async fn settle_drained_connection_subagents(
-    runtime: &RuntimeInner,
-    thread_id: Uuid,
-    entries: Vec<(Uuid, String, SubagentStatus)>,
-    now_ms: i64,
-) {
-    if entries.is_empty() {
-        return;
-    }
-    let loaded = runtime
-        .store
-        .read(move |store| {
-            let mut updated = Vec::new();
-            for (turn_id, native_subagent_id, tracked_status) in entries {
-                let (_, item_id) = subagent_item_identity(turn_id, &native_subagent_id);
-                let Some(mut item) = store.load_turn_item(thread_id, turn_id, &item_id)? else {
-                    continue;
-                };
-                if let crate::model::TurnItem::SubagentSummary {
-                    status,
-                    can_cancel,
-                    ended_at,
-                    ..
-                } = &mut item
-                {
-                    if status.is_terminal() {
-                        continue;
-                    }
-                    *status = if tracked_status == SubagentStatus::Idle {
-                        SubagentStatus::Completed
-                    } else {
-                        SubagentStatus::Interrupted
-                    };
-                    *can_cancel = false;
-                    if ended_at.is_none() {
-                        *ended_at = Some(now_ms);
-                    }
+/// Awaits `provider.connect(context)` while immediately cancelling on `Shutdown`/`Interrupt` commands
+/// or runtime shutdown cancellation, buffering any earlier commands (e.g. `Start`) for replay.
+async fn connect_with_cancellation(
+    provider: Arc<dyn ProviderAdapter>,
+    context: SessionContext,
+    input: &mut mpsc::Receiver<ProviderCommand>,
+    shutdown_token: Option<tokio_util::sync::CancellationToken>,
+) -> ConnectOutcome {
+    let mut buffered = VecDeque::new();
+    let mut connect_fut = std::pin::pin!(provider.connect(context));
+    loop {
+        tokio::select! {
+            biased;
+            _ = async {
+                if let Some(ref token) = shutdown_token {
+                    token.cancelled().await;
+                } else {
+                    std::future::pending::<()>().await;
                 }
-                updated.push((turn_id, item));
+            } => {
+                return ConnectOutcome::Aborted {
+                    reason: "Pamu 会话已关闭".into(),
+                    closing: true,
+                };
             }
-            Ok(updated)
-        })
-        .await;
-    let Ok(items) = loaded else {
-        return;
-    };
-    if items.is_empty() {
-        return;
+            command = input.recv() => match command {
+                Some(ProviderCommand::Shutdown) | None => {
+                    return ConnectOutcome::Aborted {
+                        reason: "Provider 连接已关闭".into(),
+                        closing: true,
+                    };
+                }
+                Some(ProviderCommand::Interrupt { .. }) => {
+                    return ConnectOutcome::Aborted {
+                        reason: "Provider 连接已中断".into(),
+                        closing: false,
+                    };
+                }
+                Some(other) => buffered.push_back(other),
+            },
+            result = &mut connect_fut => match result {
+                Ok(session) => return ConnectOutcome::Connected { session, buffered },
+                Err(error) => {
+                    return ConnectOutcome::Aborted {
+                        reason: error.to_string(),
+                        closing: false,
+                    };
+                }
+            },
+        }
     }
-    let persist = {
-        let mut state = runtime.state.lock().await;
-        if state.deleting_threads.contains(&thread_id) {
-            return;
+}
+
+/// Parameters identifying a settled turn eligible for post-turn checkpoint capture.
+struct PostTurnCheckpointTarget {
+    thread_id: Uuid,
+    generation: Uuid,
+    turn_id: Uuid,
+    status: TurnStatus,
+}
+
+/// Runs post-turn checkpoint capture while remaining immediately cancellable on `Shutdown`/`Interrupt`.
+async fn capture_post_turn_checkpoint_cancellable(
+    runtime: &Arc<RuntimeInner>,
+    target: PostTurnCheckpointTarget,
+    input: &mut mpsc::Receiver<ProviderCommand>,
+    closing: &mut bool,
+    pending_commands: &mut VecDeque<ProviderCommand>,
+) -> Vec<(Uuid, TurnCheckpointSummary)> {
+    let mut capture_fut = std::pin::pin!(capture_post_turn_checkpoint_if_needed(
+        runtime,
+        target.thread_id,
+        target.generation,
+        target.turn_id,
+        target.status,
+    ));
+    let shutdown_token = runtime.shutdown_token.clone();
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown_token.cancelled() => {
+                *closing = true;
+                return Vec::new();
+            }
+            command = input.recv(), if !*closing => match command {
+                Some(ProviderCommand::Shutdown) | None => {
+                    *closing = true;
+                    pending_commands.push_back(ProviderCommand::Shutdown);
+                    return Vec::new();
+                }
+                Some(ProviderCommand::Interrupt { .. }) => {
+                    return Vec::new();
+                }
+                Some(other) => pending_commands.push_back(other),
+            },
+            updates = &mut capture_fut => return updates,
         }
-        for (turn_id, item) in items {
-            let seq = state.broadcast_change(
-                thread_id,
-                ThreadChange::TurnItemUpserted {
-                    turn_id,
-                    item: item.clone(),
-                },
-            );
-            state.enqueue_store_write(move |store| {
-                store.upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
-            });
-        }
-        state.take_persist_batch()
-    };
-    let _ = persist.finish(runtime).await;
+    }
 }
 
 /// Opens the provider and settles an active turn if the connection ends.
-pub(super) async fn run_connection(task: ConnectionTask) {
+pub(in crate::runtime) async fn run_connection(task: ConnectionTask) {
     let ConnectionTask {
         runtime,
         thread_id,
         generation,
         provider,
         context,
-        input,
+        mut input,
         _close_signal,
     } = task;
-    let fg_guard = runtime.upgrade().map(|inner| {
-        inner
-            .probe_coordinator
-            .begin_foreground(context.launch.effective_instance_id())
-    });
-    let connected = provider.connect(context).await;
+    let (fg_guard, shutdown_token) = match runtime.upgrade() {
+        Some(inner) => (
+            Some(
+                inner
+                    .probe_coordinator
+                    .begin_foreground(context.launch.effective_instance_id()),
+            ),
+            Some(inner.shutdown_token.clone()),
+        ),
+        None => (None, None),
+    };
+    let outcome = connect_with_cancellation(provider, context, &mut input, shutdown_token).await;
     drop(fg_guard);
-    let (reason, closing) = match connected {
-        Ok(session) => forward_messages(session, input, &runtime, thread_id, generation).await,
-        Err(error) => (error.to_string(), false),
+    let (reason, mut closing) = match outcome {
+        ConnectOutcome::Connected { session, buffered } => {
+            forward_messages(
+                session, &mut input, buffered, &runtime, thread_id, generation,
+            )
+            .await
+        }
+        ConnectOutcome::Aborted { reason, closing } => (reason, closing),
     };
     let Some(runtime) = runtime.upgrade() else {
         return;
@@ -416,11 +351,43 @@ pub(super) async fn run_connection(task: ConnectionTask) {
         } else {
             TurnStatus::Failed
         };
-        capture_post_turn_checkpoint_if_needed(&runtime, thread_id, generation, turn.id, status)
-            .await
+        let mut ignored = VecDeque::new();
+        capture_post_turn_checkpoint_cancellable(
+            &runtime,
+            PostTurnCheckpointTarget {
+                thread_id,
+                generation,
+                turn_id: turn.id,
+                status,
+            },
+            &mut input,
+            &mut closing,
+            &mut ignored,
+        )
+        .await
     } else {
         Vec::new()
     };
+    finish_closed_connection(
+        &runtime,
+        thread_id,
+        generation,
+        reason,
+        closing,
+        checkpoint_updates,
+    )
+    .await;
+}
+
+/// Finalizes in-flight turn state, removes the dead connection entry, and settles detached subagents.
+async fn finish_closed_connection(
+    runtime: &Arc<RuntimeInner>,
+    thread_id: Uuid,
+    generation: Uuid,
+    reason: String,
+    closing: bool,
+    checkpoint_updates: Vec<(Uuid, TurnCheckpointSummary)>,
+) {
     let (persist, drained_subagents) = {
         let mut state = runtime.state.lock().await;
         let Some(connection) = state
@@ -450,21 +417,35 @@ pub(super) async fn run_connection(task: ConnectionTask) {
         state.connections.remove(&thread_id);
         (state.take_persist_batch(), drained)
     };
-    let _ = persist.finish(&runtime).await;
-    settle_drained_connection_subagents(&runtime, thread_id, drained_subagents, now_epoch_millis())
+    let _ = persist.finish(runtime).await;
+    settle_drained_connection_subagents(runtime, thread_id, drained_subagents, now_epoch_millis())
         .await;
 }
 
 /// Relays commands and provider events until either end closes or fails.
 async fn forward_messages(
     mut session: ProviderSession,
-    mut input: mpsc::Receiver<ProviderCommand>,
+    input: &mut mpsc::Receiver<ProviderCommand>,
+    mut pending_commands: VecDeque<ProviderCommand>,
     runtime: &Weak<RuntimeInner>,
     thread_id: Uuid,
     generation: Uuid,
 ) -> (String, bool) {
     let mut closing = false;
     let reason = loop {
+        while let Some(command) = pending_commands.pop_front() {
+            if matches!(command, ProviderCommand::Shutdown) {
+                closing = true;
+            }
+            if session
+                .commands
+                .send_timeout(command, Duration::from_secs(5))
+                .await
+                .is_err()
+            {
+                return ("Provider 无法接收命令".into(), closing);
+            }
+        }
         tokio::select! {
             command = input.recv(), if !closing => {
                 let command = command.unwrap_or(ProviderCommand::Shutdown);
@@ -483,12 +464,17 @@ async fn forward_messages(
                         ProviderEvent::TurnFinished {
                             turn_id, status, ..
                         } if status.is_terminal() => {
-                            capture_post_turn_checkpoint_if_needed(
+                            capture_post_turn_checkpoint_cancellable(
                                 &runtime_arc,
-                                thread_id,
-                                generation,
-                                *turn_id,
-                                *status,
+                                PostTurnCheckpointTarget {
+                                    thread_id,
+                                    generation,
+                                    turn_id: *turn_id,
+                                    status: *status,
+                                },
+                                input,
+                                &mut closing,
+                                &mut pending_commands,
                             )
                             .await
                         }
@@ -520,7 +506,7 @@ async fn forward_messages(
 }
 
 /// Settles a turn and reclaims its connection when the default 15-second interrupt deadline expires.
-pub(super) async fn stop_watchdog(
+pub(in crate::runtime) async fn stop_watchdog(
     inner: Weak<RuntimeInner>,
     thread_id: Uuid,
     generation: Uuid,
@@ -530,7 +516,7 @@ pub(super) async fn stop_watchdog(
 }
 
 /// Settles a turn and reclaims its connection when a custom interrupt watchdog `deadline` expires.
-pub(super) async fn stop_watchdog_after(
+pub(in crate::runtime) async fn stop_watchdog_after(
     inner: Weak<RuntimeInner>,
     thread_id: Uuid,
     generation: Uuid,
@@ -585,123 +571,6 @@ pub(super) async fn stop_watchdog_after(
     let _ = persist.finish(&inner).await;
     settle_drained_connection_subagents(&inner, thread_id, drained_subagents, now_epoch_millis())
         .await;
-}
-
-impl State {
-    /// Projects one incoming `SubagentLifecycleUpdate` directly onto `TurnItem::SubagentSummary`
-    /// and tracks live non-terminal subagent activity on the owning connection for keep-alive.
-    pub(in crate::runtime) fn receive_subagent_lifecycle(
-        &mut self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        update: SubagentLifecycleUpdate,
-        now_ms: i64,
-    ) -> DeferredReceiveAction {
-        if let Some(conn) = self.connections.get_mut(&thread_id) {
-            if update.status.is_terminal() {
-                conn.subagent_states.remove(&update.native_subagent_id);
-            } else {
-                conn.subagent_states.insert(
-                    update.native_subagent_id.clone(),
-                    TrackedSubagentState {
-                        turn_id,
-                        status: update.status,
-                        can_cancel: update.status.is_active() && update.can_cancel,
-                    },
-                );
-            }
-        }
-        if let Some(live) = self
-            .live_turns
-            .get_mut(&thread_id)
-            .filter(|live| live.turn_id() == turn_id)
-        {
-            let item = live.upsert_subagent_summary(&update, now_ms);
-            self.upsert_turn_item_and_persist(thread_id, turn_id, item);
-            return DeferredReceiveAction::None;
-        }
-        DeferredReceiveAction::UpsertDetachedSubagentLifecycle {
-            thread_id,
-            turn_id,
-            update,
-            now_ms,
-        }
-    }
-
-    /// Projects one incoming `SubagentItemDelta` onto its parent `TurnItem::SubagentSummary` card.
-    pub(in crate::runtime) fn receive_subagent_item_delta(
-        &mut self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        delta: SubagentItemDelta,
-        now_ms: i64,
-    ) -> DeferredReceiveAction {
-        if let Some(conn) = self.connections.get_mut(&thread_id) {
-            conn.subagent_states
-                .entry(delta.native_subagent_id.clone())
-                .or_insert(TrackedSubagentState {
-                    turn_id,
-                    status: SubagentStatus::Running,
-                    can_cancel: false,
-                });
-        }
-        if let Some(live) = self
-            .live_turns
-            .get_mut(&thread_id)
-            .filter(|live| live.turn_id() == turn_id)
-        {
-            let item = live.update_subagent_step_summary(&delta, now_ms);
-            self.upsert_turn_item_and_persist(thread_id, turn_id, item);
-            return DeferredReceiveAction::None;
-        }
-        DeferredReceiveAction::UpsertDetachedSubagentDelta {
-            thread_id,
-            turn_id,
-            delta,
-            now_ms,
-        }
-    }
-
-    /// Synchronizes connection subagent keep-alive entries after a parent turn settles.
-    pub(in crate::runtime) fn settle_turn_subagent_tracking(
-        &mut self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        terminal_status: TurnStatus,
-    ) {
-        if let Some(conn) = self.connections.get_mut(&thread_id) {
-            conn.subagent_states.retain(|_, state| {
-                state.turn_id != turn_id
-                    || (state.status == SubagentStatus::Idle
-                        && terminal_status == TurnStatus::Completed)
-            });
-        }
-    }
-
-    /// Drains tracked non-terminal subagent entries from `thread_id`'s connection for off-lock settlement.
-    pub(in crate::runtime) fn drain_connection_subagents(
-        &mut self,
-        thread_id: Uuid,
-    ) -> Vec<(Uuid, String, SubagentStatus)> {
-        self.connections
-            .get_mut(&thread_id)
-            .map(|conn| {
-                conn.subagent_states
-                    .drain()
-                    .map(|(native_id, state)| (state.turn_id, native_id, state.status))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Returns whether `thread_id` has an active (`pending`/`running`/`waiting`) native subagent.
-    pub(in crate::runtime) fn has_active_subagents(&self, thread_id: Uuid) -> bool {
-        self.connections.get(&thread_id).is_some_and(|conn| {
-            conn.subagent_states
-                .values()
-                .any(|state| state.status.is_active())
-        })
-    }
 }
 
 impl AgentRuntime {

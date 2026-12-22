@@ -39,8 +39,8 @@ struct QuotaPushThrottle {
 pub(super) struct QuotaWindowTracker {
     windows: StdRwLock<LruCache<String, Vec<QuotaWindowSlot>>>,
     cache_path: Option<PathBuf>,
-    disk_write_lock: StdMutex<()>,
-    cache_dirty: AtomicBool,
+    pub(super) disk_write_lock: StdMutex<()>,
+    pub(super) cache_dirty: AtomicBool,
     persist_scheduled: AtomicBool,
     push_throttle: StdMutex<LruCache<String, QuotaPushThrottle>>,
     events_tx: broadcast::Sender<RuntimeQuotaUpdatedEvent>,
@@ -187,9 +187,10 @@ impl QuotaWindowTracker {
         self.dispatch_update_event(key, updated_slots, immediate_push);
     }
 
-    /// Flushes any throttled or pending quota cache snapshot to disk before shutdown exits.
+    /// Flushes any throttled or pending quota cache snapshot to disk before shutdown exits,
+    /// always serializing behind `disk_write_lock` so an in-flight background write finishes first.
     pub(super) async fn flush_on_shutdown(self: &Arc<Self>) {
-        if self.cache_path.is_none() || !self.cache_dirty.load(Ordering::Acquire) {
+        if self.cache_path.is_none() {
             return;
         }
         let tracker = Arc::clone(self);

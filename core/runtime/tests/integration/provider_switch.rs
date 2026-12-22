@@ -1215,3 +1215,118 @@ async fn commit_provider_switch_rolls_back_binding_when_handoff_insert_fails() {
 
     runtime.shutdown().await;
 }
+
+/// Verifies `FreshStart` provider switch behaves identically before and after a runtime restart:
+/// `/compact` rejects with `CompactionEmptyThread`, and the first post-switch turn consumes the
+/// pending handoff and records `TurnItem::Handoff { strategy: FreshStart, .. }` in both paths.
+#[tokio::test]
+async fn fresh_start_switch_matches_pre_and_post_restart_compact_and_handoff_behavior() {
+    async fn run_scenario(restart_before_use: bool) -> (bool, usize, Vec<ContextHandoffStrategy>) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let make_runtime = || {
+            let claude = Arc::new(SwitchMockAdapter::new("claude", None));
+            let opencode = Arc::new(SwitchMockAdapter::new("opencode", None));
+            let resolver = Arc::new(DynamicResolver::new());
+            resolver.add("claude-a", "claude", "Claude A");
+            resolver.add("opencode-a", "opencode", "OpenCode A");
+            let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+                &db_path,
+                [
+                    claude.clone() as Arc<dyn ProviderAdapter>,
+                    opencode.clone() as Arc<dyn ProviderAdapter>,
+                ],
+            )
+            .instance_resolver(resolver)
+            .build()
+            .unwrap();
+            (runtime, opencode)
+        };
+
+        let (runtime, mut opencode) = make_runtime();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws,
+                provider: ProviderLaunchSpec::new("claude"),
+                instance_id: Some("claude-a".into()),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                permission_mode: Some(PermissionMode::default()),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        run_turn(&runtime, thread.id, "Initial claude turn").await;
+
+        let switch_res = runtime
+            .commit_provider_switch(CommitProviderSwitchRequest {
+                thread_id: thread.id,
+                target_instance_id: "opencode-a".into(),
+                target_model_id: Some("gpt-5".into()),
+                target_reasoning_effort: None,
+                carry_context: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            switch_res.handoff.expect("handoff record").strategy,
+            ContextHandoffStrategy::FreshStart
+        );
+
+        let runtime = if restart_before_use {
+            runtime.shutdown().await;
+            let (restarted, new_opencode) = make_runtime();
+            opencode = new_opencode;
+            restarted
+        } else {
+            runtime
+        };
+
+        // `/compact` immediately after a FreshStart switch must reject identically pre/post restart.
+        let compact_err = runtime
+            .compact_thread(pamu_agent_runtime::session_ops::CompactThreadRequest {
+                thread_id: thread.id,
+                custom_instructions: None,
+                trigger: pamu_provider_api::CompactionTrigger::Manual,
+            })
+            .await
+            .expect_err("compact on empty post-FreshStart session must fail");
+        let is_empty_err = matches!(
+            compact_err,
+            pamu_agent_runtime::RuntimeError::SessionOps(
+                pamu_agent_runtime::SessionOpsError::CompactionEmptyThread
+            )
+        );
+
+        // Sending a turn consumes the pending FreshStart handoff identically in both paths.
+        run_turn(&runtime, thread.id, "First prompt after FreshStart").await;
+        let snap = runtime.snapshot(thread.id).await.unwrap();
+        let handoff_strategies: Vec<ContextHandoffStrategy> = snap
+            .turns
+            .iter()
+            .flat_map(|t| t.items.iter())
+            .filter_map(|item| match item {
+                TurnItem::Handoff { strategy, .. } => Some(*strategy),
+                _ => None,
+            })
+            .collect();
+        let opencode_cmd_count = opencode.commands().len();
+        runtime.shutdown().await;
+        (is_empty_err, opencode_cmd_count, handoff_strategies)
+    }
+
+    let pre_restart = run_scenario(false).await;
+    let post_restart = run_scenario(true).await;
+
+    assert!(
+        pre_restart.0,
+        "pre-restart /compact must return CompactionEmptyThread"
+    );
+    assert_eq!(pre_restart, post_restart);
+    assert_eq!(pre_restart.2, vec![ContextHandoffStrategy::FreshStart]);
+}

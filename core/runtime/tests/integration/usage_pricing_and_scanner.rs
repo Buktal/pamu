@@ -238,14 +238,14 @@ async fn pricing_catalog_syncs_models_dev_atomically_upgrades_history_enforces_c
     assert_eq!(after_sync.summary.cost.unknown_cost_turns, 1);
     // Input context = 1M + 1M cache_read > 200k -> over-200k tier ($6 input, $22.5 output) + $0.30 cache_read:
     // 1M * $6 + 0.1M * $22.5 + 1M * $0.30 = $8.55 (8_550_000_000);
-    // cache savings = 1M * ($3 - $0.30) = $2.70 (2_700_000_000).
+    // cache savings = 1M * ($6 - $0.30) = $5.70 (5_700_000_000).
     assert_eq!(
         after_sync.summary.cost.estimated_cost_nanodollars,
         8_550_000_000
     );
     assert_eq!(
         after_sync.summary.cost.cache_savings_nanodollars,
-        2_700_000_000
+        5_700_000_000
     );
 
     // Oversized (> cap) is rejected WITHOUT overwriting cache and sets 60s cooldown.

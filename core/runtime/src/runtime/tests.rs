@@ -2201,14 +2201,16 @@ mod connection_notices {
     use crate::runtime::state::{Connection, MAX_CONNECTION_NOTICES};
 
     /// Verifies `MAX_CONNECTION_NOTICES` deduplicates identical notices, accepts exact 16 entries, and evicts the oldest at 17.
-    #[test]
-    fn connection_notices_deduplicate_and_bound_at_max_connection_notices() {
+    #[tokio::test]
+    async fn connection_notices_deduplicate_and_bound_at_max_connection_notices() {
         let (commands, _cmd_rx) = mpsc::channel(1);
         let (_close_tx, closed) = watch::channel(());
+        let task_abort = tokio::spawn(std::future::pending::<()>()).abort_handle();
         let mut conn = Connection {
             generation: Uuid::new_v4(),
             commands,
             closed,
+            task_abort,
             turn: None,
             requests: Vec::new(),
             provider_launch: ResolvedProviderLaunch::new("claude"),
@@ -2378,7 +2380,7 @@ mod catalog_and_probe_cache {
         extensions::{GetWorkspaceExtensionsRequest, SkillScope},
         model::CreateThread,
         runtime::{
-            catalog::{CatalogCacheKey, ProviderCatalogCache},
+            catalog::{ProviderCatalogCache, cache::CatalogCacheKey},
             services::RuntimeServicesOptions,
         },
     };
@@ -3511,7 +3513,7 @@ mod builder_and_catalog_bounds {
             PullRequestBranchRef, PullRequestProvider, PullRequestProviderFuture,
             PullRequestSnapshot,
         },
-        runtime::catalog::{CatalogCacheKey, ProviderCatalogCache},
+        runtime::catalog::{ProviderCatalogCache, cache::CatalogCacheKey},
     };
 
     /// Minimal adapter returning available status when probed through a custom instance resolver.
@@ -3750,5 +3752,470 @@ mod builder_and_catalog_bounds {
         assert_eq!(pr_provider.lookup_calls.load(Ordering::SeqCst), 1);
 
         services.runtime.shutdown().await;
+    }
+}
+
+mod runtime_lifecycle_and_guard_hardening {
+    use std::{
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use pamu_provider_api::{
+        ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+        ProviderCatalog, ProviderCommand, ProviderDescription, ProviderError, ProviderEvent,
+        ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext, TurnInput, TurnStatus,
+    };
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    use crate::{
+        RuntimeBuilder, RuntimeCoreError, RuntimeError,
+        extensions::GetWorkspaceExtensionsRequest,
+        model::{CreateThread, UpsertComposerDraftInput},
+    };
+
+    /// Adapter whose `connect()` hangs indefinitely to verify cancellable shutdown.
+    struct HangingConnectAdapter {
+        connect_calls: AtomicUsize,
+    }
+
+    impl ProviderAdapter for HangingConnectAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "hang-connect",
+                name: "Hanging Connect",
+                capabilities: ProviderCapabilities::default(),
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::Available {
+                    version: "1.0.0".into(),
+                    executable_path: None,
+                    auth: ProviderAuthStatus::Authenticated {
+                        label: None,
+                        account: None,
+                    },
+                    diagnostics: None,
+                    capabilities: None,
+                    auth_methods: None,
+                }
+            })
+        }
+
+        fn connect(
+            &self,
+            _ctx: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            self.connect_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Minimal adapter recording `list_catalog` calls and completing turns immediately.
+    struct RelocateFixtureAdapter {
+        catalog_calls: AtomicUsize,
+    }
+
+    impl ProviderAdapter for RelocateFixtureAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "relocate-fixture",
+                name: "Relocate Fixture",
+                capabilities: ProviderCapabilities::default(),
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::Available {
+                    version: "1.0.0".into(),
+                    executable_path: None,
+                    auth: ProviderAuthStatus::Authenticated {
+                        label: None,
+                        account: None,
+                    },
+                    diagnostics: None,
+                    capabilities: None,
+                    auth_methods: None,
+                }
+            })
+        }
+
+        fn list_catalog(
+            &self,
+            _workspace: PathBuf,
+            _settings: ResolvedProviderLaunch,
+        ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
+            self.catalog_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                Ok(ProviderCatalog {
+                    models: vec![ModelInfo {
+                        id: "relocate-model".into(),
+                        display_name: "Relocate Model".into(),
+                        description: None,
+                        supports_vision: false,
+                        effort_levels: Vec::new(),
+                        default_effort: None,
+                        context_window: None,
+                    }],
+                    slash_commands: Vec::new(),
+                })
+            })
+        }
+
+        fn connect(
+            &self,
+            _ctx: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async move {
+                let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+                let (evt_tx, evt_rx) = mpsc::channel(32);
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            ProviderCommand::Start { turn_id, .. } => {
+                                let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Completed,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Shutdown => break,
+                            _ => {}
+                        }
+                    }
+                });
+                Ok(ProviderSession {
+                    commands: cmd_tx,
+                    events: evt_rx,
+                })
+            })
+        }
+    }
+
+    /// Verifies `relocate_workspace` triggers workspace-removed hooks, invalidates catalog and
+    /// extension caches, and tears down idle connections bound to the old workspace path.
+    #[tokio::test]
+    async fn relocate_workspace_clears_caches_fires_removed_hook_and_tears_down_idle_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("relocate-cleanup.sqlite3");
+        let old_ws = dir.path().join("ws-old");
+        let new_ws = dir.path().join("ws-new");
+        std::fs::create_dir_all(&old_ws).unwrap();
+        std::fs::create_dir_all(&new_ws).unwrap();
+
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let services = RuntimeBuilder::new(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build_services()
+            .unwrap();
+        let runtime = services.runtime;
+        std::fs::write(old_ws.join("marker.txt"), "hello").unwrap();
+
+        let ws = runtime.register_workspace(old_ws.clone()).await.unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: old_ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        // Warm catalog cache, workspace-files search index, and extension cache, plus spin up an idle connection.
+        let _ = services
+            .workspace_files
+            .search_files(old_ws.clone(), "marker".into(), false, None)
+            .await
+            .unwrap();
+        let _ = runtime
+            .list_provider_catalog(
+                ProviderLaunchSpec::new("relocate-fixture"),
+                old_ws.clone(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(adapter.catalog_calls.load(Ordering::SeqCst), 1);
+
+        let _ = runtime
+            .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+                workspace_id: Some(ws.id),
+                worktree_path: None,
+                provider_instance_id: None,
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread.id,
+                turn_id,
+                TurnInput {
+                    prompt: "warm idle connection".into(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    permission_mode: PermissionMode::Ask,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snap = runtime.snapshot(thread.id).await.unwrap();
+                if snap
+                    .turns
+                    .iter()
+                    .find(|t| t.id == turn_id)
+                    .is_some_and(|t| t.status == TurnStatus::Completed)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            runtime
+                .inner
+                .state
+                .lock()
+                .await
+                .connections
+                .contains_key(&thread.id),
+            "connection must exist and be idle before relocation"
+        );
+
+        let relocated = runtime
+            .relocate_workspace(ws.id, new_ws.clone())
+            .await
+            .unwrap();
+        assert_eq!(relocated.id, ws.id);
+        assert!(
+            !runtime
+                .inner
+                .state
+                .lock()
+                .await
+                .connections
+                .contains_key(&thread.id),
+            "idle connection bound to old workspace path must be torn down on relocation"
+        );
+
+        // Catalog cache for old workspace path was invalidated, so re-querying calls adapter again.
+        let _ = runtime
+            .list_provider_catalog(ProviderLaunchSpec::new("relocate-fixture"), old_ws, false)
+            .await
+            .unwrap();
+        assert_eq!(adapter.catalog_calls.load(Ordering::SeqCst), 2);
+
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `shutdown()` cancels an in-flight hanging `provider.connect()` promptly and drains
+    /// background maintenance tasks via `CancellationToken` + `TaskTracker`.
+    #[tokio::test]
+    async fn shutdown_cancels_hanging_provider_connect_and_stops_maintenance_task_within_deadline()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("hang-shutdown.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(HangingConnectAdapter {
+            connect_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("hang-connect"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        runtime
+            .send_turn(
+                thread.id,
+                Uuid::new_v4(),
+                TurnInput {
+                    prompt: "hang inside connect".into(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    permission_mode: PermissionMode::Ask,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Wait until adapter.connect() has actually been entered.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while adapter.connect_calls.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let started = Instant::now();
+        runtime.shutdown().await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "shutdown must cancel hanging connect() promptly without hitting the 5s timeout, took {:?}",
+            started.elapsed()
+        );
+        assert!(runtime.inner.shutdown_token.is_cancelled());
+        assert!(runtime.inner.task_tracker.is_empty());
+    }
+
+    /// Verifies workspace mutations enforce `ensure_not_shutting_down` and turn-item / composer-draft
+    /// commands enforce `ensure_thread_visible` and `ensure_thread_mutable`.
+    #[tokio::test]
+    async fn workspace_and_thread_commands_enforce_shutdown_and_visibility_guards() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("guards.sqlite3");
+        let ws_a = dir.path().join("ws-a");
+        let ws_b = dir.path().join("ws-b");
+        std::fs::create_dir_all(&ws_a).unwrap();
+        std::fs::create_dir_all(&ws_b).unwrap();
+
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+
+        let ws = runtime.register_workspace(ws_a.clone()).await.unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws_a,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        // Marking thread as deleting makes visibility and mutability guards reject with `ThreadNotFound`.
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .deleting_threads
+            .insert(thread.id);
+        assert!(matches!(
+            runtime
+                .get_turn_item_detail(thread.id, Uuid::new_v4(), "item-1")
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        assert!(matches!(
+            runtime.get_composer_draft(thread.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        assert!(matches!(
+            runtime
+                .upsert_composer_draft(UpsertComposerDraftInput {
+                    thread_id: thread.id,
+                    text: "draft on deleting thread".into(),
+                    rich_doc_json: None,
+                    references_json: None,
+                })
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        assert!(matches!(
+            runtime.delete_composer_draft(thread.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .deleting_threads
+            .remove(&thread.id);
+
+        // After shutdown starts, draft mutations and all workspace mutations reject with `ShuttingDown`.
+        runtime.shutdown().await;
+        assert!(matches!(
+            runtime
+                .upsert_composer_draft(UpsertComposerDraftInput {
+                    thread_id: thread.id,
+                    text: "draft during shutdown".into(),
+                    rich_doc_json: None,
+                    references_json: None,
+                })
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.delete_composer_draft(thread.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.register_workspace(ws_b.clone()).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.relocate_workspace(ws.id, ws_b).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime
+                .update_workspace_defaults(ws.id, None, None, None)
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.remove_workspace(ws.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
     }
 }
