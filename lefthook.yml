@@ -56,5 +56,5 @@ commit-msg:
 
 pre-push:
   commands:
-    check-changed:
-      run: node scripts/check-changed.mjs --pre-push
+    moon-ci:
+      run: moon ci

@@ -380,7 +380,7 @@ describe("Single-source path anchoring invariants", () => {
         "scripts/bad-parent.mjs":
           'import { util } from "../util.mjs";\nexport const u = util;\n',
         "scripts/test/bad-parent.ts":
-          'import { run } from "../check-ci.mjs";\nexport const r = run;\n',
+          'import { validateStructure } from "../check-structure.mjs";\nexport const r = validateStructure;\n',
       });
       expect(badBatch.status).not.toBe(0);
       const normalizedOutput = badBatch.output.replace(/\\/g, "/");
@@ -404,7 +404,7 @@ describe("Single-source path anchoring invariants", () => {
         "apps/desktop/test/valid.ts":
           'import { installTestTransports } from "#test/support/transportHarness";\n\nexport const ok = installTestTransports;\n',
         "scripts/test/valid.ts":
-          'import { run } from "#scripts/check-ci.mjs";\n\nexport const ok = run;\n',
+          'import { validateStructure } from "#scripts/check-structure.mjs";\n\nexport const ok = validateStructure;\n',
       });
       expect(goodBatch.status).toBe(0);
     } finally {

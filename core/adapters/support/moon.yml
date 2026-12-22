@@ -1,0 +1,8 @@
+$schema: "../../../.moon/cache/schemas/project.json"
+
+id: "pamu-adapter-support"
+language: "rust"
+layer: "library"
+
+dependsOn:
+  - "pamu-provider-api"

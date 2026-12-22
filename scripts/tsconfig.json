@@ -3,11 +3,16 @@
   "compilerOptions": {
     "lib": ["ES2022"],
     "types": ["@types/bun"],
-    "allowJs": true
+    "allowJs": true,
+    "outDir": "../.moon/cache/types/scripts"
   },
   "references": [
-    { "path": "../packages/contracts" },
-    { "path": "../apps/desktop" }
+    {
+      "path": "../packages/contracts"
+    },
+    {
+      "path": "../apps/desktop"
+    }
   ],
   "include": ["./**/*.ts", "./**/*.mjs"]
 }

@@ -1,0 +1,257 @@
+$schema: "./.moon/cache/schemas/project.json"
+
+id: "workspace"
+language: "unknown"
+layer: "automation"
+
+fileGroups:
+  rustSources:
+    - "Cargo.toml"
+    - "Cargo.lock"
+    - "rust-toolchain.toml"
+    - "clippy.toml"
+    - ".cargo/**/*"
+    - ".config/**/*"
+    - "core/**/*"
+    - "apps/desktop/src-tauri/**/*"
+    - "xtask/**/*"
+
+tasks:
+  lint:
+    description: "Run Biome formatting, linting, and import rules across the workspace."
+    command: "bunx --no-install biome ci --error-on-warnings"
+    inputs:
+      - "biome.json"
+      - "package.json"
+      - "tsconfig*.json"
+      - "apps/desktop/package.json"
+      - "apps/desktop/tsconfig*.json"
+      - "apps/desktop/vite.config.ts"
+      - "apps/desktop/components.json"
+      - "apps/desktop/index.html"
+      - "apps/desktop/ui/**/*"
+      - "apps/desktop/test/**/*"
+      - "packages/claude-bridge/package.json"
+      - "packages/claude-bridge/tsconfig*.json"
+      - "packages/claude-bridge/src/**/*"
+      - "packages/claude-bridge/test/**/*"
+      - "packages/tsconfig/**/*"
+      - "scripts/**/*"
+      - "docs/**/*.md"
+      - "*.md"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  check-design:
+    description: "Verify DESIGN.md visual token and styling invariants."
+    command: "node scripts/check-design-tokens.mjs"
+    inputs:
+      - "DESIGN.md"
+      - "scripts/check-design-tokens.mjs"
+      - "apps/desktop/ui/**/*.{ts,tsx,css}"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  check-structure:
+    description: "Verify architecture, directory/file size caps, and test physical isolation."
+    command: "node scripts/check-structure.mjs"
+    inputs:
+      - "scripts/check-structure.mjs"
+      - "scripts/structure-code-rules.mjs"
+      - "scripts/contracts-symmetry/rust.mjs"
+      - "apps/desktop/ui/**/*.{ts,tsx,js,mjs,css}"
+      - "packages/**/*.{ts,tsx,js,mjs}"
+      - "core/**/*.{rs,js,mjs,ts,tsx}"
+      - "core/provider-api/Cargo.toml"
+      - "apps/desktop/src-tauri/src/**/*.rs"
+      - "xtask/src/**/*.rs"
+      - "scripts/**/*.{ts,tsx,js,mjs}"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  check-contracts:
+    description: "Verify bidirectional Rust/TS IPC and contract symmetry."
+    command: "node scripts/check-contracts-symmetry.mjs"
+    inputs:
+      - "scripts/check-contracts-symmetry.mjs"
+      - "scripts/contracts-symmetry/**/*"
+      - "apps/desktop/ui/**/*.{ts,tsx}"
+      - "apps/desktop/test/**/*.{ts,tsx}"
+      - "apps/desktop/src-tauri/src/**/*.rs"
+      - "packages/contracts/**/*.ts"
+      - "core/provider-api/src/**/*.rs"
+      - "core/runtime/src/**/*.rs"
+      - "core/adapters/**/*.rs"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  check-fast:
+    description: "Run all sub-second static frontend and architecture gates in parallel."
+    command: "noop"
+    deps:
+      - "lint"
+      - "check-design"
+      - "check-structure"
+      - "check-contracts"
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
+      inferInputs: false
+
+  typecheck:
+    description: "Run unified 7-project TypeScript project-reference build (`tsc -b`)."
+    command: "bunx --no-install tsc -b"
+    inputs:
+      - "tsconfig.json"
+      - "tsconfig.node.json"
+      - "bun.lock"
+      - "package.json"
+      - "packages/tsconfig/**/*"
+      - "packages/contracts/**/*"
+      - "apps/desktop/package.json"
+      - "apps/desktop/tsconfig*.json"
+      - "apps/desktop/vite.config.ts"
+      - "apps/desktop/ui/**/*"
+      - "apps/desktop/test/**/*"
+      - "packages/claude-bridge/package.json"
+      - "packages/claude-bridge/tsconfig*.json"
+      - "packages/claude-bridge/src/**/*"
+      - "packages/claude-bridge/test/**/*"
+      - "scripts/tsconfig.json"
+      - "scripts/**/*"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  docs-test:
+    description: "Verify documentation links, reference sync, and release note templates."
+    command: "bun run test:docs"
+    inputs:
+      - "docs/**/*.md"
+      - "*.md"
+      - "cliff.toml"
+      - "package.json"
+      - "apps/desktop/ui/lib/shortcuts.ts"
+      - "apps/desktop/ui/lib/feedbackLinks.ts"
+      - "core/runtime/src/host_contracts/settings.rs"
+      - "scripts/release/generate-release-notes.mjs"
+      - "scripts/test/early-preview-docs.test.ts"
+      - "scripts/test/docs-reference-sync.test.ts"
+      - "scripts/test/release-notes-and-templates.test.ts"
+      - ".github/**/*"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  workflow-lint:
+    description: "Run actionlint and offline zizmor security audit against GitHub workflows."
+    script: |
+      actionlint
+      zizmor --offline .github/workflows
+    inputs:
+      - ".github/**/*"
+      - "mise.toml"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  rust-fmt:
+    description: "Verify Rust workspace formatting with rustfmt."
+    command: "cargo fmt --all --check"
+    inputs:
+      - "rust-toolchain.toml"
+      - "Cargo.toml"
+      - "core/**/*.rs"
+      - "apps/desktop/src-tauri/**/*.rs"
+      - "xtask/**/*.rs"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  rust-clippy:
+    description: "Run single-pass workspace Clippy across all targets with warnings denied."
+    command: "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings"
+    deps:
+      - "claude-bridge:build"
+    inputs:
+      - "@group(rustSources)"
+      - "packages/claude-bridge/dist/claude-bridge.mjs"
+      - "apps/desktop/.stage/providers/claude-bridge.mjs"
+    options:
+      mutex: "cargo"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  rust-test:
+    description: "Run Rust workspace test suite via cargo-nextest (no cargo test fallback)."
+    command: "cargo nextest run --locked --workspace --no-fail-fast"
+    deps:
+      - "claude-bridge:build"
+    inputs:
+      - "@group(rustSources)"
+      - "packages/claude-bridge/dist/claude-bridge.mjs"
+      - "apps/desktop/.stage/providers/claude-bridge.mjs"
+    options:
+      mutex: "cargo"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  contracts-build:
+    description: "Regenerate TypeScript bindings in `packages/contracts` from Rust single source."
+    command: "cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings"
+    inputs:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "core/provider-api/**/*"
+      - "core/runtime/**/*"
+    options:
+      mutex: "cargo"
+      cache: false
+      runInCI: false
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  contracts-check:
+    description: "Export Rust bindings and assert generated TypeScript contracts have zero Git drift."
+    script: |
+      cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings
+      node -e "import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts/*.ts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\n' + dirty); process.exit(1); }"
+    inputs:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "core/provider-api/**/*"
+      - "core/runtime/**/*"
+      - "packages/contracts/*.ts"
+    options:
+      mutex: "cargo"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  ci:
+    description: "Run the full workspace verification pipeline (static, contracts, TS, and Rust)."
+    command: "noop"
+    deps:
+      - "lint"
+      - "check-design"
+      - "check-structure"
+      - "check-contracts"
+      - "rust-fmt"
+      - "contracts-check"
+      - "typecheck"
+      - "claude-bridge:test"
+      - "desktop:test"
+      - "scripts:test"
+      - "rust-clippy"
+      - "rust-test"
+    inputs: []
+    options:
+      cache: false
+      runInCI: false
+      inferInputs: false

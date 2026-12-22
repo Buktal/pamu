@@ -1,0 +1,9 @@
+$schema: "../../.moon/cache/schemas/project.json"
+
+id: "pamu-agent-runtime"
+language: "rust"
+layer: "library"
+
+dependsOn:
+  - "pamu-adapter-support"
+  - "pamu-provider-api"

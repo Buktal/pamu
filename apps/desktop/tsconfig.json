@@ -6,8 +6,13 @@
     "paths": {
       "@/*": ["./ui/*"]
     },
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "outDir": "../../.moon/cache/types/apps/desktop"
   },
-  "references": [{ "path": "../../packages/contracts" }],
+  "references": [
+    {
+      "path": "../../packages/contracts"
+    }
+  ],
   "include": ["ui"]
 }

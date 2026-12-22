@@ -1,0 +1,24 @@
+$schema: "./cache/schemas/toolchains.json"
+
+# Tool versions are locked in `mise.toml` and `rust-toolchain.toml` (single source of truth).
+# Moon toolchains provide workspace graph inference, lockfile hashing, and tsconfig syncing
+# without downloading duplicate runtimes via proto.
+
+javascript:
+  packageManager: "bun"
+  installDependencies: false
+  inferTasksFromScripts: false
+  syncProjectWorkspaceDependencies: false
+
+bun:
+  installDependencies: false
+
+typescript:
+  rootConfigFileName: "tsconfig.json"
+  projectConfigFileName: "tsconfig.json"
+  syncProjectReferences: true
+  routeOutDirToCache: true
+  createMissingConfig: false
+
+rust:
+  installDependencies: false

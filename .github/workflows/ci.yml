@@ -13,77 +13,99 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    name: Detect changed scopes
+  plan:
+    name: Compute affected moon tasks
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
-      frontend: ${{ steps.filter.outputs.frontend }}
-      rust: ${{ steps.filter.outputs.rust }}
-      docs: ${{ steps.filter.outputs.docs }}
-      workflows: ${{ steps.filter.outputs.workflows }}
+      base_sha: ${{ steps.affected.outputs.base_sha }}
+      workflow_lint: ${{ steps.affected.outputs.workflow_lint }}
+      docs: ${{ steps.affected.outputs.docs }}
+      frontend: ${{ steps.affected.outputs.frontend }}
+      rust_lint: ${{ steps.affected.outputs.rust_lint }}
+      rust_test: ${{ steps.affected.outputs.rust_test }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          filters: |
-            frontend:
-              - 'apps/desktop/ui/**'
-              - 'apps/desktop/test/**'
-              - 'apps/desktop/public/**'
-              - 'apps/desktop/components.json'
-              - 'apps/desktop/package.json'
-              - 'apps/desktop/index.html'
-              - 'apps/desktop/tsconfig*.json'
-              - 'apps/desktop/vite.config.ts'
-              - 'packages/claude-bridge/**'
-              - 'packages/contracts/**'
-              - 'packages/tsconfig/**'
-              - 'scripts/**'
-              - 'package.json'
-              - 'bun.lock'
-              - 'bunfig.toml'
-              - 'biome.json'
-              - 'cliff.toml'
-              - 'commitlint.config.mjs'
-              - 'tsconfig*.json'
-              - 'DESIGN.md'
-              - '.github/**'
-            rust:
-              - 'core/**'
-              - 'apps/desktop/src-tauri/**'
-              - 'xtask/**'
-              - 'packages/claude-bridge/**'
-              - 'packages/contracts/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'rust-toolchain.toml'
-              - 'clippy.toml'
-              - '.cargo/**'
-              - '.config/**'
-              - 'package.json'
-              - 'apps/desktop/package.json'
-              - 'bun.lock'
-              - 'scripts/build-claude-bridge.mjs'
-              - 'docker/ci.Dockerfile'
-              - '.github/workflows/ci.yml'
-            docs:
-              - 'docs/**'
-              - '*.md'
-              - 'cliff.toml'
-            workflows:
-              - '.github/**'
+          version: "2026.12.15"
+          install_args: "node moon"
+      - name: Query affected tasks from moon graph
+        id: affected
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          base_sha=""
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]]; then
+            base_sha="$PR_BASE_SHA"
+          elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          elif git rev-parse -q --verify HEAD~1 >/dev/null; then
+            base_sha="$(git rev-parse HEAD~1)"
+          fi
+
+          if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            {
+              echo "base_sha="
+              echo "workflow_lint=true"
+              echo "docs=true"
+              echo "frontend=true"
+              echo "rust_lint=true"
+              echo "rust_test=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          diff_range="${base_sha}...${HEAD_SHA}"
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            diff_range="${base_sha}..${HEAD_SHA}"
+          fi
+
+          affected_json="$(git diff --name-only "$diff_range" | moon query affected --downstream deep)"
+          echo "$affected_json" | node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(0, "utf8"));
+            const tasks = new Set(Object.keys(data.tasks || {}));
+            const hasAny = (list) => list.some((t) => tasks.has(t));
+            const frontendTasks = [
+              "workspace:check-design",
+              "workspace:check-structure",
+              "workspace:check-contracts",
+              "workspace:typecheck",
+              "claude-bridge:build",
+              "claude-bridge:test",
+              "desktop:build",
+              "desktop:test",
+              "scripts:test",
+            ];
+            const rustLintTasks = ["workspace:rust-fmt", "workspace:rust-clippy"];
+            const rustTestTasks = ["workspace:rust-test", "workspace:contracts-check"];
+            const out = [
+              `base_sha=${process.env.RESOLVED_BASE_SHA}`,
+              `workflow_lint=${tasks.has("workspace:workflow-lint")}`,
+              `docs=${tasks.has("workspace:docs-test")}`,
+              `frontend=${hasAny(frontendTasks)}`,
+              `rust_lint=${hasAny(rustLintTasks)}`,
+              `rust_test=${hasAny(rustTestTasks)}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${out.join("\n")}\n`);
+            console.log("Affected moon tasks:", [...tasks].sort());
+          ' RESOLVED_BASE_SHA="$base_sha"
 
   workflow-lint:
     name: Workflow Syntax & Security
-    needs: changes
-    if: needs.changes.outputs.workflows == 'true'
+    needs: plan
+    if: needs.plan.outputs.workflow_lint == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -93,28 +115,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Run actionlint
-        run: |
-          set -euo pipefail
-          ACTIONLINT_VERSION="1.7.12"
-          ACTIONLINT_SHA256="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
-          archive="${RUNNER_TEMP}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "${RUNNER_TEMP}" actionlint
-          "${RUNNER_TEMP}/actionlint"
-      - name: Run zizmor workflow security audit
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          inputs: .github/workflows
-          advanced-security: false
-          annotations: true
-          online-audits: false
+          version: "2026.12.15"
+          install_args: "moon actionlint zizmor"
+      - name: Run workflow syntax and security audit via moon
+        run: moon run workspace:workflow-lint
 
   docs:
     name: Docs & Release Invariants
-    needs: changes
-    if: needs.changes.outputs.docs == 'true' && needs.changes.outputs.frontend != 'true' && needs.changes.outputs.rust != 'true'
+    needs: plan
+    if: needs.plan.outputs.docs == 'true' && needs.plan.outputs.frontend != 'true' && needs.plan.outputs.rust_lint != 'true' && needs.plan.outputs.rust_test != 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -124,12 +135,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          bun-version: "1.4.4"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24
+          version: "2026.12.15"
+          install_args: "bun node moon git-cliff"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -139,17 +148,13 @@ jobs:
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
-      - name: Check Markdown formatting and lint
-        run: bunx --no-install biome ci --error-on-warnings --reporter=github
-      - name: Install git-cliff for release notes tests
-        uses: ./.github/actions/install-git-cliff
-      - name: Verify docs and release invariants
-        run: bun run test:docs
+      - name: Run docs lint and invariant tests via moon
+        run: moon run workspace:lint workspace:docs-test
 
   frontend:
     name: Frontend & Static Checks
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true'
+    needs: plan
+    if: needs.plan.outputs.frontend == 'true' || needs.plan.outputs.rust_lint == 'true' || needs.plan.outputs.rust_test == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -158,13 +163,12 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          bun-version: "1.4.4"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 24
+          version: "2026.12.15"
+          install_args: "bun node moon git-cliff"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -174,43 +178,20 @@ jobs:
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
-      - name: Restore TypeScript incremental build cache
+      - name: Restore TypeScript and Moon build caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
+            .moon/cache/outputs
             .cache
             packages/contracts/.cache
             apps/desktop/.cache
             packages/claude-bridge/.cache
             scripts/.cache
-          key: tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
+          key: tsc-moon-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
-            tsc-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
-            tsc-v2-${{ runner.os }}-
-      - name: Check formatting and lint
-        id: biome
-        continue-on-error: true
-        run: bunx --no-install biome ci --error-on-warnings --reporter=github
-      - name: Check design system tokens
-        id: design
-        continue-on-error: true
-        run: bun run check:design
-      - name: Check architecture and structure rules
-        id: structure
-        continue-on-error: true
-        run: bun run check:structure
-      - name: Check bidirectional IPC and contract symmetry
-        id: contracts
-        continue-on-error: true
-        run: bun run check:contracts
-      - name: Build Claude bridge
-        id: bridge
-        continue-on-error: true
-        run: bun run build:claude
-      - name: Type-check workspace projects
-        id: typecheck
-        continue-on-error: true
-        run: bun run typecheck
+            tsc-moon-v1-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
+            tsc-moon-v1-${{ runner.os }}-
       - name: Read locked Rust toolchain channel
         id: rust-toolchain
         run: |
@@ -228,35 +209,32 @@ jobs:
         run: |
           cargo build --locked --package xtask --no-default-features
           echo "PAMU_XTASK_BIN=${PWD}/target/debug/xtask" >> "$GITHUB_ENV"
-      - name: Install git-cliff for release notes tests
-        uses: ./.github/actions/install-git-cliff
-      - name: Run TypeScript tests
-        id: ts_test
-        continue-on-error: true
-        run: bun test
-      - name: Summarize frontend & static checks
-        if: ${{ !cancelled() && steps.biome.outcome != 'skipped' }}
+      - name: Run affected frontend, static, and script verification via moon
+        env:
+          BASE_SHA: ${{ needs.plan.outputs.base_sha }}
         run: |
-          failed=0
-          check() {
-            if [[ "$2" != "success" ]]; then
-              echo "::error::Step failed: $1 (outcome: $2)"
-              failed=1
-            fi
-          }
-          check "Formatting and lint" "${{ steps.biome.outcome }}"
-          check "Design system tokens" "${{ steps.design.outcome }}"
-          check "Architecture and structure rules" "${{ steps.structure.outcome }}"
-          check "Bidirectional IPC and contract symmetry" "${{ steps.contracts.outcome }}"
-          check "Build Claude bridge" "${{ steps.bridge.outcome }}"
-          check "TypeScript type-checks" "${{ steps.typecheck.outcome }}"
-          check "TypeScript tests" "${{ steps.ts_test.outcome }}"
-          exit "$failed"
+          set -euo pipefail
+          targets=(
+            workspace:lint
+            workspace:check-design
+            workspace:check-structure
+            workspace:check-contracts
+            claude-bridge:build
+            workspace:typecheck
+            claude-bridge:test
+            desktop:test
+            scripts:test
+          )
+          if [[ -n "$BASE_SHA" ]]; then
+            moon ci --base "$BASE_SHA" "${targets[@]}"
+          else
+            moon run "${targets[@]}"
+          fi
 
   rust-lint:
     name: Rust Format & Clippy
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    needs: plan
+    if: needs.plan.outputs.rust_lint == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -275,41 +253,31 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.15"
+          install_args: "moon"
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-rust-lint-v3
           cache-bin: false
           cache-on-failure: false
-      - name: Prepare Tauri resource stubs for Clippy
-        run: |
-          mkdir -p apps/desktop/.stage/providers apps/desktop/dist
-          : > apps/desktop/.stage/providers/claude-bridge.mjs
-      - name: Check Rust formatting
-        id: fmt
-        continue-on-error: true
-        run: cargo fmt --all --check
-      - name: Check Rust lints (all targets, workspace lints)
-        id: clippy
-        continue-on-error: true
-        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
-      - name: Summarize Rust lint checks
-        if: ${{ !cancelled() && steps.fmt.outcome != 'skipped' }}
-        run: |
-          failed=0
-          if [[ "${{ steps.fmt.outcome }}" != "success" ]]; then
-            echo "::error::Step failed: Rust formatting (outcome: ${{ steps.fmt.outcome }})"
-            failed=1
-          fi
-          if [[ "${{ steps.clippy.outcome }}" != "success" ]]; then
-            echo "::error::Step failed: Rust lints (outcome: ${{ steps.clippy.outcome }})"
-            failed=1
-          fi
-          exit "$failed"
+      - name: Run Rust formatting and Clippy via moon
+        run: moon run workspace:rust-fmt workspace:rust-clippy
 
   rust-test:
     name: Rust Workspace Tests & Contracts
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    needs: plan
+    if: needs.plan.outputs.rust_test == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -328,6 +296,10 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.15"
+          install_args: "moon"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -335,29 +307,22 @@ jobs:
           key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-v1-${{ runner.os }}-
-      - name: Install JavaScript dependencies and build Claude bridge
-        run: |
-          bun install --frozen-lockfile
-          bun run build:claude
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-rust-test-v3
           cache-bin: false
           cache-on-failure: false
-      - name: Run Rust workspace tests
+      - name: Run Rust workspace tests via moon (cargo-nextest)
         id: nextest
         continue-on-error: true
-        run: cargo nextest run --locked --workspace --no-fail-fast
-      - name: Verify generated TypeScript contracts are clean
+        run: moon run workspace:rust-test
+      - name: Verify generated TypeScript contracts are clean via moon
         id: contracts
         if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         continue-on-error: true
-        run: |
-          if [[ -n "$(git status --porcelain -- 'packages/contracts/*.ts')" ]]; then
-            git status --short -- 'packages/contracts/*.ts'
-            git diff -- 'packages/contracts/*.ts'
-            exit 1
-          fi
+        run: moon run workspace:contracts-check
       - name: Summarize Rust test checks
         if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         run: |
@@ -374,8 +339,8 @@ jobs:
 
   rust-cross-clippy:
     name: Cross-Platform Clippy (${{ matrix.platform }})
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    needs: plan
+    if: needs.plan.outputs.rust_lint == 'true' || needs.plan.outputs.rust_test == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -422,7 +387,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs:
-      - changes
+      - plan
       - workflow-lint
       - docs
       - frontend

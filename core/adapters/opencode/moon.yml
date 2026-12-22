@@ -1,0 +1,11 @@
+$schema: "../../../.moon/cache/schemas/project.json"
+
+id: "pamu-adapter-opencode"
+language: "rust"
+layer: "library"
+
+dependsOn:
+  - "pamu-adapter-support"
+  - "pamu-agent-runtime"
+  - "pamu-provider-api"
+  - "pamu-runtime-testing"

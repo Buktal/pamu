@@ -1,0 +1,40 @@
+$schema: "../.moon/cache/schemas/project.json"
+
+id: "scripts"
+language: "typescript"
+layer: "automation"
+
+dependsOn:
+  - "desktop"
+  - "contracts"
+  - "tsconfig"
+
+tasks:
+  test:
+    description: "Run repository automation, release, structure, and path-anchoring tests."
+    command: "bun test scripts/test"
+    deps:
+      - "claude-bridge:build"
+    inputs:
+      - "**/*"
+      - "/package.json"
+      - "/bun.lock"
+      - "/biome.json"
+      - "/cliff.toml"
+      - "/mise.toml"
+      - "/.moon/**/*"
+      - "/Cargo.toml"
+      - "/**/Cargo.toml"
+      - "/tsconfig*.json"
+      - "/**/tsconfig*.json"
+      - "/.github/**/*"
+      - "/apps/desktop/src-tauri/tauri*.conf.json"
+      - "/apps/desktop/ui/lib/shortcuts.ts"
+      - "/apps/desktop/ui/lib/feedbackLinks.ts"
+      - "/core/runtime/src/host_contracts/settings.rs"
+      - "/core/**/*.rs"
+      - "/apps/desktop/src-tauri/src/**/*.rs"
+      - "/xtask/src/**/*.rs"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false

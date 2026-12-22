@@ -1,0 +1,15 @@
+# Single source of truth for Pamu cross-language developer and CI toolchains.
+# Keep the Rust channel aligned with `rust-toolchain.toml` and `docker/ci.Dockerfile`.
+
+[tools]
+bun = "1.4.5"
+node = "24"
+rust = { version = "1.100.1", components = "rustfmt,clippy" }
+moon = "2.6.10"
+ast-grep = "0.51.4"
+cargo-nextest = "0.9.154"
+cargo-deny = "0.22.3"
+"github:Boshen/cargo-shear" = "1.14.1"
+git-cliff = "2.14.2"
+actionlint = "1.7.12"
+zizmor = "1.33.1"

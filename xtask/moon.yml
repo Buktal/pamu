@@ -1,0 +1,9 @@
+$schema: "../.moon/cache/schemas/project.json"
+
+id: "xtask"
+language: "rust"
+layer: "tool"
+
+dependsOn:
+  - "pamu-agent-runtime"
+  - "pamu-provider-api"

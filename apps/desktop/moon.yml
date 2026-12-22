@@ -1,0 +1,60 @@
+$schema: "../../.moon/cache/schemas/project.json"
+
+id: "desktop"
+language: "typescript"
+layer: "application"
+
+dependsOn:
+  - "contracts"
+  - "tsconfig"
+
+tasks:
+  dev:
+    description: "Start Vite frontend dev server after ensuring Claude bridge is built."
+    command: "bun run dev"
+    deps:
+      - "claude-bridge:build"
+    options:
+      persistent: true
+      cache: false
+      runInCI: false
+
+  build:
+    description: "Type-check and build desktop Vite production bundle after building Claude bridge."
+    script: |
+      bunx --no-install tsc -b apps/desktop tsconfig.node.json
+      bun run --cwd apps/desktop build
+    deps:
+      - "claude-bridge:build"
+    inputs:
+      - "package.json"
+      - "index.html"
+      - "tsconfig.json"
+      - "vite.config.ts"
+      - "ui/**/*"
+      - "public/**/*"
+      - "/tsconfig.node.json"
+      - "/bun.lock"
+      - "/packages/tsconfig/base.json"
+      - "/packages/contracts/*.ts"
+    outputs:
+      - "dist"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  test:
+    description: "Run desktop frontend TypeScript unit and UI tests."
+    command: "bun test apps/desktop/test"
+    inputs:
+      - "package.json"
+      - "tsconfig.json"
+      - "tsconfig.test.json"
+      - "ui/**/*"
+      - "test/**/*"
+      - "/bun.lock"
+      - "/packages/tsconfig/base.json"
+      - "/packages/contracts/*.ts"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false

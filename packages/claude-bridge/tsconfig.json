@@ -5,8 +5,13 @@
     "types": ["node"],
     "paths": {
       "@/*": ["./src/*"]
-    }
+    },
+    "outDir": "../../.moon/cache/types/packages/claude-bridge"
   },
-  "references": [{ "path": "../contracts" }],
+  "references": [
+    {
+      "path": "../contracts"
+    }
+  ],
   "include": ["src"]
 }
