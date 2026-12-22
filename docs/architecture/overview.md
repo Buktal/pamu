@@ -57,7 +57,7 @@ Pamu/
 | **宿主生命周期**         | 启动顺序：`单实例接管 -> Unix RLIMIT_NOFILE（<= 10,240） -> 本地日志与独立 crash.log -> 只读校验 settings.json -> 应用代理 -> 打开 agent.sqlite3 -> 托盘 -> 主窗口（首屏预算 20s）`。存储失败在创建 WebView 前由原生弹窗处置。退出屏障（`ExitCoordinator`）汇总全部在途任务（显式退出 15s；Windows `WM_ENDSESSION` 4s 快速结算）。 |
 | **日志与崩溃输出**       | 普通日志走 `tauri-plugin-log` JSONL 轮转（5 MiB × 10 份、启动清 > 7 天、总量 50 MiB）；panic hook 独立写入 `crash.log`（堆栈 64 KiB、单文件 5 MiB、留 2 份），失败降级 stderr。                                                                                                                                                    |
 | **扩展、用量与诊断**     | `ExternalMcpRouter` 按会话原生直传受信任工作区的外部 MCP，官方 `rmcp` 仅做按需探活。`Usage` 以 Pamu 实时记录为唯一事实源，配合 `models.dev` 动态定价与零轮询带内配额。诊断包纯离线白名单流式直写（≤ 10 MiB）。                                                                                                                     |
-| **静态门禁**             | `biome.json`、`sgconfig.yml`（`ast-grep`）、`.dependency-cruiser.cjs`、`knip.json`、`deny.toml`、`cargo-shear`、`.remarkrc.mjs`、`scripts/check-repo-invariants.mjs` 与 `scripts/check-ipc-coverage.mjs` 联合守护设计令牌、单向与域隔离依赖、死代码、Rust 供应链安全、离线文档锚点、文件/目录规模与 IPC 运行时覆盖。               |
+| **静态门禁**             | `biome.json`、`sgconfig.yml`（`ast-grep`）、`.dependency-cruiser.cjs`、`knip.json`、`.config/deny.toml`、`cargo-shear`、`.remarkrc.mjs`、`scripts/check-repo-invariants.mjs` 与 `scripts/check-ipc-coverage.mjs` 联合守护设计令牌、单向与域隔离依赖、死代码、Rust 供应链安全、离线文档锚点、文件/目录规模与 IPC 运行时覆盖。       |
 
 ## 模块文档
 

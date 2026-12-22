@@ -12,7 +12,6 @@
       "!apps/desktop/ui/components/ui",
       "!core/adapters/*/tests/fixtures",
       "!packages/contracts",
-      "!rule-tests/__snapshots__",
       "!bun.lock"
     ]
   },

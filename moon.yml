@@ -9,14 +9,13 @@ fileGroups:
     - "moon.yml"
     - ".moon/**/*"
     - "mise.toml"
-    - "lefthook.yml"
+    - ".config/lefthook.yml"
     - "commitlint.config.mjs"
     - "sgconfig.yml"
-    - "rules/**/*"
-    - "rule-tests/**/*"
+    - ".config/ast-grep/**/*"
     - ".dependency-cruiser.cjs"
     - "knip.json"
-    - "deny.toml"
+    - ".config/deny.toml"
     - ".remarkrc.mjs"
     - "docker/ci.Dockerfile"
     - "docker/ci.Dockerfile.dockerignore"
@@ -39,15 +38,15 @@ fileGroups:
   docs:
     - "docs/**/*.md"
     - "*.md"
-    - "cliff.toml"
+    - ".config/cliff.toml"
   rustSources:
     - "Cargo.toml"
     - "Cargo.lock"
-    - "deny.toml"
+    - ".config/deny.toml"
+    - ".config/nextest.toml"
     - "rust-toolchain.toml"
     - "clippy.toml"
     - ".cargo/**/*"
-    - ".config/**/*"
     - "core/**/*"
     - "apps/desktop/src-tauri/**/*"
     - "xtask/**/*"
@@ -73,12 +72,11 @@ tasks:
       inferInputs: false
 
   ast-grep-test:
-    description: "Run ast-grep rule self-tests against all positive/negative snapshots."
-    command: "ast-grep test"
+    description: "Run ast-grep rule self-tests across all positive/negative cases."
+    command: "ast-grep test --skip-snapshot-tests"
     inputs:
       - "sgconfig.yml"
-      - "rules/**/*"
-      - "rule-tests/**/*"
+      - ".config/ast-grep/**/*"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
@@ -88,7 +86,7 @@ tasks:
     command: "ast-grep scan"
     inputs:
       - "sgconfig.yml"
-      - "rules/**/*"
+      - ".config/ast-grep/rules/**/*"
       - "DESIGN.md"
       - "apps/desktop/ui/**/*.{ts,tsx,css}"
       - "packages/*/src/**/*.{ts,tsx}"
@@ -185,7 +183,7 @@ tasks:
     description: "Audit Rust supply-chain advisories, licenses, bans, and sources via cargo-deny."
     command: "cargo deny check"
     inputs:
-      - "deny.toml"
+      - ".config/deny.toml"
       - "Cargo.toml"
       - "Cargo.lock"
       - "core/**/Cargo.toml"

@@ -61,7 +61,7 @@ const DOCS_TASKS = [
 const isDocsOnlyFile = (filePath) =>
   filePath.startsWith("docs/") ||
   filePath.endsWith(".md") ||
-  filePath === "cliff.toml";
+  filePath === ".config/cliff.toml";
 
 // Maps Moon affected task IDs and changed files to CI job flags with fail-safe base_sha clearing.
 export function planCiJobs(affectedTaskIds, changedFiles, resolvedBaseSha) {

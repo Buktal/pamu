@@ -5,5 +5,5 @@
     "tsBuildInfoFile": "${configDir}/.cache/tsc-node/tsconfig.tsbuildinfo",
     "allowSyntheticDefaultImports": true
   },
-  "include": ["apps/desktop/vite.config.ts"]
+  "include": ["vite.config.ts"]
 }

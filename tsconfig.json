@@ -17,7 +17,7 @@
       "path": "./packages/claude-bridge/tsconfig.test.json"
     },
     {
-      "path": "./tsconfig.node.json"
+      "path": "./apps/desktop/tsconfig.node.json"
     },
     {
       "path": "./scripts"

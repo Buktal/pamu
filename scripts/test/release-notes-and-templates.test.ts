@@ -1,6 +1,6 @@
 /**
  * Unit tests for GitHub Issue Forms configuration, structured release notes
- * generation via `git-cliff` + `cliff.toml`, and release workflow alignment.
+ * generation via `git-cliff` + `.config/cliff.toml`, and release workflow alignment.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -11,7 +11,7 @@ import { BUG_REPORT_AREAS } from "@pamu/desktop/feedback-links";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const ISSUE_TEMPLATE_DIR = join(REPO_ROOT, ".github", "ISSUE_TEMPLATE");
-const CLIFF_CONFIG_PATH = join(REPO_ROOT, "cliff.toml");
+const CLIFF_CONFIG_PATH = join(REPO_ROOT, ".config", "cliff.toml");
 
 const tempDirs: string[] = [];
 

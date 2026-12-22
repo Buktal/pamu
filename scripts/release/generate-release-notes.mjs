@@ -1,5 +1,5 @@
 /**
- * Single-source release notes generator wrapping `git-cliff` and `cliff.toml`.
+ * Single-source release notes generator wrapping `git-cliff` and `.config/cliff.toml`.
  * Resolves the previous release tag while unconditionally excluding tags on `HEAD`
  * so both tagged releases and unreleased drafts on pre-release commits compute the exact range.
  */
@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..", "..");
-const DEFAULT_CLIFF_CONFIG = path.join(REPO_ROOT, "cliff.toml");
+const DEFAULT_CLIFF_CONFIG = path.join(REPO_ROOT, ".config", "cliff.toml");
 
 // Escapes regex metacharacters for `git-cliff --tag-pattern`.
 function escapeRegex(value) {

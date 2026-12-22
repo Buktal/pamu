@@ -1125,7 +1125,7 @@ describe("build-update-manifest.mjs", () => {
       "git-cliff",
       [
         "--config",
-        join(REPO_ROOT, "cliff.toml"),
+        join(REPO_ROOT, ".config", "cliff.toml"),
         "--repository",
         repo,
         "--tag-pattern",

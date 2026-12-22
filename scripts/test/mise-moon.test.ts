@@ -306,7 +306,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
 
     // 6. AST rule edits invalidate both `ast-grep-test` and `ast-grep-scan`.
     const astRuleAffected = queryMoonAffected([
-      "rules/design/no-raw-palette-color.yml",
+      ".config/ast-grep/rules/design/no-raw-palette-color.yml",
     ]);
     expect(astRuleAffected.tasks).toContain("workspace:ast-grep-test");
     expect(astRuleAffected.tasks).toContain("workspace:ast-grep-scan");

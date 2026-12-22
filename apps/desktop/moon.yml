@@ -21,13 +21,13 @@ tasks:
 
   typecheck:
     description: "Type-check desktop application and Vite/Node configs via tsc -b."
-    command: "bunx --no-install tsc -b apps/desktop tsconfig.node.json"
+    command: "bunx --no-install tsc -b apps/desktop apps/desktop/tsconfig.node.json"
     inputs:
       - "package.json"
       - "tsconfig.json"
+      - "tsconfig.node.json"
       - "vite.config.ts"
       - "ui/**/*"
-      - "/tsconfig.node.json"
       - "/bun.lock"
       - "/packages/tsconfig/base.json"
       - "/packages/contracts/*.ts"
@@ -47,10 +47,10 @@ tasks:
       - "package.json"
       - "index.html"
       - "tsconfig.json"
+      - "tsconfig.node.json"
       - "vite.config.ts"
       - "ui/**/*"
       - "public/**/*"
-      - "/tsconfig.node.json"
       - "/bun.lock"
       - "/packages/tsconfig/base.json"
       - "/packages/contracts/*.ts"

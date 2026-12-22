@@ -1,5 +1,5 @@
 # ast-grep configuration for cross-language structural, design-token, and anti-slop guardrails.
 ruleDirs:
-  - rules
+  - .config/ast-grep/rules
 testConfigs:
-  - testDir: rule-tests
+  - testDir: .config/ast-grep/tests
