@@ -134,4 +134,23 @@ describe("check-ipc-coverage", () => {
       ).violations[0]?.rule,
     ).toBe("ipc-coverage-missing-lcov-record");
   });
+
+  test("resolves project-relative lcov SF entries against lcovBaseDir", () => {
+    const projectRelativeLcov = SAMPLE_LCOV.replace(
+      "SF:packages\\contracts\\bindings.ts",
+      "SF:..\\..\\packages\\contracts\\bindings.ts",
+    ).replace(
+      "SF:apps\\desktop\\ui\\agent\\bridge.ts",
+      "SF:ui\\agent\\bridge.ts",
+    );
+    const result = checkIpcWrapperCoverage(
+      SAMPLE_BINDINGS,
+      projectRelativeLcov,
+      SAMPLE_BRIDGE,
+      "apps/desktop",
+    );
+    expect(result.violations).toEqual([]);
+    expect(result.covered).toBe(2);
+    expect(result.coveredEvents).toBe(2);
+  });
 });

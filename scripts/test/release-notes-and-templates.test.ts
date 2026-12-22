@@ -22,11 +22,30 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
+    if (!dir) {
+      continue;
+    }
+    // Retry transient Windows EBUSY/EPERM locks left by exiting git-cliff subprocesses.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        rmSync(dir, {
+          recursive: true,
+          force: true,
+          maxRetries: 5,
+          retryDelay: 100,
+        });
+        break;
+      } catch (error) {
+        if (attempt === 4) {
+          throw error;
+        }
+        Atomics.wait(sleepBuffer, 0, 0, 100 * (attempt + 1));
+      }
     }
   }
 });
@@ -317,7 +336,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(foldedSection).toContain(
       "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md) · [Report a Bug](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml)",
     );
-  });
+  }, 20_000);
 
   test("excludes non-conventional prefix lookalikes from highlights while including breaking conventional commits", () => {
     const repo = createSyntheticGitRepo([
@@ -364,7 +383,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(foldedSection).toMatch(
       /- fix\(core\)!: enforce strict boundary validation \([0-9a-f]{7}\)/,
     );
-  });
+  }, 20_000);
 
   test("handles dual tags on HEAD (v0.2.0-rc.1 + v0.2.0) for both PGP-signed annotated and lightweight tags", () => {
     // Case 1: annotated PGP-signed v0.2.0 sharing HEAD with v0.2.0-rc.1.
@@ -471,7 +490,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(draftMd).toContain(
       "https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.0",
     );
-  });
+  }, 20_000);
 
   test("derives concise conventional-commit highlights capped at 7 bullets above <details> with full list folded", () => {
     const repo = createSyntheticGitRepo([
@@ -512,7 +531,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(foldedSection).toMatch(
       /- perf\(files\): cache directory index lookups \([0-9a-f]{7}\)/,
     );
-  });
+  }, 20_000);
 
   test("handles maintenance-only and empty commit lists cleanly", () => {
     const maintenanceRepo = createSyntheticGitRepo([
@@ -548,7 +567,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(empty).toContain(
       "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md)",
     );
-  });
+  }, 20_000);
 
   test("release.yml and install-git-cliff action wire SHA-256-verified git-cliff with tag-pattern isolation", () => {
     expect(

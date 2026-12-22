@@ -1,2 +1,0 @@
-[test]
-preload = ["./apps/desktop/test/support/viteWorkerModules.ts"]

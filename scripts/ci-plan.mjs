@@ -16,7 +16,7 @@ export const FRONTEND_CI_TARGETS = [
   "workspace:typecheck",
   "claude-bridge:test",
   "desktop:test",
-  "scripts:test",
+  "workspace:scripts-test",
 ];
 
 const CORE_FRONTEND_TASKS = [
@@ -80,7 +80,7 @@ export function planCiJobs(affectedTaskIds, changedFiles, resolvedBaseSha) {
     hasAny(CORE_FRONTEND_TASKS) ||
     ((tasks.has("workspace:lint") ||
       tasks.has("workspace:repo-invariants") ||
-      tasks.has("scripts:test")) &&
+      tasks.has("workspace:scripts-test")) &&
       !allDocsOnly);
 
   // Fail-safe: a non-empty diff must never skip every verification job.

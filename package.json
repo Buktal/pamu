@@ -33,10 +33,11 @@
     "check:rust-deps": "moon run workspace:rust-deps",
     "check:scripts": "moon run workspace:script-lint",
     "check:workflows": "moon run workspace:workflow-lint",
+    "audit:js": "bun audit --audit-level=high",
     "hooks:install": "lefthook install",
-    "lint": "biome check",
+    "lint": "biome check --error-on-warnings",
     "lint:fix": "biome check --write",
-    "test": "bun test",
+    "test": "moon run desktop:test claude-bridge:test workspace:scripts-test",
     "test:docs": "bun test scripts/test/early-preview-docs.test.ts scripts/test/docs-reference-sync.test.ts scripts/test/release-notes-and-templates.test.ts",
     "typecheck": "moon run workspace:typecheck"
   },

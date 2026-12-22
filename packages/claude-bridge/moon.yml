@@ -29,7 +29,7 @@ tasks:
 
   test:
     description: "Run Claude bridge unit tests."
-    command: "bun test packages/claude-bridge/test"
+    command: "bun test test"
     inputs:
       - "package.json"
       - "tsconfig.json"
@@ -40,5 +40,5 @@ tasks:
       - "/packages/tsconfig/base.json"
       - "/packages/contracts/*.ts"
     options:
-      runFromWorkspaceRoot: true
+      runFromWorkspaceRoot: false
       inferInputs: false

@@ -22,7 +22,13 @@ hasher:
     - "**/.stage/**"
     - "apps/desktop/dist/**"
     - "packages/claude-bridge/dist/**"
-  warnOnMissingInputs: false
+    - ".agents/**"
+    - ".claude/**"
+    - ".idea/**"
+    - ".scratch/**"
+    - "node_modules/**"
+    - ".moon/cache/**"
+  warnOnMissingInputs: true
 
 pipeline:
   installDependencies: false

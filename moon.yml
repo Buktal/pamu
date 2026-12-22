@@ -26,6 +26,7 @@ fileGroups:
     - "package.json"
     - "bun.lock"
     - "packages/tsconfig/**/*"
+    - "packages/contracts/package.json"
     - "packages/contracts/tsconfig.json"
     - "apps/desktop/package.json"
     - "apps/desktop/tsconfig*.json"
@@ -66,6 +67,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       runFromWorkspaceRoot: true
@@ -87,9 +89,9 @@ tasks:
     inputs:
       - "sgconfig.yml"
       - ".config/ast-grep/rules/**/*"
-      - "DESIGN.md"
       - "apps/desktop/ui/**/*.{ts,tsx,css}"
       - "packages/*/src/**/*.{ts,tsx}"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*.{ts,js,mjs}"
       - "!scripts/test/**/*"
       - "core/**/*.rs"
@@ -134,6 +136,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       runFromWorkspaceRoot: true
@@ -141,10 +144,24 @@ tasks:
 
   docs-links:
     description: "Validate offline relative Markdown links and heading anchors via remark."
-    command: "bunx --no-install remark --frail --no-stdout . --ignore-path .gitignore"
+    command: "bunx --no-install remark --frail --no-stdout README.md README.zh-CN.md AGENTS.md CLAUDE.md DESIGN.md GLOSSARY.md docs"
     inputs:
       - ".remarkrc.mjs"
       - "@group(docs)"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  js-audit:
+    description: "Audit npm/Bun dependencies for high or critical security advisories."
+    command: "bun audit --audit-level=high"
+    inputs:
+      - "package.json"
+      - "apps/desktop/package.json"
+      - "packages/claude-bridge/package.json"
+      - "packages/contracts/package.json"
+      - "packages/tsconfig/package.json"
+      - "bun.lock"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
@@ -162,6 +179,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
       - ".github/**/*"
     options:
@@ -224,7 +242,7 @@ tasks:
 
   check-ipc-coverage:
     description: "Verify runtime lcov coverage for every generated IPC command wrapper and host event listener."
-    command: "bun scripts/check-ipc-coverage.mjs --lcov apps/desktop/.cache/coverage/lcov.info"
+    command: "bun scripts/check-ipc-coverage.mjs --lcov apps/desktop/.cache/coverage/lcov.info --base apps/desktop"
     deps:
       - "desktop:test"
     inputs:
@@ -259,6 +277,7 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       mutex: "tsc"
@@ -282,7 +301,6 @@ tasks:
       - "scripts/test/docs-reference-sync.test.ts"
       - "scripts/test/release-notes-and-templates.test.ts"
       - ".github/ISSUE_TEMPLATE/**/*"
-      - ".github/pull_request_template.md"
       - ".github/workflows/release.yml"
       - ".github/actions/install-git-cliff/action.yml"
     options:
@@ -469,6 +487,30 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
+  scripts-test:
+    description: "Run repository automation, release, structure, and path-anchoring tests."
+    command: "bun test scripts/test"
+    deps:
+      - "claude-bridge:build"
+    inputs:
+      - "scripts/**/*"
+      - "@group(repoConfigs)"
+      - "@group(tsConfigs)"
+      - "@group(rustSources)"
+      - "@group(docs)"
+      - "@group(contracts)"
+      - "biome.json"
+      - ".config/cliff.toml"
+      - ".github/**/*"
+      - "apps/desktop/components.json"
+      - "apps/desktop/src-tauri/tauri*.conf.json"
+      - "apps/desktop/ui/lib/shortcuts.ts"
+      - "apps/desktop/ui/lib/feedbackLinks.ts"
+    options:
+      mutex: "cargo"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   ci:
     description: "Run the full workspace verification pipeline (static, contracts, TS, and Rust)."
     command: "noop"
@@ -478,8 +520,10 @@ tasks:
       - "depcruise"
       - "knip"
       - "docs-links"
+      - "js-audit"
       - "repo-invariants"
       - "check-ipc-coverage"
+      - "workflow-lint"
       - "script-lint"
       - "rust-fmt"
       - "rust-deps"
@@ -487,7 +531,7 @@ tasks:
       - "typecheck"
       - "claude-bridge:test"
       - "desktop:test"
-      - "scripts:test"
+      - "scripts-test"
       - "rust-check-prod"
       - "rust-clippy"
       - "rust-test"

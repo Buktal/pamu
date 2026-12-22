@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 const BINDINGS_REL = "packages/contracts/bindings.ts";
 const BRIDGE_REL = "apps/desktop/ui/agent/bridge.ts";
 const DEFAULT_LCOV_REL = "apps/desktop/.cache/coverage/lcov.info";
+const DEFAULT_LCOV_BASE = "apps/desktop";
 
 // Extracts every generated command wrapper `{ tsName, rustName, bodyLine }` from `bindings.ts`.
 export function extractGeneratedCommands(bindingsSource) {
@@ -90,15 +91,23 @@ export function extractBridgeEventLines(bridgeSource) {
 }
 
 // Parses lcov `DA:<line>,<hits>` execution counts for one POSIX-relative source path.
-export function parseFileLineHits(lcovText, relPosixPath) {
-  const escaped = relPosixPath
-    .split("/")
-    .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("[\\\\/]");
-  const sfRe = new RegExp(`^SF:.*${escaped}\\r?$`, "m");
-  const section = lcovText
-    .split("end_of_record")
-    .find((entry) => sfRe.test(entry));
+export function parseFileLineHits(lcovText, relPosixPath, lcovBaseDir = "") {
+  const target = path.posix.normalize(relPosixPath);
+  const resolvedTarget = path.posix.resolve("/__root", target);
+  const section = lcovText.split("end_of_record").find((entry) => {
+    const match = entry.match(/^SF:(.+?)\r?$/m);
+    if (!match) {
+      return false;
+    }
+    const sfPosix = path.posix.normalize(match[1].replaceAll("\\", "/"));
+    if (sfPosix === target || sfPosix.endsWith(`/${target}`)) {
+      return true;
+    }
+    return (
+      Boolean(lcovBaseDir) &&
+      path.posix.resolve("/__root", lcovBaseDir, sfPosix) === resolvedTarget
+    );
+  });
   if (!section) {
     return null;
   }
@@ -117,6 +126,7 @@ export function checkIpcWrapperCoverage(
   bindingsSource,
   lcovText,
   bridgeSource = "",
+  lcovBaseDir = "",
 ) {
   const violations = [];
   const commands = extractGeneratedCommands(bindingsSource);
@@ -136,7 +146,7 @@ export function checkIpcWrapperCoverage(
     };
   }
 
-  const bindingsHits = parseFileLineHits(lcovText, BINDINGS_REL);
+  const bindingsHits = parseFileLineHits(lcovText, BINDINGS_REL, lcovBaseDir);
   if (!bindingsHits) {
     violations.push({
       rule: "ipc-coverage-missing-lcov-record",
@@ -169,7 +179,7 @@ export function checkIpcWrapperCoverage(
   let coveredEvents = 0;
   if (events.length > 0 && bridgeSource) {
     const bridgeLines = extractBridgeEventLines(bridgeSource);
-    const bridgeHits = parseFileLineHits(lcovText, BRIDGE_REL);
+    const bridgeHits = parseFileLineHits(lcovText, BRIDGE_REL, lcovBaseDir);
     if (!bridgeHits) {
       violations.push({
         rule: "ipc-coverage-missing-bridge-lcov",
@@ -218,6 +228,11 @@ function main() {
     lcovFlagIndex >= 0 && args[lcovFlagIndex + 1]
       ? args[lcovFlagIndex + 1]
       : DEFAULT_LCOV_REL;
+  const baseFlagIndex = args.indexOf("--base");
+  const lcovBaseDir =
+    baseFlagIndex >= 0 && args[baseFlagIndex + 1] !== undefined
+      ? args[baseFlagIndex + 1]
+      : DEFAULT_LCOV_BASE;
   const lcovPath = path.resolve(rootDir, lcovRel);
   if (!fs.existsSync(lcovPath)) {
     console.error(
@@ -237,6 +252,7 @@ function main() {
     bindingsSource,
     lcovText,
     bridgeSource,
+    lcovBaseDir,
   );
 
   if (report.violations.length > 0) {

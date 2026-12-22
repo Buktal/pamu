@@ -31,7 +31,6 @@ lefthook-local.yml
 .DS_Store
 .idea
 .vscode/*
-!.vscode/extensions.json
 *.njsproj
 *.ntvs*
 *.sln
