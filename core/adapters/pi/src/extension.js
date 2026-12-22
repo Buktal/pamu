@@ -107,31 +107,93 @@ function isWithinCanonicalRoot(canonicalRoot, candidate) {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-// Splits a path into its root prefix and ordered segment queue for iterative link resolution.
-function splitPathSegments(fullPath) {
-  const parsed = path.parse(fullPath);
-  const rest = fullPath.slice(parsed.root.length);
+// Strips Windows extended-length prefixes (`\\?\` / `\\?\UNC\`) returned by `fs.readlinkSync`.
+function stripWindowsExtendedPrefix(raw) {
+  if (raw.startsWith("\\\\?\\UNC\\")) {
+    return `\\\\${raw.slice(8)}`;
+  }
+  if (raw.startsWith("\\\\?\\")) {
+    return raw.slice(4);
+  }
+  return raw;
+}
+
+// Returns whether `raw` is a Windows drive-relative path (e.g. `C:foo`) without a root separator.
+function isWindowsDriveRelative(raw) {
+  return process.platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(raw);
+}
+
+// Splits a raw path into `{ root, segments }` without performing any lexical `..` folding.
+function splitRawPath(rawPath) {
+  const parsed = path.parse(rawPath);
+  const rest = rawPath.slice(parsed.root.length);
   const segments = rest.split(/[\\/]+/).filter((part) => part.length > 0);
   return { root: parsed.root, segments };
 }
 
-// Resolves `rawCandidate` relative to `canonicalRoot`, walking symlinks and Windows junctions
-// step by step so dangling links or `..` traversals cannot escape the workspace root.
-function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
-  const joined = path.isAbsolute(rawCandidate)
-    ? rawCandidate
-    : path.join(canonicalRoot, rawCandidate);
+// Appends a single non-navigational segment onto `base` without calling `path.join` normalization.
+function appendRawSegment(base, segment) {
+  if (base.endsWith("/") || base.endsWith("\\")) {
+    return `${base}${segment}`;
+  }
+  return `${base}${path.sep}${segment}`;
+}
 
+// Expands one symbolic link target at `linkPath` into `queue` without lexical folding.
+// Returns the updated current base directory on success, or `null` when expansion is invalid.
+function expandSymlinkIntoQueue(linkPath, current, queue) {
+  let linkTarget;
   try {
-    const real = fs.realpathSync(joined);
-    return isWithinCanonicalRoot(canonicalRoot, real);
+    linkTarget = stripWindowsExtendedPrefix(fs.readlinkSync(linkPath));
   } catch {
-    // Target may not exist yet or may traverse a dangling link; resolve segment by segment.
+    return null;
+  }
+  if (
+    !linkTarget ||
+    linkTarget.includes("\0") ||
+    isWindowsDriveRelative(linkTarget)
+  ) {
+    return null;
+  }
+  if (path.isAbsolute(linkTarget)) {
+    const splitTarget = splitRawPath(linkTarget);
+    if (!splitTarget.root) return null;
+    queue.unshift(...splitTarget.segments);
+    return splitTarget.root;
+  }
+  const relSegments = linkTarget
+    .split(/[\\/]+/)
+    .filter((part) => part.length > 0);
+  queue.unshift(...relSegments);
+  return current;
+}
+
+// Resolves `rawCandidate` relative to `canonicalRoot`, walking every segment with `lstatSync`
+// and `readlinkSync` BEFORE evaluating `..` so `dir/link/../evil.txt` (relative or absolute)
+// cannot lexically fold away symlinks or Windows junctions and escape the workspace root.
+export function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
+  if (
+    typeof rawCandidate !== "string" ||
+    rawCandidate.length === 0 ||
+    rawCandidate.includes("\0") ||
+    isWindowsDriveRelative(rawCandidate)
+  ) {
+    return false;
   }
 
-  const initial = splitPathSegments(path.resolve(joined));
-  let current = initial.root;
-  const queue = [...initial.segments];
+  let current;
+  let queue;
+  if (path.isAbsolute(rawCandidate)) {
+    const initial = splitRawPath(rawCandidate);
+    if (!initial.root) return false;
+    current = initial.root;
+    queue = [...initial.segments];
+  } else {
+    current = canonicalRoot;
+    queue = rawCandidate.split(/[\\/]+/).filter((part) => part.length > 0);
+  }
+
+  let missingDepth = 0;
   let hops = 0;
 
   while (queue.length > 0) {
@@ -141,17 +203,32 @@ function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
       const parent = path.dirname(current);
       if (parent === current) return false;
       current = parent;
+      if (missingDepth > 0) {
+        missingDepth -= 1;
+      } else {
+        try {
+          current = fs.realpathSync(current);
+        } catch {
+          return false;
+        }
+      }
       continue;
     }
 
-    const next = path.join(current, segment);
+    if (missingDepth > 0) {
+      current = appendRawSegment(current, segment);
+      missingDepth += 1;
+      continue;
+    }
+
+    const next = appendRawSegment(current, segment);
     let stat;
     try {
       stat = fs.lstatSync(next);
     } catch (err) {
       if (err && err.code === "ENOENT") {
-        // Non-existent leaf segment under a verified parent; continue lexical resolution.
         current = next;
+        missingDepth = 1;
         continue;
       }
       return false;
@@ -160,18 +237,8 @@ function isPathWithinWorkspace(canonicalRoot, rawCandidate) {
     if (stat.isSymbolicLink()) {
       if (hops >= MAX_SYMLINK_HOPS) return false;
       hops += 1;
-      let linkTarget;
-      try {
-        linkTarget = fs.readlinkSync(next);
-      } catch {
-        return false;
-      }
-      const targetFull = path.isAbsolute(linkTarget)
-        ? linkTarget
-        : path.join(current, linkTarget);
-      const splitTarget = splitPathSegments(path.resolve(targetFull));
-      current = splitTarget.root;
-      queue.unshift(...splitTarget.segments);
+      current = expandSymlinkIntoQueue(next, current, queue);
+      if (current === null) return false;
       continue;
     }
 

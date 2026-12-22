@@ -10,7 +10,7 @@ ignores:
   - "apps/desktop/src-tauri/src/lifecycle/session_end.rs"
   - "apps/desktop/src-tauri/src/lifecycle/startup.rs"
   - "apps/desktop/src-tauri/src/lifecycle/tests.rs"
-  - "core/adapters/support/src/process_tree.rs"
+  - "core/platform/src/process_tree.rs"
   - "core/adapters/support/src/tests.rs"
   - "core/runtime/src/terminal/scrollback.rs"
 rule:

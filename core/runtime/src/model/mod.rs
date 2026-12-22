@@ -5,7 +5,7 @@ mod exit;
 mod subagent;
 
 pub use exit::{
-    ActiveLocalGitWriteSummary, ActiveMcpToolCallSummary, ActiveTerminalSummary, ActiveTurnSummary,
+    ActiveLocalGitWriteSummary, ActiveTerminalSummary, ActiveTurnSummary, ExitBlockerSource,
     LocalGitWriteKind, PendingInteractionKind, PendingInteractionSummary, ReconciledTurn,
     RuntimeExitSummary,
 };
@@ -16,6 +16,12 @@ pub use subagent::{
 
 use std::path::PathBuf;
 
+use pamu_provider_api::{
+    CompactionTrigger, ContextUsage, ExecutionPlan, FailureDetail, InteractionRequest,
+    PermissionMode, PlanStep, ProviderAccentColor, ProviderCapabilities, ProviderLaunchSpec,
+    ProviderNotice, SubagentStatus, ToolCallStatus, ToolKind, TurnAttachmentMeta, TurnStatus,
+    WorkspaceReference,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -23,29 +29,6 @@ use crate::checkpoints::TurnCheckpointSummary;
 use crate::session_ops::{CompactionStatus, ContextHandoffStrategy, TurnKind};
 use crate::worktrees::{
     ExclusiveWorktreeDeletePreview, RemoveManagedWorktreeResult, ThreadWorktreeStrategy,
-};
-
-// Transitional re-export: contract types now live in pamu-provider-api; switch to direct imports once the protocol work packages migrate.
-pub use pamu_provider_api::{
-    AcpDistributionKind, AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod,
-    AntigravityInstanceConfig, BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig, CodexInstanceConfig,
-    CompactionTrigger, ContextUsage, CreateProviderInstanceInput, ExecutionPlan,
-    ExternalSessionLockStatus, FailureCategory, FailureDetail, Interaction, InteractionOption,
-    InteractionReply, InteractionRequest, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN,
-    MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN,
-    MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN, MAX_PROVIDER_INSTANCES, ModelInfo,
-    OpenCodeInstanceConfig, PermissionMode, PiInstanceConfig, PlanStep, PlanStepStatus,
-    ProviderAccentColor, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog,
-    ProviderCatalogSnapshot, ProviderDescription, ProviderDiagnosticItem,
-    ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
-    ProviderEnvVarPatch, ProviderFailure, ProviderInstanceConfig, ProviderInstanceResolver,
-    ProviderNotice, ProviderSettings, ProviderStatus, Question, QuestionAnswer,
-    ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX, SecretFieldPatch,
-    SlashCommandInfo, SlashCommandSource, SubagentItemKind, SubagentOrigin, SubagentStatus,
-    ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
-    TurnInput, TurnStatus, UpdateProviderInstanceInput, WorkspaceReference, WorkspaceReferenceKind,
-    compute_config_fingerprint, default_builtin_instances, is_valid_env_var_name,
-    is_valid_instance_id, is_valid_secret_ref, validate_provider_instance_config,
 };
 
 /// Persisted per-thread composer draft snapshot stored in SQLite (`composer_drafts`).
@@ -84,7 +67,7 @@ pub struct CreateThread {
     pub worktree_branch: Option<String>,
     #[serde(default)]
     pub worktree_strategy: Option<ThreadWorktreeStrategy>,
-    pub provider: ProviderSettings,
+    pub provider: ProviderLaunchSpec,
     #[serde(default)]
     pub instance_id: Option<String>,
     #[serde(default)]
@@ -139,7 +122,7 @@ pub struct Thread {
     #[serde(default)]
     pub worktree_branch: Option<String>,
     pub execution_root_available: bool,
-    pub provider: ProviderSettings,
+    pub provider: ProviderLaunchSpec,
     pub instance_id: String,
     pub instance_display_name: Option<String>,
     pub instance_accent_color: Option<ProviderAccentColor>,
@@ -154,8 +137,6 @@ pub struct Thread {
     pub forked_from_turn_id: Option<Uuid>,
     #[serde(default)]
     pub forked_from_turn_ordinal: Option<u32>,
-    #[serde(default)]
-    pub imported_from_native: bool,
     #[serde(default)]
     pub import_source_provider: Option<String>,
     #[serde(default)]
@@ -668,7 +649,7 @@ pub enum ThreadChange {
         pending: bool,
     },
     ProviderBindingUpdated {
-        provider: ProviderSettings,
+        provider: ProviderLaunchSpec,
         instance_id: String,
         instance_display_name: Option<String>,
         instance_accent_color: Option<ProviderAccentColor>,

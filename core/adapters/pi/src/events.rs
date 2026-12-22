@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 use pamu_adapter_support::{
     attachments::prepare_prompt_attachments,
     failure::build_provider_failure,
-    tools::{classify_tool_kind, compact_title, extract_command_from_input, format_json_payload},
+    tools::{compact_title, extract_command_from_input, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
     ContextUsage, ProviderEvent, ProviderFailure, SubagentLifecycleUpdate, SubagentStatus,
-    ToolCallStatus, ToolKind, TurnInput,
+    ToolCallStatus, ToolKind, TurnInput, classify_tool_kind,
 };
 
 use crate::{PI_MAX_INLINE_IMAGE_BYTES, PI_MAX_INLINE_TOTAL_BYTES};
@@ -107,10 +107,7 @@ pub(crate) fn extract_incremental_output(
         return None;
     }
     let delta_bytes = total_bytes - prev;
-    let mut start = tail.len().saturating_sub(delta_bytes);
-    while start < tail.len() && !text.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = text.ceil_char_boundary(tail.len().saturating_sub(delta_bytes));
     let chunk = &text[start..];
     (!chunk.is_empty()).then(|| chunk.to_string())
 }

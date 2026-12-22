@@ -3,16 +3,16 @@
 //! while symlinking/junctioning shared state directories from the base home (`homePath` or `~/.codex`).
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
 
-use pamu_adapter_support::process;
+use pamu_platform::{paths::user_home_dir, process};
 use pamu_provider_api::{
-    HydratedExternalMcpTransport, ModelInfo, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
-    ProviderDriverConfig, ProviderNotice, ProviderSettings, ResolvedExternalMcpServer,
-    WorkspaceSessionTrustPolicy,
+    HydratedExternalMcpTransport, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
+    ProviderDriverConfig, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
+    ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
 };
 
 /// Lightweight metadata fingerprint for a Codex `auth.json` file used to detect login/logout changes.
@@ -23,12 +23,34 @@ pub struct AuthFileFingerprint {
     pub modified_nanos: Option<u128>,
 }
 
-/// Resolves the effective `auth.json` path for a Codex instance (`shadowHomePath` > `homePath` > `~/.codex`).
-pub fn resolve_codex_auth_file_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    let dir = configured_shadow_home_path(settings)
-        .or_else(|| configured_home_path(settings))
+/// Resolves the effective `auth.json` path for a Codex instance
+/// (`shadowHomePath` > `homePath` > instance env `CODEX_HOME` > process env `CODEX_HOME` > `~/.codex`).
+pub fn resolve_codex_auth_file_path(
+    spec: &ProviderLaunchSpec,
+    instance_env: &[(String, String)],
+) -> Option<PathBuf> {
+    let dir = configured_shadow_home_path(spec)
+        .or_else(|| configured_home_path(spec))
+        .or_else(|| configured_env_codex_home(instance_env))
+        .or_else(process_env_codex_home)
         .or_else(default_user_codex_home)?;
     Some(dir.join("auth.json"))
+}
+
+/// Extracts a non-empty `CODEX_HOME` override from an instance's environment entries.
+fn configured_env_codex_home(entries: &[(String, String)]) -> Option<PathBuf> {
+    entries
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case("CODEX_HOME"))
+        .and_then(|(_, value)| process::sanitize_configured_path(Some(Path::new(value))))
+}
+
+/// Extracts a non-empty `CODEX_HOME` override from the current process environment.
+fn process_env_codex_home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .and_then(|path| process::sanitize_configured_path(Some(&path)))
 }
 
 /// Computes a metadata-only fingerprint of `auth_path` (existence, byte size, and mtime nanos) without reading secrets.
@@ -79,20 +101,20 @@ pub(crate) struct ResolvedCodexHome {
 }
 
 /// Returns the configured Codex CLI binary path override from typed config or fallback `executable_path`.
-pub(crate) fn configured_binary_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    match &settings.driver_config {
+pub(crate) fn configured_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => cfg
             .binary_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
         _ => None,
     }
-    .or_else(|| process::sanitize_configured_path(settings.executable_path.as_deref()))
+    .or_else(|| process::sanitize_configured_path(spec.executable_path.as_deref()))
 }
 
 /// Returns the configured Codex `home_path`, if any.
-pub(crate) fn configured_home_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    match &settings.driver_config {
+pub(crate) fn configured_home_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => cfg
             .home_path
             .as_deref()
@@ -102,8 +124,8 @@ pub(crate) fn configured_home_path(settings: &ProviderSettings) -> Option<PathBu
 }
 
 /// Returns the configured Codex `shadow_home_path`, if any.
-pub(crate) fn configured_shadow_home_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    match &settings.driver_config {
+pub(crate) fn configured_shadow_home_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => cfg
             .shadow_home_path
             .as_deref()
@@ -113,38 +135,26 @@ pub(crate) fn configured_shadow_home_path(settings: &ProviderSettings) -> Option
 }
 
 /// Returns user-configured custom model identifiers on this Codex instance.
-pub(crate) fn custom_models(settings: &ProviderSettings) -> &[String] {
-    match &settings.driver_config {
+pub(crate) fn custom_models(spec: &ProviderLaunchSpec) -> &[String] {
+    match &spec.driver_config {
         Some(ProviderDriverConfig::Codex(cfg)) => &cfg.custom_models,
         _ => &[],
     }
 }
 
-/// Returns the user's default `~/.codex` directory based on `USERPROFILE` (Windows) or `HOME` (Unix).
+/// Returns the user's default `~/.codex` directory via the shared platform home resolver.
 fn default_user_codex_home() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        env::var_os("USERPROFILE")
-    } else {
-        env::var_os("HOME")
-    }?;
-    let path = PathBuf::from(home).join(".codex");
+    let path = user_home_dir()?.join(".codex");
     path.is_absolute().then_some(path)
 }
 
 /// Returns a deterministic native session store identity key for a Codex instance.
 /// Instances sharing the same base `homePath` (even with distinct `shadowHomePath` accounts)
 /// share the linked `sessions/` store and therefore yield the same continuation identity.
-pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
-    let base = configured_home_path(settings)
-        .or_else(|| {
-            settings
-                .runtime
-                .environment
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case("CODEX_HOME"))
-                .map(|(_, value)| PathBuf::from(value))
-                .filter(|path| !path.as_os_str().is_empty())
-        })
+pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
+    let base = configured_home_path(&launch.spec)
+        .or_else(|| configured_env_codex_home(&launch.runtime.environment))
+        .or_else(process_env_codex_home)
         .or_else(default_user_codex_home);
     match base {
         Some(path) => {
@@ -156,9 +166,9 @@ pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
 }
 
 /// Prepares the effective `CODEX_HOME` directory and shadow-home directory links for an instance.
-pub(crate) fn prepare_codex_home(settings: &ProviderSettings) -> ResolvedCodexHome {
-    let explicit_home = configured_home_path(settings);
-    let shadow_home = configured_shadow_home_path(settings);
+pub(crate) fn prepare_codex_home(spec: &ProviderLaunchSpec) -> ResolvedCodexHome {
+    let explicit_home = configured_home_path(spec);
+    let shadow_home = configured_shadow_home_path(spec);
 
     if let Some(shadow) = shadow_home {
         let mut resolved = ResolvedCodexHome {
@@ -326,16 +336,15 @@ fn append_codex_mcp_server_args(
         HydratedExternalMcpTransport::Stdio { .. } => {
             append_codex_stdio_mcp_args(&key, server, launch, forwarded_env_bindings)
         }
-        HydratedExternalMcpTransport::StreamableHttp {
-            url,
-            headers,
-            bearer_token,
-        }
-        | HydratedExternalMcpTransport::Sse {
-            url,
-            headers,
-            bearer_token,
-        } => append_codex_remote_mcp_args(idx, &key, url, headers, bearer_token.as_deref(), launch),
+        HydratedExternalMcpTransport::StreamableHttp(remote)
+        | HydratedExternalMcpTransport::Sse(remote) => append_codex_remote_mcp_args(
+            idx,
+            &key,
+            &remote.url,
+            &remote.headers,
+            remote.bearer_token.as_deref(),
+            launch,
+        ),
     }
 }
 
@@ -449,7 +458,8 @@ fn append_codex_remote_mcp_args(
     launch
         .args
         .push(format!("mcp_servers.{key}.url={quoted_url}"));
-    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+    let token = bearer_token.filter(|t| !t.is_empty());
+    if let Some(token) = token {
         let env_var = format!("PAMU_MCP_BEARER_{idx}");
         launch.env.push((env_var.clone(), token.to_string()));
         let quoted_var = format_toml_string(&env_var);
@@ -459,6 +469,9 @@ fn append_codex_remote_mcp_args(
         ));
     }
     for (h_idx, (header_name, header_val)) in headers.iter().enumerate() {
+        if token.is_some() && header_name.eq_ignore_ascii_case("authorization") {
+            continue;
+        }
         let header_key = format_toml_key(header_name);
         let env_var = format!("PAMU_MCP_HEADER_{idx}_{h_idx}");
         launch.env.push((env_var.clone(), header_val.clone()));
@@ -498,37 +511,14 @@ fn format_toml_key(raw: &str) -> String {
 /// Applies custom instance environment variables and resolved `CODEX_HOME` onto `command`.
 pub(crate) fn apply_codex_env(
     command: &mut tokio::process::Command,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     home: &ResolvedCodexHome,
 ) {
-    for (key, value) in &settings.runtime.environment {
+    for (key, value) in &launch.runtime.environment {
         command.env(key, value);
     }
     if let Some(codex_home) = &home.codex_home {
         command.env("CODEX_HOME", codex_home);
-    }
-}
-
-/// Appends user-configured `custom_models` onto discovered catalog models without duplicates.
-pub(crate) fn merge_custom_models(models: &mut Vec<ModelInfo>, custom: &[String]) {
-    for raw in custom {
-        let id = raw.trim();
-        if id.is_empty()
-            || models
-                .iter()
-                .any(|existing| existing.id.eq_ignore_ascii_case(id))
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: None,
-            supports_vision: false,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
     }
 }
 
@@ -584,6 +574,6 @@ fn create_dir_link(link: &Path, target: &Path) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        pamu_adapter_support::process::create_windows_junction(link, target)
+        process::create_windows_junction(link, target)
     }
 }

@@ -7,17 +7,6 @@ use pamu_provider_api::{ExternalMcpServerConfig, ExternalMcpTransportKind};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Trait allowing an external MCP router to report live upstream server count and in-flight tool calls to `RuntimeExitSummary`.
-pub trait ExternalMcpExitSummaryProvider: Send + Sync {
-    /// Returns the number of currently active upstream external MCP servers (for the exit barrier).
-    fn active_mcp_servers(&self) -> usize;
-
-    /// Returns currently in-flight external MCP tool calls blocking silent desktop exit.
-    fn active_mcp_tool_calls(&self) -> Vec<crate::model::ActiveMcpToolCallSummary> {
-        Vec::new()
-    }
-}
-
 /// Kind of workspace-declared extension tracked in `workspace_extension_trust` and overrides.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize, specta::Type,

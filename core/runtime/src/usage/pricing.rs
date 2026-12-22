@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use pamu_platform::fs_atomic::write_bytes_atomic;
 use pamu_provider_api::{
     CostConfidence, DEFAULT_PRICING_CATALOG_URL, PRICING_CATALOG_MAX_BYTES,
     PRICING_CATALOG_TTL_SECS, PRICING_CATALOG_URL_ENV_VAR, PRICING_FETCH_TIMEOUT_SECS,
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::models_dev_parser::parse_models_dev_pricing_json;
 use crate::{
-    support::{fs_atomic::write_bytes_atomic, time::now_epoch_millis},
+    support::time::now_epoch_millis,
     usage::{PricingResolver, PricingSyncStatus, ResolvedRecordCost, UsageTokenBuckets},
 };
 
@@ -359,7 +360,7 @@ async fn fetch_and_parse_catalog(
     timeout: Duration,
 ) -> Result<HashMap<String, ModelPricingEntry>, String> {
     let body = tokio::time::timeout(timeout, async {
-        let client = pamu_adapter_support::http::shared_http_client();
+        let client = pamu_platform::http::shared_http_client();
         let mut response = client
             .get(url)
             .timeout(timeout)
@@ -403,7 +404,9 @@ async fn fetch_and_parse_catalog(
         )
     })??;
 
-    parse_models_dev_pricing_json(&body)
+    tokio::task::spawn_blocking(move || parse_models_dev_pricing_json(&body))
+        .await
+        .map_err(|e| format!("Pricing catalog parse task failed: {e}"))?
 }
 
 /// Looks up `model_id` in the normalized catalog with provider prefix and date-suffix fallbacks.

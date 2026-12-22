@@ -47,16 +47,18 @@ pub(crate) fn build_claude_mcp_servers_value(
                 }
                 Value::Object(obj)
             }
-            HydratedExternalMcpTransport::StreamableHttp {
-                url,
-                headers,
-                bearer_token,
-            } => build_claude_remote_entry("http", url, headers, bearer_token.as_deref()),
-            HydratedExternalMcpTransport::Sse {
-                url,
-                headers,
-                bearer_token,
-            } => build_claude_remote_entry("sse", url, headers, bearer_token.as_deref()),
+            HydratedExternalMcpTransport::StreamableHttp(remote) => build_claude_remote_entry(
+                "http",
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
+            ),
+            HydratedExternalMcpTransport::Sse(remote) => build_claude_remote_entry(
+                "sse",
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
+            ),
         };
         map.insert(server.name.clone(), entry);
     }
@@ -73,11 +75,13 @@ fn build_claude_remote_entry(
     let mut obj = Map::new();
     obj.insert("type".into(), json!(kind));
     obj.insert("url".into(), json!(url));
+    let token = bearer_token.filter(|t| !t.is_empty());
     let mut header_map: Map<String, Value> = headers
         .iter()
+        .filter(|(k, _)| !(token.is_some() && k.eq_ignore_ascii_case("authorization")))
         .map(|(k, v)| (k.clone(), Value::String(v.clone())))
         .collect();
-    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+    if let Some(token) = token {
         header_map.insert(
             "Authorization".into(),
             Value::String(format!("Bearer {token}")),

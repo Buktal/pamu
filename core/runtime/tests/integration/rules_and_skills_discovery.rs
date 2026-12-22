@@ -13,18 +13,18 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS,
-    MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS,
+    MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS, MAX_WORKSPACE_PROJECT_RULES,
+    MAX_WORKSPACE_SKILLS,
     extensions::{
         GetWorkspaceExtensionsRequest, ProjectRuleEffectiveness, ProjectRuleScope, SkillScope,
         discover_project_rules, discover_skills,
     },
-    model::{CreateThread, ProviderSettings},
+    model::CreateThread,
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
-    ProviderSession, ProviderStatus, SessionContext, SlashCommandInfo, SlashCommandSource,
-    TurnInput,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, SlashCommandInfo,
+    SlashCommandSource, TurnInput,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -84,7 +84,10 @@ impl ProviderAdapter for PromptCaptureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::Available {
                 version: "1.0.0".into(),
@@ -100,7 +103,10 @@ impl ProviderAdapter for PromptCaptureAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let captured = Arc::clone(&self.captured_prompts);
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
@@ -492,7 +498,10 @@ async fn sending_turn_never_concatenates_project_rule_text_into_prompt() {
     let adapter = Arc::new(PromptCaptureAdapter {
         captured_prompts: Arc::clone(&captured),
     });
-    let runtime = AgentRuntime::open(&db_path, [adapter as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
     let ws = runtime.register_workspace(repo.clone()).await.unwrap();
 
     // Confirm discovery sees the rule files.
@@ -514,7 +523,7 @@ async fn sending_turn_never_concatenates_project_rule_text_into_prompt() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,

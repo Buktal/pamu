@@ -16,19 +16,17 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnItem, TurnStatus,
-    },
+    model::{CreateThread, TurnItem},
     session_ops::{
         CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffStatus,
         ContextHandoffStrategy, ProviderSwitchPreviewRequest,
     },
 };
 use pamu_provider_api::{
-    CompactionTrigger, ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture,
-    ProviderInstanceResolver, ProviderSession, ResolvedProviderInstance, SessionContext,
-    ToolCallStatus, ToolKind, TurnInput,
+    CompactionTrigger, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+    ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance, SessionContext,
+    ToolCallStatus, ToolKind, TurnInput, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -106,7 +104,10 @@ impl ProviderAdapter for SwitchMockAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -119,14 +120,20 @@ impl ProviderAdapter for SwitchMockAdapter {
         })
     }
 
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
+    fn continuation_identity(
+        &self,
+        settings: &pamu_provider_api::ResolvedProviderLaunch,
+    ) -> Option<String> {
         if let Some(key) = &self.continuation_key {
             return Some(key.clone());
         }
         Some(format!("{}:{}", self.id, settings.effective_instance_id()))
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let id = self.id;
         let hold_turn = self.hold_turn.clone();
         let next_session_seq = self.next_session_seq.clone();
@@ -261,7 +268,7 @@ impl DynamicResolver {
 
     /// Registers an enabled provider instance mapping `instance_id -> provider`.
     fn add(&self, instance_id: &str, provider: &str, display_name: &str) {
-        let mut settings = ProviderSettings::new(provider);
+        let mut settings = ProviderLaunchSpec::new(provider);
         settings.instance_id = Some(instance_id.to_string());
         self.instances.write().unwrap().insert(
             instance_id.to_string(),
@@ -270,8 +277,8 @@ impl DynamicResolver {
                 display_name: display_name.to_string(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings,
+                sanitized_spec: settings.clone(),
+                runtime_launch: pamu_provider_api::ResolvedProviderLaunch::from_spec(settings),
             },
         );
     }
@@ -283,13 +290,20 @@ impl DynamicResolver {
 }
 
 impl ProviderInstanceResolver for DynamicResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
         self.instances
             .read()
             .unwrap()
             .get(instance_id)
             .cloned()
-            .ok_or_else(|| format!("missing instance {instance_id}"))
+            .ok_or_else(|| {
+                pamu_provider_api::InstanceResolveError::NotFound(format!(
+                    "missing instance {instance_id}"
+                ))
+            })
     }
 
     fn exists(&self, instance_id: &str) -> bool {
@@ -348,17 +362,18 @@ async fn same_continuation_identity_reuses_session_without_handoff() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("claude-b", "claude", "Claude B");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [claude.clone() as Arc<dyn ProviderAdapter>],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-a".into()),
             worktree_path: None,
             worktree_branch: None,
@@ -435,20 +450,21 @@ async fn cross_provider_full_summary_inline_handoff_and_fresh_return_binding() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-a".into()),
             worktree_path: None,
             worktree_branch: None,
@@ -601,20 +617,21 @@ async fn fresh_start_active_turn_guard_and_zombie_rescue() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver.clone(),
     )
+    .instance_resolver(resolver.clone())
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-a".into()),
             worktree_path: None,
             worktree_branch: None,
@@ -736,20 +753,21 @@ async fn deterministic_handoff_enforces_64kib_6kib_512b_and_anchoring() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-a".into()),
             worktree_path: None,
             worktree_branch: None,
@@ -824,20 +842,21 @@ async fn cross_provider_handoff_survives_restart_and_prepends_on_first_turn() {
     let thread_id;
     let handoff_id;
     {
-        let runtime = AgentRuntime::open_with_resolver(
+        let runtime = pamu_agent_runtime::RuntimeBuilder::new(
             &db_path,
             [
                 claude.clone() as Arc<dyn ProviderAdapter>,
                 opencode.clone() as Arc<dyn ProviderAdapter>,
             ],
-            resolver.clone(),
         )
+        .instance_resolver(resolver.clone())
+        .build()
         .unwrap();
 
         let thread = runtime
             .create_thread(CreateThread {
                 workspace: ws.clone(),
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: Some("claude-a".into()),
                 worktree_path: None,
                 worktree_branch: None,
@@ -870,14 +889,15 @@ async fn cross_provider_handoff_survives_restart_and_prepends_on_first_turn() {
     }
 
     // Reopen runtime cold from SQLite; first OpenCode turn must hydrate and deliver the pending handoff.
-    let reopened = AgentRuntime::open_with_resolver(
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
     run_turn(&reopened, thread_id, "After restart prompt").await;
     reopened.shutdown().await;
@@ -913,20 +933,21 @@ async fn first_dispatch_failure_before_bind_restages_pending_handoff_for_retry()
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-a".into()),
             worktree_path: None,
             worktree_branch: None,
@@ -1012,20 +1033,21 @@ async fn subsequent_switch_supersedes_unconsumed_pending_handoff_to_failed() {
     resolver.add("opencode-a", "opencode", "OpenCode A");
     resolver.add("claude-b", "claude", "Claude B");
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-a".into()),
             worktree_path: None,
             worktree_branch: None,
@@ -1119,20 +1141,21 @@ async fn commit_provider_switch_rolls_back_binding_when_handoff_insert_fails() {
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-a".into()),
             worktree_path: None,
             worktree_branch: None,

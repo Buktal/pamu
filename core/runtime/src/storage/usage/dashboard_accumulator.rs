@@ -18,28 +18,21 @@ use crate::{
 /// Sentinel label rendered when a usage record lacks an observed `model_id`.
 const UNKNOWN_MODEL_LABEL: &str = "unknown";
 
-/// Intermediate accumulator for a daily or heatmap bucket.
+/// Shared intermediate accumulator for daily, heatmap, provider, and model usage buckets.
 #[derive(Default)]
-struct DayAccum {
+struct UsageBucketAccum {
     turns: u64,
     tokens: UsageTokenBuckets,
     cost: UsageCostSummary,
 }
 
-/// Intermediate accumulator for one provider (and optional instance) breakdown row.
-#[derive(Default)]
-struct ProviderAccum {
-    turns: u64,
-    tokens: UsageTokenBuckets,
-    cost: UsageCostSummary,
-}
-
-/// Intermediate accumulator for one `(provider, model_id)` breakdown row.
-#[derive(Default)]
-struct ModelAccum {
-    turns: u64,
-    tokens: UsageTokenBuckets,
-    cost: UsageCostSummary,
+impl UsageBucketAccum {
+    /// Accumulates turns, token buckets, and cost totals from one normalized usage fact.
+    fn add_fact(&mut self, fact: &UniformFact<'_>) {
+        self.turns = self.turns.saturating_add(fact.turns);
+        self.tokens.add_assign(&fact.tokens);
+        self.cost.merge_summary(&fact.cost);
+    }
 }
 
 /// Grouping key for per-thread usage ranking (preserving deleted Pamu threads via snapshots).
@@ -77,10 +70,10 @@ pub(super) struct DashboardAccumulator {
     active_days: BTreeSet<String>,
     active_providers: BTreeSet<String>,
     active_models: BTreeSet<(String, String)>,
-    daily: BTreeMap<String, DayAccum>,
-    heatmap: BTreeMap<String, DayAccum>,
-    providers: BTreeMap<(String, Option<String>), ProviderAccum>,
-    models: BTreeMap<(String, String), ModelAccum>,
+    daily: BTreeMap<String, UsageBucketAccum>,
+    heatmap: BTreeMap<String, UsageBucketAccum>,
+    providers: BTreeMap<(String, Option<String>), UsageBucketAccum>,
+    models: BTreeMap<(String, String), UsageBucketAccum>,
     threads: HashMap<ThreadGroupKey, ThreadAccum>,
 }
 
@@ -145,10 +138,10 @@ impl DashboardAccumulator {
         heatmap_end: &str,
     ) {
         if fact.date_local >= heatmap_start && fact.date_local <= heatmap_end {
-            let hm = self.heatmap.entry(fact.date_local.to_string()).or_default();
-            hm.turns = hm.turns.saturating_add(fact.turns);
-            hm.tokens.add_assign(&fact.tokens);
-            hm.cost.merge_summary(&fact.cost);
+            self.heatmap
+                .entry(fact.date_local.to_string())
+                .or_default()
+                .add_fact(fact);
         }
     }
 
@@ -188,29 +181,21 @@ impl DashboardAccumulator {
                 .insert((fact.provider.to_string(), model_label.to_string()));
         }
 
-        let daily = self.daily.entry(fact.date_local.to_string()).or_default();
-        daily.turns = daily.turns.saturating_add(fact.turns);
-        daily.tokens.add_assign(&fact.tokens);
-        daily.cost.merge_summary(&fact.cost);
-
-        let prov = self
-            .providers
+        self.daily
+            .entry(fact.date_local.to_string())
+            .or_default()
+            .add_fact(fact);
+        self.providers
             .entry((
                 fact.provider.to_string(),
                 fact.instance_id.map(str::to_string),
             ))
-            .or_default();
-        prov.turns = prov.turns.saturating_add(fact.turns);
-        prov.tokens.add_assign(&fact.tokens);
-        prov.cost.merge_summary(&fact.cost);
-
-        let model = self
-            .models
+            .or_default()
+            .add_fact(fact);
+        self.models
             .entry((fact.provider.to_string(), model_label.to_string()))
-            .or_default();
-        model.turns = model.turns.saturating_add(fact.turns);
-        model.tokens.add_assign(&fact.tokens);
-        model.cost.merge_summary(&fact.cost);
+            .or_default()
+            .add_fact(fact);
     }
 
     /// Accumulates one raw usage row into the per-thread breakdown map when in range.
@@ -250,7 +235,7 @@ impl DashboardAccumulator {
 
     /// Sorts accumulated provider rows by descending total tokens.
     fn build_providers(
-        providers: BTreeMap<(String, Option<String>), ProviderAccum>,
+        providers: BTreeMap<(String, Option<String>), UsageBucketAccum>,
     ) -> Vec<UsageProviderBreakdown> {
         let mut out: Vec<UsageProviderBreakdown> = providers
             .into_iter()
@@ -277,7 +262,7 @@ impl DashboardAccumulator {
 
     /// Sorts accumulated model rows by descending total tokens and computes share ratios.
     fn build_models(
-        models: BTreeMap<(String, String), ModelAccum>,
+        models: BTreeMap<(String, String), UsageBucketAccum>,
         total_tokens: u64,
     ) -> Vec<UsageModelBreakdown> {
         let total_f64 = total_tokens as f64;

@@ -5,7 +5,7 @@
 
 import type {
   PermissionMode,
-  ProviderSettings,
+  ProviderLaunchSpec,
   Workspace,
 } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
@@ -313,7 +313,7 @@ function useHomeExecutionPresets(params: {
     selectedPermissionMode,
   });
 
-  const activeProviderSettings = useMemo<ProviderSettings>(
+  const activeProviderSettings = useMemo<ProviderLaunchSpec>(
     () => buildInstanceProviderSettings(resolvedActiveInstance.instance),
     [resolvedActiveInstance.instance],
   );

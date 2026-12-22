@@ -4,13 +4,14 @@
 #![allow(clippy::too_many_lines)]
 
 use pamu_provider_api::{
-    ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig, ExternalMcpResolveError,
+    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
+    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    redaction::{UrlRedactionPolicy, redact_url},
 };
 
 use super::{
-    compute_declaration_digest, is_valid_declaration_digest, redact_declaration_url,
-    scrub_text_with_external_mcp_resolver,
+    compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };
 
 /// Host-independent in-memory `ExternalMcpResolver` test double verifying runtime decoupling.
@@ -36,11 +37,13 @@ impl ExternalMcpResolver for StubExternalMcpResolver {
             id: self.config.id.clone(),
             name: self.config.name.clone(),
             enabled: self.config.enabled,
-            transport: HydratedExternalMcpTransport::StreamableHttp {
-                url: "https://mcp.example.com/v1".into(),
-                headers: vec![("X-Custom-Key".into(), self.header_secret.clone())],
-                bearer_token: Some(self.bearer_secret.clone()),
-            },
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: "https://mcp.example.com/v1".into(),
+                    headers: vec![("X-Custom-Key".into(), self.header_secret.clone())],
+                    bearer_token: Some(self.bearer_secret.clone()),
+                },
+            ),
             secret_values: vec![self.bearer_secret.clone(), self.header_secret.clone()],
         })
     }
@@ -68,25 +71,38 @@ fn declaration_digest_is_deterministic_and_detects_single_byte_change() {
 #[test]
 fn redacts_userinfo_query_and_fragment_from_declaration_urls() {
     assert_eq!(
-        redact_declaration_url(
-            "https://alice:top-secret-pw@mcp.example.com:8443/v1/sse?api_key=abc&token=xyz#frag"
+        redact_url(
+            "https://alice:top-secret-pw@mcp.example.com:8443/v1/sse?api_key=abc&token=xyz#frag",
+            UrlRedactionPolicy::ExtensionDeclaration,
         ),
         "https://mcp.example.com:8443/v1/sse"
     );
     assert_eq!(
-        redact_declaration_url("http://127.0.0.1:4100/mcp"),
+        redact_url(
+            "http://127.0.0.1:4100/mcp",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "http://127.0.0.1:4100/mcp"
     );
     assert_eq!(
-        redact_declaration_url("https://user:pass@${env:HOST}/mcp?token=1#frag"),
+        redact_url(
+            "https://user:pass@${env:HOST}/mcp?token=1#frag",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/mcp"
     );
     assert_eq!(
-        redact_declaration_url("https://a@b:p@ss@${env:HOST}/v1"),
+        redact_url(
+            "https://a@b:p@ss@${env:HOST}/v1",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/v1"
     );
     assert_eq!(
-        redact_declaration_url("https://${env:HOST}/user@org/mcp"),
+        redact_url(
+            "https://${env:HOST}/user@org/mcp",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/user@org/mcp"
     );
 }
@@ -99,13 +115,15 @@ fn external_mcp_resolver_hydrates_in_memory_and_feeds_global_redaction() {
             id: "corp-mcp".into(),
             name: "Corp MCP".into(),
             enabled: true,
-            transport: ExternalMcpTransportConfig::StreamableHttp {
-                url: "https://mcp.example.com/v1".into(),
-                headers: vec![],
-                auth: ExternalMcpAuthConfig::Bearer {
-                    token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
+            transport: ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: "https://mcp.example.com/v1".into(),
+                    headers: vec![],
+                    auth: ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
+                    },
                 },
-            },
+            ),
         },
         bearer_secret: "opaque-mcp-bearer-99112233".into(),
         header_secret: "opaque-mcp-header-44556677".into(),
@@ -274,11 +292,13 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         id: "r1".into(),
         name: "remote".into(),
         enabled: true,
-        transport: HydratedExternalMcpTransport::StreamableHttp {
-            url: "https://api.example.com/mcp?path=${env:PATH}".into(),
-            headers: vec![],
-            bearer_token: None,
-        },
+        transport: HydratedExternalMcpTransport::StreamableHttp(
+            HydratedExternalMcpRemoteTransport {
+                url: "https://api.example.com/mcp?path=${env:PATH}".into(),
+                headers: vec![],
+                bearer_token: None,
+            },
+        ),
         secret_values: vec![],
     };
     let expanded_remote = super::mcp_router::probe::expand_resolved_server(&remote).unwrap();
@@ -349,11 +369,13 @@ mod legacy_sse_and_cache_tests {
                 id: server_id.to_string(),
                 name: format!("Mock {server_id}"),
                 enabled: true,
-                transport: HydratedExternalMcpTransport::Sse {
-                    url,
-                    headers: Vec::new(),
-                    bearer_token: None,
-                },
+                transport: HydratedExternalMcpTransport::Sse(
+                    pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                        url,
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                ),
                 secret_values: Vec::new(),
             })
         }
@@ -640,10 +662,10 @@ mod legacy_sse_and_cache_tests {
     /// Verifies timed-out stdio MCP probes reap both direct child and spawned grandchildren via process tree.
     #[tokio::test]
     async fn probe_stdio_timeout_reaps_child_and_grandchild_tree() {
-        let Ok(node) = pamu_adapter_support::process::resolve_executable(
+        let Ok(node) = pamu_platform::process::resolve_executable(
             "node",
             None,
-            pamu_adapter_support::process::native_entry,
+            pamu_platform::process::native_entry,
         ) else {
             return;
         };
@@ -709,8 +731,8 @@ setTimeout(() => process.exit(0), 15000);
             .trim()
             .parse()
             .unwrap();
-        let owned_child_while_live = pamu_adapter_support::process::is_pamu_owned_pid(child_pid);
-        let owned_grand_while_live = pamu_adapter_support::process::is_pamu_owned_pid(grand_pid);
+        let owned_child_while_live = pamu_platform::process::is_pamu_owned_pid(child_pid);
+        let owned_grand_while_live = pamu_platform::process::is_pamu_owned_pid(grand_pid);
 
         let err = probe_handle.await.unwrap().unwrap_err();
         assert_eq!(err.kind, McpFailureKind::Timeout);
@@ -724,18 +746,18 @@ setTimeout(() => process.exit(0), 15000);
         );
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-        while (pamu_adapter_support::process::is_process_alive(child_pid)
-            || pamu_adapter_support::process::is_process_alive(grand_pid))
+        while (pamu_platform::process::is_process_alive(child_pid)
+            || pamu_platform::process::is_process_alive(grand_pid))
             && tokio::time::Instant::now() < deadline
         {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert!(
-            !pamu_adapter_support::process::is_process_alive(child_pid),
+            !pamu_platform::process::is_process_alive(child_pid),
             "stdio child {child_pid} must be terminated on timeout"
         );
         assert!(
-            !pamu_adapter_support::process::is_process_alive(grand_pid),
+            !pamu_platform::process::is_process_alive(grand_pid),
             "stdio grandchild {grand_pid} must be terminated on timeout"
         );
     }

@@ -475,8 +475,8 @@ mod service_tests {
 
     use pamu_provider_api::{
         PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-        ProviderStatus, SessionContext, TurnStatus,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
     };
     use tokio::sync::{broadcast, mpsc, oneshot};
     use uuid::Uuid;
@@ -541,7 +541,7 @@ mod service_tests {
             }
         }
 
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -557,7 +557,7 @@ mod service_tests {
         fn connect(
             &self,
             context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let actions = Arc::clone(&self.actions);
             let workspace = context.workspace;
             Box::pin(async move {
@@ -612,15 +612,13 @@ mod service_tests {
         provider: Arc<ScriptedCheckpointProvider>,
         checkpoint: CheckpointPolicy,
     ) -> RuntimeServices {
-        RuntimeServices::open_with_options(
-            db_path,
-            [provider as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions {
+        crate::RuntimeBuilder::new(db_path, [provider as Arc<dyn ProviderAdapter>])
+            .services_options(RuntimeServicesOptions {
                 checkpoint,
                 ..RuntimeServicesOptions::default()
-            },
-        )
-        .unwrap()
+            })
+            .build_services()
+            .unwrap()
     }
 
     /// Creates a thread bound to `workspace` with `permission_mode`.
@@ -629,9 +627,9 @@ mod service_tests {
         workspace: &Path,
         permission_mode: PermissionMode,
     ) -> Uuid {
-        let settings = ProviderSettings {
+        let settings = ProviderLaunchSpec {
             provider: "checkpoint-fixture".into(),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
         services
             .runtime

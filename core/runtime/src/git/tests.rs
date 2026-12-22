@@ -7,16 +7,13 @@ mod service {
 
     use pamu_provider_api::{
         PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-        ProviderStatus, SessionContext,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
     };
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
-    use crate::{
-        RuntimeServices, RuntimeServicesOptions,
-        model::{CreateThread, TurnStatus},
-    };
+    use crate::{RuntimeBuilder, RuntimeServicesOptions, model::CreateThread};
 
     /// Minimal test provider signaling immediately when a turn starts and finishing cleanly.
     struct NotifyStartAdapter {
@@ -46,7 +43,7 @@ mod service {
         }
 
         /// Reports the fixture provider as authenticated and available.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -63,7 +60,7 @@ mod service {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let started_tx = self.started_tx.clone();
             Box::pin(async move {
                 let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
@@ -119,11 +116,12 @@ mod service {
         init_temp_repo(repo_dir.path());
 
         let (adapter, mut started_rx) = NotifyStartAdapter::new();
-        let services = RuntimeServices::open_with_options(
-            &db_dir.path().join("agent.sqlite3"),
+        let services = RuntimeBuilder::new(
+            db_dir.path().join("agent.sqlite3"),
             vec![adapter as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .build_services()
         .unwrap();
 
         let lib_ws = services
@@ -138,7 +136,7 @@ mod service {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("transient-lease-fixture"),
+                provider: ProviderLaunchSpec::new("transient-lease-fixture"),
                 instance_id: None,
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,
@@ -751,12 +749,10 @@ mod remote_push_tests {
 
     /// Opens `RuntimeServices` in `dir` and registers `work` as a workspace, returning `(services, workspace_id)`.
     async fn open_services_with_workspace(dir: &Path, work: &Path) -> (RuntimeServices, Uuid) {
-        let services = RuntimeServices::open_with_options(
-            &dir.join("agent.sqlite3"),
-            [],
-            RuntimeServicesOptions::default(),
-        )
-        .unwrap();
+        let services = crate::RuntimeBuilder::new(dir.join("agent.sqlite3"), [])
+            .services_options(RuntimeServicesOptions::default())
+            .build_services()
+            .unwrap();
         let ws = services
             .runtime
             .register_workspace(work.to_path_buf())

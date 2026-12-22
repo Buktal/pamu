@@ -25,15 +25,13 @@ use pamu_agent_runtime::{
     RuntimeError, RuntimeServices, RuntimeServicesOptions, WORKSPACE_DIR_MAX_ENTRIES,
     WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
     git::{GitCommitRequest, GitDiffScope, GitUnavailableReason},
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus, WorkspaceReferenceKind,
-    },
+    model::CreateThread,
     workspace_files::WorkspaceFilePreview,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus, WorkspaceReferenceKind,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -72,7 +70,9 @@ fn open_services(
     providers: Vec<Arc<dyn ProviderAdapter>>,
     options: RuntimeServicesOptions,
 ) -> RuntimeServices {
-    RuntimeServices::open_with_options(&db_dir.join("agent.sqlite3"), providers, options)
+    pamu_agent_runtime::RuntimeBuilder::new(db_dir.join("agent.sqlite3"), providers)
+        .services_options(options)
+        .build_services()
         .expect("open test runtime services")
 }
 
@@ -146,7 +146,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -159,7 +162,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let gates = Arc::clone(&self.gates);
         let started_tx = self.started_tx.clone();
         Box::pin(async move {
@@ -1100,7 +1106,7 @@ async fn write_lease_blocks_git_writes_while_allowing_reads_and_missing_git_keep
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("git-lease-fixture"),
+            provider: ProviderLaunchSpec::new("git-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

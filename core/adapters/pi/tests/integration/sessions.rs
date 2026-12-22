@@ -5,7 +5,8 @@ use std::fs;
 
 use pamu_adapter_pi::PiAdapter;
 use pamu_provider_api::{
-    NativeSessionListRequest, ProviderAdapter, ProviderSettings, ResolvedRuntimeContext,
+    NativeSessionListRequest, ProviderAdapter, ProviderLaunchSpec, ResolvedProviderLaunch,
+    ResolvedRuntimeContext,
 };
 
 #[tokio::test]
@@ -76,8 +77,11 @@ async fn pi_scans_local_jsonl_sessions_and_extracts_active_tree_main_branch() {
     )
     .unwrap();
 
-    let settings = ProviderSettings {
-        provider: "pi".into(),
+    let settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "pi".into(),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             environment: vec![(
                 "PI_SESSION_DIR".into(),
@@ -85,7 +89,6 @@ async fn pi_scans_local_jsonl_sessions_and_extracts_active_tree_main_branch() {
             )],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
     let adapter = PiAdapter;

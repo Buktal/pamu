@@ -9,7 +9,6 @@ import {
   type SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 import { collectCatalogFromQuery, mapClaudeSlashCommands } from "./catalog";
-import { buildProviderFailure } from "./classify";
 import {
   type ClaudeCompactionSystemMessage,
   type ClaudeMessageUsageLike,
@@ -131,13 +130,13 @@ function consumeResultMessage(
   return {
     status: "failed",
     error: summary,
-    failure: buildProviderFailure({
-      code,
-      summary,
-      detail,
-      resetAtMs: turn.lastRateLimitResetAtMs,
-      retryAfterMs: turn.lastRateLimitRetryAfterMs,
-    }),
+    failure: {
+      rawErrorCode: code,
+      rawErrorMessage: summary,
+      rawErrorDetail: detail,
+      resetAtMs: turn.lastRateLimitResetAtMs ?? null,
+      retryAfterMs: turn.lastRateLimitRetryAfterMs ?? null,
+    },
   };
 }
 
@@ -154,10 +153,10 @@ function consumeMessage(
       return {
         status: "failed",
         error,
-        failure: buildProviderFailure({
-          code: "internal_error",
-          summary: error,
-        }),
+        failure: {
+          rawErrorCode: "internal_error",
+          rawErrorMessage: error,
+        },
       };
     }
     bindSession(message.session_id);
@@ -212,10 +211,10 @@ async function consume(run: QueryRun) {
   let outcome: Outcome = {
     status: "failed",
     error: closedError,
-    failure: buildProviderFailure({
-      code: "process_exited",
-      summary: closedError,
-    }),
+    failure: {
+      rawErrorCode: "process_exited",
+      rawErrorMessage: closedError,
+    },
   };
   try {
     for await (const message of run.handle) {
@@ -243,7 +242,7 @@ async function consume(run: QueryRun) {
     outcome = {
       status: "failed",
       error: message,
-      failure: buildProviderFailure({ summary: message }),
+      failure: { rawErrorMessage: message },
     };
   } finally {
     run.prompts.end();

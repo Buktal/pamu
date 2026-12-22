@@ -83,14 +83,14 @@ pub struct OutboundProxySettings {
     pub no_proxy: Option<String>,
 }
 
-impl From<OutboundProxySettings> for pamu_adapter_support::http::OutboundProxyConfig {
+impl From<OutboundProxySettings> for pamu_platform::http::OutboundProxyConfig {
     /// Converts persisted desktop proxy settings into the shared HTTP pool configuration.
     fn from(value: OutboundProxySettings) -> Self {
         Self {
             mode: match value.mode {
-                OutboundProxyMode::System => pamu_adapter_support::http::OutboundProxyMode::System,
-                OutboundProxyMode::Direct => pamu_adapter_support::http::OutboundProxyMode::Direct,
-                OutboundProxyMode::Custom => pamu_adapter_support::http::OutboundProxyMode::Custom,
+                OutboundProxyMode::System => pamu_platform::http::OutboundProxyMode::System,
+                OutboundProxyMode::Direct => pamu_platform::http::OutboundProxyMode::Direct,
+                OutboundProxyMode::Custom => pamu_platform::http::OutboundProxyMode::Custom,
             },
             custom_url: value.custom_url,
             no_proxy: value.no_proxy,
@@ -116,7 +116,7 @@ impl OutboundProxySettings {
                 .filter(|v| !v.is_empty())
                 .map(str::to_string),
         };
-        let config: pamu_adapter_support::http::OutboundProxyConfig = normalized.clone().into();
+        let config: pamu_platform::http::OutboundProxyConfig = normalized.clone().into();
         config.validate()?;
         Ok(normalized)
     }

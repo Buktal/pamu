@@ -8,12 +8,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pamu_platform::fs_atomic::rename_with_retry;
 use pamu_provider_api::{
     ProviderCapabilities, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
 };
 use uuid::Uuid;
 
-use crate::{RuntimeError, model::Turn, support::fs_atomic::rename_with_retry};
+use crate::{RuntimeError, model::Turn};
 
 use super::{
     AttachmentManager, MAX_INLINE_THUMBNAIL_BYTES, MAX_TURN_ATTACHMENTS,

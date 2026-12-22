@@ -14,7 +14,6 @@ use std::{
 
 use pamu_adapter_acp::AcpAdapter;
 use pamu_adapters::{ALL_DRIVERS, BUILTIN_DRIVERS, builtin_adapters};
-use pamu_agent_runtime::AgentRuntime;
 use pamu_provider_api::{
     ALL_DRIVER_KINDS, ProviderAccentColor, ProviderAdapter, ProviderCapabilities,
     ProviderDriverKind, default_builtin_instances,
@@ -233,7 +232,10 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
 async fn generic_acp_driver_serves_runtime_and_completes_protocol_round_trip() {
     let folder = tempfile::tempdir().unwrap();
     let assembled = builtin_adapters(PathBuf::from("claude-bridge.mjs"));
-    let runtime = AgentRuntime::open(&folder.path().join("runtime.sqlite3"), assembled).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(folder.path().join("runtime.sqlite3"), assembled)
+            .build()
+            .unwrap();
     let ids: Vec<_> = runtime
         .providers()
         .iter()

@@ -45,10 +45,12 @@ export function checkCargoGraph(packages, violations) {
       if (dep === "xtask") rec(`${pkg} -> ${dep}`);
       if (dep === "pamu-runtime-testing" && nonDev)
         rec(`${pkg} non-dev ${dep}`);
+      const isLeaf = pkg === "pamu-provider-api" || pkg === "pamu-platform";
+      const supportAllowed =
+        dep === "pamu-provider-api" || dep === "pamu-platform";
       if (
         !nonDev &&
-        (pkg === "pamu-provider-api" ||
-          (pkg === "pamu-adapter-support" && dep !== "pamu-provider-api"))
+        (isLeaf || (pkg === "pamu-adapter-support" && !supportAllowed))
       ) {
         rec(`${pkg} -> ${dep}`);
       }
@@ -65,7 +67,10 @@ export function checkCargoGraph(packages, violations) {
       if (target === pkg) rec(`cycle ${pkg} -> ${target}`);
       const bad =
         pkg === "pamu-provider-api" ||
-        (pkg === "pamu-adapter-support" && target !== "pamu-provider-api") ||
+        pkg === "pamu-platform" ||
+        (pkg === "pamu-adapter-support" &&
+          target !== "pamu-provider-api" &&
+          target !== "pamu-platform") ||
         (pkg === "pamu-agent-runtime" &&
           (/^pamu(?:-adapters)?$/.test(target) || isConcreteAdapter(target))) ||
         (isConcreteAdapter(pkg) &&

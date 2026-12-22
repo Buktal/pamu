@@ -1,7 +1,8 @@
-//! Provider adapter trait, session connection context, provider settings, capabilities,
+//! Provider adapter trait, typed `ProviderError`, session connection context, separated
+//! persisted `ProviderLaunchSpec` and in-memory `ResolvedProviderLaunch`, capabilities,
 //! model/slash-command catalog contracts, and structured availability/auth probe status types.
 
-use std::{fmt, future::Future, path::PathBuf, pin::Pin};
+use std::{future::Future, path::PathBuf, pin::Pin};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -20,38 +21,63 @@ use crate::{
 /// Boxed `Send` future returned by async `ProviderAdapter` trait methods.
 pub type ProviderFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
-/// Adapter interface describing capabilities, probing availability for instance settings,
+/// Typed failure returned by [`ProviderAdapter`] operations (`connect`, `normalize_settings`,
+/// `list_catalog`, `authenticate`), replacing untyped string errors across the adapter seam.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ProviderError {
+    #[error("此 Provider 不支持服务地址")]
+    UnsupportedServerUrl,
+    #[error("{0}")]
+    InvalidServerUrl(String),
+    #[error("{0}")]
+    InvalidConfig(String),
+    #[error("{0}")]
+    ExecutableNotFound(String),
+    #[error("{0}")]
+    AuthFailed(String),
+    #[error("{0}")]
+    ConnectionFailed(String),
+    #[error("{0}")]
+    Protocol(String),
+    #[error("{0}")]
+    UnsupportedAuthMethod(String),
+}
+
+/// Adapter interface describing capabilities, probing availability for a resolved launch,
 /// and opening or resuming a native session for a thread.
 pub trait ProviderAdapter: Send + Sync {
     /// Returns static identity, capability flags, and server-URL support for this provider.
     fn description(&self) -> ProviderDescription;
 
     /// Probes executable launchability, authentication status, and optional runtime diagnostics.
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus>;
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus>;
 
     /// Opens or resumes a native provider session for the specified thread context.
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>>;
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>>;
 
-    /// Normalizes instance settings: an empty server URL counts as unset, and providers without
-    /// server-URL support reject non-empty values. Adapters override for protocol-specific rules.
+    /// Normalizes a persisted launch spec: an empty server URL counts as unset, and providers
+    /// without server-URL support reject non-empty values. Adapters override for protocol rules.
     fn normalize_settings(
         &self,
-        mut settings: ProviderSettings,
-    ) -> Result<ProviderSettings, String> {
-        match settings.server_url.as_deref() {
+        mut spec: ProviderLaunchSpec,
+    ) -> Result<ProviderLaunchSpec, ProviderError> {
+        match spec.server_url.as_deref() {
             Some(url) if !url.trim().is_empty() => {
                 if !self.description().supports_server_url {
-                    return Err("此 Provider 不支持服务地址".into());
+                    return Err(ProviderError::UnsupportedServerUrl);
                 }
             }
-            _ => settings.server_url = None,
+            _ => spec.server_url = None,
         }
-        Ok(settings)
+        Ok(spec)
     }
 
-    /// Classifies workspace ownership on normalized settings: local directories are canonicalized
-    /// and existence-checked by the runtime, while remote directories only need to be non-empty.
-    fn workspace_binding(&self, _settings: &ProviderSettings) -> WorkspaceBinding {
+    /// Classifies workspace ownership on a normalized launch spec: local directories are
+    /// canonicalized and existence-checked by the runtime, while remote directories only need to be non-empty.
+    fn workspace_binding(&self, _spec: &ProviderLaunchSpec) -> WorkspaceBinding {
         WorkspaceBinding::Local
     }
 
@@ -59,13 +85,13 @@ pub trait ProviderAdapter: Send + Sync {
     fn list_catalog(
         &self,
         _workspace: PathBuf,
-        _settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        _launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
         Box::pin(async { Ok(ProviderCatalog::default()) })
     }
 
     /// Reads a lightweight persisted disk catalog cache without spawning external provider processes.
-    fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+    fn load_cached_catalog(&self, _launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
         None
     }
 
@@ -73,7 +99,7 @@ pub trait ProviderAdapter: Send + Sync {
     fn list_native_sessions(
         &self,
         _request: NativeSessionListRequest,
-        _settings: ProviderSettings,
+        _launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
         Box::pin(async { Err(NativeSessionOpError::Unsupported) })
     }
@@ -83,7 +109,7 @@ pub trait ProviderAdapter: Send + Sync {
         &self,
         _native_session: String,
         _workspace: Option<PathBuf>,
-        _settings: ProviderSettings,
+        _launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         Box::pin(async { Err(NativeSessionOpError::Unsupported) })
     }
@@ -92,7 +118,7 @@ pub trait ProviderAdapter: Send + Sync {
     fn fork_native_session(
         &self,
         _request: ForkNativeSessionRequest,
-        _settings: ProviderSettings,
+        _launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         Box::pin(async { Err(NativeSessionOpError::Unsupported) })
     }
@@ -102,21 +128,21 @@ pub trait ProviderAdapter: Send + Sync {
         &self,
         _native_session: String,
         _workspace: Option<PathBuf>,
-        _settings: ProviderSettings,
+        _launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
         Box::pin(async { Ok(ExternalSessionLockStatus::Free) })
     }
 
     /// Returns a deterministic native session store identity key when two instances of the same
     /// provider share an underlying native session store and can resume directly without handoff.
-    fn continuation_identity(&self, _settings: &ProviderSettings) -> Option<String> {
+    fn continuation_identity(&self, _launch: &ResolvedProviderLaunch) -> Option<String> {
         None
     }
 
     /// Reads on-demand quota windows when explicitly requested by the user (zero background polling).
     fn refresh_quota_windows(
         &self,
-        _settings: ProviderSettings,
+        _launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Option<Vec<crate::usage::QuotaWindowSlot>>> {
         Box::pin(async { None })
     }
@@ -125,9 +151,13 @@ pub trait ProviderAdapter: Send + Sync {
     fn authenticate(
         &self,
         _method_id: String,
-        _settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderAuthStatus, String>> {
-        Box::pin(async { Err("此 Provider 不支持协议内建认证".into()) })
+        _launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderAuthStatus, ProviderError>> {
+        Box::pin(async {
+            Err(ProviderError::UnsupportedAuthMethod(
+                "此 Provider 不支持协议内建认证".into(),
+            ))
+        })
     }
 }
 
@@ -149,12 +179,12 @@ pub struct WorkspaceSessionTrustPolicy {
     pub external_mcp_fingerprint: String,
 }
 
-/// Context needed to open a session: workspace, instance settings, optional native session ID,
+/// Context needed to open a session: workspace, hydrated launch parameters, optional native session ID,
 /// initial execution settings (permission mode, optional model and reasoning effort), and
 /// resolved workspace trust guard policy.
 pub struct SessionContext {
     pub workspace: PathBuf,
-    pub settings: ProviderSettings,
+    pub launch: ResolvedProviderLaunch,
     pub native_session: Option<String>,
     pub permission_mode: PermissionMode,
     pub model_id: Option<String>,
@@ -168,11 +198,11 @@ pub struct ProviderSession {
     pub events: mpsc::Receiver<ProviderEvent>,
 }
 
-/// Secret-free provider connection settings serialized across IPC and SQLite, paired with an
-/// ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
-#[derive(Clone, Default, Deserialize, Serialize, specta::Type)]
+/// Secret-free provider launch specification serialized across IPC and SQLite.
+/// Plaintext credentials and ephemeral runtime hydration context never live on this type.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct ProviderSettings {
+pub struct ProviderLaunchSpec {
     pub provider: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance_id: Option<String>,
@@ -180,15 +210,10 @@ pub struct ProviderSettings {
     pub server_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver_config: Option<ProviderDriverConfig>,
-    /// Server-side hydrated secrets, environment variables, and `data_dir`.
-    /// Never serialized to JSON, SQLite, or IPC, and redacted in `Debug`.
-    #[serde(skip)]
-    #[specta(skip)]
-    pub runtime: ResolvedRuntimeContext,
 }
 
-impl ProviderSettings {
-    /// Builds minimal provider settings targeting `provider` with no path or runtime overrides.
+impl ProviderLaunchSpec {
+    /// Builds a minimal launch spec targeting `provider` with no path or config overrides.
     pub fn new(provider: impl Into<String>) -> Self {
         Self {
             provider: provider.into(),
@@ -205,7 +230,7 @@ impl ProviderSettings {
             .unwrap_or(&self.provider)
     }
 
-    /// Returns a secret-free copy with `runtime` cleared for persistence or IPC responses.
+    /// Returns a secret-free copy with all opaque `secret_ref` handles stripped from `driver_config`.
     pub fn sanitized(&self) -> Self {
         Self {
             provider: self.provider.clone(),
@@ -216,22 +241,51 @@ impl ProviderSettings {
                 .driver_config
                 .as_ref()
                 .map(ProviderDriverConfig::without_secret_refs),
-            runtime: ResolvedRuntimeContext::default(),
         }
+    }
+
+    /// Pairs this spec with hydrated server-side `runtime` context into an in-memory launch.
+    pub fn with_runtime(self, runtime: ResolvedRuntimeContext) -> ResolvedProviderLaunch {
+        ResolvedProviderLaunch {
+            spec: self,
+            runtime,
+        }
+    }
+
+    /// Promotes this spec into an in-memory launch with an empty default `ResolvedRuntimeContext`.
+    pub fn into_launch(self) -> ResolvedProviderLaunch {
+        self.with_runtime(ResolvedRuntimeContext::default())
     }
 }
 
-impl fmt::Debug for ProviderSettings {
-    /// Formats settings using the redacted `Debug` implementation of `runtime`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ProviderSettings")
-            .field("provider", &self.provider)
-            .field("instance_id", &self.instance_id)
-            .field("executable_path", &self.executable_path)
-            .field("server_url", &self.server_url)
-            .field("driver_config", &self.driver_config)
-            .field("runtime", &self.runtime)
-            .finish()
+/// In-memory provider launch pairing a secret-free [`ProviderLaunchSpec`] with server-side
+/// hydrated [`ResolvedRuntimeContext`]. Never serialized to JSON, SQLite, or IPC; `Debug`
+/// redacts all credential values via `ResolvedRuntimeContext`.
+#[derive(Clone, Debug, Default)]
+pub struct ResolvedProviderLaunch {
+    pub spec: ProviderLaunchSpec,
+    pub runtime: ResolvedRuntimeContext,
+}
+
+impl ResolvedProviderLaunch {
+    /// Builds an in-memory launch targeting `provider` with empty runtime context.
+    pub fn new(provider: impl Into<String>) -> Self {
+        ProviderLaunchSpec::new(provider).into_launch()
+    }
+
+    /// Wraps a `ProviderLaunchSpec` with empty runtime context.
+    pub fn from_spec(spec: ProviderLaunchSpec) -> Self {
+        spec.into_launch()
+    }
+
+    /// Pairs `spec` with hydrated `runtime` context.
+    pub fn with_runtime(spec: ProviderLaunchSpec, runtime: ResolvedRuntimeContext) -> Self {
+        Self { spec, runtime }
+    }
+
+    /// Returns the effective canonical instance identifier, falling back to `spec.provider`.
+    pub fn effective_instance_id(&self) -> &str {
+        self.spec.effective_instance_id()
     }
 }
 

@@ -8,7 +8,7 @@
 import type {
   PermissionMode,
   ProviderCapabilities,
-  ProviderSettings,
+  ProviderLaunchSpec,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import type { ReactNode } from "react";
@@ -19,7 +19,7 @@ import { PermissionModeSelector } from "./PermissionModeSelector";
 import { useComposerToolbarFit } from "./useComposerToolbarFit";
 
 export interface ComposerToolbarProps {
-  providerSettings: ProviderSettings;
+  providerSettings: ProviderLaunchSpec;
   providerCapabilities?: ProviderCapabilities | null;
   providerLabel: string;
   providerDotClass?: string;

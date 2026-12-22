@@ -17,7 +17,13 @@ mod failure {
             "HTTP 401 unauthorized with Bearer secret_token_abcdef123\n{}",
             "x".repeat(MAX_STRUCTURED_ITEM_BYTES + 2048)
         );
-        let detail = build_failure_detail(None, Some(&huge_detail), "Provider 轮次失败", error_id);
+        let detail = build_failure_detail_with_secrets(
+            None,
+            Some(&huge_detail),
+            "Provider 轮次失败",
+            error_id,
+            &[],
+        );
         assert_eq!(detail.category, FailureCategory::Auth);
         assert!(!detail.retryable);
         assert_eq!(detail.error_id, error_id);
@@ -30,11 +36,12 @@ mod failure {
 
         // Exact at-limit summary (1024 bytes) stays inline without generating raw_detail.
         let at_limit_summary = "s".repeat(MAX_FAILURE_SUMMARY_BYTES);
-        let at_limit = build_failure_detail(
+        let at_limit = build_failure_detail_with_secrets(
             None,
             Some(&at_limit_summary),
             DEFAULT_TURN_FAILURE_SUMMARY,
             error_id,
+            &[],
         );
         assert_eq!(at_limit.summary.len(), MAX_FAILURE_SUMMARY_BYTES);
         assert_eq!(at_limit.raw_detail, None);
@@ -350,8 +357,8 @@ mod subagent_trace_bounds_tests {
         tool_delta.kind = SubagentItemKind::ToolCall;
         tool_delta.tool_name = Some("shell".into());
         tool_delta.tool_kind = Some(ToolKind::Command);
-        current = merge_subagent_delta_item(Some(&current), turn_id, &tool_delta, 1_100);
-        current = merge_subagent_delta_item(Some(&current), turn_id, &tool_delta, 1_200);
+        current = merge_subagent_delta_item(Some(current), turn_id, &tool_delta, 1_100);
+        current = merge_subagent_delta_item(Some(current), turn_id, &tool_delta, 1_200);
 
         if let TurnItem::SubagentSummary {
             has_detailed_stream,
@@ -374,7 +381,7 @@ mod subagent_trace_bounds_tests {
         for idx in 0..135 {
             let delta = make_delta(&format!("small-{idx}"), Some("ok"), None);
             count_bounded =
-                merge_subagent_delta_item(Some(&count_bounded), turn_id, &delta, 2_000 + idx);
+                merge_subagent_delta_item(Some(count_bounded), turn_id, &delta, 2_000 + idx);
         }
         if let TurnItem::SubagentSummary {
             trace_items,
@@ -398,7 +405,7 @@ mod subagent_trace_bounds_tests {
         for idx in 0..30 {
             let delta = make_delta(&format!("big-{idx}"), Some(&big_text), None);
             byte_bounded =
-                merge_subagent_delta_item(Some(&byte_bounded), turn_id, &delta, 3_000 + idx);
+                merge_subagent_delta_item(Some(byte_bounded), turn_id, &delta, 3_000 + idx);
         }
         if let TurnItem::SubagentSummary {
             trace_items,
@@ -433,7 +440,7 @@ mod subagent_trace_bounds_tests {
         second.title = None;
 
         let mut item = merge_subagent_delta_item(None, turn_id, &first, 1_000);
-        item = merge_subagent_delta_item(Some(&item), turn_id, &second, 1_100);
+        item = merge_subagent_delta_item(Some(item), turn_id, &second, 1_100);
         if let TurnItem::SubagentSummary {
             summary,
             trace_items,
@@ -453,11 +460,11 @@ mod subagent_trace_bounds_tests {
         for idx in 0..19 {
             let mut delta = make_delta(&format!("filler-{idx}"), Some(&chunk), None);
             delta.title = None;
-            item = merge_subagent_delta_item(Some(&item), turn_id, &delta, 2_000 + idx);
+            item = merge_subagent_delta_item(Some(item), turn_id, &delta, 2_000 + idx);
         }
         let mut grow_first = make_delta(&long_id, Some(&chunk), None);
         grow_first.title = None;
-        item = merge_subagent_delta_item(Some(&item), turn_id, &grow_first, 3_000);
+        item = merge_subagent_delta_item(Some(item), turn_id, &grow_first, 3_000);
         if let TurnItem::SubagentSummary {
             trace_items,
             trace_omitted_count,
@@ -490,13 +497,13 @@ mod subagent_trace_bounds_tests {
         let mut tool = make_delta("tool-1", None, None);
         tool.kind = SubagentItemKind::ToolCall;
         tool.title = Some("Run cargo test".into());
-        item = merge_subagent_delta_item(Some(&item), turn_id, &tool, 1_100);
+        item = merge_subagent_delta_item(Some(item), turn_id, &tool, 1_100);
 
         // Completion frame for earlier msg-1 with no title/tool_name/text_delta must preserve summary.
         let mut msg_done = make_delta("msg-1", None, None);
         msg_done.title = None;
         msg_done.completed = true;
-        item = merge_subagent_delta_item(Some(&item), turn_id, &msg_done, 1_200);
+        item = merge_subagent_delta_item(Some(item), turn_id, &msg_done, 1_200);
         if let TurnItem::SubagentSummary { summary, .. } = &item {
             assert_eq!(summary.as_deref(), Some("Run cargo test"));
         } else {
@@ -507,7 +514,7 @@ mod subagent_trace_bounds_tests {
         let mut failure = make_delta("msg-1", Some("Tool timed out after 30s"), None);
         failure.kind = SubagentItemKind::Failure;
         failure.title = None;
-        item = merge_subagent_delta_item(Some(&item), turn_id, &failure, 1_300);
+        item = merge_subagent_delta_item(Some(item), turn_id, &failure, 1_300);
         if let TurnItem::SubagentSummary { summary, error, .. } = &item {
             assert!(
                 summary
@@ -554,7 +561,7 @@ mod subagent_trace_bounds_tests {
         );
         delta.kind = SubagentItemKind::Failure;
         delta.error = Some("Authorization: Bearer top_secret_xyz987654".into());
-        let updated = merge_subagent_delta_item(Some(&item), turn_id, &delta, 1_100);
+        let updated = merge_subagent_delta_item(Some(item), turn_id, &delta, 1_100);
         if let TurnItem::SubagentSummary {
             error, trace_items, ..
         } = &updated
@@ -582,5 +589,147 @@ mod subagent_trace_bounds_tests {
         assert!(delta.truncated);
         assert!(norm.is_truncated());
         assert_eq!(norm.output().len(), 64);
+    }
+
+    /// Verifies ADR 0004 leading-edge 0 ms first-frame flush and 24 ms coalescing window math.
+    #[test]
+    fn leading_edge_flush_and_24ms_batch_window() {
+        use crate::turn::live::{LiveTurnState, STREAM_BATCH_INTERVAL};
+        use std::time::Duration;
+
+        assert_eq!(STREAM_BATCH_INTERVAL, Duration::from_millis(24));
+        let turn = crate::model::Turn {
+            id: Uuid::new_v4(),
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: Some("codex".into()),
+            provider: Some("codex".into()),
+            model_id: None,
+            prompt: "prompt".into(),
+            response: String::new(),
+            status: pamu_provider_api::TurnStatus::Starting,
+            permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: 100,
+            completed_at: None,
+        };
+        let mut live = LiveTurnState::new(&turn);
+        let t0 = tokio::time::Instant::now();
+        assert!(!live.should_flush_leading_edge(STREAM_BATCH_INTERVAL, t0));
+
+        live.push_text_delta("first ", 110);
+        assert!(live.should_flush_leading_edge(STREAM_BATCH_INTERVAL, t0));
+        assert_eq!(
+            live.remaining_batch_delay(STREAM_BATCH_INTERVAL, t0),
+            Duration::ZERO
+        );
+
+        let first_batch = live.drain_pending_changes_at(t0);
+        assert_eq!(first_batch.len(), 1);
+
+        // Deltas arriving inside the 24 ms window must coalesce rather than flush immediately.
+        let t1 = t0 + Duration::from_millis(10);
+        live.push_text_delta("second ", 120);
+        live.push_text_delta("third", 125);
+        assert!(!live.should_flush_leading_edge(STREAM_BATCH_INTERVAL, t1));
+        assert_eq!(
+            live.remaining_batch_delay(STREAM_BATCH_INTERVAL, t1),
+            Duration::from_millis(14)
+        );
+
+        // Once the 24 ms window elapses, leading-edge flush becomes eligible again.
+        let t2 = t0 + STREAM_BATCH_INTERVAL;
+        assert!(live.should_flush_leading_edge(STREAM_BATCH_INTERVAL, t2));
+        let second_batch = live.drain_pending_changes_at(t2);
+        assert_eq!(second_batch.len(), 1);
+        match &second_batch[0] {
+            crate::model::ThreadChange::TextDelta { text, .. } => {
+                assert_eq!(text, "second third");
+            }
+            other => panic!("expected coalesced TextDelta, got {other:?}"),
+        }
+    }
+
+    /// Verifies in-place tool-output append and carriage-return/truncation replace frames stay
+    /// identical between `LiveTurnState` items and drained `PendingDeltaQueue` events.
+    #[test]
+    fn tool_output_in_place_append_and_replace_match_normalizer() {
+        use crate::turn::live::LiveTurnState;
+
+        let turn = crate::model::Turn {
+            id: Uuid::new_v4(),
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: Some("codex".into()),
+            provider: Some("codex".into()),
+            model_id: None,
+            prompt: "run".into(),
+            response: String::new(),
+            status: pamu_provider_api::TurnStatus::Starting,
+            permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: 100,
+            completed_at: None,
+        };
+        let mut live = LiveTurnState::new(&turn);
+        let started = live.start_tool_call(
+            "call-1".into(),
+            ToolKind::Command,
+            "shell".into(),
+            "Run shell".into(),
+            Some("echo hi".into()),
+            None,
+            110,
+        );
+        let item_id = started.id().to_string();
+
+        assert!(live.push_tool_output_delta("call-1", "line1\n"));
+        assert!(live.push_tool_output_delta("call-1", "line2\n"));
+        let appended = live.drain_pending_changes();
+        assert_eq!(appended.len(), 1);
+        match &appended[0] {
+            crate::model::ThreadChange::TurnItemDelta {
+                text,
+                replace,
+                truncated,
+                ..
+            } => {
+                assert_eq!(text, "line1\nline2\n");
+                assert!(!replace);
+                assert!(!truncated);
+            }
+            other => panic!("expected append TurnItemDelta, got {other:?}"),
+        }
+
+        // Carriage return triggers a replace frame that reuses item buffers in place.
+        assert!(live.push_tool_output_delta("call-1", "progress 10%\rprogress 99%\n"));
+        let replaced = live.drain_pending_changes();
+        assert_eq!(replaced.len(), 1);
+        match &replaced[0] {
+            crate::model::ThreadChange::TurnItemDelta { text, replace, .. } => {
+                assert!(*replace);
+                assert_eq!(text, "line1\nline2\nprogress 99%\n");
+            }
+            other => panic!("expected replace TurnItemDelta, got {other:?}"),
+        }
+        let detail = live.get_item_detail(&item_id).expect("tool call detail");
+        match detail {
+            crate::model::TurnItemDetail::ToolCall { output, .. } => {
+                assert_eq!(output.as_deref(), Some("line1\nline2\nprogress 99%\n"));
+            }
+            other => panic!("expected ToolCall detail, got {other:?}"),
+        }
     }
 }

@@ -26,20 +26,15 @@ impl DesktopInstanceResolver {
 mod instances_tests {
     use std::fs;
 
-    use pamu_agent_runtime::model::{
-        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
-        OpenCodeInstanceConfig, ProviderAccentColor, ProviderDriverKind, ProviderEnvVarPatch,
-        SecretFieldPatch,
-    };
-
     use std::sync::Arc;
 
-    use pamu_agent_runtime::{
-        CommandFailureCode,
-        model::{
-            CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, ProviderDriverConfig,
-            ProviderInstanceConfig, ProviderInstanceResolver, UpdateProviderInstanceInput,
-        },
+    use pamu_agent_runtime::CommandFailureCode;
+    use pamu_provider_api::{
+        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
+        CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, OpenCodeInstanceConfig,
+        ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarPatch,
+        ProviderInstanceConfig, ProviderInstanceResolver, SecretFieldPatch,
+        UpdateProviderInstanceInput,
     };
 
     use super::super::instances::*;
@@ -128,21 +123,21 @@ mod instances_tests {
         // Resolver hydrates plaintext secrets in memory + data_dir + config fingerprint.
         let resolved = resolver.resolve("opencode-remote").unwrap();
         assert_eq!(
-            resolved.runtime_settings.runtime.server_password.as_deref(),
+            resolved.runtime_launch.runtime.server_password.as_deref(),
             Some("remote-server-pass-999")
         );
         assert_eq!(
-            resolved.runtime_settings.runtime.data_dir.as_deref(),
+            resolved.runtime_launch.runtime.data_dir.as_deref(),
             Some(dir.path())
         );
         assert!(
             resolved
-                .runtime_settings
+                .runtime_launch
                 .runtime
                 .environment
                 .contains(&("SECRET_TOKEN".into(), "tok-super-secret-env".into()))
         );
-        let sanitized_json = serde_json::to_string(&resolved.sanitized_settings).unwrap();
+        let sanitized_json = serde_json::to_string(&resolved.sanitized_spec).unwrap();
         assert!(!sanitized_json.contains("remote-server-pass-999"));
         assert!(!sanitized_json.contains("tok-super-secret-env"));
 
@@ -382,8 +377,8 @@ mod instances_tests {
         let oc_resolved = resolver.resolve(&oc_inst.id).unwrap();
         let sanitized_combined = format!(
             "{}\n{}",
-            serde_json::to_string(&agy_resolved.sanitized_settings).unwrap(),
-            serde_json::to_string(&oc_resolved.sanitized_settings).unwrap()
+            serde_json::to_string(&agy_resolved.sanitized_spec).unwrap(),
+            serde_json::to_string(&oc_resolved.sanitized_spec).unwrap()
         );
         for secret in [
             api_secret,
@@ -396,12 +391,12 @@ mod instances_tests {
             assert!(!sanitized_combined.contains(secret));
         }
         assert_eq!(
-            agy_resolved.runtime_settings.runtime.api_key.as_deref(),
+            agy_resolved.runtime_launch.runtime.api_key.as_deref(),
             Some(api_secret)
         );
         assert_eq!(
             oc_resolved
-                .runtime_settings
+                .runtime_launch
                 .runtime
                 .server_password
                 .as_deref(),
@@ -475,7 +470,7 @@ mod instances_tests {
         // 1. Removing just the API Key secret ref must fail closed on `agy` resolution.
         let agy_refs = agy.owned_secret_refs();
         secrets.delete_many(&agy_refs).unwrap();
-        let err_agy = resolver.resolve(&agy.id).unwrap_err();
+        let err_agy = resolver.resolve(&agy.id).unwrap_err().to_string();
         assert!(err_agy.contains("API Key"), "got: {err_agy}");
         assert!(!err_agy.contains("secret-agy-key-333"));
 
@@ -487,7 +482,7 @@ mod instances_tests {
             .and_then(|e| e.secret_ref.clone())
             .unwrap();
         secrets.delete_many(&[env_ref]).unwrap();
-        let err_oc_single = resolver.resolve(&oc.id).unwrap_err();
+        let err_oc_single = resolver.resolve(&oc.id).unwrap_err().to_string();
         assert!(
             err_oc_single.contains("UPSTREAM_ENV_TOKEN"),
             "got: {err_oc_single}"
@@ -496,7 +491,7 @@ mod instances_tests {
 
         // 3. Deleting `secrets.enc` completely must fail closed on remaining server_password ref too.
         fs::remove_file(dir.path().join("secrets.enc")).unwrap();
-        let err_oc_vault = resolver.resolve(&oc.id).unwrap_err();
+        let err_oc_vault = resolver.resolve(&oc.id).unwrap_err().to_string();
         assert!(
             err_oc_vault.contains("UPSTREAM_ENV_TOKEN"),
             "got: {err_oc_vault}"
@@ -520,7 +515,7 @@ mod instances_tests {
 
         fn probe(
             &self,
-            _settings: pamu_provider_api::ProviderSettings,
+            _settings: pamu_provider_api::ResolvedProviderLaunch,
         ) -> pamu_provider_api::ProviderFuture<pamu_provider_api::ProviderStatus> {
             Box::pin(async {
                 pamu_provider_api::ProviderStatus::available(
@@ -534,8 +529,9 @@ mod instances_tests {
         fn connect(
             &self,
             _context: pamu_provider_api::SessionContext,
-        ) -> pamu_provider_api::ProviderFuture<Result<pamu_provider_api::ProviderSession, String>>
-        {
+        ) -> pamu_provider_api::ProviderFuture<
+            Result<pamu_provider_api::ProviderSession, pamu_provider_api::ProviderError>,
+        > {
             Box::pin(async {
                 let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(8);
                 let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(8);
@@ -595,11 +591,12 @@ mod instances_tests {
 
         let ws_dir = dir.join("ws");
         fs::create_dir_all(&ws_dir).unwrap();
-        let services = pamu_agent_runtime::RuntimeServices::open_with_resolver(
-            &dir.join("agent.sqlite3"),
+        let services = pamu_agent_runtime::RuntimeBuilder::new(
+            dir.join("agent.sqlite3"),
             [Arc::new(NoopOpenCodeAdapter) as Arc<dyn pamu_provider_api::ProviderAdapter>],
-            resolver,
         )
+        .instance_resolver(resolver)
+        .build_services()
         .unwrap();
         let runtime = services.runtime;
         runtime.register_workspace(ws_dir.clone()).await.unwrap();
@@ -611,7 +608,7 @@ mod instances_tests {
     async fn runtime_thread_and_turn_surface_provider_auth_failed_on_missing_secret() {
         use crate::commands::HostCommandError;
         use pamu_agent_runtime::{CommandFailureCode, model::CreateThread};
-        use pamu_provider_api::{PermissionMode, ProviderSettings, TurnInput};
+        use pamu_provider_api::{PermissionMode, ProviderLaunchSpec, TurnInput};
 
         let dir = tempfile::tempdir().unwrap();
         let (runtime, secrets, oc, ws_dir) = setup_e2e_opencode_runtime(dir.path()).await;
@@ -621,7 +618,7 @@ mod instances_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("opencode"),
+                provider: ProviderLaunchSpec::new("opencode"),
                 instance_id: Some(oc.id.clone()),
                 permission_mode: None,
                 model_id: None,
@@ -638,7 +635,7 @@ mod instances_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("opencode"),
+                provider: ProviderLaunchSpec::new("opencode"),
                 instance_id: Some(oc.id.clone()),
                 permission_mode: None,
                 model_id: None,
@@ -729,20 +726,20 @@ mod antigravity_auth_tests {
     use std::sync::Arc;
 
     use pamu_adapters::antigravity::AntigravityAuthEvent;
-    use pamu_agent_runtime::model::ProviderAuthStatus;
+    use pamu_provider_api::ProviderAuthStatus;
 
     use super::super::{antigravity_auth::*, instances::DesktopInstanceResolver};
     use crate::host_store::{
         secrets::InstanceSecretStore, settings::SettingsStore, tests::InMemoryMasterKeyProvider,
     };
 
-    /// Verifies AntigravityAuthEventPayload serializes to the exact camelCase tagged JSON mirrored by TS.
+    /// Verifies AntigravityAuthEvent serializes to the exact camelCase tagged JSON mirrored by TS.
     #[test]
     fn serializes_auth_event_payload_variants() {
-        let url_event = map_antigravity_auth_event(AntigravityAuthEvent::AuthUrl {
+        let url_event = AntigravityAuthEvent::AuthUrl {
             instance_id: "antigravity".into(),
             url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
-        });
+        };
         let url_json = serde_json::to_value(&url_event).unwrap();
         assert_eq!(url_json["type"], "authUrl");
         assert_eq!(url_json["instanceId"], "antigravity");
@@ -751,13 +748,13 @@ mod antigravity_auth_tests {
             "https://accounts.google.com/o/oauth2/v2/auth"
         );
 
-        let done_event = map_antigravity_auth_event(AntigravityAuthEvent::Completed {
+        let done_event = AntigravityAuthEvent::Completed {
             instance_id: "antigravity".into(),
             auth: ProviderAuthStatus::Authenticated {
                 label: Some("Google Account".into()),
                 account: Some("dev@example.com".into()),
             },
-        });
+        };
         let done_json = serde_json::to_value(&done_event).unwrap();
         assert_eq!(done_json["type"], "completed");
         assert_eq!(done_json["auth"]["status"], "authenticated");
@@ -776,21 +773,33 @@ mod antigravity_auth_tests {
         let resolver =
             DesktopInstanceResolver::new_ready(dir.path().to_path_buf(), settings, secrets);
 
-        assert!(resolve_antigravity_settings(&resolver, "antigravity").is_ok());
-        let err = resolve_antigravity_settings(&resolver, "claude").unwrap_err();
-        assert!(err.contains("Google Antigravity"));
+        assert!(resolve_antigravity_launch(&resolver, "antigravity").is_ok());
+        let err = resolve_antigravity_launch(&resolver, "claude").unwrap_err();
+        assert!(err.to_string().contains("Google Antigravity"));
 
         assert_eq!(
-            map_antigravity_resolve_error(&resolver, "antigravity", "missing secret".into())
-                .envelope()
-                .code,
+            map_antigravity_resolve_error(pamu_provider_api::InstanceResolveError::Invalid(
+                "missing secret".into()
+            ))
+            .envelope()
+            .code,
             pamu_agent_runtime::CommandFailureCode::ProviderAuthFailed
         );
         assert_eq!(
-            map_antigravity_resolve_error(&resolver, "missing-id", "not found".into())
-                .envelope()
-                .code,
+            map_antigravity_resolve_error(pamu_provider_api::InstanceResolveError::NotFound(
+                "not found".into()
+            ))
+            .envelope()
+            .code,
             pamu_agent_runtime::CommandFailureCode::ProviderInstanceNotFound
+        );
+        assert_eq!(
+            map_antigravity_resolve_error(pamu_provider_api::InstanceResolveError::Disabled(
+                "disabled".into()
+            ))
+            .envelope()
+            .code,
+            pamu_agent_runtime::CommandFailureCode::ProviderInstanceDisabled
         );
     }
 }

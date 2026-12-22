@@ -6,8 +6,10 @@
 
 use std::collections::BTreeSet;
 
+use pamu_provider_api::TurnStatus;
+
 use crate::{
-    model::{Turn, TurnItem, TurnStatus},
+    model::{Turn, TurnItem},
     session_ops::{
         CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW, CONTEXT_HANDOFF_MAX_BYTES,
         CONTEXT_HANDOFF_MAX_MESSAGE_BYTES, CONTEXT_HANDOFF_MAX_TOKENS,

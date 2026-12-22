@@ -10,13 +10,17 @@ use uuid::Uuid;
 use pamu_adapter_acp::AcpAdapter;
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, CompactionTrigger, PermissionMode, ProviderAdapter,
-    ProviderCapabilities, ProviderCommand, ProviderDriverConfig, ProviderEvent, ProviderSession,
-    ProviderSettings, ResolvedRuntimeContext, SessionContext, TurnInput, TurnStatus,
+    ProviderCapabilities, ProviderCommand, ProviderDriverConfig, ProviderEvent, ProviderLaunchSpec,
+    ProviderSession, ResolvedProviderLaunch, SessionContext, TurnInput, TurnStatus,
 };
 
 /// Builds generic local ACP settings pointing at `tests/fixtures/acp.js` with optional extra flags.
-fn acp_fixture_settings(peer: &Path, instance_id: &str, extra_args: Vec<&str>) -> ProviderSettings {
-    ProviderSettings {
+fn acp_fixture_settings(
+    peer: &Path,
+    instance_id: &str,
+    extra_args: Vec<&str>,
+) -> ResolvedProviderLaunch {
+    ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
@@ -27,14 +31,13 @@ fn acp_fixture_settings(peer: &Path, instance_id: &str, extra_args: Vec<&str>) -
             command_args: extra_args.into_iter().map(str::to_string).collect(),
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
-    }
+    })
 }
 
 /// Opens a direct ACP provider session, runs one initial turn to settle `AvailableCommandsUpdate`,
 /// then returns the live session and the latest negotiated capabilities observed during bootstrap.
 async fn open_and_bootstrap(
-    settings: ProviderSettings,
+    settings: ResolvedProviderLaunch,
     workspace: &Path,
 ) -> (ProviderSession, ProviderCapabilities) {
     let adapter = AcpAdapter::generic();
@@ -42,7 +45,7 @@ async fn open_and_bootstrap(
     let mut session = adapter
         .connect(SessionContext {
             workspace: workspace.to_path_buf(),
-            settings,
+            launch: settings,
             native_session: None,
             permission_mode: PermissionMode::Ask,
             model_id: None,

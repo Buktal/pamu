@@ -10,16 +10,13 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    ExecutionRoot, RuntimeError, RuntimeServices, WorkspaceFilesService, WorkspaceRoots,
-    model::{
-        PermissionMode, ProviderCapabilities, ProviderDescription, ProviderSettings,
-        ProviderStatus, TurnInput, TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
-    },
+    ExecutionRoot, RuntimeError, WorkspaceFilesService, WorkspaceRoots,
     workspace_files::WorkspaceReferenceIssue,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand, ProviderDescription,
+    ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus, SessionContext, TurnInput,
+    TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -94,12 +91,18 @@ impl ProviderAdapter for RecordingAdapter {
     }
 
     /// Reports a static unavailable probe status not exercised by runtime send tests.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async { ProviderStatus::unavailable("mock") })
     }
 
     /// Spawns a mock session loop that records every `TurnInput` and completes the turn.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let received = self.received.clone();
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
@@ -185,10 +188,11 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
     fs::write(workspace.join("src/main.rs"), "fn main() {}").unwrap();
 
     let (adapter, received) = RecordingAdapter::new("fake");
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .build_services()
     .unwrap();
     let runtime = &services.runtime;
     let thread_id = new_thread(runtime, &workspace, "fake").await;

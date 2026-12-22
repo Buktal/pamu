@@ -7,7 +7,7 @@
 
 import type {
   ProviderInstanceConfig,
-  ProviderSettings,
+  ProviderLaunchSpec,
   Thread,
 } from "@pamu/contracts";
 import { useCallback, useMemo } from "react";
@@ -36,7 +36,7 @@ export interface UseThreadProviderSwitchParams {
 export interface ThreadProviderSwitchBinding {
   draft: PendingProviderSwitchDraft | null;
   effectiveInstanceId: string;
-  effectiveProviderSettings: ProviderSettings;
+  effectiveProviderSettings: ProviderLaunchSpec;
   effectiveProviderLabel: string;
   effectiveModelId: string | null;
   effectiveReasoningEffort: string | null;
@@ -71,8 +71,8 @@ function buildProviderSwitchOptions(
 function resolveEffectiveProviderSettings(
   draft: PendingProviderSwitchDraft | null,
   targetConfig: ProviderInstanceConfig | null,
-  threadProvider: ProviderSettings,
-): ProviderSettings {
+  threadProvider: ProviderLaunchSpec,
+): ProviderLaunchSpec {
   if (!draft) return threadProvider;
   if (targetConfig) {
     return buildInstanceProviderSettings(targetConfig);

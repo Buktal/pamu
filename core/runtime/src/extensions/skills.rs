@@ -322,7 +322,7 @@ fn scan_skill_root(
         }
     };
     if let Some(boundary) = workspace_boundary
-        && !pamu_provider_api::util::is_within_canonical_root(boundary, &canonical_root)
+        && !pamu_platform::paths::is_within_canonical_root(boundary, &canonical_root)
     {
         diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
@@ -402,7 +402,7 @@ fn resolve_contained_skill_file(
         }
     };
     if let Some(boundary) = workspace_boundary
-        && !pamu_provider_api::util::is_within_canonical_root(boundary, &canonical_file)
+        && !pamu_platform::paths::is_within_canonical_root(boundary, &canonical_file)
     {
         diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),

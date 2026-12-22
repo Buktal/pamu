@@ -31,30 +31,26 @@ pub mod workspace_files;
 pub mod worktrees;
 
 pub use attachments::{
-    AttachmentService, MAX_STAGING_CONCURRENCY_PER_SCOPE, MAX_TURN_ATTACHMENTS,
-    MAX_TURN_ATTACHMENTS_TOTAL_BYTES, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, STAGED_FILE_TTL,
-    STAGED_PART_TTL,
+    AttachmentService, MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
+    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
 };
 pub use checkpoints::{
-    CHECKPOINT_AUTHOR_EMAIL, CHECKPOINT_AUTHOR_NAME, CHECKPOINT_BASELINE_TIMEOUT_MS,
-    CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS,
-    CHECKPOINT_NESTED_REPO_BUDGET_MS, CHECKPOINT_NESTED_REPO_MAX_CANDIDATES,
-    CHECKPOINT_REFS_PREFIX, CheckpointPolicy, CheckpointService, MAX_CHECKPOINT_FILES_SUMMARY,
-    MAX_CHECKPOINTS_PER_THREAD,
+    CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_DIFF_TRUNCATED_MARKER,
+    CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointPolicy, CheckpointService,
+    MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD,
 };
 pub use diagnostics_bundle::{
-    DIAGNOSTIC_BUNDLE_EXCLUDED_STORES, DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, DiagnosticBundleBuilder, DiagnosticBundleError,
-    DiagnosticBundleExportResult, DiagnosticBundleInput, DiagnosticBundleManifest,
-    DiagnosticBundleRedactionSummary, DiagnosticBundleTimeRange, DiagnosticBundleWriteSummary,
-    DiagnosticEnvironmentReport, DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot,
-    DiagnosticSettingsSnapshot, format_suggested_file_name,
+    DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleError,
+    DiagnosticBundleExportResult, DiagnosticBundleInput, DiagnosticBundleWriteSummary,
+    DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
+    format_suggested_file_name,
 };
 pub use error::{
     AttachmentError, CheckpointError, ExtensionsError, GitError, PullRequestError,
     RuntimeCoreError, RuntimeError, SessionOpsError, StorageError, TerminalError,
     WorkspaceFileError, WorktreeError,
 };
+pub use extensions::ExtensionsCoordinator;
 pub use git::{
     GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBinaryPolicy, GitPushBounds, GitService,
 };
@@ -66,106 +62,65 @@ pub use host_contracts::updater::{
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
     DatabaseRestoreRequest, DatabaseRestoreResult, NOTIFICATION_CLICKED_EVENT,
-    NotificationClickedEvent, RUNTIME_THREAD_ACTIVITY_EVENT, ThreadActivityEvent,
-    ThreadActivityStatus,
+    NotificationClickedEvent, RUNTIME_THREAD_ACTIVITY_EVENT,
 };
 pub use marketplace::{
-    ACP_REGISTRY_CACHE_FILENAME, AcpRegistryCache, CachedAcpRegistry, LoadedAcpRegistry,
-    RegistryValidationError, ValidatedRegistryIndex, builtin_driver_for_registry_id,
-    current_epoch_ms, current_registry_platform_targets, is_builtin_deduped_registry_id,
-    is_valid_registry_agent_id, is_valid_registry_version, parse_and_validate_registry,
-    parse_and_validate_registry_for_targets, parse_npm_package_spec, parse_pypi_package_spec,
-    registry_executable_candidates, validate_https_url, validate_registry_icon_url,
+    AcpRegistryCache, RegistryValidationError, current_epoch_ms, parse_and_validate_registry,
+    parse_and_validate_registry_for_targets, registry_executable_candidates, validate_https_url,
 };
+pub use model::ExitBlockerSource;
 pub use pamu_provider_api::{
-    DEFAULT_PRICING_CATALOG_URL, DefaultExternalMcpResolver, EXTERNAL_MCP_PING_TIMEOUT_MS,
-    EXTERNAL_MCP_PROBE_MAX_CONCURRENCY, EXTERNAL_MCP_PROBE_TIMEOUT_MS,
-    EXTERNAL_MCP_STDERR_MAX_BYTES, ExternalMcpResolver, MAX_PROJECT_RULE_PREVIEW_BYTES,
-    MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
+    DEFAULT_PRICING_CATALOG_URL, EXTERNAL_MCP_PING_TIMEOUT_MS, EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
+    EXTERNAL_MCP_PROBE_TIMEOUT_MS, EXTERNAL_MCP_STDERR_MAX_BYTES, ExternalMcpResolver,
+    MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, PRICING_CATALOG_MAX_BYTES,
-    PRICING_CATALOG_TTL_SECS, PRICING_CATALOG_URL_ENV_VAR, PRICING_FETCH_TIMEOUT_SECS,
-    PRICING_SYNC_COOLDOWN_SECS, USAGE_RAW_MAX_ROWS, USAGE_RAW_RETENTION_DAYS,
     USAGE_THREAD_RANKING_LIMIT,
 };
 pub use pull_requests::{
-    GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS, GIT_PUSH_MAX_OUTPUT_BYTES,
-    GIT_PUSH_PREVIEW_MAX_COMMITS, GIT_PUSH_TIMEOUT_MS, GitHubCliProvider, PR_CACHE_MAX_ENTRIES,
-    PR_CACHE_TTL_MS, PullRequestProvider, PullRequestService,
+    GH_CLI_MAX_CONCURRENCY, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
+    GitHubCliProvider, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestProvider,
+    PullRequestService,
 };
-pub use redaction::{
-    REDACTED_MARKER, is_sensitive_key, redact_absolute_paths, redact_secrets,
-    redact_secrets_with_values,
-};
+pub use redaction::{REDACTED_MARKER, redact_absolute_paths, redact_secrets};
 pub use runtime::{
-    AgentRuntime, CatalogCachePolicy, CompactionPolicy, DEFAULT_CATALOG_TTL,
-    DefaultProviderInstanceResolver, ForkPolicy, INTERRUPT_DEADLINE, ImportPolicy,
-    MAX_CATALOG_WORKSPACES_PER_PROVIDER, MAX_CONNECTION_NOTICES,
-    MAX_POST_COMPACTION_TURNS_PER_THREAD, RUNTIME_SHUTDOWN_DEADLINE, RuntimeOptions,
-    RuntimeServices, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ShutdownOutcome,
+    AgentRuntime, CatalogCachePolicy, CompactionPolicy, DefaultProviderInstanceResolver,
+    ForkPolicy, INTERRUPT_DEADLINE, ImportPolicy, MAX_CATALOG_PROVIDER_BUCKETS,
+    MAX_POST_COMPACTION_TURNS_PER_THREAD, RUNTIME_SHUTDOWN_DEADLINE, RuntimeBuilder,
+    RuntimeOptions, RuntimeServices, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY,
     ThreadSubscription,
 };
-pub use session_ops::{
-    CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS, CONTEXT_COMPACTION_TIMEOUT_MS,
-    CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW, CONTEXT_HANDOFF_MAX_BYTES,
-    CONTEXT_HANDOFF_MAX_MESSAGE_BYTES, CONTEXT_HANDOFF_MAX_TOKENS,
-    CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES, CONTEXT_HANDOFF_MIN_RESERVE_TOKENS,
-    CONTEXT_HANDOFF_RESERVE_PERCENT, MAX_QUEUED_COMPACTIONS_PER_THREAD,
-    NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_IMPORT_MAX_BYTES,
-    NATIVE_SESSION_IMPORT_MAX_TURNS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
-    NATIVE_SESSION_SCAN_MAX_TOTAL, NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS,
-    THREAD_FORK_NATIVE_TIMEOUT_MS,
-};
 pub use storage::{
-    AUTO_THREAD_TITLE_MAX_CHARS, BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION,
-    HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy, INTERRUPTED_BY_EXIT_REASON,
-    INTERRUPTED_BY_RESTART_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON,
-    INTERRUPTED_UNSTARTED_BY_RESTART_REASON, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
-    MAX_RESTORE_SNAPSHOT_BYTES, MAX_THREAD_TITLE_CHARS, NewUsageRecordInput, ORPHAN_TEMP_MAX_AGE,
-    PreparedDatabaseRestore, ReplaceDatabaseOutcome, SEARCH_CANDIDATE_LIMIT, SEARCH_FTS_MIN_CHARS,
-    SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS, SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS,
-    SearchPolicy, StorageFailureKind, StorageOpenFailure, ThreadSearchHit, ThreadSearchMatchKind,
-    ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse, UsageRollupOutcome,
-    ValidatedSnapshotInfo, backups_dir_for_data_dir, create_database_snapshot_from_conn,
-    prepare_database_restore, prune_backups, quarantine_database_files, sweep_orphan_backup_temps,
-    validate_restore_snapshot,
+    BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS,
+    HistoryPagePolicy, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
+    INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
+    MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, MAX_THREAD_TITLE_CHARS, NewUsageRecordInput,
+    ORPHAN_TEMP_MAX_AGE, SEARCH_CANDIDATE_LIMIT, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
+    SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS, SearchPolicy, StorageFailureKind,
+    ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse,
+    backups_dir_for_data_dir, create_database_snapshot_from_conn, prepare_database_restore,
+    prune_backups, quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
-pub use storage::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
-pub use support::fs_atomic;
 pub use support::time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp};
 pub use terminal::{
     MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINAL_SHELL_CHARS, MAX_TERMINALS_PER_EXECUTION_ROOT,
-    ScrollbackBuffer, TERMINAL_BACKPRESSURE_HIGH_WATER_BYTES,
-    TERMINAL_BACKPRESSURE_LOW_WATER_BYTES, TERMINAL_BACKPRESSURE_PAUSE_MAX_MS,
-    TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MAX_WRITE_BYTES,
-    TERMINAL_MICRO_BATCH_WINDOW_MS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS,
-    TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
-    TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SHELL_ENV_VAR, TERMINAL_STOP_GRACE_MS,
+    ScrollbackBuffer, TERMINAL_MAX_WRITE_BYTES, TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES,
+    TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_LINES,
     TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalManager, TerminalPolicy, TerminalSubscription,
     is_valid_terminal_shell, normalize_terminal_shell_input, resolve_terminal_shell,
-    resolve_terminal_shell_with, strip_outer_quotes,
+    strip_outer_quotes,
 };
-pub use turn::{
-    MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES,
-    SNAPSHOT_PREVIEW_BYTES_LIMIT as MAX_SNAPSHOT_PREVIEW_BYTES, STREAM_BATCH_INTERVAL,
-    STREAM_CHECKPOINT_INTERVAL, StreamingConfig, truncate_utf8_head_str as truncate_utf8_head,
-};
+pub use turn::{StreamingConfig, truncate_utf8_head_str as truncate_utf8_head};
+pub use usage::UsageCoordinator;
 pub use workspace::roots as workspace_roots;
 pub use workspace::{
-    DEFAULT_WORKTREES_DIR_NAME, ExecutionRoot, InMemoryWorkspaceRoots, MAX_PREVIOUS_WORKTREE_DIRS,
-    MAX_WORKTREE_DIRECTORY_CHARS, ManagedWorktreeRootsProvider, ResolvedExecutionRoot,
-    StaticManagedWorktreeRoots, VerifiedLinkedWorktree, WORKTREE_CREATE_TIMEOUT_SECS,
-    WorkspaceRootResolver, WorkspaceRoots, default_worktrees_directory,
-    extract_managed_worktree_parts, is_managed_worktree_layout, is_valid_worktrees_directory,
-    managed_worktree_roots_union, normalize_and_validate_worktrees_directory,
-    normalize_identity_key, verify_linked_git_worktree,
+    ExecutionRoot, MAX_PREVIOUS_WORKTREE_DIRS, ManagedWorktreeRootsProvider,
+    StaticManagedWorktreeRoots, WORKTREE_CREATE_TIMEOUT_SECS, WorkspaceRoots,
+    default_worktrees_directory, is_valid_worktrees_directory, managed_worktree_roots_union,
+    normalize_and_validate_worktrees_directory, normalize_identity_key,
 };
 pub use workspace_files::{
-    MAX_WATCHED_DIRS, WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_GREP_DEFAULT_MAX_RESULTS,
-    WORKSPACE_GREP_MAX_FILES_SCANNED, WORKSPACE_GREP_MAX_LINE_BYTES, WORKSPACE_GREP_MAX_RESULTS,
-    WORKSPACE_INDEX_MAX_CACHED_WORKSPACES, WORKSPACE_INDEX_MAX_ENTRIES, WORKSPACE_INDEX_TTL,
-    WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
-    WORKSPACE_SEARCH_DEFAULT_LIMIT, WORKSPACE_SEARCH_MAX_LIMIT, WorkspaceFilesService,
-    WorkspaceGrepMatch, WorkspaceGrepRequest, WorkspaceGrepResponse,
+    WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
+    WorkspaceFilesService, WorkspaceGrepRequest, WorkspaceGrepResponse,
 };
-pub use worktrees::{ManagedWorktreeService, WorktreePolicy, WorktreeRemovalGate};
+pub use worktrees::{ManagedWorktreeService, WorktreePolicy};

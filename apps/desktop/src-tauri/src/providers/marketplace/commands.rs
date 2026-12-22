@@ -10,9 +10,8 @@ use pamu_agent_runtime::{
         AcpAuthenticateResult, AcpTerminalAuthCommand, CliCommandGuidance, CliGuidanceAction,
         DesktopSettings, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
     },
-    model::{ProviderDriverKind, ProviderStatus},
 };
-use pamu_provider_api::AcpAuthMethodKind;
+use pamu_provider_api::{AcpAuthMethodKind, ProviderDriverKind, ProviderStatus};
 use tauri::{AppHandle, Manager, State};
 
 use crate::{

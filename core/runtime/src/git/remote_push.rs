@@ -4,7 +4,8 @@
 
 use std::{collections::VecDeque, path::Path, process::Stdio, sync::Arc, time::Duration};
 
-use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -15,7 +16,7 @@ use crate::{
     pull_requests::{
         ActiveGitDeliveryEntry, ActiveGitDeliveryGuard, ActiveGitDeliveryRegistry,
         GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_TIMEOUT_MS, GitDeliveryKind, GitPushBranchRequest,
-        GitPushBranchResult, GitPushFailureKind, GitPushPreview, redact_remote_url_credentials,
+        GitPushBranchResult, GitPushFailureKind, GitPushPreview,
     },
     workspace::ResolvedExecutionRoot,
 };
@@ -342,7 +343,10 @@ pub(crate) async fn execute_controlled_push(
 
     let command = build_push_command(&params);
     let mut child = ManagedChild::spawn(command).map_err(|error| {
-        RuntimeError::Git(GitError::PushFailed(redact_remote_url_credentials(&error)))
+        RuntimeError::Git(GitError::PushFailed(redact_url(
+            &error,
+            UrlRedactionPolicy::GitRemote,
+        )))
     })?;
 
     let stdout_pipe = child.take_stdout();
@@ -421,9 +425,10 @@ pub(crate) async fn execute_controlled_push(
             let _ = child.kill_tree().await;
             let _ = stdout_task.await;
             let _ = stderr_task.await;
-            Err(RuntimeError::Git(GitError::PushFailed(
-                redact_remote_url_credentials(&error.to_string()),
-            )))
+            Err(RuntimeError::Git(GitError::PushFailed(redact_url(
+                &error.to_string(),
+                UrlRedactionPolicy::GitRemote,
+            ))))
         }
     }
 }
@@ -569,22 +574,19 @@ pub(crate) fn format_redacted_output_excerpt(stdout: &str, stderr: &str) -> Opti
         ("", out) => out.to_string(),
         (err, out) => format!("{err}\n{out}"),
     };
-    let redacted = redact_remote_url_credentials(&combined);
+    let redacted = redact_url(&combined, UrlRedactionPolicy::GitRemote);
     if redacted.len() <= PUSH_OUTPUT_EXCERPT_MAX_BYTES {
         return Some(redacted);
     }
     // Keep the diagnostic tail where Git reports the final rejection/error summary.
-    let mut start = redacted.len() - PUSH_OUTPUT_EXCERPT_MAX_BYTES;
-    while start < redacted.len() && !redacted.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = redacted.ceil_char_boundary(redacted.len() - PUSH_OUTPUT_EXCERPT_MAX_BYTES);
     Some(redacted[start..].to_string())
 }
 
 /// Classifies `git push` stderr into a stable `GitPushFailureKind` and controlled English summary
 /// after redacting any embedded credentials and prioritizing authoritative Git/SSH diagnostic lines.
 pub fn classify_git_push_failure(stderr: &str) -> (GitPushFailureKind, &'static str) {
-    let redacted = redact_remote_url_credentials(stderr);
+    let redacted = redact_url(stderr, UrlRedactionPolicy::GitRemote);
     let diagnostic_lines = extract_git_diagnostic_lines(&redacted);
     let diag_lower = diagnostic_lines.to_ascii_lowercase();
     let full_lower = redacted.to_ascii_lowercase();

@@ -3,15 +3,16 @@
 
 use std::collections::HashMap;
 
+use pamu_provider_api::{
+    ExecutionPlan, FailureDetail, PermissionMode, PlanStep, TurnAttachmentMeta, TurnStatus,
+    WorkspaceReference,
+};
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{
-        ExecutionPlan, FailureDetail, PermissionMode, PlanStep, Thread, Turn, TurnAttachmentMeta,
-        TurnItem, TurnItemDetail, TurnStatus, WorkspaceReference,
-    },
+    model::{Thread, Turn, TurnItem, TurnItemDetail},
     session_ops::TurnKind,
     turn::{extract_item_detail, hydrate_turn_items},
 };
@@ -31,7 +32,6 @@ pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider,
 /// Batched turn state persisted atomically on item boundaries, periodic checkpoints, and turn settlement.
 pub(crate) struct TurnCheckpoint<'a> {
     pub turn_id: Uuid,
-    pub response: &'a str,
     pub status: TurnStatus,
     pub error: Option<&'a str>,
     pub failure: Option<&'a FailureDetail>,
@@ -187,9 +187,7 @@ impl Store {
             max_ordinal + 1
         };
         let (fallback_instance, fallback_provider): (Option<String>, Option<String>) = tx
-            .prepare_cached(
-                "SELECT COALESCE(instance_id, provider), provider FROM threads WHERE id = ?",
-            )?
+            .prepare_cached("SELECT instance_id, provider FROM threads WHERE id = ?")?
             .query_row([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?
             .unwrap_or((None, None));
@@ -320,19 +318,21 @@ impl Store {
             ])?;
         }
 
-        let assistant_text = extract_assistant_text_for_turn(
-            &tx,
-            thread_id,
-            checkpoint.turn_id,
-            checkpoint.response,
-        )?;
-        upsert_turn_doc_index(
-            &tx,
-            thread_id,
-            checkpoint.turn_id,
-            DOC_KIND_ASSISTANT,
-            &assistant_text,
-        )?;
+        let assistant_text_dirty = checkpoint
+            .items
+            .iter()
+            .any(|(_, item)| matches!(item, TurnItem::AssistantText { .. }));
+        if assistant_text_dirty {
+            let assistant_text =
+                extract_assistant_text_for_turn(&tx, thread_id, checkpoint.turn_id)?;
+            upsert_turn_doc_index(
+                &tx,
+                thread_id,
+                checkpoint.turn_id,
+                DOC_KIND_ASSISTANT,
+                &assistant_text,
+            )?;
+        }
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
         Ok(())

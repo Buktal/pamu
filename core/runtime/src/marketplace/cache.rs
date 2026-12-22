@@ -7,6 +7,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use pamu_platform::fs_atomic::{
+    BoundedFileReadError, read_bounded_regular_file, write_bytes_atomic,
+};
 use serde::{Deserialize, Serialize};
 
 use super::validate::{ValidatedRegistryIndex, parse_and_validate_registry};
@@ -14,7 +17,6 @@ use crate::{
     diagnostics,
     diagnostics::stage,
     host_contracts::{ACP_REGISTRY_MAX_BYTES, AcpRegistryEntry, MARKETPLACE_CACHE_TTL_MS},
-    support::fs_atomic::write_bytes_atomic,
 };
 
 /// Relative cache filename inside `<data_dir>/cache/` storing the last validated ACP Registry index.
@@ -70,19 +72,18 @@ impl AcpRegistryCache {
     /// Reads and validates the on-disk cache if present and within the 1 MiB safety limit.
     pub fn read_cached(&self) -> Option<CachedAcpRegistry> {
         let limit = ACP_REGISTRY_MAX_BYTES as u64;
-        let bytes =
-            match pamu_provider_api::util::read_bounded_regular_file(&self.cache_path, limit) {
-                Ok(bytes) => bytes,
-                Err(pamu_provider_api::util::BoundedFileReadError::TooLarge) => {
-                    log::warn!(
-                        target: diagnostics::LOG_TARGET,
-                        stage = stage::PROVIDER;
-                        "本地 ACP Registry 缓存体积超过 1 MiB 上限，已忽略"
-                    );
-                    return None;
-                }
-                Err(_) => return None,
-            };
+        let bytes = match read_bounded_regular_file(&self.cache_path, limit) {
+            Ok(bytes) => bytes,
+            Err(BoundedFileReadError::TooLarge) => {
+                log::warn!(
+                    target: diagnostics::LOG_TARGET,
+                    stage = stage::PROVIDER;
+                    "本地 ACP Registry 缓存体积超过 1 MiB 上限，已忽略"
+                );
+                return None;
+            }
+            Err(_) => return None,
+        };
         serde_json::from_slice::<CachedAcpRegistry>(&bytes).ok()
     }
 
@@ -106,7 +107,11 @@ impl AcpRegistryCache {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Vec<u8>, String>>,
     {
-        let cached = self.read_cached();
+        let read_cache = self.clone();
+        let cached = tokio::task::spawn_blocking(move || read_cache.read_cached())
+            .await
+            .ok()
+            .flatten();
         if !force_refresh
             && let Some(ref existing) = cached
             && now_ms.saturating_sub(existing.fetched_at_ms) < self.ttl_ms
@@ -115,31 +120,45 @@ impl AcpRegistryCache {
         }
 
         match fetch_raw().await {
-            Ok(raw_bytes) => match parse_and_validate_registry(&raw_bytes) {
-                Ok(index) => {
-                    let snapshot = CachedAcpRegistry {
-                        fetched_at_ms: now_ms,
-                        index,
-                    };
-                    if let Err(err) = self.write_cached(&snapshot) {
+            Ok(raw_bytes) => {
+                let parsed =
+                    tokio::task::spawn_blocking(move || parse_and_validate_registry(&raw_bytes))
+                        .await
+                        .map_err(|err| format!("解析 ACP Registry 后台任务失败：{err}"))
+                        .and_then(|res| res.map_err(|err| err.to_string()));
+                match parsed {
+                    Ok(index) => {
+                        let snapshot = CachedAcpRegistry {
+                            fetched_at_ms: now_ms,
+                            index,
+                        };
+                        let write_cache = self.clone();
+                        let snapshot_for_disk = snapshot.clone();
+                        let write_result = tokio::task::spawn_blocking(move || {
+                            write_cache.write_cached(&snapshot_for_disk)
+                        })
+                        .await
+                        .map_err(|err| format!("写入 ACP Registry 离线缓存任务失败：{err}"))
+                        .and_then(|res| res);
+                        if let Err(err) = write_result {
+                            log::warn!(
+                                target: diagnostics::LOG_TARGET,
+                                stage = stage::PROVIDER;
+                                "{err}"
+                            );
+                        }
+                        from_cached(&snapshot, false, None)
+                    }
+                    Err(message) => {
                         log::warn!(
                             target: diagnostics::LOG_TARGET,
                             stage = stage::PROVIDER;
-                            "{err}"
+                            "{message}"
                         );
+                        fallback_or_empty(cached, message)
                     }
-                    from_cached(&snapshot, false, None)
                 }
-                Err(validation_err) => {
-                    let message = validation_err.to_string();
-                    log::warn!(
-                        target: diagnostics::LOG_TARGET,
-                        stage = stage::PROVIDER;
-                        "{message}"
-                    );
-                    fallback_or_empty(cached, message)
-                }
-            },
+            }
             Err(fetch_err) => {
                 log::warn!(
                     target: diagnostics::LOG_TARGET,

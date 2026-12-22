@@ -4,12 +4,13 @@
 
 ## 包边界
 
-| 包                                           | 职责                                                                                                                                                                                                                              |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core/provider-api/`（`pamu-provider-api`）  | 定义 `ProviderAdapter`、`ProviderSession`、`ProviderInstanceResolver`、`ExternalMcpResolver`、能力声明、多实例配置、凭据校验、脱敏原语与交互/用量/配额共享类型。零上游业务依赖（静态门禁守护）。                                  |
-| `core/runtime/`（`pamu-agent-runtime`）      | 以 `AgentRuntime` 与 `RuntimeServices` 为装配根，承担工作区/线程/轮次编排、写租约、SQLite 单一基线持久化、原生会话运维及 7 个同级深模块服务。                                                                                     |
-| `core/adapters/`（`pamu-adapters` 及各子包） | 注册 **5 家原生集成 Provider**（`claude`、`codex`、`antigravity`、`opencode`、`pi`）与 **1 个通用 ACP 入口**（`acp`）。公共轮次骨架、NDJSON 缓冲、进程树回收、共享 `reqwest::Client`、路径/semver/推理强度工具沉淀在 `support/`。 |
-| `core/testing/`                              | 基于真实 Runtime 驱动适配器的协议回放 harness。                                                                                                                                                                                   |
+| 包                                           | 职责                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/platform/`（`pamu-platform`）          | 承载全仓共享的 OS 进程树托管（`process-wrap` + Win32 JobObject / Unix PGID）、共享出站 `reqwest::Client` 代理池、原子文件 I/O 与瞬时重试、以及 `dirs`/符号链接安全路径原语。零内部依赖（与 `pamu-provider-api` 互不依赖）。                                                                                                                              |
+| `core/provider-api/`（`pamu-provider-api`）  | 定义 `ProviderAdapter`、`ProviderSession`、`ProviderInstanceResolver`、`ExternalMcpResolver`、能力声明、多实例配置、工具分类、凭据校验、脱敏原语与交互/用量/配额共享类型。零内部依赖（静态门禁守护）。                                                                                                                                                   |
+| `core/runtime/`（`pamu-agent-runtime`）      | 以 `RuntimeBuilder` 一次性装配不可变的 `AgentRuntime` 与 `RuntimeServices` 容器，承担工作区/线程/轮次编排、写租约、SQLite 单一基线持久化、原生会话运维、`UsageCoordinator` / `ExtensionsCoordinator` 双协调器、统一 `ExitBlockerSource` 退出门禁及 7 个同级深模块服务；仅向下依赖 `pamu-platform` 与 `pamu-provider-api`，零反向依赖 `core/adapters/*`。 |
+| `core/adapters/`（`pamu-adapters` 及各子包） | 注册 **5 家原生集成 Provider**（`claude`、`codex`、`antigravity`、`opencode`、`pi`）与 **1 个通用 ACP 入口**（`acp`）。公共轮次骨架、NDJSON 缓冲、附件/认证/路径/推理强度与工具展示辅助沉淀在 `support/`。                                                                                                                                               |
+| `core/testing/`                              | 基于真实 Runtime 驱动适配器的协议回放 harness。                                                                                                                                                                                                                                                                                                          |
 
 ## Provider 适配矩阵
 
@@ -28,7 +29,7 @@
 
 - **探测**：解析可执行文件/远端地址与版本，上报可用性、认证状态与结构化 `diagnostics`；可用时按需触发 `refresh_quota_windows`（零后台轮询）；后台探测仅限只读。
 - **目录读取**：按 `instanceId`、工作区与配置指纹缓存模型、推理强度与原生斜杠命令，合并 `customModels`，配置变更即时失效。
-- **打开/恢复**：传入内存水合凭据后的 `ProviderSettings`、工作区与可选原生会话引用，输出有序事件流。
+- **打开/恢复**：传入内存水合凭据后的 `ResolvedProviderLaunch`、工作区与可选原生会话引用，输出有序事件流。
 - **轮次命令**：统一提交 `TurnInput`、取消与交互回复，按轮次、连接代次与原生请求 ID 校验。
 - **退出**：停止接新任务并经 `process-wrap` 回收派生子进程树。
 
@@ -43,9 +44,9 @@
 | 工作区与受管 Worktree        | `workspace/`、`worktrees/`                                                                             | 以 `git worktree list --porcelain -z` 与两级受管布局为单一事实源；支持 `.worktreeinclude` 复制、`.pamu/worktree-setup.json` 发现与同步拆除闸门（ADR 0011） |
 | 工作区检查点                 | `checkpoints/`                                                                                         | 隐藏 Git ref `refs/pamu/checkpoints/...` 零污染快照、冲突分级预览、TOCTOU 复核与 `pre-restore` 单调用回滚（ADR 0012）                                      |
 | 本地 Git、推送与 PR          | `git/`、`pull_requests/`                                                                               | 经 `GitWriteLeaseGate` 互斥写操作；高频本地 Git、受控非强推与 `gh` CLI 集成（ADR 0007 / 0013）                                                             |
-| 会话进阶操作                 | `runtime/{compaction/,session_ops/,fork.rs,import.rs}`、`storage/session_ops/`                         | 单活跃绑定、压缩、分叉、安全导入、单向确定性交接与内嵌有界子 Agent 轨迹（ADR 0014）                                                                        |
-| 规则技能与外部 MCP           | `extensions/`                                                                                          | 只读发现规则与技能（绝不代拼提示词）、SHA-256 摘要信任门禁、6 家陌生工作区拦截、按会话原生直传与 `rmcp` 按需探活（ADR 0015）                               |
-| 用量、定价与配额             | `usage/`、`storage/usage/`                                                                             | Pamu 单源明细与自然日滚存、`models.dev` 纳美元动态定价与三态可信度、被动带内配额窗口（ADR 0016）                                                           |
+| 会话进阶操作                 | `runtime/{compaction/,session_ops/}`、`storage/session_ops/`                                           | 单活跃绑定、压缩、分叉、安全导入、单向确定性交接与内嵌有界子 Agent 轨迹（ADR 0014）                                                                        |
+| 规则技能与外部 MCP           | `extensions/`（`ExtensionsCoordinator`）                                                               | 只读发现规则与技能（绝不代拼提示词）、独立有界发现缓存、SHA-256 摘要信任门禁、6 家陌生工作区拦截、按会话原生直传与 `rmcp` 按需探活（ADR 0015）             |
+| 用量、定价与配额             | `usage/`（`UsageCoordinator`）、`storage/usage/`                                                       | Pamu 单源明细与自然日滚存、`models.dev` 纳美元动态定价与三态可信度、被动带内配额窗口（ADR 0016）                                                           |
 | 灾备、终端、文件、附件与诊断 | `storage/{backup,recovery}.rs`、`terminal/`、`workspace_files/`、`attachments/`、`diagnostics_bundle/` | 在线快照与冷替换、托管 PTY 与 `vte` 裁剪、只读预览与 ripgrep 搜索、两阶段附件、离线脱敏诊断包（ADR 0006–0009 / 0017）                                      |
 
 ## 验证落点

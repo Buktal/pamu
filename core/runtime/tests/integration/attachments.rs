@@ -7,17 +7,15 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
     AgentRuntime, MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
-    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, RuntimeError, RuntimeServices,
+    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, RuntimeError,
     attachments::{StageAttachmentInput, StagedAttachment},
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnAttachmentDelivery,
-        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
-    },
+    model::CreateThread,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnAttachmentDelivery, TurnAttachmentMeta,
+    TurnAttachmentSource, TurnInput, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -60,7 +58,10 @@ impl ProviderAdapter for AttachmentTestAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -73,7 +74,10 @@ impl ProviderAdapter for AttachmentTestAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let received = self.received.clone();
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(16);
@@ -128,7 +132,7 @@ fn create_thread_input(workspace: PathBuf) -> CreateThread {
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: None,
-        provider: ProviderSettings::new("attach-fixture"),
+        provider: ProviderLaunchSpec::new("attach-fixture"),
         instance_id: None,
         permission_mode: Some(PermissionMode::ReadOnly),
         model_id: None,
@@ -192,8 +196,12 @@ async fn stages_claims_persists_lightweight_metadata_and_cleans_up_on_delete() {
     .unwrap();
 
     let (adapter, received) = AttachmentTestAdapter::new();
-    let services =
-        RuntimeServices::open(&db_path, [Arc::new(adapter) as Arc<dyn ProviderAdapter>]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [Arc::new(adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .build_services()
+    .unwrap();
     let thread = services
         .runtime
         .create_thread(create_thread_input(workspace.clone()))
@@ -363,8 +371,12 @@ async fn enforces_exact_8_count_and_50_mib_boundaries() {
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
     let (adapter, _received) = AttachmentTestAdapter::new();
-    let services =
-        RuntimeServices::open(&db_path, [Arc::new(adapter) as Arc<dyn ProviderAdapter>]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [Arc::new(adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .build_services()
+    .unwrap();
     let thread = services
         .runtime
         .create_thread(create_thread_input(workspace.clone()))
@@ -557,8 +569,12 @@ async fn supports_cancellation_retry_after_failure_and_expiration_sweep() {
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
     let (adapter, _received) = AttachmentTestAdapter::new();
-    let services =
-        RuntimeServices::open(&db_path, [Arc::new(adapter) as Arc<dyn ProviderAdapter>]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [Arc::new(adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .build_services()
+    .unwrap();
     let thread = services
         .runtime
         .create_thread(create_thread_input(workspace.clone()))
@@ -673,8 +689,12 @@ async fn retained_history_growth_does_not_disable_new_work() {
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
     let (adapter, _) = AttachmentTestAdapter::new();
-    let runtime =
-        AgentRuntime::open(&db_path, [Arc::new(adapter) as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [Arc::new(adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .unwrap();
     let retained = runtime
         .create_thread(create_thread_input(workspace.clone()))
         .await
@@ -692,8 +712,12 @@ async fn retained_history_growth_does_not_disable_new_work() {
     }
 
     let (adapter, _) = AttachmentTestAdapter::new();
-    let services =
-        RuntimeServices::open(&db_path, [Arc::new(adapter) as Arc<dyn ProviderAdapter>]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [Arc::new(adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .build_services()
+    .unwrap();
     let created = services
         .runtime
         .create_thread(create_thread_input(workspace))

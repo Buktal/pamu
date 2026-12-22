@@ -7,7 +7,9 @@ use std::{
     env,
 };
 
-use pamu_provider_api::{HydratedExternalMcpTransport, ResolvedExternalMcpServer};
+use pamu_provider_api::{
+    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+};
 
 /// Expands `${env:VAR}` placeholders inside `input` using `overlay` first, then process env.
 /// Appends any missing variable names into `missing` (deduplicated, sorted order).
@@ -237,39 +239,31 @@ pub fn expand_resolved_server(
                 env: expanded.env,
             }
         }
-        HydratedExternalMcpTransport::StreamableHttp {
-            url,
-            headers,
-            bearer_token,
-        } => {
+        HydratedExternalMcpTransport::StreamableHttp(remote) => {
             let expanded = expand_remote_transport_fields(
-                url,
-                headers,
-                bearer_token.as_deref(),
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
                 &mut secret_values,
             )?;
-            HydratedExternalMcpTransport::StreamableHttp {
+            HydratedExternalMcpTransport::StreamableHttp(HydratedExternalMcpRemoteTransport {
                 url: expanded.url,
                 headers: expanded.headers,
                 bearer_token: expanded.bearer_token,
-            }
+            })
         }
-        HydratedExternalMcpTransport::Sse {
-            url,
-            headers,
-            bearer_token,
-        } => {
+        HydratedExternalMcpTransport::Sse(remote) => {
             let expanded = expand_remote_transport_fields(
-                url,
-                headers,
-                bearer_token.as_deref(),
+                &remote.url,
+                &remote.headers,
+                remote.bearer_token.as_deref(),
                 &mut secret_values,
             )?;
-            HydratedExternalMcpTransport::Sse {
+            HydratedExternalMcpTransport::Sse(HydratedExternalMcpRemoteTransport {
                 url: expanded.url,
                 headers: expanded.headers,
                 bearer_token: expanded.bearer_token,
-            }
+            })
         }
     };
     Ok(ResolvedExternalMcpServer {

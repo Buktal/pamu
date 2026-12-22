@@ -15,8 +15,9 @@ contracts-export = []
 workspace = true
 
 [dependencies]
-pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
+aho-corasick = { workspace = true }
 dunce = { workspace = true }
 file-id = { workspace = true }
 futures-util = { workspace = true }

@@ -366,7 +366,7 @@ export const commands = {
 	agentProbeInstance: (instanceId: string, options?: InvokeOptions) =>
 		typedError<ProviderStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_instance", { instanceId }, options)),
 	/** Returns the cached or freshly probed model and native slash-command catalog for one provider + workspace. */
-	agentListProviderCatalog: (settings: ProviderSettings, workspacePath: string, forceRefresh: boolean | null, options?: InvokeOptions) =>
+	agentListProviderCatalog: (settings: ProviderLaunchSpec, workspacePath: string, forceRefresh: boolean | null, options?: InvokeOptions) =>
 		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_provider_catalog", { settings, workspacePath, forceRefresh }, options)),
 	/** Lists all registered local workspaces with live availability and Git branch metadata. */
 	agentWorkspaces: (options?: InvokeOptions) =>
@@ -702,14 +702,6 @@ export type ActiveLocalGitWriteSummary = {
 	detail: string | null,
 };
 
-/**  Summary of one in-flight external MCP tool invocation blocking silent desktop exit. */
-export type ActiveMcpToolCallSummary = {
-	callId: string,
-	serverId: string,
-	serverName: string,
-	toolName: string,
-};
-
 /**  Summary of one active interactive terminal session blocking silent desktop exit. */
 export type ActiveTerminalSummary = {
 	terminalId: string,
@@ -751,8 +743,8 @@ export type AnsiSpan = {
 };
 
 /**
- *  Tagged JSON event payload streamed over `pamu://antigravity-auth-event` to the desktop UI.
- *  Exported to TypeScript as `AntigravityAuthEvent` to match existing renderer event consumers.
+ *  Live lifecycle event streamed during an in-app Google Antigravity OAuth login session.
+ *  Single canonical contract shared by `pamu-adapter-antigravity`, `pamu-agent-runtime`, and desktop IPC.
  */
 export type AntigravityAuthEvent = { type: "started"; instanceId: string } | { type: "authUrl"; instanceId: string; url: string } | { type: "hint"; instanceId: string; code: string; message: string } | { type: "completed"; instanceId: string; auth: ProviderAuthStatus } | { type: "cancelled"; instanceId: string } | { type: "failed"; instanceId: string; reason: string };
 
@@ -1086,7 +1078,7 @@ export type CreateThreadInput = {
 	worktreePath?: string | null,
 	worktreeBranch?: string | null,
 	worktreeStrategy?: ThreadWorktreeStrategy | null,
-	provider: ProviderSettings,
+	provider: ProviderLaunchSpec,
 	instanceId?: string | null,
 	permissionMode?: PermissionMode | null,
 	modelId?: string | null,
@@ -1296,12 +1288,29 @@ export type ExternalMcpHeaderEntry = {
 	secretRef: string | null,
 };
 
-/**  Patch payload describing one HTTP header entry during external MCP server creation or update. */
+/**
+ *  Patch payload describing one HTTP header entry during external MCP server creation or update.
+ *  Shares the exact optional `value` / `secret` credential patch shape with `ProviderEnvVarPatch`.
+ */
 export type ExternalMcpHeaderPatch = {
 	name: string,
 	sensitive?: boolean,
 	value?: string | null,
-	secret?: SecretFieldPatch,
+	secret?: SecretFieldPatch | null,
+};
+
+/**  Shared persisted, secret-free remote endpoint definition reused by Streamable HTTP and SSE transports. */
+export type ExternalMcpRemoteTransportConfig = {
+	url: string,
+	headers: ExternalMcpHeaderEntry[],
+	auth: ExternalMcpAuthConfig,
+};
+
+/**  Shared remote transport write-time patch fields reused by Streamable HTTP and SSE inputs. */
+export type ExternalMcpRemoteTransportInput = {
+	url: string,
+	headers?: ExternalMcpHeaderPatch[],
+	auth?: ExternalMcpAuthPatch,
 };
 
 /**  Persisted, secret-free user-level external MCP server definition stored in `settings.json`. */
@@ -1313,10 +1322,18 @@ export type ExternalMcpServerConfig = {
 };
 
 /**  Persisted, secret-free transport definition for one external MCP server. */
-export type ExternalMcpTransportConfig = { type: "stdio"; command: string; args: string[]; cwd: string | null; env: ProviderEnvVarEntry[] } | { type: "streamable_http"; url: string; headers: ExternalMcpHeaderEntry[]; auth: ExternalMcpAuthConfig } | { type: "sse"; url: string; headers: ExternalMcpHeaderEntry[]; auth: ExternalMcpAuthConfig };
+export type ExternalMcpTransportConfig = { type: "stdio"; command: string; args: string[]; cwd: string | null; env: ProviderEnvVarEntry[] } | {
+	type: "streamable_http",
+} & ExternalMcpRemoteTransportConfig | {
+	type: "sse",
+} & ExternalMcpRemoteTransportConfig;
 
 /**  Transport configuration input accepted when creating or updating a user-level external MCP server. */
-export type ExternalMcpTransportInput = { type: "stdio"; command: string; args?: string[]; cwd?: string | null; env?: ProviderEnvVarPatch[] } | { type: "streamable_http"; url: string; headers?: ExternalMcpHeaderPatch[]; auth?: ExternalMcpAuthPatch } | { type: "sse"; url: string; headers?: ExternalMcpHeaderPatch[]; auth?: ExternalMcpAuthPatch };
+export type ExternalMcpTransportInput = { type: "stdio"; command: string; args?: string[]; cwd?: string | null; env?: ProviderEnvVarPatch[] } | {
+	type: "streamable_http",
+} & ExternalMcpRemoteTransportInput | {
+	type: "sse",
+} & ExternalMcpRemoteTransportInput;
 
 /**  Supported upstream transport protocols for external MCP servers. */
 export type ExternalMcpTransportKind = "stdio" | "streamable_http" | "sse";
@@ -2236,6 +2253,18 @@ export type ProviderInstanceConfig = {
 	lastReasoningEffort: string | null,
 };
 
+/**
+ *  Secret-free provider launch specification serialized across IPC and SQLite.
+ *  Plaintext credentials and ephemeral runtime hydration context never live on this type.
+ */
+export type ProviderLaunchSpec = {
+	provider: string,
+	instanceId?: string | null,
+	executablePath: string | null,
+	serverUrl: string | null,
+	driverConfig?: ProviderDriverConfig | null,
+};
+
 /**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
 export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] };
 
@@ -2261,18 +2290,6 @@ export type ProviderRuntimeStatusItem = {
 	lastProbeAtMs: number | null,
 	lastFailure: RuntimeInstanceFailureSummary | null,
 	quotaWindows: QuotaWindowSlot[],
-};
-
-/**
- *  Secret-free provider connection settings serialized across IPC and SQLite, paired with an
- *  ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
- */
-export type ProviderSettings = {
-	provider: string,
-	instanceId?: string | null,
-	executablePath: string | null,
-	serverUrl: string | null,
-	driverConfig?: ProviderDriverConfig | null,
 };
 
 /**
@@ -2527,8 +2544,7 @@ export type RevokeWorkspaceExtensionTrustRequest = {
 /**
  *  Snapshot of active turns, pending interactions, active terminal
  *  sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
- *  deliveries, context compactions, and in-flight MCP tool calls queried by
- *  the desktop exit and update barriers.
+ *  deliveries, and context compactions queried by the desktop exit and update barriers.
  */
 export type RuntimeExitSummary = {
 	shuttingDown: boolean,
@@ -2538,10 +2554,8 @@ export type RuntimeExitSummary = {
 	activeCheckpointRestores: ActiveCheckpointRestoreSummary[],
 	activeGitDeliveries: ActiveGitDeliverySummary[],
 	activeCompactions: ActiveCompactionSummary[],
-	activeMcpServers: number,
 	activeTerminals: ActiveTerminalSummary[],
 	activeLocalGitWrites: ActiveLocalGitWriteSummary[],
-	activeMcpToolCalls: ActiveMcpToolCallSummary[],
 };
 
 /**  Most recent structured turn failure observed on a provider instance for Runtime Status display. */
@@ -2762,7 +2776,7 @@ export type Thread = {
 	worktreePath: string | null,
 	worktreeBranch: string | null,
 	executionRootAvailable: boolean,
-	provider: ProviderSettings,
+	provider: ProviderLaunchSpec,
 	instanceId: string,
 	instanceDisplayName: string | null,
 	instanceAccentColor: ProviderAccentColor | null,
@@ -2773,7 +2787,6 @@ export type Thread = {
 	forkedFromThreadId: string | null,
 	forkedFromTurnId: string | null,
 	forkedFromTurnOrdinal: number | null,
-	importedFromNative: boolean,
 	importSourceProvider: string | null,
 	importHistoryTruncated: boolean,
 	importedAt: number | null,
@@ -2801,7 +2814,7 @@ export type ThreadActivityEvent = {
 /**  Lightweight activity phase of a thread emitted globally without message bodies or secrets. */
 export type ThreadActivityStatus = "running" | "completed" | "failed" | "interrupted" | "idle";
 
-export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary | null; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; titleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderSettings; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession: string | null };
+export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary | null; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; titleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession: string | null };
 
 /**  Persisted audit record of one cross-provider context handoff, including verbatim `carried_text`. */
 export type ThreadContextHandoffRecord = {

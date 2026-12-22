@@ -11,12 +11,13 @@ use std::{
 
 use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportConfig, ExternalMcpTransportKind,
+    redaction::{UrlRedactionPolicy, redact_url},
 };
 use serde_json::Value;
 
 use crate::extensions::{
     McpConflictState, McpServerSource, McpServerState, McpServerStatus, WorkspaceMcpDeclaration,
-    compute_declaration_digest, redact_declaration_url,
+    compute_declaration_digest,
 };
 
 use super::native_import::build_native_import_preview;
@@ -53,7 +54,13 @@ impl fmt::Debug for ProviderNativeMcpEntry {
             .field("command", &self.command)
             .field("args_len", &self.args.len())
             .field("cwd", &self.cwd)
-            .field("url", &self.url.as_deref().map(redact_declaration_url))
+            .field(
+                "url",
+                &self
+                    .url
+                    .as_deref()
+                    .map(|url| redact_url(url, UrlRedactionPolicy::ExtensionDeclaration)),
+            )
             .field("env_len", &self.env.len())
             .field("headers_len", &self.headers.len())
             .field("fingerprint", &self.fingerprint)
@@ -137,13 +144,13 @@ pub fn fingerprint_user_mcp_config(config: &ExternalMcpServerConfig) -> String {
             "args": args,
             "cwd": cwd.as_deref().map(str::trim),
         }),
-        ExternalMcpTransportConfig::StreamableHttp { url, .. } => serde_json::json!({
+        ExternalMcpTransportConfig::StreamableHttp(remote) => serde_json::json!({
             "kind": "streamable_http",
-            "url": redact_declaration_url(url),
+            "url": redact_url(&remote.url, UrlRedactionPolicy::ExtensionDeclaration),
         }),
-        ExternalMcpTransportConfig::Sse { url, .. } => serde_json::json!({
+        ExternalMcpTransportConfig::Sse(remote) => serde_json::json!({
             "kind": "sse",
-            "url": redact_declaration_url(url),
+            "url": redact_url(&remote.url, UrlRedactionPolicy::ExtensionDeclaration),
         }),
     };
     compute_declaration_digest(payload.to_string().as_bytes())
@@ -160,11 +167,17 @@ pub fn fingerprint_workspace_mcp(decl: &WorkspaceMcpDeclaration) -> String {
         }),
         ExternalMcpTransportKind::StreamableHttp => serde_json::json!({
             "kind": "streamable_http",
-            "url": decl.url.as_deref().map(redact_declaration_url),
+            "url": decl
+                .url
+                .as_deref()
+                .map(|url| redact_url(url, UrlRedactionPolicy::ExtensionDeclaration)),
         }),
         ExternalMcpTransportKind::Sse => serde_json::json!({
             "kind": "sse",
-            "url": decl.url.as_deref().map(redact_declaration_url),
+            "url": decl
+                .url
+                .as_deref()
+                .map(|url| redact_url(url, UrlRedactionPolicy::ExtensionDeclaration)),
         }),
     };
     compute_declaration_digest(payload.to_string().as_bytes())
@@ -411,11 +424,15 @@ fn parse_json_mcp_entry(
         }),
         ExternalMcpTransportKind::StreamableHttp => serde_json::json!({
             "kind": "streamable_http",
-            "url": url.as_deref().map(redact_declaration_url),
+            "url": url
+                .as_deref()
+                .map(|raw| redact_url(raw, UrlRedactionPolicy::ExtensionDeclaration)),
         }),
         ExternalMcpTransportKind::Sse => serde_json::json!({
             "kind": "sse",
-            "url": url.as_deref().map(redact_declaration_url),
+            "url": url
+                .as_deref()
+                .map(|raw| redact_url(raw, UrlRedactionPolicy::ExtensionDeclaration)),
         }),
     };
     Some(ProviderNativeMcpEntry {
@@ -437,7 +454,7 @@ fn parse_json_mcp_entry(
 /// Reads a bounded regular native provider config file without TOCTOU metadata races.
 fn read_bounded_native_config(path: &Path) -> Option<String> {
     let bytes =
-        pamu_provider_api::util::read_bounded_regular_file(path, MAX_NATIVE_CONFIG_BYTES).ok()?;
+        pamu_platform::fs_atomic::read_bounded_regular_file(path, MAX_NATIVE_CONFIG_BYTES).ok()?;
     String::from_utf8(bytes).ok()
 }
 
@@ -535,7 +552,10 @@ fn parse_codex_toml_mcp_entry(
         let u_str = url.as_deref()?;
         (
             ExternalMcpTransportKind::StreamableHttp,
-            serde_json::json!({ "kind": "streamable_http", "url": redact_declaration_url(u_str) }),
+            serde_json::json!({
+                "kind": "streamable_http",
+                "url": redact_url(u_str, UrlRedactionPolicy::ExtensionDeclaration),
+            }),
         )
     };
 

@@ -9,7 +9,7 @@ use std::{
 
 use lru::LruCache;
 
-use pamu_provider_api::util::is_within_canonical_root;
+use pamu_platform::paths::is_within_canonical_root;
 
 use crate::{
     RuntimeError,

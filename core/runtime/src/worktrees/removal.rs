@@ -11,6 +11,9 @@ use std::{
     sync::Arc,
 };
 
+use pamu_platform::{
+    fs_atomic::remove_dir_with_transient_retry, paths::is_symlink_or_reparse_point,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -18,7 +21,6 @@ use crate::{
     error::WorktreeError,
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
     host_contracts::CommandFailureCode,
-    support::fs_atomic::is_symlink_or_reparse_point,
     workspace::{extract_managed_worktree_parts, normalize_identity_key},
 };
 
@@ -256,31 +258,6 @@ fn unlink_link_or_junction(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
         let _ = meta;
         fs::remove_file(path)
     }
-}
-
-/// Removes an empty directory with bounded transient backoff on Windows for recently exited
-/// subprocesses (such as ConPTY shells or idle provider sessions) releasing CWD handles.
-fn remove_dir_with_transient_retry(dir: &Path) -> io::Result<()> {
-    const MAX_ATTEMPTS: usize = 10;
-    const BACKOFF: std::time::Duration = std::time::Duration::from_millis(50);
-
-    let mut last_err = None;
-    for attempt in 0..MAX_ATTEMPTS {
-        match fs::remove_dir(dir) {
-            Ok(()) => return Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => {
-                let transient = matches!(err.raw_os_error(), Some(5) | Some(32) | Some(145))
-                    || err.kind() == io::ErrorKind::PermissionDenied;
-                last_err = Some(err);
-                if !transient || attempt + 1 >= MAX_ATTEMPTS {
-                    break;
-                }
-                std::thread::sleep(BACKOFF);
-            }
-        }
-    }
-    Err(last_err.unwrap_or_else(|| io::Error::other("failed to remove worktree directory")))
 }
 
 /// Removes one regular file, clearing the read-only attribute first when required on Windows.

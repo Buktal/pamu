@@ -8,10 +8,11 @@ use std::{fs, path::PathBuf};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 #[cfg(feature = "seed-smoke-db")]
 use pamu_agent_runtime::{
-    AgentRuntime, CURRENT_SCHEMA_VERSION, RuntimeError, StorageError, StorageFailureKind,
-    ThreadSearchMode, ThreadSearchQuery,
-    model::{TurnItem, TurnStatus},
+    CURRENT_SCHEMA_VERSION, RuntimeBuilder, RuntimeError, StorageError, StorageFailureKind,
+    ThreadSearchMode, ThreadSearchQuery, model::TurnItem,
 };
+#[cfg(feature = "seed-smoke-db")]
+use pamu_provider_api::TurnStatus;
 use tempfile::tempdir;
 
 #[cfg(feature = "seed-smoke-db")]
@@ -213,7 +214,7 @@ fn seed_smoke_db_current_roundtrips_through_real_agent_runtime_public_apis() {
         .build()
         .unwrap();
     tokio_rt.block_on(async {
-        let runtime = AgentRuntime::open(&db_path, []).unwrap();
+        let runtime = RuntimeBuilder::new(&db_path, []).build().unwrap();
 
         let workspaces = runtime.workspaces().await.unwrap();
         assert_eq!(workspaces.len(), 1);
@@ -275,7 +276,7 @@ fn seed_smoke_db_higher_version_and_corrupt_are_rejected_without_mutation() {
     assert!(!dir.path().join("higher.sqlite3-wal").exists());
     assert!(!dir.path().join("higher.sqlite3-shm").exists());
 
-    let higher_err = AgentRuntime::open(&higher_path, []).err().unwrap();
+    let higher_err = RuntimeBuilder::new(&higher_path, []).build().err().unwrap();
     assert!(
         matches!(
             higher_err,
@@ -291,7 +292,10 @@ fn seed_smoke_db_higher_version_and_corrupt_are_rejected_without_mutation() {
     seed_smoke_db(&corrupt_path, SmokeDbKind::Corrupt).unwrap();
     assert_eq!(fs::read(&corrupt_path).unwrap(), CORRUPT_FIXTURE_BYTES);
 
-    let corrupt_err = AgentRuntime::open(&corrupt_path, []).err().unwrap();
+    let corrupt_err = RuntimeBuilder::new(&corrupt_path, [])
+        .build()
+        .err()
+        .unwrap();
     assert!(
         matches!(
             corrupt_err,

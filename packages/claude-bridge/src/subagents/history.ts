@@ -1,17 +1,11 @@
 /**
  * Bounded fallback history hydration for Claude Code native subagents via SDK `getSubagentMessages`.
  * Invoked only when a subagent settles without having streamed live nested `parent_tool_use_id`
- * frames, projecting assistant text and tool call summaries onto `subagentItemDelta` events.
+ * frames, projecting assistant text and raw tool call payloads onto `subagentItemDelta` events.
  */
 import { getSubagentMessages } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderEvent } from "@pamu/contracts";
-import {
-  asRecord,
-  classifyToolKind,
-  compactTitle,
-  formatPayload,
-} from "@/classify";
-import { emit, session } from "@/state";
+import { type BridgeEvent, emit, session } from "@/state";
+import { asRecord, compactTitle, formatPayload } from "@/util";
 
 const MAX_HYDRATED_SUBAGENT_MESSAGES = 100;
 
@@ -39,8 +33,8 @@ function emitHydratedAssistantBlocks(
           itemId: `hydrated-text:${messageIndex}:${blockIdx}`,
           kind: "assistant_text",
           title: null,
-          toolName: null,
-          toolKind: null,
+          rawToolName: null,
+          rawInput: null,
           status: null,
           textDelta: block.text,
           inputPreview: null,
@@ -48,15 +42,14 @@ function emitHydratedAssistantBlocks(
           error: null,
           completed: true,
         },
-      } satisfies ProviderEvent);
+      } satisfies BridgeEvent);
       emittedCount += 1;
     } else if (
       block.type === "tool_use" &&
       typeof block.name === "string" &&
       typeof block.id === "string"
     ) {
-      const inputRecord = asRecord(block.input);
-      const toolKind = classifyToolKind(block.name);
+      const inputRecord = asRecord(block.input) ?? null;
       emit({
         type: "subagentItemDelta",
         turnId,
@@ -65,8 +58,8 @@ function emitHydratedAssistantBlocks(
           itemId: `tool:${block.id}`,
           kind: "tool_call",
           title: compactTitle(block.name),
-          toolName: block.name,
-          toolKind,
+          rawToolName: block.name,
+          rawInput: inputRecord,
           status: "completed",
           textDelta: null,
           inputPreview: formatPayload(inputRecord),
@@ -74,7 +67,7 @@ function emitHydratedAssistantBlocks(
           error: null,
           completed: true,
         },
-      } satisfies ProviderEvent);
+      } satisfies BridgeEvent);
       emittedCount += 1;
     }
   }

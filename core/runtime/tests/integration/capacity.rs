@@ -16,8 +16,8 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-    ProviderStatus, SessionContext, TurnStatus,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    SessionContext, TurnStatus,
 };
 use rusqlite::Connection;
 use tokio::sync::{Notify, mpsc};
@@ -61,7 +61,10 @@ impl ProviderAdapter for CapacityFixtureAdapter {
     }
 
     /// Reports available so tests can bind threads without invoking external CLIs.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -75,7 +78,10 @@ impl ProviderAdapter for CapacityFixtureAdapter {
     }
 
     /// Handles normal replies, `"bulk:"` large turns, and `"hold-partial:"` turns interrupted mid-stream.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_ready = Arc::clone(&self.active_ready);
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(32);
@@ -178,8 +184,12 @@ async fn history_paging_four_class_boundary_matrix() {
     let workspace = dir.path().join("ws-history");
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
-    let setup_rt =
-        AgentRuntime::open(&db_path, [Arc::new(CapacityFixtureAdapter::new().0) as _]).unwrap();
+    let setup_rt = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [Arc::new(CapacityFixtureAdapter::new().0) as _],
+    )
+    .build()
+    .unwrap();
 
     let normal_thread = new_thread(&setup_rt, &workspace, "capacity-fixture").await;
     let interrupted_thread = new_thread(&setup_rt, &workspace, "capacity-fixture").await;
@@ -206,7 +216,9 @@ async fn history_paging_four_class_boundary_matrix() {
     });
 
     let (adapter, active_ready) = CapacityFixtureAdapter::new();
-    let runtime = AgentRuntime::open(&db_path, [Arc::new(adapter) as _]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [Arc::new(adapter) as _])
+        .build()
+        .unwrap();
 
     // 1. Normal (< 200 turns): returns all turns in a single page with no cursor.
     let normal_snap = runtime.snapshot(normal_thread).await.unwrap();
@@ -284,17 +296,18 @@ async fn history_paging_four_class_boundary_matrix() {
 
     drop(runtime);
 
-    let at_cap_rt = AgentRuntime::open_with_options(
+    let at_cap_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        RuntimeOptions {
-            history_page: HistoryPagePolicy {
-                max_turns: HISTORY_PAGE_MAX_TURNS,
-                max_encoded_bytes: exact_two_bytes,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        history_page: HistoryPagePolicy {
+            max_turns: HISTORY_PAGE_MAX_TURNS,
+            max_encoded_bytes: exact_two_bytes,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let at_cap = at_cap_rt.snapshot(byte_thread).await.unwrap();
     assert_eq!(at_cap.turns.len(), 2);
@@ -305,17 +318,18 @@ async fn history_paging_four_class_boundary_matrix() {
     );
     drop(at_cap_rt);
 
-    let over_cap_rt = AgentRuntime::open_with_options(
+    let over_cap_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        RuntimeOptions {
-            history_page: HistoryPagePolicy {
-                max_turns: HISTORY_PAGE_MAX_TURNS,
-                max_encoded_bytes: exact_two_bytes - 1,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        history_page: HistoryPagePolicy {
+            max_turns: HISTORY_PAGE_MAX_TURNS,
+            max_encoded_bytes: exact_two_bytes - 1,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let over_by_one = over_cap_rt.snapshot(byte_thread).await.unwrap();
     assert_eq!(over_by_one.turns.len(), 1);
@@ -332,8 +346,12 @@ async fn search_four_class_boundary_matrix() {
     let workspace = dir.path().join("ws-search");
     std::fs::create_dir_all(&workspace).unwrap();
     let (adapter, active_ready) = CapacityFixtureAdapter::new();
-    let runtime =
-        AgentRuntime::open(&dir.path().join("agent.sqlite3"), [Arc::new(adapter) as _]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [Arc::new(adapter) as _],
+    )
+    .build()
+    .unwrap();
 
     // 1. Interrupted turn: partial assistant response & prompt are indexed for both FTS5 and short-scan, then removed on delete.
     let int_thread = new_thread(&runtime, &workspace, "capacity-fixture").await;
@@ -499,19 +517,20 @@ async fn search_four_class_boundary_matrix() {
     let db_path = dir.path().join("agent.sqlite3");
 
     // Each turn generates 2 docs (prompt + assistant) matching "policydoc" -> 8 docs total.
-    let at_cand_rt = AgentRuntime::open_with_options(
+    let at_cand_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        RuntimeOptions {
-            search: SearchPolicy {
-                candidate_limit: 8,
-                short_scan_limit: 100,
-                max_results: 50,
-                snippet_max_chars: 240,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        search: SearchPolicy {
+            candidate_limit: 8,
+            short_scan_limit: 100,
+            max_results: 50,
+            snippet_max_chars: 240,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let at_cand_cap = at_cand_rt
         .search_threads(ThreadSearchQuery {
@@ -526,19 +545,20 @@ async fn search_four_class_boundary_matrix() {
     assert_eq!(at_cand_cap.hits.len(), 4);
     drop(at_cand_rt);
 
-    let over_cand_rt = AgentRuntime::open_with_options(
+    let over_cand_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        RuntimeOptions {
-            search: SearchPolicy {
-                candidate_limit: 7,
-                short_scan_limit: 100,
-                max_results: 50,
-                snippet_max_chars: 240,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        search: SearchPolicy {
+            candidate_limit: 7,
+            short_scan_limit: 100,
+            max_results: 50,
+            snippet_max_chars: 240,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let over_cand_cap = over_cand_rt
         .search_threads(ThreadSearchQuery {
@@ -564,19 +584,20 @@ async fn search_four_class_boundary_matrix() {
         )
         .unwrap() as usize
     };
-    let at_short_rt = AgentRuntime::open_with_options(
+    let at_short_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        RuntimeOptions {
-            search: SearchPolicy {
-                candidate_limit: 500,
-                short_scan_limit: total_msg_docs,
-                max_results: 50,
-                snippet_max_chars: 240,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        search: SearchPolicy {
+            candidate_limit: 500,
+            short_scan_limit: total_msg_docs,
+            max_results: 50,
+            snippet_max_chars: 240,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let at_short_cap = at_short_rt
         .search_threads(ThreadSearchQuery {
@@ -591,19 +612,20 @@ async fn search_four_class_boundary_matrix() {
     assert!(!at_short_cap.truncated);
     drop(at_short_rt);
 
-    let over_short_rt = AgentRuntime::open_with_options(
+    let over_short_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        RuntimeOptions {
-            search: SearchPolicy {
-                candidate_limit: 500,
-                short_scan_limit: total_msg_docs - 1,
-                max_results: 50,
-                snippet_max_chars: 240,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        search: SearchPolicy {
+            candidate_limit: 500,
+            short_scan_limit: total_msg_docs - 1,
+            max_results: 50,
+            snippet_max_chars: 240,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let over_short_cap = over_short_rt
         .search_threads(ThreadSearchQuery {

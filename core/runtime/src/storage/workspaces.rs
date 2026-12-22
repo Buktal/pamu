@@ -3,12 +3,11 @@
 
 use std::path::PathBuf;
 
+use pamu_provider_api::PermissionMode;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
-use crate::{
-    RuntimeError, error::RuntimeCoreError, model::PermissionMode, workspace::CanonicalWorkspace,
-};
+use crate::{RuntimeError, error::RuntimeCoreError, workspace::CanonicalWorkspace};
 
 use super::Store;
 

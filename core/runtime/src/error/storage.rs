@@ -20,8 +20,6 @@ pub enum StorageError {
     OpenFailed(Box<crate::storage::StorageOpenFailure>),
     #[error("历史分页游标无效")]
     InvalidHistoryCursor,
-    #[error("已有一个 Pamu 进程打开此数据库")]
-    DatabaseInUse,
     #[error("{UNSUPPORTED_DATA_VERSION_SUMMARY}")]
     UnsupportedDatabaseVersion,
     #[error("文件系统错误：{0}")]
@@ -135,7 +133,6 @@ impl StorageError {
                 }
             },
             Self::InvalidHistoryCursor => CommandFailureCode::InvalidHistoryCursor,
-            Self::DatabaseInUse => CommandFailureCode::DatabaseInUse,
             Self::UnsupportedDatabaseVersion => CommandFailureCode::UnsupportedDataVersion,
             Self::Io(err) if Self::is_disk_full_io(err) => CommandFailureCode::DiskFull,
             Self::Io(_) => CommandFailureCode::IoError,
@@ -165,7 +162,6 @@ impl StorageError {
                 crate::storage::StorageFailureKind::DatabaseLocked => "数据库被占用或无访问权限",
             },
             Self::InvalidHistoryCursor => "历史分页游标无效",
-            Self::DatabaseInUse => "已有一个 Pamu 进程打开此数据库",
             Self::UnsupportedDatabaseVersion => UNSUPPORTED_DATA_VERSION_SUMMARY,
             Self::Io(err) if Self::is_disk_full_io(err) => "磁盘可用空间不足，请释放磁盘空间后重试",
             Self::Io(_) => "文件系统错误",

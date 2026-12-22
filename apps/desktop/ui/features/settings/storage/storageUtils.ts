@@ -22,7 +22,6 @@ export function countPendingExitBarrierItems(
     summary.activeGitDeliveries.length +
     summary.activeCompactions.length +
     summary.activeTerminals.length +
-    summary.activeLocalGitWrites.length +
-    summary.activeMcpToolCalls.length
+    summary.activeLocalGitWrites.length
   );
 }

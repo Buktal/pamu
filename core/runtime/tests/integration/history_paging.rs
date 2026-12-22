@@ -12,8 +12,8 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-    ProviderStatus, SessionContext, ToolKind, TurnStatus,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    SessionContext, ToolKind, TurnStatus,
 };
 use rusqlite::Connection;
 use tokio::sync::{Notify, broadcast, mpsc};
@@ -61,7 +61,10 @@ impl ProviderAdapter for PagingFixtureAdapter {
     }
 
     /// Reports available so tests can create threads directly against this adapter.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -75,7 +78,10 @@ impl ProviderAdapter for PagingFixtureAdapter {
     }
 
     /// Connects a scripted session that emits > 512 distinct events on `"burst-lag"` and pauses for gate release.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let gate = self.gate.clone();
         let ready = self.ready.clone();
         Box::pin(async move {
@@ -148,7 +154,9 @@ impl ProviderAdapter for PagingFixtureAdapter {
 /// Opens a runtime against `db_path` with a fresh `PagingFixtureAdapter`.
 fn open_paging_runtime(db_path: &Path) -> AgentRuntime {
     let (adapter, _, _) = PagingFixtureAdapter::new();
-    AgentRuntime::open(db_path, [Arc::new(adapter) as _]).unwrap()
+    pamu_agent_runtime::RuntimeBuilder::new(db_path, [Arc::new(adapter) as _])
+        .build()
+        .unwrap()
 }
 
 /// Verifies normal (<200), exact cap (200), and over-cap (201 & 450) turn pagination and cursor validation.
@@ -434,18 +442,16 @@ async fn recovers_bounded_latest_snapshot_after_512_event_subscription_lag() {
     });
 
     let (adapter, ready, gate) = PagingFixtureAdapter::new();
-    let runtime = AgentRuntime::open_with_options(
-        &db_path,
-        [Arc::new(adapter) as _],
-        RuntimeOptions {
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [Arc::new(adapter) as _])
+        .runtime_options(RuntimeOptions {
             streaming: StreamingConfig {
                 batch_interval: Duration::from_millis(1),
                 checkpoint_interval: Duration::from_secs(60),
             },
             ..RuntimeOptions::default()
-        },
-    )
-    .unwrap();
+        })
+        .build()
+        .unwrap();
 
     // Subscribe BEFORE starting the burst turn and intentionally do not drain events to force >512 lag.
     let mut sub = runtime.subscribe(thread_id).await.unwrap();

@@ -3,12 +3,10 @@
 #![allow(clippy::too_many_lines)]
 
 mod diagnostics_bundle_tests {
-    use pamu_agent_runtime::{
-        host_contracts::{OutboundProxyMode, OutboundProxySettings},
-        model::{
-            OpenCodeInstanceConfig, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
-            ProviderInstanceConfig,
-        },
+    use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
+    use pamu_provider_api::{
+        OpenCodeInstanceConfig, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
+        ProviderInstanceConfig,
     };
 
     use crate::{

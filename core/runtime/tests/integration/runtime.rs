@@ -8,15 +8,13 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeError, SUBSCRIPTION_BUFFER_CAPACITY,
-    model::{
-        CreateThread, Interaction, InteractionOption, InteractionReply, InteractionRequest,
-        ProviderCapabilities, ProviderDescription, ProviderSettings, ProviderStatus, ThreadChange,
-        ToolCallStatus, ToolKind, Turn, TurnItem, TurnStatus,
-    },
+    model::{CreateThread, ThreadChange, Turn, TurnItem},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderAdapter,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, ToolCallStatus, ToolKind,
+    TurnStatus,
 };
 use tokio::{
     sync::{broadcast, mpsc},
@@ -44,17 +42,25 @@ impl ProviderAdapter for ReplayAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async { ProviderStatus::unavailable("replay") })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let provider = self.0;
         Box::pin(async move {
             let native_session = format!("{provider}-native");
             let resumed = context.native_session.is_some();
             if resumed && context.native_session.as_deref() != Some(&native_session) {
-                return Err("Unexpected session binding".into());
+                return Err(pamu_provider_api::ProviderError::Protocol(
+                    "Unexpected session binding".into(),
+                ));
             }
 
             let (commands, mut input) = mpsc::channel(8);
@@ -165,7 +171,9 @@ async fn complete_turn(output: &mpsc::Sender<ProviderEvent>, turn_id: Uuid, text
 fn runtime_at(path: &Path) -> AgentRuntime {
     let first: Arc<dyn ProviderAdapter> = Arc::new(ReplayAdapter("first"));
     let second: Arc<dyn ProviderAdapter> = Arc::new(ReplayAdapter("second"));
-    AgentRuntime::open(path, [first, second]).unwrap()
+    pamu_agent_runtime::RuntimeBuilder::new(path, [first, second])
+        .build()
+        .unwrap()
 }
 
 async fn send_complete(
@@ -359,7 +367,10 @@ async fn workspace_registration_deduplication_and_relocation() {
     std::fs::write(git_repo.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
     std::fs::create_dir_all(&plain_dir).unwrap();
 
-    let runtime = AgentRuntime::open(&db, [Arc::new(ReplayAdapter("codex")) as _]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [Arc::new(ReplayAdapter("codex")) as _])
+            .build()
+            .unwrap();
 
     let ws_git = runtime.register_workspace(git_repo.clone()).await.unwrap();
     assert!(ws_git.available);
@@ -380,10 +391,10 @@ async fn workspace_registration_deduplication_and_relocation() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(dir.path().join("custom-codex")),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: None,
             permission_mode: None,
@@ -404,7 +415,7 @@ async fn workspace_registration_deduplication_and_relocation() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("codex"),
+            provider: ProviderLaunchSpec::new("codex"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -462,11 +473,17 @@ impl ProviderAdapter for BurstDeltaAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async { ProviderStatus::unavailable("burst") })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async {
             let (commands, mut input) = mpsc::channel(8);
             let (output, events) = mpsc::channel(1024);
@@ -563,10 +580,11 @@ async fn wait_for_first_turn_completed(runtime: &AgentRuntime, thread_id: Uuid) 
 #[tokio::test]
 async fn subscription_buffer_exact_512_and_513_lag_snapshot_recovery() {
     let folder = tempfile::tempdir().unwrap();
-    let runtime = AgentRuntime::open(
-        &folder.path().join("burst.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("burst.sqlite3"),
         [Arc::new(BurstDeltaAdapter) as _],
     )
+    .build()
     .unwrap();
 
     // Exact boundary: 1 TurnAdded + 1 TurnStarted + (512 - 3) TextDelta + 1 TurnFinished = 512 events.

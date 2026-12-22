@@ -1,5 +1,5 @@
 /**
- * On-demand React Query hook querying `listProviderCatalog` for one `(ProviderSettings, workspacePath)` pair.
+ * On-demand React Query hook querying `listProviderCatalog` for one `(ProviderLaunchSpec, workspacePath)` pair.
  * Never probes on cold startup (`enabled` stays false until a popover opens or the user explicitly refreshes),
  * caches snapshots via `@tanstack/react-query` (`staleTime: 5 min`, bounded `gcTime`), and preserves
  * previous non-empty models/commands during refresh or failure.
@@ -7,7 +7,7 @@
 
 import type {
   ProviderCatalogSnapshot,
-  ProviderSettings,
+  ProviderLaunchSpec,
 } from "@pamu/contracts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
@@ -31,7 +31,7 @@ const PROVIDER_CATALOG_GC_MS = 15 * 60 * 1000;
 
 // Computes a deterministic non-secret fingerprint for an optional typed driver configuration block.
 function computeDriverConfigKey(
-  driverConfig: ProviderSettings["driverConfig"],
+  driverConfig: ProviderLaunchSpec["driverConfig"],
 ): string {
   if (!driverConfig) return "";
   switch (driverConfig.driver) {
@@ -52,7 +52,7 @@ function computeDriverConfigKey(
 
 // Builds a stable normalized React Query key for one provider instance, its config fingerprint, and workspace path.
 export function buildProviderCatalogQueryKey(
-  settings: ProviderSettings,
+  settings: ProviderLaunchSpec,
   workspacePath: string | null,
 ) {
   const provider = settings.provider.trim().toLowerCase();
@@ -100,7 +100,7 @@ export function clearRendererCatalogCache(): void {
 }
 
 export interface UseProviderCatalogParams {
-  settings: ProviderSettings;
+  settings: ProviderLaunchSpec;
   workspacePath: string | null;
   enabled: boolean;
 }

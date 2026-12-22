@@ -10,7 +10,7 @@ import type {
   DeleteThreadOptions,
   DeleteThreadResult,
   PermissionMode,
-  ProviderSettings,
+  ProviderLaunchSpec,
   RemoveManagedWorktreeResult,
   Thread,
   ThreadWorktreeStrategy,
@@ -259,7 +259,7 @@ export async function createWorkspaceThread(
       params.permissionMode ??
       providerInstance?.lastPermissionMode ??
       "read_only";
-    const provider: ProviderSettings = providerInstance
+    const provider: ProviderLaunchSpec = providerInstance
       ? buildInstanceProviderSettings(providerInstance)
       : {
           provider: params.instanceId,

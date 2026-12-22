@@ -12,12 +12,14 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, RuntimeError, ThreadSubscription,
+    AgentRuntime, RuntimeBuilder, RuntimeError, StorageError, StorageFailureKind,
+    ThreadSubscription,
     model::{CreateThread, ThreadChange, Turn},
 };
 use pamu_provider_api::{
-    Interaction, InteractionReply, PermissionMode, ProviderAdapter, ProviderInstanceResolver,
-    ProviderSettings, ProviderStatus, QuestionAnswer, ResolvedProviderInstance, TurnStatus,
+    InstanceResolveError, Interaction, InteractionReply, PermissionMode, ProviderAdapter,
+    ProviderInstanceResolver, ProviderLaunchSpec, ProviderStatus, QuestionAnswer,
+    ResolvedProviderInstance, TurnStatus,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -62,30 +64,34 @@ impl MapInstanceResolver {
 
 impl ProviderInstanceResolver for MapInstanceResolver {
     /// Looks up a configured provider instance by ID.
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, InstanceResolveError> {
         self.instances
             .read()
             .expect("instance resolver lock")
             .get(instance_id)
             .cloned()
-            .ok_or_else(|| format!("missing instance {instance_id}"))
+            .ok_or_else(|| InstanceResolveError::NotFound(instance_id.to_string()))
     }
 }
 
 // Reopens a database right after the previous runtime was dropped: detached background tasks may
-// still hold the runtime's file lock for a few milliseconds, so retry `DatabaseInUse` briefly.
+// still hold the runtime's file lock for a few milliseconds, so retry `DatabaseLocked` briefly.
 pub async fn reopen_runtime(database: &Path, adapter: Arc<dyn ProviderAdapter>) -> AgentRuntime {
-    reopen_with(|| AgentRuntime::open(database, [adapter.clone()])).await
+    reopen_with(|| RuntimeBuilder::new(database, [adapter.clone()]).build()).await
 }
 
-// Reopens a database with a custom provider instance resolver, retrying transient `DatabaseInUse`.
+// Reopens a database with a custom provider instance resolver, retrying transient `DatabaseLocked`.
 pub async fn reopen_runtime_with_resolver(
     database: &Path,
     adapter: Arc<dyn ProviderAdapter>,
     resolver: Arc<dyn ProviderInstanceResolver>,
 ) -> AgentRuntime {
-    reopen_with(|| AgentRuntime::open_with_resolver(database, [adapter.clone()], resolver.clone()))
-        .await
+    reopen_with(|| {
+        RuntimeBuilder::new(database, [adapter.clone()])
+            .instance_resolver(resolver.clone())
+            .build()
+    })
+    .await
 }
 
 // Retries opening an AgentRuntime while a just-dropped instance finishes releasing its lock file.
@@ -97,8 +103,8 @@ where
     loop {
         match open() {
             Ok(runtime) => return runtime,
-            Err(RuntimeError::Storage(pamu_agent_runtime::StorageError::DatabaseInUse))
-                if attempts < 100 =>
+            Err(RuntimeError::Storage(StorageError::OpenFailed(ref failure)))
+                if failure.kind == StorageFailureKind::DatabaseLocked && attempts < 100 =>
             {
                 attempts += 1;
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -116,7 +122,7 @@ pub async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider),
+            provider: ProviderLaunchSpec::new(provider),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -265,12 +271,14 @@ async fn verify_round_trip_interactions(
 pub async fn protocol_round_trip(adapter: Arc<dyn ProviderAdapter>, executable: &Path) {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let provider = ProviderSettings {
+    let provider = ProviderLaunchSpec {
         provider: adapter.description().id.into(),
         executable_path: Some(executable.into()),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
-    let runtime = AgentRuntime::open(&database, [adapter.clone()]).unwrap();
+    let runtime = RuntimeBuilder::new(&database, [adapter.clone()])
+        .build()
+        .unwrap();
     assert!(matches!(
         runtime.probe(provider.clone()).await.unwrap(),
         ProviderStatus::Available { .. }
@@ -324,12 +332,12 @@ pub async fn protocol_round_trip(adapter: Arc<dyn ProviderAdapter>, executable: 
 pub async fn crash_scenarios(adapter: Arc<dyn ProviderAdapter>, executable: &Path) {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let provider = ProviderSettings {
+    let provider = ProviderLaunchSpec {
         provider: adapter.description().id.into(),
         executable_path: Some(executable.into()),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = RuntimeBuilder::new(&database, [adapter]).build().unwrap();
     let thread = runtime
         .create_thread(CreateThread {
             workspace: folder.path().into(),

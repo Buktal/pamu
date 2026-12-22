@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { ProviderEvent } from "@pamu/contracts";
-import { buildProviderFailure } from "@/classify";
+import type { BridgeEvent } from "@/state";
 import {
   handleAssistantMessage,
   handleStreamEvent,
-  inspectCommandResult,
+  handleUserMessage,
 } from "@/structured";
 import {
   type ClaudeModelUsageSnapshot,
@@ -106,15 +105,6 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
       retryAfterMs: 45_000,
     });
 
-    const failure = buildProviderFailure({
-      code: "rate_limit_exceeded",
-      summary: "HTTP 429 rate limit exceeded. Try again in 2m 15s.",
-      resetAtMs: timing?.resetAtMs,
-    });
-    expect(failure.category).toBe("rate_limit");
-    expect(failure.resetAtMs).toBe(1_760_000_500_000);
-    expect(failure.retryAfterMs).toBe(135_000);
-
     const windows = extractClaudeQuotaWindows({
       type: "rate_limit_event",
       rate_limit_info: {
@@ -133,20 +123,20 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
     ]);
   });
 
-  test("deduplicates >32 KiB streamed reasoning blocks on final assistant message and gates stdout exit code parsing on isError", () => {
+  test("deduplicates >32 KiB streamed reasoning blocks and forwards raw tool payloads for Rust classification", () => {
     const turn = createTurn("turn-reasoning");
     const longReasoning = "R".repeat(36_000);
     const tailSuffix = "END";
     const fullReasoning = `${longReasoning}${tailSuffix}`;
 
-    const emitted: ProviderEvent[] = [];
+    const emitted: BridgeEvent[] = [];
     const originalWrite = process.stdout.write.bind(process.stdout);
     process.stdout.write = ((chunk: string | Uint8Array) => {
       const text =
         typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
       for (const line of text.split(/\r?\n/)) {
         const trimmed = line.trim();
-        if (trimmed) emitted.push(JSON.parse(trimmed) as ProviderEvent);
+        if (trimmed) emitted.push(JSON.parse(trimmed) as BridgeEvent);
       }
       return true;
     }) as typeof process.stdout.write;
@@ -183,7 +173,31 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
         parent_tool_use_id: null,
         message: {
           id: "msg-r1",
-          content: [{ type: "thinking", thinking: fullReasoning }],
+          content: [
+            { type: "thinking", thinking: fullReasoning },
+            {
+              type: "tool_use",
+              id: "call-bash-1",
+              name: "Bash",
+              input: { command: "echo hi" },
+            },
+          ],
+        },
+      } as never);
+      handleUserMessage(turn, {
+        type: "user",
+        parent_tool_use_id: null,
+        tool_use_result: { stdout: "hi\n" },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "call-bash-1",
+              content: "hi\n",
+              is_error: false,
+            },
+          ],
         },
       } as never);
     } finally {
@@ -191,43 +205,25 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
     }
 
     const deltas = emitted.filter(
-      (ev): ev is Extract<ProviderEvent, { type: "reasoningDelta" }> =>
+      (ev): ev is Extract<BridgeEvent, { type: "reasoningDelta" }> =>
         ev.type === "reasoningDelta",
     );
     expect(deltas.map((d) => d.text)).toEqual([longReasoning, tailSuffix]);
 
-    const okResult = inspectCommandResult(
-      "log line: Process finished with exit code 1",
-      { stdout: "log line: Process finished with exit code 1" },
-      false,
+    const started = emitted.find(
+      (ev): ev is Extract<BridgeEvent, { type: "toolCallStarted" }> =>
+        ev.type === "toolCallStarted" && ev.callId === "call-bash-1",
     );
-    expect(okResult.exitCode).toBe(0);
+    expect(started?.rawToolName).toBe("Bash");
+    expect(started?.rawInput).toEqual({ command: "echo hi" });
 
-    const errResult = inspectCommandResult(
-      "Process finished with exit code 2",
-      null,
-      true,
+    const completed = emitted.find(
+      (ev): ev is Extract<BridgeEvent, { type: "toolCallCompleted" }> =>
+        ev.type === "toolCallCompleted" && ev.callId === "call-bash-1",
     );
-    expect(errResult.exitCode).toBe(2);
-  });
-
-  test("matches standalone HTTP 401/403/429 tokens without false-matching port numbers or line digits", () => {
-    const authHttp = buildProviderFailure({ summary: "HTTP 401 Unauthorized" });
-    expect(authHttp.category).toBe("auth");
-    expect(authHttp.retryable).toBe(false);
-
-    const rateLimitHttp = buildProviderFailure({ summary: "HTTP 429 error" });
-    expect(rateLimitHttp.category).toBe("rate_limit");
-    expect(rateLimitHttp.retryable).toBe(true);
-
-    const lineNumberMsg = buildProviderFailure({
-      summary: "Compiler failed at line 4012 on port 4290",
-    });
-    expect(lineNumberMsg.category).toBe("provider");
-
-    const forbiddenLineMsg = buildProviderFailure({
-      summary: "Mismatch near item_403_tag",
-    });
-    expect(forbiddenLineMsg.category).toBe("provider");
+    expect(completed?.rawToolName).toBe("Bash");
+    expect(completed?.isError).toBe(false);
+    expect(completed?.resultText).toBe("hi\n");
+    expect(completed?.toolUseResult).toEqual({ stdout: "hi\n" });
   });
 });

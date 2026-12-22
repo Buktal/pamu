@@ -3,7 +3,7 @@
 #![allow(clippy::too_many_lines)]
 
 use super::*;
-use crate::ProviderSettings;
+use crate::ProviderLaunchSpec;
 
 /// Verifies fresh default built-in instances seed exactly the 5 first-class providers and never seed `acp`.
 #[test]
@@ -51,23 +51,21 @@ fn validates_instance_identifiers_env_vars_and_secret_safety() {
     assert!(validate_provider_instance_config(&bad).is_err());
 }
 
-/// Verifies runtime secrets never appear in `ProviderSettings` `Debug` output or sanitized copies.
+/// Verifies runtime secrets never appear in `ResolvedProviderLaunch` `Debug` output or sanitized `ProviderLaunchSpec`.
 #[test]
-fn provider_settings_never_exposes_runtime_secrets_in_debug_or_sanitized() {
-    let mut settings = ProviderSettings::new("opencode");
-    settings.instance_id = Some("opencode-remote".into());
-    settings.runtime.server_password = Some("ultra-secret-password".into());
-    settings.runtime.api_key = Some("AIza-ultra-secret-key".into());
-    settings
-        .runtime
-        .environment
-        .push(("MY_TOKEN".into(), "tok-super-secret".into()));
-    settings
-        .runtime
-        .secret_values
-        .push("tok-super-secret".into());
+fn resolved_provider_launch_never_exposes_runtime_secrets_in_debug_or_spec() {
+    let mut spec = ProviderLaunchSpec::new("opencode");
+    spec.instance_id = Some("opencode-remote".into());
+    let runtime = ResolvedRuntimeContext {
+        server_password: Some("ultra-secret-password".into()),
+        api_key: Some("AIza-ultra-secret-key".into()),
+        environment: vec![("MY_TOKEN".into(), "tok-super-secret".into())],
+        secret_values: vec!["tok-super-secret".into()],
+        ..ResolvedRuntimeContext::default()
+    };
+    let launch = spec.with_runtime(runtime);
 
-    let debug = format!("{settings:?}");
+    let debug = format!("{launch:?}");
     for secret in [
         "ultra-secret-password",
         "AIza-ultra-secret-key",
@@ -79,11 +77,9 @@ fn provider_settings_never_exposes_runtime_secrets_in_debug_or_sanitized() {
         );
     }
 
-    let sanitized = settings.sanitized();
-    assert!(sanitized.runtime.server_password.is_none());
-    assert!(sanitized.runtime.api_key.is_none());
-    assert!(sanitized.runtime.environment.is_empty());
-    assert!(sanitized.runtime.secret_values.is_empty());
+    let sanitized = launch.spec.sanitized();
+    assert_eq!(sanitized.provider, "opencode");
+    assert_eq!(sanitized.instance_id.as_deref(), Some("opencode-remote"));
 }
 
 /// Verifies config fingerprint changes when driver config or secretRef changes.

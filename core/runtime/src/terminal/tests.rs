@@ -216,7 +216,7 @@ mod backpressure {
 mod live_pty {
     use std::io;
 
-    use pamu_adapter_support::process::ManagedProcessGuard;
+    use pamu_platform::process::ManagedProcessGuard;
     use portable_pty::{ChildKiller, PtySize, native_pty_system};
 
     use super::super::live_pty::*;
@@ -669,7 +669,7 @@ mod shell {
     fn apply_clean_terminal_env_applies_custom_proxy_overrides() {
         use std::ffi::OsStr;
 
-        use pamu_adapter_support::http::{
+        use pamu_platform::http::{
             OutboundProxyConfig, OutboundProxyMode, configure_outbound_proxy,
             current_outbound_proxy,
         };

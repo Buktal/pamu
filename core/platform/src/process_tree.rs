@@ -222,7 +222,7 @@ impl ManagedChild {
         {
             wrapped
                 .wrap(process_wrap::tokio::CreationFlags(
-                    pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW,
+                    crate::process::WINDOWS_CREATE_NO_WINDOW,
                 ))
                 .wrap(process_wrap::tokio::JobObject);
         }

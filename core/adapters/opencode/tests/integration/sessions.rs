@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use pamu_adapter_opencode::OpenCodeAdapter;
 use pamu_provider_api::{
     NativeSessionListRequest, OpenCodeInstanceConfig, ProviderAdapter, ProviderDriverConfig,
-    ProviderSettings,
+    ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -116,15 +116,15 @@ async fn opencode_lists_top_level_sessions_with_parent_filter_and_reads_messages
     let (url, recorded) = spawn_opencode_sessions_stub(ws_str).await;
 
     let adapter = OpenCodeAdapter::default();
-    let settings = ProviderSettings {
+    let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "opencode".into(),
         server_url: Some(url.clone()),
         driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
             server_url: Some(url),
             ..OpenCodeInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
-    };
+        ..ProviderLaunchSpec::default()
+    });
 
     let page = adapter
         .list_native_sessions(

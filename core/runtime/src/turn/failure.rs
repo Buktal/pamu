@@ -69,22 +69,6 @@ pub fn classify_failure(raw_message: &str) -> (FailureCategory, bool) {
     (FailureCategory::Provider, true)
 }
 
-/// Builds a redacted, bounded, and error-numbered `FailureDetail` from provider or fallback failure info.
-pub fn build_failure_detail(
-    provider_failure: Option<ProviderFailure>,
-    fallback_error: Option<&str>,
-    default_summary: &str,
-    error_id: Uuid,
-) -> FailureDetail {
-    build_failure_detail_with_secrets(
-        provider_failure,
-        fallback_error,
-        default_summary,
-        error_id,
-        &[],
-    )
-}
-
 /// Builds a redacted, bounded, and error-numbered `FailureDetail`, additionally scrubbing `known_secrets`.
 pub fn build_failure_detail_with_secrets(
     provider_failure: Option<ProviderFailure>,

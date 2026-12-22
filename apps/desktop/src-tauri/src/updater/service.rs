@@ -12,7 +12,6 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::http::{OutboundProxyConfig, OutboundProxyMode, current_outbound_proxy};
 use pamu_agent_runtime::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, AgentRuntime,
     DEFAULT_RELEASES_PAGE_URL,
@@ -24,6 +23,7 @@ use pamu_agent_runtime::{
         DesktopUpdateState, DesktopUpdateStatus as Status,
     },
 };
+use pamu_platform::http::{OutboundProxyConfig, OutboundProxyMode, current_outbound_proxy};
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::UpdaterExt;
 use tauri_specta::Event;

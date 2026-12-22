@@ -5,27 +5,24 @@ use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 use pamu_adapter_acp::AcpAdapter;
 use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{
-        CreateThread, Interaction, InteractionReply, PermissionMode, ProviderNotice,
-        ProviderSettings, QuestionAnswer, ResolvedRuntimeContext, ThreadChange, TurnItem,
-        TurnStatus,
-    },
+    model::{CreateThread, ThreadChange, TurnItem},
     session_ops::{CompactThreadRequest, CompactionStatus, ForkThreadRequest, ForkThreadTarget},
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, CompactionTrigger, ExternalMcpAuthConfig,
-    ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, ProviderAdapter,
-    ProviderDriverConfig, ResolvedExternalMcpServer,
+    ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
+    ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
+    HydratedExternalMcpTransport, Interaction, InteractionReply, PermissionMode, ProviderAdapter,
+    ProviderDriverConfig, ProviderLaunchSpec, ProviderNotice, QuestionAnswer,
+    ResolvedExternalMcpServer, TurnStatus,
 };
 use pamu_runtime_testing::{next_change, send_complete};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-/// Builds a `ProviderSettings` targeting the generic ACP `local` fixture with literal `args`.
-fn acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderSettings {
-    ProviderSettings {
+/// Builds a `ProviderLaunchSpec` targeting the generic ACP `local` fixture with literal `args`.
+fn acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderLaunchSpec {
+    ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
@@ -36,7 +33,6 @@ fn acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderSett
             command_args: args.into_iter().map(str::to_string).collect(),
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
     }
 }
 
@@ -59,18 +55,20 @@ impl ExternalMcpResolver for TestExternalMcpResolver {
             .find(|item| item.id == server_id)
             .ok_or_else(|| ExternalMcpResolveError::InvalidConfig("not found".into()))?;
         let transport = match &cfg.transport {
-            ExternalMcpTransportConfig::StreamableHttp { url, .. } => {
-                HydratedExternalMcpTransport::StreamableHttp {
-                    url: url.clone(),
+            ExternalMcpTransportConfig::StreamableHttp(remote) => {
+                HydratedExternalMcpTransport::StreamableHttp(HydratedExternalMcpRemoteTransport {
+                    url: remote.url.clone(),
                     headers: Vec::new(),
                     bearer_token: Some("sec-token".into()),
-                }
+                })
             }
-            ExternalMcpTransportConfig::Sse { url, .. } => HydratedExternalMcpTransport::Sse {
-                url: url.clone(),
-                headers: Vec::new(),
-                bearer_token: None,
-            },
+            ExternalMcpTransportConfig::Sse(remote) => {
+                HydratedExternalMcpTransport::Sse(HydratedExternalMcpRemoteTransport {
+                    url: remote.url.clone(),
+                    headers: Vec::new(),
+                    bearer_token: None,
+                })
+            }
             ExternalMcpTransportConfig::Stdio {
                 command, args, cwd, ..
             } => HydratedExternalMcpTransport::Stdio {
@@ -105,7 +103,9 @@ async fn acp_live_and_fork_send_full_client_initialize_capabilities() {
     let record_flag = format!("--record-init={}", record_file.display());
 
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(20);
 
     let thread = runtime
@@ -176,10 +176,11 @@ async fn acp_handles_standard_form_elicitation_and_declines_url_mode() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &database,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let limit = Duration::from_secs(20);
 
@@ -314,7 +315,9 @@ async fn acp_compaction_syncs_thread_model_and_permission_mode_on_fresh_session(
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(20);
 
     let thread = runtime
@@ -441,10 +444,11 @@ async fn acp_explicit_hot_switch_rejection_and_timeout_fail_turn_explicitly() {
         let workspace = folder.path().to_path_buf();
         let database = folder.path().join(format!("runtime-{idx}.sqlite3"));
         join_set.spawn(async move {
-            let runtime = AgentRuntime::open(
+            let runtime = pamu_agent_runtime::RuntimeBuilder::new(
                 &database,
                 [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
             )
+            .build()
             .unwrap();
             let thread = runtime
                 .create_thread(CreateThread {
@@ -488,35 +492,38 @@ async fn acp_emits_visible_notice_for_unsupported_http_and_sse_external_mcp() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &database,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
-    .unwrap();
-    runtime.set_external_mcp_resolver(Arc::new(TestExternalMcpResolver {
+    .external_mcp_resolver(Arc::new(TestExternalMcpResolver {
         configs: vec![
             ExternalMcpServerConfig {
                 id: "m1".into(),
                 name: "http-srv".into(),
                 enabled: true,
-                transport: ExternalMcpTransportConfig::StreamableHttp {
-                    url: "https://mcp.example.com/mcp".into(),
-                    headers: Vec::new(),
-                    auth: ExternalMcpAuthConfig::None,
-                },
+                transport: ExternalMcpTransportConfig::StreamableHttp(
+                    ExternalMcpRemoteTransportConfig {
+                        url: "https://mcp.example.com/mcp".into(),
+                        headers: Vec::new(),
+                        auth: ExternalMcpAuthConfig::None,
+                    },
+                ),
             },
             ExternalMcpServerConfig {
                 id: "m2".into(),
                 name: "sse-srv".into(),
                 enabled: true,
-                transport: ExternalMcpTransportConfig::Sse {
+                transport: ExternalMcpTransportConfig::Sse(ExternalMcpRemoteTransportConfig {
                     url: "https://mcp.example.com/sse".into(),
                     headers: Vec::new(),
                     auth: ExternalMcpAuthConfig::None,
-                },
+                }),
             },
         ],
-    }));
+    }))
+    .build()
+    .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {

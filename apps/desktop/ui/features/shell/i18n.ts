@@ -259,8 +259,6 @@ export const shellLocale = defineLocaleBundle({
       localGitWriteFetch: "拉取远端索引",
       localGitWritePull: "拉取并快进合并",
       localGitWriteStatus: "写入中",
-      activeMcpToolCallsHeading: "在途外部 MCP 工具调用（{{count}}）",
-      mcpToolCallStatus: "调用中",
       pendingInteractionFallback: "等待用户确认",
       kindApproval: "待审批",
       kindQuestion: "待问答",
@@ -579,9 +577,6 @@ export const shellLocale = defineLocaleBundle({
       localGitWriteFetch: "Fetching remote",
       localGitWritePull: "Pulling remote",
       localGitWriteStatus: "Writing",
-      activeMcpToolCallsHeading:
-        "In-flight external MCP tool calls ({{count}})",
-      mcpToolCallStatus: "Running",
       pendingInteractionFallback: "Waiting for user response",
       kindApproval: "Approval",
       kindQuestion: "Question",

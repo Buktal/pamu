@@ -9,16 +9,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpAuthPatch, ExternalMcpHeaderPatch,
-    ExternalMcpTransportInput, ExternalMcpTransportKind, ProviderEnvVarPatch, SecretFieldPatch,
-    is_valid_env_var_name, is_valid_header_name,
-    redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets},
+    ExternalMcpRemoteTransportInput, ExternalMcpTransportInput, ExternalMcpTransportKind,
+    ProviderEnvVarPatch, SecretFieldPatch, is_valid_env_var_name, is_valid_header_name,
+    redaction::{
+        REDACTED_MARKER, UrlRedactionPolicy, is_sensitive_key, redact_secrets, redact_url,
+    },
 };
 
 use crate::{
     ExtensionsError,
     extensions::{
         ImportNativeMcpServerRequest, NativeMcpImportPreview, NativeMcpKeyValueEntry,
-        NativeMcpSecretFill, redact_declaration_url,
+        NativeMcpSecretFill,
     },
 };
 
@@ -304,7 +306,7 @@ fn sanitize_native_url(provider: &str, raw_url: &str, redacted_fields: &mut Vec<
     let has_secret_in_url = redact_secrets(&remainder).contains(REDACTED_MARKER);
     if has_secret_in_url {
         redacted_fields.push("url".to_string());
-        redact_declaration_url(&normalized)
+        redact_url(&normalized, UrlRedactionPolicy::ExtensionDeclaration)
     } else {
         normalized
     }
@@ -421,13 +423,12 @@ pub fn build_native_mcp_import_input(
             } else {
                 ExternalMcpAuthPatch::CustomHeaders
             };
+            let remote = ExternalMcpRemoteTransportInput { url, headers, auth };
             match preview.transport_kind {
                 ExternalMcpTransportKind::StreamableHttp => {
-                    ExternalMcpTransportInput::StreamableHttp { url, headers, auth }
+                    ExternalMcpTransportInput::StreamableHttp(remote)
                 }
-                ExternalMcpTransportKind::Sse => {
-                    ExternalMcpTransportInput::Sse { url, headers, auth }
-                }
+                ExternalMcpTransportKind::Sse => ExternalMcpTransportInput::Sse(remote),
                 ExternalMcpTransportKind::Stdio => unreachable!(),
             }
         }
@@ -559,19 +560,19 @@ fn make_header_patch(name: String, resolved: ResolvedKvValue) -> ExternalMcpHead
             name,
             sensitive: false,
             value: Some(value),
-            secret: SecretFieldPatch::Clear,
+            secret: Some(SecretFieldPatch::Clear),
         },
         ResolvedKvValue::SecretSet(value) => ExternalMcpHeaderPatch {
             name,
             sensitive: true,
             value: None,
-            secret: SecretFieldPatch::Set { value },
+            secret: Some(SecretFieldPatch::Set { value }),
         },
         ResolvedKvValue::SecretBlank => ExternalMcpHeaderPatch {
             name,
             sensitive: true,
             value: None,
-            secret: SecretFieldPatch::Clear,
+            secret: Some(SecretFieldPatch::Clear),
         },
     }
 }

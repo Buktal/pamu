@@ -12,8 +12,8 @@ use pamu_agent_runtime::{
 use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpAuthConfig, ExternalMcpHeaderEntry,
     ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
-    UpdateExternalMcpServerInput, validate_external_mcp_config,
+    ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
+    ResolvedExternalMcpServer, UpdateExternalMcpServerInput, validate_external_mcp_config,
 };
 use zeroize::Zeroizing;
 
@@ -477,21 +477,21 @@ fn hydrate_server_config(
                 env: resolved_env,
             }
         }
-        ExternalMcpTransportConfig::StreamableHttp { url, headers, auth } => {
-            let remote = hydrate_remote_fields(headers, auth, &mut hydrator)?;
-            HydratedExternalMcpTransport::StreamableHttp {
-                url: url.clone(),
+        ExternalMcpTransportConfig::StreamableHttp(cfg) => {
+            let remote = hydrate_remote_fields(&cfg.headers, &cfg.auth, &mut hydrator)?;
+            HydratedExternalMcpTransport::StreamableHttp(HydratedExternalMcpRemoteTransport {
+                url: cfg.url.clone(),
                 headers: remote.headers,
                 bearer_token: remote.bearer_token,
-            }
+            })
         }
-        ExternalMcpTransportConfig::Sse { url, headers, auth } => {
-            let remote = hydrate_remote_fields(headers, auth, &mut hydrator)?;
-            HydratedExternalMcpTransport::Sse {
-                url: url.clone(),
+        ExternalMcpTransportConfig::Sse(cfg) => {
+            let remote = hydrate_remote_fields(&cfg.headers, &cfg.auth, &mut hydrator)?;
+            HydratedExternalMcpTransport::Sse(HydratedExternalMcpRemoteTransport {
+                url: cfg.url.clone(),
                 headers: remote.headers,
                 bearer_token: remote.bearer_token,
-            }
+            })
         }
     };
 

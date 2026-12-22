@@ -14,14 +14,14 @@ pub(crate) use canonical::{
 };
 pub(crate) use roots::resolve_validated_execution_root;
 pub use roots::{
-    ExecutionRoot, ExecutionRootFuture, InMemoryWorkspaceRoots, ResolvedExecutionRoot,
-    WorkspaceRootFuture, WorkspaceRootResolver, WorkspaceRoots,
+    ExecutionRoot, ExecutionRootFuture, ResolvedExecutionRoot, WorkspaceRootFuture,
+    WorkspaceRootResolver, WorkspaceRoots,
 };
 pub(crate) use worktree_roots::verify_linked_git_worktree_for_cleanup;
 pub use worktree_roots::{
-    DEFAULT_WORKTREES_DIR_NAME, MAX_PREVIOUS_WORKTREE_DIRS, MAX_WORKTREE_DIRECTORY_CHARS,
-    ManagedWorktreeRootsProvider, StaticManagedWorktreeRoots, VerifiedLinkedWorktree,
-    WORKTREE_CREATE_TIMEOUT_SECS, default_worktrees_directory, extract_managed_worktree_parts,
-    is_managed_worktree_layout, is_valid_worktrees_directory, managed_worktree_roots_union,
-    normalize_and_validate_worktrees_directory, verify_linked_git_worktree,
+    MAX_PREVIOUS_WORKTREE_DIRS, ManagedWorktreeRootsProvider, StaticManagedWorktreeRoots,
+    VerifiedLinkedWorktree, WORKTREE_CREATE_TIMEOUT_SECS, default_worktrees_directory,
+    extract_managed_worktree_parts, is_managed_worktree_layout, is_valid_worktrees_directory,
+    managed_worktree_roots_union, normalize_and_validate_worktrees_directory,
+    verify_linked_git_worktree,
 };

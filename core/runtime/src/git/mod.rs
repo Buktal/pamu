@@ -20,7 +20,6 @@ mod watcher;
 mod tests;
 
 pub use self::cli::GitBinaryPolicy;
-pub(crate) use self::lease::LocalGitWriteExitSummaryProvider;
 pub use self::lease::{
     ExternalLeaseReleaser, ExternalWriteLeaseGuard, GitWriteLeaseGate, LeaseAcquireFuture,
     LeaseBoolFuture, LeaseCheckFuture, LeaseReleaseFuture,

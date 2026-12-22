@@ -9,13 +9,13 @@ use std::path::Path;
 use pamu_adapter_acp::AcpAdapter;
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, NativeSessionListRequest, NativeSessionOpError,
-    ProviderAdapter, ProviderDriverConfig, ProviderSettings, ResolvedRuntimeContext,
+    ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Builds generic local ACP settings pointing at `tests/fixtures/acp.js` with optional flags.
-fn acp_fixture_settings(extra_args: Vec<&str>) -> ProviderSettings {
+fn acp_fixture_settings(extra_args: Vec<&str>) -> ResolvedProviderLaunch {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
-    ProviderSettings {
+    ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some("acp-sessions-test".into()),
         executable_path: Some(peer.clone()),
@@ -26,8 +26,7 @@ fn acp_fixture_settings(extra_args: Vec<&str>) -> ProviderSettings {
             command_args: extra_args.into_iter().map(str::to_string).collect(),
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
-    }
+    })
 }
 
 #[tokio::test]

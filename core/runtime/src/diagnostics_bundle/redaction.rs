@@ -1,10 +1,11 @@
 //! Three-layer redaction pipeline for offline diagnostic bundles:
 //! 1. Secret scrubbing (known transient store secrets + Bearer/JWT/API keys/URL credentials/sensitive keys).
-//! 2. Path normalization (registered workspace roots -> `<workspace-N>`, OS home dir -> `~`).
+//! 2. Path normalization via `aho-corasick` (registered workspace roots -> `<workspace-N>`, OS home dir -> `~`).
 //! 3. Structured JSON redaction honoring the explicit LLM token-count allowlist.
 
 use std::path::{Path, PathBuf};
 
+use aho_corasick::{AhoCorasick, MatchKind};
 use serde_json::{Map, Value};
 
 use crate::redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets_with_values};
@@ -42,20 +43,97 @@ impl RedactionCounters {
     }
 }
 
-/// One path-replacement rule supporting forward-slash, backslash, and JSON-escaped backslash variants.
+/// One compiled path-prefix pattern with its replacement placeholder and case-sensitivity flag.
 #[derive(Clone, Debug)]
-struct PathRule {
-    variants: Vec<String>,
+struct PathPattern {
+    needle: String,
     placeholder: String,
     case_insensitive: bool,
+}
+
+/// Single-pass `aho-corasick` matcher enforcing path-start and path-end boundaries for a rule stage.
+struct CompiledPathGroup {
+    matcher: AhoCorasick,
+    patterns: Vec<PathPattern>,
+}
+
+impl CompiledPathGroup {
+    /// Compiles `patterns` sorted longest-first into a `LeftmostLongest` ASCII case-insensitive automaton.
+    fn new(mut patterns: Vec<PathPattern>) -> Option<Self> {
+        patterns.retain(|pattern| !pattern.needle.is_empty());
+        if patterns.is_empty() {
+            return None;
+        }
+        patterns.sort_by_key(|pattern| std::cmp::Reverse(pattern.needle.len()));
+        let matcher = AhoCorasick::builder()
+            .match_kind(MatchKind::LeftmostLongest)
+            .ascii_case_insensitive(true)
+            .build(patterns.iter().map(|pattern| pattern.needle.as_str()))
+            .ok()?;
+        Some(Self { matcher, patterns })
+    }
+
+    /// Replaces all boundary-aligned pattern matches in `input`, returning `None` when untouched.
+    fn replace_all(&self, input: &str) -> Option<(String, u64)> {
+        let mut out: Option<String> = None;
+        let mut last_copied = 0usize;
+        let mut cursor = 0usize;
+        let mut hits = 0u64;
+
+        while cursor < input.len() {
+            let Some(matched) = self.matcher.find(&input[cursor..]) else {
+                break;
+            };
+            let abs_start = cursor + matched.start();
+            let abs_end = cursor + matched.end();
+            let primary = &self.patterns[matched.pattern().as_usize()];
+
+            if is_valid_path_match(input, abs_start, abs_end, primary) {
+                let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+                buf.push_str(&input[last_copied..abs_start]);
+                buf.push_str(&primary.placeholder);
+                hits = hits.saturating_add(1);
+                cursor = abs_end;
+                last_copied = abs_end;
+                continue;
+            }
+            if let Some((fb_end, placeholder)) = self.find_fallback_match_at(input, abs_start) {
+                let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
+                buf.push_str(&input[last_copied..abs_start]);
+                buf.push_str(placeholder);
+                hits = hits.saturating_add(1);
+                cursor = fb_end;
+                last_copied = fb_end;
+                continue;
+            }
+            let step = input[abs_start..].chars().next().map_or(1, char::len_utf8);
+            cursor = abs_start + step;
+        }
+
+        out.map(|mut buf| {
+            buf.push_str(&input[last_copied..]);
+            (buf, hits)
+        })
+    }
+
+    /// Checks shorter patterns at `start` when the longest match at `start` failed boundary/case checks.
+    fn find_fallback_match_at<'a>(&'a self, input: &str, start: usize) -> Option<(usize, &'a str)> {
+        for pattern in &self.patterns {
+            let end = start + pattern.needle.len();
+            if end <= input.len() && is_valid_path_match(input, start, end, pattern) {
+                return Some((end, pattern.placeholder.as_str()));
+            }
+        }
+        None
+    }
 }
 
 /// Stateless redactor configured with transient secret values, workspace roots, OS home directory, and username segments.
 pub struct BundleRedactor {
     known_secrets: Vec<String>,
-    workspace_rules: Vec<PathRule>,
-    home_rule: Option<PathRule>,
-    username_segment_rules: Vec<PathRule>,
+    workspace_group: Option<CompiledPathGroup>,
+    home_group: Option<CompiledPathGroup>,
+    username_group: Option<CompiledPathGroup>,
 }
 
 impl BundleRedactor {
@@ -76,26 +154,31 @@ impl BundleRedactor {
         // Sort longest-prefix first so nested workspaces always match before parent workspaces.
         indexed_roots.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
 
-        let workspace_rules = indexed_roots
+        let workspace_patterns: Vec<PathPattern> = indexed_roots
             .into_iter()
-            .map(|(ordinal, root)| build_path_rule(&root, format!("<workspace-{ordinal}>")))
+            .flat_map(|(ordinal, root)| {
+                build_path_patterns(&root, &format!("<workspace-{ordinal}>"))
+            })
             .collect();
+        let workspace_group = CompiledPathGroup::new(workspace_patterns);
 
         let normalized_home = home_dir
             .map(normalize_root_string)
             .filter(|root| !root.is_empty());
-        let username_segment_rules = normalized_home
+        let username_group = normalized_home
             .as_deref()
             .and_then(extract_non_generic_username)
-            .map(|username| build_username_segment_rules(&username))
-            .unwrap_or_default();
-        let home_rule = normalized_home.map(|root| build_path_rule(&root, "~".to_string()));
+            .and_then(|username| {
+                CompiledPathGroup::new(build_username_segment_patterns(&username))
+            });
+        let home_group = normalized_home
+            .and_then(|root| CompiledPathGroup::new(build_path_patterns(&root, "~")));
 
         Self {
             known_secrets,
-            workspace_rules,
-            home_rule,
-            username_segment_rules,
+            workspace_group,
+            home_group,
+            username_group,
         }
     }
 
@@ -110,29 +193,24 @@ impl BundleRedactor {
         }
 
         let mut current = after_secrets;
-        for rule in &self.workspace_rules {
-            let (next, hits) = apply_path_rule(&current, rule);
-            if hits > 0 {
-                counters.workspace_path_replacements =
-                    counters.workspace_path_replacements.saturating_add(hits);
-                current = next;
-            }
+        if let Some(group) = &self.workspace_group
+            && let Some((next, hits)) = group.replace_all(&current)
+        {
+            counters.workspace_path_replacements =
+                counters.workspace_path_replacements.saturating_add(hits);
+            current = next;
         }
-        if let Some(home_rule) = &self.home_rule {
-            let (next, hits) = apply_path_rule(&current, home_rule);
-            if hits > 0 {
-                counters.home_path_replacements =
-                    counters.home_path_replacements.saturating_add(hits);
-                current = next;
-            }
+        if let Some(group) = &self.home_group
+            && let Some((next, hits)) = group.replace_all(&current)
+        {
+            counters.home_path_replacements = counters.home_path_replacements.saturating_add(hits);
+            current = next;
         }
-        for rule in &self.username_segment_rules {
-            let (next, hits) = apply_path_rule(&current, rule);
-            if hits > 0 {
-                counters.home_path_replacements =
-                    counters.home_path_replacements.saturating_add(hits);
-                current = next;
-            }
+        if let Some(group) = &self.username_group
+            && let Some((next, hits)) = group.replace_all(&current)
+        {
+            counters.home_path_replacements = counters.home_path_replacements.saturating_add(hits);
+            current = next;
         }
         current
     }
@@ -215,12 +293,12 @@ fn normalize_root_string(path: &Path) -> String {
     without_trailing.to_string()
 }
 
-/// Builds slash, backslash, and JSON-escaped backslash variants for a normalized path root.
-fn build_path_rule(normalized_root: &str, placeholder: String) -> PathRule {
+/// Builds slash, backslash, and JSON-escaped backslash pattern variants for a normalized path root.
+fn build_path_patterns(normalized_root: &str, placeholder: &str) -> Vec<PathPattern> {
     let forward = normalized_root.replace('\\', "/");
     let backward = normalized_root.replace('/', "\\");
     let escaped_backward = backward.replace('\\', "\\\\");
-    let is_windows_drive = looks_like_windows_drive_path(&forward);
+    let case_insensitive = cfg!(windows) || looks_like_windows_drive_path(&forward);
 
     let mut variants = Vec::new();
     for candidate in [escaped_backward, backward, forward] {
@@ -228,14 +306,14 @@ fn build_path_rule(normalized_root: &str, placeholder: String) -> PathRule {
             variants.push(candidate);
         }
     }
-    // Try longer representations (such as JSON-escaped `\\`) before shorter ones.
-    variants.sort_by_key(|variant| std::cmp::Reverse(variant.len()));
-
-    PathRule {
-        variants,
-        placeholder,
-        case_insensitive: cfg!(windows) || is_windows_drive,
-    }
+    variants
+        .into_iter()
+        .map(|needle| PathPattern {
+            needle,
+            placeholder: placeholder.to_string(),
+            case_insensitive,
+        })
+        .collect()
 }
 
 /// Extracts a non-generic OS username leaf segment from a normalized home directory path.
@@ -254,22 +332,22 @@ fn extract_non_generic_username(normalized_home: &str) -> Option<String> {
     Some(segment.to_string())
 }
 
-/// Builds separator-bounded path-segment rules replacing non-home `/<user>` and `\<user>` segments with `~`.
-fn build_username_segment_rules(username: &str) -> Vec<PathRule> {
+/// Builds separator-bounded path-segment patterns replacing non-home `/<user>` and `\<user>` segments with `~`.
+fn build_username_segment_patterns(username: &str) -> Vec<PathPattern> {
     let case_insensitive = cfg!(windows);
     vec![
-        PathRule {
-            variants: vec![format!("\\\\{username}")],
+        PathPattern {
+            needle: format!("\\\\{username}"),
             placeholder: "\\\\~".to_string(),
             case_insensitive: true,
         },
-        PathRule {
-            variants: vec![format!("\\{username}")],
+        PathPattern {
+            needle: format!("\\{username}"),
             placeholder: "\\~".to_string(),
             case_insensitive: true,
         },
-        PathRule {
-            variants: vec![format!("/{username}")],
+        PathPattern {
+            needle: format!("/{username}"),
             placeholder: "/~".to_string(),
             case_insensitive,
         },
@@ -285,85 +363,18 @@ fn looks_like_windows_drive_path(path: &str) -> bool {
         && matches!(bytes[2], b'/' | b'\\')
 }
 
-/// Replaces every boundary-aligned occurrence of `rule` in `input` and returns `(output, replacement_count)`.
-fn apply_path_rule(input: &str, rule: &PathRule) -> (String, u64) {
-    let mut current: Option<String> = None;
-    let mut total_hits: u64 = 0;
-
-    for variant in &rule.variants {
-        let source = current.as_deref().unwrap_or(input);
-        if let Some((next, hits)) =
-            replace_path_prefix(source, variant, &rule.placeholder, rule.case_insensitive)
-        {
-            total_hits = total_hits.saturating_add(hits);
-            current = Some(next);
-        }
+/// Validates UTF-8 boundaries, case-sensitivity, and path start/end boundaries for a candidate match.
+fn is_valid_path_match(input: &str, start: usize, end: usize, pattern: &PathPattern) -> bool {
+    if !input.is_char_boundary(start) || !input.is_char_boundary(end) {
+        return false;
     }
-    (current.unwrap_or_else(|| input.to_string()), total_hits)
-}
-
-/// Replaces all boundary-aligned occurrences of `needle` with `replacement` in `input`.
-/// Returns `None` without allocating when `needle` does not match anywhere in `input`.
-fn replace_path_prefix(
-    input: &str,
-    needle: &str,
-    replacement: &str,
-    case_insensitive: bool,
-) -> Option<(String, u64)> {
-    let needle_bytes = needle.as_bytes();
-    let input_bytes = input.as_bytes();
-    if needle_bytes.is_empty() || input_bytes.len() < needle_bytes.len() {
-        return None;
-    }
-    if !case_insensitive && !input.contains(needle) {
-        return None;
-    }
-
-    let first_byte = needle_bytes[0];
-    let first_lower = first_byte.to_ascii_lowercase();
-    let first_upper = first_byte.to_ascii_uppercase();
-    let limit = input_bytes.len() - needle_bytes.len();
-
-    let mut out: Option<String> = None;
-    let mut last_copied = 0;
-    let mut hits: u64 = 0;
-    let mut idx = 0;
-
-    while idx <= limit {
-        let b = input_bytes[idx];
-        let first_matches = if case_insensitive {
-            b == first_lower || b == first_upper
-        } else {
-            b == first_byte
-        };
-        if first_matches
-            && input.is_char_boundary(idx)
-            && input.is_char_boundary(idx + needle_bytes.len())
-            && is_path_start_boundary(input, idx)
-        {
-            let candidate = &input[idx..idx + needle_bytes.len()];
-            let matched = if case_insensitive {
-                candidate.eq_ignore_ascii_case(needle)
-            } else {
-                candidate == needle
-            };
-            if matched && is_path_end_boundary(input, idx + needle_bytes.len()) {
-                let buf = out.get_or_insert_with(|| String::with_capacity(input.len()));
-                buf.push_str(&input[last_copied..idx]);
-                buf.push_str(replacement);
-                hits = hits.saturating_add(1);
-                idx += needle_bytes.len();
-                last_copied = idx;
-                continue;
-            }
-        }
-        idx += 1;
-    }
-
-    out.map(|mut buf| {
-        buf.push_str(&input[last_copied..]);
-        (buf, hits)
-    })
+    let slice = &input[start..end];
+    let text_matches = if pattern.case_insensitive {
+        slice.eq_ignore_ascii_case(&pattern.needle)
+    } else {
+        slice == pattern.needle
+    };
+    text_matches && is_path_start_boundary(input, start) && is_path_end_boundary(input, end)
 }
 
 /// Returns true if the byte preceding `idx` is a valid boundary before an absolute filesystem path or separator segment.

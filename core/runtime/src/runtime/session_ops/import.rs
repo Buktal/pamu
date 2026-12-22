@@ -9,7 +9,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use pamu_provider_api::{
     ExternalSessionLockStatus, ForkNativeSessionRequest, NativeSessionHistory,
     NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, PermissionMode,
-    ProviderAdapter, ProviderSettings, ResolvedProviderInstance, WorkspaceBinding,
+    ProviderAdapter, ProviderLaunchSpec, ResolvedProviderInstance, WorkspaceBinding,
 };
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -31,7 +31,7 @@ use crate::{
     workspace::{CanonicalWorkspace, canonicalize_local_workspace},
 };
 
-use super::AgentRuntime;
+use crate::runtime::AgentRuntime;
 
 /// Prefix framing cumulative runtime scan progress around opaque adapter pagination cursors.
 const RUNTIME_SCAN_CURSOR_PREFIX: &str = "pamu:scan:";
@@ -207,7 +207,7 @@ struct ResolvedImportWorkspace {
 /// Constructs an imported `Thread` model prior to atomic SQLite persistence.
 fn build_imported_thread_model(
     resolved: &ResolvedProviderInstance,
-    sanitized_provider: ProviderSettings,
+    sanitized_provider: ProviderLaunchSpec,
     target_workspace: &ResolvedImportWorkspace,
     bound_native_session: String,
     title: Option<String>,
@@ -232,8 +232,7 @@ fn build_imported_thread_model(
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
-        imported_from_native: true,
-        import_source_provider: Some(resolved.runtime_settings.provider.clone()),
+        import_source_provider: Some(resolved.runtime_launch.spec.provider.clone()),
         import_history_truncated: false,
         imported_at: Some(now_ms),
         context_usage: None,
@@ -260,7 +259,7 @@ impl AgentRuntime {
                 RuntimeCoreError::ProviderInstanceDisabled(resolved.display_name),
             ));
         }
-        let adapter = self.provider(&resolved.runtime_settings.provider)?;
+        let adapter = self.provider(&resolved.runtime_launch.spec.provider)?;
         validate_list_capability(adapter.as_ref())?;
         Ok((resolved, adapter))
     }
@@ -290,14 +289,14 @@ impl AgentRuntime {
             let external_lock = match summary.external_lock_pid {
                 Some(pid) => ExternalSessionLockStatus::Held {
                     pid: Some(pid),
-                    process_name: Some(resolved.runtime_settings.provider.clone()),
+                    process_name: Some(resolved.runtime_launch.spec.provider.clone()),
                 },
                 None => ExternalSessionLockStatus::Free,
             };
             candidates.push(NativeSessionImportCandidate {
                 native_session: summary.native_session,
                 instance_id: resolved.instance_id.clone(),
-                provider: resolved.runtime_settings.provider.clone(),
+                provider: resolved.runtime_launch.spec.provider.clone(),
                 title: summary.title,
                 preview: summary.preview,
                 workspace_path: summary.workspace_path,
@@ -316,13 +315,13 @@ impl AgentRuntime {
     /// Scans discoverable external native sessions for `request.instance_id` with bounded cursor
     /// pagination (100/page, 500 max total, 30s wall-clock timeout) and enriches every candidate
     /// with dual-table local ownership and live external lock status.
-    pub(in crate::runtime) async fn list_native_sessions_impl(
+    pub async fn list_native_sessions(
         &self,
         request: ListNativeSessionsRequest,
     ) -> Result<ListNativeSessionsResult, RuntimeError> {
         self.ensure_not_shutting_down().await?;
         let (resolved, adapter) = self.resolve_import_instance(&request.instance_id)?;
-        let policy = self.inner.import;
+        let policy = self.inner.options.import;
 
         let (scanned_before, inner_cursor) = decode_runtime_cursor(request.cursor.as_deref());
         let max_total = policy.max_scan_total.max(1);
@@ -349,7 +348,7 @@ impl AgentRuntime {
             cursor: inner_cursor,
         };
         let list_future =
-            adapter.list_native_sessions(adapter_request, resolved.runtime_settings.clone());
+            adapter.list_native_sessions(adapter_request, resolved.runtime_launch.clone());
         let mut page = match timeout(policy.scan_timeout, list_future).await {
             Ok(Ok(page)) => page,
             Err(_) => {
@@ -360,7 +359,7 @@ impl AgentRuntime {
             Ok(Err(op_err)) => {
                 return Err(map_list_op_error(
                     op_err,
-                    &resolved.runtime_settings.runtime.secret_values,
+                    &resolved.runtime_launch.runtime.secret_values,
                 ));
             }
         };
@@ -404,7 +403,7 @@ impl AgentRuntime {
     /// Serially imports selected external native sessions into Pamu threads while enforcing dual
     /// deduplication, external process lock checks, `import_as_copy` cloning, permission clamping,
     /// and bounded read-only history truncation.
-    pub(in crate::runtime) async fn import_native_sessions_impl(
+    pub async fn import_native_sessions(
         &self,
         request: ImportNativeSessionsRequest,
     ) -> Result<ImportNativeSessionsResult, RuntimeError> {
@@ -481,9 +480,9 @@ impl AgentRuntime {
         let lock_future = adapter.check_native_session_external_lock(
             native_session.to_string(),
             item.workspace_path.clone(),
-            resolved.runtime_settings.clone(),
+            resolved.runtime_launch.clone(),
         );
-        let lock_status = match timeout(self.inner.import.scan_timeout, lock_future).await {
+        let lock_status = match timeout(self.inner.options.import.scan_timeout, lock_future).await {
             Ok(res) => res.unwrap_or(ExternalSessionLockStatus::Free),
             Err(_) => {
                 return Ok(Some(failed_outcome(
@@ -514,13 +513,13 @@ impl AgentRuntime {
         let future = adapter.read_native_session_history(
             native_session.to_string(),
             workspace_path,
-            resolved.runtime_settings.clone(),
+            resolved.runtime_launch.clone(),
         );
-        match timeout(self.inner.import.scan_timeout, future).await {
+        match timeout(self.inner.options.import.scan_timeout, future).await {
             Ok(Ok(history)) => Ok(history),
             Ok(Err(op_err)) => {
                 let (code, msg) =
-                    map_item_op_error(op_err, &resolved.runtime_settings.runtime.secret_values);
+                    map_item_op_error(op_err, &resolved.runtime_launch.runtime.secret_values);
                 Err(Box::new(failed_outcome(
                     native_session.to_string(),
                     code,
@@ -557,13 +556,13 @@ impl AgentRuntime {
                 up_to_native_ref: None,
                 title: history.title.clone(),
             },
-            resolved.runtime_settings.clone(),
+            resolved.runtime_launch.clone(),
         );
-        let cloned = match timeout(self.inner.fork.native_timeout, fork_future).await {
+        let cloned = match timeout(self.inner.options.fork.native_timeout, fork_future).await {
             Ok(Ok(res)) => res,
             Ok(Err(op_err)) => {
                 let (code, msg) =
-                    map_item_op_error(op_err, &resolved.runtime_settings.runtime.secret_values);
+                    map_item_op_error(op_err, &resolved.runtime_launch.runtime.secret_values);
                 return Err(Box::new(failed_outcome(
                     native_session.to_string(),
                     code,
@@ -623,7 +622,7 @@ impl AgentRuntime {
             Err(outcome) => return Ok(*outcome),
         };
 
-        let mut sanitized_provider: ProviderSettings = resolved.sanitized_settings.clone();
+        let mut sanitized_provider: ProviderLaunchSpec = resolved.sanitized_spec.clone();
         sanitized_provider.instance_id = Some(resolved.instance_id.clone());
         let workspace_binding = adapter.workspace_binding(&sanitized_provider);
         let target_workspace = match self
@@ -668,24 +667,29 @@ impl AgentRuntime {
             now_ms,
         );
 
-        let persisted = {
+        {
             let state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
-
-            state.store.with_writer_sync(|store| {
+        }
+        let max_turns = self.inner.options.import.max_import_turns;
+        let max_bytes = self.inner.options.import.max_import_bytes;
+        let persisted = self
+            .inner
+            .store
+            .write(move |store| {
                 store.persist_imported_thread(
                     PersistImportedThreadInput {
                         thread,
                         canonical_workspace: target_workspace.canonical_workspace,
                         imported_turns: history.turns,
                         adapter_truncated: history.truncated,
-                        max_turns: self.inner.import.max_import_turns,
-                        max_bytes: self.inner.import.max_import_bytes,
+                        max_turns,
+                        max_bytes,
                     },
                     now_ms,
                 )
-            })?
-        };
+            })
+            .await?;
 
         Ok(self.finalize_import_outcome(native_session, permission_clamped, persisted))
     }

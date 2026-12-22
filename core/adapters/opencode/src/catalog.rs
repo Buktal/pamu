@@ -11,12 +11,12 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
-    SlashCommandSource,
+    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ProviderLaunchSpec,
+    ResolvedProviderLaunch, SlashCommandInfo, SlashCommandSource,
 };
 
 use crate::{
-    http::{self, Endpoint},
+    http::Endpoint,
     local_server::{self, LocalServers},
 };
 
@@ -30,20 +30,12 @@ const AUX_CATALOG_TIMEOUT: Duration = Duration::from_secs(4);
 pub(crate) async fn run_list_catalog(
     servers: &LocalServers,
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
-    let (api, _owned_server) = if let Some(url) = http::effective_server_url(&settings) {
-        let api = Endpoint::external(url, settings.runtime.server_password.as_deref())?;
-        api.probe_v2_version()
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let (api, _owned_server) =
+        local_server::acquire_auxiliary_endpoint(servers, &workspace, &launch)
             .await
-            .map_err(|error| error.message)?;
-        (api, None)
-    } else {
-        let server = local_server::acquire_local_server(servers, &settings, &workspace, "", false)
-            .await
-            .map_err(|error| error.message)?;
-        (server.endpoint.clone(), Some(server))
-    };
+            .map_err(|error| ProviderError::ConnectionFailed(error.message))?;
 
     let directory = workspace.to_str().filter(|dir| !dir.trim().is_empty());
     let query: Vec<(&str, &str)> = directory
@@ -75,14 +67,18 @@ pub(crate) async fn run_list_catalog(
     let (models_res, providers_res, commands_res) =
         tokio::join!(models_future, providers_future, commands_future);
 
-    let models_payload = models_res.map_err(|error| error.into_message())?;
+    let models_payload =
+        models_res.map_err(|error| ProviderError::Protocol(error.into_message()))?;
     let provider_names = providers_res
         .ok()
         .map(|payload| parse_provider_names(&payload))
         .unwrap_or_default();
 
     let mut models = parse_models(&models_payload, &provider_names);
-    merge_custom_models(&mut models, custom_models_from(&settings));
+    pamu_adapter_support::models::merge_custom_models(
+        &mut models,
+        custom_models_from(&launch.spec),
+    );
 
     let slash_commands = commands_res
         .ok()
@@ -314,29 +310,9 @@ pub(crate) fn parse_slash_commands(payload: &Value) -> Vec<SlashCommandInfo> {
 }
 
 /// Extracts user-configured `custom_models` from `ProviderDriverConfig::OpenCode`.
-fn custom_models_from(settings: &ProviderSettings) -> &[String] {
-    match settings.driver_config.as_ref() {
+fn custom_models_from(spec: &ProviderLaunchSpec) -> &[String] {
+    match spec.driver_config.as_ref() {
         Some(ProviderDriverConfig::OpenCode(cfg)) => &cfg.custom_models,
         _ => &[],
-    }
-}
-
-/// Appends any user-configured custom model IDs not already present in the discovered catalog.
-fn merge_custom_models(models: &mut Vec<ModelInfo>, custom_models: &[String]) {
-    let mut existing: HashSet<String> = models.iter().map(|m| m.id.clone()).collect();
-    for raw in custom_models {
-        let id = raw.trim();
-        if id.is_empty() || !existing.insert(id.to_string()) {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: Some("Custom model".into()),
-            supports_vision: false,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
     }
 }

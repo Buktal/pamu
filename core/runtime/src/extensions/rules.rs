@@ -61,22 +61,6 @@ const WORKSPACE_RULE_SPECS: &[RuleFileSpec] = &[
     },
 ];
 
-/// Resolves the current OS user home directory (`USERPROFILE` on Windows, `HOME` on Unix).
-pub fn resolve_user_home_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        std::env::var_os("USERPROFILE")
-            .filter(|val| !val.is_empty())
-            .map(PathBuf::from)
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var_os("HOME")
-            .filter(|val| !val.is_empty())
-            .map(PathBuf::from)
-    }
-}
-
 /// Discovers read-only project rules for an optional workspace execution root and user global scope,
 /// attributing effectiveness against `active_driver` (`"claude"`, `"codex"`, etc.).
 pub fn discover_project_rules(
@@ -245,7 +229,7 @@ fn scan_claude_rules_dir(
         });
         return;
     };
-    if !pamu_provider_api::util::is_within_canonical_root(boundary_root, &canonical_dir) {
+    if !pamu_platform::paths::is_within_canonical_root(boundary_root, &canonical_dir) {
         out.diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
             severity: "warning".into(),
@@ -367,7 +351,7 @@ fn record_workspace_rule(
     };
 
     // Enforce workspace/Git-root physical boundary to block symlink & NTFS junction escape.
-    if !pamu_provider_api::util::is_within_canonical_root(boundary_root, &canonical) {
+    if !pamu_platform::paths::is_within_canonical_root(boundary_root, &canonical) {
         out.diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
             severity: "warning".into(),

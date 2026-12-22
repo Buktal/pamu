@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderDriverKind};
+use crate::ProviderAuthStatus;
 
 /// Typed persisted configuration for a Claude Code provider instance.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
@@ -48,6 +49,40 @@ pub struct AntigravityInstanceConfig {
     pub gcp_location: Option<String>,
     #[serde(default)]
     pub custom_models: Vec<String>,
+}
+
+/// Live lifecycle event streamed during an in-app Google Antigravity OAuth login session.
+/// Single canonical contract shared by `pamu-adapter-antigravity`, `pamu-agent-runtime`, and desktop IPC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AntigravityAuthEvent {
+    Started {
+        instance_id: String,
+    },
+    AuthUrl {
+        instance_id: String,
+        url: String,
+    },
+    Hint {
+        instance_id: String,
+        code: String,
+        message: String,
+    },
+    Completed {
+        instance_id: String,
+        auth: ProviderAuthStatus,
+    },
+    Cancelled {
+        instance_id: String,
+    },
+    Failed {
+        instance_id: String,
+        reason: String,
+    },
 }
 
 /// Typed persisted configuration for an OpenCode 2.x provider instance.

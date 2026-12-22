@@ -109,12 +109,6 @@ impl GitWriteLeaseGate for NoopWriteLeaseGate {
     }
 }
 
-/// Read-only exit summary provider exposing in-flight local Git write operations to `AgentRuntime`.
-pub(crate) trait LocalGitWriteExitSummaryProvider: Send + Sync {
-    /// Returns all currently in-flight local Git write operations blocking silent desktop exit.
-    fn active_local_git_writes(&self) -> Vec<ActiveLocalGitWriteSummary>;
-}
-
 /// RAII drop guard unregistering an active local Git write operation on completion, error, or cancellation.
 pub(super) struct ActiveLocalGitWriteGuard {
     registry: Arc<StdMutex<HashMap<String, ActiveLocalGitWriteSummary>>>,

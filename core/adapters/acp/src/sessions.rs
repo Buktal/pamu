@@ -5,26 +5,23 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use agent_client_protocol::{
-    Client,
-    v1::{
-        self,
-        schema::{ContentBlock, ListSessionsRequest, SessionNotification, SessionUpdate},
-    },
+use agent_client_protocol::v1::{
+    self,
+    schema::{ContentBlock, ListSessionsRequest, SessionNotification, SessionUpdate},
 };
 use tokio::time::timeout;
 
-use pamu_adapter_support::{process, sessions, stdio::StderrCapture};
+use pamu_adapter_support::sessions;
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ProviderSettings,
+    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 use crate::{
     HANDSHAKE,
     catalog::authenticate_if_configured,
-    flavor::{AcpFlavor, build_initialize_request, build_spawn_command},
-    transport,
+    ephemeral::AcpEphemeralClient,
+    flavor::{AcpFlavor, build_initialize_request},
 };
 
 /// Bounded timeout ceiling for standalone ACP `session/list` and `session/load` operations.
@@ -32,13 +29,6 @@ const ACP_SESSIONS_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Quiet drain window after `session/load` resolves to collect all replayed `SessionNotification`s.
 const ACP_LOAD_REPLAY_QUIET_WINDOW: Duration = Duration::from_millis(200);
-
-/// Gracefully waits for a short-lived ACP helper child, killing its process tree on timeout.
-async fn reap_acp_child(child: &mut process::ManagedChild) {
-    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
-}
 
 /// Converts an ACP `ListSessionsResponse` into a workspace-filtered `NativeSessionListPage`.
 fn normalize_acp_session_list(
@@ -91,75 +81,61 @@ fn normalize_acp_session_list(
 pub(crate) async fn run_list_native_sessions(
     flavor: &dyn AcpFlavor,
     request: NativeSessionListRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
     let resolved = flavor
-        .resolve_command(&settings)
+        .resolve_command(&launch)
         .map_err(|err| NativeSessionOpError::Io(err.message))?;
-    let _temp_guard = resolved.temp_guard.clone();
-    let command = build_spawn_command(&resolved, request.workspace.as_deref())
-        .map_err(NativeSessionOpError::Io)?;
-    let (mut child, stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
-    let peer = transport::bridge(stdin, stdout);
+    let client = AcpEphemeralClient::new(
+        &resolved,
+        request.workspace.as_deref(),
+        ACP_SESSIONS_TIMEOUT,
+        &launch.runtime.secret_values,
+    );
 
-    let outcome = timeout(ACP_SESSIONS_TIMEOUT, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
-                let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(build_initialize_request())
-                        .block_task()
-                        .await
-                })
-                .await
-                .map_err(|_| agent_client_protocol::Error::internal_error())??;
-
-                authenticate_if_configured(&cx, &settings).await?;
-
-                let caps = &initialize.agent_capabilities;
-                let can_list = caps.session_capabilities.list.is_some();
-                let can_restore = caps.load_session || caps.session_capabilities.resume.is_some();
-                if !can_list || !can_restore {
-                    return Ok(Err(NativeSessionOpError::Unsupported));
-                }
-
-                let mut list_req = ListSessionsRequest::new();
-                if let Some(workspace) = request.workspace.as_deref() {
-                    let canonical =
-                        dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-                    list_req = list_req.cwd(canonical);
-                }
-                if let Some(cursor) = request
-                    .cursor
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    list_req = list_req.cursor(cursor.to_string());
-                }
-
-                match cx.send_request(list_req).block_task().await {
-                    Ok(response) => Ok(Ok(normalize_acp_session_list(
-                        response,
-                        request.workspace.as_deref(),
-                    ))),
-                    Err(error) => Ok(Err(classify_acp_error(error))),
-                }
+    client
+        .run_session_op("ACP 原生会话列表扫描超时", async |cx| {
+            let initialize = timeout(HANDSHAKE, async {
+                cx.send_request(build_initialize_request())
+                    .block_task()
+                    .await
             })
             .await
-    })
-    .await;
+            .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-    reap_acp_child(&mut child).await;
-    finish_session_op_outcome(
-        outcome,
-        "ACP 原生会话列表扫描超时",
-        &stderr,
-        &settings.runtime.secret_values,
-    )
-    .await
+            authenticate_if_configured(&cx, &launch.spec).await?;
+
+            let caps = &initialize.agent_capabilities;
+            let can_list = caps.session_capabilities.list.is_some();
+            let can_restore = caps.load_session || caps.session_capabilities.resume.is_some();
+            if !can_list || !can_restore {
+                return Ok(Err(NativeSessionOpError::Unsupported));
+            }
+
+            let mut list_req = ListSessionsRequest::new();
+            if let Some(workspace) = request.workspace.as_deref() {
+                let canonical =
+                    dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+                list_req = list_req.cwd(canonical);
+            }
+            if let Some(cursor) = request
+                .cursor
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                list_req = list_req.cursor(cursor.to_string());
+            }
+
+            match cx.send_request(list_req).block_task().await {
+                Ok(response) => Ok(Ok(normalize_acp_session_list(
+                    response,
+                    request.workspace.as_deref(),
+                ))),
+                Err(error) => Ok(Err(classify_acp_session_op_error(error))),
+            }
+        })
+        .await
 }
 
 /// Reads replayed read-only history for one ACP session via `session/load` when supported,
@@ -168,7 +144,7 @@ pub(crate) async fn run_read_native_session_history(
     flavor: &dyn AcpFlavor,
     native_session: String,
     workspace: Option<PathBuf>,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let session_id = native_session.trim().to_string();
     if session_id.is_empty() {
@@ -178,106 +154,65 @@ pub(crate) async fn run_read_native_session_history(
     }
 
     let resolved = flavor
-        .resolve_command(&settings)
+        .resolve_command(&launch)
         .map_err(|err| NativeSessionOpError::Io(err.message))?;
-    let _temp_guard = resolved.temp_guard.clone();
     let cwd = workspace
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     let canonical_cwd = dunce::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
-    let command =
-        build_spawn_command(&resolved, Some(&canonical_cwd)).map_err(NativeSessionOpError::Io)?;
-    let (mut child, stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
-    let peer = transport::bridge(stdin, stdout);
+    let client = AcpEphemeralClient::new(
+        &resolved,
+        Some(&canonical_cwd),
+        ACP_SESSIONS_TIMEOUT,
+        &launch.runtime.secret_values,
+    );
 
-    let outcome = timeout(ACP_SESSIONS_TIMEOUT, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
-                let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(build_initialize_request())
-                        .block_task()
-                        .await
-                })
-                .await
-                .map_err(|_| agent_client_protocol::Error::internal_error())??;
-
-                authenticate_if_configured(&cx, &settings).await?;
-
-                let caps = &initialize.agent_capabilities;
-                if !caps.load_session {
-                    if caps.session_capabilities.resume.is_some() {
-                        return Ok(Ok(NativeSessionHistory {
-                            native_session: session_id.clone(),
-                            title: None,
-                            workspace_path: Some(canonical_cwd.clone()),
-                            turns: Vec::new(),
-                            truncated: false,
-                            omitted_turns: 0,
-                            source_permission_mode: None,
-                        }));
-                    }
-                    return Ok(Err(NativeSessionOpError::Unsupported));
-                }
-
-                let setup = match cx
-                    .load_session(session_id.clone(), &canonical_cwd)
+    client
+        .run_session_op("ACP 原生会话历史读取超时", async |cx| {
+            let initialize = timeout(HANDSHAKE, async {
+                cx.send_request(build_initialize_request())
                     .block_task()
-                    .start_session()
                     .await
-                {
-                    Ok(setup) => setup,
-                    Err(error) => return Ok(Err(classify_acp_error(error))),
-                };
-                Ok(Ok(collect_loaded_session_history(
-                    setup.session,
-                    &session_id,
-                    &canonical_cwd,
-                )
-                .await))
             })
             .await
-    })
-    .await;
+            .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-    reap_acp_child(&mut child).await;
-    finish_session_op_outcome(
-        outcome,
-        "ACP 原生会话历史读取超时",
-        &stderr,
-        &settings.runtime.secret_values,
-    )
-    .await
-}
+            authenticate_if_configured(&cx, &launch.spec).await?;
 
-/// Normalizes a bounded ACP session query outcome, enriching protocol and timeout failures with stderr.
-pub(crate) async fn finish_session_op_outcome<T>(
-    outcome: Result<
-        Result<Result<T, NativeSessionOpError>, agent_client_protocol::Error>,
-        tokio::time::error::Elapsed,
-    >,
-    timeout_message: &str,
-    stderr: &StderrCapture,
-    secrets: &[String],
-) -> Result<T, NativeSessionOpError> {
-    let err = match outcome {
-        Ok(Ok(Ok(value))) => return Ok(value),
-        Ok(Ok(Err(inner))) => inner,
-        Ok(Err(proto_error)) => classify_acp_error(proto_error),
-        Err(_) => NativeSessionOpError::Timeout(timeout_message.to_string()),
-    };
-    Err(match err {
-        NativeSessionOpError::Protocol(msg) => {
-            NativeSessionOpError::Protocol(stderr.format_error(msg, secrets).await)
-        }
-        NativeSessionOpError::Timeout(msg) => {
-            NativeSessionOpError::Timeout(stderr.format_error(msg, secrets).await)
-        }
-        other => other,
-    })
+            let caps = &initialize.agent_capabilities;
+            if !caps.load_session {
+                if caps.session_capabilities.resume.is_some() {
+                    return Ok(Ok(NativeSessionHistory {
+                        native_session: session_id.clone(),
+                        title: None,
+                        workspace_path: Some(canonical_cwd.clone()),
+                        turns: Vec::new(),
+                        truncated: false,
+                        omitted_turns: 0,
+                        source_permission_mode: None,
+                    }));
+                }
+                return Ok(Err(NativeSessionOpError::Unsupported));
+            }
+
+            let setup = match cx
+                .load_session(session_id.clone(), &canonical_cwd)
+                .block_task()
+                .start_session()
+                .await
+            {
+                Ok(setup) => setup,
+                Err(error) => return Ok(Err(classify_acp_session_op_error(error))),
+            };
+            Ok(Ok(collect_loaded_session_history(
+                setup.session,
+                &session_id,
+                &canonical_cwd,
+            )
+            .await))
+        })
+        .await
 }
 
 /// Drains replayed `SessionNotification` updates from a loaded ACP session into `NativeSessionHistory`.
@@ -394,7 +329,9 @@ fn empty_imported_turn() -> ImportedTurnRecord {
 }
 
 /// Maps ACP JSON-RPC errors onto typed `NativeSessionOpError` variants.
-pub(crate) fn classify_acp_error(error: agent_client_protocol::Error) -> NativeSessionOpError {
+pub(crate) fn classify_acp_session_op_error(
+    error: agent_client_protocol::Error,
+) -> NativeSessionOpError {
     let message = error.to_string();
     let lower = message.to_ascii_lowercase();
     if lower.contains("method not found")

@@ -10,9 +10,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use pamu_provider_api::{
-    WorkspaceReference, WorkspaceReferenceKind, util::is_within_canonical_root,
-};
+use pamu_platform::paths::is_within_canonical_root;
+use pamu_provider_api::{WorkspaceReference, WorkspaceReferenceKind};
 
 use crate::RuntimeError;
 

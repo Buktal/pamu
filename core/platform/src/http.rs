@@ -44,7 +44,8 @@ const PROXY_ENV_KEYS: &[&str] = &[
 ];
 
 impl OutboundProxyConfig {
-    /// Validates proxy fields and custom proxy URL syntax/scheme before applying.
+    /// Validates proxy fields and custom proxy URL syntax, scheme, host, and absence of embedded
+    /// credentials without echoing the raw `customUrl` in error diagnostics.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(url) = self.custom_url.as_deref() {
             reject_control_chars("customUrl", url)?;
@@ -59,13 +60,16 @@ impl OutboundProxyConfig {
                 .map(str::trim)
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
-            let parsed = Url::parse(raw)
-                .map_err(|err| format!("Invalid custom proxy URL '{raw}': {err}"))?;
+            let parsed =
+                Url::parse(raw).map_err(|err| format!("Invalid custom proxy URL: {err}"))?;
             if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
                 return Err(format!(
                     "Unsupported proxy scheme '{}'; expected http, https, socks5, or socks5h",
                     parsed.scheme()
                 ));
+            }
+            if !parsed.username().is_empty() || parsed.password().is_some() {
+                return Err("Custom proxy URL must not embed credentials".to_string());
             }
             if !parsed.has_host() || parsed.host_str().is_none_or(str::is_empty) {
                 return Err("Custom proxy URL must include a host".to_string());
@@ -193,7 +197,7 @@ fn build_outbound_client(
         .map_err(|err| format!("Failed to build shared HTTP client: {err}"))
 }
 
-/// Applies the `OutboundProxyConfig` onto a `reqwest::ClientBuilder`.
+/// Applies the `OutboundProxyConfig` onto a `reqwest::ClientBuilder` without echoing raw proxy URLs.
 fn apply_proxy(
     builder: ClientBuilder,
     config: &OutboundProxyConfig,
@@ -204,8 +208,8 @@ fn apply_proxy(
         OutboundProxyMode::Custom => {
             let url = trimmed_non_empty(config.custom_url.as_deref())
                 .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
-            let mut proxy = Proxy::all(url)
-                .map_err(|err| format!("Failed to configure proxy '{url}': {err}"))?;
+            let mut proxy =
+                Proxy::all(url).map_err(|_| "Failed to configure custom proxy URL".to_string())?;
             if let Some(no_proxy) = trimmed_non_empty(config.no_proxy.as_deref()) {
                 proxy = proxy.no_proxy(NoProxy::from_string(no_proxy));
             }

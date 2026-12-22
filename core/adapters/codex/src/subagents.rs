@@ -2,15 +2,16 @@
 //! items, child `threadId` notifications, child approval/question bubbling with `SubagentOrigin`,
 //! and individual child turn cancellation onto Pamu `ProviderEvent`s.
 
-use std::collections::HashMap;
-
 use serde_json::Value;
 use uuid::Uuid;
 
-use pamu_adapter_support::tools::compact_title;
+use pamu_adapter_support::{
+    subagents::{SubagentEntry, SubagentRegistry},
+    tools::compact_title,
+};
 use pamu_provider_api::{
-    ProviderEvent, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin,
-    SubagentStatus, ToolCallStatus, ToolKind,
+    ProviderEvent, SubagentItemDelta, SubagentItemKind, SubagentOrigin, SubagentStatus,
+    ToolCallStatus, ToolKind,
 };
 
 use crate::events;
@@ -18,25 +19,18 @@ use crate::events;
 /// Maximum UTF-8 characters preserved for a subagent prompt preview.
 const MAX_PROMPT_PREVIEW_CHARS: usize = 512;
 
-/// Bookkeeping for one Codex collaborative child thread spawned during an active parent turn.
-struct TrackedSubagent {
-    native_subagent_id: String,
-    parent_tool_call_id: Option<String>,
-    name: String,
-    role: Option<String>,
-    task_title: Option<String>,
-    prompt_preview: Option<String>,
-    status: SubagentStatus,
+/// Codex-specific extra bookkeeping stored inside each [`SubagentEntry`].
+#[derive(Default)]
+struct CodexSubagentExtra {
     active_turn_id: Option<String>,
-    current_step_summary: Option<String>,
-    error: Option<String>,
 }
+
+type TrackedSubagent = SubagentEntry<CodexSubagentExtra>;
 
 /// Stateful per-session tracker correlating parent `collabAgentToolCall` items with child `threadId` streams.
 #[derive(Default)]
 pub(crate) struct CodexSubagentTracker {
-    subagents: HashMap<String, TrackedSubagent>,
-    interaction_to_subagent: HashMap<Uuid, String>,
+    registry: SubagentRegistry<CodexSubagentExtra>,
 }
 
 /// Returns true when a Codex item type spawns, messages, waits on, or closes a collaborative subagent.
@@ -115,14 +109,14 @@ fn extract_child_thread_ids(item: &Value) -> Vec<String> {
 }
 
 impl CodexSubagentTracker {
-    /// Clears interaction mappings when a parent turn finishes.
+    /// Clears interaction mappings and prunes oldest settled history entries when a parent turn finishes.
     pub(crate) fn clear_turn_interactions(&mut self) {
-        self.interaction_to_subagent.clear();
+        self.registry.finish_turn();
     }
 
     /// Returns whether `thread_id` belongs to a tracked collaborative child thread.
     pub(crate) fn contains_child_thread(&self, thread_id: &str) -> bool {
-        self.subagents.contains_key(thread_id)
+        self.registry.contains(thread_id)
     }
 
     /// Resolves `(child_thread_id, active_turn_id)` for cancelling one Codex child thread.
@@ -130,10 +124,10 @@ impl CodexSubagentTracker {
         &self,
         native_subagent_id: &str,
     ) -> Option<(String, Option<String>)> {
-        let entry = self.subagents.get(native_subagent_id)?;
+        let entry = self.registry.get(native_subagent_id)?;
         Some((
             entry.native_subagent_id.clone(),
-            entry.active_turn_id.clone(),
+            entry.extra.active_turn_id.clone(),
         ))
     }
 
@@ -160,10 +154,9 @@ impl CodexSubagentTracker {
                 per_agent_state,
             );
             let entry = self
-                .subagents
-                .entry(child_id.clone())
-                .or_insert_with(|| TrackedSubagent {
-                    native_subagent_id: child_id.clone(),
+                .registry
+                .get_or_insert_with(child_id.clone(), |native_id| SubagentEntry {
+                    native_subagent_id: native_id.to_string(),
                     parent_tool_call_id: meta.parent_call_id.clone(),
                     name: meta
                         .explicit_name
@@ -174,12 +167,13 @@ impl CodexSubagentTracker {
                     task_title: meta.task_title.clone(),
                     prompt_preview: meta.prompt_preview.clone(),
                     status,
-                    active_turn_id: None,
+                    has_detailed_stream: true,
                     current_step_summary: step_summary.clone(),
                     error: error.clone(),
+                    extra: CodexSubagentExtra::default(),
                 });
             apply_collab_meta_to_entry(entry, &meta, status, step_summary, error);
-            out.push(Self::lifecycle_event(turn_id, entry));
+            out.push(entry.lifecycle_event(turn_id));
         }
 
         out
@@ -193,20 +187,20 @@ impl CodexSubagentTracker {
         method: &str,
         params: &Value,
     ) -> Vec<ProviderEvent> {
-        let Some(entry) = self.subagents.get_mut(child_thread_id) else {
+        let Some(entry) = self.registry.get_mut(child_thread_id) else {
             return Vec::new();
         };
         let mut out = Vec::new();
         match method {
             "turn/started" => {
-                entry.active_turn_id = params["turn"]["id"].as_str().map(ToOwned::to_owned);
+                entry.extra.active_turn_id = params["turn"]["id"].as_str().map(ToOwned::to_owned);
                 entry.status = SubagentStatus::Running;
                 entry.error = None;
-                out.push(Self::lifecycle_event(turn_id, entry));
+                out.push(entry.lifecycle_event(turn_id));
             }
             "turn/completed" => {
                 apply_child_turn_completed(entry, params);
-                out.push(Self::lifecycle_event(turn_id, entry));
+                out.push(entry.lifecycle_event(turn_id));
             }
             "item/agentMessage/delta" => {
                 push_child_text_delta(
@@ -254,16 +248,8 @@ impl CodexSubagentTracker {
         child_thread_id: &str,
         request_id: Uuid,
     ) -> Option<(SubagentOrigin, ProviderEvent)> {
-        let entry = self.subagents.get_mut(child_thread_id)?;
-        entry.status = SubagentStatus::Waiting;
-        self.interaction_to_subagent
-            .insert(request_id, child_thread_id.to_string());
-        let origin = SubagentOrigin {
-            subagent_id: entry.native_subagent_id.clone(),
-            name: entry.name.clone(),
-            role: entry.role.clone(),
-        };
-        Some((origin, Self::lifecycle_event(turn_id, entry)))
+        self.registry
+            .begin_interaction(turn_id, child_thread_id, request_id)
     }
 
     /// Restores a waiting child subagent back to `Running` when its bubbled request settles.
@@ -272,33 +258,7 @@ impl CodexSubagentTracker {
         turn_id: Uuid,
         request_id: Uuid,
     ) -> Option<ProviderEvent> {
-        let child_id = self.interaction_to_subagent.remove(&request_id)?;
-        let entry = self.subagents.get_mut(&child_id)?;
-        if entry.status == SubagentStatus::Waiting {
-            entry.status = SubagentStatus::Running;
-            return Some(Self::lifecycle_event(turn_id, entry));
-        }
-        None
-    }
-
-    /// Builds a `ProviderEvent::SubagentLifecycle` snapshot from `entry`.
-    fn lifecycle_event(turn_id: Uuid, entry: &TrackedSubagent) -> ProviderEvent {
-        ProviderEvent::SubagentLifecycle {
-            turn_id,
-            update: SubagentLifecycleUpdate {
-                native_subagent_id: entry.native_subagent_id.clone(),
-                parent_tool_call_id: entry.parent_tool_call_id.clone(),
-                name: entry.name.clone(),
-                role: entry.role.clone(),
-                task_title: entry.task_title.clone(),
-                prompt_preview: entry.prompt_preview.clone(),
-                status: entry.status,
-                can_cancel: entry.status.is_active(),
-                has_detailed_stream: true,
-                current_step_summary: entry.current_step_summary.clone(),
-                error: entry.error.clone(),
-            },
-        }
+        self.registry.end_interaction(turn_id, request_id)
     }
 }
 
@@ -428,7 +388,7 @@ fn apply_collab_meta_to_entry(
 
 /// Settles a tracked child subagent entry on Codex `turn/completed`.
 fn apply_child_turn_completed(entry: &mut TrackedSubagent, params: &Value) {
-    entry.active_turn_id = None;
+    entry.extra.active_turn_id = None;
     match params["turn"]["status"].as_str() {
         Some("completed") => {
             entry.status = if params["turn"]["reusable"].as_bool() == Some(true) {
@@ -536,7 +496,7 @@ fn push_child_item_started(
     let step = compact_title(&started.title);
     if !step.is_empty() {
         entry.current_step_summary = Some(step);
-        out.push(CodexSubagentTracker::lifecycle_event(turn_id, entry));
+        out.push(entry.lifecycle_event(turn_id));
     }
     out.push(ProviderEvent::SubagentItemDelta {
         turn_id,

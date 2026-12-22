@@ -5,6 +5,8 @@
 mod storage;
 
 pub use self::storage::StorageError;
+use pamu_provider_api::ProviderError;
+
 use crate::host_contracts::CommandFailureCode;
 pub use crate::session_ops::SessionOpsError;
 
@@ -251,6 +253,8 @@ pub enum RuntimeCoreError {
     ProviderInstanceDeleted(String),
     #[error("Provider 实例（{0}）当前已禁用，请先在设置中启用后再发送消息")]
     ProviderInstanceDisabled(String),
+    #[error("Provider 实例配置无效：{0}")]
+    ProviderInstanceInvalid(String),
     #[error("Provider 认证失败：{0}")]
     ProviderAuthFailed(String),
     #[error("会话不存在")]
@@ -315,6 +319,7 @@ impl RuntimeCoreError {
             Self::ProviderInstanceNotFound(_) => CommandFailureCode::ProviderInstanceNotFound,
             Self::ProviderInstanceDeleted(_) => CommandFailureCode::ProviderInstanceDeleted,
             Self::ProviderInstanceDisabled(_) => CommandFailureCode::ProviderInstanceDisabled,
+            Self::ProviderInstanceInvalid(_) => CommandFailureCode::ProviderInstanceInvalid,
             Self::ProviderAuthFailed(_) => CommandFailureCode::ProviderAuthFailed,
             Self::ThreadNotFound => CommandFailureCode::ThreadNotFound,
             Self::TurnInProgress => CommandFailureCode::TurnInProgress,
@@ -354,6 +359,7 @@ impl RuntimeCoreError {
                 "该会话绑定的 Provider 实例已被删除，当前仅支持只读回看"
             }
             Self::ProviderInstanceDisabled(_) => "该会话绑定的 Provider 实例已禁用",
+            Self::ProviderInstanceInvalid(_) => "Provider 实例配置无效",
             Self::ProviderAuthFailed(_) => "Provider 认证失败",
             Self::ThreadNotFound => "会话不存在",
             Self::TurnInProgress => "会话已有正在执行的轮次",
@@ -381,6 +387,22 @@ impl RuntimeCoreError {
             Self::UnexpectedSession => "收到的原生会话与当前会话绑定不一致",
             Self::ConnectionUnavailable => "Provider 连接当前无法接收命令",
             Self::ShuttingDown => "Pamu 正在退出",
+        }
+    }
+
+    /// Maps a typed `ProviderError` exhaustively into its corresponding `RuntimeCoreError`.
+    pub fn from_provider_error(error: ProviderError) -> Self {
+        match error {
+            ProviderError::UnsupportedServerUrl | ProviderError::InvalidServerUrl(_) => {
+                Self::InvalidServerUrl
+            }
+            ProviderError::InvalidConfig(msg)
+            | ProviderError::ExecutableNotFound(msg)
+            | ProviderError::ConnectionFailed(msg)
+            | ProviderError::Protocol(msg) => Self::ProviderInstanceInvalid(msg),
+            ProviderError::AuthFailed(msg) | ProviderError::UnsupportedAuthMethod(msg) => {
+                Self::ProviderAuthFailed(msg)
+            }
         }
     }
 }

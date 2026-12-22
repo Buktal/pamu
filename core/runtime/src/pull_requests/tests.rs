@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
+
 use crate::{CommandFailureCode, PullRequestError, RuntimeError};
 
 use super::{
@@ -19,8 +21,7 @@ use super::{
     PullRequestReviewDecision, PullRequestReviewerState, PullRequestState, RawPullRequestCheck,
     build_compare_url, check_group_for_status, classify_gh_cli_failure, dedupe_and_sort_checks,
     parse_gh_auth_status_json, parse_gh_auth_status_text, parse_gh_pr_list_json,
-    parse_gh_pr_view_json, parse_gh_version_output, parse_remote_repository,
-    redact_remote_url_credentials, rollup_check_statuses,
+    parse_gh_pr_view_json, parse_gh_version_output, parse_remote_repository, rollup_check_statuses,
 };
 
 /// Verifies HTTPS, SSH, SCP, port-bearing, and GitHub SSH-alias remote URLs parse accurately while local paths fail safely.
@@ -95,30 +96,46 @@ fn builds_compare_urls_for_github_gitlab_gitea_and_bitbucket() {
 #[test]
 fn redacts_embedded_credentials_in_urls_and_multiline_stderr() {
     assert_eq!(
-        redact_remote_url_credentials("https://ghp_secretToken123@github.com/Buktal/pamu.git"),
+        redact_url(
+            "https://ghp_secretToken123@github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "https://[REDACTED]@github.com/Buktal/pamu.git"
     );
     assert_eq!(
-        redact_remote_url_credentials("https://alice:s3cr3t!@github.com/Buktal/pamu.git"),
+        redact_url(
+            "https://alice:s3cr3t!@github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "https://[REDACTED]@github.com/Buktal/pamu.git"
     );
     assert_eq!(
-        redact_remote_url_credentials(
-            "remote: Invalid username or token.\nfatal: Authentication failed for 'https://x-access-token:ghs_abc999@github.com/Buktal/pamu.git/'"
+        redact_url(
+            "remote: Invalid username or token.\nfatal: Authentication failed for 'https://x-access-token:ghs_abc999@github.com/Buktal/pamu.git/'",
+            UrlRedactionPolicy::GitRemote,
         ),
         "remote: Invalid username or token.\nfatal: Authentication failed for 'https://[REDACTED]@github.com/Buktal/pamu.git/'"
     );
     assert_eq!(
-        redact_remote_url_credentials("ssh://alice:topsecret@git.example.com:22/org/repo.git"),
+        redact_url(
+            "ssh://alice:topsecret@git.example.com:22/org/repo.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "ssh://[REDACTED]@git.example.com:22/org/repo.git"
     );
     // Clean URLs without embedded secrets remain readable.
     assert_eq!(
-        redact_remote_url_credentials("https://github.com/Buktal/pamu.git"),
+        redact_url(
+            "https://github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "https://github.com/Buktal/pamu.git"
     );
     assert_eq!(
-        redact_remote_url_credentials("ssh://git@github.com/Buktal/pamu.git"),
+        redact_url(
+            "ssh://git@github.com/Buktal/pamu.git",
+            UrlRedactionPolicy::GitRemote,
+        ),
         "ssh://git@github.com/Buktal/pamu.git"
     );
 }
@@ -431,7 +448,8 @@ mod service_and_cache_tests {
 
     use pamu_provider_api::{
         ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+        ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext,
     };
     use tokio::sync::Notify;
 
@@ -450,7 +468,7 @@ mod service_and_cache_tests {
         }
 
         /// Reports the fixture provider as authenticated.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -467,14 +485,13 @@ mod service_and_cache_tests {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
-            Box::pin(async { Err("unused".into()) })
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async { Err(ProviderError::ConnectionFailed("unused".into())) })
         }
     }
 
     use crate::{
-        CommandFailureCode, PullRequestError, RuntimeError, RuntimeServices,
-        RuntimeServicesOptions,
+        CommandFailureCode, PullRequestError, RuntimeError, RuntimeServicesOptions,
         model::CreateThread,
         pull_requests::{
             BranchPullRequestStatusRequest, CreateProviderPullRequestParams,
@@ -820,12 +837,13 @@ mod service_and_cache_tests {
     async fn pull_request_service_covers_prepare_create_cache_backoff_and_linked_threads() {
         let (root, work) = setup_github_repo("https://github.com/Buktal/pamu.git");
         let fake_provider = Arc::new(FakePullRequestProvider::default());
-        let services = RuntimeServices::open_with_pull_request_provider(
-            &root.path().join("agent.sqlite3"),
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
             [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
-            fake_provider.clone(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(fake_provider.clone())
+        .build_services()
         .unwrap();
         let ws = services
             .runtime
@@ -936,7 +954,7 @@ mod service_and_cache_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("pr-test-provider"),
+                provider: ProviderLaunchSpec::new("pr-test-provider"),
                 instance_id: None,
                 model_id: None,
                 reasoning_effort: None,
@@ -956,7 +974,7 @@ mod service_and_cache_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("pr-test-provider"),
+                provider: ProviderLaunchSpec::new("pr-test-provider"),
                 instance_id: None,
                 model_id: None,
                 reasoning_effort: None,
@@ -1267,12 +1285,13 @@ mod service_and_cache_tests {
         ghe_pr.repository_key = "org/service".into();
         *fake_provider.branch_pr_result.lock().unwrap() = Ok(Some(ghe_pr));
 
-        let services = RuntimeServices::open_with_pull_request_provider(
-            &root.path().join("agent.sqlite3"),
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
             [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
-            fake_provider.clone(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(fake_provider.clone())
+        .build_services()
         .unwrap();
         let ws = services
             .runtime
@@ -1381,12 +1400,13 @@ mod service_and_cache_tests {
     async fn post_push_hook_invalidates_both_fetch_and_push_urls_and_local_and_target_branches() {
         let (root, _work) = setup_github_repo("https://github.com/Buktal/pamu.git");
         let fake_provider = Arc::new(FakePullRequestProvider::default());
-        let services = RuntimeServices::open_with_pull_request_provider(
-            &root.path().join("agent.sqlite3"),
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
             [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
-            fake_provider.clone(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(fake_provider.clone())
+        .build_services()
         .unwrap();
 
         let clock_ms = Arc::new(AtomicI64::new(6_000_000));

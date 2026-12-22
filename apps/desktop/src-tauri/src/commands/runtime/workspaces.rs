@@ -2,10 +2,8 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{PermissionMode, Workspace},
-};
+use pamu_agent_runtime::{AgentRuntime, model::Workspace};
+use pamu_provider_api::PermissionMode;
 use tauri::State;
 use uuid::Uuid;
 

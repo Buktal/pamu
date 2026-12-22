@@ -2,34 +2,32 @@
 
 use std::path::PathBuf;
 
-use pamu_provider_api::{ProviderAdapter, ProviderCapabilities, ProviderUnavailableKind};
+use pamu_provider_api::{
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderLaunchSpec,
+    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
+};
 use uuid::Uuid;
 
 use crate::{
     RuntimeCoreError, RuntimeError, diagnostics,
-    model::{
-        MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAuthStatus, ProviderSettings,
-        ProviderStatus, Workspace,
-    },
+    model::Workspace,
     storage::StoredWorkspace,
     support::now_epoch_millis,
     workspace::{canonicalize_local_workspace, inspect_workspace},
 };
 
-use crate::runtime::{
-    AgentRuntime, catalog::effective_config_fingerprint, state::RuntimeInner, state::State,
-};
+use crate::runtime::{AgentRuntime, catalog::effective_config_fingerprint, state::State};
 
 impl AgentRuntime {
     /// Resolves `instance_id` via the runtime instance resolver and probes its availability, auth, and capabilities.
     pub async fn probe_instance(&self, instance_id: &str) -> Result<ProviderStatus, RuntimeError> {
         let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
-        self.probe_resolved(resolved.runtime_settings).await
+        self.probe_resolved(resolved.runtime_launch).await
     }
 
     /// Preserves the probe result and attaches a diagnostic identifier to an unavailable provider.
-    pub async fn probe(&self, settings: ProviderSettings) -> Result<ProviderStatus, RuntimeError> {
-        let effective = self.hydrate_settings_if_resolved(settings)?;
+    pub async fn probe(&self, spec: ProviderLaunchSpec) -> Result<ProviderStatus, RuntimeError> {
+        let effective = self.hydrate_launch_if_resolved(spec)?;
         self.probe_resolved(effective).await
     }
 
@@ -41,14 +39,14 @@ impl AgentRuntime {
         method_id: &str,
     ) -> Result<ProviderAuthStatus, RuntimeError> {
         let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
-        let secret_values = resolved.runtime_settings.runtime.secret_values.clone();
-        let adapter = self.provider(&resolved.runtime_settings.provider)?;
+        let secret_values = resolved.runtime_launch.runtime.secret_values.clone();
+        let adapter = self.provider(&resolved.runtime_launch.spec.provider)?;
         let _fg = self
             .inner
             .probe_coordinator
-            .begin_foreground(resolved.runtime_settings.effective_instance_id());
+            .begin_foreground(resolved.runtime_launch.effective_instance_id());
         match adapter
-            .authenticate(method_id.trim().to_string(), resolved.runtime_settings)
+            .authenticate(method_id.trim().to_string(), resolved.runtime_launch)
             .await
         {
             Ok(auth) => {
@@ -56,7 +54,8 @@ impl AgentRuntime {
                 Ok(auth)
             }
             Err(err) => {
-                let scrubbed = crate::redaction::redact_secrets_with_values(&err, &secret_values);
+                let scrubbed =
+                    crate::redaction::redact_secrets_with_values(&err.to_string(), &secret_values);
                 Err(RuntimeError::Core(RuntimeCoreError::ProviderAuthFailed(
                     scrubbed,
                 )))
@@ -64,14 +63,14 @@ impl AgentRuntime {
         }
     }
 
-    /// Probes an adapter using already-hydrated runtime settings, respecting foreground startup
-    /// preemption and scrubbing any active secret values from errors.
+    /// Probes an adapter using an already-hydrated `ResolvedProviderLaunch`, respecting foreground
+    /// startup preemption and scrubbing any active secret values from errors.
     async fn probe_resolved(
         &self,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> Result<ProviderStatus, RuntimeError> {
-        let instance_key = settings.effective_instance_id().to_string();
-        let fingerprint = effective_config_fingerprint(&settings);
+        let instance_key = launch.effective_instance_id().to_string();
+        let fingerprint = effective_config_fingerprint(&launch);
         let Some(mut ticket) = self
             .inner
             .probe_coordinator
@@ -83,10 +82,10 @@ impl AgentRuntime {
             ));
         };
 
-        let secret_values = settings.runtime.secret_values.clone();
-        let settings_for_quota = settings.clone();
-        let provider = self.provider(&settings.provider)?;
-        let probe_fut = provider.probe(settings);
+        let secret_values = launch.runtime.secret_values.clone();
+        let launch_for_quota = launch.clone();
+        let provider = self.provider(&launch.spec.provider)?;
+        let probe_fut = provider.probe(launch);
         let mut was_preempted = false;
         let mut status = tokio::select! {
             biased;
@@ -103,7 +102,7 @@ impl AgentRuntime {
             return Ok(status);
         }
         if matches!(status, ProviderStatus::Available { .. }) {
-            let quota_fut = provider.refresh_quota_windows(settings_for_quota);
+            let quota_fut = provider.refresh_quota_windows(launch_for_quota);
             let refreshed = tokio::select! {
                 biased;
                 _ = ticket.preempted() => None,
@@ -113,6 +112,7 @@ impl AgentRuntime {
                 && !windows.is_empty()
             {
                 self.inner
+                    .usage
                     .record_instance_quota_windows(&instance_key, windows, true);
             }
         }
@@ -121,48 +121,22 @@ impl AgentRuntime {
             let id = diagnostics::failure(diagnostics::stage::PROVIDER, "Provider 探测不可用");
             *reason = diagnostics::numbered_message(scrubbed, id);
         }
-        let mut probes = self.inner.instance_probes.write().expect("lock poisoned");
-        let (capabilities, config_fingerprint) = match &status {
-            ProviderStatus::Available { capabilities, .. } => (*capabilities, fingerprint),
-            ProviderStatus::Unavailable { .. } => (None, fingerprint),
-        };
-        let cached_probe = match &status {
-            ProviderStatus::Available { .. } => crate::runtime::state::CachedInstanceProbe {
-                available: true,
-                unavailable_kind: None,
-                status_message: None,
-                capabilities,
-                config_fingerprint,
-                probed_at_ms: now_epoch_millis(),
-            },
-            ProviderStatus::Unavailable { kind, reason, .. } => {
-                crate::runtime::state::CachedInstanceProbe {
-                    available: false,
-                    unavailable_kind: Some(*kind),
-                    status_message: Some(reason.clone()),
-                    capabilities,
-                    config_fingerprint,
-                    probed_at_ms: now_epoch_millis(),
-                }
-            }
-        };
-        insert_bounded_instance_probe(&mut probes, instance_key, cached_probe);
+        self.inner
+            .usage
+            .record_probe_result(instance_key, &status, fingerprint);
         Ok(status)
     }
 
-    /// Returns previously probe-negotiated or live-session capabilities for `settings` when config matches.
+    /// Returns previously probe-negotiated or live-session capabilities for `launch` when config matches.
     pub(in crate::runtime) fn cached_probe_capabilities(
         &self,
-        settings: &ProviderSettings,
+        launch: &ResolvedProviderLaunch,
     ) -> Option<ProviderCapabilities> {
-        let instance_key = settings.effective_instance_id();
-        let expected_fingerprint = effective_config_fingerprint(settings);
-        let probes = self.inner.instance_probes.read().expect("lock poisoned");
-        let entry = probes.get(instance_key)?;
-        if entry.config_fingerprint != expected_fingerprint {
-            return None;
-        }
-        entry.capabilities
+        let instance_key = launch.effective_instance_id();
+        let expected_fingerprint = effective_config_fingerprint(launch);
+        self.inner
+            .usage
+            .cached_probe_capabilities(instance_key, expected_fingerprint.as_deref())
     }
 
     /// Resolves effective capabilities for `thread_id` preferring active connection state, then
@@ -171,14 +145,14 @@ impl AgentRuntime {
         &self,
         state: &State,
         thread_id: Uuid,
-        runtime_settings: &ProviderSettings,
+        runtime_launch: &ResolvedProviderLaunch,
         provider: &dyn ProviderAdapter,
     ) -> ProviderCapabilities {
         state
             .connections
             .get(&thread_id)
             .and_then(|conn| conn.negotiated_capabilities)
-            .or_else(|| self.cached_probe_capabilities(runtime_settings))
+            .or_else(|| self.cached_probe_capabilities(runtime_launch))
             .unwrap_or_else(|| provider.description().capabilities)
     }
 
@@ -272,74 +246,6 @@ impl AgentRuntime {
         }
         self.run_workspace_removed_hooks(workspace_id).await;
         Ok(())
-    }
-}
-
-/// Inserts or updates a bounded entry in `probes`, evicting the oldest record at `MAX_PROVIDER_INSTANCES`.
-fn insert_bounded_instance_probe(
-    probes: &mut std::collections::HashMap<String, crate::runtime::state::CachedInstanceProbe>,
-    instance_key: String,
-    entry: crate::runtime::state::CachedInstanceProbe,
-) {
-    if !probes.contains_key(&instance_key)
-        && probes.len() >= MAX_PROVIDER_INSTANCES
-        && let Some(oldest_key) = probes
-            .iter()
-            .min_by_key(|(_, existing)| existing.probed_at_ms)
-            .map(|(k, _)| k.clone())
-    {
-        probes.remove(&oldest_key);
-    }
-    probes.insert(instance_key, entry);
-}
-
-impl RuntimeInner {
-    /// Updates cached negotiated capabilities when a live connection completes handshake or refinement.
-    pub(in crate::runtime) fn record_negotiated_probe_capabilities(
-        &self,
-        settings: &ProviderSettings,
-        capabilities: ProviderCapabilities,
-    ) {
-        let instance_key = settings.effective_instance_id().to_string();
-        let fingerprint = effective_config_fingerprint(settings);
-        let mut probes = self.instance_probes.write().expect("lock poisoned");
-        if let Some(existing) = probes.get_mut(&instance_key) {
-            existing.capabilities = Some(capabilities);
-            existing.config_fingerprint = fingerprint;
-            existing.probed_at_ms = now_epoch_millis();
-            return;
-        }
-        insert_bounded_instance_probe(
-            &mut probes,
-            instance_key,
-            crate::runtime::state::CachedInstanceProbe {
-                available: true,
-                unavailable_kind: None,
-                status_message: None,
-                capabilities: Some(capabilities),
-                config_fingerprint: fingerprint,
-                probed_at_ms: now_epoch_millis(),
-            },
-        );
-    }
-
-    /// Clears cached negotiated capabilities for one instance ID (or all) when configuration changes.
-    pub(in crate::runtime) fn invalidate_probe_capabilities(&self, instance_id: Option<&str>) {
-        let mut probes = self.instance_probes.write().expect("lock poisoned");
-        match instance_id.map(str::trim).filter(|id| !id.is_empty()) {
-            Some(target) => {
-                if let Some(entry) = probes.get_mut(target) {
-                    entry.capabilities = None;
-                    entry.config_fingerprint = None;
-                }
-            }
-            None => {
-                for entry in probes.values_mut() {
-                    entry.capabilities = None;
-                    entry.config_fingerprint = None;
-                }
-            }
-        }
     }
 }
 

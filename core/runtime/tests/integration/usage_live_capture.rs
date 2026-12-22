@@ -6,14 +6,15 @@ use std::sync::Arc;
 
 use pamu_agent_runtime::{
     AgentRuntime,
-    model::{CreateThread, ProviderSettings, Turn, TurnInput, TurnStatus},
+    model::{CreateThread, Turn},
     session_ops::{ForkThreadRequest, ForkThreadTarget},
     usage::{UsageDashboardQuery, UsageDateRange},
 };
 use pamu_provider_api::{
     CostConfidence, FailureCategory, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
     ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure, ProviderFuture,
-    ProviderSession, ProviderStatus, SessionContext, TurnUsageReport,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, TurnInput, TurnStatus,
+    TurnUsageReport,
 };
 use tempfile::tempdir;
 use tokio::sync::mpsc;
@@ -39,7 +40,7 @@ impl ProviderAdapter for LiveUsageStubProvider {
     fn fork_native_session(
         &self,
         _request: pamu_provider_api::ForkNativeSessionRequest,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<
         Result<pamu_provider_api::ForkNativeSessionResult, pamu_provider_api::NativeSessionOpError>,
     > {
@@ -52,13 +53,19 @@ impl ProviderAdapter for LiveUsageStubProvider {
         })
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async {
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
             let (evt_tx, evt_rx) = mpsc::channel::<ProviderEvent>(32);
@@ -202,10 +209,11 @@ async fn live_turns_ingest_usage_idempotently_preserve_partial_on_interrupt_and_
     std::fs::create_dir_all(&ws).expect("mkdir");
     let db_path = dir.path().join("agent.sqlite3");
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(LiveUsageStubProvider) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .expect("open runtime");
 
     let thread = runtime
@@ -214,7 +222,7 @@ async fn live_turns_ingest_usage_idempotently_preserve_partial_on_interrupt_and_
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,

@@ -26,7 +26,6 @@ pub use checks::{
 };
 pub(crate) use delivery_registry::{
     ActiveGitDeliveryEntry, ActiveGitDeliveryGuard, ActiveGitDeliveryRegistry,
-    GitDeliveryExitSummaryProvider,
 };
 pub use github_cli::{
     GhAuthAccount, GhAuthStatus, GhBinaryPolicy, GhCliRunner, GhCommandOutput,
@@ -38,7 +37,7 @@ pub use github_provider::GitHubCliProvider;
 pub use provider::{
     CreateProviderPullRequestParams, ParsedRemoteRepository, ProviderAuthProbe,
     PullRequestBranchRef, PullRequestProvider, PullRequestProviderFuture, build_compare_url,
-    infer_forge_kind, parse_remote_repository, redact_remote_url_credentials,
+    infer_forge_kind, parse_remote_repository,
 };
 pub use service::{PullRequestClock, PullRequestService};
 pub use types::{

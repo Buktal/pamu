@@ -5,8 +5,8 @@
 mod auth {
     use std::{process::Stdio, time::Duration};
 
-    use pamu_adapter_support::process::ManagedChild;
-    use pamu_provider_api::ProviderSettings;
+    use pamu_platform::process::ManagedChild;
+    use pamu_provider_api::ResolvedProviderLaunch;
     use tokio::sync::{mpsc, oneshot};
 
     use crate::auth::*;
@@ -63,7 +63,7 @@ mod auth {
         let child = ManagedChild::spawn(command).unwrap();
         let (_cancel_tx, cancel_rx) = oneshot::channel();
         let (tx, mut rx) = mpsc::channel(16);
-        let settings = ProviderSettings::new("antigravity");
+        let settings = ResolvedProviderLaunch::new("antigravity");
 
         let started_at = std::time::Instant::now();
         let handle = tokio::spawn(run_login_task(
@@ -146,8 +146,8 @@ mod env {
     use std::path::Path;
 
     use pamu_provider_api::{
-        AntigravityAuthMethod, AntigravityInstanceConfig, ProviderDriverConfig, ProviderSettings,
-        ResolvedRuntimeContext,
+        AntigravityAuthMethod, AntigravityInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec,
+        ResolvedProviderLaunch, ResolvedRuntimeContext,
     };
 
     use crate::env::*;
@@ -159,7 +159,7 @@ mod env {
         let temp = Path::new("/tmp/run-1");
 
         // 1. oauth-personal injects SSH_CONNECTION + AGY_ACP_FORCE_FILE_STORAGE.
-        let personal = ProviderSettings {
+        let personal = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "antigravity".into(),
             driver_config: Some(ProviderDriverConfig::Antigravity(
                 AntigravityInstanceConfig {
@@ -167,8 +167,8 @@ mod env {
                     ..AntigravityInstanceConfig::default()
                 },
             )),
-            ..ProviderSettings::default()
-        };
+            ..ProviderLaunchSpec::default()
+        });
         let (remove, set) = build_antigravity_env(&personal, profile, temp);
         assert!(remove.iter().any(|k| k == "GEMINI_API_KEY"));
         assert!(remove.iter().any(|k| k == "ELECTRON_RUN_AS_NODE"));
@@ -182,21 +182,23 @@ mod env {
         );
 
         // 2. agent-platform injects GOOGLE_API_KEY + Vertex AI vars.
-        let platform = ProviderSettings {
-            provider: "antigravity".into(),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    auth_method: AntigravityAuthMethod::AgentPlatform,
-                    gcp_project: Some("proj-x".into()),
-                    gcp_location: Some("us-east1".into()),
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+        let platform = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "antigravity".into(),
+                driver_config: Some(ProviderDriverConfig::Antigravity(
+                    AntigravityInstanceConfig {
+                        auth_method: AntigravityAuthMethod::AgentPlatform,
+                        gcp_project: Some("proj-x".into()),
+                        gcp_location: Some("us-east1".into()),
+                        ..AntigravityInstanceConfig::default()
+                    },
+                )),
+                ..ProviderLaunchSpec::default()
+            },
             runtime: ResolvedRuntimeContext {
                 api_key: Some("key-platform".into()),
                 ..ResolvedRuntimeContext::default()
             },
-            ..ProviderSettings::default()
         };
         let (rem_platform_key, set_platform) = build_antigravity_env(&platform, profile, temp);
         assert!(
@@ -353,8 +355,8 @@ mod catalog_cache {
     use pamu_adapter_acp::flavor::AcpFlavor;
     use pamu_provider_api::{
         AntigravityAuthMethod, AntigravityInstanceConfig, ModelInfo, ProviderCatalog,
-        ProviderDriverConfig, ProviderSettings, ResolvedRuntimeContext, SlashCommandInfo,
-        SlashCommandSource,
+        ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch, ResolvedRuntimeContext,
+        SlashCommandInfo, SlashCommandSource,
     };
 
     use crate::{
@@ -367,21 +369,23 @@ mod catalog_cache {
     #[test]
     fn hydrates_disk_catalog_cache_preserves_effort_and_ignores_empty_updates() {
         let dir = tempfile::tempdir().unwrap();
-        let settings = ProviderSettings {
-            provider: "antigravity".into(),
-            instance_id: Some("agy-cache-test".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    auth_method: AntigravityAuthMethod::OauthPersonal,
-                    custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+        let settings = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "antigravity".into(),
+                instance_id: Some("agy-cache-test".into()),
+                driver_config: Some(ProviderDriverConfig::Antigravity(
+                    AntigravityInstanceConfig {
+                        auth_method: AntigravityAuthMethod::OauthPersonal,
+                        custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
+                        ..AntigravityInstanceConfig::default()
+                    },
+                )),
+                ..ProviderLaunchSpec::default()
+            },
             runtime: ResolvedRuntimeContext {
                 data_dir: Some(dir.path().to_path_buf()),
                 ..ResolvedRuntimeContext::default()
             },
-            ..ProviderSettings::default()
         };
         let profile_dir = resolve_profile_dir(&settings);
         fs::create_dir_all(&profile_dir).unwrap();
@@ -430,7 +434,7 @@ mod catalog_cache {
 
         // Switching auth method must not read stale cache from a different auth method.
         let mut business_settings = settings.clone();
-        business_settings.driver_config = Some(ProviderDriverConfig::Antigravity(
+        business_settings.spec.driver_config = Some(ProviderDriverConfig::Antigravity(
             AntigravityInstanceConfig {
                 auth_method: AntigravityAuthMethod::OauthBusiness,
                 ..AntigravityInstanceConfig::default()
@@ -467,5 +471,150 @@ mod catalog_cache {
         assert_eq!(updated.models[0].effort_levels, vec!["low", "high"]);
         assert_eq!(updated.models[0].default_effort.as_deref(), Some("high"));
         assert_eq!(updated.slash_commands.len(), 1);
+    }
+
+    /// Verifies `run_login_task` drains `last_error_line` after a short-lived failing child exits,
+    /// continues reading past an oversized (>64 KiB) line, and redacts `secret_values`.
+    #[tokio::test]
+    async fn run_login_task_drains_short_lived_error_line_past_oversized_line() {
+        use std::{process::Stdio, time::Duration};
+
+        use pamu_platform::process::ManagedChild;
+        use pamu_provider_api::{AntigravityAuthEvent, ProviderLaunchSpec, ResolvedRuntimeContext};
+        use tokio::sync::{mpsc, oneshot};
+
+        use crate::auth::{AntigravityLoginTimeouts, run_login_task};
+
+        let node = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        )
+        .expect("node executable must be available for antigravity auth test");
+        let secret = "agy-login-secret-token-777";
+        let mut cmd = pamu_platform::process::command(&node);
+        cmd.args([
+            "-e",
+            &format!(
+                "process.stderr.write('x'.repeat(70000) + '\\nfatal oauth failure {secret}\\n', () => process.exit(1));"
+            ),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+        let child = ManagedChild::spawn(cmd).expect("spawn short-lived failing child");
+        let dir = tempfile::tempdir().unwrap();
+        let launch = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "antigravity".into(),
+                ..Default::default()
+            },
+            runtime: ResolvedRuntimeContext {
+                data_dir: Some(dir.path().to_path_buf()),
+                secret_values: vec![secret.to_string()],
+                ..Default::default()
+            },
+        };
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (tx, mut rx) = mpsc::channel(16);
+
+        run_login_task(
+            "antigravity".into(),
+            launch,
+            dir.path().to_path_buf(),
+            child,
+            cancel_rx,
+            AntigravityLoginTimeouts {
+                overall: Duration::from_secs(10),
+                startup_hint: Duration::from_secs(5),
+                connectivity_hint: Duration::from_secs(5),
+            },
+            tx,
+        )
+        .await;
+
+        let mut failed_reason = None;
+        while let Some(ev) = rx.recv().await {
+            if let AntigravityAuthEvent::Failed { reason, .. } = ev {
+                failed_reason = Some(reason);
+            }
+        }
+        let reason = failed_reason.expect("expected Failed event from exiting child");
+        assert!(
+            reason.contains("fatal oauth failure"),
+            "expected drained last_error_line in failure reason, got: {reason}"
+        );
+        assert!(
+            !reason.contains(secret),
+            "secret leaked into Antigravity login failure reason: {reason}"
+        );
+        assert!(
+            reason.contains("[REDACTED]"),
+            "expected redacted secret marker in failure reason: {reason}"
+        );
+    }
+
+    /// Verifies concurrent `save_runtime_modes` and `store_cached_version` calls remain valid JSON
+    /// and never lose keys or corrupt files under atomic RMW locking.
+    #[test]
+    fn concurrent_profile_and_version_cache_writes_are_atomic_and_race_free() {
+        use std::sync::Arc;
+
+        use crate::{
+            profile::{load_runtime_modes, save_runtime_modes},
+            version_cache::{lookup_cached_version, store_cached_version},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let profile_dir = Arc::new(dir.path().join("profile"));
+        fs::create_dir_all(profile_dir.as_ref()).unwrap();
+        let fake_exe_a = dir.path().join("agy-a.bin");
+        let fake_exe_b = dir.path().join("agy-b.bin");
+        fs::write(&fake_exe_a, b"binary-a").unwrap();
+        fs::write(&fake_exe_b, b"binary-b").unwrap();
+
+        let data_dir = Arc::new(dir.path().to_path_buf());
+        let handles: Vec<_> = (0..4)
+            .map(|idx| {
+                let p = Arc::clone(&profile_dir);
+                let d = Arc::clone(&data_dir);
+                let exe = if idx % 2 == 0 {
+                    fake_exe_a.clone()
+                } else {
+                    fake_exe_b.clone()
+                };
+                let method = if idx % 2 == 0 {
+                    AntigravityAuthMethod::OauthPersonal
+                } else {
+                    AntigravityAuthMethod::OauthBusiness
+                };
+                std::thread::spawn(move || {
+                    for _ in 0..8 {
+                        save_runtime_modes(&p, method, &["default".into(), "plan".into()]).unwrap();
+                        store_cached_version(&d, &exe, "1.2.3").unwrap();
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(
+            load_runtime_modes(&profile_dir, AntigravityAuthMethod::OauthPersonal),
+            vec!["default", "plan"]
+        );
+        assert_eq!(
+            load_runtime_modes(&profile_dir, AntigravityAuthMethod::OauthBusiness),
+            vec!["default", "plan"]
+        );
+        assert_eq!(
+            lookup_cached_version(dir.path(), &fake_exe_a).as_deref(),
+            Some("1.2.3")
+        );
+        assert_eq!(
+            lookup_cached_version(dir.path(), &fake_exe_b).as_deref(),
+            Some("1.2.3")
+        );
     }
 }

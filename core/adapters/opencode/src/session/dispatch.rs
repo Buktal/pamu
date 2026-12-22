@@ -7,7 +7,9 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use pamu_adapter_support::{attachments::prepare_prompt_attachments, turn::NativeOutcome};
+use pamu_adapter_support::{
+    attachments::prepare_prompt_attachments, policy::PermissionDecision, turn::NativeOutcome,
+};
 use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnInput};
 
 use super::Session;
@@ -15,7 +17,6 @@ use crate::{
     OPENCODE_MAX_INLINE_IMAGE_BYTES, OPENCODE_MAX_INLINE_TOTAL_BYTES, catalog, events,
     http::{self, Endpoint},
     interaction,
-    policy::{self, PermissionDecision},
 };
 
 impl Session {
@@ -356,7 +357,7 @@ impl Session {
         let action = data["action"].as_str().unwrap_or_default();
         let resources = interaction::extract_resources(data);
 
-        match policy::evaluate_permission_asked(
+        match interaction::evaluate_permission_asked(
             self.active_permission_mode,
             &self.workspace,
             self.api.is_external,

@@ -2,19 +2,20 @@
 //! and URL/response helpers. Local process pooling lives in `local_server.rs` and SSE framing
 //! lives in `sse.rs`.
 
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde_json::Value;
 
-use pamu_adapter_support::{
-    auth::format_provider_list,
+use pamu_adapter_support::{auth::format_provider_list, failure::CliProbeError};
+use pamu_platform::{
     http::{shared_loopback_http_client, shared_no_redirect_http_client},
     process,
 };
 use pamu_provider_api::{
     ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverConfig,
-    ProviderSettings, ProviderUnavailableKind, util::encode_base64,
+    ProviderLaunchSpec, ProviderUnavailableKind, redaction::redact_secrets_with_values,
+    util::encode_base64,
 };
 
 use crate::sse::Sse;
@@ -67,7 +68,8 @@ impl ProbeError {
     }
 
     /// Builds a probe error preserving the structured unavailability kind of a typed CLI failure.
-    pub(crate) fn from_cli_error(error: process::CliProbeError) -> Self {
+    pub(crate) fn from_cli_error(error: impl Into<CliProbeError>) -> Self {
+        let error = error.into();
         Self {
             kind: error.kind,
             message: error.message,
@@ -127,18 +129,28 @@ pub(crate) struct Endpoint {
     client: Client,
     url: Url,
     authorization: Option<String>,
+    secret_values: Arc<Vec<String>>,
     pub(crate) is_external: bool,
 }
 
 impl Endpoint {
-    /// Constructs an external OpenCode 2.x endpoint from a validated URL and optional password.
-    pub(crate) fn external(url: &str, password: Option<&str>) -> Result<Self, String> {
+    /// Constructs an external OpenCode 2.x endpoint from a validated URL, optional password, and secrets.
+    pub(crate) fn external(
+        url: &str,
+        password: Option<&str>,
+        secret_values: &[String],
+    ) -> Result<Self, String> {
         let url = parse_server_url(url)?;
-        Self::new(url, password, true)
+        Self::new(url, password, true, secret_values)
     }
 
     /// Constructs a local or external OpenCode 2.x endpoint with UTF-8 Basic auth when configured.
-    pub(crate) fn new(url: Url, password: Option<&str>, is_external: bool) -> Result<Self, String> {
+    pub(crate) fn new(
+        url: Url,
+        password: Option<&str>,
+        is_external: bool,
+        secret_values: &[String],
+    ) -> Result<Self, String> {
         let client = if !is_external || is_loopback_url(&url) {
             shared_loopback_http_client()
         } else {
@@ -147,12 +159,26 @@ impl Endpoint {
         let authorization = password
             .filter(|value| !value.is_empty())
             .map(utf8_basic_auth);
+        let mut combined_secrets = Vec::with_capacity(secret_values.len() + 2);
+        if let Some(pwd) = password.filter(|value| !value.is_empty()) {
+            combined_secrets.push(pwd.to_string());
+        }
+        if let Some(ref auth_header) = authorization {
+            combined_secrets.push(auth_header.clone());
+        }
+        combined_secrets.extend(secret_values.iter().cloned());
         Ok(Self {
             client,
             url,
             authorization,
+            secret_values: Arc::new(combined_secrets),
             is_external,
         })
+    }
+
+    /// Returns all secret values associated with this endpoint for redacting logs and error responses.
+    pub(crate) fn secret_values(&self) -> &[String] {
+        &self.secret_values
     }
 
     /// Returns the credential-, query-, and fragment-free server origin plus normalized base path.
@@ -233,7 +259,7 @@ impl Endpoint {
                 .await
                 .unwrap_or_default();
             let body_text = String::from_utf8_lossy(&body_bytes);
-            let detail = extract_error_body_message(&body_text);
+            let detail = extract_error_body_message(&body_text, &self.secret_values);
             let message = match detail {
                 Some(text) => format!("OpenCode 返回 HTTP {}：{text}", status.as_u16()),
                 None => format!("OpenCode 返回 HTTP {}", status.as_u16()),
@@ -373,7 +399,7 @@ impl Endpoint {
         {
             return Err("OpenCode 未返回事件流".into());
         }
-        Ok(Sse::new(response))
+        Ok(Sse::new(response, self.secret_values.clone()))
     }
 }
 
@@ -461,21 +487,21 @@ pub(crate) fn parse_server_url(raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Extracts the effective OpenCode external server URL from typed `driver_config` or top-level settings.
-pub(crate) fn effective_server_url(settings: &ProviderSettings) -> Option<&str> {
-    let from_driver = match settings.driver_config.as_ref() {
+/// Extracts the effective OpenCode external server URL from typed `driver_config` or top-level spec.
+pub(crate) fn effective_server_url(spec: &ProviderLaunchSpec) -> Option<&str> {
+    let from_driver = match spec.driver_config.as_ref() {
         Some(ProviderDriverConfig::OpenCode(cfg)) => cfg.server_url.as_deref(),
         _ => None,
     };
     from_driver
-        .or(settings.server_url.as_deref())
+        .or(spec.server_url.as_deref())
         .map(str::trim)
         .filter(|value| !value.is_empty())
 }
 
-/// Extracts the effective OpenCode binary path override from typed `driver_config` or top-level settings.
-pub(crate) fn effective_binary_path(settings: &ProviderSettings) -> Option<PathBuf> {
-    let from_driver = match settings.driver_config.as_ref() {
+/// Extracts the effective OpenCode binary path override from typed `driver_config` or top-level spec.
+pub(crate) fn effective_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
+    let from_driver = match spec.driver_config.as_ref() {
         Some(ProviderDriverConfig::OpenCode(cfg)) => cfg
             .binary_path
             .as_deref()
@@ -484,7 +510,7 @@ pub(crate) fn effective_binary_path(settings: &ProviderSettings) -> Option<PathB
             .map(PathBuf::from),
         _ => None,
     };
-    from_driver.or_else(|| settings.executable_path.clone())
+    from_driver.or_else(|| spec.executable_path.clone())
 }
 
 /// Validates that a version string parses as semver with major >= 2; rejects 1.x with upgrade guidance.
@@ -507,10 +533,15 @@ fn utf8_basic_auth(password: &str) -> String {
     )
 }
 
-/// Checks whether a `Url` targets a loopback host so local requests bypass external proxies.
-fn is_loopback_url(url: &Url) -> bool {
-    matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-        || url.host_str().is_some_and(|host| host.starts_with("127."))
+/// Checks whether a `Url` targets a true loopback host (`localhost`, `127.0.0.0/8`, or `::1`)
+/// so local requests bypass external proxies without misclassifying domains like `127.example.com`.
+pub(crate) fn is_loopback_url(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        None => false,
+    }
 }
 
 /// Checks whether an HTTP response declares a JSON `Content-Type` header.
@@ -537,7 +568,18 @@ fn extract_version_field(value: &Value) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-/// Unwraps `{ "data": ... }` when the response contains solely an envelope without peer fields like `id`.
+/// Returns the inner `data` payload when an OpenCode response is a pure `{ "data": ... }` envelope
+/// without peer identity fields like `id`.
+pub(crate) fn unwrap_data_ref(value: &Value) -> &Value {
+    if value.get("id").is_none()
+        && let Some(data) = value.get("data")
+    {
+        return data;
+    }
+    value
+}
+
+/// Unwraps `{ "data": ... }` by value when the response contains solely an envelope without peer fields like `id`.
 fn unwrap_data_envelope(value: Value) -> Value {
     if value.get("id").is_none()
         && let Some(data) = value.get("data").cloned()
@@ -547,8 +589,8 @@ fn unwrap_data_envelope(value: Value) -> Value {
     value
 }
 
-/// Extracts a concise error message from a non-2xx JSON body without reflecting raw HTML or secrets.
-fn extract_error_body_message(body: &str) -> Option<String> {
+/// Extracts and redacts a concise error message from a non-2xx JSON body without reflecting raw HTML or secrets.
+pub(crate) fn extract_error_body_message(body: &str, secret_values: &[String]) -> Option<String> {
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return None;
@@ -561,7 +603,7 @@ fn extract_error_body_message(body: &str) -> Option<String> {
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("<none>"));
         if let Some(msg) = msg {
-            return Some(msg.to_string());
+            return Some(redact_secrets_with_values(msg, secret_values));
         }
     }
     None

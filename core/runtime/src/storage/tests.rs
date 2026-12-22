@@ -56,20 +56,65 @@ async fn running_memory_stores_export_valid_snapshots() {
     validate_restore_snapshot(&target).unwrap();
 }
 
+/// Rejects snapshot export paths whose `..` traversal crosses a symlink/junction into the active data dir.
+#[test]
+fn export_snapshot_rejects_nonexistent_dotdot_symlink_into_data_dir() {
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let db_path = data_dir.join("agent.sqlite3");
+    let (store, _) = Store::open(&db_path).unwrap();
+
+    let link = outside.join("link_to_data");
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(&data_dir, &link).is_err() {
+            junction::create(&data_dir, &link).expect("create junction for snapshot target test");
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&data_dir, &link)
+            .expect("create symlink for snapshot target test");
+    }
+
+    let sneaky_target = outside
+        .join("nonexistent")
+        .join("..")
+        .join("link_to_data")
+        .join("agent.sqlite3");
+    let err = store.export_snapshot(&sneaky_target).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            crate::RuntimeError::Storage(crate::StorageError::UnsafeSnapshotTarget)
+        ),
+        "expected UnsafeSnapshotTarget for symlink traversal into data dir, got {err:?}"
+    );
+}
+
 use std::{collections::HashMap, path::PathBuf};
 
+use pamu_provider_api::{
+    ExecutionPlan, InteractionRequest, PermissionMode, PlanStep, PlanStepStatus,
+    ProviderLaunchSpec, ToolCallStatus, ToolKind, TurnStatus,
+};
 use rusqlite::OptionalExtension;
 
-use super::{workspaces::MAX_WORKSPACES, *};
+use super::{
+    drafts::store::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
+    search_types::ThreadSearchHit,
+    workspaces::MAX_WORKSPACES,
+    *,
+};
 
 /// SQLite `PRAGMA auto_vacuum` numeric value representing `INCREMENTAL` mode.
 const SQLITE_AUTO_VACUUM_INCREMENTAL: i64 = 2;
 use crate::{
-    model::{
-        ExecutionPlan, InteractionRequest, PermissionMode, PlanStep, PlanStepStatus,
-        ProviderSettings, Thread, ThreadSnapshot, ToolCallStatus, ToolKind, Turn, TurnItem,
-        TurnItemDetail, TurnStatus,
-    },
+    model::{Thread, ThreadSnapshot, Turn, TurnItem, TurnItemDetail},
     turn::terminal::{
         MAX_SNAPSHOT_PREVIEW_BYTES, MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES,
     },
@@ -94,7 +139,7 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         worktree_path: None,
         worktree_branch: None,
         execution_root_available: true,
-        provider: ProviderSettings::new(provider),
+        provider: ProviderLaunchSpec::new(provider),
         instance_id: provider.into(),
         instance_display_name: None,
         instance_accent_color: None,
@@ -105,7 +150,6 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
-        imported_from_native: false,
         import_source_provider: None,
         import_history_truncated: false,
         imported_at: None,
@@ -158,6 +202,21 @@ fn baseline_v1_initializes_15_tables_strict_without_rowid_and_pragmas() {
         .pragma_query_value(None, "foreign_keys", |row| row.get(0))
         .unwrap();
     assert_eq!(foreign_keys, 1);
+    let cache_size: i64 = store
+        .connection
+        .pragma_query_value(None, "cache_size", |row| row.get(0))
+        .unwrap();
+    assert_eq!(cache_size, -16384);
+    let mmap_size: i64 = store
+        .connection
+        .pragma_query_value(None, "mmap_size", |row| row.get(0))
+        .unwrap();
+    assert_eq!(mmap_size, 0);
+    let journal_size_limit: i64 = store
+        .connection
+        .pragma_query_value(None, "journal_size_limit", |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_size_limit, 67_108_864);
 
     let mut stmt = store
         .connection
@@ -345,7 +404,6 @@ fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -497,7 +555,6 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "All green",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -1944,7 +2001,6 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
                 thread.id,
                 &TurnCheckpoint {
                     turn_id,
-                    response: "",
                     status: TurnStatus::Running,
                     error: None,
                     failure: None,
@@ -2125,7 +2181,6 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -2178,13 +2233,13 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
         .await
         .unwrap();
 
-    // Hold the exclusive writer mutex & active WAL write transaction across a blocking thread.
+    // Hold the exclusive FIFO writer lane & active WAL write transaction across a spawned write.
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let writer_handle = handle.clone();
-    let writer_thread = std::thread::spawn(move || {
+    let writer_task = tokio::spawn(async move {
         writer_handle
-            .with_writer_sync(|store| {
+            .write(move |store| {
                 let tx = store.connection.transaction().unwrap();
                 tx.execute(
                     "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?1, ?2, ?3, ?4, 200)",
@@ -2201,6 +2256,7 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
                 tx.commit().unwrap();
                 Ok(())
             })
+            .await
             .unwrap();
     });
 
@@ -2237,7 +2293,7 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
     );
 
     release_tx.send(()).unwrap();
-    writer_thread.join().unwrap();
+    writer_task.await.unwrap();
 
     let after_commit = handle.read(|store| store.list_workspaces()).await.unwrap();
     assert_eq!(after_commit.len(), 2);
@@ -2366,7 +2422,6 @@ fn snapshot_page_skips_stale_live_turn_when_db_advanced_or_terminal() {
             thread.id,
             &TurnCheckpoint {
                 turn_id,
-                response: "persisted final reply",
                 status: TurnStatus::Completed,
                 error: None,
                 failure: None,
@@ -2473,7 +2528,6 @@ fn search_assistant_bodies_isolated_by_thread_id() {
                 thread.id,
                 &TurnCheckpoint {
                     turn_id,
-                    response: body,
                     status: TurnStatus::Completed,
                     error: None,
                     failure: None,
@@ -2585,4 +2639,403 @@ fn enforces_storage_index_plan_and_input_boundaries() {
             SearchPolicy::default(),
         )
         .unwrap();
+}
+
+/// Verifies disk-backed `StoreHandle` enforces ADR 0003 memory caps on both writer and WAL read pool
+/// and supports idle `PRAGMA shrink_memory`.
+#[tokio::test]
+async fn store_handle_enforces_memory_pragmas_on_writer_and_read_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("pragmas.sqlite3");
+    let (handle, _) = StoreHandle::open(&db_path).unwrap();
+
+    let (w_cache, w_mmap, w_journal): (i64, i64, i64) = handle
+        .write(|s| {
+            let cache: i64 = s
+                .connection
+                .pragma_query_value(None, "cache_size", |r| r.get(0))?;
+            let mmap: i64 = s
+                .connection
+                .pragma_query_value(None, "mmap_size", |r| r.get(0))?;
+            let journal: i64 =
+                s.connection
+                    .pragma_query_value(None, "journal_size_limit", |r| r.get(0))?;
+            Ok((cache, mmap, journal))
+        })
+        .await
+        .unwrap();
+    assert_eq!(w_cache, -16384);
+    assert_eq!(w_mmap, 0);
+    assert_eq!(w_journal, 67_108_864);
+
+    let (r_cache, r_mmap): (i64, i64) = handle
+        .read(|s| {
+            let cache: i64 = s
+                .connection
+                .pragma_query_value(None, "cache_size", |r| r.get(0))?;
+            let mmap: i64 = s
+                .connection
+                .pragma_query_value(None, "mmap_size", |r| r.get(0))?;
+            Ok((cache, mmap))
+        })
+        .await
+        .unwrap();
+    assert_eq!(r_cache, -16384);
+    assert_eq!(r_mmap, 0);
+
+    handle.shrink_memory().await.unwrap();
+    handle.release_handles().await.unwrap();
+}
+
+/// Verifies `persist_turn_checkpoint` skips FTS5 `DOC_KIND_ASSISTANT` delete/rewrite when the
+/// checkpoint carries only tool-call or status updates, and re-indexes once `AssistantText` changes.
+#[test]
+fn persist_turn_checkpoint_skips_fts5_rewrite_without_assistant_text_delta() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("fts-dirty.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/fts-dirty"),
+        path_str: "/virtual/fts-dirty".into(),
+        identity_key: "/virtual/fts-dirty".into(),
+        name: "fts-dirty".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    let turn = Turn {
+        id: turn_id,
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some("codex".into()),
+        provider: Some("codex".into()),
+        model_id: None,
+        prompt: "run diagnostics".into(),
+        response: String::new(),
+        status: TurnStatus::Starting,
+        permission_mode: PermissionMode::ReadOnly,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        queue: None,
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: 100,
+        completed_at: None,
+    };
+    store.insert_turn(thread.id, &turn, 1, 100).unwrap();
+
+    // Seed initial assistant text so its `DOC_KIND_ASSISTANT` FTS5 row exists.
+    let initial_asst = vec![(
+        0_i64,
+        TurnItem::AssistantText {
+            id: format!("asst-{turn_id}"),
+            text: "initial assistant prose".into(),
+            created_at: 110,
+        },
+    )];
+    store
+        .persist_turn_checkpoint(
+            thread.id,
+            &TurnCheckpoint {
+                turn_id,
+                status: TurnStatus::Running,
+                error: None,
+                failure: None,
+                completed_at: None,
+                items: &initial_asst,
+                plan: None,
+            },
+            2,
+            110,
+        )
+        .unwrap();
+
+    // Replace the assistant FTS5 row with a sentinel token; any unintended FTS5 delete/rewrite would erase it.
+    let doc_id: i64 = store
+        .connection
+        .query_row(
+            "SELECT doc_id FROM thread_search_docs
+             WHERE thread_id = ? AND turn_id = ? AND doc_kind = 'assistant'",
+            rusqlite::params![thread.id, turn_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "DELETE FROM thread_search_fts WHERE rowid = ?",
+            rusqlite::params![doc_id],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "INSERT INTO thread_search_fts(rowid, body) VALUES (?, ?)",
+            rusqlite::params![doc_id, "sentinel_fts_marker"],
+        )
+        .unwrap();
+
+    // Tool-call-only checkpoint must leave the FTS5 assistant row untouched.
+    let tool_only = vec![(
+        1_i64,
+        TurnItem::ToolCall {
+            id: "tool-1".into(),
+            call_id: "call-1".into(),
+            tool_kind: pamu_provider_api::ToolKind::Command,
+            tool_name: "shell".into(),
+            title: "Run tests".into(),
+            status: pamu_provider_api::ToolCallStatus::Running,
+            command: Some("cargo test".into()),
+            input: Some("cargo test".into()),
+            input_truncated: false,
+            output: Some("ok".into()),
+            output_spans: Vec::new(),
+            output_truncated: false,
+            result: None,
+            result_truncated: false,
+            error: None,
+            exit_code: None,
+            has_more_detail: false,
+            started_at: 120,
+            completed_at: None,
+        },
+    )];
+    store
+        .persist_turn_checkpoint(
+            thread.id,
+            &TurnCheckpoint {
+                turn_id,
+                status: TurnStatus::Running,
+                error: None,
+                failure: None,
+                completed_at: None,
+                items: &tool_only,
+                plan: None,
+            },
+            3,
+            120,
+        )
+        .unwrap();
+
+    // Status-only checkpoint (no items) must also leave the FTS5 assistant row untouched.
+    store
+        .persist_turn_checkpoint(
+            thread.id,
+            &TurnCheckpoint {
+                turn_id,
+                status: TurnStatus::Running,
+                error: None,
+                failure: None,
+                completed_at: None,
+                items: &[],
+                plan: None,
+            },
+            4,
+            130,
+        )
+        .unwrap();
+
+    let sentinel_hits: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_search_fts WHERE thread_search_fts MATCH 'sentinel_fts_marker'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        sentinel_hits, 1,
+        "tool-only and status-only checkpoints must not delete or rewrite assistant FTS5 rows"
+    );
+
+    // Updating AssistantText must rewrite the FTS5 row with the fresh text.
+    let updated_asst = vec![(
+        0_i64,
+        TurnItem::AssistantText {
+            id: format!("asst-{turn_id}"),
+            text: "final_reindexed_answer".into(),
+            created_at: 110,
+        },
+    )];
+    store
+        .persist_turn_checkpoint(
+            thread.id,
+            &TurnCheckpoint {
+                turn_id,
+                status: TurnStatus::Completed,
+                error: None,
+                failure: None,
+                completed_at: Some(140),
+                items: &updated_asst,
+                plan: None,
+            },
+            5,
+            140,
+        )
+        .unwrap();
+
+    let sentinel_after: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_search_fts WHERE thread_search_fts MATCH 'sentinel_fts_marker'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(sentinel_after, 0);
+    let updated_hits: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_search_fts WHERE thread_search_fts MATCH 'final_reindexed_answer'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(updated_hits, 1);
+}
+
+/// Verifies `search_via_short_scan` paginates in 256-row keyset batches and exits as soon as
+/// `candidate_limit` is met without loading `turn_items` from older untouched batches.
+#[test]
+fn short_scan_batches_256_rows_and_exits_early_without_reading_older_turn_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("short-scan-batch.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/short-batch"),
+        path_str: "/virtual/short-batch".into(),
+        identity_key: "/virtual/short-batch".into(),
+        name: "short-batch".into(),
+    };
+    let mut thread_old = sample_thread(ws.path.clone(), "codex");
+    let mut thread_new = sample_thread(ws.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread_old, 100)
+        .unwrap();
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread_new, 200)
+        .unwrap();
+
+    let insert_matching_turns = |store: &mut Store, thread_id: Uuid, count: usize, base_ts: i64| {
+        for idx in 0..count {
+            let turn_id = Uuid::new_v4();
+            let ts = base_ts + idx as i64;
+            let turn = Turn {
+                id: turn_id,
+                kind: crate::session_ops::TurnKind::Standard,
+                ordinal: (idx + 1) as u32,
+                instance_id: Some("codex".into()),
+                provider: Some("codex".into()),
+                model_id: None,
+                prompt: format!("prompt {idx}"),
+                response: String::new(),
+                status: TurnStatus::Starting,
+                permission_mode: PermissionMode::ReadOnly,
+                attachments: Vec::new(),
+                references: Vec::new(),
+                queue: None,
+                error: None,
+                items: Vec::new(),
+                failure: None,
+                checkpoint: None,
+                started_at: ts,
+                completed_at: None,
+            };
+            store.insert_turn(thread_id, &turn, ts, ts).unwrap();
+            let items = vec![(
+                0_i64,
+                TurnItem::AssistantText {
+                    id: format!("asst-{turn_id}"),
+                    text: format!("match zx token payload {idx}"),
+                    created_at: ts,
+                },
+            )];
+            store
+                .persist_turn_checkpoint(
+                    thread_id,
+                    &TurnCheckpoint {
+                        turn_id,
+                        status: TurnStatus::Completed,
+                        error: None,
+                        failure: None,
+                        completed_at: Some(ts),
+                        items: &items,
+                        plan: None,
+                    },
+                    ts + 1,
+                    ts,
+                )
+                .unwrap();
+        }
+    };
+
+    // 200 older turns (400 docs) on thread_old, followed by 150 newest turns (300 docs) on thread_new
+    // so the newest 256-doc batch consists exclusively of thread_new rows.
+    insert_matching_turns(&mut store, thread_old.id, 200, 1_000);
+    insert_matching_turns(&mut store, thread_new.id, 150, 10_000);
+
+    // Shadow main.turn_items with a TEMP VIEW that returns a BLOB for thread_old rows so any
+    // query reading thread_old's assistant bodies fails with InvalidColumnType(Blob).
+    let old_id_hex = thread_old.id.simple().to_string();
+    store
+        .connection
+        .execute_batch(&format!(
+            "CREATE TEMP VIEW turn_items AS
+             SELECT thread_id, turn_id, item_id, ordinal, kind, status,
+                    CASE WHEN thread_id = X'{old_id_hex}' THEN X'DEADBEEF' ELSE payload_json END AS payload_json,
+                    created_at, completed_at
+             FROM main.turn_items;"
+        ))
+        .unwrap();
+
+    // Candidate limit 50 is satisfied inside batch #1 (newest 256 docs on thread_new), so
+    // thread_old's turn_items are never queried.
+    let res = store
+        .search_threads_with_policy(
+            &ThreadSearchQuery {
+                query: "zx".into(),
+                workspace_id: None,
+                limit: Some(50),
+                include_archived: false,
+            },
+            SearchPolicy {
+                candidate_limit: 50,
+                short_scan_limit: 1_000,
+                snippet_max_chars: 120,
+                ..SearchPolicy::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(res.mode, ThreadSearchMode::ShortScan);
+    assert!(res.truncated);
+    assert_eq!(res.hits.len(), 50);
+    assert!(res.hits.iter().all(|hit| hit.thread_id == thread_new.id));
+
+    // Confirm the TEMP VIEW trap is genuinely active when scanning past batch #1 into thread_old.
+    let overflow_err = store
+        .search_threads_with_policy(
+            &ThreadSearchQuery {
+                query: "zx".into(),
+                workspace_id: None,
+                limit: Some(200),
+                include_archived: false,
+            },
+            SearchPolicy {
+                candidate_limit: 200,
+                short_scan_limit: 1_000,
+                snippet_max_chars: 120,
+                ..SearchPolicy::default()
+            },
+        )
+        .unwrap_err();
+    assert!(
+        overflow_err
+            .to_string()
+            .contains("Invalid column type Blob")
+            || format!("{overflow_err:?}").contains("Blob"),
+        "expected Blob trap error when scanning into older batch, got: {overflow_err:?}"
+    );
 }

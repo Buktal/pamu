@@ -2,17 +2,17 @@
 //! optional successor message lookup via `GET /api/session/{id}/message`, cross-workspace
 //! `POST /api/session/{forkId}/move`, and atomic `DELETE /api/session/{forkId}` rollback on move failure).
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{path::Path, time::Duration};
 
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use pamu_provider_api::{
-    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderSettings,
+    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ResolvedProviderLaunch,
 };
 
 use crate::{
-    http::{self, Endpoint, HttpError},
+    http::{self, Endpoint, HttpError, unwrap_data_ref},
     local_server::{self, LocalServers},
 };
 
@@ -23,14 +23,14 @@ const OPENCODE_FORK_TIMEOUT: Duration = Duration::from_secs(25);
 const OPENCODE_ROLLBACK_DELETE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Returns a deterministic native session store identity key for an OpenCode 2.x instance.
-pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
-    if let Some(url) = http::effective_server_url(settings) {
+pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
+    if let Some(url) = http::effective_server_url(&launch.spec) {
         let normalized = http::parse_server_url(url)
             .map(String::from)
             .unwrap_or_else(|_| url.trim().to_string());
         return format!("opencode:remote:{normalized}");
     }
-    let custom_dir = settings
+    let custom_dir = launch
         .runtime
         .environment
         .iter()
@@ -50,7 +50,7 @@ pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
 pub(crate) async fn run_fork_native_session(
     servers: &LocalServers,
     request: ForkNativeSessionRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
     let source_id = request.source_native_session.trim().to_string();
     if source_id.is_empty() {
@@ -59,7 +59,10 @@ pub(crate) async fn run_fork_native_session(
         ));
     }
 
-    let (api, _owned_server) = acquire_endpoint(servers, &request.workspace, &settings).await?;
+    let (api, _owned_server) =
+        local_server::acquire_auxiliary_endpoint(servers, &request.workspace, &launch)
+            .await
+            .map_err(|error| NativeSessionOpError::Protocol(error.message))?;
 
     let message_id = resolve_cutoff_message_id(&api, &source_id, &request).await?;
     let mut fork_body = Map::new();
@@ -79,7 +82,7 @@ pub(crate) async fn run_fork_native_session(
         )
         .await
         .map_err(map_http_error)?;
-    let forked = unwrap_data(&forked_raw);
+    let forked = unwrap_data_ref(&forked_raw);
     let fork_id = forked
         .get("id")
         .or_else(|| forked.get("sessionID"))
@@ -138,30 +141,9 @@ pub(crate) async fn run_fork_native_session(
 
     Ok(ForkNativeSessionResult {
         native_session: fork_id,
-        continuation_identity: Some(continuation_identity(&settings)),
+        continuation_identity: Some(continuation_identity(&launch)),
         title,
     })
-}
-
-/// Acquires a verified remote or shared local OpenCode 2.x HTTP endpoint.
-pub(crate) async fn acquire_endpoint(
-    servers: &LocalServers,
-    workspace: &Path,
-    settings: &ProviderSettings,
-) -> Result<(Endpoint, Option<Arc<local_server::LocalServer>>), NativeSessionOpError> {
-    if let Some(url) = http::effective_server_url(settings) {
-        let api = Endpoint::external(url, settings.runtime.server_password.as_deref())
-            .map_err(NativeSessionOpError::Protocol)?;
-        api.probe_v2_version()
-            .await
-            .map_err(|error| NativeSessionOpError::Protocol(error.message))?;
-        Ok((api, None))
-    } else {
-        let server = local_server::acquire_local_server(servers, settings, workspace, "", false)
-            .await
-            .map_err(|error| NativeSessionOpError::Io(error.message))?;
-        Ok((server.endpoint.clone(), Some(server)))
-    }
 }
 
 /// Resolves an optional turn-level cutoff into the OpenCode exclusive successor `messageID`.
@@ -198,7 +180,7 @@ async fn resolve_cutoff_message_id(
         )
         .await
         .map_err(map_http_error)?;
-    let list = unwrap_data(&payload)
+    let list = unwrap_data_ref(&payload)
         .as_array()
         .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 消息列表响应格式无效".into()))?;
 
@@ -253,11 +235,6 @@ fn same_workspace(left: &Path, right: &Path) -> bool {
     let a = dunce::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
     let b = dunce::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
     a == b
-}
-
-/// Unwraps an optional top-level `{ "data": ... }` OpenCode JSON envelope.
-pub(crate) fn unwrap_data(value: &Value) -> &Value {
-    value.get("data").unwrap_or(value)
 }
 
 /// Maps OpenCode HTTP transport and status errors onto `NativeSessionOpError`.

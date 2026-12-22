@@ -21,12 +21,9 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, ExecutionRoot, RuntimeError, RuntimeServices, RuntimeServicesOptions,
+    CommandFailureCode, ExecutionRoot, RuntimeError, RuntimeServicesOptions,
     StaticManagedWorktreeRoots, WORKTREE_CREATE_TIMEOUT_SECS, WorktreeError, WorktreePolicy,
-    model::{
-        CreateThread, Interaction, InteractionRequest, PermissionMode, ProviderAuthStatus,
-        ProviderCapabilities, ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
-    },
+    model::CreateThread,
     terminal::CreateTerminalInput,
     worktrees::{
         CreateManagedWorktreeRequest, DeleteThreadOptions, ManagedWorktreeHealth,
@@ -35,8 +32,9 @@ use pamu_agent_runtime::{
     },
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    Interaction, InteractionRequest, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -130,7 +128,10 @@ impl ProviderAdapter for GatedWorktreeAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -143,7 +144,10 @@ impl ProviderAdapter for GatedWorktreeAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let gates = Arc::clone(&self.gates);
@@ -256,7 +260,7 @@ fn make_thread_input(
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: strategy,
-        provider: ProviderSettings::new("wt-test-provider"),
+        provider: ProviderLaunchSpec::new("wt-test-provider"),
         instance_id: None,
         permission_mode: Some(mode),
         model_id: None,
@@ -283,16 +287,15 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
     let managed_root = dir.path().join("managed-worktrees");
 
     let (adapter, mut started_rx) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     // Create two threads in two independent managed worktrees via `NewWorktree`.
     let thread_a = services
@@ -439,16 +442,15 @@ async fn creation_branch_naming_merge_base_monorepo_non_git_and_external_rejecti
     let managed_root = dir.path().join("managed");
 
     let (adapter, _) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     let ws = services
         .runtime
@@ -692,16 +694,15 @@ async fn allows_more_than_16_managed_worktrees_per_workspace_without_cross_works
     let dir = tempfile::tempdir().unwrap();
     let managed_root = dir.path().join("managed");
     let (adapter, _) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     let repo = dir.path().join("repo-0");
     init_git_repo(&repo);
@@ -783,22 +784,21 @@ async fn creation_cancel_timeout_rollback_and_exit_barrier_reporting() {
     let managed_root = dir.path().join("managed");
 
     let (adapter, _) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open_with_options(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions {
-            worktree: WorktreePolicy {
-                create_timeout: Duration::from_secs(30),
-            },
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        worktree: WorktreePolicy {
+            create_timeout: Duration::from_secs(30),
+        },
+        ..RuntimeServicesOptions::default()
+    })
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
     let ws = services
         .runtime
         .register_workspace(repo.clone())
@@ -865,22 +865,21 @@ async fn creation_cancel_timeout_rollback_and_exit_barrier_reporting() {
 
     // 2. Timeout rollback using a short deterministic `WorktreePolicy::create_timeout`.
     let (adapter2, _) = GatedWorktreeAdapter::new();
-    let services_timeout = RuntimeServices::open_with_options(
-        &dir.path().join("agent-timeout.sqlite3"),
+    let services_timeout = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent-timeout.sqlite3"),
         [adapter2 as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions {
-            worktree: WorktreePolicy {
-                create_timeout: Duration::from_millis(350),
-            },
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        worktree: WorktreePolicy {
+            create_timeout: Duration::from_millis(350),
+        },
+        ..RuntimeServicesOptions::default()
+    })
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services_timeout
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
     let ws2 = services_timeout
         .runtime
         .register_workspace(repo.clone())
@@ -930,16 +929,16 @@ async fn anomaly_discovery_previous_roots_and_branch_sync() {
     let new_root = dir.path().join("new-wt-root");
 
     let (adapter, _) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let roots = crate::common::MutableWorktreeRoots::new(StaticManagedWorktreeRoots::new([
+        old_root.clone(),
+    ]));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(roots.clone())
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(
-            [old_root.clone()],
-        )));
     let ws = services
         .runtime
         .register_workspace(repo.clone())
@@ -963,8 +962,9 @@ async fn anomaly_discovery_previous_roots_and_branch_sync() {
     let wt_old_path = thread.worktree_path.clone().unwrap();
     assert!(wt_old_path.starts_with(dunce::canonicalize(&old_root).unwrap()));
 
-    services.runtime.set_worktree_roots_provider(Arc::new(
-        StaticManagedWorktreeRoots::with_active_and_previous(new_root.clone(), [old_root.clone()]),
+    roots.replace(StaticManagedWorktreeRoots::with_active_and_previous(
+        new_root.clone(),
+        [old_root.clone()],
     ));
 
     // Old managed worktree MUST still be recognized as `Ready` via `previousWorktreesDirectories`.
@@ -1100,16 +1100,15 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
     let managed_root = dir.path().join("managed");
 
     let (adapter, mut started_rx) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     let thread1 = services
         .worktrees
@@ -1357,16 +1356,15 @@ async fn exclusive_worktree_thread_delete_preview_and_coupled_removal() {
     let managed_root = dir.path().join("managed");
 
     let (adapter, _) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     // 1. Sole thread on clean worktree -> `exclusive_worktree.default_remove_checked == true`.
     let sole_clean = services
@@ -1501,14 +1499,13 @@ async fn terminal_list_for_execution_root_isolates_main_and_worktree_sessions() 
     init_git_repo(&repo);
     let wt_root = dir.path().join("managed-wt");
     let (adapter, _rx) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])));
 
     let ws = services
         .runtime
@@ -1598,14 +1595,13 @@ async fn missing_locked_worktree_requires_force_and_prunes_cleanly_when_forced()
     init_git_repo(&repo);
     let wt_root = dir.path().join("managed-wt");
     let (adapter, _rx) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])));
 
     let ws = services
         .runtime
@@ -1739,14 +1735,13 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
 
     let wt_root = dir.path().join("managed-wt");
     let (adapter, _rx) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])));
 
     let ws = services
         .runtime
@@ -1922,16 +1917,15 @@ async fn delete_thread_reports_kept_and_failed_worktree_removal() {
     let managed_root = dir.path().join("managed");
 
     let (adapter, _) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     // 1. Dirty exclusive worktree without force deletes the thread and surfaces `requires_force`.
     let dirty_thread = services
@@ -2040,16 +2034,15 @@ async fn delete_thread_reports_locked_worktree_removal() {
     let managed_root = dir.path().join("managed");
 
     let (adapter, _) = GatedWorktreeAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     // 1. Git-locked worktree without force deletes the thread and surfaces `requires_force` (`WorktreeLocked`).
     let locked_thread = services

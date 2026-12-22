@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -567,10 +567,7 @@ pub(crate) fn append_capped_utf8_tail(buffer: &mut String, chunk: &str, max_byte
     if buffer.len() <= max_bytes {
         return;
     }
-    let mut start = buffer.len() - max_bytes;
-    while start < buffer.len() && !buffer.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = buffer.ceil_char_boundary(buffer.len() - max_bytes);
     buffer.drain(..start);
 }
 

@@ -5,7 +5,7 @@ use std::{fs, io, path::Path};
 
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
-use pamu_provider_api::util::is_within_canonical_root;
+use pamu_platform::paths::is_within_canonical_root;
 
 use crate::{RuntimeError, storage::SEARCH_MAX_QUERY_CHARS};
 
@@ -178,9 +178,6 @@ fn truncate_utf8_line(line: &str, max_bytes: usize) -> String {
     if line.len() <= max_bytes {
         return line.to_string();
     }
-    let mut end = max_bytes;
-    while end > 0 && !line.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = line.floor_char_boundary(max_bytes);
     line[..end].to_string()
 }

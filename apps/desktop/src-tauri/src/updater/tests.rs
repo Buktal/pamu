@@ -476,7 +476,7 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
 // Verifies `build_updater_proxy` fails closed on missing/malformed custom URLs and accepts valid proxy + no_proxy.
 #[test]
 fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
-    use pamu_adapter_support::http::{OutboundProxyConfig, OutboundProxyMode};
+    use pamu_platform::http::{OutboundProxyConfig, OutboundProxyMode};
 
     assert!(
         build_updater_proxy(&OutboundProxyConfig::default())

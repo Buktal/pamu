@@ -13,11 +13,13 @@ use tokio::{
 };
 
 use pamu_adapter_support::{
-    process, sessions::DEFAULT_SCAN_MAX_TOTAL, stdio::MAX_NDJSON_LINE_BYTES,
+    sessions::DEFAULT_SCAN_MAX_TOTAL,
+    stdio::{MAX_NDJSON_LINE_BYTES, spawn_piped},
 };
+use pamu_platform::process;
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionOpError,
-    NativeSessionSummary, ProviderSettings,
+    NativeSessionSummary, ResolvedProviderLaunch, redaction::redact_secrets_with_values,
 };
 
 use crate::{env, locate};
@@ -30,17 +32,17 @@ pub(crate) async fn build_bridge_command(
     bridge: &Path,
     subcommand_flag: &str,
     workspace: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<tokio::process::Command, NativeSessionOpError> {
-    let paths = locate(bridge, settings)
+    let paths = locate(bridge, launch)
         .await
-        .map_err(NativeSessionOpError::Io)?;
+        .map_err(|err| NativeSessionOpError::Io(err.to_string()))?;
     let mut command = process::command(&paths.node);
     command.arg(bridge).arg(&paths.claude).arg(subcommand_flag);
     if let Some(dir) = workspace.filter(|p| p.is_dir()) {
         command.current_dir(dir);
     }
-    env::apply_claude_env(&mut command, settings);
+    env::apply_claude_env(&mut command, launch);
     Ok(command)
 }
 
@@ -48,14 +50,14 @@ pub(crate) async fn build_bridge_command(
 pub(super) async fn query_bridge_list_sessions(
     bridge: &Path,
     workspace: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<Vec<NativeSessionSummary>, NativeSessionOpError> {
-    let command = build_bridge_command(bridge, "--list-sessions", workspace, settings).await?;
+    let command = build_bridge_command(bridge, "--list-sessions", workspace, launch).await?;
     let payload = json!({
         "dir": workspace.map(|p| p.to_string_lossy().into_owned()),
         "limit": DEFAULT_SCAN_MAX_TOTAL,
     });
-    let parsed = run_bridge_json_command(command, &payload).await?;
+    let parsed = run_bridge_json_command(command, &payload, &launch.runtime.secret_values).await?;
     let rows = parsed
         .get("sessions")
         .and_then(Value::as_array)
@@ -103,15 +105,14 @@ pub(super) async fn query_bridge_read_history(
     bridge: &Path,
     native_session: &str,
     workspace: Option<&Path>,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let command =
-        build_bridge_command(bridge, "--read-session-history", workspace, settings).await?;
+    let command = build_bridge_command(bridge, "--read-session-history", workspace, launch).await?;
     let payload = json!({
         "nativeSession": native_session,
         "dir": workspace.map(|p| p.to_string_lossy().into_owned()),
     });
-    let parsed = run_bridge_json_command(command, &payload).await?;
+    let parsed = run_bridge_json_command(command, &payload, &launch.runtime.secret_values).await?;
     let history = parsed
         .get("history")
         .ok_or_else(|| NativeSessionOpError::Protocol("Claude 历史读取缺少结果对象".into()))?;
@@ -146,19 +147,20 @@ pub(super) async fn query_bridge_read_history(
 }
 
 /// Spawns one short-lived Claude bridge JSON command under `ManagedChild` process-tree ownership
-/// with a custom timeout and parses its final stdout JSON object.
+/// with a custom timeout, bounded stdout capture, and redacted diagnostics.
 pub(crate) async fn run_bridge_json_command_with_timeout(
     command: tokio::process::Command,
     payload: Option<&Value>,
     op_timeout: Duration,
     timeout_message: &str,
+    secret_values: &[String],
 ) -> Result<Value, NativeSessionOpError> {
     let payload_bytes = payload
         .map(serde_json::to_vec)
         .transpose()
         .map_err(|err| NativeSessionOpError::Protocol(err.to_string()))?;
     let (mut child, mut stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
+        spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let write_res = match payload_bytes {
         Some(bytes) => stdin.write_all(&bytes).await,
         None => Ok(()),
@@ -169,24 +171,26 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         let _ = child.kill_tree().await;
         return Err(NativeSessionOpError::Io(
             stderr
-                .format_error(format!("写入 Claude 桥接请求失败：{err}"), &[])
+                .format_error(format!("写入 Claude 桥接请求失败：{err}"), secret_values)
                 .await,
         ));
     }
 
     let read_and_wait = async {
         let mut raw_stdout = Vec::new();
-        let mut capped = stdout.take((MAX_NDJSON_LINE_BYTES as u64) + 1);
-        capped
-            .read_to_end(&mut raw_stdout)
-            .await
-            .map_err(|err| NativeSessionOpError::Io(format!("读取 Claude 桥接输出失败：{err}")))?;
-        let _ = child.wait().await;
+        {
+            let mut capped = stdout.take((MAX_NDJSON_LINE_BYTES as u64) + 1);
+            capped.read_to_end(&mut raw_stdout).await.map_err(|err| {
+                NativeSessionOpError::Io(format!("读取 Claude 桥接输出失败：{err}"))
+            })?;
+        }
+        // Close stdout read end before waiting or failing so an oversized writer never deadlocks on pipe backpressure.
         if raw_stdout.len() > MAX_NDJSON_LINE_BYTES {
             return Err(NativeSessionOpError::Protocol(format!(
                 "Claude 桥接响应超过 {MAX_NDJSON_LINE_BYTES} 字节上限"
             )));
         }
+        let _ = child.wait().await;
         Ok::<Vec<u8>, NativeSessionOpError>(raw_stdout)
     };
     let raw_stdout = match timeout(op_timeout, read_and_wait).await {
@@ -195,10 +199,10 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
             let _ = child.kill_tree().await;
             return Err(match err {
                 NativeSessionOpError::Io(msg) => {
-                    NativeSessionOpError::Io(stderr.format_error(msg, &[]).await)
+                    NativeSessionOpError::Io(stderr.format_error(msg, secret_values).await)
                 }
                 NativeSessionOpError::Protocol(msg) => {
-                    NativeSessionOpError::Protocol(stderr.format_error(msg, &[]).await)
+                    NativeSessionOpError::Protocol(stderr.format_error(msg, secret_values).await)
                 }
                 other => other,
             });
@@ -206,35 +210,42 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         Err(_) => {
             let _ = child.kill_tree().await;
             return Err(NativeSessionOpError::Timeout(
-                stderr.format_error(timeout_message, &[]).await,
+                stderr.format_error(timeout_message, secret_values).await,
             ));
         }
     };
 
-    let stdout_text = String::from_utf8_lossy(&raw_stdout);
-    let last_line = stdout_text
+    parse_bridge_json_output(&raw_stdout, &stderr, secret_values).await
+}
+
+/// Decodes and validates the final non-empty JSON object from a bridge command stdout buffer,
+/// redacting any secret values from error diagnostics.
+async fn parse_bridge_json_output(
+    raw_stdout: &[u8],
+    stderr: &pamu_adapter_support::stdio::StderrCapture,
+    secret_values: &[String],
+) -> Result<Value, NativeSessionOpError> {
+    let stdout_text = String::from_utf8_lossy(raw_stdout);
+    let Some(last_line) = stdout_text
         .lines()
         .rev()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 桥接未返回有效结果".into()));
-    let last_line = match last_line {
-        Ok(line) => line,
-        Err(NativeSessionOpError::Protocol(msg)) => {
-            return Err(NativeSessionOpError::Protocol(
-                stderr.format_error(msg, &[]).await,
-            ));
-        }
-        Err(other) => return Err(other),
+    else {
+        return Err(NativeSessionOpError::Protocol(
+            stderr
+                .format_error("Claude 桥接未返回有效结果", secret_values)
+                .await,
+        ));
     };
     let parsed: Value = serde_json::from_str(last_line)
         .map_err(|_| NativeSessionOpError::Protocol("Claude 桥接响应 JSON 无效".into()))?;
     if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
-        let message = parsed
+        let raw_message = parsed
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("Claude 桥接操作失败")
-            .to_string();
+            .unwrap_or("Claude 桥接操作失败");
+        let message = redact_secrets_with_values(raw_message, secret_values);
         return match parsed.get("kind").and_then(Value::as_str) {
             Some("not_found") => Err(NativeSessionOpError::NotFound(message)),
             Some("unsupported") => Err(NativeSessionOpError::Unsupported),
@@ -249,12 +260,14 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
 async fn run_bridge_json_command(
     command: tokio::process::Command,
     payload: &Value,
+    secret_values: &[String],
 ) -> Result<Value, NativeSessionOpError> {
     run_bridge_json_command_with_timeout(
         command,
         Some(payload),
         CLAUDE_BRIDGE_SESSION_TIMEOUT,
         "Claude 原生会话查询超时",
+        secret_values,
     )
     .await
 }

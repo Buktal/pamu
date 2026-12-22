@@ -85,7 +85,7 @@ import type {
   ProviderCatalogSnapshot,
   ProviderDescription,
   ProviderInstanceConfig,
-  ProviderSettings,
+  ProviderLaunchSpec,
   ProviderStatus,
   ProviderSwitchPreview,
   ProviderSwitchPreviewRequest,
@@ -179,7 +179,7 @@ export interface AgentTransport {
   listProviders(): Promise<ProviderDescription[]>;
   probeProviderInstance(instanceId: string): Promise<ProviderStatus>;
   listProviderCatalog(params: {
-    settings: ProviderSettings;
+    settings: ProviderLaunchSpec;
     workspacePath: string;
     forceRefresh?: boolean;
   }): Promise<ProviderCatalogSnapshot>;

@@ -17,8 +17,8 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, NewUsageRecordInput, RuntimeOptions,
-    model::{CreateThread, ProviderSettings, TurnInput, TurnStatus},
+    NewUsageRecordInput, RuntimeOptions,
+    model::CreateThread,
     usage::{
         MODEL_PRICING_CACHE_FILENAME, PricingCatalogService, UsageDashboardQuery, UsageDateRange,
         UsagePolicy,
@@ -27,7 +27,8 @@ use pamu_agent_runtime::{
 use pamu_provider_api::{
     CostConfidence, FailureCategory, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
     ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure, ProviderFuture,
-    ProviderSession, ProviderStatus, SessionContext, TurnUsageReport, USAGE_THREAD_RANKING_LIMIT,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, TurnInput, TurnStatus,
+    TurnUsageReport, USAGE_THREAD_RANKING_LIMIT,
 };
 use tempfile::tempdir;
 use tokio::{
@@ -61,13 +62,19 @@ impl ProviderAdapter for AcceptanceProvider {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let mode = self.mode.clone();
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
@@ -234,7 +241,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
     let (url, _) = spawn_pricing_server(move |_| (200, catalog_bytes.clone())).await;
 
     let reset_ts = 1_765_000_600_000_i64;
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             Arc::new(AcceptanceProvider {
@@ -247,15 +254,16 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
             }) as Arc<dyn ProviderAdapter>,
         ],
     )
-    .expect("open");
-    runtime.set_pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
+    .pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
         cache_path,
         url,
         64 * 1024,
         86_400_000,
         60_000,
         Duration::from_secs(5),
-    )));
+    )))
+    .build()
+    .expect("open");
 
     let ws1 = runtime.register_workspace(ws1_dir).await.expect("ws1");
     let ws2 = runtime.register_workspace(ws2_dir).await.expect("ws2");
@@ -264,7 +272,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
             workspace: ws1.path.clone(),
             worktree_path: None,
             worktree_branch: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -278,7 +286,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
             workspace: ws1.path.clone(),
             worktree_path: None,
             worktree_branch: None,
-            provider: ProviderSettings::new("codex"),
+            provider: ProviderLaunchSpec::new("codex"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -481,22 +489,23 @@ async fn usage_interrupted_partial_usage_and_offline_pricing_fallback() {
     })
     .await;
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(AcceptanceProvider {
             id: "claude",
             mode: AcceptanceMode::InterruptWithPartialUsage,
         }) as Arc<dyn ProviderAdapter>],
     )
-    .expect("open");
-    runtime.set_pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
+    .pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
         cache_path,
         url,
         64 * 1024,
         86_400_000,
         60_000,
         Duration::from_secs(5),
-    )));
+    )))
+    .build()
+    .expect("open");
 
     let ws = runtime.register_workspace(ws_dir).await.expect("ws");
     let thread = runtime
@@ -504,7 +513,7 @@ async fn usage_interrupted_partial_usage_and_offline_pricing_fallback() {
             workspace: ws.path,
             worktree_path: None,
             worktree_branch: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -561,26 +570,27 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
         raw_max_rows: 105,
         thread_ranking_limit: USAGE_THREAD_RANKING_LIMIT,
     };
-    let runtime = AgentRuntime::open_with_options(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(AcceptanceProvider {
             id: "claude",
             mode: AcceptanceMode::InterruptWithPartialUsage,
         }) as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            usage: policy,
-            ..Default::default()
-        },
     )
-    .expect("open");
-    runtime.set_pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
+    .runtime_options(RuntimeOptions {
+        usage: policy,
+        ..Default::default()
+    })
+    .pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
         cache_path,
         url,
         cap,
         86_400_000,
         60_000,
         Duration::from_secs(5),
-    )));
+    )))
+    .build()
+    .expect("open");
 
     let synced = runtime.sync_model_pricing().await.expect("exact cap sync");
     assert_eq!(synced.model_count, 2);
@@ -596,7 +606,7 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
                 workspace: ws.path.clone(),
                 worktree_path: None,
                 worktree_branch: None,
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,
@@ -666,26 +676,27 @@ async fn usage_over_cap_atomic_rollup_prune_workspace_rollup_and_oversized_prici
         raw_max_rows: 4,
         thread_ranking_limit: USAGE_THREAD_RANKING_LIMIT,
     };
-    let runtime = AgentRuntime::open_with_options(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(AcceptanceProvider {
             id: "claude",
             mode: AcceptanceMode::InterruptWithPartialUsage,
         }) as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            usage: policy,
-            ..Default::default()
-        },
     )
-    .expect("open");
-    runtime.set_pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
+    .runtime_options(RuntimeOptions {
+        usage: policy,
+        ..Default::default()
+    })
+    .pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
         cache_path,
         url,
         cap,
         86_400_000,
         0,
         Duration::from_secs(5),
-    )));
+    )))
+    .build()
+    .expect("open");
 
     let ok_sync = runtime.sync_model_pricing().await.expect("ok sync");
     assert_eq!(ok_sync.model_count, 2);

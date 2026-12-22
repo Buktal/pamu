@@ -26,14 +26,15 @@ use pamu_agent_runtime::{
         WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
     },
     model::{
-        ComposerDraftRecord, CreateThread, InteractionReply, ProviderSettings, RuntimeExitSummary,
-        StreamMessage, Thread, ThreadExecutionSettingsPatch, UpsertComposerDraftInput,
+        ComposerDraftRecord, CreateThread, RuntimeExitSummary, StreamMessage, Thread,
+        ThreadExecutionSettingsPatch, UpsertComposerDraftInput,
     },
     updater::{DesktopUpdatePackagingKind, DesktopUpdateState, DesktopUpdateStatus},
     usage::{RuntimeQuotaUpdatedEvent, UsageDashboardQuery, UsageDashboardSnapshot},
     workspace_files::WorkspaceDirectoriesChangedEvent,
     worktrees::{WorktreeCreationPhase, WorktreeCreationProgressEvent, WorktreeCreationRecord},
 };
+use pamu_provider_api::{InteractionReply, ProviderLaunchSpec};
 use specta::{
     Types,
     datatype::{DataType, Fields, NamedReferenceType, Reference},
@@ -600,17 +601,18 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     fs::create_dir_all(&workspace).expect("create workspace dir");
     let db_path = temp.path().join("agent.sqlite3");
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         pamu_adapters::builtin_adapters(temp.path().join("claude-bridge.mjs")),
     )
+    .build()
     .expect("open runtime");
     let seeded_thread = tauri::async_runtime::block_on(runtime.create_thread(CreateThread {
         workspace: workspace.clone(),
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: None,
-        provider: ProviderSettings::new("claude"),
+        provider: ProviderLaunchSpec::new("claude"),
         instance_id: None,
         permission_mode: None,
         model_id: Some("claude-sonnet".into()),

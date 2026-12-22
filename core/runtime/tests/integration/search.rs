@@ -8,7 +8,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use pamu_provider_api::{
     FailureCategory, PlanStep, PlanStepStatus, ProviderAdapter, ProviderAuthStatus,
     ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure,
-    ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext,
     ToolCallStatus, ToolKind, TurnStatus,
 };
 use tokio::sync::mpsc;
@@ -41,7 +41,10 @@ impl ProviderAdapter for SearchFixtureAdapter {
     }
 
     /// Reports available so tests can bind threads without probing external binaries.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -55,7 +58,10 @@ impl ProviderAdapter for SearchFixtureAdapter {
     }
 
     /// Completes each turn with scripted assistant prose and excluded tool/reasoning/plan items.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(32);
             let (output, events) = mpsc::channel(64);
@@ -197,7 +203,7 @@ async fn create_search_thread(runtime: &AgentRuntime, workspace: &Path) -> Threa
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("search-fixture"),
+            provider: ProviderLaunchSpec::new("search-fixture"),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -209,10 +215,11 @@ async fn create_search_thread(runtime: &AgentRuntime, workspace: &Path) -> Threa
 
 /// Opens a fresh runtime in `dir` backed by the deterministic search fixture adapter.
 fn open_search_runtime(dir: &Path) -> AgentRuntime {
-    AgentRuntime::open(
-        &dir.join("agent.sqlite3"),
+    pamu_agent_runtime::RuntimeBuilder::new(
+        dir.join("agent.sqlite3"),
         [Arc::new(SearchFixtureAdapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .expect("open search test runtime")
 }
 
@@ -709,19 +716,20 @@ async fn search_enforces_snippet_240_char_cap_result_50_cap_and_scan_bounds() {
     drop(runtime);
     let db_path = temp.path().join("agent.sqlite3");
 
-    let tight_fts_rt = AgentRuntime::open_with_options(
+    let tight_fts_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(SearchFixtureAdapter) as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            search: SearchPolicy {
-                candidate_limit: 10,
-                short_scan_limit: 20,
-                max_results: 50,
-                snippet_max_chars: 240,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        search: SearchPolicy {
+            candidate_limit: 10,
+            short_scan_limit: 20,
+            max_results: 50,
+            snippet_max_chars: 240,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let tight_fts = tight_fts_rt
         .search_threads(ThreadSearchQuery {
@@ -736,19 +744,20 @@ async fn search_enforces_snippet_240_char_cap_result_50_cap_and_scan_bounds() {
     assert!(tight_fts.hits.len() <= 10);
     drop(tight_fts_rt);
 
-    let tight_short_rt = AgentRuntime::open_with_options(
+    let tight_short_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(SearchFixtureAdapter) as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            search: SearchPolicy {
-                candidate_limit: 100,
-                short_scan_limit: 6,
-                max_results: 50,
-                snippet_max_chars: 240,
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        search: SearchPolicy {
+            candidate_limit: 100,
+            short_scan_limit: 6,
+            max_results: 50,
+            snippet_max_chars: 240,
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let tight_short = tight_short_rt
         .search_threads(ThreadSearchQuery {

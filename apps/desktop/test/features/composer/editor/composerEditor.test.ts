@@ -525,7 +525,6 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
       forkedFromThreadId: null,
       forkedFromTurnId: null,
       forkedFromTurnOrdinal: null,
-      importedFromNative: false,
       importSourceProvider: null,
       importHistoryTruncated: false,
       importedAt: null,

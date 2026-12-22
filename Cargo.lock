@@ -3636,9 +3636,9 @@ dependencies = [
  "log",
  "lru",
  "minisign-verify",
- "pamu-adapter-support",
  "pamu-adapters",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "percent-encoding",
  "reqwest",
@@ -3674,15 +3674,18 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "dunce",
- "futures",
+ "futures-util",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "uuid",
 ]
 
@@ -3695,6 +3698,7 @@ dependencies = [
  "pamu-adapter-acp",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
@@ -3711,8 +3715,10 @@ dependencies = [
  "dunce",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -3727,6 +3733,7 @@ dependencies = [
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
@@ -3746,6 +3753,7 @@ dependencies = [
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "reqwest",
@@ -3753,6 +3761,7 @@ dependencies = [
  "sse-stream",
  "tempfile",
  "tokio",
+ "url",
  "uuid",
 ]
 
@@ -3761,9 +3770,11 @@ name = "pamu-adapter-pi"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "junction",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
@@ -3778,21 +3789,17 @@ name = "pamu-adapter-support"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "futures-util",
  "jiff 1.0.3",
- "junction",
- "libc",
  "log",
+ "pamu-platform",
  "pamu-provider-api",
- "process-wrap",
- "reqwest",
- "semver",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "uuid",
- "which",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3805,8 +3812,8 @@ dependencies = [
  "pamu-adapter-codex",
  "pamu-adapter-opencode",
  "pamu-adapter-pi",
- "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
@@ -3818,6 +3825,7 @@ dependencies = [
 name = "pamu-agent-runtime"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "dunce",
  "file-id",
  "futures-util",
@@ -3832,7 +3840,7 @@ dependencies = [
  "mime_guess",
  "notify",
  "notify-debouncer-full",
- "pamu-adapter-support",
+ "pamu-platform",
  "pamu-provider-api",
  "percent-encoding",
  "portable-pty",
@@ -3860,19 +3868,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "pamu-platform"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "dunce",
+ "junction",
+ "libc",
+ "process-wrap",
+ "reqwest",
+ "semver",
+ "serde",
+ "tempfile",
+ "tokio",
+ "url",
+ "which",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "pamu-provider-api"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "base64 0.23.1",
- "dunce",
  "hex",
+ "regex",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "specta",
+ "thiserror 2.0.21",
  "tokio",
  "url",
  "uuid",
- "which",
 ]
 
 [[package]]

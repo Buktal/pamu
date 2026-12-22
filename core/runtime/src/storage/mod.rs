@@ -5,7 +5,7 @@
 
 mod backup;
 mod checkpoints;
-mod drafts;
+pub(crate) mod drafts;
 mod extensions;
 mod handle;
 mod history;
@@ -13,11 +13,11 @@ mod pull_requests;
 mod recovery;
 mod schema;
 mod search_index;
-mod search_query;
-mod search_types;
+pub(crate) mod search_query;
+pub(crate) mod search_types;
 mod session_ops;
 mod thread_records;
-mod threads;
+pub(crate) mod threads;
 mod turns;
 mod usage;
 mod workspaces;
@@ -27,7 +27,7 @@ use std::{
     sync::Arc,
 };
 
-use pamu_provider_api::util::{canonicalize_future_path, is_within_canonical_root};
+use pamu_platform::paths::{canonicalize_future_path, is_within_canonical_root};
 
 use rusqlite::{Connection, Transaction, params};
 use uuid::Uuid;
@@ -35,38 +35,34 @@ use uuid::Uuid;
 use crate::{RuntimeError, model::ReconciledTurn};
 
 pub use self::backup::{
-    BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
-    ORPHAN_TEMP_MAX_AGE, StorageFailureKind, StorageOpenFailure, backups_dir_for_data_dir,
+    BACKUP_TEMP_PREFIX, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, ORPHAN_TEMP_MAX_AGE,
+    StorageFailureKind, StorageOpenFailure, backups_dir_for_data_dir,
     create_database_snapshot_from_conn, prune_backups, sweep_orphan_backup_temps,
 };
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
-pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
-pub(crate) use self::handle::StoreHandle;
+pub(crate) use self::handle::{PendingStoreWrite, StoreHandle};
 pub(crate) use self::history::LiveTurnOverlay;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::recovery::{
-    MAX_RESTORE_SNAPSHOT_BYTES, PreparedDatabaseRestore, ReplaceDatabaseOutcome,
-    ValidatedSnapshotInfo, prepare_database_restore, quarantine_database_files,
-    validate_restore_snapshot,
+    prepare_database_restore, quarantine_database_files, validate_restore_snapshot,
 };
 pub use self::schema::{
     CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
     INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
 };
 pub use self::search_query::{
-    SEARCH_CANDIDATE_LIMIT, SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
-    SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS, SearchPolicy,
+    SEARCH_CANDIDATE_LIMIT, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS, SEARCH_SHORT_SCAN_LIMIT,
+    SEARCH_SNIPPET_MAX_CHARS, SearchPolicy,
 };
 pub use self::search_types::{
-    ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
-    ThreadSearchResponse,
+    ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse,
 };
 pub(crate) use self::session_ops::{
     ApplyProviderSwitchInput, NewContextHandoffInput, PersistForkedThreadInput,
     PersistImportedThreadInput, PersistImportedThreadOutcome,
 };
+pub use self::threads::MAX_THREAD_TITLE_CHARS;
 pub(crate) use self::threads::normalize_and_validate_title;
-pub use self::threads::{AUTO_THREAD_TITLE_MAX_CHARS, MAX_THREAD_TITLE_CHARS};
 pub(crate) use self::turns::{FullThreadExportRecord, TurnCheckpoint};
 pub use self::usage::{NewUsageRecordInput, UsageRollupOutcome};
 pub(crate) use self::workspaces::StoredWorkspace;
@@ -195,7 +191,10 @@ impl Store {
                 "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;",
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16384;
+             PRAGMA mmap_size = 0;
+             PRAGMA journal_size_limit = 67108864;",
             )
             .map_err(classify_storage_open_error)?;
         let mut store = Self {
@@ -220,7 +219,9 @@ impl Store {
         connection.execute_batch(
             "PRAGMA busy_timeout = 5000;
              PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;",
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16384;
+             PRAGMA mmap_size = 0;",
         )?;
         Ok(Self {
             connection,
@@ -260,6 +261,24 @@ impl Store {
     pub(super) fn write_tx(&mut self) -> Result<Transaction<'_>, rusqlite::Error> {
         self.connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+    }
+
+    /// Releases non-essential SQLite page-cache memory on this connection during idle maintenance.
+    pub fn shrink_memory(&self) -> Result<(), RuntimeError> {
+        self.connection.execute_batch("PRAGMA shrink_memory;")?;
+        Ok(())
+    }
+
+    /// Persists a monotonically increasing `threads.seq` watermark without touching `updated_at`.
+    pub(crate) fn advance_thread_seq(
+        &mut self,
+        thread_id: Uuid,
+        seq: i64,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.write_tx()?;
+        advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
+        tx.commit()?;
+        Ok(())
     }
 }
 

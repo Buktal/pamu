@@ -21,10 +21,10 @@ mod node_version {
 mod env {
     use std::path::{Path, PathBuf};
 
-    use pamu_adapter_support::process;
+    use pamu_platform::process;
     use pamu_provider_api::{
-        ClaudeInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderSettings,
-        ResolvedRuntimeContext,
+        ClaudeInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderLaunchSpec,
+        ResolvedProviderLaunch, ResolvedRuntimeContext,
     };
 
     use crate::env::*;
@@ -34,18 +34,20 @@ mod env {
     fn resolves_claude_config_dir_and_merges_custom_models() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("claude-work");
-        let settings = ProviderSettings {
-            provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
-                binary_path: Some("  \"/opt/claude\"  ".into()),
-                home_path: Some(home.to_string_lossy().into_owned()),
-                custom_models: vec!["claude-custom-1".into(), "claude-sonnet-4-6".into()],
-            })),
+        let settings = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "claude".into(),
+                driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                    binary_path: Some("  \"/opt/claude\"  ".into()),
+                    home_path: Some(home.to_string_lossy().into_owned()),
+                    custom_models: vec!["claude-custom-1".into(), "claude-sonnet-4-6".into()],
+                })),
+                ..ProviderLaunchSpec::default()
+            },
             runtime: ResolvedRuntimeContext {
                 environment: vec![("ANTHROPIC_BASE_URL".into(), "https://proxy.example".into())],
                 ..ResolvedRuntimeContext::default()
             },
-            ..ProviderSettings::default()
         };
 
         assert_eq!(
@@ -63,9 +65,241 @@ mod env {
             display_name: "Claude Sonnet 4.6".into(),
             ..ModelInfo::default()
         }];
-        merge_custom_models(&mut models, custom_models(&settings));
+        pamu_adapter_support::models::merge_custom_models(&mut models, custom_models(&settings));
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["claude-sonnet-4-6", "claude-custom-1"]);
+    }
+}
+
+mod bridge_events {
+    use pamu_provider_api::{FailureCategory, ProviderEvent, ToolCallStatus, ToolKind};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use crate::bridge_events::{BridgeEventTranslator, inspect_command_result};
+
+    /// Verifies Rust-side translation classifies all 7 tool kinds, extracts titles/commands,
+    /// gates stdout exit-code parsing on `isError`, and maps nested subagent tool kinds equivalently.
+    #[test]
+    fn classifies_raw_bridge_tools_and_command_results_equivalently() {
+        let mut translator = BridgeEventTranslator::default();
+        let turn_id = Uuid::new_v4();
+
+        let cases = [
+            (
+                "Bash",
+                json!({ "command": "echo hi" }),
+                ToolKind::Command,
+                "echo hi",
+                Some("echo hi"),
+            ),
+            (
+                "Read",
+                json!({ "file_path": "README.md" }),
+                ToolKind::FileRead,
+                "README.md",
+                None,
+            ),
+            (
+                "Edit",
+                json!({ "file_path": "src/lib.rs" }),
+                ToolKind::FileChange,
+                "src/lib.rs",
+                None,
+            ),
+            (
+                "Grep",
+                json!({ "pattern": "TODO" }),
+                ToolKind::Search,
+                "TODO",
+                None,
+            ),
+            (
+                "WebSearch",
+                json!({ "query": "rust" }),
+                ToolKind::Web,
+                "rust",
+                None,
+            ),
+            (
+                "mcp__github__search_code",
+                json!({ "query": "pamu" }),
+                ToolKind::Mcp,
+                "pamu",
+                None,
+            ),
+            (
+                "Agent",
+                json!({ "description": "Audit hooks" }),
+                ToolKind::Other,
+                "Audit hooks",
+                None,
+            ),
+        ];
+
+        for (idx, (raw_name, raw_input, expected_kind, expected_title, expected_cmd)) in
+            cases.into_iter().enumerate()
+        {
+            let event = translator
+                .translate(json!({
+                    "type": "toolCallStarted",
+                    "turnId": turn_id,
+                    "callId": format!("call-{idx}"),
+                    "rawToolName": raw_name,
+                    "rawInput": raw_input,
+                }))
+                .unwrap()
+                .expect("toolCallStarted must emit");
+            match event {
+                ProviderEvent::ToolCallStarted {
+                    kind,
+                    tool_name,
+                    title,
+                    command,
+                    ..
+                } => {
+                    assert_eq!(tool_name, raw_name);
+                    assert_eq!(kind, expected_kind);
+                    assert_eq!(title, expected_title);
+                    assert_eq!(command.as_deref(), expected_cmd);
+                }
+                other => panic!("unexpected event: {other:?}"),
+            }
+        }
+
+        // Verify stdout text containing "exit code 1" does not override clean exit code 0 when isError=false.
+        let ok = inspect_command_result(
+            "log line: Process finished with exit code 1",
+            Some(&json!({ "stdout": "log line: Process finished with exit code 1" })),
+            false,
+        );
+        assert_eq!(ok.exit_code, Some(0));
+
+        // Verify error text exit-code extraction when isError=true.
+        let failed = inspect_command_result("Process finished with exit code 2", None, true);
+        assert_eq!(failed.exit_code, Some(2));
+
+        let completed = translator
+            .translate(json!({
+                "type": "toolCallCompleted",
+                "turnId": turn_id,
+                "callId": "call-0",
+                "rawToolName": "Bash",
+                "isError": true,
+                "resultText": "Process finished with exit code 2",
+                "toolUseResult": null,
+            }))
+            .unwrap()
+            .expect("toolCallCompleted must emit");
+        assert!(matches!(
+            completed,
+            ProviderEvent::ToolCallCompleted {
+                status: ToolCallStatus::Failed,
+                exit_code: Some(2),
+                ..
+            }
+        ));
+
+        // Verify subagent tool delta classifies rawToolName in Rust.
+        let subagent_delta = translator
+            .translate(json!({
+                "type": "subagentItemDelta",
+                "turnId": turn_id,
+                "delta": {
+                    "nativeSubagentId": "task-1",
+                    "itemId": "tool:sub-1",
+                    "kind": "tool_call",
+                    "title": null,
+                    "rawToolName": "Read",
+                    "rawInput": { "file_path": "hooks.rs" },
+                    "status": "running",
+                    "textDelta": null,
+                    "inputPreview": null,
+                    "outputDelta": null,
+                    "error": null,
+                    "completed": false,
+                }
+            }))
+            .unwrap()
+            .expect("subagentItemDelta must emit");
+        assert!(matches!(
+            subagent_delta,
+            ProviderEvent::SubagentItemDelta { delta, .. }
+                if delta.tool_kind == Some(ToolKind::FileRead)
+                    && delta.title.as_deref() == Some("hooks.rs")
+        ));
+    }
+
+    /// Verifies Rust-side failure classification matches rate limits, standalone HTTP codes, and timing hints.
+    #[test]
+    fn classifies_raw_bridge_failures_with_rate_limit_timing_and_status_boundaries() {
+        let mut translator = BridgeEventTranslator::default();
+        let turn_id = Uuid::new_v4();
+
+        let rate_limit = translator
+            .translate(json!({
+                "type": "turnFinished",
+                "turnId": turn_id,
+                "status": "failed",
+                "error": "HTTP 429 rate limit exceeded. Try again in 2m 15s.",
+                "rawErrorCode": "rate_limit_exceeded",
+                "rawErrorMessage": "HTTP 429 rate limit exceeded. Try again in 2m 15s.",
+                "rawErrorDetail": null,
+                "resetAtMs": 1_760_000_500_000_i64,
+                "retryAfterMs": null,
+            }))
+            .unwrap()
+            .expect("turnFinished must emit");
+        match rate_limit {
+            ProviderEvent::TurnFinished {
+                failure: Some(failure),
+                ..
+            } => {
+                assert_eq!(failure.category, FailureCategory::RateLimit);
+                assert!(failure.retryable);
+                assert_eq!(failure.reset_at_ms, Some(1_760_000_500_000));
+                assert_eq!(failure.retry_after_ms, Some(135_000));
+            }
+            other => panic!("expected RateLimit failure, got: {other:?}"),
+        }
+
+        let auth = translator
+            .translate(json!({
+                "type": "turnFinished",
+                "turnId": turn_id,
+                "status": "failed",
+                "error": "HTTP 401 Unauthorized",
+                "rawErrorCode": null,
+                "rawErrorMessage": "HTTP 401 Unauthorized",
+            }))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            auth,
+            ProviderEvent::TurnFinished {
+                failure: Some(f),
+                ..
+            } if f.category == FailureCategory::Auth && !f.retryable
+        ));
+
+        let non_status = translator
+            .translate(json!({
+                "type": "turnFinished",
+                "turnId": turn_id,
+                "status": "failed",
+                "error": "Compiler failed at line 4012 on port 4290",
+                "rawErrorCode": null,
+                "rawErrorMessage": "Compiler failed at line 4012 on port 4290",
+            }))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            non_status,
+            ProviderEvent::TurnFinished {
+                failure: Some(f),
+                ..
+            } if f.category == FailureCategory::Provider
+        ));
     }
 }
 
@@ -127,17 +361,19 @@ mod probe {
     /// silently fall back to host `$HOME/.claude.json` when configured home lacks cached data.
     #[test]
     fn read_cached_quota_windows_honors_configured_home_exclusively() {
-        use pamu_provider_api::{ClaudeInstanceConfig, ProviderDriverConfig, ProviderSettings};
+        use pamu_provider_api::{
+            ClaudeInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+        };
 
         let dir = tempfile::tempdir().unwrap();
-        let settings = ProviderSettings {
+        let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
                 home_path: Some(dir.path().to_string_lossy().into_owned()),
                 ..Default::default()
             })),
             ..Default::default()
-        };
+        });
 
         assert!(read_cached_quota_windows(&settings).is_none());
 
@@ -150,6 +386,39 @@ mod probe {
             read_cached_quota_windows(&settings).expect("configured home .claude.json should load");
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].window_id, "five_hour");
+    }
+
+    /// Verifies `read_cached_quota_windows` honors instance env `CLAUDE_CONFIG_DIR` when `home_path` is unset.
+    #[test]
+    fn read_cached_quota_windows_honors_claude_config_dir_env() {
+        use pamu_provider_api::{
+            ProviderLaunchSpec, ResolvedProviderLaunch, ResolvedRuntimeContext,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(".claude.json"),
+            r#"{"rateLimits":{"seven_day":{"utilization":0.25,"resetsAt":1800000000}}}"#,
+        )
+        .unwrap();
+
+        let launch = ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "claude".into(),
+                ..Default::default()
+            },
+            runtime: ResolvedRuntimeContext {
+                environment: vec![(
+                    "CLAUDE_CONFIG_DIR".into(),
+                    dir.path().to_string_lossy().into_owned(),
+                )],
+                ..Default::default()
+            },
+        };
+        let windows =
+            read_cached_quota_windows(&launch).expect("CLAUDE_CONFIG_DIR .claude.json should load");
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].window_id, "seven_day");
     }
 }
 
@@ -234,11 +503,13 @@ mod trust {
                     id: "u2".into(),
                     name: "linear".into(),
                     enabled: true,
-                    transport: HydratedExternalMcpTransport::StreamableHttp {
-                        url: "https://mcp.linear.app/mcp".into(),
-                        headers: vec![("X-Team".into(), "core".into())],
-                        bearer_token: Some("lin_tok".into()),
-                    },
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.linear.app/mcp".into(),
+                            headers: vec![("X-Team".into(), "core".into())],
+                            bearer_token: Some("lin_tok".into()),
+                        },
+                    ),
                     secret_values: vec!["lin_tok".into()],
                 },
             ],
@@ -257,10 +528,53 @@ mod trust {
             "Bearer lin_tok"
         );
     }
+
+    /// Verifies `build_claude_mcp_servers_value` strips lowercase custom `authorization` headers
+    /// when Bearer auth is active so no duplicate authorization header keys are emitted.
+    #[test]
+    fn claude_remote_mcp_deduplicates_lowercase_authorization_with_bearer() {
+        use pamu_provider_api::{
+            HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
+            ResolvedExternalMcpServer,
+        };
+
+        let policy = WorkspaceSessionTrustPolicy {
+            external_mcp_servers: vec![ResolvedExternalMcpServer {
+                id: "u-dup".into(),
+                name: "linear".into(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: "https://mcp.linear.app/mcp".into(),
+                        headers: vec![
+                            ("authorization".into(), "Basic stale".into()),
+                            ("X-Team".into(), "core".into()),
+                        ],
+                        bearer_token: Some("lin_live_tok".into()),
+                    },
+                ),
+                secret_values: vec!["lin_live_tok".into()],
+            }],
+            ..Default::default()
+        };
+        let parsed = build_claude_mcp_servers_value(&policy).expect("must build mcpServers object");
+        let headers = parsed["linear"]["headers"]
+            .as_object()
+            .expect("headers object");
+        let auth_keys: Vec<&String> = headers
+            .keys()
+            .filter(|k| k.eq_ignore_ascii_case("authorization"))
+            .collect();
+        assert_eq!(auth_keys, vec!["Authorization"]);
+        assert_eq!(headers["Authorization"], "Bearer lin_live_tok");
+        assert_eq!(headers["X-Team"], "core");
+    }
 }
 
 mod sessions {
-    use pamu_provider_api::{ClaudeInstanceConfig, ProviderDriverConfig, ProviderSettings};
+    use pamu_provider_api::{
+        ClaudeInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    };
 
     use crate::sessions::local_scan::resolve_local_session_file;
 
@@ -276,14 +590,14 @@ mod sessions {
         let outside_file = dir.path().join("secret.jsonl");
         std::fs::write(&outside_file, "{}\n").unwrap();
 
-        let settings = ProviderSettings {
+        let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
                 home_path: Some(dir.path().to_string_lossy().into_owned()),
                 ..Default::default()
             })),
             ..Default::default()
-        };
+        });
 
         assert_eq!(
             resolve_local_session_file("valid-session", &settings),
@@ -304,6 +618,80 @@ mod sessions {
                 None,
                 "expected rejection for {unsafe_id:?}"
             );
+        }
+    }
+
+    /// Verifies `run_bridge_json_command_with_timeout` rejects >4 MiB stdout immediately (< 2s)
+    /// without stalling for the 20s timeout and redacts `secret_values` from `parsed["error"]`.
+    #[tokio::test]
+    async fn bridge_rpc_oversized_stdout_fails_fast_and_redacts_error_secrets() {
+        use std::time::{Duration, Instant};
+
+        use pamu_provider_api::NativeSessionOpError;
+
+        let node = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        )
+        .expect("node executable must be available for bridge_rpc test");
+
+        // 1. Oversized stdout (>4 MiB) must fail fast with Protocol error (< 2s), never 20s timeout.
+        let mut oversized_cmd = pamu_platform::process::command(&node);
+        oversized_cmd.args([
+            "-e",
+            "const chunk = 'x'.repeat(65536); for (let i = 0; i < 120; i++) { if (!process.stdout.write(chunk)) break; } setTimeout(() => {}, 15000);",
+        ]);
+        let started = Instant::now();
+        let err = crate::sessions::run_bridge_json_command_with_timeout(
+            oversized_cmd,
+            None,
+            Duration::from_secs(20),
+            "timeout should not be reached",
+            &[],
+        )
+        .await
+        .expect_err("oversized stdout must fail with Protocol error");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "oversized stdout took {elapsed:?}, expected < 2s"
+        );
+        assert!(
+            matches!(err, NativeSessionOpError::Protocol(ref msg) if msg.contains("字节上限")),
+            "expected Protocol size-limit error, got {err:?}"
+        );
+
+        // 2. `parsed["error"]` containing a configured secret value must be redacted.
+        let secret = "claude-bridge-secret-token-98765";
+        let mut error_cmd = pamu_platform::process::command(&node);
+        error_cmd.args([
+            "-e",
+            &format!(
+                "process.stdout.write(JSON.stringify({{ok:false,error:'failed with {secret}'}}) + '\\n');"
+            ),
+        ]);
+        let err = crate::sessions::run_bridge_json_command_with_timeout(
+            error_cmd,
+            None,
+            Duration::from_secs(5),
+            "timeout",
+            &[secret.to_string()],
+        )
+        .await
+        .expect_err("ok:false response must return error");
+        match err {
+            NativeSessionOpError::Protocol(msg) => {
+                assert!(
+                    !msg.contains(secret),
+                    "secret leaked into parsed bridge error: {msg}"
+                );
+                assert!(
+                    msg.contains("[REDACTED]"),
+                    "expected redacted marker in bridge error: {msg}"
+                );
+            }
+            other => panic!("expected Protocol error, got {other:?}"),
         }
     }
 }

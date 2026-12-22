@@ -256,8 +256,6 @@ describe("UpdateStatusDialogBody phases and safe-exit handoff", () => {
         activeCheckpointRestores: [],
         activeTerminals: [],
         activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
       },
     };
     const confirmHtml = await renderInLocale(

@@ -3,11 +3,13 @@
 
 use std::path::Path;
 
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
+
 use crate::{
     RuntimeError,
     pull_requests::{
         GIT_PUSH_PREVIEW_MAX_COMMITS, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
-        PullRequestForgeKind, parse_remote_repository, redact_remote_url_credentials,
+        PullRequestForgeKind, parse_remote_repository,
     },
 };
 
@@ -266,7 +268,7 @@ pub(crate) fn resolve_push_plan(
     let raw_remote_url = read_remote_url(cli, repo_root, &remote_name, true)
         .or_else(|| raw_fetch_url.clone())
         .unwrap_or_default();
-    let redacted_remote_url = redact_remote_url_credentials(&raw_remote_url);
+    let redacted_remote_url = redact_url(&raw_remote_url, UrlRedactionPolicy::GitRemote);
     let forge_kind = parse_remote_repository(&raw_remote_url)
         .or_else(|| raw_fetch_url.as_deref().and_then(parse_remote_repository))
         .map(|repo| repo.forge_kind)

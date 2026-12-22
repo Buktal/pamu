@@ -1,12 +1,13 @@
 //! Thread organization persistence (rename with title lock, pin/unpin, archive/restore,
 //! and transactional hard delete with bounded `PRAGMA incremental_vacuum` page reclamation).
 
+use pamu_provider_api::PermissionMode;
 use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{ArchivedThreadSort, ArchivedThreadsQuery, PermissionMode, Thread},
+    model::{ArchivedThreadSort, ArchivedThreadsQuery, Thread},
 };
 
 use super::{

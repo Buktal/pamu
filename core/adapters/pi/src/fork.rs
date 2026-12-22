@@ -12,10 +12,11 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use pamu_adapter_support::{process, session::NdjsonChannel, stdio::JsonProcess};
+use pamu_adapter_support::{session::NdjsonChannel, stdio::JsonProcess};
+use pamu_platform::process;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, PermissionMode,
-    ProviderSettings,
+    ResolvedProviderLaunch,
 };
 
 use crate::{
@@ -29,8 +30,8 @@ use crate::{
 const PI_FORK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Returns a deterministic native session store identity key for a Pi instance.
-pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
-    let custom_dir = settings
+pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
+    let custom_dir = launch
         .runtime
         .environment
         .iter()
@@ -49,7 +50,7 @@ pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
 /// `pi --mode rpc` `get_entries` + `fork(entryId)` sequence, ensuring zero mutation to the source.
 pub(crate) async fn run_fork_native_session(
     request: ForkNativeSessionRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
     let source_raw = request.source_native_session.trim();
     if source_raw.is_empty() {
@@ -66,8 +67,8 @@ pub(crate) async fn run_fork_native_session(
     }
 
     let launch_args =
-        resolve_settings_launch_args(&settings).map_err(NativeSessionOpError::Protocol)?;
-    let cli_path = locate(&settings).map_err(|err| NativeSessionOpError::Io(err.message))?;
+        resolve_settings_launch_args(&launch.spec).map_err(NativeSessionOpError::Protocol)?;
+    let cli_path = locate(&launch.spec).map_err(|err| NativeSessionOpError::Io(err.message))?;
     let extension = materialize_extension().map_err(NativeSessionOpError::Io)?;
 
     // Copy the source session file to an independent sibling path first so the original is never mutated.
@@ -86,7 +87,7 @@ pub(crate) async fn run_fork_native_session(
         &copied_path,
         target_workspace,
         &request,
-        &settings,
+        &launch,
     )
     .await;
 
@@ -114,7 +115,7 @@ pub(crate) async fn run_fork_native_session(
                 .map_err(|_| NativeSessionOpError::Io("Pi 分叉会话路径无法用 UTF-8 表示".into()))?;
             Ok(ForkNativeSessionResult {
                 native_session,
-                continuation_identity: Some(continuation_identity(&settings)),
+                continuation_identity: Some(continuation_identity(&launch)),
                 title: request.title,
             })
         }
@@ -133,7 +134,7 @@ async fn execute_pi_fork_rpc(
     copied_path: &Path,
     target_workspace: &Path,
     request: &ForkNativeSessionRequest,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<PathBuf, NativeSessionOpError> {
     let mut command = process::cli_command(cli_path).map_err(NativeSessionOpError::Io)?;
     command
@@ -151,15 +152,17 @@ async fn execute_pi_fork_rpc(
         .arg("--extension")
         .arg(extension)
         .current_dir(target_workspace);
-    apply_instance_environment(&mut command, settings);
+    apply_instance_environment(&mut command, launch);
     let canonical_workspace =
         dunce::canonicalize(target_workspace).unwrap_or_else(|_| target_workspace.to_path_buf());
     command
         .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
         .env(WORKSPACE_ROOT_ENV, canonical_workspace);
 
-    let mut channel =
-        NdjsonChannel::new(JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?);
+    let mut channel = NdjsonChannel::new(
+        JsonProcess::spawn_with_secrets(command, launch.runtime.secret_values.clone())
+            .map_err(NativeSessionOpError::Io)?,
+    );
 
     let result = timeout(PI_FORK_TIMEOUT, async {
         let entry_id = resolve_pi_entry_id(&mut channel, request).await?;

@@ -7,13 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pamu_platform::fs_atomic::rename_with_retry;
 use rusqlite::{Connection, OpenFlags};
 use uuid::Uuid;
 
-use crate::{
-    error::StorageError,
-    support::{fs_atomic::rename_with_retry, now_epoch_millis},
-};
+use crate::{error::StorageError, support::now_epoch_millis};
 
 use super::{
     backup::{

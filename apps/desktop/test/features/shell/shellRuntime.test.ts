@@ -203,8 +203,6 @@ describe("declarative feature modal scopes & subscribeHostMenuActions", () => {
       activeCheckpointRestores: [],
       activeTerminals: [],
       activeLocalGitWrites: [],
-      activeMcpToolCalls: [],
-      activeMcpServers: 0,
     });
     expect(isBlockingModalOpen()).toBe(true);
     useLifecycleStore.setState({ exitPrompt: null });
@@ -277,8 +275,6 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       activeCheckpointRestores: [],
       activeTerminals: [],
       activeLocalGitWrites: [],
-      activeMcpToolCalls: [],
-      activeMcpServers: 0,
     });
     expect(useLifecycleStore.getState().exitPrompt).not.toBeNull();
 
@@ -298,8 +294,6 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       activeCheckpointRestores: [],
       activeTerminals: [],
       activeLocalGitWrites: [],
-      activeMcpToolCalls: [],
-      activeMcpServers: 0,
     });
     settlingChannel.emit(undefined);
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();

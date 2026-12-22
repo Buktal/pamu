@@ -173,7 +173,6 @@ describe("+ quick action menu and unified ComposerToolbar", () => {
       forkedFromThreadId: null,
       forkedFromTurnId: null,
       forkedFromTurnOrdinal: null,
-      importedFromNative: false,
       importSourceProvider: null,
       importHistoryTruncated: false,
       importedAt: null,

@@ -22,18 +22,17 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, ForkPolicy, RuntimeOptions, RuntimeServices,
-    RuntimeServicesOptions, StaticManagedWorktreeRoots,
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnItem, TurnStatus,
-    },
+    AgentRuntime, CommandFailureCode, ForkPolicy, RuntimeOptions, RuntimeServicesOptions,
+    StaticManagedWorktreeRoots,
+    model::{CreateThread, TurnItem},
     session_ops::{ForkThreadRequest, ForkThreadTarget},
 };
 use pamu_provider_api::{
-    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderAdapter,
-    ProviderCommand, ProviderEvent, ProviderFuture, ProviderInstanceResolver, ProviderSession,
-    ResolvedProviderInstance, SessionContext, TurnInput,
+    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, PermissionMode,
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance, SessionContext,
+    TurnInput, TurnStatus,
 };
 use rusqlite::params;
 use tokio::sync::{mpsc, oneshot};
@@ -49,7 +48,7 @@ fn make_create_thread(
 ) -> CreateThread {
     CreateThread {
         workspace,
-        provider: ProviderSettings::new(provider),
+        provider: ProviderLaunchSpec::new(provider),
         instance_id: instance_id.map(str::to_string),
         worktree_path: None,
         worktree_branch: None,
@@ -161,7 +160,10 @@ impl ProviderAdapter for MockForkAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -174,11 +176,17 @@ impl ProviderAdapter for MockForkAdapter {
         })
     }
 
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
+    fn continuation_identity(
+        &self,
+        settings: &pamu_provider_api::ResolvedProviderLaunch,
+    ) -> Option<String> {
         Some(format!("{}:{}", self.id, settings.effective_instance_id()))
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let id = self.id;
         let seen_turn_sessions = Arc::clone(&self.seen_turn_sessions);
         let hold_next_turn = Arc::clone(&self.hold_next_turn);
@@ -251,7 +259,7 @@ impl ProviderAdapter for MockForkAdapter {
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         let id = self.id;
         let behavior = self.behavior.lock().unwrap().clone();
@@ -303,15 +311,15 @@ impl DynamicInstanceResolver {
 
     /// Registers or updates a provider instance entry.
     fn insert(&self, instance_id: &str, provider: &str, enabled: bool) {
-        let mut settings = ProviderSettings::new(provider);
+        let mut settings = ProviderLaunchSpec::new(provider);
         settings.instance_id = Some(instance_id.to_string());
         let resolved = ResolvedProviderInstance {
             instance_id: instance_id.to_string(),
             display_name: format!("{provider} ({instance_id})"),
             accent_color: None,
             enabled,
-            sanitized_settings: settings.clone(),
-            runtime_settings: settings,
+            sanitized_spec: settings.clone(),
+            runtime_launch: pamu_provider_api::ResolvedProviderLaunch::from_spec(settings),
         };
         self.instances
             .write()
@@ -326,13 +334,20 @@ impl DynamicInstanceResolver {
 }
 
 impl ProviderInstanceResolver for DynamicInstanceResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
         self.instances
             .read()
             .unwrap()
             .get(instance_id)
             .cloned()
-            .ok_or_else(|| format!("instance {instance_id} missing"))
+            .ok_or_else(|| {
+                pamu_provider_api::InstanceResolveError::NotFound(format!(
+                    "instance {instance_id} missing"
+                ))
+            })
     }
 
     fn exists(&self, instance_id: &str) -> bool {
@@ -369,10 +384,11 @@ async fn fork_creates_isolated_native_session_preserves_disk_bytes_and_handles_t
     fs::write(&untouched_file, &original_bytes).unwrap();
 
     let adapter = Arc::new(MockForkAdapter::new("mock-fork", true, true));
-    let runtime = AgentRuntime::open(
-        &temp.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let source = runtime
@@ -504,13 +520,14 @@ async fn fork_blocks_active_turns_and_enforces_honest_capabilities() {
     let gated_adapter = Arc::new(gated_adapter);
     let no_fork_adapter = Arc::new(MockForkAdapter::new("no-fork", false, false));
 
-    let runtime = AgentRuntime::open(
-        &temp.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("agent.sqlite3"),
         [
             Arc::clone(&gated_adapter) as Arc<dyn ProviderAdapter>,
             Arc::clone(&no_fork_adapter) as Arc<dyn ProviderAdapter>,
         ],
     )
+    .build()
     .unwrap();
 
     // Provider without `fork_session` is rejected honestly.
@@ -610,14 +627,15 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
     let thread_id;
     let alpha_turn_id;
     {
-        let runtime = AgentRuntime::open_with_resolver(
+        let runtime = pamu_agent_runtime::RuntimeBuilder::new(
             &db_path,
             [
                 Arc::clone(&alpha) as Arc<dyn ProviderAdapter>,
                 Arc::clone(&beta) as Arc<dyn ProviderAdapter>,
             ],
-            Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>,
         )
+        .instance_resolver(Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>)
+        .build()
         .unwrap();
         let thread = runtime
             .create_thread(make_create_thread(
@@ -659,14 +677,15 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
         .unwrap();
     }
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             Arc::clone(&alpha) as Arc<dyn ProviderAdapter>,
             Arc::clone(&beta) as Arc<dyn ProviderAdapter>,
         ],
-        Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>,
     )
+    .instance_resolver(Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>)
+    .build()
     .unwrap();
 
     // Historical `inst-alpha` turn no longer has an active binding after switching to `inst-beta`.
@@ -748,17 +767,16 @@ async fn fork_in_new_worktree_succeeds_and_atomically_rolls_back_on_timeout_and_
         },
         ..RuntimeServicesOptions::default()
     };
-    let services = RuntimeServices::open_with_options(
-        &temp.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
-        services_opts,
     )
+    .services_options(services_opts)
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(Some(
+        worktrees_root.clone(),
+    ))))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(Some(
-            worktrees_root.clone(),
-        ))));
 
     let source = services
         .runtime
@@ -875,7 +893,10 @@ async fn fork_clones_claimed_attachments_surviving_source_thread_deletion() {
     fs::create_dir_all(&workspace).unwrap();
 
     let adapter = Arc::new(MockForkAdapter::new("att-fork", true, true));
-    let services = RuntimeServices::open(&db_path, [adapter as Arc<dyn ProviderAdapter>]).unwrap();
+    let services =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build_services()
+            .unwrap();
 
     let source = services
         .runtime
@@ -991,14 +1012,15 @@ async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_
     let thread_id;
     let alpha_turn_1;
     {
-        let runtime = AgentRuntime::open_with_resolver(
+        let runtime = pamu_agent_runtime::RuntimeBuilder::new(
             &db_path,
             [
                 Arc::clone(&alpha) as Arc<dyn ProviderAdapter>,
                 Arc::clone(&beta) as Arc<dyn ProviderAdapter>,
             ],
-            Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>,
         )
+        .instance_resolver(Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>)
+        .build()
         .unwrap();
         let thread = runtime
             .create_thread(make_create_thread(
@@ -1084,14 +1106,15 @@ async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_
         }
     }
 
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             Arc::clone(&alpha) as Arc<dyn ProviderAdapter>,
             Arc::clone(&beta) as Arc<dyn ProviderAdapter>,
         ],
-        Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>,
     )
+    .instance_resolver(Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>)
+    .build()
     .unwrap();
 
     // Turn 1 belongs to the broken pre-switch `inst-alpha` segment before `beta_turn_2`.

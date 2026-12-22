@@ -13,11 +13,9 @@ use std::{
 use pamu_adapters::{
     CodexAuthFileFingerprint, fingerprint_codex_auth_file, resolve_codex_auth_file_path,
 };
+use pamu_agent_runtime::AgentRuntime;
 pub use pamu_agent_runtime::host_contracts::ProviderAuthChangedEvent as ProviderAuthChangedPayload;
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{ProviderDriverKind, ProviderSettings},
-};
+use pamu_provider_api::{ProviderDriverKind, ProviderLaunchSpec};
 use tauri::AppHandle;
 use tauri_specta::Event;
 use tokio::sync::watch;
@@ -75,13 +73,18 @@ fn collect_codex_targets(settings: &SettingsStore) -> Vec<(String, PathBuf)> {
         .into_values()
         .filter(|inst| inst.enabled && inst.driver == ProviderDriverKind::Codex)
         .filter_map(|inst| {
-            let provider_settings = ProviderSettings {
+            let launch_spec = ProviderLaunchSpec {
                 provider: "codex".into(),
                 instance_id: Some(inst.id.clone()),
                 driver_config: Some(inst.config),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             };
-            let auth_path = resolve_codex_auth_file_path(&provider_settings)?;
+            let env_pairs: Vec<(String, String)> = inst
+                .environment
+                .into_iter()
+                .filter_map(|entry| Some((entry.name, entry.value?)))
+                .collect();
+            let auth_path = resolve_codex_auth_file_path(&launch_spec, &env_pairs)?;
             Some((inst.id, auth_path))
         })
         .collect()

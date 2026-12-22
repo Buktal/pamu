@@ -58,7 +58,6 @@ function makeArchivedThread(
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
-    importedFromNative: false,
     importSourceProvider: null,
     importHistoryTruncated: false,
     importedAt: null,

@@ -8,8 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pamu_adapter_support::process;
 use pamu_agent_runtime::host_contracts::BuiltinDriver;
+use pamu_platform::process;
 
 use super::guidance::TargetPlatform;
 
@@ -99,7 +99,7 @@ fn standard_user_bin_dirs(
     platform: TargetPlatform,
 ) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(home) = process::user_home_dir() {
+    if let Some(home) = pamu_platform::paths::user_home_dir() {
         dirs.push(home.join(".local").join("bin"));
         if builtin == Some(BuiltinDriver::Claude) {
             dirs.push(home.join(".claude").join("local"));

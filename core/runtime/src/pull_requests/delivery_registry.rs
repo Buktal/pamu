@@ -21,12 +21,6 @@ use super::types::{ActiveGitDeliverySummary, GitDeliveryKind};
 /// Maximum wait during runtime shutdown for cancelled remote deliveries to unwind cleanly.
 const DELIVERY_SHUTDOWN_DRAIN_BUDGET: Duration = Duration::from_secs(3);
 
-/// Runtime-internal provider supplying active remote Git delivery summaries to `AgentRuntime::exit_summary`.
-pub(crate) trait GitDeliveryExitSummaryProvider: Send + Sync {
-    /// Returns deterministic summaries of all currently active remote push or PR creation operations.
-    fn active_git_deliveries(&self) -> Vec<ActiveGitDeliverySummary>;
-}
-
 /// Metadata registered while one remote Git push or pull-request creation is in flight.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActiveGitDeliveryEntry {

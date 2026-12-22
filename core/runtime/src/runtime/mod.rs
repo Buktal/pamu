@@ -1,70 +1,65 @@
-//! Top-level `AgentRuntime` assembly, configuration options, startup initialization,
+//! Top-level `AgentRuntime` assembly, configuration options, coordinator accessors,
 //! shared internal helpers, and submodule re-exports.
 
 mod activity;
+mod builder;
 mod catalog;
 mod commands;
 mod compaction;
 mod connection;
 mod dispatch;
-mod fork;
 mod hooks;
-mod import;
 mod lifecycle;
 mod resolver;
 mod services;
 mod session_ops;
-mod state;
+pub(crate) mod state;
 mod thread_ops;
 mod worktree_ops;
 mod write_lease;
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock},
+    sync::Arc,
     time::Duration,
 };
 
 use pamu_provider_api::{
-    DefaultExternalMcpResolver, ExternalMcpResolver, ProviderAdapter, ProviderInstanceResolver,
+    CreateExternalMcpServerInput, ExternalMcpResolver, ProviderAdapter, ProviderDescription,
+    ProviderLaunchSpec, ResolvedProviderLaunch,
 };
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::broadcast;
+use uuid::Uuid;
 
 use crate::{
-    RuntimeError,
-    attachments::{AttachmentManager, PERIODIC_SWEEP_INTERVAL, STAGED_FILE_TTL, STAGED_PART_TTL},
-    model::{
-        ProviderDescription, ProviderSettings, ReconciledTurn, Thread, ThreadEvent, ThreadSnapshot,
+    ExecutionRoot, RuntimeError,
+    extensions::{
+        ExtensionsCoordinator, ExternalMcpRouter, GetWorkspaceExtensionsRequest,
+        GrantWorkspaceExtensionTrustRequest, ImportNativeMcpServerRequest, McpProbeResult,
+        PreparedSessionMcps, ProbeExternalMcpRequest, RevokeWorkspaceExtensionTrustRequest,
+        SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
+        WorkspaceExtensionTrustRecord, WorkspaceExtensionsSnapshot,
     },
-    storage::{HistoryPagePolicy, SearchPolicy, StoreHandle},
+    model::{ReconciledTurn, Thread, ThreadEvent, ThreadSnapshot},
+    storage::{HistoryPagePolicy, NewUsageRecordInput, SearchPolicy, UsageRollupOutcome},
     turn::live::StreamingConfig,
-    usage::{PricingCatalogService, UsagePolicy},
+    usage::{
+        PricingSyncStatus, RuntimeQuotaUpdatedEvent, RuntimeStatusSnapshot, ThreadUsageSummary,
+        UsageCoordinator, UsageDashboardQuery, UsageDashboardSnapshot, UsagePolicy,
+        UsageResetResult,
+    },
 };
 
-pub use self::catalog::{
-    CatalogCachePolicy, DEFAULT_CATALOG_TTL, MAX_CATALOG_WORKSPACES_PER_PROVIDER,
-};
+pub use self::builder::RuntimeBuilder;
+pub use self::catalog::{CatalogCachePolicy, MAX_CATALOG_PROVIDER_BUCKETS};
 pub use self::compaction::{CompactionPolicy, MAX_POST_COMPACTION_TURNS_PER_THREAD};
 pub use self::connection::INTERRUPT_DEADLINE;
-pub use self::fork::ForkPolicy;
-pub(crate) use self::fork::ForkWorktreeDestination;
-pub(crate) use self::hooks::{
-    CheckpointExitSummaryProvider, CheckpointHookFuture, CheckpointLifecycleHook,
-};
-pub use self::import::ImportPolicy;
+pub(crate) use self::hooks::{CheckpointHookFuture, CheckpointLifecycleHook};
 pub use self::resolver::DefaultProviderInstanceResolver;
 pub use self::services::{RuntimeServices, RuntimeServicesOptions};
-pub use self::state::MAX_CONNECTION_NOTICES;
-use self::{
-    catalog::ProviderCatalogCache,
-    compaction::CompactionRegistry,
-    connection::ProbePreemptionCoordinator,
-    hooks::LifecycleHooks,
-    resolver::{HostInstanceResolver, RuntimeInstanceResolver},
-    state::{RuntimeInner, State},
-    write_lease::WriteLeaseRegistry,
-};
+pub(crate) use self::session_ops::ForkWorktreeDestination;
+pub use self::session_ops::{ForkPolicy, ImportPolicy};
+use self::state::RuntimeInner;
 
 /// Per-thread broadcast buffer upper bound for live subscribers.
 /// Slow subscribers that lag beyond this limit must re-fetch a sequenced snapshot.
@@ -83,7 +78,7 @@ pub struct ShutdownOutcome {
 /// Configurable conversation-core policies injected when opening `AgentRuntime`.
 /// Production hosts use `Default`; tests configure tighter limits
 /// through the same public seam without touching internal state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RuntimeOptions {
     pub streaming: StreamingConfig,
     pub history_page: HistoryPagePolicy,
@@ -93,22 +88,6 @@ pub struct RuntimeOptions {
     pub fork: ForkPolicy,
     pub import: ImportPolicy,
     pub usage: UsagePolicy,
-}
-
-impl Default for RuntimeOptions {
-    /// Builds production runtime policies.
-    fn default() -> Self {
-        Self {
-            streaming: StreamingConfig::default(),
-            history_page: HistoryPagePolicy::default(),
-            search: SearchPolicy::default(),
-            catalog: CatalogCachePolicy::default(),
-            compaction: CompactionPolicy::default(),
-            fork: ForkPolicy::default(),
-            import: ImportPolicy::default(),
-            usage: UsagePolicy::default(),
-        }
-    }
 }
 
 /// Primary host-independent runtime handle shared across Tauri IPC and integration tests.
@@ -123,252 +102,26 @@ pub struct ThreadSubscription {
     pub events: broadcast::Receiver<ThreadEvent>,
 }
 
-/// Runs a non-fatal local usage rollup and pruning pass on startup to enforce retention bounds.
-fn run_startup_usage_rollup(
-    store: &StoreHandle,
-    usage: UsagePolicy,
-    pricing: &dyn crate::usage::PricingResolver,
-) {
-    let _ = store.with_writer_sync(|store| {
-        let _ = store.rollup_and_prune_usage(crate::support::now_epoch_millis(), usage, pricing);
-        Ok(())
-    });
-}
-
-/// Constructs the initial mutex-guarded `State` for a newly opened runtime instance.
-fn build_initial_runtime_state(
-    weak_inner: std::sync::Weak<RuntimeInner>,
-    store: StoreHandle,
-    attachments: AttachmentManager,
-    options: RuntimeOptions,
-) -> Mutex<State> {
-    Mutex::new(State {
-        weak_inner,
-        store,
-        attachments,
-        history_page: options.history_page,
-        connections: HashMap::new(),
-        live_turns: HashMap::new(),
-        live_turn_timers: HashMap::new(),
-        write_leases: WriteLeaseRegistry::default(),
-        compactions: CompactionRegistry::default(),
-        pending_handoffs: HashMap::new(),
-        in_flight_handoffs: HashMap::new(),
-        confirmed_handoff_ids: lru::LruCache::new(
-            std::num::NonZeroUsize::new(128).expect("confirmed handoff cache cap must be non-zero"),
-        ),
-        catalog_cache: ProviderCatalogCache::new(options.catalog),
-        extensions_discovery_cache: lru::LruCache::new(
-            std::num::NonZeroUsize::new(
-                commands::extensions::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES,
-            )
-            .expect("extensions discovery cache cap must be non-zero"),
-        ),
-        thread_seqs: HashMap::new(),
-        subscriptions: HashMap::new(),
-        deleting_threads: HashSet::new(),
-        shutting_down: false,
-    })
-}
-
-/// Spawns background attachment sweeps, idle connection reclamation, usage rollups, and pricing refresh.
-fn spawn_periodic_maintenance_task(inner: &Arc<RuntimeInner>) {
-    let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
-    let weak = Arc::downgrade(inner);
-    handle.spawn(async move {
-        let mut ticker = tokio::time::interval(PERIODIC_SWEEP_INTERVAL);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        ticker.tick().await;
-        loop {
-            ticker.tick().await;
-            let Some(inner) = weak.upgrade() else {
-                break;
-            };
-            let attachments = inner.attachments.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
-            })
-            .await;
-            let runtime = AgentRuntime { inner };
-            let _ = runtime
-                .reclaim_idle_connections(std::time::Duration::from_secs(30 * 60))
-                .await;
-            let _ = runtime
-                .run_usage_rollup_now(crate::support::now_epoch_millis())
-                .await;
-            if runtime
-                .inner
-                .pricing_auto_refresh
-                .load(std::sync::atomic::Ordering::Relaxed)
-            {
-                let _ = runtime.sync_model_pricing_mode(false).await;
-            }
-        }
-    });
-}
-
 impl AgentRuntime {
-    /// Opens the session store, registers providers, and initializes the runtime with default options.
-    pub fn open(
-        database_path: &Path,
-        providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-    ) -> Result<Self, RuntimeError> {
-        Self::open_with_options(database_path, providers, RuntimeOptions::default())
+    /// Returns the sibling `UsageCoordinator` owning usage dashboards, pricing, status, and quotas.
+    pub fn usage(&self) -> &Arc<UsageCoordinator> {
+        &self.inner.usage
     }
 
-    /// Opens the runtime with an explicit host `ProviderInstanceResolver` and default options.
-    pub fn open_with_resolver(
-        database_path: &Path,
-        providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-        instance_resolver: Arc<dyn ProviderInstanceResolver>,
-    ) -> Result<Self, RuntimeError> {
-        Self::open_with_options_and_resolver(
-            database_path,
-            providers,
-            RuntimeOptions::default(),
-            instance_resolver,
-        )
-    }
-
-    /// Opens the runtime with explicit streaming, pagination, and search policies
-    /// using `DefaultProviderInstanceResolver`.
-    pub fn open_with_options(
-        database_path: &Path,
-        providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-        options: RuntimeOptions,
-    ) -> Result<Self, RuntimeError> {
-        let providers = collect_provider_map(providers);
-        let default_resolver: Arc<dyn RuntimeInstanceResolver> =
-            Arc::new(DefaultProviderInstanceResolver::from_providers(&providers));
-        Self::open_with_runtime_resolver(database_path, providers, options, default_resolver)
-    }
-
-    /// Opens the runtime with explicit policies and a host `ProviderInstanceResolver`.
-    pub fn open_with_options_and_resolver(
-        database_path: &Path,
-        providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-        options: RuntimeOptions,
-        instance_resolver: Arc<dyn ProviderInstanceResolver>,
-    ) -> Result<Self, RuntimeError> {
-        let providers = collect_provider_map(providers);
-        let host_resolver: Arc<dyn RuntimeInstanceResolver> =
-            Arc::new(HostInstanceResolver::new(instance_resolver));
-        Self::open_with_runtime_resolver(database_path, providers, options, host_resolver)
-    }
-
-    /// Initializes the session store with the current baseline, attachment sweeper, and `RuntimeInner`.
-    fn open_with_runtime_resolver(
-        database_path: &Path,
-        providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
-        options: RuntimeOptions,
-        instance_resolver: Arc<dyn RuntimeInstanceResolver>,
-    ) -> Result<Self, RuntimeError> {
-        let (store, reconciled_turns) = StoreHandle::open(database_path)?;
-        let attachments = AttachmentManager::for_database(database_path);
-        // Perform a non-fatal startup sweep of expired `.part` (>1h) and unclaimed staged (>24h) files.
-        let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
-        let data_dir = database_path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let pricing_service = Arc::new(PricingCatalogService::in_data_dir(data_dir));
-        let initial_pricing_status = pricing_service.status();
-        let initial_pricing_resolver: Arc<dyn crate::usage::PricingResolver> =
-            pricing_service.clone();
-        let quota_cache_path = (database_path != Path::new(":memory:")).then(|| {
-            data_dir
-                .join("cache")
-                .join(commands::usage::QUOTA_WINDOWS_CACHE_FILENAME)
-        });
-        let initial_quota_windows = quota_cache_path
-            .as_deref()
-            .map(commands::usage::load_persisted_quota_windows)
-            .unwrap_or_default();
-        let (quota_events_tx, _) = tokio::sync::broadcast::channel(32);
-        let (thread_activity_tx, _) =
-            tokio::sync::broadcast::channel(activity::THREAD_ACTIVITY_EVENT_CAPACITY);
-        // Run a non-fatal local rollup & pruning pass on startup to enforce the 90d / 200k-row bound.
-        run_startup_usage_rollup(&store, options.usage, initial_pricing_resolver.as_ref());
-        let default_worktree_roots: Arc<dyn crate::workspace::ManagedWorktreeRootsProvider> =
-            Arc::new(crate::workspace::StaticManagedWorktreeRoots::new(
-                database_path
-                    .parent()
-                    .filter(|parent| !parent.as_os_str().is_empty())
-                    .map(crate::workspace::default_worktrees_directory),
-            ));
-        let default_external_mcp_resolver: Arc<dyn ExternalMcpResolver> =
-            Arc::new(DefaultExternalMcpResolver);
-        let external_mcp_router =
-            crate::extensions::ExternalMcpRouter::new(Arc::clone(&default_external_mcp_resolver));
-        let exit_provider: Arc<dyn crate::extensions::ExternalMcpExitSummaryProvider> =
-            external_mcp_router.clone();
-        let tokio_handle = std::sync::OnceLock::new();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let _ = tokio_handle.set(handle);
-        }
-        let inner = Arc::new_cyclic(|weak_inner| RuntimeInner {
-            tokio_handle,
-            providers,
-            instance_resolver,
-            external_mcp_resolver: StdRwLock::new(default_external_mcp_resolver),
-            external_mcp_router,
-            worktree_roots_provider: StdRwLock::new(default_worktree_roots),
-            worktree_removal_gate: StdRwLock::new(Arc::new(
-                crate::worktrees::WorktreeRemovalGate::default(),
-            )),
-            worktree_exit_provider: StdRwLock::new(None),
-            checkpoint_exit_provider: StdRwLock::new(None),
-            git_delivery_exit_provider: StdRwLock::new(None),
-            local_git_write_exit_provider: StdRwLock::new(None),
-            terminal_exit_provider: StdRwLock::new(None),
-            external_mcp_exit_provider: StdRwLock::new(Some(exit_provider)),
-            checkpoint_hook: StdRwLock::new(None),
-            reconciled_turns,
-            streaming: options.streaming,
-            compaction: options.compaction,
-            fork: options.fork,
-            import: options.import,
-            usage_policy: options.usage,
-            pricing_service: StdRwLock::new(pricing_service),
-            pricing_resolver: StdRwLock::new(initial_pricing_resolver),
-            pricing_auto_refresh: std::sync::atomic::AtomicBool::new(true),
-            pricing_status: StdRwLock::new(initial_pricing_status),
-            usage_rollup_in_flight: std::sync::atomic::AtomicBool::new(false),
-            instance_probes: StdRwLock::new(HashMap::new()),
-            instance_failures: StdRwLock::new(HashMap::new()),
-            instance_quota_windows: StdRwLock::new(initial_quota_windows),
-            quota_cache_path,
-            quota_disk_write_lock: Arc::new(StdMutex::new(())),
-            quota_cache_dirty: std::sync::atomic::AtomicBool::new(false),
-            quota_persist_scheduled: std::sync::atomic::AtomicBool::new(false),
-            quota_push_throttle: StdMutex::new(HashMap::new()),
-            quota_events_tx,
-            thread_activity_tx,
-            store: store.clone(),
-            history_page: options.history_page,
-            search: options.search,
-            attachments: attachments.clone(),
-            probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
-            lifecycle_hooks: StdMutex::new(LifecycleHooks::default()),
-            state: build_initial_runtime_state(weak_inner.clone(), store, attachments, options),
-        });
-        spawn_periodic_maintenance_task(&inner);
-        Ok(Self { inner })
+    /// Returns the sibling `ExtensionsCoordinator` owning rules/skills discovery, trust, and MCP routing.
+    pub fn extensions(&self) -> &Arc<ExtensionsCoordinator> {
+        &self.inner.extensions
     }
 
     /// Subscribes to throttled live provider quota-window updates emitted when passive or refreshed quotas change.
-    pub fn subscribe_quota_updates(
-        &self,
-    ) -> tokio::sync::broadcast::Receiver<crate::usage::RuntimeQuotaUpdatedEvent> {
-        self.inner.quota_events_tx.subscribe()
+    pub fn subscribe_quota_updates(&self) -> broadcast::Receiver<RuntimeQuotaUpdatedEvent> {
+        self.inner.usage.subscribe_quota_updates()
     }
 
     /// Subscribes to non-sensitive lightweight thread activity transitions across all workspaces.
     pub fn subscribe_thread_activity(
         &self,
-    ) -> tokio::sync::broadcast::Receiver<crate::host_contracts::ThreadActivityEvent> {
+    ) -> broadcast::Receiver<crate::host_contracts::ThreadActivityEvent> {
         self.inner.thread_activity_tx.subscribe()
     }
 
@@ -386,123 +139,300 @@ impl AgentRuntime {
             .collect()
     }
 
-    /// Hydrates runtime secrets and `data_dir` via `instance_resolver` whenever an instance ID is present.
-    pub(in crate::runtime) fn hydrate_settings_if_resolved(
-        &self,
-        settings: ProviderSettings,
-    ) -> Result<ProviderSettings, RuntimeError> {
-        self.inner.instance_resolver.hydrate_settings(settings)
+    /// Returns the coordinator-owned unified external MCP router handle.
+    pub fn external_mcp_router(&self) -> Arc<ExternalMcpRouter> {
+        self.inner.extensions.external_mcp_router()
     }
 
-    /// Installs a host-injected `ExternalMcpResolver` supplying user external MCP configs and on-demand secret hydration.
-    pub fn set_external_mcp_resolver(&self, resolver: Arc<dyn ExternalMcpResolver>) {
-        self.inner
-            .external_mcp_router
-            .set_resolver(Arc::clone(&resolver));
-        *self
-            .inner
-            .external_mcp_resolver
-            .write()
-            .expect("lock poisoned") = resolver;
-    }
-
-    /// Returns the runtime-owned unified external MCP router handle.
-    pub fn external_mcp_router(&self) -> Arc<crate::extensions::ExternalMcpRouter> {
-        Arc::clone(&self.inner.external_mcp_router)
+    /// Returns the active `ExternalMcpResolver` bound to this runtime.
+    pub fn external_mcp_resolver(&self) -> Arc<dyn ExternalMcpResolver> {
+        self.inner.extensions.external_mcp_resolver()
     }
 
     /// Notifies the external MCP router that a user-level server was disabled, updated, or deleted.
     pub async fn notify_user_external_mcp_changed(&self, server_id: &str) {
         self.inner
-            .external_mcp_router
-            .disable_server(None, server_id)
+            .extensions
+            .notify_user_external_mcp_changed(server_id)
             .await;
-    }
-
-    /// Returns the active `ExternalMcpResolver` bound to this runtime.
-    pub fn external_mcp_resolver(&self) -> Arc<dyn ExternalMcpResolver> {
-        self.inner
-            .external_mcp_resolver
-            .read()
-            .expect("lock poisoned")
-            .clone()
-    }
-
-    /// Installs the weak provider reporting live upstream external MCP server count to `exit_summary()`.
-    pub fn set_external_mcp_exit_provider(
-        &self,
-        provider: Arc<dyn crate::extensions::ExternalMcpExitSummaryProvider>,
-    ) {
-        *self
-            .inner
-            .external_mcp_exit_provider
-            .write()
-            .expect("lock poisoned") = Some(provider);
-    }
-
-    /// Installs a dynamic provider supplying the current deduplicated managed worktree root directories.
-    pub fn set_worktree_roots_provider(
-        &self,
-        provider: Arc<dyn crate::workspace::ManagedWorktreeRootsProvider>,
-    ) {
-        *self
-            .inner
-            .worktree_roots_provider
-            .write()
-            .expect("lock poisoned") = provider;
     }
 
     /// Returns the currently recognized managed worktree root directories from the active provider.
     pub fn managed_worktree_roots(&self) -> Vec<PathBuf> {
-        self.inner
-            .worktree_roots_provider
-            .read()
-            .expect("lock poisoned")
-            .managed_worktree_roots()
+        self.inner.worktree_roots_provider.managed_worktree_roots()
     }
 
     /// Returns the active root directory where newly created managed worktrees should be placed.
     pub fn active_worktree_root(&self) -> Option<PathBuf> {
-        self.inner
-            .worktree_roots_provider
-            .read()
-            .expect("lock poisoned")
-            .active_worktree_root()
+        self.inner.worktree_roots_provider.active_worktree_root()
     }
 
-    /// Installs the shared synchronous worktree removal gate coordinating turn/thread startups with removal.
-    pub(crate) fn set_worktree_removal_gate(
+    /// Idempotently persists one normalized Pamu turn usage record into `usage_records`.
+    pub async fn record_usage(&self, input: NewUsageRecordInput) -> Result<bool, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        self.inner.usage.record_usage(input).await
+    }
+
+    /// Queries the reconciled Settings Usage Stats dashboard with cooldown-gated background pricing sync.
+    pub async fn get_usage_dashboard(
         &self,
-        gate: Arc<crate::worktrees::WorktreeRemovalGate>,
-    ) {
-        *self
-            .inner
-            .worktree_removal_gate
-            .write()
-            .expect("lock poisoned") = gate;
+        query: UsageDashboardQuery,
+    ) -> Result<UsageDashboardSnapshot, RuntimeError> {
+        self.inner.usage.get_usage_dashboard(query).await
     }
 
-    /// Returns a cloned handle to the active synchronous worktree removal gate.
+    /// Queries the reconciled Settings Usage Stats dashboard anchored to an explicit `now_ms` clock.
+    pub async fn get_usage_dashboard_at(
+        &self,
+        query: UsageDashboardQuery,
+        now_ms: i64,
+    ) -> Result<UsageDashboardSnapshot, RuntimeError> {
+        self.inner.usage.get_usage_dashboard_at(query, now_ms).await
+    }
+
+    /// Queries cumulative token, cache-hit, and three-state cost metrics for a single visible thread.
+    pub async fn get_thread_usage_summary(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<ThreadUsageSummary, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner.usage.get_thread_usage_summary(thread_id).await
+    }
+
+    /// Builds the passive Runtime Status snapshot covering all configured provider instances.
+    pub async fn get_runtime_status(&self) -> Result<RuntimeStatusSnapshot, RuntimeError> {
+        let descriptors = self.inner.instance_resolver.list_descriptors();
+        self.inner.usage.get_runtime_status(descriptors).await
+    }
+
+    /// Explicitly clears all local usage statistics (`usage_records`, `usage_daily_rollups`).
+    pub async fn reset_usage_stats(&self) -> Result<UsageResetResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        self.inner.usage.reset_usage_stats().await
+    }
+
+    /// Runs one atomic midnight-aligned rollup-and-prune pass anchored to `now_ms`.
+    pub async fn run_usage_rollup_now(
+        &self,
+        now_ms: i64,
+    ) -> Result<UsageRollupOutcome, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        self.inner.usage.run_usage_rollup_now(now_ms).await
+    }
+
+    /// Triggers manual remote model pricing catalog sync (`force = true`).
+    pub async fn sync_model_pricing(&self) -> Result<PricingSyncStatus, RuntimeError> {
+        self.inner.usage.sync_model_pricing().await
+    }
+
+    /// Synchronizes the remote pricing catalog with optional `force` override.
+    pub async fn sync_model_pricing_mode(
+        &self,
+        force: bool,
+    ) -> Result<PricingSyncStatus, RuntimeError> {
+        self.inner.usage.sync_model_pricing_mode(force).await
+    }
+
+    /// Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers, and diagnostics.
+    pub async fn get_workspace_extensions(
+        &self,
+        request: GetWorkspaceExtensionsRequest,
+    ) -> Result<WorkspaceExtensionsSnapshot, RuntimeError> {
+        let resolved_root = match request.workspace_id {
+            Some(workspace_id) => Some(
+                self.workspace_roots()
+                    .resolve_execution_root(ExecutionRoot::new(
+                        workspace_id,
+                        request.worktree_path.clone(),
+                    ))
+                    .await?,
+            ),
+            None => None,
+        };
+        let (active_driver, is_remote_opencode, provider_settings) =
+            self.resolve_extension_driver(request.provider_instance_id.as_deref());
+        let catalog_commands = self.lookup_catalog_native_commands(
+            request.provider_instance_id.as_deref(),
+            provider_settings.as_ref(),
+            resolved_root.as_ref().map(|r| r.execution_path.as_path()),
+        );
+        self.inner
+            .extensions
+            .get_workspace_extensions(
+                request,
+                resolved_root,
+                active_driver.as_deref(),
+                is_remote_opencode,
+                &catalog_commands,
+            )
+            .await
+    }
+
+    /// Grants single or batch digest-anchored extension trust normalized to the parent workspace ID.
+    pub async fn grant_workspace_extension_trust(
+        &self,
+        request: GrantWorkspaceExtensionTrustRequest,
+    ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let parent_workspace_id = self
+            .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
+            .await?;
+        self.inner
+            .extensions
+            .grant_workspace_extension_trust(parent_workspace_id, request.items)
+            .await
+    }
+
+    /// Revokes one or all extension trust grants for the parent workspace and stops active MCP router bindings.
+    pub async fn revoke_workspace_extension_trust(
+        &self,
+        request: RevokeWorkspaceExtensionTrustRequest,
+    ) -> Result<(), RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let parent_workspace_id = self
+            .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
+            .await?;
+        self.inner
+            .extensions
+            .revoke_workspace_extension_trust(
+                parent_workspace_id,
+                request.extension_kind,
+                request.item_key,
+            )
+            .await
+    }
+
+    /// Lists all persisted trust grants normalized to the parent workspace ID.
+    pub async fn list_workspace_extension_trusts(
+        &self,
+        workspace_id: Uuid,
+        worktree_path: Option<&str>,
+    ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
+        let parent_workspace_id = self
+            .resolve_parent_workspace_id(workspace_id, worktree_path)
+            .await?;
+        self.inner
+            .extensions
+            .list_workspace_extension_trusts(parent_workspace_id)
+            .await
+    }
+
+    /// Sets a workspace-level enable/disable override normalized to the parent workspace ID.
+    pub async fn set_workspace_extension_override(
+        &self,
+        request: SetWorkspaceExtensionOverrideRequest,
+    ) -> Result<WorkspaceExtensionOverride, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let parent_workspace_id = self
+            .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
+            .await?;
+        self.inner
+            .extensions
+            .set_workspace_extension_override(
+                parent_workspace_id,
+                request.extension_kind,
+                request.item_key,
+                request.enabled,
+            )
+            .await
+    }
+
+    /// Explicitly probes an authorized and enabled external MCP server under the global concurrency cap.
+    pub async fn probe_external_mcp(
+        &self,
+        request: ProbeExternalMcpRequest,
+    ) -> Result<McpProbeResult, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let resolved_root = match request.workspace_id {
+            Some(workspace_id) => Some(
+                self.workspace_roots()
+                    .resolve_execution_root(ExecutionRoot::new(workspace_id, request.worktree_path))
+                    .await?,
+            ),
+            None => None,
+        };
+        self.inner
+            .extensions
+            .probe_external_mcp(&request.server_id, resolved_root)
+            .await
+    }
+
+    /// Resolves and sanitizes one read-only native provider MCP entry into a secret-safe create input.
+    pub async fn prepare_native_mcp_import(
+        &self,
+        request: ImportNativeMcpServerRequest,
+    ) -> Result<(CreateExternalMcpServerInput, Vec<String>), RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        self.inner
+            .extensions
+            .prepare_native_mcp_import(request)
+            .await
+    }
+
+    /// Exports a verified atomic binary snapshot of `agent.sqlite3` to `target_path`.
+    pub async fn export_database_snapshot(&self, target_path: &Path) -> Result<u64, RuntimeError> {
+        if self.inner.state.lock().await.shutting_down {
+            return Err(crate::RuntimeCoreError::ShuttingDown.into());
+        }
+        let target_path = target_path.to_path_buf();
+        self.inner
+            .store
+            .read(move |store| store.export_snapshot(&target_path))
+            .await
+    }
+
+    /// Releases OS handles to `agent.sqlite3` after shutdown for Windows-safe cold replacement.
+    pub async fn release_storage_handles(&self) -> Result<(), RuntimeError> {
+        {
+            let mut state = self.inner.state.lock().await;
+            state.shutting_down = true;
+        }
+        self.inner.store.release_handles().await
+    }
+
+    /// Validates `workspace_id` + optional `worktree_path` and normalizes to the parent workspace ID.
+    async fn resolve_parent_workspace_id(
+        &self,
+        workspace_id: Uuid,
+        worktree_path: Option<&str>,
+    ) -> Result<Uuid, RuntimeError> {
+        let resolved = self
+            .workspace_roots()
+            .resolve_execution_root(ExecutionRoot::new(
+                workspace_id,
+                worktree_path.map(str::to_string),
+            ))
+            .await?;
+        Ok(resolved.workspace_id)
+    }
+
+    /// Hydrates runtime secrets and `data_dir` via `instance_resolver` whenever an instance ID is present.
+    pub(in crate::runtime) fn hydrate_launch_if_resolved(
+        &self,
+        spec: ProviderLaunchSpec,
+    ) -> Result<ResolvedProviderLaunch, RuntimeError> {
+        self.inner.instance_resolver.hydrate_launch(spec)
+    }
+
+    /// Resolves authorized external MCP servers for native session pass-through via `ExtensionsCoordinator`.
+    pub(in crate::runtime) async fn prepare_session_mcp_servers(
+        &self,
+        record: &Thread,
+    ) -> PreparedSessionMcps {
+        self.inner
+            .extensions
+            .prepare_session_mcp_servers(record)
+            .await
+    }
+
+    /// Returns a cloned handle to the immutable synchronous worktree removal gate.
     pub(in crate::runtime) fn worktree_removal_gate(
         &self,
     ) -> Arc<crate::worktrees::WorktreeRemovalGate> {
-        self.inner
-            .worktree_removal_gate
-            .read()
-            .expect("lock poisoned")
-            .clone()
-    }
-
-    /// Installs the weak provider supplying active worktree creation summaries to `exit_summary()`.
-    pub(crate) fn set_worktree_exit_provider(
-        &self,
-        provider: Arc<dyn crate::worktrees::WorktreeExitSummaryProvider>,
-    ) {
-        *self
-            .inner
-            .worktree_exit_provider
-            .write()
-            .expect("lock poisoned") = Some(provider);
+        Arc::clone(&self.inner.worktree_removal_gate)
     }
 
     /// Rejects mutating operations if runtime shutdown has begun.
@@ -511,10 +441,7 @@ impl AgentRuntime {
     }
 
     /// Resolves the registered filesystem root path of `workspace_id`.
-    pub(crate) async fn workspace_path(
-        &self,
-        workspace_id: uuid::Uuid,
-    ) -> Result<PathBuf, RuntimeError> {
+    pub(crate) async fn workspace_path(&self, workspace_id: Uuid) -> Result<PathBuf, RuntimeError> {
         self.inner
             .store
             .read(move |store| Ok(store.workspace(workspace_id)?.path))
@@ -522,28 +449,25 @@ impl AgentRuntime {
     }
 
     /// Best-effort non-blocking workspace name lookup used when building exit-barrier summaries.
-    pub(crate) fn cached_workspace_name_sync(&self, workspace_id: uuid::Uuid) -> Option<String> {
+    pub(crate) fn cached_workspace_name_sync(&self, workspace_id: Uuid) -> Option<String> {
         self.inner
             .store
-            .with_reader_sync(|store| Ok(store.workspace(workspace_id).ok().map(|ws| ws.name)))
+            .with_reader_sync(move |store| Ok(store.workspace(workspace_id).ok().map(|ws| ws.name)))
             .ok()
             .flatten()
     }
 
     /// Best-effort non-blocking thread title lookup used when building exit-barrier summaries.
-    pub(crate) fn cached_thread_title_sync(&self, thread_id: uuid::Uuid) -> Option<String> {
+    pub(crate) fn cached_thread_title_sync(&self, thread_id: Uuid) -> Option<String> {
         self.inner
             .store
-            .with_reader_sync(|store| Ok(store.thread(thread_id).ok().and_then(|t| t.title)))
+            .with_reader_sync(move |store| Ok(store.thread(thread_id).ok().and_then(|t| t.title)))
             .ok()
             .flatten()
     }
 
     /// Loads one persisted thread record annotated with live instance and execution-root availability.
-    pub(crate) async fn thread_record(
-        &self,
-        thread_id: uuid::Uuid,
-    ) -> Result<Thread, RuntimeError> {
+    pub(crate) async fn thread_record(&self, thread_id: Uuid) -> Result<Thread, RuntimeError> {
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
@@ -570,28 +494,6 @@ impl AgentRuntime {
         };
     }
 
-    /// Exports a verified atomic binary snapshot of `agent.sqlite3` to `target_path`.
-    pub async fn export_database_snapshot(&self, target_path: &Path) -> Result<u64, RuntimeError> {
-        if self.inner.state.lock().await.shutting_down {
-            return Err(crate::RuntimeCoreError::ShuttingDown.into());
-        }
-        let target_path = target_path.to_path_buf();
-        self.inner
-            .store
-            .read(move |store| store.export_snapshot(&target_path))
-            .await
-    }
-
-    /// Releases OS handles to `agent.sqlite3` after shutdown by dropping the read pool and
-    /// swapping in a dormant in-memory writer store for Windows-safe cold replacement and cleanup.
-    pub async fn release_storage_handles(&self) -> Result<(), RuntimeError> {
-        {
-            let mut state = self.inner.state.lock().await;
-            state.shutting_down = true;
-        }
-        self.inner.store.release_handles().await
-    }
-
     /// Resolves a registered provider adapter by identifier.
     pub(in crate::runtime) fn provider(
         &self,
@@ -601,16 +503,6 @@ impl AgentRuntime {
             RuntimeError::Core(crate::error::RuntimeCoreError::UnknownProvider(id.into()))
         })
     }
-}
-
-/// Indexes registered provider adapters by their static provider identifier.
-fn collect_provider_map(
-    providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-) -> BTreeMap<&'static str, Arc<dyn ProviderAdapter>> {
-    providers
-        .into_iter()
-        .map(|provider| (provider.description().id, provider))
-        .collect()
 }
 
 #[cfg(test)]

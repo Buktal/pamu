@@ -11,16 +11,17 @@ use crate::{ProviderEnvVarPatch, SecretFieldPatch};
 use super::{ExternalMcpServerConfig, default_true};
 
 /// Patch payload describing one HTTP header entry during external MCP server creation or update.
+/// Shares the exact optional `value` / `secret` credential patch shape with `ProviderEnvVarPatch`.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalMcpHeaderPatch {
     pub name: String,
     #[serde(default)]
     pub sensitive: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
-    #[serde(default)]
-    pub secret: SecretFieldPatch,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<SecretFieldPatch>,
 }
 
 impl fmt::Debug for ExternalMcpHeaderPatch {
@@ -66,6 +67,17 @@ pub enum ExternalMcpAuthPatch {
     },
 }
 
+/// Shared remote transport write-time patch fields reused by Streamable HTTP and SSE inputs.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalMcpRemoteTransportInput {
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<ExternalMcpHeaderPatch>,
+    #[serde(default)]
+    pub auth: ExternalMcpAuthPatch,
+}
+
 /// Transport configuration input accepted when creating or updating a user-level external MCP server.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -80,22 +92,8 @@ pub enum ExternalMcpTransportInput {
         #[serde(default)]
         env: Vec<ProviderEnvVarPatch>,
     },
-    #[serde(rename_all = "camelCase")]
-    StreamableHttp {
-        url: String,
-        #[serde(default)]
-        headers: Vec<ExternalMcpHeaderPatch>,
-        #[serde(default)]
-        auth: ExternalMcpAuthPatch,
-    },
-    #[serde(rename_all = "camelCase")]
-    Sse {
-        url: String,
-        #[serde(default)]
-        headers: Vec<ExternalMcpHeaderPatch>,
-        #[serde(default)]
-        auth: ExternalMcpAuthPatch,
-    },
+    StreamableHttp(ExternalMcpRemoteTransportInput),
+    Sse(ExternalMcpRemoteTransportInput),
 }
 
 /// Payload accepted by desktop IPC to create a new user-level external MCP server.
@@ -123,6 +121,14 @@ pub struct UpdateExternalMcpServerInput {
     pub transport: Option<ExternalMcpTransportInput>,
 }
 
+/// Shared hydrated remote transport parameters reused by Streamable HTTP and SSE connections.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HydratedExternalMcpRemoteTransport {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub bearer_token: Option<String>,
+}
+
 /// In-memory hydrated transport parameters used exclusively by the host-side external MCP router
 /// right before establishing an upstream connection. Never serialized or exported across IPC.
 #[derive(Clone, PartialEq, Eq)]
@@ -133,16 +139,8 @@ pub enum HydratedExternalMcpTransport {
         cwd: Option<String>,
         env: Vec<(String, String)>,
     },
-    StreamableHttp {
-        url: String,
-        headers: Vec<(String, String)>,
-        bearer_token: Option<String>,
-    },
-    Sse {
-        url: String,
-        headers: Vec<(String, String)>,
-        bearer_token: Option<String>,
-    },
+    StreamableHttp(HydratedExternalMcpRemoteTransport),
+    Sse(HydratedExternalMcpRemoteTransport),
 }
 
 impl fmt::Debug for HydratedExternalMcpTransport {
@@ -163,32 +161,27 @@ impl fmt::Debug for HydratedExternalMcpTransport {
                     .field("env_keys", &env_keys)
                     .finish()
             }
-            Self::StreamableHttp {
-                url,
-                headers,
-                bearer_token,
-            } => {
-                let header_keys: Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
-                f.debug_struct("StreamableHttp")
-                    .field("url_present", &!url.is_empty())
-                    .field("header_keys", &header_keys)
-                    .field("bearer_token", &bearer_token.as_ref().map(|_| "[REDACTED]"))
-                    .finish()
-            }
-            Self::Sse {
-                url,
-                headers,
-                bearer_token,
-            } => {
-                let header_keys: Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
-                f.debug_struct("Sse")
-                    .field("url_present", &!url.is_empty())
-                    .field("header_keys", &header_keys)
-                    .field("bearer_token", &bearer_token.as_ref().map(|_| "[REDACTED]"))
-                    .finish()
-            }
+            Self::StreamableHttp(remote) => debug_hydrated_remote(f, "StreamableHttp", remote),
+            Self::Sse(remote) => debug_hydrated_remote(f, "Sse", remote),
         }
     }
+}
+
+/// Renders one hydrated remote transport variant while redacting header values and bearer token.
+fn debug_hydrated_remote(
+    f: &mut fmt::Formatter<'_>,
+    variant: &str,
+    remote: &HydratedExternalMcpRemoteTransport,
+) -> fmt::Result {
+    let header_keys: Vec<&str> = remote.headers.iter().map(|(k, _)| k.as_str()).collect();
+    f.debug_struct(variant)
+        .field("url_present", &!remote.url.is_empty())
+        .field("header_keys", &header_keys)
+        .field(
+            "bearer_token",
+            &remote.bearer_token.as_ref().map(|_| "[REDACTED]"),
+        )
+        .finish()
 }
 
 /// In-memory resolved external MCP server returned by `ExternalMcpResolver::resolve_for_connection`.
@@ -255,43 +248,35 @@ pub fn compute_external_mcp_fingerprint(servers: &[ResolvedExternalMcpServer]) -
                     feed(&mut hasher, b"ev:", &v);
                 }
             }
-            HydratedExternalMcpTransport::StreamableHttp {
-                url,
-                headers,
-                bearer_token,
-            } => {
+            HydratedExternalMcpTransport::StreamableHttp(remote) => {
                 hasher.update(b"http");
-                feed(&mut hasher, b"url:", url);
-                let mut sorted_headers = headers.clone();
-                sorted_headers.sort();
-                for (k, v) in sorted_headers {
-                    feed(&mut hasher, b"hk:", &k);
-                    feed(&mut hasher, b"hv:", &v);
-                }
-                if let Some(tok) = bearer_token {
-                    feed(&mut hasher, b"tok:", tok);
-                }
+                feed_remote_transport_hash(&mut hasher, remote, feed);
             }
-            HydratedExternalMcpTransport::Sse {
-                url,
-                headers,
-                bearer_token,
-            } => {
+            HydratedExternalMcpTransport::Sse(remote) => {
                 hasher.update(b"sse");
-                feed(&mut hasher, b"url:", url);
-                let mut sorted_headers = headers.clone();
-                sorted_headers.sort();
-                for (k, v) in sorted_headers {
-                    feed(&mut hasher, b"hk:", &k);
-                    feed(&mut hasher, b"hv:", &v);
-                }
-                if let Some(tok) = bearer_token {
-                    feed(&mut hasher, b"tok:", tok);
-                }
+                feed_remote_transport_hash(&mut hasher, remote, feed);
             }
         }
     }
     crate::util::format_hex_lower(&hasher.finalize())
+}
+
+/// Feeds URL, sorted headers, and optional bearer token of a hydrated remote MCP transport into `hasher`.
+fn feed_remote_transport_hash(
+    hasher: &mut Sha256,
+    remote: &HydratedExternalMcpRemoteTransport,
+    feed: fn(&mut Sha256, &[u8], &str),
+) {
+    feed(hasher, b"url:", &remote.url);
+    let mut sorted_headers = remote.headers.clone();
+    sorted_headers.sort();
+    for (k, v) in sorted_headers {
+        feed(hasher, b"hk:", &k);
+        feed(hasher, b"hv:", &v);
+    }
+    if let Some(tok) = &remote.bearer_token {
+        feed(hasher, b"tok:", tok);
+    }
 }
 
 /// Typed failure returned by `ExternalMcpResolver::resolve_for_connection` when hydration fails.

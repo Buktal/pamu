@@ -8,7 +8,8 @@ use std::{
 };
 
 use pamu_provider_api::{
-    CompactionTrigger, ProviderAdapter, ProviderSettings, ResolvedExternalMcpServer, TurnInput,
+    CompactionTrigger, ProviderAdapter, ResolvedProviderLaunch, TurnInput,
+    WorkspaceSessionTrustPolicy,
 };
 use tokio::task::AbortHandle;
 use uuid::Uuid;
@@ -42,10 +43,9 @@ pub const MAX_POST_COMPACTION_TURNS_PER_THREAD: usize = 16;
 pub(in crate::runtime) struct CompactionDispatchContext {
     pub thread_id: Uuid,
     pub record: Thread,
-    pub runtime_settings: ProviderSettings,
+    pub runtime_launch: ResolvedProviderLaunch,
     pub provider: Arc<dyn ProviderAdapter>,
-    pub external_mcp_servers: Vec<ResolvedExternalMcpServer>,
-    pub external_mcp_fingerprint: String,
+    pub workspace_trust: WorkspaceSessionTrustPolicy,
     pub trigger: CompactionTrigger,
     pub custom_instructions: Option<String>,
     pub timeout: Duration,

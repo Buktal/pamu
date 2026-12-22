@@ -19,15 +19,17 @@ use pamu_adapter_antigravity as antigravity;
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeServices, ThreadSubscription,
     attachments::StageAttachmentInput,
-    model::{CreateThread, InteractionRequest, ThreadChange, Turn, TurnItem},
+    model::{CreateThread, ThreadChange, Turn, TurnItem},
 };
 use pamu_provider_api::{
     AntigravityAuthMethod, AntigravityInstanceConfig, ExternalMcpAuthConfig,
-    ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, Interaction, InteractionReply,
-    PermissionMode, ProviderAdapter, ProviderDriverConfig, ProviderSettings, QuestionAnswer,
-    ResolvedExternalMcpServer, ResolvedProviderInstance, ResolvedRuntimeContext, ToolCallStatus,
-    TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
+    ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
+    ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
+    HydratedExternalMcpTransport, Interaction, InteractionReply, InteractionRequest,
+    PermissionMode, ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec, QuestionAnswer,
+    ResolvedExternalMcpServer, ResolvedProviderInstance, ResolvedProviderLaunch,
+    ResolvedRuntimeContext, ToolCallStatus, TurnAttachmentDelivery, TurnAttachmentMeta,
+    TurnAttachmentSource, TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{MapInstanceResolver, next_change, send_complete};
 use uuid::Uuid;
@@ -44,38 +46,40 @@ fn copy_agy_fixture(dir: &Path, name: &str) -> PathBuf {
     dst
 }
 
-/// Builds an isolated `ProviderSettings` and `ResolvedProviderInstance` for Antigravity matrix runs.
+/// Builds an isolated `ResolvedProviderLaunch` and `ResolvedProviderInstance` for Antigravity matrix runs.
 fn make_antigravity_instance(
     data_dir: &Path,
     exe: &Path,
     instance_id: &str,
     extra_env: Vec<(String, String)>,
-) -> (ProviderSettings, ResolvedProviderInstance) {
-    let settings = ProviderSettings {
-        provider: "antigravity".into(),
-        instance_id: Some(instance_id.into()),
-        driver_config: Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
-                binary_path: Some(exe.to_string_lossy().into_owned()),
-                auth_method: AntigravityAuthMethod::GeminiApiKey,
-                ..AntigravityInstanceConfig::default()
-            },
-        )),
+) -> (ResolvedProviderLaunch, ResolvedProviderInstance) {
+    let settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "antigravity".into(),
+            instance_id: Some(instance_id.into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    binary_path: Some(exe.to_string_lossy().into_owned()),
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir.to_path_buf()),
             api_key: Some("AIza-matrix-fixture-key".into()),
             environment: extra_env,
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
     let resolved = ResolvedProviderInstance {
         instance_id: instance_id.into(),
         display_name: "Antigravity Matrix".into(),
         accent_color: None,
         enabled: true,
-        sanitized_settings: settings.sanitized(),
-        runtime_settings: settings.clone(),
+        sanitized_spec: settings.spec.clone(),
+        runtime_launch: settings.clone(),
     };
     (settings, resolved)
 }
@@ -86,16 +90,17 @@ fn open_antigravity_services(
     exe: &Path,
     instance_id: &str,
     extra_env: Vec<(String, String)>,
-) -> (RuntimeServices, ProviderSettings, PathBuf) {
+) -> (RuntimeServices, ResolvedProviderLaunch, PathBuf) {
     let data_dir = dir.join("data");
     let workspace = dir.join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     let (settings, resolved) = make_antigravity_instance(&data_dir, exe, instance_id, extra_env);
-    let services = RuntimeServices::open_with_resolver(
-        &dir.join("matrix.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.join("matrix.sqlite3"),
         [Arc::new(antigravity::adapter()) as Arc<dyn ProviderAdapter>],
-        Arc::new(MapInstanceResolver::single(resolved)),
     )
+    .instance_resolver(Arc::new(MapInstanceResolver::single(resolved)))
+    .build_services()
     .unwrap();
     (services, settings, workspace)
 }
@@ -113,7 +118,7 @@ async fn create_antigravity_thread(
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("antigravity"),
+            provider: ProviderLaunchSpec::new("antigravity"),
             instance_id: Some(instance_id.into()),
             permission_mode: Some(permission_mode),
             model_id: None,
@@ -706,8 +711,11 @@ impl ExternalMcpResolver for StaticExternalMcpResolver {
 async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refresh() {
     let dir = tempfile::tempdir().unwrap();
     let exe = copy_agy_fixture(dir.path(), "agy-mcp-quota.js");
-    let (services, settings, workspace) =
-        open_antigravity_services(dir.path(), &exe, "agy-mcp", Vec::new());
+    let data_dir = dir.path().join("data");
+    let workspace = dir.path().join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let (settings, resolved_instance) =
+        make_antigravity_instance(&data_dir, &exe, "agy-mcp", Vec::new());
 
     let stdio_cfg = ExternalMcpServerConfig {
         id: "local-tools".into(),
@@ -724,13 +732,13 @@ async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refres
         id: "remote-docs".into(),
         name: "Remote Docs".into(),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: "https://mcp.example.com/v1".into(),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
             },
-        },
+        }),
     };
     let mcp_resolver = Arc::new(StaticExternalMcpResolver {
         configs: vec![stdio_cfg, http_cfg],
@@ -751,16 +759,25 @@ async fn antigravity_passes_external_mcp_servers_and_runs_usage_cli_quota_refres
                 id: "remote-docs".into(),
                 name: "Remote Docs".into(),
                 enabled: true,
-                transport: HydratedExternalMcpTransport::StreamableHttp {
-                    url: "https://mcp.example.com/v1".into(),
-                    headers: vec![("X-Custom".into(), "1".into())],
-                    bearer_token: Some("mcp-bearer-secret-999".into()),
-                },
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: "https://mcp.example.com/v1".into(),
+                        headers: vec![("X-Custom".into(), "1".into())],
+                        bearer_token: Some("mcp-bearer-secret-999".into()),
+                    },
+                ),
                 secret_values: vec!["mcp-bearer-secret-999".into()],
             },
         ],
     });
-    services.runtime.set_external_mcp_resolver(mcp_resolver);
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("matrix.sqlite3"),
+        [Arc::new(antigravity::adapter()) as Arc<dyn ProviderAdapter>],
+    )
+    .instance_resolver(Arc::new(MapInstanceResolver::single(resolved_instance)))
+    .external_mcp_resolver(mcp_resolver)
+    .build_services()
+    .unwrap();
 
     // 1. Direct external MCP passthrough on `session/new`.
     let thread = create_antigravity_thread(

@@ -4,8 +4,8 @@
 
 use std::env;
 
-use pamu_provider_api::util::find_executable_in_path;
-pub use pamu_provider_api::util::strip_outer_quotes;
+use pamu_platform::process::find_executable_in_path;
+pub use pamu_platform::process::strip_outer_quotes;
 
 use super::model::{
     MAX_TERMINAL_SHELL_CHARS, TERMINAL_SHELL_ENV_VAR, TerminalShellInfo, TerminalShellSource,
@@ -126,7 +126,7 @@ pub(crate) fn apply_clean_terminal_env(cmd: &mut portable_pty::CommandBuilder) {
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
 
-    for (key, value) in pamu_adapter_support::http::current_outbound_proxy().child_env_overrides() {
+    for (key, value) in pamu_platform::http::current_outbound_proxy().child_env_overrides() {
         match value {
             Some(val) => cmd.env(key, val),
             None => cmd.env_remove(key),

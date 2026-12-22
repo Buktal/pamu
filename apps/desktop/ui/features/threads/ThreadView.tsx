@@ -183,7 +183,7 @@ function ThreadStageContent({
         />
       )}
 
-      {projectedThread.importedFromNative && (
+      {projectedThread.importedAt !== null && (
         <ImportedThreadOriginBanner
           thread={projectedThread}
           providerLabel={summary.providerLabel}

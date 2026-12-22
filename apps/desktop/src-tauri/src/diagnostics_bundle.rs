@@ -11,12 +11,10 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder,
     DiagnosticBundleInput, DiagnosticBundleWriteSummary, DiagnosticProviderEnvSnapshot,
-    DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
-    diagnostics::stage,
-    format_suggested_file_name,
-    model::{ProviderDriverConfig, ProviderInstanceConfig},
-    updater::DesktopUpdatePackagingKind,
+    DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot, diagnostics::stage,
+    format_suggested_file_name, updater::DesktopUpdatePackagingKind,
 };
+use pamu_provider_api::{ProviderDriverConfig, ProviderInstanceConfig};
 use tauri::{AppHandle, Manager};
 
 use crate::{
@@ -95,7 +93,7 @@ pub(crate) async fn export_host_diagnostic_bundle(
         arch: std::env::consts::ARCH.to_string(),
         packaging: packaging_kind_label(detect_packaging(false).kind).to_string(),
         generated_at_ms,
-        home_dir: resolve_user_home_dir(),
+        home_dir: pamu_platform::paths::user_home_dir(),
         log_dir,
         log_failure_id,
         workspace_roots,
@@ -135,22 +133,6 @@ fn packaging_kind_label(kind: DesktopUpdatePackagingKind) -> &'static str {
         DesktopUpdatePackagingKind::Deb => "deb",
         DesktopUpdatePackagingKind::Dev => "dev",
         DesktopUpdatePackagingKind::Unknown => "unknown",
-    }
-}
-
-/// Resolves the current OS user home directory for `~` path redaction.
-fn resolve_user_home_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        std::env::var_os("USERPROFILE")
-            .filter(|val| !val.is_empty())
-            .map(PathBuf::from)
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var_os("HOME")
-            .filter(|val| !val.is_empty())
-            .map(PathBuf::from)
     }
 }
 

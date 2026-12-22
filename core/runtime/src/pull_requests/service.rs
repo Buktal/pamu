@@ -9,15 +9,14 @@ use uuid::Uuid;
 use crate::{
     AgentRuntime, GitError, PullRequestError, RuntimeError,
     git::{GitService, PushInvalidationTargets, PushSucceededHook, remote::LocalPrGitContext},
+    model::{ExitBlockerSource, RuntimeExitSummary},
     support::now_epoch_millis,
     workspace::ExecutionRoot,
 };
 
 use super::{
     cache::{PullRequestCache, PullRequestCacheKey, PullRequestCacheLookup},
-    delivery_registry::{
-        ActiveGitDeliveryEntry, ActiveGitDeliveryRegistry, GitDeliveryExitSummaryProvider,
-    },
+    delivery_registry::{ActiveGitDeliveryEntry, ActiveGitDeliveryRegistry},
     provider::{
         CreateProviderPullRequestParams, ParsedRemoteRepository, PullRequestProvider,
         parse_remote_repository,
@@ -28,11 +27,11 @@ use super::{
         map_provider_error, unavailable_branch_status,
     },
     types::{
-        ActiveGitDeliverySummary, BranchPullRequestStatus, BranchPullRequestStatusRequest,
-        CreatePullRequestOutcome, CreatePullRequestRequest, CreatePullRequestResult,
-        GitDeliveryKind, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestForgeKind,
-        PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
-        PullRequestSnapshot, PullRequestUnavailableReason, ThreadPullRequestLink,
+        BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
+        CreatePullRequestRequest, CreatePullRequestResult, GitDeliveryKind, PR_CACHE_MAX_ENTRIES,
+        PR_CACHE_TTL_MS, PullRequestForgeKind, PullRequestLinkSource, PullRequestLinkedThread,
+        PullRequestLinkedThreadsRequest, PullRequestSnapshot, PullRequestUnavailableReason,
+        ThreadPullRequestLink,
     },
 };
 
@@ -137,21 +136,23 @@ pub(super) struct ThreadLinkSync<'a> {
     pub(super) now_ms: i64,
 }
 
-/// Weak `GitDeliveryExitSummaryProvider` reporting active remote pushes and PR creations without
+/// Weak `ExitBlockerSource` reporting active remote pushes and PR creations without
 /// retaining a strong reference cycle back to `AgentRuntime`.
 struct ServiceDeliveryExitProvider {
     weak: Weak<PullRequestServiceInner>,
 }
 
-impl GitDeliveryExitSummaryProvider for ServiceDeliveryExitProvider {
-    /// Returns deterministic summaries of all active remote push and PR creation deliveries.
-    fn active_git_deliveries(&self) -> Vec<ActiveGitDeliverySummary> {
+impl ExitBlockerSource for ServiceDeliveryExitProvider {
+    /// Appends deterministic summaries of all active remote push and PR creation deliveries.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
         let Some(inner) = self.weak.upgrade() else {
-            return Vec::new();
+            return;
         };
-        inner
-            .delivery_registry
-            .exit_summaries(|workspace_id| inner.runtime.cached_workspace_name_sync(workspace_id))
+        summary.active_git_deliveries.extend(
+            inner.delivery_registry.exit_summaries(|workspace_id| {
+                inner.runtime.cached_workspace_name_sync(workspace_id)
+            }),
+        );
     }
 }
 
@@ -201,8 +202,8 @@ impl PullRequestService {
         }
     }
 
-    /// Returns a weak exit-summary provider reporting active remote deliveries to `AgentRuntime::exit_summary`.
-    pub(crate) fn weak_exit_summary_provider(&self) -> Arc<dyn GitDeliveryExitSummaryProvider> {
+    /// Returns a weak exit-blocker source reporting active remote deliveries to `AgentRuntime::exit_summary`.
+    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
         Arc::new(ServiceDeliveryExitProvider {
             weak: Arc::downgrade(&self.inner),
         })

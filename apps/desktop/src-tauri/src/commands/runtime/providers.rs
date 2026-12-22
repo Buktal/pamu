@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{ProviderCatalogSnapshot, ProviderDescription, ProviderSettings, ProviderStatus},
+use pamu_agent_runtime::AgentRuntime;
+use pamu_provider_api::{
+    ProviderCatalogSnapshot, ProviderDescription, ProviderLaunchSpec, ProviderStatus,
 };
 use tauri::State;
 
@@ -37,7 +37,7 @@ pub async fn agent_probe_instance(
 pub async fn agent_list_provider_catalog(
     _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
-    settings: ProviderSettings,
+    settings: ProviderLaunchSpec,
     workspace_path: PathBuf,
     force_refresh: Option<bool>,
 ) -> HostResult<ProviderCatalogSnapshot> {

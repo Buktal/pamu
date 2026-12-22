@@ -75,8 +75,6 @@ function makeBusyExitSummary(): RuntimeExitSummary {
     activeCheckpointRestores: [],
     activeTerminals: [],
     activeLocalGitWrites: [],
-    activeMcpToolCalls: [],
-    activeMcpServers: 0,
   };
 }
 
@@ -347,8 +345,6 @@ describe("updaterFormat helpers", () => {
       activeCheckpointRestores: [],
       activeTerminals: [],
       activeLocalGitWrites: [],
-      activeMcpToolCalls: [],
-      activeMcpServers: 0,
     });
     await useLifecycleStore.getState().cancelExit();
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();

@@ -5,14 +5,12 @@ use serde_json::Value;
 
 use pamu_adapter_support::{
     failure::{build_provider_failure_with_hint, extract_rate_limit_timing},
-    tools::{
-        classify_tool_kind_with_hint, compact_title, extract_command_from_input,
-        format_json_payload,
-    },
+    tools::{compact_title, extract_command_from_input, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
     PlanStep, PlanStepStatus, ProviderFailure, ToolCallStatus, ToolKind, TurnUsageReport,
+    classify_tool_kind_with_hint,
 };
 
 /// Builds a `ToolCallStart` from an OpenCode 2.x `session.tool.input.started` or `session.tool.called` event.
