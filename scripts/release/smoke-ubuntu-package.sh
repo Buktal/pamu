@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Installs the Ubuntu .deb package in a fresh container, validates the staged .AppImage binary header,
 # and opens the installed desktop entry to verify startup and single-instance activation.
+# Uses preinstalled runtime dependencies from `ghcr.io/buktal/pamu-smoke` when present and falls back
+# to `apt-get` only when run inside a stock Ubuntu container.
 # The "stage" tokens matched in the startup log mirror core/runtime/src/diagnostics.rs.
 set -euo pipefail
 shopt -s nullglob
@@ -25,7 +27,7 @@ if [[ "$elf_magic" != "7f454c46" ]]; then
   exit 1
 fi
 
-# Stage the .deb installer on the guest filesystem before APT reads it.
+# Stage the .deb installer on the guest filesystem before dpkg/APT reads it.
 staging=$(mktemp -d)
 deb_basename="${packages[0]##*/}"
 package="$staging/$deb_basename"
@@ -36,8 +38,14 @@ cd "$staging"
 awk -v f="$deb_basename" 'substr($0, 67) == f' /package/SHA256SUMS | sha256sum -c -
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq "$package" libgtk-3-bin dbus-x11 xvfb xauth xdotool
+if command -v xvfb-run >/dev/null && command -v dbus-run-session >/dev/null &&
+   command -v gtk-launch >/dev/null && command -v xdotool >/dev/null &&
+   dpkg -i "$package"; then
+  echo "Installed $deb_basename using prebaked smoke image dependencies."
+else
+  apt-get update -qq
+  apt-get install -y -qq --no-install-recommends "$package" libgtk-3-bin dbus-x11 xvfb xauth xdotool
+fi
 
 package_name=$(dpkg-deb -f "$package" Package)
 while IFS= read -r installed; do
@@ -58,6 +66,7 @@ done
 
 useradd --create-home --shell /bin/bash pamu-smoke
 entry=$(basename "$desktop" .desktop)
+# shellcheck disable=SC2016
 runuser -u pamu-smoke -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
   stop_pamu() {
     local uid; uid="$(id -u)"
@@ -104,6 +113,7 @@ for fixture in current higher-version corrupt; do
   install -d -o "$account" -g "$account" -m 0700 "$data_dir"
   install -o "$account" -g "$account" -m 0600 "/fixtures/$fixture.sqlite3" "$database"
   before=$(sha256sum "$database")
+  # shellcheck disable=SC2016
   runuser -u "$account" -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
     stop_pamu() {
       local uid; uid="$(id -u)"

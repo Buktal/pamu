@@ -322,6 +322,40 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
+  shellcheck:
+    description: "Lint shell scripts under scripts/ via shellcheck."
+    command: "node scripts/lint-shell.mjs"
+    inputs:
+      - "scripts/**/*.sh"
+      - "scripts/lint-shell.mjs"
+      - "mise.toml"
+      - "moon.yml"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  pwsh-lint:
+    description: "Lint PowerShell scripts under scripts/ via PSScriptAnalyzer."
+    command: "pwsh -NoProfile -File scripts/lint-powershell.ps1"
+    inputs:
+      - "scripts/**/*.ps1"
+      - "moon.yml"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  script-lint:
+    description: "Run shellcheck and PSScriptAnalyzer across shell and PowerShell scripts."
+    command: "noop"
+    deps:
+      - "shellcheck"
+      - "pwsh-lint"
+    inputs: []
+    options:
+      cache: false
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   rust-fmt:
     description: "Verify Rust workspace formatting with rustfmt."
     command: "cargo fmt --all --check"
@@ -428,6 +462,7 @@ tasks:
       - "docs-links"
       - "repo-invariants"
       - "check-ipc-coverage"
+      - "script-lint"
       - "rust-fmt"
       - "rust-deps"
       - "contracts-check"

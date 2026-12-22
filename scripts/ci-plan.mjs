@@ -47,6 +47,9 @@ const WORKFLOW_LINT_TASKS = [
   "workspace:actionlint",
   "workspace:zizmor",
   "workspace:workflow-lint",
+  "workspace:shellcheck",
+  "workspace:pwsh-lint",
+  "workspace:script-lint",
 ];
 const DOCS_TASKS = [
   "workspace:docs-test",

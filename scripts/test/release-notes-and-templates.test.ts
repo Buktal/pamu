@@ -575,11 +575,25 @@ describe("cliff.toml (git-cliff release notes)", () => {
       join(REPO_ROOT, ".github", "workflows", "release.yml"),
       "utf8",
     );
+    const publishScript = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "ci", "publish-release.sh"),
+      "utf8",
+    );
+    const macBuildScript = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "ci", "build-macos-release.sh"),
+      "utf8",
+    );
     expect(releaseWorkflow).not.toContain("build-release-notes.mjs");
     expect(releaseWorkflow).toContain(
       "uses: ./.github/actions/install-git-cliff",
     );
     expect(releaseWorkflow).toContain(
+      "bash scripts/release/ci/publish-release.sh prepare",
+    );
+    expect(releaseWorkflow).toContain(
+      "bash scripts/release/ci/publish-release.sh publish",
+    );
+    expect(publishScript).toContain(
       "node scripts/release/generate-release-notes.mjs",
     );
     const notesGenerator = readFileSync(GENERATE_RELEASE_NOTES_SCRIPT, "utf8");
@@ -587,14 +601,16 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(notesGenerator).toContain("--tag-pattern");
     expect(notesGenerator).not.toContain("--current");
     expect(releaseWorkflow).not.toContain("--current");
-    expect(releaseWorkflow).toContain('--target "$RELEASE_COMMIT_SHA"');
-    expect(releaseWorkflow).toContain('--title "Pamu $tag"');
-    expect(releaseWorkflow).toContain("--notes-file release-notes.md");
-    expect(releaseWorkflow).toMatch(
+    expect(publishScript).not.toContain("--current");
+    expect(publishScript).toContain("RELEASE_COMMIT_SHA");
+    expect(publishScript).toContain('--target "$commit_sha"');
+    expect(publishScript).toContain('--title "Pamu $tag"');
+    expect(publishScript).toContain("--notes-file release-notes.md");
+    expect(publishScript).toMatch(
       /if \[\[ "\$\{version%%\+\*\}" == \*-\* \]\]; then/,
     );
-    expect(releaseWorkflow).toContain("args+=(--prerelease)");
-    expect(releaseWorkflow).toContain("APPLE_API_KEY_PATH");
+    expect(publishScript).toContain("args+=(--prerelease)");
+    expect(macBuildScript).toContain("APPLE_API_KEY_PATH");
     expect(releaseWorkflow).not.toMatch(/tag="\$\{\{\s*inputs\.tag\s*\}\}"/);
     expect(releaseWorkflow).not.toMatch(
       /tag="\$\{\{\s*github\.ref_name\s*\}\}"/,

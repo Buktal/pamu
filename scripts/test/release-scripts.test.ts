@@ -1266,7 +1266,8 @@ describe("workflows, packaging config, and release docs invariants", () => {
       /^\s*-?\s*uses:\s*([^@\s]+)@([0-9a-f]{40})(?:\s+#.*)?$/;
     const localActionPattern =
       /^\s*-?\s*uses:\s*(\.\/\.github\/actions\/[A-Za-z0-9._-]+)(?:\s+#.*)?$/;
-    const scriptRefPattern = /scripts\/release\/[A-Za-z0-9._-]+/g;
+    const scriptRefPattern =
+      /scripts\/release\/[A-Za-z0-9._/-]+\.(?:sh|ps1|mjs)\b/g;
 
     const assertUsesLineValid = (line: string) => {
       const localMatch = line.match(localActionPattern);
@@ -1352,48 +1353,120 @@ describe("workflows, packaging config, and release docs invariants", () => {
       join(REPO_ROOT, ".github", "workflows", "release.yml"),
       "utf8",
     );
+    const readCiScript = (name: string) =>
+      readFileSync(join(REPO_ROOT, "scripts", "release", "ci", name), "utf8");
+    const preflightScript = readCiScript("preflight-release.sh");
+    const winReleaseScript = readCiScript("build-windows-release.ps1");
+    const macReleaseScript = readCiScript("build-macos-release.sh");
+    const ubuntuReleaseScript = readCiScript("build-ubuntu-release.sh");
+    const publishReleaseScript = readCiScript("publish-release.sh");
+    const ubuntuSmokeRunner = readCiScript("run-ubuntu-smoke-container.sh");
+
     expect(releaseWorkflow).toContain("PAMU_ENABLE_WINDOWS_SIGN");
     expect(releaseWorkflow).toContain("PAMU_WINDOWS_PUBLISHER_CN");
     expect(releaseWorkflow).toContain("PAMU_ENABLE_MAC_SIGN");
     expect(releaseWorkflow).toContain("TAURI_SIGNING_PRIVATE_KEY");
-    expect(releaseWorkflow).toContain("Get-AuthenticodeSignature");
-    expect(releaseWorkflow).toContain("TimeStamperCertificate");
-    expect(releaseWorkflow).toContain("SignerCertificate.Subject");
-    expect(releaseWorkflow).toContain("doctor-macos-release.sh");
-    expect(releaseWorkflow).toContain("build-update-manifest.mjs");
     expect(releaseWorkflow).toContain("check-release-signing.mjs");
-    expect(releaseWorkflow).toContain(
-      "cargo install --locked trusted-signing-cli",
-    );
-    expect(releaseWorkflow).toContain("--notes-file release-notes.md");
     expect(releaseWorkflow).not.toContain('--notes "Pamu ');
     expect(releaseWorkflow).not.toContain("actions/cache@");
+    expect(releaseWorkflow).not.toContain("macos-15-intel");
+    expect(releaseWorkflow).not.toContain("tauri-apps/tauri-action");
+    expect(winReleaseScript).toContain("Get-AuthenticodeSignature");
+    expect(winReleaseScript).toContain("TimeStamperCertificate");
+    expect(winReleaseScript).toContain("SignerCertificate.Subject");
+    expect(winReleaseScript).toContain(
+      "cargo install --locked trusted-signing-cli",
+    );
+    expect(winReleaseScript).toContain('{"build":{"beforeBuildCommand":""}}');
+    expect(macReleaseScript).toContain("doctor-macos-release.sh");
+    expect(macReleaseScript).toContain("--expected-arch");
+    expect(macReleaseScript).toContain("--tarball");
+    expect(macReleaseScript).toContain('{"build":{"beforeBuildCommand":""}}');
+    expect(ubuntuReleaseScript).toContain(
+      '{"build":{"beforeBuildCommand":""}}',
+    );
+    expect(publishReleaseScript).toContain("build-update-manifest.mjs");
+    expect(publishReleaseScript).toContain("--notes-file release-notes.md");
+    expect(preflightScript).toContain("/check-runs");
+    expect(preflightScript).toContain("CI Gate");
+    expect(preflightScript).toContain("success");
+    expect(ubuntuSmokeRunner).toContain("smoke-ubuntu-package.sh");
+
     const parsedRelease = Bun.YAML.parse(releaseWorkflow) as {
       jobs: Record<
         string,
         {
+          needs?: string | string[];
           permissions?: Record<string, string>;
-          steps?: Array<{ name?: string; run?: string }>;
+          defaults?: { run?: { shell?: string } };
+          container?: { image?: string; options?: string };
+          strategy?: {
+            matrix?: {
+              include?: Array<{
+                platform?: string;
+                runner?: string;
+                target?: string;
+              }>;
+            };
+          };
+          steps?: Array<{
+            name?: string;
+            uses?: string;
+            run?: string;
+            with?: Record<string, unknown>;
+          }>;
         }
       >;
     };
     expect(parsedRelease.jobs.preflight?.permissions?.checks).toBe("read");
-    const ciGateStep = parsedRelease.jobs.preflight?.steps?.find((step) =>
-      step.run?.includes("/check-runs"),
-    );
-    expect(ciGateStep?.run).toContain("CI Gate");
-    expect(ciGateStep?.run).toContain("success");
-    for (const jobId of ["preflight", "build", "publish"]) {
+    expect(parsedRelease.jobs["build-frontend-assets"]).toBeDefined();
+    expect(
+      parsedRelease.jobs["build-frontend-assets"]?.steps?.some(
+        (step) =>
+          step.uses?.startsWith("actions/upload-artifact@") &&
+          step.with?.["include-hidden-files"] === true,
+      ),
+    ).toBe(true);
+    for (const jobId of [
+      "preflight",
+      "build-frontend-assets",
+      "build",
+      "build-ubuntu",
+      "publish",
+    ]) {
+      const job = parsedRelease.jobs[jobId];
       expect(
-        parsedRelease.jobs[jobId]?.steps?.some((step) =>
+        job?.steps?.some((step) =>
           step.run?.includes("bun install --frozen-lockfile"),
         ),
       ).toBe(true);
+      for (const step of job?.steps ?? []) {
+        if (step.uses?.startsWith("jdx/mise-action@")) {
+          expect(step.with?.cache).toBe(false);
+        }
+      }
     }
+    const releaseUbuntu = parsedRelease.jobs["build-ubuntu"];
+    expect(releaseUbuntu?.defaults?.run?.shell).toBe("bash");
+    expect(releaseUbuntu?.container?.image).toMatch(
+      /^ghcr\.io\/buktal\/pamu-ci:latest@sha256:[0-9a-f]{64}$/,
+    );
+    expect(releaseUbuntu?.container?.options).toContain("--init");
+    expect(
+      releaseUbuntu?.steps?.find((step) =>
+        step.uses?.startsWith("Swatinem/rust-cache@"),
+      )?.with?.["cache-bin"],
+    ).toBe(false);
+    const releaseMacX64 =
+      parsedRelease.jobs.build?.strategy?.matrix?.include?.find(
+        (entry) => entry.platform === "macos-x64",
+      );
+    expect(releaseMacX64?.runner).toBe("macos-15");
+    expect(releaseMacX64?.target).toBe("x86_64-apple-darwin");
     // Privileged release publish job must not restore Swatinem/rust-cache.
     expect(
       parsedRelease.jobs.publish?.steps?.some((step) =>
-        (step as { uses?: string }).uses?.startsWith("Swatinem/rust-cache@"),
+        step.uses?.startsWith("Swatinem/rust-cache@"),
       ),
     ).toBe(false);
     expect(
@@ -1401,6 +1474,75 @@ describe("workflows, packaging config, and release docs invariants", () => {
         step.run?.includes("PAMU_XTASK_BIN="),
       ),
     ).toBe(true);
+
+    const desktopPackagesRaw = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "desktop-packages.yml"),
+      "utf8",
+    );
+    expect(desktopPackagesRaw).not.toContain("macos-15-intel");
+    expect(desktopPackagesRaw).toContain('{"build":{"beforeBuildCommand":""}}');
+    const parsedDesktopPackages = Bun.YAML.parse(desktopPackagesRaw) as {
+      jobs: Record<
+        string,
+        {
+          defaults?: { run?: { shell?: string } };
+          container?: { image?: string; options?: string };
+          strategy?: {
+            matrix?: {
+              include?: Array<{
+                platform?: string;
+                runner?: string;
+                target?: string;
+                ubuntu?: string;
+                image?: string;
+              }>;
+            };
+          };
+          steps?: Array<{
+            uses?: string;
+            run?: string;
+            with?: Record<string, unknown>;
+          }>;
+        }
+      >;
+    };
+    expect(parsedDesktopPackages.jobs["build-frontend-assets"]).toBeDefined();
+    expect(
+      parsedDesktopPackages.jobs["build-frontend-assets"]?.steps?.some(
+        (step) =>
+          step.uses?.startsWith("actions/upload-artifact@") &&
+          step.with?.["include-hidden-files"] === true,
+      ),
+    ).toBe(true);
+    const pkgMacX64 =
+      parsedDesktopPackages.jobs.package?.strategy?.matrix?.include?.find(
+        (entry) => entry.platform === "macos-x64",
+      );
+    expect(pkgMacX64?.runner).toBe("macos-15");
+    expect(pkgMacX64?.target).toBe("x86_64-apple-darwin");
+    const pkgUbuntu = parsedDesktopPackages.jobs["package-ubuntu"];
+    expect(pkgUbuntu?.defaults?.run?.shell).toBe("bash");
+    expect(pkgUbuntu?.container?.image).toMatch(
+      /^ghcr\.io\/buktal\/pamu-ci:latest@sha256:[0-9a-f]{64}$/,
+    );
+    expect(pkgUbuntu?.container?.options).toContain("--init");
+    expect(
+      pkgUbuntu?.steps?.find((step) =>
+        step.uses?.startsWith("Swatinem/rust-cache@"),
+      )?.with?.["cache-bin"],
+    ).toBe(false);
+    const smokeUbuntuMatrix =
+      parsedDesktopPackages.jobs["smoke-ubuntu"]?.strategy?.matrix?.include ??
+      [];
+    expect(smokeUbuntuMatrix.map((entry) => entry.ubuntu)).toEqual([
+      "24.04",
+      "26.04",
+    ]);
+    for (const entry of smokeUbuntuMatrix) {
+      expect(entry.image).toMatch(
+        /^ghcr\.io\/buktal\/pamu-smoke:ubuntu-(?:24\.04|26\.04)(?:@sha256:[0-9a-f]{64})?$/,
+      );
+    }
 
     const ciWorkflow = Bun.YAML.parse(
       readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8"),
@@ -1474,7 +1616,7 @@ describe("workflows, packaging config, and release docs invariants", () => {
     );
   });
 
-  test("doctor-macos-release.sh enforces codesign, spctl, and stapler validate", () => {
+  test("doctor-macos-release.sh enforces architecture, codesign, spctl, and stapler validate", () => {
     const doctorPath = join(
       REPO_ROOT,
       "scripts",
@@ -1482,10 +1624,23 @@ describe("workflows, packaging config, and release docs invariants", () => {
       "doctor-macos-release.sh",
     );
     const content = readFileSync(doctorPath, "utf8");
+    expect(content).toContain("lipo -archs");
+    expect(content).toContain("file -b");
+    expect(content).toContain("--expected-arch");
+    expect(content).toContain("--tarball");
     expect(content).toContain("codesign --verify --deep --strict");
     expect(content).toContain("spctl -a -vv -t exec");
     expect(content).toContain("xcrun stapler validate");
     expect(content).toContain("PAMU_ENABLE_MAC_SIGN");
+
+    const smokeDockerfile = readFileSync(
+      join(REPO_ROOT, "docker", "smoke.Dockerfile"),
+      "utf8",
+    );
+    expect(smokeDockerfile).toContain("ARG UBUNTU_RELEASE=24.04");
+    expect(smokeDockerfile).toContain("libwebkit2gtk-4.1-0");
+    expect(smokeDockerfile).toContain("xdotool");
+    expect(smokeDockerfile).toContain("xvfb");
   });
 
   test("release doc is indexed in docs/README.md with no broken relative links", () => {

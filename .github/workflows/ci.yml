@@ -93,9 +93,15 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "moon actionlint zizmor"
-      - name: Run workflow syntax and security audit via moon
-        run: moon run workspace:workflow-lint
+          install_args: "moon actionlint shellcheck zizmor"
+      - name: Ensure PSScriptAnalyzer module is installed
+        timeout-minutes: 3
+        run: >
+          pwsh -NoProfile -Command
+          "if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) { Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -Repository PSGallery }"
+      - name: Run workflow syntax, security, and script lint audits via moon
+        timeout-minutes: 3
+        run: moon run workspace:workflow-lint workspace:script-lint
 
   docs:
     name: Docs & Release Invariants

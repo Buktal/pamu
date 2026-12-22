@@ -31,6 +31,7 @@
     "check:invariants": "moon run workspace:repo-invariants",
     "check:knip": "moon run workspace:knip",
     "check:rust-deps": "moon run workspace:rust-deps",
+    "check:scripts": "moon run workspace:script-lint",
     "check:workflows": "moon run workspace:workflow-lint",
     "hooks:install": "lefthook install",
     "lint": "biome check",

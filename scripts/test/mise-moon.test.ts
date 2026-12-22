@@ -61,6 +61,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "github:Boshen/cargo-shear",
       "git-cliff",
       "actionlint",
+      "shellcheck",
       "zizmor",
     ]) {
       expect(
@@ -260,6 +261,35 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     const knipAffected = queryMoonAffected(["knip.json"]);
     expect(knipAffected.tasks).not.toContain("workspace:workflow-lint");
     expect(knipAffected.tasks).not.toContain("workspace:actionlint");
+
+    // Shell and PowerShell script edits trigger `workflow_lint=true` via `workspace:script-lint`.
+    const shellAffected = queryMoonAffected([
+      "scripts/release/ci/build-macos-release.sh",
+    ]);
+    expect(shellAffected.tasks).toContain("workspace:shellcheck");
+    expect(shellAffected.tasks).toContain("workspace:script-lint");
+    const shellPlan = planCiJobs(
+      shellAffected.tasks,
+      ["scripts/release/ci/build-macos-release.sh"],
+      "deadbeef",
+    );
+    expect(shellPlan.workflowLint).toBe(true);
+    expect(shellPlan.rustLint).toBe(false);
+    expect(shellPlan.rustTest).toBe(false);
+
+    const pwshAffected = queryMoonAffected([
+      "scripts/release/ci/build-windows-release.ps1",
+    ]);
+    expect(pwshAffected.tasks).toContain("workspace:pwsh-lint");
+    expect(pwshAffected.tasks).toContain("workspace:script-lint");
+    const pwshPlan = planCiJobs(
+      pwshAffected.tasks,
+      ["scripts/release/ci/build-windows-release.ps1"],
+      "deadbeef",
+    );
+    expect(pwshPlan.workflowLint).toBe(true);
+    expect(pwshPlan.rustLint).toBe(false);
+    expect(pwshPlan.rustTest).toBe(false);
 
     // 5. Public asset edit triggers on-demand `desktopBuild=true` while keeping `desktop:build` out of pre-push `moon ci`.
     const publicAssetAffected = queryMoonAffected([

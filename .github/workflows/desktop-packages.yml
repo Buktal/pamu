@@ -21,6 +21,7 @@ on:
       - "apps/desktop/src-tauri/capabilities/**"
       - "apps/desktop/src-tauri/icons/**"
       - "apps/desktop/src-tauri/windows/**"
+      - "docker/smoke.Dockerfile"
       - "scripts/build-claude-bridge.mjs"
       - "scripts/release/**"
       - "xtask/**"
@@ -44,6 +45,7 @@ on:
       - "apps/desktop/src-tauri/capabilities/**"
       - "apps/desktop/src-tauri/icons/**"
       - "apps/desktop/src-tauri/windows/**"
+      - "docker/smoke.Dockerfile"
       - "scripts/build-claude-bridge.mjs"
       - "scripts/release/**"
       - "xtask/**"
@@ -86,9 +88,51 @@ jobs:
           fi
           echo "should_run=true" >> "$GITHUB_OUTPUT"
 
+  build-frontend-assets:
+    name: Build shared frontend & Claude bridge assets
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.12.15"
+          install_args: "bun node moon"
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
+      - name: Install JavaScript dependencies
+        timeout-minutes: 5
+        run: bun install --frozen-lockfile
+      - name: Build desktop frontend bundle and Claude bridge once
+        timeout-minutes: 10
+        run: |
+          moon run desktop:build
+          test -s apps/desktop/dist/index.html
+          test -s apps/desktop/.stage/providers/claude-bridge.mjs
+      - name: Upload shared frontend and bridge assets
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        timeout-minutes: 5
+        with:
+          name: frontend-assets-${{ github.sha }}
+          path: |
+            apps/desktop/dist/
+            apps/desktop/.stage/providers/claude-bridge.mjs
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+
   package:
     name: Package ${{ matrix.platform }}
-    needs: preflight
+    needs: [preflight, build-frontend-assets]
     if: needs.preflight.outputs.should_run == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
@@ -106,25 +150,18 @@ jobs:
             format: dmg
             architecture: arm64
           - platform: macos-x64
-            runner: macos-15-intel
+            runner: macos-15
             target: x86_64-apple-darwin
             format: dmg
             architecture: x86_64
-          - platform: ubuntu-x64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            format: deb,appimage
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install Ubuntu build dependencies
-        if: runner.os == 'Linux'
-        run: bash scripts/release/install-ubuntu-build-dependencies.sh
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "bun node moon"
+          install_args: "bun node"
       - name: Read Rust toolchain version
         id: rust-toolchain
         shell: bash
@@ -147,44 +184,185 @@ jobs:
           key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-v1-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
+      - name: Install JavaScript dependencies
+        timeout-minutes: 5
+        run: bun install --frozen-lockfile
+      - name: Download shared frontend and bridge assets
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        timeout-minutes: 5
+        with:
+          name: frontend-assets-${{ github.sha }}
+          path: apps/desktop
+      - name: Verify prebuilt frontend and bridge assets
+        shell: bash
+        run: |
+          test -s apps/desktop/dist/index.html
+          test -s apps/desktop/.stage/providers/claude-bridge.mjs
       - name: Build native package
         working-directory: apps/desktop
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
-        run: npm run tauri build -- --config src-tauri/tauri.ci.conf.json --target ${{ matrix.target }} -- --locked
+        timeout-minutes: 25
+        shell: bash
+        run: >
+          npm run tauri build --
+          --config src-tauri/tauri.ci.conf.json
+          --config '{"build":{"beforeBuildCommand":""}}'
+          --target ${{ matrix.target }}
+          -- --locked
       - name: Verify locked dependencies
         run: git diff --exit-code -- Cargo.lock bun.lock
       - name: Record package and checksum
+        timeout-minutes: 3
         run: node scripts/release/collect-desktop-package.mjs ${{ matrix.target }} ${{ matrix.format }}
       - name: Install and start on Windows
         if: runner.os == 'Windows'
+        timeout-minutes: 10
         shell: pwsh
         run: |
           $build = Get-Content -LiteralPath desktop-package/build.json -Raw | ConvertFrom-Json
           & scripts/release/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact)
-      - name: Open the installed macOS app
+      - name: Open the installed macOS app and verify target architecture
         if: runner.os == 'macOS'
+        timeout-minutes: 10
         run: bash scripts/release/smoke-macos-package.sh ${{ matrix.architecture }}
-      - name: Install and start on Ubuntu 24.04 and 26.04
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p "$RUNNER_TEMP/startup-fixtures"
-          for fixture in current higher-version corrupt; do
-            cargo run --locked --quiet --package xtask -- seed-smoke-db "$RUNNER_TEMP/startup-fixtures/$fixture.sqlite3" "$fixture"
-          done
-          for release in 24.04 26.04; do
-            docker run --rm \
-              --mount "type=bind,src=$PWD/desktop-package,dst=/package,readonly" \
-              --mount "type=bind,src=$PWD/scripts/release/smoke-ubuntu-package.sh,dst=/smoke.sh,readonly" \
-              --mount "type=bind,src=$RUNNER_TEMP/startup-fixtures,dst=/fixtures,readonly" \
-              "ubuntu:$release" bash /smoke.sh
-          done
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - name: Upload platform package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        timeout-minutes: 5
         with:
           name: pamu-${{ matrix.platform }}-${{ github.sha }}
           path: desktop-package/
           if-no-files-found: error
           compression-level: 0
+
+  package-ubuntu:
+    name: Package ubuntu-x64
+    needs: [preflight, build-frontend-assets]
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ghcr.io/buktal/pamu-ci:latest@sha256:d5cfc44b73efc1af19010ba14bb9395912d872a92a48982d166572c7dab006af
+      options: --init
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: package-x86_64-unknown-linux-gnu-v2
+          cache-bin: false
+          cache-on-failure: false
+      - name: Restore Bun package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-v1-${{ runner.os }}-
+      - name: Install JavaScript dependencies
+        timeout-minutes: 5
+        run: bun install --frozen-lockfile
+      - name: Download shared frontend and bridge assets
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        timeout-minutes: 5
+        with:
+          name: frontend-assets-${{ github.sha }}
+          path: apps/desktop
+      - name: Verify prebuilt frontend and bridge assets
+        run: |
+          test -s apps/desktop/dist/index.html
+          test -s apps/desktop/.stage/providers/claude-bridge.mjs
+      - name: Build Ubuntu .deb and .AppImage packages
+        working-directory: apps/desktop
+        timeout-minutes: 25
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: >
+          npm run tauri build --
+          --config src-tauri/tauri.ci.conf.json
+          --config '{"build":{"beforeBuildCommand":""}}'
+          --target x86_64-unknown-linux-gnu
+          -- --locked
+      - name: Verify locked dependencies
+        run: git diff --exit-code -- Cargo.lock bun.lock
+      - name: Record package and checksum
+        timeout-minutes: 3
+        run: node scripts/release/collect-desktop-package.mjs x86_64-unknown-linux-gnu deb,appimage
+      - name: Seed Ubuntu startup smoke fixtures
+        timeout-minutes: 5
+        run: |
+          mkdir -p startup-fixtures
+          for fixture in current higher-version corrupt; do
+            cargo run --locked --quiet --package xtask -- seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture"
+          done
+      - name: Upload Ubuntu package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        timeout-minutes: 5
+        with:
+          name: pamu-ubuntu-x64-${{ github.sha }}
+          path: desktop-package/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload Ubuntu startup smoke fixtures
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        timeout-minutes: 5
+        with:
+          name: pamu-ubuntu-smoke-fixtures-${{ github.sha }}
+          path: startup-fixtures/
+          if-no-files-found: error
+          compression-level: 0
+
+  smoke-ubuntu:
+    name: Smoke Ubuntu ${{ matrix.ubuntu }}
+    needs: [preflight, package-ubuntu]
+    if: needs.preflight.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ubuntu: "24.04"
+            image: ghcr.io/buktal/pamu-smoke:ubuntu-24.04
+          - ubuntu: "26.04"
+            image: ghcr.io/buktal/pamu-smoke:ubuntu-26.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download Ubuntu package
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        timeout-minutes: 5
+        with:
+          name: pamu-ubuntu-x64-${{ github.sha }}
+          path: desktop-package
+      - name: Download Ubuntu startup smoke fixtures
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        timeout-minutes: 5
+        with:
+          name: pamu-ubuntu-smoke-fixtures-${{ github.sha }}
+          path: startup-fixtures
+      - name: Run Ubuntu ${{ matrix.ubuntu }} package smoke test
+        timeout-minutes: 10
+        run: >
+          bash scripts/release/ci/run-ubuntu-smoke-container.sh
+          "${{ matrix.ubuntu }}"
+          "${{ matrix.image }}"
+          "${PWD}/desktop-package"
+          "${PWD}/startup-fixtures"

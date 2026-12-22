@@ -22,13 +22,12 @@ pid=
 stop_application() {
   if [[ -z "$pid" ]]; then return; fi
   kill "$pid" 2>/dev/null || true
-  local attempt
-  for attempt in {1..20}; do
+  for _ in {1..20}; do
     if ! kill -0 "$pid" 2>/dev/null; then pid=; return; fi
     sleep 0.25
   done
   kill -9 "$pid" 2>/dev/null || true
-  for attempt in {1..8}; do
+  for _ in {1..8}; do
     if ! kill -0 "$pid" 2>/dev/null; then pid=; return; fi
     sleep 0.25
   done
@@ -61,10 +60,22 @@ test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$version"
 executable=$(plutil -extract CFBundleExecutable raw "$plist")
 binary="$application/Contents/MacOS/$executable"
 test "$(lipo -archs "$binary")" = "$architecture"
+file_desc="$(file -b "$binary")"
+if [[ "$file_desc" != *"$architecture"* ]]; then
+  echo "Unexpected binary architecture from file(1): expected $architecture, got: $file_desc" >&2
+  exit 1
+fi
 icon=$(plutil -extract CFBundleIconFile raw "$plist")
 cmp "$workspace/apps/desktop/src-tauri/icons/icon.icns" "$application/Contents/Resources/$icon"
 cmp "$workspace/apps/desktop/.stage/providers/claude-bridge.mjs" \
   "$application/Contents/Resources/providers/claude-bridge.mjs"
+
+# Ensure Rosetta 2 is available when smoke-testing cross-compiled x86_64 apps on Apple Silicon.
+if [[ "$architecture" == "x86_64" && "$(uname -m)" == "arm64" ]]; then
+  if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+    softwareupdate --install-rosetta --agree-to-license
+  fi
+fi
 
 data_dir="$HOME/Library/Application Support/$identifier"
 database="$data_dir/agent.sqlite3"
@@ -80,17 +91,33 @@ stdout="$work/launch.stdout"
 stderr="$work/launch.stderr"
 touch "$stdout" "$stderr"
 
+# Returns 0 when the startup log contains a numbered storage error entry.
+has_numbered_storage_error() {
+  if [[ ! -f "$startup_log" ]]; then
+    return 1
+  fi
+  local storage_lines
+  storage_lines="$(grep -F '"stage":"storage"' "$startup_log" 2>/dev/null || true)"
+  if [[ -z "$storage_lines" ]]; then
+    return 1
+  fi
+  local error_lines
+  error_lines="$(grep -F '"level":"ERROR"' <<<"$storage_lines" || true)"
+  if [[ -z "$error_lines" ]]; then
+    return 1
+  fi
+  grep -Eq '"error_id":"[0-9a-f-]{36}"' <<<"$error_lines"
+}
+
 # Removes the prior active log so archived readiness cannot satisfy a fresh launch.
 launch_and_wait() {
   local expected="$1"
-  local attempt
   rm -f -- "$startup_log"
   open -n --stdout "$stdout" --stderr "$stderr" "$application"
   # Launch Services can canonicalize the temporary bundle's executable path.
-  for attempt in {1..60}; do
+  for _ in {1..60}; do
     pid=$(pgrep -n -x "$executable" || true)
-    if grep -F '"stage":"storage"' "$startup_log" 2>/dev/null |
-       grep -F '"level":"ERROR"' | grep -Eq '"error_id":"[0-9a-f-]{36}"'; then
+    if has_numbered_storage_error; then
       if [[ "$expected" != failure ]] || grep -Fq '"stage":"ready"' "$startup_log"; then
         echo "Pamu reached an unexpected storage failure or UI readiness." >&2
         exit 1
