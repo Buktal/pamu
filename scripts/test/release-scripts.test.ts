@@ -21,18 +21,18 @@ import {
   REQUIRED_PLATFORMS,
   verifyMinisignArtifact,
   writeUpdateManifest,
-} from "../release/build-update-manifest.mjs";
+} from "#scripts/release/build-update-manifest.mjs";
 import {
   parseExplicitBooleanFlag,
   validateReleaseSigning,
   validateReleaseVersionAlignment,
   validateTauriPubkey,
-} from "../release/check-release-signing.mjs";
+} from "#scripts/release/check-release-signing.mjs";
 import {
   collectDesktopPackage,
   parseBundleFormats,
-} from "../release/collect-desktop-package.mjs";
-import { isValidSemVer } from "../release/release-utils.mjs";
+} from "#scripts/release/collect-desktop-package.mjs";
+import { isValidSemVer } from "#scripts/release/release-utils.mjs";
 import {
   generateTestMinisignKeypair,
   seedFourPlatformArtifacts,

@@ -217,11 +217,14 @@ function createSyntheticGitRepo(subjects: string[]): string {
 }
 
 // Escapes regex metacharacters identically to release.yml's tag-pattern builder.
-function escapeRegex(value: string): string {
-  return value.replace(/[[\](){}.+*?^$|\\]/g, "\\$&");
-}
+const GENERATE_RELEASE_NOTES_SCRIPT = join(
+  REPO_ROOT,
+  "scripts",
+  "release",
+  "generate-release-notes.mjs",
+);
 
-// Runs `git-cliff` against a synthetic repository using the repository's `cliff.toml`.
+// Runs `git-cliff` directly for low-level `cliff.toml` template edge cases (such as an empty range).
 function runGitCliff(repoDir: string, extraArgs: string[]): string {
   const result = spawnSync(
     "git-cliff",
@@ -239,47 +242,22 @@ function runGitCliff(repoDir: string, extraArgs: string[]): string {
   return result.stdout;
 }
 
-// Mirrors release.yml's previous-tag resolution and exact `--tag-pattern` invocation for `tag`.
+// Invokes the real `scripts/release/generate-release-notes.mjs` CLI shared with `release.yml`.
 function runReleaseNotesForTag(repoDir: string, tag: string): string {
-  const mergedTags = runGit(repoDir, [
-    "-c",
-    "versionsort.suffix=-",
-    "tag",
-    "--merged",
-    "HEAD",
-    "--list",
-    "v[0-9]*",
-    "--sort=-v:refname",
-  ])
-    .split(/\r?\n/)
-    .filter(Boolean);
-  const tagCheck = spawnSync(
-    "git",
-    ["rev-parse", "-q", "--verify", `refs/tags/${tag}`],
-    { cwd: repoDir, encoding: "utf8" },
+  const result = spawnSync(
+    process.execPath,
+    [GENERATE_RELEASE_NOTES_SCRIPT, "--repo", repoDir, "--tag", tag],
+    {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    },
   );
-  if (tagCheck.status === 0) {
-    const headCommit = runGit(repoDir, ["rev-parse", "HEAD"]);
-    const prevTag =
-      mergedTags.find(
-        (candidate) =>
-          runGit(repoDir, ["rev-parse", `${candidate}^{commit}`]) !==
-          headCommit,
-      ) ?? "";
-    const tagPattern = prevTag
-      ? `^(${escapeRegex(prevTag)}|${escapeRegex(tag)})$`
-      : `^${escapeRegex(tag)}$`;
-    return runGitCliff(repoDir, ["--tag-pattern", tagPattern, "--latest"]);
+  if (result.status !== 0) {
+    throw new Error(
+      `generate-release-notes.mjs failed (exit ${result.status}): ${result.stderr || result.stdout}`,
+    );
   }
-  const prevTag = mergedTags[0] ?? "";
-  const tagPattern = prevTag ? `^${escapeRegex(prevTag)}$` : "^$";
-  return runGitCliff(repoDir, [
-    "--tag-pattern",
-    tagPattern,
-    "--unreleased",
-    "--tag",
-    tag,
-  ]);
+  return result.stdout;
 }
 
 describe("cliff.toml (git-cliff release notes)", () => {
@@ -465,6 +443,34 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(lightweightMd).toContain(
       "https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.0",
     );
+
+    // Case 3: unreleased draft v0.2.0 on a commit already tagged v0.2.0-rc.1 must still exclude
+    // same-commit tags so it compares against v0.1.0 instead of emitting an empty changelog.
+    const draftRepo = createSyntheticGitRepo(["feat: initial baseline"]);
+    runGit(draftRepo, ["tag", "v0.1.0"]);
+    runGit(draftRepo, [
+      "commit",
+      "--allow-empty",
+      "-m",
+      "fix(updater): verify prehashed minisign signatures",
+    ]);
+    runGit(draftRepo, [
+      "tag",
+      "-a",
+      "v0.2.0-rc.1",
+      "-m",
+      "- Release candidate notes.",
+    ]);
+
+    const draftMd = runReleaseNotesForTag(draftRepo, "v0.2.0");
+    const draftSummary = draftMd.slice(0, draftMd.indexOf("<details>"));
+    expect(draftSummary).toContain("**v0.2.0** · 1 change");
+    expect(draftSummary).toContain(
+      "- **Updater:** Verify prehashed minisign signatures",
+    );
+    expect(draftMd).toContain(
+      "https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.0",
+    );
   });
 
   test("derives concise conventional-commit highlights capped at 7 bullets above <details> with full list folded", () => {
@@ -522,7 +528,13 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(maintenanceSummary).toContain("2 maintenance");
 
     runGit(maintenanceRepo, ["tag", "v0.1.2"]);
-    const empty = runReleaseNotesForTag(maintenanceRepo, "v0.1.3");
+    const empty = runGitCliff(maintenanceRepo, [
+      "--tag-pattern",
+      "^v0\\.1\\.2$",
+      "--unreleased",
+      "--tag",
+      "v0.1.3",
+    ]);
     const emptySummary = empty.slice(0, empty.indexOf("<details>"));
     expect(emptySummary).toContain("**v0.1.3**");
     expect(emptySummary).toContain("Pamu v0.1.3");
@@ -545,6 +557,7 @@ describe("cliff.toml (git-cliff release notes)", () => {
       ),
     ).toBe(false);
     expect(existsSync(CLIFF_CONFIG_PATH)).toBe(true);
+    expect(existsSync(GENERATE_RELEASE_NOTES_SCRIPT)).toBe(true);
 
     const installActionPath = join(
       REPO_ROOT,
@@ -566,8 +579,13 @@ describe("cliff.toml (git-cliff release notes)", () => {
     expect(releaseWorkflow).toContain(
       "uses: ./.github/actions/install-git-cliff",
     );
-    expect(releaseWorkflow).toContain("--config cliff.toml");
-    expect(releaseWorkflow).toContain("--tag-pattern");
+    expect(releaseWorkflow).toContain(
+      "node scripts/release/generate-release-notes.mjs",
+    );
+    const notesGenerator = readFileSync(GENERATE_RELEASE_NOTES_SCRIPT, "utf8");
+    expect(notesGenerator).toContain("--config");
+    expect(notesGenerator).toContain("--tag-pattern");
+    expect(notesGenerator).not.toContain("--current");
     expect(releaseWorkflow).not.toContain("--current");
     expect(releaseWorkflow).toContain('--target "$RELEASE_COMMIT_SHA"');
     expect(releaseWorkflow).toContain('--title "Pamu $tag"');

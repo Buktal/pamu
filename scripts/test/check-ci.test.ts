@@ -14,7 +14,7 @@ import {
   STAGE2_CONTRACT_STEPS,
   STAGE3_TS_TEST_STEP,
   STAGE3_TYPECHECK_STEPS,
-} from "../check-ci.mjs";
+} from "#scripts/check-ci.mjs";
 
 describe("check-ci.mjs", () => {
   test("selects single-pass Clippy and cargo-nextest (with cargo test fallback) without doc tests", () => {

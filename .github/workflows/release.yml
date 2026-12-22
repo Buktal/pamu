@@ -492,38 +492,9 @@ jobs:
           done
 
           # Build structured Markdown release notes shared between `latest.json` and the GitHub Release body.
-          escape_regex() {
-            printf '%s' "$1" | sed -e 's/[][(){}.+*?^$|\\]/\\&/g'
-          }
-
-          escaped_tag="$(escape_regex "$tag")"
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            head_commit="$(git rev-parse HEAD)"
-            prev_tag=""
-            while IFS= read -r candidate; do
-              [[ -z "$candidate" ]] && continue
-              if [[ "$(git rev-parse "${candidate}^{commit}")" != "$head_commit" ]]; then
-                prev_tag="$candidate"
-                break
-              fi
-            done < <(git -c versionsort.suffix=- tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname)
-            if [[ -n "$prev_tag" ]]; then
-              escaped_prev="$(escape_regex "$prev_tag")"
-              tag_pattern="^(${escaped_prev}|${escaped_tag})$"
-            else
-              tag_pattern="^${escaped_tag}$"
-            fi
-            git-cliff --config cliff.toml --tag-pattern "$tag_pattern" --latest --output release-notes.md
-          else
-            prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v[0-9]*' --sort=-v:refname | head -n 1 || true)"
-            if [[ -n "$prev_tag" ]]; then
-              escaped_prev="$(escape_regex "$prev_tag")"
-              tag_pattern="^${escaped_prev}$"
-            else
-              tag_pattern='^$'
-            fi
-            git-cliff --config cliff.toml --tag-pattern "$tag_pattern" --unreleased --tag "$tag" --output release-notes.md
-          fi
+          node scripts/release/generate-release-notes.mjs \
+            --tag "$tag" \
+            --output release-notes.md
 
           mkdir -p release-publish
           node scripts/release/build-update-manifest.mjs \

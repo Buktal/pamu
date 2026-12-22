@@ -24,6 +24,8 @@ pre-commit:
         - "core/provider-api/Cargo.toml"
         - "apps/desktop/src-tauri/src/*.rs"
         - "apps/desktop/src-tauri/src/**/*.rs"
+        - "xtask/src/*.rs"
+        - "xtask/src/**/*.rs"
         - "scripts/*.{ts,tsx,js,mjs}"
         - "scripts/**/*.{ts,tsx,js,mjs}"
       run: node scripts/check-structure.mjs

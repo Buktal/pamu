@@ -59,6 +59,7 @@ jobs:
               - 'core/**'
               - 'apps/desktop/src-tauri/**'
               - 'xtask/**'
+              - 'packages/claude-bridge/**'
               - 'packages/contracts/**'
               - 'Cargo.toml'
               - 'Cargo.lock'

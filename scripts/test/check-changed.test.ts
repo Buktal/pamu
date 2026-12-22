@@ -12,7 +12,7 @@ import {
   collectChangedFiles,
   parseChangedArgs,
   planChangedChecks,
-} from "../check-changed.mjs";
+} from "#scripts/check-changed.mjs";
 
 describe("check-changed.mjs", () => {
   test("runs fast static gates and docs invariant tests when only documentation files change", () => {
@@ -137,6 +137,32 @@ describe("check-changed.mjs", () => {
       ),
     ).toBe(true);
     expect(contractsPlan.scopes.bridgeTests).toBe(true);
+
+    for (const rootManifest of ["package.json", "bun.lock"]) {
+      const manifestPlan = planChangedChecks([rootManifest]);
+      expect(manifestPlan.scopes.buildClaudeBridge).toBe(true);
+      expect(manifestPlan.scopes.bridgeTests).toBe(true);
+      expect(manifestPlan.preSteps[0]?.name).toBe("Build Claude bridge");
+    }
+  });
+
+  test("runs path-anchoring invariants when child Cargo.toml, production Rust, or tsconfig files change", () => {
+    for (const file of [
+      "core/runtime/Cargo.toml",
+      "core/adapters/acp/src/lib.rs",
+      "apps/desktop/tsconfig.json",
+      "packages/claude-bridge/tsconfig.json",
+    ]) {
+      const plan = planChangedChecks([file]);
+      expect(plan.scopes.pathAnchoringTests).toBe(true);
+      expect(
+        plan.parallelSteps.some(
+          (s) =>
+            s.args.includes("scripts/test/path-anchoring.test.ts") ||
+            s.name === "Run TypeScript tests",
+        ),
+      ).toBe(true);
+    }
   });
 
   test("validates CLI arguments and fails closed on invalid --base ref", () => {

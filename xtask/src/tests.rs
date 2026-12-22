@@ -190,12 +190,23 @@ fn verify_sig_rejects_malformed_signature_files() {
     }
 }
 
+#[test]
+fn cli_help_and_version_return_success() {
+    run_cli(["xtask", "--help"]).expect("xtask --help should succeed");
+    run_cli(["xtask", "--version"]).expect("xtask --version should succeed");
+    run_cli(["xtask", "verify-sig", "--help"]).expect("xtask verify-sig --help should succeed");
+}
+
 #[cfg(feature = "seed-smoke-db")]
 #[test]
 fn seed_smoke_db_current_roundtrips_through_real_agent_runtime_public_apis() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("agent.sqlite3");
     run_cli(["xtask", "seed-smoke-db", &db_path.to_string_lossy()]).unwrap();
+    assert!(
+        !dir.path().join("smoke-workspace").exists(),
+        "seed-smoke-db must not leave smoke-workspace behind in the output parent directory"
+    );
 
     let tokio_rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

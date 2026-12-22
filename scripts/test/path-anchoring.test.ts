@@ -15,7 +15,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { stripRustCommentsAndStrings } from "../contracts-symmetry/rust.mjs";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const BIOME_BIN = join(
@@ -36,6 +35,73 @@ function gitTrackedFiles(pathspecs: string[]): string[] {
     .filter((entry) => entry.length > 0)
     .map((entry) => entry.replace(/\\/g, "/"))
     .sort();
+}
+
+// Replaces Rust comments and string literals with spaces while preserving line breaks.
+function stripRustCommentsAndStrings(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < source.length && source[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      let depth = 1;
+      i += 2;
+      while (i < source.length && depth > 0) {
+        if (source[i] === "/" && source[i + 1] === "*") {
+          depth += 1;
+          i += 2;
+        } else if (source[i] === "*" && source[i + 1] === "/") {
+          depth -= 1;
+          i += 2;
+        } else {
+          if (source[i] === "\n") out += "\n";
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (ch === '"') {
+      out += " ";
+      i += 1;
+      while (i < source.length && source[i] !== '"') {
+        if (source[i] === "\\" && i + 1 < source.length) {
+          i += 2;
+          continue;
+        }
+        if (source[i] === "\n") out += "\n";
+        i += 1;
+      }
+      if (i < source.length) i += 1;
+      continue;
+    }
+    if (ch === "r" && (next === '"' || next === "#")) {
+      let hashes = 0;
+      let j = i + 1;
+      while (source[j] === "#") {
+        hashes += 1;
+        j += 1;
+      }
+      if (source[j] === '"') {
+        const closing = `"${"#".repeat(hashes)}`;
+        const end = source.indexOf(closing, j + 1);
+        const stop = end === -1 ? source.length : end + closing.length;
+        for (let k = i; k < stop; k += 1) {
+          if (source[k] === "\n") out += "\n";
+        }
+        out += " ";
+        i = stop;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 // Inspects a child Cargo.toml manifest and returns any dependency entries using parent `path = "..*"`.
@@ -115,7 +181,7 @@ function isProductionRustFile(relPosixPath: string): boolean {
   return true;
 }
 
-// Inspects a tsconfig JSON file and reports any `../../` traversal inside extends, cache outputs, or paths.
+// Inspects a tsconfig JSON file and reports any `../` traversal inside extends, cache outputs, or paths.
 function findTsconfigParentTraversal(jsonText: string): string[] {
   const parsed = JSON.parse(jsonText) as {
     extends?: string | string[];
@@ -128,7 +194,10 @@ function findTsconfigParentTraversal(jsonText: string): string[] {
   const violations: string[] = [];
 
   const checkValue = (field: string, value: unknown) => {
-    if (typeof value === "string" && value.includes("../../")) {
+    if (
+      typeof value === "string" &&
+      (value === ".." || value.includes("../"))
+    ) {
       violations.push(`${field}: "${value}"`);
     }
   };
@@ -177,16 +246,18 @@ function createBiomeFixtureWorkspace(): string {
   return dir;
 }
 
-// Writes a fixture file inside `workspaceDir` and runs `biome check` against it.
-function runBiomeCheckFixture(
+// Writes multiple fixtures inside `workspaceDir` and runs a single `biome check` batch invocation.
+function runBiomeCheckBatch(
   workspaceDir: string,
-  relPosixPath: string,
-  source: string,
+  fixtures: Record<string, string>,
 ) {
-  const fullPath = join(workspaceDir, ...relPosixPath.split("/"));
-  mkdirSync(dirname(fullPath), { recursive: true });
-  writeFileSync(fullPath, source, "utf8");
-  const result = spawnSync(BIOME_BIN, ["check", relPosixPath], {
+  const relPaths = Object.keys(fixtures);
+  for (const [relPosixPath, source] of Object.entries(fixtures)) {
+    const fullPath = join(workspaceDir, ...relPosixPath.split("/"));
+    mkdirSync(dirname(fullPath), { recursive: true });
+    writeFileSync(fullPath, source, "utf8");
+  }
+  const result = spawnSync(BIOME_BIN, ["check", ...relPaths], {
     cwd: workspaceDir,
     encoding: "utf8",
   });
@@ -215,7 +286,6 @@ describe("Single-source path anchoring invariants", () => {
       ).toEqual([]);
     }
 
-    // Negative fixtures proving parent path dependencies are blocked across all dependency tables.
     const badToml = [
       "[dependencies]",
       'pamu-provider-api = { path = "../../provider-api" }',
@@ -247,18 +317,19 @@ describe("Single-source path anchoring invariants", () => {
       ).toEqual([]);
     }
 
-    // Negative + positive fixtures proving comments/strings and single-level `super::` do not false-positive.
     const sampleRust = [
       "// super::super::comment_only",
+      "/* super::super::block_comment */",
       'const LITERAL: &str = "super::super::in_string";',
+      'const RAW: &str = r#"super::super::in_raw_string"#;',
       "use super::sibling::helper;",
       "use super::super::AgentRuntime;",
       "fn f() { let _ = super::super::state::Item; }",
     ].join("\n");
-    expect(findDisallowedSuperSuper(sampleRust)).toEqual([4, 5]);
+    expect(findDisallowedSuperSuper(sampleRust)).toEqual([6, 7]);
   });
 
-  test("tsconfig files contain zero ../../ traversal in extends, cache outputs, or paths and reject synthetic regressions", () => {
+  test("tsconfig files contain zero ../ traversal in extends, cache outputs, or paths and reject synthetic regressions", () => {
     const tsconfigs = gitTrackedFiles(["tsconfig*.json", "**/tsconfig*.json"]);
     expect(tsconfigs.length).toBeGreaterThanOrEqual(7);
 
@@ -267,15 +338,14 @@ describe("Single-source path anchoring invariants", () => {
       const violations = findTsconfigParentTraversal(content);
       expect(
         violations,
-        `Disallowed ../../ in ${relPath}: ${violations.join(", ")}`,
+        `Disallowed ../ in ${relPath}: ${violations.join(", ")}`,
       ).toEqual([]);
     }
 
-    // Negative fixture proving every guarded field is caught while `references` remains allowed.
     const badTsconfig = JSON.stringify({
-      extends: "../../tsconfig.base.json",
+      extends: "../tsconfig.base.json",
       compilerOptions: {
-        declarationDir: "../../node_modules/.cache/tsc/dts",
+        declarationDir: "../.cache/tsc/dts",
         tsBuildInfoFile: "../../node_modules/.cache/tsc/app.tsbuildinfo",
         paths: {
           "@pamu/contracts": ["../../packages/contracts/index.ts"],
@@ -284,78 +354,59 @@ describe("Single-source path anchoring invariants", () => {
       references: [{ path: "../../packages/contracts" }],
     });
     expect(findTsconfigParentTraversal(badTsconfig)).toEqual([
-      'extends: "../../tsconfig.base.json"',
-      'compilerOptions.declarationDir: "../../node_modules/.cache/tsc/dts"',
+      'extends: "../tsconfig.base.json"',
+      'compilerOptions.declarationDir: "../.cache/tsc/dts"',
       'compilerOptions.tsBuildInfoFile: "../../node_modules/.cache/tsc/app.tsbuildinfo"',
       'compilerOptions.paths["@pamu/contracts"]: "../../packages/contracts/index.ts"',
     ]);
   });
 
-  test("Biome noRestrictedImports blocks parent imports and production #test/* imports while allowing valid anchored imports and security test literals", () => {
+  test("Biome noRestrictedImports blocks parent imports and production #test/* imports in batch while allowing valid anchored imports", () => {
     const workspaceDir = createBiomeFixtureWorkspace();
     try {
-      const uiParent = runBiomeCheckFixture(
-        workspaceDir,
+      const badBatch = runBiomeCheckBatch(workspaceDir, {
+        "apps/desktop/ui/bad-parent.ts":
+          'import { foo } from "../foo";\nexport const x = foo;\n',
+        "apps/desktop/test/bad-deep-parent.ts":
+          'import { bar } from "../../bar";\nexport const y = bar;\n',
+        "apps/desktop/ui/bad-test-import.ts":
+          'import { installTestTransports } from "#test/support/transportHarness";\nexport const z = installTestTransports;\n',
+        "packages/claude-bridge/src/bad-parent.ts":
+          'import { state } from "../state";\nexport const b = state;\n',
+        "packages/claude-bridge/src/bad-test-import.ts":
+          'import { helper } from "#test/helper";\nexport const h = helper;\n',
+        "packages/claude-bridge/test/bad-parent.ts":
+          'import { helper } from "../src/helper";\nexport const h = helper;\n',
+        "scripts/bad-parent.mjs":
+          'import { util } from "../util.mjs";\nexport const u = util;\n',
+        "scripts/test/bad-parent.ts":
+          'import { run } from "../check-ci.mjs";\nexport const r = run;\n',
+      });
+      expect(badBatch.status).not.toBe(0);
+      const normalizedOutput = badBatch.output.replace(/\\/g, "/");
+      for (const expectedFile of [
         "apps/desktop/ui/bad-parent.ts",
-        'import { foo } from "../foo";\nexport const x = foo;\n',
-      );
-      expect(uiParent.status).not.toBe(0);
-      expect(uiParent.output).toContain("noRestrictedImports");
-
-      const testDeepParent = runBiomeCheckFixture(
-        workspaceDir,
         "apps/desktop/test/bad-deep-parent.ts",
-        'import { bar } from "../../bar";\nexport const y = bar;\n',
-      );
-      expect(testDeepParent.status).not.toBe(0);
-      expect(testDeepParent.output).toContain("noRestrictedImports");
-
-      const uiImportsTestHelper = runBiomeCheckFixture(
-        workspaceDir,
         "apps/desktop/ui/bad-test-import.ts",
-        'import { installTestTransports } from "#test/support/transportHarness";\nexport const z = installTestTransports;\n',
-      );
-      expect(uiImportsTestHelper.status).not.toBe(0);
-      expect(uiImportsTestHelper.output).toContain("noRestrictedImports");
-
-      const bridgeParent = runBiomeCheckFixture(
-        workspaceDir,
         "packages/claude-bridge/src/bad-parent.ts",
-        'import { state } from "../state";\nexport const b = state;\n',
-      );
-      expect(bridgeParent.status).not.toBe(0);
-      expect(bridgeParent.output).toContain("noRestrictedImports");
-
-      const bridgeTestImport = runBiomeCheckFixture(
-        workspaceDir,
         "packages/claude-bridge/src/bad-test-import.ts",
-        'import { helper } from "#test/helper";\nexport const h = helper;\n',
-      );
-      expect(bridgeTestImport.status).not.toBe(0);
-      expect(bridgeTestImport.output).toContain("noRestrictedImports");
-
-      const bridgeTestParent = runBiomeCheckFixture(
-        workspaceDir,
         "packages/claude-bridge/test/bad-parent.ts",
-        'import { helper } from "../src/helper";\nexport const h = helper;\n',
-      );
-      expect(bridgeTestParent.status).not.toBe(0);
-      expect(bridgeTestParent.output).toContain("noRestrictedImports");
+        "scripts/bad-parent.mjs",
+        "scripts/test/bad-parent.ts",
+      ]) {
+        expect(normalizedOutput).toContain(expectedFile);
+      }
+      expect(normalizedOutput.match(/noRestrictedImports/g)?.length).toBe(8);
 
-      // Valid anchored imports and path-traversal security test string literals must pass cleanly.
-      const validUi = runBiomeCheckFixture(
-        workspaceDir,
-        "apps/desktop/ui/valid.ts",
-        'import { cn } from "@/lib/cn";\nimport { sibling } from "./sibling";\nexport const traversalFixture = "src/../../outside/secret.txt";\nexport const ok = [cn, sibling];\n',
-      );
-      expect(validUi.status).toBe(0);
-
-      const validTest = runBiomeCheckFixture(
-        workspaceDir,
-        "apps/desktop/test/valid.ts",
-        'import { installTestTransports } from "#test/support/transportHarness";\nexport const ok = installTestTransports;\n',
-      );
-      expect(validTest.status).toBe(0);
+      const goodBatch = runBiomeCheckBatch(workspaceDir, {
+        "apps/desktop/ui/valid.ts":
+          'import { cn } from "@/lib/cn";\nimport { sibling } from "./sibling";\n\nexport const traversalFixture = "src/../../outside/secret.txt";\nexport const ok = [cn, sibling];\n',
+        "apps/desktop/test/valid.ts":
+          'import { installTestTransports } from "#test/support/transportHarness";\n\nexport const ok = installTestTransports;\n',
+        "scripts/test/valid.ts":
+          'import { run } from "#scripts/check-ci.mjs";\n\nexport const ok = run;\n',
+      });
+      expect(goodBatch.status).toBe(0);
     } finally {
       rmSync(workspaceDir, { recursive: true, force: true });
     }

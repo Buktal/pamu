@@ -47,7 +47,11 @@
   },
   "overrides": [
     {
-      "includes": ["apps/desktop/test/**", "packages/claude-bridge/test/**"],
+      "includes": [
+        "apps/desktop/test/**",
+        "packages/*/test/**",
+        "scripts/test/**"
+      ],
       "linter": {
         "rules": {
           "style": {
@@ -57,7 +61,7 @@
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
-                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #test/* within the package, or @pamu/* across packages."
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/*, #test/*, or #scripts/* within the package, or @pamu/* across packages."
                   }
                 ]
               }
@@ -67,7 +71,12 @@
       }
     },
     {
-      "includes": ["apps/desktop/ui/**", "packages/*/src/**"],
+      "includes": [
+        "apps/desktop/ui/**",
+        "packages/*/src/**",
+        "scripts/**",
+        "!scripts/test/**"
+      ],
       "linter": {
         "rules": {
           "style": {
@@ -77,7 +86,7 @@
                 "patterns": [
                   {
                     "group": ["..", "../*", "../**"],
-                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #test/* within the package, or @pamu/* across packages."
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
                   },
                   {
                     "group": ["#test", "#test/*", "#test/**"],

@@ -9,6 +9,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "imports": {
+    "#scripts/*": "./scripts/*"
+  },
   "scripts": {
     "dev": "bun run --cwd apps/desktop dev",
     "preview": "bun run --cwd apps/desktop preview",

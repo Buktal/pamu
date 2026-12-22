@@ -26,7 +26,7 @@ use uuid::Uuid;
 #[tokio::test]
 async fn claude_round_trips_sdk_bridge_and_resumes_the_session() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     protocol_round_trip(
         Arc::new(ClaudeAdapter::new(bridge)),
         &crate_root.join("tests/fixtures/claude-cli.js"),
@@ -40,7 +40,7 @@ async fn claude_round_trips_sdk_bridge_and_resumes_the_session() {
 #[tokio::test]
 async fn claude_replays_structured_events_subagent_filtering_and_failures() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     let fixture = crate_root.join("tests/fixtures/claude-cli.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
@@ -219,7 +219,7 @@ async fn claude_replays_structured_events_subagent_filtering_and_failures() {
 #[tokio::test]
 async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     let fixture = crate_root.join("tests/fixtures/claude-cli.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
@@ -401,7 +401,7 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
 #[tokio::test]
 async fn claude_discovers_catalog_switches_model_effort_and_passes_slash_commands_verbatim() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     let fixture = crate_root.join("tests/fixtures/claude-cli.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
@@ -514,7 +514,7 @@ async fn claude_discovers_catalog_switches_model_effort_and_passes_slash_command
 async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pdfs() {
     const TINY_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     let fixture = crate_root.join("tests/fixtures/claude-cli.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
@@ -757,7 +757,7 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
 async fn claude_streams_and_restores_the_native_session() {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge/dist/claude-bridge.mjs");
+    let bridge = crate::claude_bridge_path();
     let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
     let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude.clone()]).unwrap();
     let thread = new_thread(&runtime, folder.path(), "claude").await;
@@ -811,7 +811,7 @@ async fn claude_streams_and_restores_the_native_session() {
 async fn claude_handles_real_tool_approval_and_interrupt() {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge/dist/claude-bridge.mjs");
+    let bridge = crate::claude_bridge_path();
     let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
     let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude]).unwrap();
     let thread = new_thread(&runtime, folder.path(), "claude").await;
@@ -956,7 +956,7 @@ async fn claude_handles_real_tool_approval_and_interrupt() {
 async fn claude_exit_while_pending_approval_reclaims_and_resumes_after_restart() {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge/dist/claude-bridge.mjs");
+    let bridge = crate::claude_bridge_path();
     let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
     let limit = Duration::from_secs(90);
 
@@ -1069,7 +1069,7 @@ async fn claude_exit_while_pending_approval_reclaims_and_resumes_after_restart()
 #[tokio::test]
 async fn claude_live_session_isolates_config_dir_and_env() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     let fixture = crate_root.join("tests/fixtures/claude-cli.js");
     let folder = tempfile::tempdir().unwrap();
     let home_dir = folder.path().join("claude-isolated-home");
@@ -1151,7 +1151,7 @@ async fn claude_live_session_isolates_config_dir_and_env() {
 #[tokio::test]
 async fn claude_cold_start_compact_uses_session_execution_settings_and_emits_downgrade_notice() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     let fixture = crate_root.join("tests/fixtures/claude-cli.js");
     let workspace = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(workspace.path().join(".claude")).unwrap();
@@ -1246,7 +1246,7 @@ async fn claude_cold_start_compact_uses_session_execution_settings_and_emits_dow
 async fn claude_idle_settings_change_and_reopen_apply_updated_policy_on_compact_and_emit_downgrade_notice()
  {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let bridge = crate::claude_bridge_path();
     let fixture = crate_root.join("tests/fixtures/claude-cli.js");
     let workspace = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(workspace.path().join(".claude")).unwrap();

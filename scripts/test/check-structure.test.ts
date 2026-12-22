@@ -17,7 +17,7 @@ import {
   MAX_PROD_FILE_LINES,
   MAX_UI_INDEX_FN_LINES,
   validateStructure,
-} from "../check-structure.mjs";
+} from "#scripts/check-structure.mjs";
 
 const tempDirs: string[] = [];
 

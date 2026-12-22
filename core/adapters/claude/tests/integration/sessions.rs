@@ -284,10 +284,7 @@ async fn claude_external_lock_detects_live_external_pid_and_excludes_dead_or_pam
 #[tokio::test]
 #[ignore = "requires local installed claude CLI"]
 async fn real_local_claude_cli_probe_and_session_discovery() {
-    let bridge_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("bridge")
-        .join("dist")
-        .join("claude-bridge.mjs");
+    let bridge_path = crate::claude_bridge_path();
     let adapter = ClaudeAdapter::new(bridge_path);
     let settings = ProviderSettings::new("claude");
 

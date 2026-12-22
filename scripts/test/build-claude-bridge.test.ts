@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import {
   isBridgeBundleFresh,
   stageBridgeBundle,
-} from "../build-claude-bridge.mjs";
+} from "#scripts/build-claude-bridge.mjs";
 
 const tempDirs: string[] = [];
 

@@ -2,9 +2,9 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 
-use crate::verify_sig::{self, PubkeySource, VerifySigArgs};
+use crate::verify_sig;
 
 /// Supported smoke database fixture categories selectable on the CLI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -18,6 +18,7 @@ pub enum SmokeDbKind {
 #[derive(Debug, Parser)]
 #[command(
     name = "xtask",
+    version,
     about = "Repository automation CLI for release verification and runtime smoke fixtures"
 )]
 pub struct Cli {
@@ -68,25 +69,36 @@ pub struct SeedSmokeDbCliArgs {
     pub kind: SmokeDbKind,
 }
 
-/// Parses and dispatches `cargo xtask` arguments, returning a concise error message on failure.
+/// Parses and dispatches `cargo xtask` arguments, treating `--help`/`--version` as success.
 pub fn run_cli<I, T>(args: I) -> Result<(), String>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let cli = Cli::try_parse_from(args).map_err(|err| err.to_string())?;
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(err)
+            if matches!(
+                err.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            err.print()
+                .map_err(|io_err| format!("Failed to write CLI help output: {io_err}"))?;
+            return Ok(());
+        }
+        Err(err) => return Err(err.to_string()),
+    };
     match cli.command {
         Command::VerifySig(flags) => {
-            let pubkey_source = match (flags.pubkey, flags.tauri_config) {
-                (Some(raw), None) => PubkeySource::Inline(raw),
-                (None, Some(path)) => PubkeySource::TauriConfig(path),
-                _ => unreachable!("clap ArgGroup enforces exactly one pubkey source"),
+            let public_key = if let Some(raw) = flags.pubkey.as_deref() {
+                verify_sig::parse_public_key(raw)?
+            } else if let Some(config_path) = flags.tauri_config.as_deref() {
+                verify_sig::load_pubkey_from_tauri_config(config_path)?
+            } else {
+                return Err("Missing required --pubkey or --tauri-config flag".to_string());
             };
-            verify_sig::run(&VerifySigArgs {
-                pubkey_source,
-                artifact: flags.artifact,
-                sig: flags.sig,
-            })
+            verify_sig::verify_artifact_signature(&public_key, &flags.artifact, &flags.sig)
         }
         Command::SeedSmokeDb(flags) => run_seed_smoke_db(flags),
     }

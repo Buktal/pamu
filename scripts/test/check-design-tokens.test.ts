@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { validateDesignTokens } from "../check-design-tokens.mjs";
+import { validateDesignTokens } from "#scripts/check-design-tokens.mjs";
 
 const tempDirs: string[] = [];
 

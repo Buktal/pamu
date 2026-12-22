@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { runContractsSymmetryCheck } from "../check-contracts-symmetry.mjs";
+import { runContractsSymmetryCheck } from "#scripts/check-contracts-symmetry.mjs";
 
 const tempDirs: string[] = [];
 

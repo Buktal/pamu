@@ -1796,6 +1796,42 @@ async fn gh_cli_concurrency_cap_4_and_timeout_reclamation() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
+/// Updates multiple Git refs atomically in a single `git update-ref --stdin` transaction so tests
+/// stay compatible with every ref backend (loose files, packed-refs, and reftable).
+fn batch_update_refs(repo: &Path, updates: &[(String, &str)]) {
+    let mut batch = String::new();
+    for (ref_name, oid) in updates {
+        batch.push_str(&format!("update {ref_name} {oid}\n"));
+    }
+    let mut child = Command::new("git")
+        .current_dir(repo)
+        .args(["update-ref", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(batch.as_bytes()).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "git update-ref --stdin failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Switches `HEAD` to `refs/heads/<branch>` via Git plumbing without modifying the working tree.
+fn switch_head_symbolic(repo: &Path, branch: &str) {
+    run_git(
+        repo,
+        &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+    );
+}
+
 /// 7. PR memory cache 128 / 129 LRU eviction and exponential failure backoff (60s -> 120s -> 240s)
 ///    exercised strictly through `PullRequestService::get_branch_pull_request`.
 #[tokio::test]
@@ -1828,29 +1864,24 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
         .await
         .unwrap();
 
-    // Create 129 lightweight branches pointing at HEAD directly via ref files for fast setup.
+    // Create 129 lightweight branches pointing at HEAD in one `git update-ref --stdin` batch.
     let head_oid = run_git(&work, &["rev-parse", "HEAD"]);
-    let refs_feat_dir = work.join(".git").join("refs").join("heads").join("feat");
-    fs::create_dir_all(&refs_feat_dir).unwrap();
-    let git_head_file = work.join(".git").join("HEAD");
+    let mut ref_updates = Vec::with_capacity(PR_CACHE_MAX_ENTRIES + 1);
     for i in 1..=(PR_CACHE_MAX_ENTRIES + 1) {
         let branch = format!("feat/cache-{i:03}");
-        fs::write(
-            refs_feat_dir.join(format!("cache-{i:03}")),
-            format!("{head_oid}\n"),
-        )
-        .unwrap();
+        ref_updates.push((format!("refs/heads/{branch}"), head_oid.as_str()));
         provider.set_branch_pr(
             &branch,
             make_snapshot(i as u64, &branch, "main", PullRequestState::Open),
         );
     }
+    batch_update_refs(&work, &ref_updates);
 
     // Seed entries #1 and #2 sequentially first so they are deterministically the two oldest cache
     // entries (`#1` oldest, `#2` second-oldest) regardless of parallel scheduling for `#3..=#128`.
     for i in 1..=2 {
         let branch = format!("feat/cache-{i:03}");
-        fs::write(&git_head_file, format!("ref: refs/heads/{branch}\n")).unwrap();
+        switch_head_symbolic(&work, &branch);
         let res = pr_service
             .get_branch_pull_request(BranchPullRequestStatusRequest {
                 workspace_id: ws.id,
@@ -1876,17 +1907,16 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
             .register_workspace(worker_repo.clone())
             .await
             .unwrap();
-        worker_workspaces.push((worker_ws.id, worker_repo.join(".git").join("HEAD")));
+        worker_workspaces.push((worker_ws.id, worker_repo));
     }
 
     let mut join_set = tokio::task::JoinSet::new();
-    for (worker_idx, (worker_ws_id, worker_head_file)) in worker_workspaces.into_iter().enumerate()
-    {
+    for (worker_idx, (worker_ws_id, worker_repo)) in worker_workspaces.into_iter().enumerate() {
         let pr_service = pr_service.clone();
         join_set.spawn(async move {
             for i in (3 + worker_idx..=PR_CACHE_MAX_ENTRIES).step_by(CACHE_WORKERS) {
                 let branch = format!("feat/cache-{i:03}");
-                fs::write(&worker_head_file, format!("ref: refs/heads/{branch}\n")).unwrap();
+                switch_head_symbolic(&worker_repo, &branch);
                 let res = pr_service
                     .get_branch_pull_request(BranchPullRequestStatusRequest {
                         workspace_id: worker_ws_id,
@@ -1910,7 +1940,7 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
     );
 
     // Touch `feat/cache-001` so it becomes MRU and `feat/cache-002` becomes LRU.
-    fs::write(&git_head_file, "ref: refs/heads/feat/cache-001\n").unwrap();
+    switch_head_symbolic(&work, "feat/cache-001");
     let hit_001 = pr_service
         .get_branch_pull_request(BranchPullRequestStatusRequest {
             workspace_id: ws.id,
@@ -1927,7 +1957,7 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
     );
 
     // Querying 129th branch evicts LRU (`feat/cache-002`) while retaining MRU (`feat/cache-001`).
-    fs::write(&git_head_file, "ref: refs/heads/feat/cache-129\n").unwrap();
+    switch_head_symbolic(&work, "feat/cache-129");
     let miss_129 = pr_service
         .get_branch_pull_request(BranchPullRequestStatusRequest {
             workspace_id: ws.id,
@@ -1939,7 +1969,7 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
         .unwrap();
     assert!(!miss_129.from_cache);
 
-    fs::write(&git_head_file, "ref: refs/heads/feat/cache-001\n").unwrap();
+    switch_head_symbolic(&work, "feat/cache-001");
     let still_cached_001 = pr_service
         .get_branch_pull_request(BranchPullRequestStatusRequest {
             workspace_id: ws.id,
@@ -1951,7 +1981,7 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
         .unwrap();
     assert!(still_cached_001.from_cache);
 
-    fs::write(&git_head_file, "ref: refs/heads/feat/cache-002\n").unwrap();
+    switch_head_symbolic(&work, "feat/cache-002");
     let evicted_002 = pr_service
         .get_branch_pull_request(BranchPullRequestStatusRequest {
             workspace_id: ws.id,
@@ -2089,32 +2119,15 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
     // Create 20 local+remote-tracked branches in one `git update-ref --stdin` transaction so
     // `branch_pushed == true` across all ref backends (files and reftable) with a single spawn.
     let head_oid = run_git(&work, &["rev-parse", "HEAD"]);
-    let mut ref_batch = String::new();
+    let mut ref_updates = Vec::with_capacity(40);
     for i in 1..=20 {
-        ref_batch.push_str(&format!("update refs/heads/feat/link-{i:02} {head_oid}\n"));
-        ref_batch.push_str(&format!(
-            "update refs/remotes/origin/feat/link-{i:02} {head_oid}\n"
+        ref_updates.push((format!("refs/heads/feat/link-{i:02}"), head_oid.as_str()));
+        ref_updates.push((
+            format!("refs/remotes/origin/feat/link-{i:02}"),
+            head_oid.as_str(),
         ));
     }
-    let mut update_ref = Command::new("git")
-        .current_dir(&work)
-        .args(["update-ref", "--stdin"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    {
-        use std::io::Write;
-        let mut stdin = update_ref.stdin.take().unwrap();
-        stdin.write_all(ref_batch.as_bytes()).unwrap();
-    }
-    let update_out = update_ref.wait_with_output().unwrap();
-    assert!(
-        update_out.status.success(),
-        "git update-ref --stdin failed: {}",
-        String::from_utf8_lossy(&update_out.stderr)
-    );
+    batch_update_refs(&work, &ref_updates);
 
     // Link 17 open/draft/closed/merged PRs via branch inspection + create 3 more without 16-item cap.
     for i in 1..=17_usize {
@@ -2127,10 +2140,7 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
         };
         provider.set_branch_pr(&branch, make_snapshot(i as u64, &branch, "main", state));
         clock_ms.fetch_add(1_000, Ordering::SeqCst);
-        run_git(
-            &work,
-            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
-        );
+        switch_head_symbolic(&work, &branch);
         let res = pr_service
             .get_branch_pull_request(BranchPullRequestStatusRequest {
                 workspace_id: ws.id,
@@ -2145,14 +2155,7 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
 
     for i in 18..=20 {
         clock_ms.fetch_add(1_000, Ordering::SeqCst);
-        run_git(
-            &work,
-            &[
-                "symbolic-ref",
-                "HEAD",
-                &format!("refs/heads/feat/link-{i:02}"),
-            ],
-        );
+        switch_head_symbolic(&work, &format!("feat/link-{i:02}"));
         let created = pr_service
             .create_pull_request(CreatePullRequestRequest {
                 workspace_id: ws.id,

@@ -3,11 +3,7 @@
 //! Streams release artifacts in fixed-size chunks through the BLAKE2b prehash verifier and
 //! rejects legacy non-prehashed signatures fail-closed so unbounded artifact reads never occur.
 
-use std::{
-    fs::File,
-    io::{BufReader, Read},
-    path::{Path, PathBuf},
-};
+use std::{fs::File, io::Read, path::Path};
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use minisign_verify::{Error as MinisignError, PublicKey, Signature};
@@ -32,21 +28,6 @@ struct TauriPluginsConfig {
 #[derive(Deserialize)]
 struct TauriUpdaterPluginConfig {
     pubkey: String,
-}
-
-/// Source from which the minisign public key is loaded for `verify-sig`.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PubkeySource {
-    Inline(String),
-    TauriConfig(PathBuf),
-}
-
-/// Validated options for executing `verify-sig`.
-#[derive(Debug, PartialEq, Eq)]
-pub struct VerifySigArgs {
-    pub pubkey_source: PubkeySource,
-    pub artifact: PathBuf,
-    pub sig: PathBuf,
 }
 
 /// Parses a minisign public key from raw base64, plaintext `minisign.pub`, or Tauri base64-wrapped text.
@@ -141,12 +122,11 @@ pub fn verify_artifact_signature(
         }
     };
 
-    let file = File::open(artifact_path)
+    let mut file = File::open(artifact_path)
         .map_err(|err| format!("Failed to open artifact {}: {err}", artifact_path.display()))?;
-    let mut reader = BufReader::with_capacity(STREAM_BUFFER_BYTES, file);
     let mut buffer = [0u8; STREAM_BUFFER_BYTES];
     loop {
-        let read = reader
+        let read = file
             .read(&mut buffer)
             .map_err(|err| format!("Failed to read artifact {}: {err}", artifact_path.display()))?;
         if read == 0 {
@@ -160,13 +140,4 @@ pub fn verify_artifact_signature(
             artifact_path.display()
         )
     })
-}
-
-/// Executes signature verification for parsed `VerifySigArgs`.
-pub fn run(args: &VerifySigArgs) -> Result<(), String> {
-    let public_key = match &args.pubkey_source {
-        PubkeySource::Inline(raw) => parse_public_key(raw)?,
-        PubkeySource::TauriConfig(config_path) => load_pubkey_from_tauri_config(config_path)?,
-    };
-    verify_artifact_signature(&public_key, &args.artifact, &args.sig)
 }

@@ -9,5 +9,8 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2"
+  },
+  "devDependencies": {
+    "@pamu/tsconfig": "workspace:*"
   }
 }

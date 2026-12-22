@@ -1,5 +1,5 @@
 {
-  "name": "pamu-claude-bridge",
+  "name": "@pamu/claude-bridge",
   "private": true,
   "type": "module",
   "scripts": {

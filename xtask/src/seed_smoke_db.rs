@@ -209,9 +209,16 @@ async fn populate_via_agent_runtime(
     }
     .await;
 
-    let _ = runtime.shutdown().await;
+    let outcome = runtime.shutdown().await;
     drop(runtime);
-    seed_result
+    seed_result?;
+    if !outcome.graceful {
+        return Err(format!(
+            "Smoke runtime shutdown was not graceful (forced_turns={})",
+            outcome.forced_turns
+        ));
+    }
+    Ok(())
 }
 
 /// Switches journal mode to DELETE and bumps `user_version` on an already-closed database file.
@@ -253,20 +260,19 @@ pub fn seed_smoke_db(output_path: &Path, kind: SmokeDbKind) -> Result<(), String
         return Ok(());
     }
 
-    let workspace_dir = parent.join("smoke-workspace");
-    fs::create_dir_all(&workspace_dir).map_err(|err| {
-        format!(
-            "Failed to create smoke workspace {}: {err}",
-            workspace_dir.display()
-        )
-    })?;
+    let workspace_dir = tempfile::tempdir()
+        .map_err(|err| format!("Failed to create temporary smoke workspace: {err}"))?;
 
     let tokio_rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|err| format!("Failed to initialize Tokio runtime for smoke seeding: {err}"))?;
-    tokio_rt.block_on(populate_via_agent_runtime(output_path, &workspace_dir))?;
+    tokio_rt.block_on(populate_via_agent_runtime(
+        output_path,
+        workspace_dir.path(),
+    ))?;
     drop(tokio_rt);
+    drop(workspace_dir);
 
     if kind == SmokeDbKind::HigherVersion {
         bump_closed_db_schema_version(output_path)?;

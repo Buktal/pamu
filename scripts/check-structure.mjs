@@ -47,8 +47,8 @@ const EXCLUDED_REL_DIRS = new Set([
   "packages/contracts",
   "apps/desktop/ui/components/ui",
   "scripts/test",
-  "packages/claude-bridge/test",
 ]);
+const PACKAGE_TEST_DIR_PATTERN = /^packages\/[^/]+\/test$/;
 const PROD_EXTENSIONS = new Set([".ts", ".tsx", ".rs", ".js", ".mjs", ".css"]);
 const FORBIDDEN_TS_TEST_FILE =
   /(?:\.(?:test|spec)\.(?:ts|tsx|js|mjs)|^testing\.(?:ts|tsx|js|mjs))$/;
@@ -116,6 +116,7 @@ function isExcludedDirectory(relPosixDir, dirName) {
   return (
     EXCLUDED_DIR_NAMES.has(dirName) ||
     EXCLUDED_REL_DIRS.has(relPosixDir) ||
+    PACKAGE_TEST_DIR_PATTERN.test(relPosixDir) ||
     relPosixDir === "tests/fixtures" ||
     relPosixDir.endsWith("/tests/fixtures")
   );

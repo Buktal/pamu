@@ -374,24 +374,12 @@ pub(crate) mod git_template {
         path::{Path, PathBuf},
     };
 
-    /// Resolves `<target>/tmp/pamu-git-templates-v1` from the running test binary path.
+    /// Resolves `<target>/tmp/pamu-git-templates-v1` from `CARGO_TARGET_DIR` or workspace root.
     fn resolve_template_cache_root() -> PathBuf {
-        if let Ok(exe) = std::env::current_exe() {
-            for ancestor in exe.ancestors().skip(1) {
-                if ancestor.file_name().is_some_and(|name| name == "target") {
-                    return ancestor.join("tmp").join("pamu-git-templates-v1");
-                }
-            }
-            if let Some(deps_parent) = exe.parent().and_then(Path::parent).and_then(Path::parent) {
-                return deps_parent.join("tmp").join("pamu-git-templates-v1");
-            }
-        }
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("target")
-            .join("tmp")
-            .join("pamu-git-templates-v1")
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("PAMU_WORKSPACE_ROOT")).join("target"));
+        target_dir.join("tmp").join("pamu-git-templates-v1")
     }
 
     /// Recursively copies `src` into `dst` (creating `dst` if missing).

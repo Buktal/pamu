@@ -17,7 +17,7 @@ use crate::commands::HostCommandError;
 
 /// Resolves the workspace-committed pilot binding path under `packages/contracts/specta-pilot.ts`.
 fn pilot_bindings_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../packages/contracts/specta-pilot.ts")
+    PathBuf::from(env!("PAMU_WORKSPACE_ROOT")).join("packages/contracts/specta-pilot.ts")
 }
 
 /// Exports the pilot TypeScript bindings deterministically and asserts every required command,

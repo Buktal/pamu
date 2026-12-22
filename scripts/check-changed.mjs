@@ -187,6 +187,13 @@ export function collectChangedFiles(
   return normalizePaths([...committed, ...workingTree]);
 }
 
+// Returns whether `file` is a production Rust source file subject to `super::super::` path checks.
+function isProductionRustPath(file) {
+  if (!file.endsWith(".rs")) return false;
+  if (file.endsWith("/tests.rs") || file.endsWith("_tests.rs")) return false;
+  return !file.includes("/tests/");
+}
+
 // Returns whether `file` belongs to the desktop frontend, contracts, or UI design spec surface.
 function isFrontendPath(file) {
   return (
@@ -202,12 +209,46 @@ function isFrontendPath(file) {
   );
 }
 
+// Returns whether `file` is any repository `tsconfig*.json` manifest.
+function isTsconfigFile(file) {
+  return (
+    file === "tsconfig.json" ||
+    /^tsconfig\.[^/]+\.json$/.test(file) ||
+    file.endsWith("/tsconfig.json") ||
+    /\/tsconfig\.[^/]+\.json$/.test(file)
+  );
+}
+
+// Applies Rust crate rule scoping when `file` matches a known Rust crate prefix.
+function applyRustCrateChange(scopes, file) {
+  const rustRule = RUST_CRATE_RULES.find((rule) =>
+    file.startsWith(rule.prefix),
+  );
+  if (!rustRule) return false;
+  scopes.fastStatic = true;
+  scopes.rustFmt = true;
+  if (file.endsWith("/Cargo.toml") || isProductionRustPath(file)) {
+    scopes.pathAnchoringTests = true;
+  }
+  if (rustRule.contracts) scopes.contractsSync = true;
+  if (file === "core/runtime/src/host_contracts/settings.rs") {
+    scopes.docsTests = true;
+  }
+  if (rustRule.packages === null) {
+    scopes.rustFullWorkspace = true;
+  } else {
+    for (const pkg of rustRule.packages) scopes.rustPackages.add(pkg);
+  }
+  return true;
+}
+
 // Updates `scopes` in place for one normalized repository path.
 function applyChangedFile(scopes, file) {
   if (file.startsWith("packages/claude-bridge/")) {
     scopes.buildClaudeBridge = true;
     scopes.bridgeTests = true;
     scopes.fastStatic = true;
+    if (isTsconfigFile(file)) scopes.pathAnchoringTests = true;
     scopes.rustPackages.add("pamu-adapter-claude");
     scopes.rustPackages.add("pamu-adapters");
     return;
@@ -230,6 +271,8 @@ function applyChangedFile(scopes, file) {
     scopes.scriptsTypecheck = true;
     scopes.scriptsTests = true;
     if (
+      file === "package.json" ||
+      file === "bun.lock" ||
       file === "tsconfig.json" ||
       file === "packages/tsconfig/base.json" ||
       file === "packages/tsconfig/package.json"
@@ -243,15 +286,14 @@ function applyChangedFile(scopes, file) {
     scopes.fastStatic = true;
     scopes.frontendTypecheck = true;
     scopes.frontendTests = true;
+    if (isTsconfigFile(file)) scopes.pathAnchoringTests = true;
     if (file.startsWith("packages/contracts/")) {
       scopes.contractsSync = true;
       scopes.buildClaudeBridge = true;
       scopes.bridgeTests = true;
       scopes.docsTests = true;
     }
-    if (file === "apps/desktop/ui/lib/shortcuts.ts") {
-      scopes.docsTests = true;
-    }
+    if (file === "apps/desktop/ui/lib/shortcuts.ts") scopes.docsTests = true;
     if (file === "DESIGN.md") scopes.scriptsTests = true;
     return;
   }
@@ -268,21 +310,11 @@ function applyChangedFile(scopes, file) {
     }
     return;
   }
-  const rustRule = RUST_CRATE_RULES.find((rule) =>
-    file.startsWith(rule.prefix),
-  );
-  if (rustRule) {
+  if (applyRustCrateChange(scopes, file)) return;
+  if (isTsconfigFile(file)) {
     scopes.fastStatic = true;
-    scopes.rustFmt = true;
-    if (rustRule.contracts) scopes.contractsSync = true;
-    if (file === "core/runtime/src/host_contracts/settings.rs") {
-      scopes.docsTests = true;
-    }
-    if (rustRule.packages === null) {
-      scopes.rustFullWorkspace = true;
-    } else {
-      for (const pkg of rustRule.packages) scopes.rustPackages.add(pkg);
-    }
+    scopes.frontendTypecheck = true;
+    scopes.pathAnchoringTests = true;
     return;
   }
   if (file === "cliff.toml") {
@@ -306,6 +338,7 @@ export function classifyChangedScopes(changedFiles) {
     bridgeTests: false,
     scriptsTypecheck: false,
     scriptsTests: false,
+    pathAnchoringTests: false,
     docsTests: false,
     buildClaudeBridge: false,
     rustFmt: false,
@@ -345,6 +378,12 @@ function appendTypeScriptSteps(scopes, add) {
       add("Run Claude bridge TypeScript tests", "bun", [
         "test",
         "packages/claude-bridge/test",
+      ]);
+    }
+    if (!scopes.scriptsTests && scopes.pathAnchoringTests) {
+      add("Verify single-source path anchoring invariants", "bun", [
+        "test",
+        "scripts/test/path-anchoring.test.ts",
       ]);
     }
     if (!scopes.scriptsTests && scopes.docsTests) {
