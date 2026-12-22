@@ -13,7 +13,7 @@ use tauri::{State, ipc::Channel};
 use tokio::sync::{broadcast, oneshot};
 use uuid::Uuid;
 
-use super::{IpcSubscriptions, subscription_state_unavailable};
+use super::IpcSubscriptions;
 use crate::commands::{HostCommandError, HostResult, MainWindow};
 
 /// Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`.
@@ -207,12 +207,5 @@ pub fn agent_unsubscribe(
     subscriptions: State<'_, IpcSubscriptions>,
     subscription_id: Uuid,
 ) -> HostResult<()> {
-    let mut cancellations = subscriptions
-        .cancellations
-        .lock()
-        .map_err(|_| subscription_state_unavailable("会话订阅状态不可用"))?;
-    if let Some(cancel) = cancellations.remove(&subscription_id) {
-        let _ = cancel.send(());
-    }
-    Ok(())
+    subscriptions.cancel(subscription_id)
 }

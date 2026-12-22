@@ -38,8 +38,7 @@ $importedThumbprint = $null
 $signConfigPath = $null
 
 try {
-    $skipFrontendConfig = '{"build":{"beforeBuildCommand":""}}'
-    $tauriArgs = @('run', 'tauri', 'build', '--', '--config', $skipFrontendConfig, '--target', $Target)
+    $tauriArgs = @('run', 'tauri', 'build', '--config', 'src-tauri/tauri.prebuilt.conf.json', '--target', $Target)
 
     if ($signEnabled) {
         $windowsConfig = @{
@@ -74,7 +73,7 @@ try {
     $tauriArgs += @('--', '--locked')
     Push-Location apps/desktop
     try {
-        & npm @tauriArgs
+        & bun @tauriArgs
         if ($LASTEXITCODE -ne 0) {
             throw "tauri build failed with exit code $LASTEXITCODE"
         }

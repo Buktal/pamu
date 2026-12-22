@@ -321,24 +321,29 @@ fn build_macos_menu(
 /// Installs the native macOS menu bar (including standard Edit shortcuts) and forwards actions to the main window.
 #[cfg(target_os = "macos")]
 pub(super) fn install_macos_menu(app: &AppHandle) {
-    use pamu_agent_runtime::host_contracts::{MENU_ACTION_EVENT, MenuAction};
-    use tauri::Emitter;
-    const ACTION_ABOUT: &str = MenuAction::OpenAbout.as_str();
-    const ACTION_SETTINGS: &str = MenuAction::OpenSettings.as_str();
-    const ACTION_TOGGLE_SIDEBAR: &str = MenuAction::ToggleSidebar.as_str();
-    const ACTION_QUIT: &str = "quit-app";
+    use pamu_agent_runtime::host_contracts::MenuAction;
+    use tauri_specta::Event;
+
+    use crate::ipc::events::MenuActionEvent;
 
     let english = resolve_is_english(app.state::<Arc<SettingsStore>>().current().language);
     let Ok(menu) = build_macos_menu(app, english) else {
         return;
     };
     if app.set_menu(menu).is_ok() {
-        app.on_menu_event(|host, event| {
-            let id = event.id().as_ref();
-            if id == ACTION_QUIT {
-                super::exit::request_exit(host);
-            } else if matches!(id, ACTION_ABOUT | ACTION_SETTINGS | ACTION_TOGGLE_SIDEBAR) {
-                let _ = host.emit_to(MAIN_WINDOW, MENU_ACTION_EVENT, id);
+        app.on_menu_event(|host, event| match event.id().as_ref() {
+            "quit-app" => super::exit::request_exit(host),
+            id => {
+                let action = [
+                    MenuAction::OpenAbout,
+                    MenuAction::OpenSettings,
+                    MenuAction::ToggleSidebar,
+                ]
+                .into_iter()
+                .find(|a| a.as_str() == id);
+                if let Some(action) = action {
+                    let _ = MenuActionEvent(action).emit_to(host, MAIN_WINDOW);
+                }
             }
         });
     }

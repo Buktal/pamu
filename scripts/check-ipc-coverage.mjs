@@ -1,20 +1,18 @@
 /**
- * Runtime IPC coverage gate backed by `bun test --coverage` lcov output.
- * Verifies that every non-exempt generated Tauri command wrapper in
- * `packages/contracts/bindings.ts` executes at least once during the desktop test suite.
+ * Runtime IPC coverage gate backed by `desktop:test`'s `--coverage` lcov output.
+ * Verifies that every generated Tauri command wrapper in `packages/contracts/bindings.ts`
+ * and every generated host event listener in `apps/desktop/ui/agent/bridge.ts` executes
+ * at least once during the desktop test suite (zero duplicate test runs).
  */
 
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const BINDINGS_REL = "packages/contracts/bindings.ts";
-
-// Explicit exempt command allowlist (empty by default; stale entries fail the gate).
-export const EXEMPT_IPC_COMMANDS = new Set();
+const BRIDGE_REL = "apps/desktop/ui/agent/bridge.ts";
+const DEFAULT_LCOV_REL = "apps/desktop/.cache/coverage/lcov.info";
 
 // Extracts every generated command wrapper `{ tsName, rustName, bodyLine }` from `bindings.ts`.
 export function extractGeneratedCommands(bindingsSource) {
@@ -51,18 +49,62 @@ export function extractGeneratedCommands(bindingsSource) {
   return commands;
 }
 
-// Parses lcov `DA:<line>,<hits>` execution counts for `packages/contracts/bindings.ts`.
-export function parseBindingsLineHits(lcovText) {
-  const sections = lcovText.split("end_of_record");
-  const bindingsSection = sections.find((section) =>
-    /^SF:.*packages[\\/]contracts[\\/]bindings\.ts\r?$/m.test(section),
-  );
-  if (!bindingsSection) {
+// Extracts every generated backend push event `{ tsName, eventName }` from `bindings.ts`.
+export function extractGeneratedEvents(bindingsSource) {
+  const lines = bindingsSource.split(/\r?\n/);
+  const events = [];
+  let inEvents = false;
+
+  for (const line of lines) {
+    if (line.startsWith("export const events = {")) {
+      inEvents = true;
+      continue;
+    }
+    if (inEvents && line.startsWith("};")) {
+      break;
+    }
+    if (!inEvents) continue;
+
+    const match = line.match(/^\t(\w+):\s*makeEvent<[^>]+>\("([^"]+)"\)/);
+    if (match) {
+      events.push({ tsName: match[1], eventName: match[2] });
+    }
+  }
+
+  return events;
+}
+
+// Extracts executable `listenGeneratedEvent(ipcEvents.<tsName>, ...)` line numbers from `bridge.ts`.
+export function extractBridgeEventLines(bridgeSource) {
+  const lines = bridgeSource.split(/\r?\n/);
+  const lineByTsName = new Map();
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = lines[i].match(
+      /listenGeneratedEvent\(\s*ipcEvents\.(\w+)\s*,/,
+    );
+    if (match) {
+      lineByTsName.set(match[1], i + 1);
+    }
+  }
+  return lineByTsName;
+}
+
+// Parses lcov `DA:<line>,<hits>` execution counts for one POSIX-relative source path.
+export function parseFileLineHits(lcovText, relPosixPath) {
+  const escaped = relPosixPath
+    .split("/")
+    .map((seg) => seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("[\\\\/]");
+  const sfRe = new RegExp(`^SF:.*${escaped}\\r?$`, "m");
+  const section = lcovText
+    .split("end_of_record")
+    .find((entry) => sfRe.test(entry));
+  if (!section) {
     return null;
   }
 
   const hitsByLine = new Map();
-  for (const match of bindingsSection.matchAll(/^DA:(\d+),(\d+)/gm)) {
+  for (const match of section.matchAll(/^DA:(\d+),(\d+)/gm)) {
     const line = Number(match[1]);
     const hits = Number(match[2]);
     hitsByLine.set(line, (hitsByLine.get(line) ?? 0) + hits);
@@ -70,34 +112,32 @@ export function parseBindingsLineHits(lcovText) {
   return hitsByLine;
 }
 
-// Evaluates lcov line-hit data against all generated command wrappers in `bindings.ts`.
+// Evaluates lcov line-hit data against all generated command wrappers and event listeners.
 export function checkIpcWrapperCoverage(
   bindingsSource,
   lcovText,
-  exemptCommands = EXEMPT_IPC_COMMANDS,
+  bridgeSource = "",
 ) {
   const violations = [];
   const commands = extractGeneratedCommands(bindingsSource);
+  const events = extractGeneratedEvents(bindingsSource);
   if (commands.length === 0) {
     violations.push({
       rule: "ipc-coverage-no-commands",
       message: `No generated command wrappers found in ${BINDINGS_REL}`,
     });
-    return { violations, total: 0, covered: 0, uncovered: [] };
+    return {
+      violations,
+      total: 0,
+      covered: 0,
+      uncovered: [],
+      totalEvents: events.length,
+      coveredEvents: 0,
+    };
   }
 
-  const knownNames = new Set(commands.map((cmd) => cmd.rustName));
-  for (const exempt of exemptCommands) {
-    if (!knownNames.has(exempt)) {
-      violations.push({
-        rule: "ipc-coverage-stale-exemption",
-        message: `Exempt command "${exempt}" is not present in ${BINDINGS_REL}`,
-      });
-    }
-  }
-
-  const hitsByLine = parseBindingsLineHits(lcovText);
-  if (!hitsByLine) {
+  const bindingsHits = parseFileLineHits(lcovText, BINDINGS_REL);
+  if (!bindingsHits) {
     violations.push({
       rule: "ipc-coverage-missing-lcov-record",
       message: `lcov output does not contain a record for ${BINDINGS_REL}`,
@@ -107,18 +147,15 @@ export function checkIpcWrapperCoverage(
       total: commands.length,
       covered: 0,
       uncovered: commands,
+      totalEvents: events.length,
+      coveredEvents: 0,
     };
   }
 
   let covered = 0;
   const uncovered = [];
   for (const cmd of commands) {
-    if (exemptCommands.has(cmd.rustName)) {
-      covered += 1;
-      continue;
-    }
-    const hits = hitsByLine.get(cmd.bodyLine) ?? 0;
-    if (hits > 0) {
+    if ((bindingsHits.get(cmd.bodyLine) ?? 0) > 0) {
       covered += 1;
     } else {
       uncovered.push(cmd);
@@ -129,44 +166,45 @@ export function checkIpcWrapperCoverage(
     }
   }
 
-  return { violations, total: commands.length, covered, uncovered };
-}
-
-// Runs `bun test --coverage` into a temporary directory and returns the resulting `lcov.info` text.
-function collectDesktopLcov(rootDir) {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pamu-ipc-lcov-"));
-  const bunArgs = [
-    "test",
-    "--coverage",
-    "--coverage-reporter=lcov",
-    `--coverage-dir=${tempDir}`,
-    "apps/desktop/test",
-  ];
-  const [command, args] = process.versions.bun
-    ? [process.execPath, bunArgs]
-    : process.platform === "win32"
-      ? ["cmd.exe", ["/d", "/c", "bun", ...bunArgs]]
-      : ["bun", bunArgs];
-  try {
-    const result = spawnSync(command, args, {
-      cwd: rootDir,
-      encoding: "utf8",
-      maxBuffer: 32 * 1024 * 1024,
-    });
-    if (result.error) {
-      throw result.error;
+  let coveredEvents = 0;
+  if (events.length > 0 && bridgeSource) {
+    const bridgeLines = extractBridgeEventLines(bridgeSource);
+    const bridgeHits = parseFileLineHits(lcovText, BRIDGE_REL);
+    if (!bridgeHits) {
+      violations.push({
+        rule: "ipc-coverage-missing-bridge-lcov",
+        message: `lcov output does not contain a record for ${BRIDGE_REL}`,
+      });
+    } else {
+      for (const ev of events) {
+        const line = bridgeLines.get(ev.tsName);
+        if (!line) {
+          violations.push({
+            rule: "ipc-coverage-unwired-event",
+            message: `Generated event events.${ev.tsName} ("${ev.eventName}") is not wired in ${BRIDGE_REL}`,
+          });
+          continue;
+        }
+        if ((bridgeHits.get(line) ?? 0) > 0) {
+          coveredEvents += 1;
+        } else {
+          violations.push({
+            rule: "ipc-coverage-uncalled-event",
+            message: `Generated event listener events.${ev.tsName} ("${ev.eventName}") at ${BRIDGE_REL}:${line} was never executed (0 hits)`,
+          });
+        }
+      }
     }
-    if (result.status !== 0) {
-      process.stderr.write(result.stdout ?? "");
-      process.stderr.write(result.stderr ?? "");
-      throw new Error(
-        `bun test --coverage exited with status ${result.status}`,
-      );
-    }
-    return fs.readFileSync(path.join(tempDir, "lcov.info"), "utf8");
-  } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
   }
+
+  return {
+    violations,
+    total: commands.length,
+    covered,
+    uncovered,
+    totalEvents: events.length,
+    coveredEvents,
+  };
 }
 
 function main() {
@@ -176,20 +214,34 @@ function main() {
   );
   const args = process.argv.slice(2);
   const lcovFlagIndex = args.indexOf("--lcov");
-  const lcovText =
+  const lcovRel =
     lcovFlagIndex >= 0 && args[lcovFlagIndex + 1]
-      ? fs.readFileSync(path.resolve(rootDir, args[lcovFlagIndex + 1]), "utf8")
-      : collectDesktopLcov(rootDir);
+      ? args[lcovFlagIndex + 1]
+      : DEFAULT_LCOV_REL;
+  const lcovPath = path.resolve(rootDir, lcovRel);
+  if (!fs.existsSync(lcovPath)) {
+    console.error(
+      `IPC coverage check failed: missing lcov file ${lcovRel}. Run \`moon run desktop:test\` first.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
 
+  const lcovText = fs.readFileSync(lcovPath, "utf8");
   const bindingsSource = fs.readFileSync(
     path.join(rootDir, BINDINGS_REL),
     "utf8",
   );
-  const report = checkIpcWrapperCoverage(bindingsSource, lcovText);
+  const bridgeSource = fs.readFileSync(path.join(rootDir, BRIDGE_REL), "utf8");
+  const report = checkIpcWrapperCoverage(
+    bindingsSource,
+    lcovText,
+    bridgeSource,
+  );
 
   if (report.violations.length > 0) {
     console.error(
-      `IPC coverage check failed (${report.covered}/${report.total} commands executed):`,
+      `IPC coverage check failed (${report.covered}/${report.total} commands, ${report.coveredEvents}/${report.totalEvents} events executed):`,
     );
     for (const v of report.violations) {
       console.error(`- [${v.rule}] ${v.message}`);
@@ -199,7 +251,7 @@ function main() {
   }
 
   console.log(
-    `IPC coverage check passed (${report.covered}/${report.total} generated command wrappers executed).`,
+    `IPC coverage check passed (${report.covered}/${report.total} generated command wrappers and ${report.coveredEvents}/${report.totalEvents} generated event listeners executed).`,
   );
 }
 

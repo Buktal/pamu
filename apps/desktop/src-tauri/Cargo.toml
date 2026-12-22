@@ -72,6 +72,8 @@ zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 minisign-verify = { workspace = true }
 pamu-agent-runtime = { workspace = true, features = ["contracts-export"] }
 specta-typescript = { workspace = true }
+tauri = { version = "2", features = ["test"] }
+tauri-specta = { workspace = true, features = ["typescript"] }
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 
 [lints]

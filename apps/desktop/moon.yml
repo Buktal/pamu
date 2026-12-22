@@ -62,8 +62,8 @@ tasks:
       inferInputs: false
 
   test:
-    description: "Run desktop frontend TypeScript unit and UI tests."
-    command: "bun test apps/desktop/test"
+    description: "Run desktop frontend TypeScript unit and UI tests and emit lcov coverage for IPC checks."
+    command: "bun test --coverage --coverage-reporter=lcov --coverage-dir=apps/desktop/.cache/coverage apps/desktop/test"
     inputs:
       - "package.json"
       - "tsconfig.json"
@@ -73,6 +73,8 @@ tasks:
       - "/bun.lock"
       - "/packages/tsconfig/base.json"
       - "/packages/contracts/*.ts"
+    outputs:
+      - ".cache/coverage/lcov.info"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false

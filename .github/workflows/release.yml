@@ -45,7 +45,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "bun node moon"
+          install_args: "bun node"
           cache: false
       - name: Install JavaScript dependencies
         timeout-minutes: 5
@@ -109,31 +109,11 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Build and upload shared frontend & Claude bridge assets
+        uses: ./.github/actions/build-frontend-assets
         with:
-          version: "2026.12.15"
-          install_args: "bun node moon"
-          cache: false
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
-      - name: Build desktop frontend bundle and Claude bridge once
-        timeout-minutes: 10
-        run: |
-          moon run desktop:build
-          test -s apps/desktop/dist/index.html
-          test -s apps/desktop/.stage/providers/claude-bridge.mjs
-      - name: Upload shared frontend and bridge assets
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        timeout-minutes: 5
-        with:
-          name: frontend-assets-${{ needs.preflight.outputs.commit_sha }}
-          path: |
-            apps/desktop/dist/
-            apps/desktop/.stage/providers/claude-bridge.mjs
-          include-hidden-files: true
-          if-no-files-found: error
-          compression-level: 0
+          artifact-name: frontend-assets-${{ needs.preflight.outputs.commit_sha }}
+          use-cache: "false"
 
   build:
     name: Build ${{ matrix.platform }}
@@ -324,7 +304,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "bun node moon"
+          install_args: "bun node"
           cache: false
       - name: Install JavaScript dependencies
         timeout-minutes: 5

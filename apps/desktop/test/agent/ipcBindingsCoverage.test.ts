@@ -6,7 +6,22 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+  ANTIGRAVITY_AUTH_EVENT,
+  EXIT_PROMPT_EVENT,
+  EXIT_SETTLING_EVENT,
+  GIT_CHANGED_EVENT,
+  MENU_ACTION_EVENT,
+  NOTIFICATION_CLICKED_EVENT,
+  PROVIDER_AUTH_CHANGED_EVENT,
+  RUNTIME_QUOTA_UPDATED_EVENT,
+  RUNTIME_THREAD_ACTIVITY_EVENT,
+  UPDATER_STATE_EVENT,
+  WORKSPACE_DIRS_CHANGED_EVENT,
+  WORKTREE_CREATION_PROGRESS_EVENT,
+} from "@pamu/contracts";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
+import { type HostEventName, listenEvent } from "@/agent/bridge";
 import {
   archiveThread,
   cancelGitPush,
@@ -450,5 +465,83 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_preview_provider_switch",
       "agent_commit_provider_switch",
     ]);
+  });
+
+  test("all 12 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+    const fake = installFakeTauriBridge();
+    restoreBridge = fake.restore;
+
+    const allEvents: Array<{ name: HostEventName; payload: unknown }> = [
+      {
+        name: ANTIGRAVITY_AUTH_EVENT,
+        payload: { type: "started", instanceId: "ag-1" },
+      },
+      { name: EXIT_PROMPT_EVENT, payload: { activeTurns: [] } },
+      { name: EXIT_SETTLING_EVENT, payload: null },
+      {
+        name: GIT_CHANGED_EVENT,
+        payload: { workspaceId: "ws-1", revision: 1 },
+      },
+      { name: MENU_ACTION_EVENT, payload: "open-settings" },
+      {
+        name: NOTIFICATION_CLICKED_EVENT,
+        payload: { threadId: "t-1", workspaceId: null },
+      },
+      {
+        name: PROVIDER_AUTH_CHANGED_EVENT,
+        payload: { instanceId: "codex", driver: "codex" },
+      },
+      {
+        name: RUNTIME_QUOTA_UPDATED_EVENT,
+        payload: { instanceId: "claude", quotaWindows: [] },
+      },
+      {
+        name: RUNTIME_THREAD_ACTIVITY_EVENT,
+        payload: {
+          threadId: "t-1",
+          workspaceId: null,
+          turnId: null,
+          status: "completed",
+          hasPendingInteraction: false,
+          completedAt: 1,
+        },
+      },
+      { name: UPDATER_STATE_EVENT, payload: { status: "idle" } },
+      {
+        name: WORKSPACE_DIRS_CHANGED_EVENT,
+        payload: {
+          workspaceId: "ws-1",
+          worktreePath: null,
+          executionRootKey: "main",
+          relativeDirs: ["src"],
+        },
+      },
+      {
+        name: WORKTREE_CREATION_PROGRESS_EVENT,
+        payload: { record: { operationId: "op-1", phase: "creating" } },
+      },
+    ];
+
+    const received: Array<{ name: HostEventName; payload: unknown }> = [];
+    const unlisteners = await Promise.all(
+      allEvents.map(({ name }) =>
+        listenEvent(name, (payload) => {
+          received.push({ name, payload });
+        }),
+      ),
+    );
+
+    for (const { name, payload } of allEvents) {
+      expect(fake.listenerCount(name)).toBe(1);
+      fake.emit(name, payload);
+    }
+    expect(received).toEqual(allEvents);
+
+    for (const unlisten of unlisteners) {
+      unlisten();
+    }
+    for (const { name } of allEvents) {
+      expect(fake.listenerCount(name)).toBe(0);
+    }
   });
 });

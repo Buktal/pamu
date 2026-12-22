@@ -50,8 +50,8 @@ fi
 
 (
   cd apps/desktop
-  npm run tauri build -- \
-    --config '{"build":{"beforeBuildCommand":""}}' \
+  bun run tauri build \
+    --config src-tauri/tauri.prebuilt.conf.json \
     --target "$target" \
     -- --locked
 )

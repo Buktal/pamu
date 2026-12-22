@@ -1,39 +1,70 @@
-//! Deterministic `@pamu/contracts` exporter and contract surface assertions for `tauri-specta` v2.
+//! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
 //! Exports `packages/contracts/bindings.ts` and `packages/contracts/constants.ts`, verifies
-//! byte-for-byte determinism, zero `MainWindow` leakage, and exact parity with all 12 `*_EVENT` constants.
+//! byte-for-byte determinism, complete 157-command registration, zero `MainWindow` leakage,
+//! real `tauri::test::mock_builder` command/extractor/channel/error dispatch, and all 12 typed events.
 
 #![allow(clippy::too_many_lines)]
 
 use std::{
-    collections::{HashSet, VecDeque},
-    fs,
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, CommandFailureEnvelope,
+    AgentRuntime, CommandFailureCode, CommandFailureEnvelope,
     contracts_export::render_constants_ts,
     diagnostics::stage,
+    git::GitChangedEvent,
     host_contracts::{
-        ANTIGRAVITY_AUTH_EVENT, EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT,
-        MENU_ACTION_EVENT, MenuAction, NOTIFICATION_CLICKED_EVENT, PROVIDER_AUTH_CHANGED_EVENT,
-        RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT, UPDATER_STATE_EVENT,
+        ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, EXIT_PROMPT_EVENT,
+        EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT, MENU_ACTION_EVENT, MenuAction,
+        NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent, PROVIDER_AUTH_CHANGED_EVENT,
+        ProviderAuthChangedEvent, RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT,
+        ThreadActivityEvent, ThreadActivityStatus, UPDATER_STATE_EVENT,
         WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
     },
+    model::{
+        ComposerDraftRecord, CreateThread, InteractionReply, ProviderSettings, RuntimeExitSummary,
+        StreamMessage, Thread, ThreadExecutionSettingsPatch, UpsertComposerDraftInput,
+    },
     updater::{DesktopUpdatePackagingKind, DesktopUpdateState, DesktopUpdateStatus},
+    usage::{RuntimeQuotaUpdatedEvent, UsageDashboardQuery, UsageDashboardSnapshot},
+    workspace_files::WorkspaceDirectoriesChangedEvent,
+    worktrees::{WorktreeCreationPhase, WorktreeCreationProgressEvent, WorktreeCreationRecord},
 };
 use specta::{
     Types,
     datatype::{DataType, Fields, NamedReferenceType, Reference},
 };
 use specta_typescript::Typescript;
-use tauri_specta::{BuilderConfiguration, LanguageExt};
+use tauri::{
+    State, WebviewWindow, WebviewWindowBuilder,
+    ipc::{CallbackFn, Channel, InvokeBody},
+    test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
+    webview::InvokeRequest,
+};
+use tauri_specta::{Builder, BuilderConfiguration, Event, LanguageExt, collect_commands};
+use tokio::sync::oneshot;
+use uuid::Uuid;
 
 use super::{
-    events::{MenuActionEvent, UpdaterStateEvent},
+    events::{
+        AntigravityAuthPushEvent, ExitPromptEvent, ExitSettlingEvent, GitChangedPushEvent,
+        MenuActionEvent, NotificationClickedPushEvent, ProviderAuthChangedPushEvent,
+        RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent, UpdaterStateEvent,
+        WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent, collect_ipc_events,
+    },
     ipc_builder,
 };
-use crate::commands::{HostCommandError, entry::InjectedMainWindowMarker};
+use crate::{
+    commands::{
+        HostCommandError, HostResult, MainWindow, entry::InjectedMainWindowMarker,
+        runtime::IpcSubscriptions,
+    },
+    lifecycle::MAIN_WINDOW,
+};
 
 /// TypeScript exporter wrapper that strips Tauri-injected `MainWindow` extractors from generated
 /// frontend command signatures and preserves exact wire-serialization shapes for Rust->TS output types.
@@ -172,9 +203,30 @@ fn strip_deserialize_optionality_in_fields(fields: &mut Fields) {
 }
 
 /// Computes all named types reachable from Rust->TS outputs (command results, `Channel<T>` payloads,
-/// and backend push events) and strips deserialize-only optionality hints from those definitions.
+/// and backend push events) in linear time and strips deserialize-only optionality hints from them.
 fn tighten_rust_output_types(cfg: &mut BuilderConfiguration) {
+    let mut adjacency: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
     let mut queue = VecDeque::new();
+
+    for ndt in cfg.types.iter_unsorted() {
+        let key = (ndt.name.to_string(), ndt.module_path.to_string());
+        if matches!(
+            ndt.name.as_ref(),
+            "ProviderCatalog"
+                | "ProviderCommand"
+                | "ProviderEvent"
+                | "ProviderFailure"
+                | "TurnUsageReport"
+        ) {
+            queue.push_back(key.clone());
+        }
+        if let Some(ty) = &ndt.ty {
+            let mut refs = Vec::new();
+            collect_named_refs(&cfg.types, ty, &mut refs);
+            adjacency.entry(key).or_default().extend(refs);
+        }
+    }
+
     for command in &cfg.commands {
         if let Some(result) = &command.result {
             let mut refs = Vec::new();
@@ -198,35 +250,14 @@ fn tighten_rust_output_types(cfg: &mut BuilderConfiguration) {
         );
         queue.extend(refs);
     }
-    // Include Rust-serialized sidecar protocol envelopes (`ProviderCommand`, `ProviderEvent`, etc.)
-    // so `packages/claude-bridge` consumes exact non-undefined wire shapes.
-    for ndt in cfg.types.iter_unsorted() {
-        if matches!(
-            ndt.name.as_ref(),
-            "ProviderCatalog"
-                | "ProviderCommand"
-                | "ProviderEvent"
-                | "ProviderFailure"
-                | "TurnUsageReport"
-        ) {
-            queue.push_back((ndt.name.to_string(), ndt.module_path.to_string()));
-        }
-    }
 
     let mut visited: HashSet<(String, String)> = HashSet::new();
     while let Some(key) = queue.pop_front() {
         if !visited.insert(key.clone()) {
             continue;
         }
-        for ndt in cfg.types.iter_unsorted() {
-            if ndt.name == key.0
-                && ndt.module_path == key.1
-                && let Some(ty) = &ndt.ty
-            {
-                let mut child_refs = Vec::new();
-                collect_named_refs(&cfg.types, ty, &mut child_refs);
-                queue.extend(child_refs);
-            }
+        if let Some(children) = adjacency.get(&key) {
+            queue.extend(children.iter().cloned());
         }
     }
 
@@ -280,12 +311,12 @@ impl LanguageExt for PamuTypescript {
         filtered.semantic_types =
             Some(specta_typescript::semantic::Configuration::empty().enable_lossless_floats());
         tighten_rust_output_types(&mut filtered);
-        let temp = tempfile::tempdir().map_err(std::io::Error::other)?;
+        let temp = tempfile::tempdir().map_err(io::Error::other)?;
         let raw_path = temp.path().join("bindings.ts");
         self.0.export(&filtered, &raw_path)?;
-        let raw = fs::read_to_string(&raw_path).map_err(std::io::Error::other)?;
+        let raw = fs::read_to_string(&raw_path).map_err(io::Error::other)?;
         let normalized = split_command_wrapper_bodies(&raw);
-        write_if_changed(path, &normalized);
+        write_if_changed(path, &normalized)?;
         Ok(())
     }
 }
@@ -296,15 +327,207 @@ fn contracts_dir() -> PathBuf {
 }
 
 /// Writes `content` to `path` only when the existing file differs so unchanged exports preserve mtime.
-fn write_if_changed(path: &Path, content: &str) {
+fn write_if_changed(path: &Path, content: &str) -> io::Result<()> {
     if fs::read_to_string(path).ok().as_deref() == Some(content) {
-        return;
+        return Ok(());
     }
-    fs::write(path, content).expect("write generated contract file");
+    fs::write(path, content)
+}
+
+/// MockRuntime-bound `#[tauri::command]` adapters exercising Pamu's exact `MainWindow<MockRuntime>`,
+/// `HostCommandError`, `Channel<StreamMessage>`, double-Option, `u64`/`i64`, and tagged-enum wire contracts.
+mod mock_commands {
+    use super::*;
+
+    #[tauri::command]
+    pub(super) async fn mock_agent_threads(
+        _main: MainWindow<MockRuntime>,
+        runtime: State<'_, AgentRuntime>,
+    ) -> HostResult<Vec<Thread>> {
+        runtime.threads().await.map_err(HostCommandError::from)
+    }
+
+    #[tauri::command]
+    pub(super) async fn mock_agent_upsert_composer_draft(
+        _main: MainWindow<MockRuntime>,
+        runtime: State<'_, AgentRuntime>,
+        input: UpsertComposerDraftInput,
+    ) -> HostResult<ComposerDraftRecord> {
+        runtime
+            .upsert_composer_draft(input)
+            .await
+            .map_err(HostCommandError::from)
+    }
+
+    #[tauri::command]
+    pub(super) async fn mock_agent_get_composer_draft(
+        _main: MainWindow<MockRuntime>,
+        runtime: State<'_, AgentRuntime>,
+        thread_id: Uuid,
+    ) -> HostResult<Option<ComposerDraftRecord>> {
+        runtime
+            .get_composer_draft(thread_id)
+            .await
+            .map_err(HostCommandError::from)
+    }
+
+    #[tauri::command]
+    pub(super) async fn mock_agent_set_thread_execution_settings(
+        _main: MainWindow<MockRuntime>,
+        runtime: State<'_, AgentRuntime>,
+        thread_id: Uuid,
+        patch: ThreadExecutionSettingsPatch,
+    ) -> HostResult<Thread> {
+        runtime
+            .set_thread_execution_settings(
+                thread_id,
+                patch.permission_mode,
+                patch.model_id,
+                patch.reasoning_effort,
+            )
+            .await
+            .map_err(HostCommandError::from)
+    }
+
+    #[tauri::command]
+    pub(super) async fn mock_agent_get_usage_dashboard(
+        _main: MainWindow<MockRuntime>,
+        runtime: State<'_, AgentRuntime>,
+        query: Option<UsageDashboardQuery>,
+    ) -> HostResult<UsageDashboardSnapshot> {
+        runtime
+            .get_usage_dashboard(query.unwrap_or_default())
+            .await
+            .map_err(HostCommandError::from)
+    }
+
+    #[tauri::command]
+    pub(super) async fn mock_agent_respond(
+        _main: MainWindow<MockRuntime>,
+        runtime: State<'_, AgentRuntime>,
+        thread_id: Uuid,
+        request_id: Uuid,
+        reply: InteractionReply,
+    ) -> HostResult<()> {
+        runtime
+            .respond(thread_id, request_id, reply)
+            .await
+            .map_err(HostCommandError::from)
+    }
+
+    #[tauri::command]
+    pub(super) async fn mock_agent_subscribe(
+        _main: MainWindow<MockRuntime>,
+        runtime: State<'_, AgentRuntime>,
+        subscriptions: State<'_, IpcSubscriptions>,
+        thread_id: Uuid,
+        subscription_id: Uuid,
+        events: Channel<StreamMessage>,
+    ) -> HostResult<()> {
+        let subscription = runtime
+            .subscribe(thread_id)
+            .await
+            .map_err(HostCommandError::from)?;
+        let (cancel, _rx) = oneshot::channel();
+        subscriptions.try_register(subscription_id, cancel, || {
+            events
+                .send(StreamMessage::Snapshot {
+                    snapshot: subscription.snapshot,
+                })
+                .map_err(|error| {
+                    HostCommandError::host_with_message(
+                        CommandFailureCode::HostCommandFailed,
+                        stage::HOST,
+                        "无法发送会话初始快照",
+                        error.to_string(),
+                    )
+                })
+        })
+    }
+
+    #[tauri::command]
+    pub(super) fn mock_agent_unsubscribe(
+        _main: MainWindow<MockRuntime>,
+        subscriptions: State<'_, IpcSubscriptions>,
+        subscription_id: Uuid,
+    ) -> HostResult<()> {
+        subscriptions.cancel(subscription_id)
+    }
+}
+
+/// Builds one synthetic Tauri `InvokeRequest` targeting `cmd` with JSON payload `body`.
+fn ipc_request(cmd: &str, body: serde_json::Value) -> InvokeRequest {
+    InvokeRequest {
+        cmd: cmd.into(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: "http://tauri.localhost".parse().expect("parse tauri url"),
+        body: InvokeBody::Json(body),
+        headers: Default::default(),
+        invoke_key: INVOKE_KEY.to_string(),
+    }
+}
+
+/// Invokes `cmd` on `webview` and decodes either `Ok(serde_json::Value)` or `Err(CommandFailureEnvelope)`.
+fn invoke_value(
+    webview: &WebviewWindow<MockRuntime>,
+    cmd: &str,
+    body: serde_json::Value,
+) -> Result<serde_json::Value, CommandFailureEnvelope> {
+    match get_ipc_response(webview, ipc_request(cmd, body)) {
+        Ok(res) => Ok(res
+            .deserialize::<serde_json::Value>()
+            .expect("deserialize ok JSON IPC response")),
+        Err(err) => Err(serde_json::from_value::<CommandFailureEnvelope>(err)
+            .expect("deserialize CommandFailureEnvelope")),
+    }
+}
+
+/// Recursively collects every `#[tauri::command]` function name declared under `dir`.
+fn collect_tauri_command_names(dir: &Path, out: &mut BTreeSet<String>) {
+    for entry in fs::read_dir(dir).expect("read src dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            collect_tauri_command_names(&path, out);
+            continue;
+        }
+        if path.extension().and_then(|ext| ext.to_str()) != Some("rs")
+            || path.file_name().and_then(|name| name.to_str()) == Some("tests.rs")
+        {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("read rust source");
+        let lines: Vec<&str> = source.lines().collect();
+        for (idx, line) in lines.iter().enumerate() {
+            if line.trim() != "#[tauri::command]" {
+                continue;
+            }
+            for candidate in lines.iter().skip(idx + 1).take(6) {
+                let trimmed = candidate.trim();
+                if let Some(rest) = trimmed
+                    .strip_prefix("pub async fn ")
+                    .or_else(|| trimmed.strip_prefix("pub fn "))
+                    .or_else(|| trimmed.strip_prefix("pub(crate) async fn "))
+                    .or_else(|| trimmed.strip_prefix("pub(crate) fn "))
+                {
+                    let name = rest
+                        .split(['(', '<'])
+                        .next()
+                        .expect("extract command fn name")
+                        .trim();
+                    assert!(
+                        out.insert(name.to_string()),
+                        "duplicate #[tauri::command] definition: {name}"
+                    );
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// Exports `packages/contracts/bindings.ts` and `packages/contracts/constants.ts` deterministically
-/// and verifies command count, event parity, error envelopes, and zero `MainWindow` leakage.
+/// and verifies command completeness, event parity, error envelopes, and zero `MainWindow` leakage.
 #[test]
 fn export_contracts() {
     let builder = ipc_builder();
@@ -315,7 +538,8 @@ fn export_contracts() {
     builder
         .export(PamuTypescript::default(), &bindings_path)
         .expect("export tauri-specta TypeScript bindings");
-    write_if_changed(&constants_path, &render_constants_ts());
+    write_if_changed(&constants_path, &render_constants_ts())
+        .expect("write generated constants.ts");
 
     let bindings = fs::read_to_string(&bindings_path).expect("read exported bindings.ts");
 
@@ -331,98 +555,392 @@ fn export_contracts() {
         "tauri-specta bindings export must be byte-for-byte deterministic"
     );
 
-    // Verify all 12 authoritative backend push events are exported under their exact `*_EVENT` names.
-    for event_name in [
-        ANTIGRAVITY_AUTH_EVENT,
-        EXIT_PROMPT_EVENT,
-        EXIT_SETTLING_EVENT,
-        GIT_CHANGED_EVENT,
-        MENU_ACTION_EVENT,
-        NOTIFICATION_CLICKED_EVENT,
-        PROVIDER_AUTH_CHANGED_EVENT,
-        RUNTIME_QUOTA_UPDATED_EVENT,
-        RUNTIME_THREAD_ACTIVITY_EVENT,
-        UPDATER_STATE_EVENT,
-        WORKSPACE_DIRS_CHANGED_EVENT,
-        WORKTREE_CREATION_PROGRESS_EVENT,
-    ] {
-        assert!(
-            bindings.contains(&format!("\"{event_name}\"")),
-            "missing exported event binding for `{event_name}`"
-        );
+    // Verify every `#[tauri::command]` under `src/{commands,providers}` is registered in `ipc_builder()`.
+    let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut source_commands = BTreeSet::new();
+    collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
+    collect_tauri_command_names(&src_root.join("providers"), &mut source_commands);
+
+    let mut exported_commands = BTreeSet::new();
+    for line in bindings.lines() {
+        if let Some((_, rest)) = line.split_once("__TAURI_INVOKE(\"")
+            && let Some((name, _)) = rest.split_once('"')
+        {
+            exported_commands.insert(name.to_string());
+        }
     }
+    assert_eq!(
+        exported_commands, source_commands,
+        "exported bindings commands must match every #[tauri::command] in src-tauri"
+    );
 
     // Verify both Channel<T> streaming commands emit typed `Channel<...>` parameters.
-    assert!(
-        bindings.contains("Channel<StreamMessage>"),
-        "expected typed `Channel<StreamMessage>` for `agent_subscribe`"
-    );
-    assert!(
-        bindings.contains("Channel<TerminalStreamEvent>"),
-        "expected typed `Channel<TerminalStreamEvent>` for `agent_terminal_attach`"
-    );
-
-    // Verify structured `Result<T, CommandFailureEnvelope>` error return types.
-    assert!(
-        bindings.contains("CommandFailureEnvelope"),
-        "expected structured `CommandFailureEnvelope` error type in exported bindings"
-    );
+    assert!(bindings.contains("Channel<StreamMessage>"));
+    assert!(bindings.contains("Channel<TerminalStreamEvent>"));
+    assert!(bindings.contains("CommandFailureEnvelope"));
 
     // Verify injected `MainWindow` extractors never leak into frontend parameters or exported types.
-    assert!(
-        !bindings.contains("MainWindow"),
-        "injected `MainWindow` extractor leaked into generated TypeScript bindings"
-    );
-    assert!(
-        !bindings.contains("_main:") && !bindings.contains("main:"),
-        "injected `main`/`_main` parameter name leaked into generated TypeScript command signatures"
-    );
+    assert!(!bindings.contains("MainWindow"));
+    assert!(!bindings.contains("_main:") && !bindings.contains("main:"));
 }
 
-/// Verifies Rust-side wire serialization for `HostCommandError` -> `CommandFailureEnvelope`
-/// and typed `tauri_specta::Event` wrappers matches the exported TypeScript contract.
+/// Exercises real `tauri::test::mock_builder` dispatch for `MainWindow` enforcement, wire JSON
+/// serialization/deserialization (double-Option patches, `u64`/`i64` usage metrics, tagged enums,
+/// `Channel<StreamMessage>`), and structured `HostCommandError` -> `CommandFailureEnvelope` errors.
 #[test]
-fn error_envelope_and_event_payloads_round_trip() {
-    let err = HostCommandError::host(
-        CommandFailureCode::MainWindowRequired,
-        stage::WINDOW,
-        "仅主窗口允许调用该宿主能力",
+fn mock_app_enforces_main_window_and_dispatches_real_commands() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let workspace = temp.path().join("workspace");
+    fs::create_dir_all(&workspace).expect("create workspace dir");
+    let db_path = temp.path().join("agent.sqlite3");
+
+    let runtime = AgentRuntime::open(
+        &db_path,
+        pamu_adapters::builtin_adapters(temp.path().join("claude-bridge.mjs")),
+    )
+    .expect("open runtime");
+    let seeded_thread = tauri::async_runtime::block_on(runtime.create_thread(CreateThread {
+        workspace: workspace.clone(),
+        worktree_path: None,
+        worktree_branch: None,
+        worktree_strategy: None,
+        provider: ProviderSettings::new("claude"),
+        instance_id: None,
+        permission_mode: None,
+        model_id: Some("claude-sonnet".into()),
+        reasoning_effort: None,
+    }))
+    .expect("seed thread");
+
+    let specta = Builder::<MockRuntime>::new()
+        .commands(collect_commands![
+            mock_commands::mock_agent_threads,
+            mock_commands::mock_agent_get_composer_draft,
+            mock_commands::mock_agent_upsert_composer_draft,
+            mock_commands::mock_agent_set_thread_execution_settings,
+            mock_commands::mock_agent_get_usage_dashboard,
+            mock_commands::mock_agent_respond,
+            mock_commands::mock_agent_subscribe,
+            mock_commands::mock_agent_unsubscribe,
+        ])
+        .events(collect_ipc_events());
+
+    let app = mock_builder()
+        .manage(runtime)
+        .manage(IpcSubscriptions::default())
+        .invoke_handler(specta.invoke_handler())
+        .build(mock_context(noop_assets()))
+        .expect("build mock tauri app");
+    specta.mount_events(&app).expect("mount mock events");
+
+    let main_win = WebviewWindowBuilder::new(&app, MAIN_WINDOW, Default::default())
+        .build()
+        .expect("build main window");
+    let secondary_win = WebviewWindowBuilder::new(&app, "secondary", Default::default())
+        .build()
+        .expect("build secondary window");
+
+    // 1. MainWindow extractor rejects non-main WebViews with a structured CommandFailureEnvelope.
+    let denied = invoke_value(&secondary_win, "mock_agent_threads", serde_json::json!({}))
+        .expect_err("secondary window must be rejected");
+    assert_eq!(denied.code, CommandFailureCode::MainWindowRequired);
+    assert!(Uuid::parse_str(&denied.error_id).is_ok());
+    assert_eq!(denied.message, "仅主窗口允许调用该宿主能力");
+
+    // 2. Main window lists persisted threads through the real invoke pipeline.
+    let threads = invoke_value(&main_win, "mock_agent_threads", serde_json::json!({}))
+        .expect("main window lists threads");
+    let threads_arr = threads.as_array().expect("threads JSON array");
+    assert_eq!(threads_arr.len(), 1);
+    assert_eq!(threads_arr[0]["id"], seeded_thread.id.to_string());
+
+    // 3. Upsert + read composer draft round-trips structured input/output DTOs.
+    let saved = invoke_value(
+        &main_win,
+        "mock_agent_upsert_composer_draft",
+        serde_json::json!({
+            "input": UpsertComposerDraftInput {
+                thread_id: seeded_thread.id,
+                text: "hello mock_app".into(),
+                rich_doc_json: None,
+                references_json: None,
+            }
+        }),
+    )
+    .expect("upsert composer draft");
+    assert_eq!(saved["text"], "hello mock_app");
+    let fetched = invoke_value(
+        &main_win,
+        "mock_agent_get_composer_draft",
+        serde_json::json!({ "threadId": seeded_thread.id }),
+    )
+    .expect("get composer draft");
+    assert_eq!(fetched["text"], "hello mock_app");
+
+    // 4. Double-Option patch clears `modelId: null` while setting `reasoningEffort: "high"`.
+    let updated = invoke_value(
+        &main_win,
+        "mock_agent_set_thread_execution_settings",
+        serde_json::json!({
+            "threadId": seeded_thread.id,
+            "patch": { "modelId": null, "reasoningEffort": "high" }
+        }),
+    )
+    .expect("patch thread execution settings");
+    assert!(updated["modelId"].is_null());
+    assert_eq!(updated["reasoningEffort"], "high");
+
+    // 5. Runtime errors propagate through HostCommandError -> CommandFailureEnvelope.
+    let missing = invoke_value(
+        &main_win,
+        "mock_agent_set_thread_execution_settings",
+        serde_json::json!({
+            "threadId": Uuid::new_v4(),
+            "patch": {}
+        }),
+    )
+    .expect_err("unknown thread must return CommandFailureEnvelope");
+    assert_eq!(missing.code, CommandFailureCode::ThreadNotFound);
+    assert!(Uuid::parse_str(&missing.error_id).is_ok());
+
+    // 6. Optional query + u64/i64 usage snapshot round-trips cleanly.
+    let dashboard = invoke_value(
+        &main_win,
+        "mock_agent_get_usage_dashboard",
+        serde_json::json!({ "query": null }),
+    )
+    .expect("usage dashboard");
+    assert_eq!(dashboard["summary"]["totalTurns"], 0);
+
+    // 7. Tagged enum `InteractionReply` deserializes through Tauri IPC (and returns structured error).
+    let no_request = invoke_value(
+        &main_win,
+        "mock_agent_respond",
+        serde_json::json!({
+            "threadId": seeded_thread.id,
+            "requestId": Uuid::new_v4(),
+            "reply": { "type": "dismiss" }
+        }),
+    )
+    .expect_err("non-existent request returns structured failure");
+    assert_eq!(no_request.code, CommandFailureCode::RequestClosed);
+
+    // 8. `Channel<StreamMessage>` extracts from `__CHANNEL__:<id>` and unsubscribes cleanly.
+    let subscription_id = Uuid::new_v4();
+    invoke_value(
+        &main_win,
+        "mock_agent_subscribe",
+        serde_json::json!({
+            "threadId": seeded_thread.id,
+            "subscriptionId": subscription_id,
+            "events": "__CHANNEL__:42"
+        }),
+    )
+    .expect("subscribe with Channel<StreamMessage>");
+    invoke_value(
+        &main_win,
+        "mock_agent_unsubscribe",
+        serde_json::json!({ "subscriptionId": subscription_id }),
+    )
+    .expect("unsubscribe active channel");
+}
+
+/// Mounts all 12 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
+/// parity with `host_contracts::*_EVENT`, and confirms `Event::emit_to` -> `Event::listen` round-trip.
+#[test]
+fn mock_app_emits_and_receives_all_12_typed_events() {
+    assert_eq!(AntigravityAuthPushEvent::NAME, ANTIGRAVITY_AUTH_EVENT);
+    assert_eq!(ExitPromptEvent::NAME, EXIT_PROMPT_EVENT);
+    assert_eq!(ExitSettlingEvent::NAME, EXIT_SETTLING_EVENT);
+    assert_eq!(GitChangedPushEvent::NAME, GIT_CHANGED_EVENT);
+    assert_eq!(MenuActionEvent::NAME, MENU_ACTION_EVENT);
+    assert_eq!(
+        NotificationClickedPushEvent::NAME,
+        NOTIFICATION_CLICKED_EVENT
     );
-    let json = serde_json::to_value(&err).expect("serialize HostCommandError");
-    let round_trip: CommandFailureEnvelope =
-        serde_json::from_value(json).expect("deserialize CommandFailureEnvelope");
-    assert_eq!(round_trip.code, CommandFailureCode::MainWindowRequired);
-    assert_eq!(round_trip.error_id, err.error_id().to_string());
-    assert_eq!(round_trip.message, "仅主窗口允许调用该宿主能力");
+    assert_eq!(
+        ProviderAuthChangedPushEvent::NAME,
+        PROVIDER_AUTH_CHANGED_EVENT
+    );
+    assert_eq!(
+        RuntimeQuotaUpdatedPushEvent::NAME,
+        RUNTIME_QUOTA_UPDATED_EVENT
+    );
+    assert_eq!(
+        RuntimeThreadActivityPushEvent::NAME,
+        RUNTIME_THREAD_ACTIVITY_EVENT
+    );
+    assert_eq!(UpdaterStateEvent::NAME, UPDATER_STATE_EVENT);
+    assert_eq!(
+        WorkspaceDirsChangedPushEvent::NAME,
+        WORKSPACE_DIRS_CHANGED_EVENT
+    );
+    assert_eq!(
+        WorktreeCreationProgressPushEvent::NAME,
+        WORKTREE_CREATION_PROGRESS_EVENT
+    );
 
-    let updater_event = UpdaterStateEvent(DesktopUpdateState {
-        status: DesktopUpdateStatus::Idle,
-        current_version: "0.1.0".into(),
-        available_version: None,
-        downloaded_version: None,
-        release_notes: None,
-        release_date: None,
-        download_url: None,
-        in_app_update_supported: true,
-        packaging_kind: DesktopUpdatePackagingKind::Nsis,
-        checked_at: None,
-        download_progress: None,
-        message: None,
-        error_context: None,
-        error_id: None,
-        can_retry: false,
-        endpoint_overridden: false,
-    });
-    let updater_json = serde_json::to_value(&updater_event).expect("serialize UpdaterStateEvent");
-    let updater_back: UpdaterStateEvent =
-        serde_json::from_value(updater_json).expect("deserialize UpdaterStateEvent");
-    assert_eq!(updater_back.0.status, DesktopUpdateStatus::Idle);
-    assert_eq!(updater_back.0.current_version, "0.1.0");
+    let specta = Builder::<MockRuntime>::new().events(collect_ipc_events());
+    let app = mock_builder()
+        .build(mock_context(noop_assets()))
+        .expect("build mock app");
+    specta.mount_events(&app).expect("mount events");
+    let main_win = WebviewWindowBuilder::new(&app, MAIN_WINDOW, Default::default())
+        .build()
+        .expect("build main window");
 
-    let menu_event = MenuActionEvent(MenuAction::OpenSettings);
-    let menu_json = serde_json::to_value(&menu_event).expect("serialize MenuActionEvent");
-    assert_eq!(menu_json, serde_json::json!("open-settings"));
-    let menu_back: MenuActionEvent =
-        serde_json::from_value(menu_json).expect("deserialize MenuActionEvent");
-    assert_eq!(menu_back.0, MenuAction::OpenSettings);
+    let received: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+    macro_rules! verify_event {
+        ($ty:ty, $value:expr, $check:expr) => {{
+            let log = Arc::clone(&received);
+            let check = $check;
+            <$ty>::listen(&main_win, move |ev| {
+                check(&ev.payload);
+                log.lock().expect("lock").push(<$ty>::NAME);
+            });
+            $value
+                .emit_to(app.handle(), MAIN_WINDOW)
+                .expect("emit typed event to main window");
+        }};
+    }
+
+    let id = Uuid::new_v4();
+    verify_event!(
+        AntigravityAuthPushEvent,
+        AntigravityAuthPushEvent(AntigravityAuthEventPayload::Started {
+            instance_id: "ag-1".into(),
+        }),
+        |ev: &AntigravityAuthPushEvent| assert!(matches!(
+            &ev.0,
+            AntigravityAuthEventPayload::Started { instance_id } if instance_id == "ag-1"
+        ))
+    );
+    verify_event!(
+        ExitPromptEvent,
+        ExitPromptEvent(RuntimeExitSummary::default()),
+        |ev: &ExitPromptEvent| assert!(!ev.0.has_pending_work())
+    );
+    verify_event!(
+        ExitSettlingEvent,
+        ExitSettlingEvent(()),
+        |ev: &ExitSettlingEvent| assert_eq!(ev.0, ())
+    );
+    verify_event!(
+        GitChangedPushEvent,
+        GitChangedPushEvent(GitChangedEvent {
+            workspace_id: id,
+            worktree_path: None,
+            execution_root_key: "main".into(),
+            repo_root: "/repo".into(),
+            current_branch: Some("main".into()),
+            detached_head: false,
+            revision: 7,
+        }),
+        |ev: &GitChangedPushEvent| assert_eq!(ev.0.revision, 7)
+    );
+    verify_event!(
+        MenuActionEvent,
+        MenuActionEvent(MenuAction::OpenSettings),
+        |ev: &MenuActionEvent| assert_eq!(ev.0, MenuAction::OpenSettings)
+    );
+    verify_event!(
+        NotificationClickedPushEvent,
+        NotificationClickedPushEvent(NotificationClickedEvent {
+            thread_id: id,
+            workspace_id: None,
+        }),
+        move |ev: &NotificationClickedPushEvent| assert_eq!(ev.0.thread_id, id)
+    );
+    verify_event!(
+        ProviderAuthChangedPushEvent,
+        ProviderAuthChangedPushEvent(ProviderAuthChangedEvent {
+            instance_id: "codex".into(),
+            driver: "codex".into(),
+        }),
+        |ev: &ProviderAuthChangedPushEvent| assert_eq!(ev.0.driver, "codex")
+    );
+    verify_event!(
+        RuntimeQuotaUpdatedPushEvent,
+        RuntimeQuotaUpdatedPushEvent(RuntimeQuotaUpdatedEvent {
+            instance_id: "claude".into(),
+            quota_windows: vec![],
+        }),
+        |ev: &RuntimeQuotaUpdatedPushEvent| assert_eq!(ev.0.instance_id, "claude")
+    );
+    verify_event!(
+        RuntimeThreadActivityPushEvent,
+        RuntimeThreadActivityPushEvent(ThreadActivityEvent {
+            thread_id: id,
+            workspace_id: None,
+            turn_id: None,
+            status: ThreadActivityStatus::Completed,
+            has_pending_interaction: false,
+            completed_at: Some(1_700_000_000_000),
+        }),
+        |ev: &RuntimeThreadActivityPushEvent| assert_eq!(
+            ev.0.completed_at,
+            Some(1_700_000_000_000)
+        )
+    );
+    verify_event!(
+        UpdaterStateEvent,
+        UpdaterStateEvent(DesktopUpdateState {
+            status: DesktopUpdateStatus::Idle,
+            current_version: "0.1.0".into(),
+            available_version: None,
+            downloaded_version: None,
+            release_notes: None,
+            release_date: None,
+            download_url: None,
+            in_app_update_supported: true,
+            packaging_kind: DesktopUpdatePackagingKind::Nsis,
+            checked_at: None,
+            download_progress: None,
+            message: None,
+            error_context: None,
+            error_id: None,
+            can_retry: false,
+            endpoint_overridden: false,
+        }),
+        |ev: &UpdaterStateEvent| assert_eq!(ev.0.current_version, "0.1.0")
+    );
+    verify_event!(
+        WorkspaceDirsChangedPushEvent,
+        WorkspaceDirsChangedPushEvent(WorkspaceDirectoriesChangedEvent {
+            workspace_id: id,
+            worktree_path: None,
+            execution_root_key: "main".into(),
+            relative_dirs: vec!["src".into()],
+        }),
+        |ev: &WorkspaceDirsChangedPushEvent| assert_eq!(ev.0.relative_dirs, vec!["src"])
+    );
+    verify_event!(
+        WorktreeCreationProgressPushEvent,
+        WorktreeCreationProgressPushEvent(WorktreeCreationProgressEvent {
+            record: WorktreeCreationRecord {
+                operation_id: id,
+                workspace_id: id,
+                phase: WorktreeCreationPhase::Creating,
+                start_ref: Some("main".into()),
+                branch_name: Some("feat/demo".into()),
+                worktree_path: None,
+                execution_path: None,
+                copied_include_files: vec![],
+                setup_hook: None,
+                output: String::new(),
+                failure_code: None,
+                error_detail: None,
+                started_at: 100,
+                updated_at: 100,
+            },
+        }),
+        move |ev: &WorktreeCreationProgressPushEvent| assert_eq!(ev.0.record.operation_id, id)
+    );
+
+    let fired = received.lock().expect("lock");
+    assert_eq!(
+        fired.len(),
+        12,
+        "all 12 typed events must fire and deserialize"
+    );
 }

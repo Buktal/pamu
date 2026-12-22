@@ -98,37 +98,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Build and upload shared frontend & Claude bridge assets
+        uses: ./.github/actions/build-frontend-assets
         with:
-          version: "2026.12.15"
-          install_args: "bun node moon"
-      - name: Restore Bun package cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v1-${{ runner.os }}-
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
-      - name: Build desktop frontend bundle and Claude bridge once
-        timeout-minutes: 10
-        run: |
-          moon run desktop:build
-          test -s apps/desktop/dist/index.html
-          test -s apps/desktop/.stage/providers/claude-bridge.mjs
-      - name: Upload shared frontend and bridge assets
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        timeout-minutes: 5
-        with:
-          name: frontend-assets-${{ github.sha }}
-          path: |
-            apps/desktop/dist/
-            apps/desktop/.stage/providers/claude-bridge.mjs
-          include-hidden-files: true
-          if-no-files-found: error
-          compression-level: 0
+          artifact-name: frontend-assets-${{ github.sha }}
+          use-cache: "true"
 
   package:
     name: Package ${{ matrix.platform }}
@@ -203,9 +177,9 @@ jobs:
         timeout-minutes: 25
         shell: bash
         run: >
-          npm run tauri build --
+          bun run tauri build
           --config src-tauri/tauri.ci.conf.json
-          --config '{"build":{"beforeBuildCommand":""}}'
+          --config src-tauri/tauri.prebuilt.conf.json
           --target ${{ matrix.target }}
           -- --locked
       - name: Verify locked dependencies
@@ -286,9 +260,9 @@ jobs:
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: >
-          npm run tauri build --
+          bun run tauri build
           --config src-tauri/tauri.ci.conf.json
-          --config '{"build":{"beforeBuildCommand":""}}'
+          --config src-tauri/tauri.prebuilt.conf.json
           --target x86_64-unknown-linux-gnu
           -- --locked
       - name: Verify locked dependencies

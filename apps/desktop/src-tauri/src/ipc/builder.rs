@@ -1,21 +1,10 @@
 //! Single authoritative `tauri-specta` v2 IPC builder registering all 157 Tauri commands and 12 push events.
 
-use pamu_agent_runtime::{
-    host_contracts::{BuiltinDriver, WindowState},
-    model::{ProviderAccentColor, ProviderCapabilities, ProviderDriverKind},
-};
-use pamu_provider_api::{
-    ProviderCatalog, ProviderCommand, ProviderEvent, ProviderFailure, TurnUsageReport,
-};
+use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
-use tauri_specta::{Builder, ErrorHandlingMode, collect_commands, collect_events};
+use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
-use super::events::{
-    AntigravityAuthPushEvent, ExitPromptEvent, ExitSettlingEvent, GitChangedPushEvent,
-    MenuActionEvent, NotificationClickedPushEvent, ProviderAuthChangedPushEvent,
-    RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent, UpdaterStateEvent,
-    WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent,
-};
+use super::events::collect_ipc_events;
 use crate::{commands, providers};
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
@@ -26,16 +15,9 @@ pub fn ipc_builder() -> Builder<Wry> {
         .error_handling(ErrorHandlingMode::Result)
         .disable_serde_phases()
         .dangerously_cast_bigints_to_number()
-        .typ::<BuiltinDriver>()
-        .typ::<ProviderAccentColor>()
-        .typ::<ProviderCapabilities>()
         .typ::<ProviderCatalog>()
         .typ::<ProviderCommand>()
-        .typ::<ProviderDriverKind>()
         .typ::<ProviderEvent>()
-        .typ::<ProviderFailure>()
-        .typ::<TurnUsageReport>()
-        .typ::<WindowState>()
         .commands(collect_commands![
             // Lifecycle
             commands::lifecycle::main_window_ready,
@@ -216,18 +198,5 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::usage::agent_reset_usage_stats,
             commands::runtime::usage::agent_sync_model_pricing,
         ])
-        .events(collect_events![
-            AntigravityAuthPushEvent,
-            ExitPromptEvent,
-            ExitSettlingEvent,
-            GitChangedPushEvent,
-            MenuActionEvent,
-            NotificationClickedPushEvent,
-            ProviderAuthChangedPushEvent,
-            RuntimeQuotaUpdatedPushEvent,
-            RuntimeThreadActivityPushEvent,
-            UpdaterStateEvent,
-            WorkspaceDirsChangedPushEvent,
-            WorktreeCreationProgressPushEvent,
-        ])
+        .events(collect_ipc_events())
 }

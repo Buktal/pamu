@@ -27,8 +27,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { formatStorageBytes } from "@/features/settings/storage";
-import { openBugReport } from "@/features/shell/diagnostics/bugReportAction";
-import { useDialogStore } from "@/state";
+import { openBugReport, useDialogStore } from "@/state";
 import {
   createDiagnosticBundleController,
   createInitialDiagnosticBundleState,

@@ -111,13 +111,15 @@ afterEach(() => {
 });
 
 describe("check-repo-invariants.mjs", () => {
-  test("passes on the real repository and honors zero-typescript constraint", () => {
+  test("passes on the real repository and honors self-cap and zero-typescript constraints", () => {
     const scriptPath = path.join(
       REPO_ROOT,
       "scripts",
       "check-repo-invariants.mjs",
     );
     const source = fs.readFileSync(scriptPath, "utf8");
+    const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
+    expect(lineCount).toBeLessThanOrEqual(240);
     expect(source).not.toMatch(/from\s+["']typescript["']/);
 
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);
@@ -127,7 +129,7 @@ describe("check-repo-invariants.mjs", () => {
     expect(noCargo.violations).toEqual([]);
   });
 
-  test("enforces Rust and CSS 800-line production cap while exempting tests.rs and contracts_export", () => {
+  test("enforces Rust and CSS 800-line production cap while exempting tests.rs", () => {
     const root = makeTempRoot();
     const okLines = Array.from({ length: MAX_PROD_LINES }, () => "// ok").join(
       "\n",
@@ -141,7 +143,6 @@ describe("check-repo-invariants.mjs", () => {
       writeFixture(root, "core/runtime/src/ok.rs", okLines),
       writeFixture(root, "core/runtime/src/too_big.rs", overLines),
       writeFixture(root, "core/runtime/src/tests.rs", overLines),
-      writeFixture(root, "core/runtime/src/contracts_export/mod.rs", overLines),
       writeFixture(root, "apps/desktop/ui/big.css", overLines),
     ];
 

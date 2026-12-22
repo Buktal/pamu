@@ -1,5 +1,11 @@
 id: design-no-raw-color-literal-css
 snapshots:
+  ".badge {\n  color: white;\n}\n":
+    labels:
+    - source: white
+      style: primary
+      start: 18
+      end: 23
   ".panel {\n  background: rgba(0, 0, 0, 0.5);\n}\n":
     labels:
     - source: rgba(0, 0, 0, 0.5)
@@ -26,6 +32,12 @@ snapshots:
       style: primary
       start: 18
       end: 25
+  ".ring::after {\n  mask: linear-gradient(black 0 0) content-box;\n}\n":
+    labels:
+    - source: black
+      style: primary
+      start: 39
+      end: 44
   ".ring::after {\n  mask: linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box;\n}\n":
     labels:
     - source: rgb(0 0 0 / 100%)

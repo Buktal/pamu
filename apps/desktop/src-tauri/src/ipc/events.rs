@@ -13,7 +13,7 @@ use pamu_agent_runtime::{
     worktrees::WorktreeCreationProgressEvent,
 };
 use serde::{Deserialize, Serialize};
-use tauri_specta::Event;
+use tauri_specta::{Event, Events, collect_events};
 
 /// Typed backend push event for `pamu://antigravity-auth-event`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
@@ -74,3 +74,21 @@ pub struct WorkspaceDirsChangedPushEvent(pub WorkspaceDirectoriesChangedEvent);
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
 #[tauri_specta(event_name = "pamu://worktree-creation-progress")]
 pub struct WorktreeCreationProgressPushEvent(pub WorktreeCreationProgressEvent);
+
+/// Collects all 12 authoritative typed backend push events for both production and mock runtimes.
+pub(crate) fn collect_ipc_events() -> Events {
+    collect_events![
+        AntigravityAuthPushEvent,
+        ExitPromptEvent,
+        ExitSettlingEvent,
+        GitChangedPushEvent,
+        MenuActionEvent,
+        NotificationClickedPushEvent,
+        ProviderAuthChangedPushEvent,
+        RuntimeQuotaUpdatedPushEvent,
+        RuntimeThreadActivityPushEvent,
+        UpdaterStateEvent,
+        WorkspaceDirsChangedPushEvent,
+        WorktreeCreationProgressPushEvent,
+    ]
+}

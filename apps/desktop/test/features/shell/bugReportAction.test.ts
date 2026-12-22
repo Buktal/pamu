@@ -29,19 +29,20 @@ import {
   useUpdaterStore,
 } from "@/features/settings/updater/updaterStore";
 import {
-  buildCurrentBugReportUrl,
-  openBugReport,
-} from "@/features/shell/diagnostics/bugReportAction";
-import {
   DiagnosticBundleDialog,
   DiagnosticBundleDialogBody,
 } from "@/features/shell/diagnostics/DiagnosticBundleDialog";
-import { PAMU_BUG_REPORT_BASE_URL } from "@/features/shell/diagnostics/feedbackLinks";
 import { AboutDialog } from "@/features/shell/titlebar/AboutDialog";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import i18n from "@/i18n";
-import { useDialogStore, useSettingsStore } from "@/state";
+import { PAMU_BUG_REPORT_BASE_URL } from "@/lib/feedbackLinks";
+import {
+  buildCurrentBugReportUrl,
+  openBugReport,
+  useDialogStore,
+  useSettingsStore,
+} from "@/state";
 
 type AnyElement = ReactElement<Record<string, unknown>>;
 

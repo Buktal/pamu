@@ -4,6 +4,7 @@
  * external URL validator compatibility, and strict exclusion of sensitive or free-form data.
  */
 import { describe, expect, test } from "bun:test";
+import { classifyExternalUrl } from "@/lib/externalUrl";
 import {
   BUG_REPORT_AREAS,
   type BugReportArea,
@@ -12,8 +13,7 @@ import {
   PAMU_BUG_REPORT_BASE_URL,
   PAMU_DISCUSSIONS_IDEAS_URL,
   PAMU_INSTALL_GUIDE_URL,
-} from "@/features/shell/diagnostics/feedbackLinks";
-import { classifyExternalUrl } from "@/lib/externalUrl";
+} from "@/lib/feedbackLinks";
 
 describe("canonical feedback URLs", () => {
   test("exports exact repository URLs and all pass classifyExternalUrl", () => {

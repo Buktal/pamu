@@ -159,11 +159,16 @@
 
 /* Long user prompt bubble soft bottom fade mask when collapsed to 120px. */
 .pamu-user-bubble-collapsed-mask {
-  mask-image: linear-gradient(to bottom, black 0%, black 70%, transparent 100%);
+  mask-image: linear-gradient(
+    to bottom,
+    var(--foreground) 0%,
+    var(--foreground) 70%,
+    transparent 100%
+  );
   -webkit-mask-image: linear-gradient(
     to bottom,
-    black 0%,
-    black 70%,
+    var(--foreground) 0%,
+    var(--foreground) 70%,
     transparent 100%
   );
 }
@@ -173,15 +178,15 @@
   mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    black 10px,
-    black calc(100% - 10px),
+    var(--foreground) 10px,
+    var(--foreground) calc(100% - 10px),
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    black 10px,
-    black calc(100% - 10px),
+    var(--foreground) 10px,
+    var(--foreground) calc(100% - 10px),
     transparent 100%
   );
 }
@@ -230,11 +235,11 @@
     var(--border-hover) 360deg
   );
   mask:
-    linear-gradient(black 0 0) content-box,
-    linear-gradient(black 0 0);
+    linear-gradient(var(--foreground) 0 0) content-box,
+    linear-gradient(var(--foreground) 0 0);
   -webkit-mask:
-    linear-gradient(black 0 0) content-box,
-    linear-gradient(black 0 0);
+    linear-gradient(var(--foreground) 0 0) content-box,
+    linear-gradient(var(--foreground) 0 0);
   mask-composite: exclude;
   -webkit-mask-composite: xor;
   animation: pamu-scroll-ring-spin 1s linear infinite;

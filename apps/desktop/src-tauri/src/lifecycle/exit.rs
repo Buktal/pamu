@@ -9,11 +9,11 @@ use std::{
     time::Duration,
 };
 
-pub use pamu_agent_runtime::host_contracts::{EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT};
 use pamu_agent_runtime::{
     AgentRuntime, diagnostics, diagnostics::stage, model::RuntimeExitSummary,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -24,6 +24,7 @@ use super::{
 };
 use crate::{
     commands::{runtime::IpcSubscriptions, terminal::TerminalSubscriptions},
+    ipc::events::{ExitPromptEvent, ExitSettlingEvent},
     providers::{antigravity_auth::AntigravityAuthManager, codex_auth_watcher::CodexAuthWatcher},
 };
 
@@ -271,8 +272,8 @@ pub fn request_exit(app: &AppHandle) {
         let _ = host.run_on_main_thread(move || {
             focus_main_window(&show_host);
         });
-        if host
-            .emit_to(MAIN_WINDOW, EXIT_PROMPT_EVENT, &summary)
+        if ExitPromptEvent(*summary)
+            .emit_to(&host, MAIN_WINDOW)
             .is_err()
         {
             execute_shutdown(host);
@@ -288,7 +289,7 @@ pub fn execute_shutdown(app: AppHandle) {
     }
 
     diagnostics::info(stage::EXIT, "开始执行安全退出");
-    let _ = app.emit_to(MAIN_WINDOW, EXIT_SETTLING_EVENT, ());
+    let _ = ExitSettlingEvent(()).emit_to(&app, MAIN_WINDOW);
 
     let settled = CancellationToken::new();
     let watchdog_settled = settled.clone();

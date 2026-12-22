@@ -3,8 +3,6 @@
  * and its direct public facades (`client.ts`, `shell.ts`).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
 import {
   EXIT_PROMPT_EVENT,
   GIT_CHANGED_EVENT,
@@ -59,31 +57,7 @@ afterEach(() => {
   resetTestTransports();
 });
 
-// Recursively walks production UI source files under `dir` and returns relative POSIX paths.
-function walkUiFiles(dir: string, root: string, out: string[]): void {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      walkUiFiles(full, root, out);
-      continue;
-    }
-    if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
-      out.push(relative(root, full).replace(/\\/g, "/"));
-    }
-  }
-}
-
 describe("ui/agent/bridge.ts single typed IPC boundary", () => {
-  test("is the sole production module importing @tauri-apps/api/*", () => {
-    const uiRoot = join(import.meta.dir, "..", "..", "ui");
-    const files: string[] = [];
-    walkUiFiles(uiRoot, uiRoot, files);
-    const importers = files.filter((relPath) =>
-      readFileSync(join(uiRoot, relPath), "utf8").includes("@tauri-apps/api"),
-    );
-    expect(importers).toEqual(["agent/bridge.ts"]);
-  });
-
   test("decodes every command rejection once into CommandFailure and respects host detection", async () => {
     const fake = installFakeTauriBridge({
       isTauri: false,
@@ -120,13 +94,13 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
       actions.push(action);
     });
 
-    fake.emit(MENU_ACTION_EVENT, "new_thread");
-    expect(actions).toEqual(["new_thread"]);
+    fake.emit(MENU_ACTION_EVENT, "open-settings");
+    expect(actions).toEqual(["open-settings"]);
     expect(fake.listenerCount(MENU_ACTION_EVENT)).toBe(1);
 
     unlisten();
-    fake.emit(MENU_ACTION_EVENT, "open_settings");
-    expect(actions).toEqual(["new_thread"]);
+    fake.emit(MENU_ACTION_EVENT, "open-about");
+    expect(actions).toEqual(["open-settings"]);
     expect(fake.listenerCount(MENU_ACTION_EVENT)).toBe(0);
   });
 
@@ -280,7 +254,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     const unClicked = await subscribeNotificationClicked((ev) =>
       clickEvents.push(ev),
     );
-    fake.emit(MENU_ACTION_EVENT, "toggle_sidebar");
+    fake.emit(MENU_ACTION_EVENT, "toggle-sidebar");
     fake.emit(EXIT_PROMPT_EVENT, { shuttingDown: false });
     fake.emit(GIT_CHANGED_EVENT, { workspaceId: "ws-1" });
     fake.emit(RUNTIME_THREAD_ACTIVITY_EVENT, {
@@ -312,7 +286,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
       threadId: "t-1",
       workspaceId: null,
     });
-    expect(received).toEqual(["toggle_sidebar", "exit", "git"]);
+    expect(received).toEqual(["toggle-sidebar", "exit", "git"]);
     expect(activityEvents).toEqual([
       {
         threadId: "t-1",

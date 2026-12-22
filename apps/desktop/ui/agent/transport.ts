@@ -2,7 +2,7 @@
  * Desktop transport seams separating `agent/` entry modules from the concrete Tauri IPC adapter.
  * `AgentTransport` and `ShellTransport` type the Runtime and desktop host command families purely
  * from `@pamu/contracts`; `DesktopTransport` is their union satisfied by the single production
- * adapter. The module also owns the per-test override slot read by the binding in `./desktop`.
+ * adapter. The module also owns the per-test override slot read by `bindCommand`.
  */
 import type {
   AcpAuthenticateResult,

@@ -16,8 +16,12 @@ import {
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { VersionCopyButton } from "@/components/VersionCopyButton";
-import { openBugReport } from "@/features/shell/diagnostics/bugReportAction";
-import { useDialogStore, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  openBugReport,
+  useDialogStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 
 // Renders the footer action row inside AboutDialogBody (Open Log Directory, Export Bundle, Go to Settings).
 function AboutDialogFooterActions({

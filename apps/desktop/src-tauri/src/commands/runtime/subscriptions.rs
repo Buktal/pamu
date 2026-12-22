@@ -69,6 +69,18 @@ impl IpcSubscriptions {
         Ok(())
     }
 
+    /// Cancels one active thread stream subscription by `subscription_id`.
+    pub(crate) fn cancel(&self, subscription_id: Uuid) -> HostResult<()> {
+        let mut cancellations = self
+            .cancellations
+            .lock()
+            .map_err(|_| subscription_state_unavailable("会话订阅状态不可用"))?;
+        if let Some(cancel) = cancellations.remove(&subscription_id) {
+            let _ = cancel.send(());
+        }
+        Ok(())
+    }
+
     /// Cancels all active thread stream subscriptions during desktop shutdown.
     pub fn cancel_all(&self) {
         if let Ok(mut cancellations) = self.cancellations.lock() {

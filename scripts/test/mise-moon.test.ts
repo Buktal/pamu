@@ -134,9 +134,8 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(ciWorkflow).toContain("jdx/mise-action@");
     expect(ciWorkflow).toContain("moon query affected --downstream deep");
     expect(ciWorkflow).toContain("node scripts/ci-plan.mjs");
-    for (const target of FRONTEND_CI_TARGETS) {
-      expect(ciWorkflow).toContain(target);
-    }
+    expect(ciWorkflow).toContain("needs.plan.outputs.frontend_targets");
+    expect(FRONTEND_CI_TARGETS.length).toBeGreaterThan(0);
 
     const tauriConf = JSON.parse(
       readFileSync(

@@ -1,0 +1,45 @@
+name: Build shared frontend & Claude bridge assets
+description: Builds desktop Vite bundle and Claude bridge once and uploads the shared artifact.
+inputs:
+  artifact-name:
+    description: Artifact name for the uploaded frontend and Claude bridge bundle.
+    required: true
+  use-cache:
+    description: Whether to enable mise and Bun package caching (disabled on release builds).
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      with:
+        version: "2026.12.15"
+        install_args: "bun node moon"
+        cache: ${{ inputs.use-cache == 'true' }}
+    - name: Restore Bun package cache
+      if: inputs.use-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          bun-v1-${{ runner.os }}-
+    - name: Install JavaScript dependencies
+      shell: bash
+      run: bun install --frozen-lockfile
+    - name: Build desktop frontend bundle and Claude bridge once
+      shell: bash
+      run: |
+        moon run desktop:build
+        test -s apps/desktop/dist/index.html
+        test -s apps/desktop/.stage/providers/claude-bridge.mjs
+    - name: Upload shared frontend and bridge assets
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          apps/desktop/dist/
+          apps/desktop/.stage/providers/claude-bridge.mjs
+        include-hidden-files: true
+        if-no-files-found: error
+        compression-level: 0

@@ -116,19 +116,31 @@ export function planCiJobs(affectedTaskIds, changedFiles, resolvedBaseSha) {
 
 const selfPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
-  const data = JSON.parse(fs.readFileSync(0, "utf8"));
-  const changed = (process.env.CHANGED_FILES ?? "").split(/\r?\n/);
-  const taskIds = Object.keys(data.tasks ?? {});
-  const plan = planCiJobs(
-    taskIds,
-    changed,
-    process.env.RESOLVED_BASE_SHA ?? "",
-  );
+  const isFallback = process.argv.includes("--fallback");
+  const taskIds = isFallback
+    ? []
+    : Object.keys(JSON.parse(fs.readFileSync(0, "utf8")).tasks ?? {});
+  const plan = isFallback
+    ? {
+        baseSha: "",
+        workflowLint: true,
+        docs: true,
+        frontend: true,
+        desktopBuild: true,
+        rustLint: true,
+        rustTest: true,
+      }
+    : planCiJobs(
+        taskIds,
+        (process.env.CHANGED_FILES ?? "").split(/\r?\n/),
+        process.env.RESOLVED_BASE_SHA ?? "",
+      );
   const lines = [
     `base_sha=${plan.baseSha}`,
     `workflow_lint=${plan.workflowLint}`,
     `docs=${plan.docs}`,
     `frontend=${plan.frontend}`,
+    `frontend_targets=${FRONTEND_CI_TARGETS.join(" ")}`,
     `desktop_build=${plan.desktopBuild}`,
     `rust_lint=${plan.rustLint}`,
     `rust_test=${plan.rustTest}`,

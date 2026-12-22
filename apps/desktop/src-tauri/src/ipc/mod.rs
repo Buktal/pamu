@@ -1,7 +1,7 @@
 //! Production `tauri-specta` v2 IPC module facade assembling the command/event builder and typed event structs.
 
 mod builder;
-mod events;
+pub(crate) mod events;
 #[cfg(test)]
 mod tests;
 

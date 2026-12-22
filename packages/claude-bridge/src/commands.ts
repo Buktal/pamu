@@ -230,6 +230,7 @@ export type BridgeControlCommand =
     };
 
 const optionalNullableStringSchema = z.string().nullable().optional();
+const defaultedNullableStringSchema = z.string().nullable().default(null);
 const optionalNullableNumberSchema = z.number().finite().nullable().optional();
 
 const permissionModeSchema: z.ZodType<PermissionMode> = z.enum([
@@ -261,8 +262,8 @@ const turnInputSchema: z.ZodType<TurnInput> = z.object({
   attachments: z.array(turnAttachmentMetaSchema),
   references: z.array(workspaceReferenceSchema),
   permissionMode: permissionModeSchema,
-  modelId: optionalNullableStringSchema.transform((v) => v ?? null),
-  reasoningEffort: optionalNullableStringSchema.transform((v) => v ?? null),
+  modelId: defaultedNullableStringSchema,
+  reasoningEffort: defaultedNullableStringSchema,
 });
 
 const questionAnswerSchema: z.ZodType<QuestionAnswer> = z.discriminatedUnion(
@@ -300,9 +301,7 @@ const bridgeControlCommandSchema: z.ZodType<BridgeControlCommand> =
     z.object({
       type: z.literal("compact"),
       turnId: z.string(),
-      customInstructions: optionalNullableStringSchema.transform(
-        (v) => v ?? null,
-      ),
+      customInstructions: defaultedNullableStringSchema,
     }),
     z.object({
       type: z.literal("cancelSubagent"),
@@ -441,65 +440,60 @@ async function readStdinText(): Promise<string> {
   return raw.trim();
 }
 
+// Runs one standalone JSON CLI subcommand, writes its structured envelope to stdout, and exits.
+async function runStandaloneJson(
+  work: () => Promise<Record<string, unknown>>,
+  formatError?: (error: unknown) => Record<string, unknown>,
+): Promise<never> {
+  try {
+    const payload = await work();
+    process.stdout.write(`${JSON.stringify({ ok: true, ...payload })}\n`);
+    process.exit(0);
+  } catch (error) {
+    const extra = formatError ? formatError(error) : {};
+    process.stdout.write(
+      `${JSON.stringify({ ok: false, ...extra, error: errorText(error) })}\n`,
+    );
+    process.exit(1);
+  }
+}
+
 // Executes one standalone CLI subcommand mode when argv[3] matches, returning true if handled.
 export async function tryRunStandaloneMode(
   modeFlag: string | undefined,
 ): Promise<boolean> {
   if (modeFlag === "--catalog") {
-    try {
+    return runStandaloneJson(async () => {
       if (!executable) throw new Error("缺少 Claude 可执行文件路径。");
       const catalog = await probeStandaloneClaudeCatalog(
         executable,
         process.cwd(),
       );
-      process.stdout.write(`${JSON.stringify({ ok: true, catalog })}\n`);
-      process.exit(0);
-    } catch (error) {
-      process.stdout.write(
-        `${JSON.stringify({ ok: false, error: errorText(error) })}\n`,
-      );
-      process.exit(1);
-    }
+      return { catalog };
+    });
   }
   if (modeFlag === "--fork-session") {
-    try {
-      const input = parseClaudeForkInput(await readStdinText());
-      const result = await runClaudeForkSession(input);
-      process.stdout.write(`${JSON.stringify({ ok: true, result })}\n`);
-      process.exit(0);
-    } catch (error) {
-      const kind = error instanceof ClaudeForkError ? error.kind : "protocol";
-      process.stdout.write(
-        `${JSON.stringify({ ok: false, kind, error: errorText(error) })}\n`,
-      );
-      process.exit(1);
-    }
+    return runStandaloneJson(
+      async () => {
+        const input = parseClaudeForkInput(await readStdinText());
+        return { result: await runClaudeForkSession(input) };
+      },
+      (error) => ({
+        kind: error instanceof ClaudeForkError ? error.kind : "protocol",
+      }),
+    );
   }
   if (modeFlag === "--list-sessions") {
-    try {
+    return runStandaloneJson(async () => {
       const input = parseClaudeListSessionsInput(await readStdinText());
-      const sessions = await runClaudeListSessions(input);
-      process.stdout.write(`${JSON.stringify({ ok: true, sessions })}\n`);
-      process.exit(0);
-    } catch (error) {
-      process.stdout.write(
-        `${JSON.stringify({ ok: false, error: errorText(error) })}\n`,
-      );
-      process.exit(1);
-    }
+      return { sessions: await runClaudeListSessions(input) };
+    });
   }
   if (modeFlag === "--read-session-history") {
-    try {
+    return runStandaloneJson(async () => {
       const input = parseClaudeReadHistoryInput(await readStdinText());
-      const history = await runClaudeReadSessionHistory(input);
-      process.stdout.write(`${JSON.stringify({ ok: true, history })}\n`);
-      process.exit(0);
-    } catch (error) {
-      process.stdout.write(
-        `${JSON.stringify({ ok: false, error: errorText(error) })}\n`,
-      );
-      process.exit(1);
-    }
+      return { history: await runClaudeReadSessionHistory(input) };
+    });
   }
   return false;
 }

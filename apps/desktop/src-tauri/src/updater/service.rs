@@ -15,7 +15,7 @@ use std::{
 use pamu_adapter_support::http::{OutboundProxyConfig, OutboundProxyMode, current_outbound_proxy};
 use pamu_agent_runtime::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, AgentRuntime,
-    DEFAULT_RELEASES_PAGE_URL, UPDATER_STATE_EVENT,
+    DEFAULT_RELEASES_PAGE_URL,
     diagnostics::{self, stage},
     model::RuntimeExitSummary,
     updater::{
@@ -24,8 +24,9 @@ use pamu_agent_runtime::{
         DesktopUpdateState, DesktopUpdateStatus as Status,
     },
 };
-use tauri::{AppHandle, Emitter, Manager, Url};
+use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::UpdaterExt;
+use tauri_specta::Event;
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify},
     time::{Instant, MissedTickBehavior},
@@ -34,9 +35,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     host_store::settings::SettingsStore,
+    ipc::events::{ExitSettlingEvent, UpdaterStateEvent},
     lifecycle::{
         MAIN_WINDOW,
-        exit::{self, EXIT_SETTLING_EVENT, EXIT_TOTAL_BUDGET, ExitCoordinator},
+        exit::{self, EXIT_TOTAL_BUDGET, ExitCoordinator},
     },
 };
 
@@ -662,7 +664,7 @@ impl UpdateManager {
                         g.clear_error(false);
                         g.state.clone()
                     };
-                    let _ = app.emit_to(MAIN_WINDOW, UPDATER_STATE_EVENT, &snap);
+                    let _ = UpdaterStateEvent(snap).emit_to(&app, MAIN_WINDOW);
                 }
             },
             || {},
@@ -702,7 +704,7 @@ impl UpdateManager {
         if !coordinator.begin_shutdown() {
             return Err("应用正在退出或安装更新，请稍候".into());
         }
-        let _ = self.app.emit_to(MAIN_WINDOW, EXIT_SETTLING_EVENT, ());
+        let _ = ExitSettlingEvent(()).emit_to(&self.app, MAIN_WINDOW);
         exit::settle_host_resources_bounded(&self.app, EXIT_TOTAL_BUDGET).await;
         let _ = self.app.state::<ExitCoordinator>().enter_update_install();
         Ok(())
@@ -725,7 +727,7 @@ impl UpdateManager {
             mutate(&mut guard);
             guard.state.clone()
         };
-        let _ = self.app.emit_to(MAIN_WINDOW, UPDATER_STATE_EVENT, &next);
+        let _ = UpdaterStateEvent(next.clone()).emit_to(&self.app, MAIN_WINDOW);
         next
     }
 }

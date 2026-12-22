@@ -37,8 +37,13 @@ valid:
     }
   - |
     .ring::after {
-      mask: linear-gradient(black 0 0) content-box;
-      -webkit-mask: linear-gradient(black 0 0);
+      mask: linear-gradient(var(--foreground) 0 0) content-box;
+      -webkit-mask: linear-gradient(var(--foreground) 0 0);
+    }
+  - |
+    .divider {
+      border-color: transparent;
+      color: currentColor;
     }
 invalid:
   - |
@@ -56,4 +61,12 @@ invalid:
   - |
     .ring::after {
       mask: linear-gradient(rgb(0 0 0 / 100%) 0 0) content-box;
+    }
+  - |
+    .ring::after {
+      mask: linear-gradient(black 0 0) content-box;
+    }
+  - |
+    .badge {
+      color: white;
     }

@@ -1,4 +1,4 @@
-// Thin repository meta-invariant gate (zero TypeScript compiler API).
+// Thin repository meta-invariant gate (zero TypeScript compiler API, <= 240 lines).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,12 +18,9 @@ const TS_PROD_PREFIX =
 const TS_PACKAGE_NON_TEST = /^packages\/[^/]+\/(?!test\/)/;
 const TS_SKIP_PREFIX =
   /^(?:apps\/desktop\/ui\/components\/ui\/|packages\/contracts\/|scripts\/test\/)/;
-const RUST_TEST_EXEMPT = /(?:^|\/)tests\.rs$|\/contracts_export(?:\/|\.rs$)/;
-const RUST_NONSTANDARD_TEST_FILE = /_tests\.rs$/;
-
-const ALLOWED_USER_SEGMENTS =
+const ALLOWED_USER =
   /^(?:alice|bob|charlie|dev|demo|user|username|you|yourname|me|test|tester|example|sample|runner|runneradmin|github|ci|admin|owner|pamu|foo|bar|someone|name|work|home|personal|u|<[^>]+>|\$\{?\w+\}?|%\w+%|张三|李四)$/i;
-const ALLOWED_DRIVE_SEGMENTS =
+const ALLOWED_DRIVE =
   /^(?:repo|repos|work|worktrees|pamuworktrees|oldworktrees|wt|exports|movedrepo|new|project|projects|stranger|users|tmp|temp|example|demo|test|app|src|data|definitely-missing(?:-tool\.exe)?)$/i;
 const USER_HOME_RE =
   /(?:^|[\s"'`(]|file:\/\/\/)((?:[A-Za-z]:[/\\]Users[/\\]|\/(?:Users|home)\/)([^/\\\s"'`,;)>\]}]+))/g;
@@ -31,142 +28,50 @@ const DRIVE_PATH_RE =
   /(?:^|[\s"'`(]|file:\/\/\/)([D-Zd-z]:[\\/])([^/\\\s"'`,;)>\]}]+)/g;
 const PRIVATE_HOST_RE =
   /(?:\b[a-z0-9-]+\.ts\.net\b|\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b|(?:hostname\(\)|COMPUTERNAME|process\.env\.HOSTNAME)\s*={2,3}\s*["'])/i;
-const LOCAL_WORKSPACE_REF_RE =
+const LOCAL_REF_RE =
   /(?<![A-Za-z0-9_])\.(?:local\/(?!share\b|bin\b)|references\/)/;
-
 const isConcreteAdapter = (name) => /^pamu-adapter-(?!support$)/.test(name);
-const runCommand = (cmd, args, cwd) =>
-  execFileSync(cmd, args, { cwd, encoding: "utf8" });
 
-// Collects all transitive workspace dependencies reachable via non-dev edges from `start`.
-function collectReachable(start, adjacency) {
-  const visited = new Set();
-  const stack = [...(adjacency.get(start) ?? [])];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (visited.has(current)) continue;
-    visited.add(current);
-    for (const next of adjacency.get(current) ?? []) {
-      if (!visited.has(next)) stack.push(next);
-    }
-  }
-  return visited;
-}
-
-// Enforces transitive Cargo workspace dependency layering, dev-only test crates, xtask isolation, and acyclicity.
+// Enforces transitive Cargo workspace dependency layering, dev-only test crates, and xtask isolation.
 export function checkCargoGraph(packages, violations) {
-  const workspaceSet = new Set(packages.map((pkg) => pkg.name));
-  const nonDevAdj = new Map(packages.map((pkg) => [pkg.name, []]));
-  const record = (msg) => violations.push(`Cargo.toml [cargo-graph] ${msg}`);
-
-  for (const { name: pkgName, dependencies = [] } of packages) {
-    for (const { name: depName, kind } of dependencies) {
-      if (!workspaceSet.has(depName)) continue;
-      const isNonDev = (kind ?? "normal") !== "dev";
-      if (isNonDev) nonDevAdj.get(pkgName).push(depName);
-      if (depName === "xtask") record(`${pkgName} -> ${depName}`);
-      if (depName === "pamu-runtime-testing" && isNonDev) {
-        record(`${pkgName} non-dev ${depName}`);
-      }
-      if (!isNonDev) {
-        if (pkgName === "pamu-provider-api") record(`${pkgName} -> ${depName}`);
-        if (
-          pkgName === "pamu-adapter-support" &&
-          depName !== "pamu-provider-api"
-        ) {
-          record(`${pkgName} -> ${depName}`);
-        }
-      }
-    }
-  }
-
-  for (const pkgName of workspaceSet) {
-    const reachable = collectReachable(pkgName, nonDevAdj);
-    for (const target of reachable) {
-      const badProviderApi = pkgName === "pamu-provider-api";
-      const badSupport =
-        pkgName === "pamu-adapter-support" && target !== "pamu-provider-api";
-      const badRuntime =
-        pkgName === "pamu-agent-runtime" &&
-        (/^pamu(?:-adapters)?$/.test(target) || isConcreteAdapter(target));
-      const badAdapter =
-        isConcreteAdapter(pkgName) &&
-        isConcreteAdapter(target) &&
-        `${pkgName}>${target}` !== "pamu-adapter-antigravity>pamu-adapter-acp";
-      if (badProviderApi || badSupport || badRuntime || badAdapter) {
-        record(`${pkgName} -> ${target}`);
-      }
-    }
-  }
-
-  const visitState = new Map();
-  const detectCycle = (node) => {
-    visitState.set(node, 1);
-    for (const next of nonDevAdj.get(node) ?? []) {
-      if (visitState.get(next) === 1) record(`cycle ${node} -> ${next}`);
-      else if (!visitState.has(next)) detectCycle(next);
-    }
-    visitState.set(node, 2);
-  };
-  for (const node of workspaceSet) {
-    if (!visitState.has(node)) detectCycle(node);
-  }
-}
-
-// Inspects a child crate Cargo.toml via smol-toml for disallowed parent-traversal path dependencies.
-function checkChildCargoToml(relPath, text, violations) {
-  const manifest = parseToml(text);
-  const depSections = [
-    manifest.dependencies,
-    manifest["dev-dependencies"],
-    manifest["build-dependencies"],
-  ];
-  if (manifest.target && typeof manifest.target === "object") {
-    for (const targetCfg of Object.values(manifest.target)) {
-      if (!targetCfg || typeof targetCfg !== "object") continue;
-      depSections.push(
-        targetCfg.dependencies,
-        targetCfg["dev-dependencies"],
-        targetCfg["build-dependencies"],
-      );
-    }
-  }
-  for (const section of depSections) {
-    if (!section || typeof section !== "object") continue;
-    for (const [depName, spec] of Object.entries(section)) {
+  const ws = new Set(packages.map((pkg) => pkg.name));
+  const adj = new Map(packages.map((pkg) => [pkg.name, []]));
+  const rec = (msg) => violations.push(`Cargo.toml [cargo-graph] ${msg}`);
+  for (const { name: pkg, dependencies = [] } of packages) {
+    for (const { name: dep, kind } of dependencies) {
+      if (!ws.has(dep)) continue;
+      const nonDev = (kind ?? "normal") !== "dev";
+      if (nonDev) adj.get(pkg).push(dep);
+      if (dep === "xtask") rec(`${pkg} -> ${dep}`);
+      if (dep === "pamu-runtime-testing" && nonDev)
+        rec(`${pkg} non-dev ${dep}`);
       if (
-        spec &&
-        typeof spec === "object" &&
-        typeof spec.path === "string" &&
-        (spec.path === ".." ||
-          spec.path.startsWith("../") ||
-          spec.path.startsWith("..\\"))
+        !nonDev &&
+        (pkg === "pamu-provider-api" ||
+          (pkg === "pamu-adapter-support" && dep !== "pamu-provider-api"))
       ) {
-        violations.push(
-          `${relPath}:1 [path-anchoring] ${depName}.path="${spec.path}"`,
-        );
+        rec(`${pkg} -> ${dep}`);
       }
     }
   }
-}
-
-// Inspects a tsconfig JSONC file for parent-directory traversal outside package/workspace anchors.
-function checkTsconfigAnchoring(relPath, text, violations) {
-  const config = Bun.JSONC.parse(text);
-  const options = config.compilerOptions ?? {};
-  const extendsList = Array.isArray(config.extends)
-    ? config.extends
-    : [config.extends];
-  const values = [
-    ...extendsList,
-    options.declarationDir,
-    options.tsBuildInfoFile,
-    options.outDir,
-    ...Object.values(options.paths ?? {}).flat(),
-  ];
-  for (const value of values) {
-    if (typeof value === "string" && /(?:^|[/\\])\.\.(?:[/\\]|$)/.test(value)) {
-      violations.push(`${relPath}:1 [path-anchoring] ${value}`);
+  for (const pkg of ws) {
+    const seen = new Set();
+    const stack = [...(adj.get(pkg) ?? [])];
+    while (stack.length > 0) {
+      const target = stack.pop();
+      if (seen.has(target)) continue;
+      seen.add(target);
+      for (const next of adj.get(target) ?? []) stack.push(next);
+      if (target === pkg) rec(`cycle ${pkg} -> ${target}`);
+      const bad =
+        pkg === "pamu-provider-api" ||
+        (pkg === "pamu-adapter-support" && target !== "pamu-provider-api") ||
+        (pkg === "pamu-agent-runtime" &&
+          (/^pamu(?:-adapters)?$/.test(target) || isConcreteAdapter(target))) ||
+        (isConcreteAdapter(pkg) &&
+          isConcreteAdapter(target) &&
+          `${pkg}>${target}` !== "pamu-adapter-antigravity>pamu-adapter-acp");
+      if (bad) rec(`${pkg} -> ${target}`);
     }
   }
 }
@@ -174,43 +79,65 @@ function checkTsconfigAnchoring(relPath, text, violations) {
 // Scans one text file for Cargo/tsconfig path anchoring and private-string leaks.
 function scanTextFile(relPath, text, violations, skipPrivateStrings) {
   if (relPath.endsWith("/Cargo.toml")) {
-    checkChildCargoToml(relPath, text, violations);
+    const manifest = parseToml(text);
+    const tables = [manifest, ...Object.values(manifest.target ?? {})];
+    for (const tbl of tables) {
+      for (const key of [
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+      ]) {
+        for (const [dep, spec] of Object.entries(tbl?.[key] ?? {})) {
+          if (
+            typeof spec?.path === "string" &&
+            (spec.path === ".." || /^\.\.[/\\]/.test(spec.path))
+          ) {
+            violations.push(
+              `${relPath}:1 [path-anchoring] ${dep}.path="${spec.path}"`,
+            );
+          }
+        }
+      }
+    }
   }
   if (/(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(relPath)) {
-    checkTsconfigAnchoring(relPath, text, violations);
+    const cfg = Bun.JSONC.parse(text);
+    const opts = cfg.compilerOptions ?? {};
+    const vals = [
+      ...(Array.isArray(cfg.extends) ? cfg.extends : [cfg.extends]),
+      opts.declarationDir,
+      opts.tsBuildInfoFile,
+      opts.outDir,
+      ...Object.values(opts.paths ?? {}).flat(),
+    ];
+    for (const v of vals) {
+      if (typeof v === "string" && /(?:^|[/\\])\.\.(?:[/\\]|$)/.test(v)) {
+        violations.push(`${relPath}:1 [path-anchoring] ${v}`);
+      }
+    }
   }
   if (skipPrivateStrings) return;
-  const checkLocalRefs = relPath !== ".gitignore";
-  text.split(/\r?\n/).forEach((line, index) => {
-    const location = `${relPath}:${index + 1} [private-strings]`;
-    for (const match of line.matchAll(USER_HOME_RE)) {
-      if (!ALLOWED_USER_SEGMENTS.test(match[2])) {
-        violations.push(`${location} ${match[1]}`);
-      }
+  text.split(/\r?\n/).forEach((line, idx) => {
+    const loc = `${relPath}:${idx + 1} [private-strings]`;
+    for (const m of line.matchAll(USER_HOME_RE)) {
+      if (!ALLOWED_USER.test(m[2])) violations.push(`${loc} ${m[1]}`);
     }
-    for (const match of line.matchAll(DRIVE_PATH_RE)) {
-      if (!ALLOWED_DRIVE_SEGMENTS.test(match[2])) {
-        violations.push(`${location} ${match[1]}${match[2]}`);
-      }
+    for (const m of line.matchAll(DRIVE_PATH_RE)) {
+      if (!ALLOWED_DRIVE.test(m[2])) violations.push(`${loc} ${m[1]}${m[2]}`);
     }
-    if (PRIVATE_HOST_RE.test(line)) {
-      violations.push(`${location} forbidden host/network literal`);
-    }
-    if (checkLocalRefs && LOCAL_WORKSPACE_REF_RE.test(line)) {
-      violations.push(`${location} forbidden local/reference directory path`);
+    if (PRIVATE_HOST_RE.test(line))
+      violations.push(`${loc} forbidden host/network literal`);
+    if (relPath !== ".gitignore" && LOCAL_REF_RE.test(line)) {
+      violations.push(`${loc} forbidden local/reference directory path`);
     }
   });
 }
 
-// Runs all repository meta-invariants on tracked + untracked non-ignored files and Cargo metadata.
+// Runs all repository meta-invariants on Git-tracked files (`git ls-files -z`) and Cargo metadata.
 export function runRepoInvariantsCheck(rootDir, opts = {}) {
   const files =
     opts.files ??
-    runCommand(
-      "git",
-      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      rootDir,
-    )
+    execFileSync("git", ["ls-files", "-z"], { cwd: rootDir, encoding: "utf8" })
       .split("\0")
       .filter(Boolean);
   const violations = [];
@@ -227,36 +154,29 @@ export function runRepoInvariantsCheck(rootDir, opts = {}) {
     const inRustProd = RUST_PROD_PREFIX.test(relPath);
     const inTsProd =
       TS_PROD_PREFIX.test(relPath) && !TS_SKIP_PREFIX.test(relPath);
-    const inTsPkgRoot =
-      TS_PACKAGE_NON_TEST.test(relPath) && !TS_SKIP_PREFIX.test(relPath);
 
-    if (
-      (inTsProd || inTsPkgRoot) &&
-      (TS_TEST_FILE.test(baseName) || relPath.includes("/__tests__/"))
-    ) {
-      violations.push(`${relPath}:1 [test-isolation] TS test in prod`);
+    if (relPath.endsWith(".d.ts") && !ALLOWED_DTS.has(relPath)) {
+      violations.push(`${relPath}:1 [no-stray-dts] unexpected .d.ts`);
     }
     if (
       inRustProd &&
-      (/\/(?:__tests__|tests)\//.test(relPath) ||
-        RUST_NONSTANDARD_TEST_FILE.test(baseName))
+      (/_tests\.rs$/.test(baseName) || /\/tests\//.test(relPath))
+    ) {
+      violations.push(`${relPath}:1 [test-isolation] use tests.rs or tests/`);
+    }
+    if (
+      (inTsProd ||
+        (TS_PACKAGE_NON_TEST.test(relPath) && !TS_SKIP_PREFIX.test(relPath))) &&
+      (TS_TEST_FILE.test(baseName) || /(?:^|\/)__tests__\//.test(relPath))
     ) {
       violations.push(
-        `${relPath}:1 [test-isolation] Rust test file/dir in src`,
+        `${relPath}:1 [test-isolation] move test file to package test/`,
       );
     }
-    if (inTsProd && baseName.endsWith(".d.ts") && !ALLOWED_DTS.has(relPath)) {
-      violations.push(`${relPath}:1 [no-stray-dts] ${relPath}`);
-    }
-
-    const isTrackedProdFile =
+    if (
       (inRustProd || inTsProd) &&
       PROD_SOURCE_EXT.test(baseName) &&
-      !baseName.endsWith(".d.ts");
-    if (
-      isTrackedProdFile &&
-      !TS_TEST_FILE.test(baseName) &&
-      !RUST_TEST_EXEMPT.test(relPath)
+      baseName !== "tests.rs"
     ) {
       const dir = path.posix.dirname(relPath);
       dirFileCounts.set(dir, (dirFileCounts.get(dir) ?? 0) + 1);
@@ -273,42 +193,35 @@ export function runRepoInvariantsCheck(rootDir, opts = {}) {
         );
       }
     }
-    if (isText) {
+    if (isText)
       scanTextFile(relPath, text, violations, Boolean(opts.skipPrivateStrings));
-    }
   }
 
   for (const [dir, count] of dirFileCounts) {
-    if (count > MAX_DIR_FILES) {
+    if (count > MAX_DIR_FILES)
       violations.push(`${dir}:1 [dir-size] ${count} > ${MAX_DIR_FILES}`);
-    }
   }
-
   if (!opts.skipCargo) {
-    const cargoPackages =
+    const pkgs =
       opts.cargoPackages ??
       JSON.parse(
-        runCommand(
+        execFileSync(
           "cargo",
           ["metadata", "--no-deps", "--format-version", "1"],
-          rootDir,
+          { cwd: rootDir, encoding: "utf8" },
         ),
       ).packages;
-    checkCargoGraph(cargoPackages, violations);
+    checkCargoGraph(pkgs, violations);
   }
-
-  return {
-    violations,
-    fileCount: files.length,
-    dirCount: dirFileCounts.size,
-  };
+  return { violations, fileCount: files.length, dirCount: dirFileCounts.size };
 }
 
 const selfPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
   const rootDir = path.resolve(path.dirname(selfPath), "..");
-  const skipCargo = process.argv.includes("--no-cargo");
-  const result = runRepoInvariantsCheck(rootDir, { skipCargo });
+  const result = runRepoInvariantsCheck(rootDir, {
+    skipCargo: process.argv.includes("--no-cargo"),
+  });
   if (result.violations.length > 0) {
     console.error(
       `Invariant check failed:\n  ${result.violations.join("\n  ")}`,

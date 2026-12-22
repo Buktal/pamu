@@ -13,17 +13,14 @@ use std::{
 
 use pamu_adapters::builtin_adapters;
 use pamu_agent_runtime::diagnostics::stage;
+use pamu_agent_runtime::host_contracts::NotificationClickedEvent;
 pub use pamu_agent_runtime::host_contracts::UiFailure;
-use pamu_agent_runtime::host_contracts::{
-    GIT_CHANGED_EVENT, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
-    RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
-    WORKTREE_CREATION_PROGRESS_EVENT,
-};
 use pamu_agent_runtime::{
     CommandFailureCode, GitService, ManagedWorktreeRootsProvider, ManagedWorktreeService,
     RuntimeServices, WorkspaceFilesService, default_worktrees_directory, diagnostics,
 };
-use tauri::{AppHandle, Emitter, Manager, RunEvent, path::BaseDirectory};
+use tauri::{AppHandle, Manager, RunEvent, path::BaseDirectory};
+use tauri_specta::Event;
 use uuid::Uuid;
 
 use super::window::{available_monitor_work_areas, resolve_monitor_work_area_placement};
@@ -47,6 +44,11 @@ use crate::{
         external_mcp::DesktopExternalMcpResolver,
         secrets::InstanceSecretStore,
         settings::{PendingSettings, SettingsStore},
+    },
+    ipc::events::{
+        GitChangedPushEvent, NotificationClickedPushEvent, RuntimeQuotaUpdatedPushEvent,
+        RuntimeThreadActivityPushEvent, WorkspaceDirsChangedPushEvent,
+        WorktreeCreationProgressPushEvent,
     },
     providers::{
         antigravity_auth, codex_auth_watcher::CodexAuthWatcher, instances::DesktopInstanceResolver,
@@ -327,13 +329,13 @@ fn create_main_window(
     spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());
     spawn_broadcast_forwarder(
         app,
-        RUNTIME_QUOTA_UPDATED_EVENT,
         services.runtime.subscribe_quota_updates(),
+        RuntimeQuotaUpdatedPushEvent,
     );
     spawn_broadcast_forwarder(
         app,
-        RUNTIME_THREAD_ACTIVITY_EVENT,
         services.runtime.subscribe_thread_activity(),
+        RuntimeThreadActivityPushEvent,
     );
     let update_settings = settings.clone();
     app.manage(CodexAuthWatcher::start(
@@ -378,7 +380,7 @@ fn create_main_window(
             let _ = host.run_on_main_thread(move || {
                 focus_main_window(&focus_host);
                 if let Some(payload) = target {
-                    let _ = focus_host.emit_to(MAIN_WINDOW, NOTIFICATION_CLICKED_EVENT, &payload);
+                    let _ = NotificationClickedPushEvent(payload).emit_to(&focus_host, MAIN_WINDOW);
                 }
             });
         });
@@ -441,12 +443,15 @@ pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
     });
 }
 
-/// Spawns a cancellable forwarder relaying broadcast events onto `event_name` for `MAIN_WINDOW`.
-fn spawn_broadcast_forwarder<T: serde::Serialize + Clone + Send + 'static>(
+/// Spawns a cancellable forwarder relaying typed `tauri-specta` broadcast events to `MAIN_WINDOW`.
+fn spawn_broadcast_forwarder<T, E>(
     app: &AppHandle,
-    event_name: &'static str,
     mut receiver: tokio::sync::broadcast::Receiver<T>,
-) {
+    wrap: fn(T) -> E,
+) where
+    T: Clone + Send + 'static,
+    E: Event + serde::Serialize + Send + 'static,
+{
     let coordinator = app.state::<ExitCoordinator>();
     let shutdown = coordinator.shutdown_token();
     let host = app.clone();
@@ -456,7 +461,7 @@ fn spawn_broadcast_forwarder<T: serde::Serialize + Clone + Send + 'static>(
                 _ = shutdown.cancelled() => break,
                 next = receiver.recv() => match next {
                     Ok(event) => {
-                        let _ = host.emit_to(MAIN_WINDOW, event_name, event);
+                        let _ = wrap(event).emit_to(&host, MAIN_WINDOW);
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -470,8 +475,8 @@ fn spawn_broadcast_forwarder<T: serde::Serialize + Clone + Send + 'static>(
 fn spawn_workspace_dirs_forwarder(app: AppHandle, workspace_files: WorkspaceFilesService) {
     spawn_broadcast_forwarder(
         &app,
-        WORKSPACE_DIRS_CHANGED_EVENT,
         workspace_files.subscribe_directories_changed(),
+        WorkspaceDirsChangedPushEvent,
     );
 }
 
@@ -501,15 +506,15 @@ pub(super) fn extract_notification_click_target(
 
 /// Forwards debounced Git metadata change notifications to the primary WebView.
 fn spawn_git_changed_forwarder(app: AppHandle, git: GitService) {
-    spawn_broadcast_forwarder(&app, GIT_CHANGED_EVENT, git.subscribe_changed());
+    spawn_broadcast_forwarder(&app, git.subscribe_changed(), GitChangedPushEvent);
 }
 
 /// Forwards live managed worktree creation progress and terminal outcomes to the primary WebView.
 fn spawn_worktree_creation_progress_forwarder(app: AppHandle, worktrees: ManagedWorktreeService) {
     spawn_broadcast_forwarder(
         &app,
-        WORKTREE_CREATION_PROGRESS_EVENT,
         worktrees.subscribe_creation_progress(),
+        WorktreeCreationProgressPushEvent,
     );
 }
 

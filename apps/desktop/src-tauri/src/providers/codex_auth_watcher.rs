@@ -13,17 +13,19 @@ use std::{
 use pamu_adapters::{
     CodexAuthFileFingerprint, fingerprint_codex_auth_file, resolve_codex_auth_file_path,
 };
-pub use pamu_agent_runtime::host_contracts::{
-    PROVIDER_AUTH_CHANGED_EVENT, ProviderAuthChangedEvent as ProviderAuthChangedPayload,
-};
+pub use pamu_agent_runtime::host_contracts::ProviderAuthChangedEvent as ProviderAuthChangedPayload;
 use pamu_agent_runtime::{
     AgentRuntime,
     model::{ProviderDriverKind, ProviderSettings},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 use tokio::sync::watch;
 
-use crate::{host_store::settings::SettingsStore, lifecycle::MAIN_WINDOW};
+use crate::{
+    host_store::settings::SettingsStore, ipc::events::ProviderAuthChangedPushEvent,
+    lifecycle::MAIN_WINDOW,
+};
 
 /// Interval between lightweight metadata-only fingerprint checks (zero busy-polling).
 const WATCH_POLL_INTERVAL: Duration = Duration::from_secs(3);
@@ -116,14 +118,11 @@ impl CodexAuthWatcher {
                         let changed_ids = tracker.poll_changes(&targets);
                         for instance_id in changed_ids {
                             runtime.invalidate_provider_catalog(Some(&instance_id)).await;
-                            let _ = app.emit_to(
-                                MAIN_WINDOW,
-                                PROVIDER_AUTH_CHANGED_EVENT,
-                                ProviderAuthChangedPayload {
-                                    instance_id,
-                                    driver: "codex".into(),
-                                },
-                            );
+                            let _ = ProviderAuthChangedPushEvent(ProviderAuthChangedPayload {
+                                instance_id,
+                                driver: "codex".into(),
+                            })
+                            .emit_to(&app, MAIN_WINDOW);
                         }
                     }
                 }

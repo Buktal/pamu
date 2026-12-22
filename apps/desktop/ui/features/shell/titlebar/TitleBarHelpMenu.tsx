@@ -30,13 +30,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUpdaterStore } from "@/features/settings/updater";
-import { openBugReport } from "@/features/shell/diagnostics/bugReportAction";
 import {
   PAMU_DISCUSSIONS_IDEAS_URL,
   PAMU_INSTALL_GUIDE_URL,
-} from "@/features/shell/diagnostics/feedbackLinks";
+} from "@/lib/feedbackLinks";
 import {
   appToast,
+  openBugReport,
   useDialogStore,
   useNavigationStore,
   useSettingsStore,

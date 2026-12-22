@@ -25,6 +25,7 @@ jobs:
       workflow_lint: ${{ steps.affected.outputs.workflow_lint }}
       docs: ${{ steps.affected.outputs.docs }}
       frontend: ${{ steps.affected.outputs.frontend }}
+      frontend_targets: ${{ steps.affected.outputs.frontend_targets }}
       desktop_build: ${{ steps.affected.outputs.desktop_build }}
       rust_lint: ${{ steps.affected.outputs.rust_lint }}
       rust_test: ${{ steps.affected.outputs.rust_test }}
@@ -56,15 +57,7 @@ jobs:
           fi
 
           if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
-            {
-              echo "base_sha="
-              echo "workflow_lint=true"
-              echo "docs=true"
-              echo "frontend=true"
-              echo "desktop_build=true"
-              echo "rust_lint=true"
-              echo "rust_test=true"
-            } >> "$GITHUB_OUTPUT"
+            node scripts/ci-plan.mjs --fallback
             exit 0
           fi
 
@@ -93,7 +86,7 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: "2026.12.15"
-          install_args: "moon actionlint shellcheck zizmor"
+          install_args: "bun moon actionlint shellcheck zizmor"
       - name: Install SHA-256-verified PSScriptAnalyzer module
         uses: ./.github/actions/install-psscriptanalyzer
       - name: Run workflow syntax, security, and script lint audits via moon
@@ -190,23 +183,11 @@ jobs:
       - name: Run affected frontend, static, and script verification via moon
         env:
           BASE_SHA: ${{ needs.plan.outputs.base_sha }}
+          FRONTEND_TARGETS: ${{ needs.plan.outputs.frontend_targets }}
         run: |
           set -euo pipefail
-          targets=(
-            workspace:lint
-            workspace:ast-grep-test
-            workspace:ast-grep-scan
-            workspace:depcruise
-            workspace:knip
-            workspace:docs-links
-            workspace:repo-invariants
-            workspace:check-ipc-coverage
-            claude-bridge:build
-            workspace:typecheck
-            claude-bridge:test
-            desktop:test
-            scripts:test
-          )
+          read -r -a targets <<< "$FRONTEND_TARGETS"
+          test "${#targets[@]}" -gt 0
           if [[ -n "$BASE_SHA" ]]; then
             moon ci --base "$BASE_SHA" "${targets[@]}"
           else

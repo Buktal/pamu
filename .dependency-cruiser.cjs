@@ -46,7 +46,7 @@ module.exports = {
       name: "tauri-api-only-in-agent-bridge",
       severity: "error",
       comment:
-        "Only apps/desktop/ui/agent/bridge.ts may import @tauri-apps/api/* directly.",
+        "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/* (alongside generated bindings in @pamu/contracts).",
       from: {
         path: "^apps/desktop/ui/",
         pathNot:

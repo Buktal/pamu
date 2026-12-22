@@ -833,9 +833,6 @@ export type BranchPullRequestStatusRequest = {
 	forceRefresh?: boolean,
 };
 
-/**  Built-in first-class provider drivers with official-channel CLI discovery and command guidance. */
-export type BuiltinProviderDriver = "claude" | "codex" | "antigravity" | "opencode" | "pi";
-
 /**  Diff comparison mode supported by `agent_get_checkpoint_diff`. */
 export type CheckpointDiffMode = "turn" | "restore_preview";
 

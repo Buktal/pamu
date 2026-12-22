@@ -15,7 +15,7 @@ use pamu_adapters::antigravity::{
     self, AntigravityAuthController, AntigravityAuthEvent, AntigravityLoginTimeouts,
 };
 pub use pamu_agent_runtime::host_contracts::{
-    ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, AntigravityLoginStartResult,
+    AntigravityAuthEventPayload, AntigravityLoginStartResult,
 };
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
@@ -25,12 +25,14 @@ use pamu_agent_runtime::{
         ProviderInstanceResolver, ProviderSettings,
     },
 };
-use tauri::{Emitter, Manager, State};
+use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
+use tauri_specta::Event;
 
 use super::instances::DesktopInstanceResolver;
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
+    ipc::events::AntigravityAuthPushEvent,
     lifecycle::MAIN_WINDOW,
 };
 
@@ -215,7 +217,7 @@ pub async fn antigravity_start_login(
                 }
             );
             let payload = map_antigravity_auth_event(event);
-            let _ = app.emit_to(MAIN_WINDOW, ANTIGRAVITY_AUTH_EVENT, &payload);
+            let _ = AntigravityAuthPushEvent(payload).emit_to(&app, MAIN_WINDOW);
             if completed_authed {
                 let seq = refresh_manager
                     .next_refresh_seq

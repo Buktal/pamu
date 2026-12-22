@@ -1377,14 +1377,25 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(winReleaseScript).toContain(
       "cargo install --locked trusted-signing-cli",
     );
-    expect(winReleaseScript).toContain('{"build":{"beforeBuildCommand":""}}');
+    expect(winReleaseScript).toContain("src-tauri/tauri.prebuilt.conf.json");
     expect(macReleaseScript).toContain("doctor-macos-release.sh");
     expect(macReleaseScript).toContain("--expected-arch");
     expect(macReleaseScript).toContain("--tarball");
-    expect(macReleaseScript).toContain('{"build":{"beforeBuildCommand":""}}');
-    expect(ubuntuReleaseScript).toContain(
-      '{"build":{"beforeBuildCommand":""}}',
-    );
+    expect(macReleaseScript).toContain("src-tauri/tauri.prebuilt.conf.json");
+    expect(ubuntuReleaseScript).toContain("src-tauri/tauri.prebuilt.conf.json");
+    const prebuiltConf = JSON.parse(
+      readFileSync(
+        join(
+          REPO_ROOT,
+          "apps",
+          "desktop",
+          "src-tauri",
+          "tauri.prebuilt.conf.json",
+        ),
+        "utf8",
+      ),
+    ) as { build?: { beforeBuildCommand?: string } };
+    expect(prebuiltConf.build?.beforeBuildCommand).toBe("");
     expect(publishReleaseScript).toContain("build-update-manifest.mjs");
     expect(publishReleaseScript).toContain("--notes-file release-notes.md");
     expect(preflightScript).toContain("/check-runs");
@@ -1423,17 +1434,43 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(
       parsedRelease.jobs["build-frontend-assets"]?.steps?.some(
         (step) =>
+          step.uses === "./.github/actions/build-frontend-assets" &&
+          step.with?.["use-cache"] === "false",
+      ),
+    ).toBe(true);
+    const buildAssetsAction = Bun.YAML.parse(
+      readFileSync(
+        join(
+          REPO_ROOT,
+          ".github",
+          "actions",
+          "build-frontend-assets",
+          "action.yml",
+        ),
+        "utf8",
+      ),
+    ) as {
+      runs?: {
+        steps?: Array<{
+          uses?: string;
+          run?: string;
+          with?: Record<string, unknown>;
+        }>;
+      };
+    };
+    expect(
+      buildAssetsAction.runs?.steps?.some(
+        (step) =>
           step.uses?.startsWith("actions/upload-artifact@") &&
           step.with?.["include-hidden-files"] === true,
       ),
     ).toBe(true);
-    for (const jobId of [
-      "preflight",
-      "build-frontend-assets",
-      "build",
-      "build-ubuntu",
-      "publish",
-    ]) {
+    expect(
+      buildAssetsAction.runs?.steps?.some((step) =>
+        step.run?.includes("bun install --frozen-lockfile"),
+      ),
+    ).toBe(true);
+    for (const jobId of ["preflight", "build", "build-ubuntu", "publish"]) {
       const job = parsedRelease.jobs[jobId];
       expect(
         job?.steps?.some((step) =>
@@ -1480,7 +1517,10 @@ describe("workflows, packaging config, and release docs invariants", () => {
       "utf8",
     );
     expect(desktopPackagesRaw).not.toContain("macos-15-intel");
-    expect(desktopPackagesRaw).toContain('{"build":{"beforeBuildCommand":""}}');
+    expect(desktopPackagesRaw).toContain("src-tauri/tauri.prebuilt.conf.json");
+    expect(desktopPackagesRaw).not.toContain(
+      '{"build":{"beforeBuildCommand":""}}',
+    );
     const parsedDesktopPackages = Bun.YAML.parse(desktopPackagesRaw) as {
       jobs: Record<
         string,
@@ -1510,8 +1550,8 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(
       parsedDesktopPackages.jobs["build-frontend-assets"]?.steps?.some(
         (step) =>
-          step.uses?.startsWith("actions/upload-artifact@") &&
-          step.with?.["include-hidden-files"] === true,
+          step.uses === "./.github/actions/build-frontend-assets" &&
+          step.with?.["use-cache"] === "true",
       ),
     ).toBe(true);
     const pkgMacX64 =

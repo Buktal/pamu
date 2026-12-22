@@ -1,27 +1,38 @@
 /**
- * Single typed Tauri IPC bridge for the desktop UI: the only module importing `@tauri-apps/api/*`.
- * Exposes `unwrapCommand` / `unwrapVoidCommand` (single-point `CommandFailure` decoding over
- * `tauri-specta` generated bindings), `listenEvent` over the authoritative `HostEventMap`,
- * channel/window helpers, and an optional test bridge override.
+ * Controlled Tauri IPC runtime adapter for the desktop UI.
+ * Together with the `tauri-specta`-generated `@pamu/contracts` bindings (`bindings.ts`),
+ * this module forms the sole `@tauri-apps/api/*` boundary: exposes `unwrapCommand` /
+ * `unwrapVoidCommand` (single-point `CommandFailure` decoding), `listenEvent` over the
+ * authoritative `HostEventMap`, channel/window helpers, and an optional test bridge override.
  */
 import {
   ANTIGRAVITY_AUTH_EVENT,
+  type AntigravityAuthEvent,
   type CommandFailureEnvelope,
+  type DesktopUpdateState,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
+  type GitChangedEvent,
   events as ipcEvents,
   MENU_ACTION_EVENT,
+  type MenuAction,
   NOTIFICATION_CLICKED_EVENT,
+  type NotificationClickedEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
+  type ProviderAuthChangedEvent,
   RUNTIME_QUOTA_UPDATED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
+  type RuntimeExitSummary,
+  type RuntimeQuotaUpdatedEvent,
+  type ThreadActivityEvent,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
+  type WorkspaceDirectoriesChangedEvent,
+  type WorktreeCreationProgressEvent,
 } from "@pamu/contracts";
-import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow as getNativeCurrentWindow } from "@tauri-apps/api/window";
 import { decodeCommandFailure } from "./errors";
 import type { UnlistenFn } from "./transport";
@@ -70,56 +81,57 @@ export interface TauriWindowPort {
 
 /** Injectable low-level Tauri runtime port bound in production and overridden in bridge tests. */
 export interface TauriBridge {
-  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
-  listen<T>(
-    event: string,
-    handler: (event: { payload: T }) => void,
-  ): Promise<UnlistenFn>;
   createChannel<T>(): TauriChannel<T>;
   getCurrentWindow(): TauriWindowPort;
   isTauri(): boolean;
   randomUUID(): string;
 }
 
-/** Authoritative map from host event names to their generated `tauri-specta` v2 event bindings. */
-// Wraps one generated `tauri-specta` event binding into a payload-only listener.
-function bindGeneratedEvent<TPayload>(binding: {
-  listen: (cb: (event: { payload: TPayload }) => void) => Promise<UnlistenFn>;
-}): (onPayload: (payload: TPayload) => void) => Promise<UnlistenFn> {
-  return (onPayload) =>
-    binding.listen((received) => {
-      onPayload(received.payload);
-    });
+// Subscribes to one generated `tauri-specta` event binding and delivers its unwrapped payload.
+function listenGeneratedEvent<TPayload>(
+  binding: {
+    listen: (cb: (event: { payload: TPayload }) => void) => Promise<UnlistenFn>;
+  },
+  onPayload: (payload: TPayload) => void,
+): Promise<UnlistenFn> {
+  return binding.listen((received) => {
+    onPayload(received.payload);
+  });
 }
 
 /** Authoritative map from host event names to their generated `tauri-specta` v2 event listeners. */
 const HOST_EVENT_LISTENERS = {
-  [ANTIGRAVITY_AUTH_EVENT]: bindGeneratedEvent(
-    ipcEvents.pamuAntigravityAuthEvent,
-  ),
-  [EXIT_PROMPT_EVENT]: bindGeneratedEvent(ipcEvents.pamuExitRequested),
-  [EXIT_SETTLING_EVENT]: bindGeneratedEvent(ipcEvents.pamuExitSettling),
-  [GIT_CHANGED_EVENT]: bindGeneratedEvent(ipcEvents.pamuGitChanged),
-  [MENU_ACTION_EVENT]: bindGeneratedEvent(ipcEvents.pamuMenuAction),
-  [NOTIFICATION_CLICKED_EVENT]: bindGeneratedEvent(
-    ipcEvents.pamuNotificationClicked,
-  ),
-  [PROVIDER_AUTH_CHANGED_EVENT]: bindGeneratedEvent(
-    ipcEvents.pamuProviderAuthChanged,
-  ),
-  [RUNTIME_QUOTA_UPDATED_EVENT]: bindGeneratedEvent(
-    ipcEvents.pamuRuntimeQuotaUpdated,
-  ),
-  [RUNTIME_THREAD_ACTIVITY_EVENT]: bindGeneratedEvent(
-    ipcEvents.pamuRuntimeThreadActivity,
-  ),
-  [UPDATER_STATE_EVENT]: bindGeneratedEvent(ipcEvents.pamuUpdaterState),
-  [WORKSPACE_DIRS_CHANGED_EVENT]: bindGeneratedEvent(
-    ipcEvents.pamuWorkspaceDirsChanged,
-  ),
-  [WORKTREE_CREATION_PROGRESS_EVENT]: bindGeneratedEvent(
-    ipcEvents.pamuWorktreeCreationProgress,
-  ),
+  [ANTIGRAVITY_AUTH_EVENT]: (
+    onPayload: (payload: AntigravityAuthEvent) => void,
+  ) => listenGeneratedEvent(ipcEvents.pamuAntigravityAuthEvent, onPayload),
+  [EXIT_PROMPT_EVENT]: (onPayload: (payload: RuntimeExitSummary) => void) =>
+    listenGeneratedEvent(ipcEvents.pamuExitRequested, onPayload),
+  [EXIT_SETTLING_EVENT]: (onPayload: (payload: null) => void) =>
+    listenGeneratedEvent(ipcEvents.pamuExitSettling, onPayload),
+  [GIT_CHANGED_EVENT]: (onPayload: (payload: GitChangedEvent) => void) =>
+    listenGeneratedEvent(ipcEvents.pamuGitChanged, onPayload),
+  [MENU_ACTION_EVENT]: (onPayload: (payload: MenuAction) => void) =>
+    listenGeneratedEvent(ipcEvents.pamuMenuAction, onPayload),
+  [NOTIFICATION_CLICKED_EVENT]: (
+    onPayload: (payload: NotificationClickedEvent) => void,
+  ) => listenGeneratedEvent(ipcEvents.pamuNotificationClicked, onPayload),
+  [PROVIDER_AUTH_CHANGED_EVENT]: (
+    onPayload: (payload: ProviderAuthChangedEvent) => void,
+  ) => listenGeneratedEvent(ipcEvents.pamuProviderAuthChanged, onPayload),
+  [RUNTIME_QUOTA_UPDATED_EVENT]: (
+    onPayload: (payload: RuntimeQuotaUpdatedEvent) => void,
+  ) => listenGeneratedEvent(ipcEvents.pamuRuntimeQuotaUpdated, onPayload),
+  [RUNTIME_THREAD_ACTIVITY_EVENT]: (
+    onPayload: (payload: ThreadActivityEvent) => void,
+  ) => listenGeneratedEvent(ipcEvents.pamuRuntimeThreadActivity, onPayload),
+  [UPDATER_STATE_EVENT]: (onPayload: (payload: DesktopUpdateState) => void) =>
+    listenGeneratedEvent(ipcEvents.pamuUpdaterState, onPayload),
+  [WORKSPACE_DIRS_CHANGED_EVENT]: (
+    onPayload: (payload: WorkspaceDirectoriesChangedEvent) => void,
+  ) => listenGeneratedEvent(ipcEvents.pamuWorkspaceDirsChanged, onPayload),
+  [WORKTREE_CREATION_PROGRESS_EVENT]: (
+    onPayload: (payload: WorktreeCreationProgressEvent) => void,
+  ) => listenGeneratedEvent(ipcEvents.pamuWorktreeCreationProgress, onPayload),
 } as const;
 
 type ListenerPayload<TListener> = TListener extends (
@@ -140,8 +152,6 @@ export type HostEventName = keyof HostEventMap;
 
 /** Production Tauri bridge bound directly to `@tauri-apps/api/*`. */
 export const defaultTauriBridge: TauriBridge = {
-  invoke: (command, args) => invoke(command, args),
-  listen: (event, handler) => listen(event, handler),
   createChannel: <T>() => new Channel<T>(),
   getCurrentWindow: () => getNativeCurrentWindow(),
   isTauri: () => isTauri(),
@@ -191,16 +201,11 @@ export async function unwrapVoidCommand(
   await unwrapCommand(call);
 }
 
-// Subscribes to one typed in-process Rust host event via the generated `tauri-specta` event binding (or active test bridge override).
+// Subscribes to one typed in-process Rust host event through the generated `tauri-specta` event binding.
 export function listenEvent<K extends HostEventName>(
   event: K,
   onPayload: (payload: HostEventMap[K]) => void,
 ): Promise<UnlistenFn> {
-  if (tauriBridgeOverride) {
-    return tauriBridgeOverride.listen<HostEventMap[K]>(event, (received) => {
-      onPayload(received.payload);
-    });
-  }
   const listeners: {
     [P in HostEventName]: (
       handler: (payload: HostEventMap[P]) => void,
