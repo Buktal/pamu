@@ -1276,6 +1276,157 @@ mod exit_tests {
         );
         assert!(cancelled.load(Ordering::Acquire));
     }
+
+    // Verifies `StreamSubscriptionRegistry<T>` rejects registrations after shutdown starts
+    // without invoking `on_before_insert`, and drains tracked stream tasks cleanly on shutdown.
+    #[test]
+    fn stream_subscription_registry_rejects_shutdown_and_drains_tracked_tasks() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use std::time::Duration;
+
+        use pamu_agent_runtime::CommandFailureCode;
+        use uuid::Uuid;
+
+        use super::super::subscriptions::{
+            TerminalSubscriptionMeta, TerminalSubscriptions, ThreadSubscriptions,
+        };
+
+        let exit = ExitCoordinator::default();
+        let threads = ThreadSubscriptions::for_threads();
+        let terminals = TerminalSubscriptions::for_terminals();
+
+        let sub_id = Uuid::new_v4();
+        let mut cancelled = threads.try_register(&exit, sub_id, (), || Ok(())).unwrap();
+
+        let drained = Arc::new(AtomicBool::new(false));
+        let drained_flag = Arc::clone(&drained);
+        let threads_clone = threads.clone();
+        let shutdown_token = exit.shutdown_token();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        exit.track_background_task(async move {
+            let _ = started_tx.send(());
+            tokio::select! {
+                _ = &mut cancelled => {}
+                _ = shutdown_token.cancelled() => {}
+            }
+            threads_clone.finish(sub_id);
+            drained_flag.store(true, Ordering::Release);
+        });
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("tracked subscription forwarder should start");
+
+        assert!(exit.begin_shutdown());
+
+        // Reject both thread and terminal registrations during shutdown without running callbacks.
+        let callback_ran = Arc::new(AtomicBool::new(false));
+        let cb_flag = Arc::clone(&callback_ran);
+        let err = threads
+            .try_register(&exit, Uuid::new_v4(), (), move || {
+                cb_flag.store(true, Ordering::Release);
+                Ok(())
+            })
+            .expect_err("thread subscription must fail once shutdown begins");
+        assert_eq!(err.envelope().code, CommandFailureCode::HostCommandFailed);
+        assert!(!callback_ran.load(Ordering::Acquire));
+
+        let term_err = terminals
+            .try_register(
+                &exit,
+                Uuid::new_v4(),
+                TerminalSubscriptionMeta {
+                    terminal_id: Uuid::new_v4(),
+                    hub_subscription_id: Uuid::new_v4(),
+                },
+                || Ok(()),
+            )
+            .expect_err("terminal subscription must fail once shutdown begins");
+        assert_eq!(
+            term_err.envelope().code,
+            CommandFailureCode::HostCommandFailed
+        );
+
+        threads.cancel_all();
+        tauri::async_runtime::block_on(
+            exit.cancel_and_drain_background_tasks(Duration::from_secs(2)),
+        );
+        assert!(drained.load(Ordering::Acquire));
+        assert!(threads.cancel(sub_id).unwrap().is_none());
+    }
+
+    // Verifies `forward_broadcast_stream` invokes the resync callback on `RecvError::Lagged(skipped)`
+    // instead of silently dropping, continues forwarding subsequent events, and exits cleanly on shutdown.
+    #[tokio::test]
+    async fn forward_broadcast_stream_triggers_resync_on_lag_and_continues() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use tokio::sync::broadcast;
+        use tokio_util::sync::CancellationToken;
+
+        use super::super::subscriptions::forward_broadcast_stream;
+
+        let (tx, rx) = broadcast::channel::<u32>(2);
+        let shutdown = CancellationToken::new();
+        let emitted = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let lagged_counts = Arc::new(Mutex::new(Vec::<u64>::new()));
+
+        // Overflow the capacity-2 buffer before the forwarder polls to force `RecvError::Lagged(3)`.
+        for value in 1..=5 {
+            let _ = tx.send(value);
+        }
+
+        let emitted_clone = Arc::clone(&emitted);
+        let lagged_clone = Arc::clone(&lagged_counts);
+        let shutdown_clone = shutdown.clone();
+        let handle = tokio::spawn(async move {
+            forward_broadcast_stream(
+                "test-broadcast",
+                rx,
+                shutdown_clone,
+                move |item| {
+                    emitted_clone.lock().unwrap().push(item);
+                },
+                move |skipped| {
+                    let lagged = Arc::clone(&lagged_clone);
+                    async move {
+                        lagged.lock().unwrap().push(skipped);
+                    }
+                },
+            )
+            .await;
+        });
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < deadline {
+            if !lagged_counts.lock().unwrap().is_empty() && emitted.lock().unwrap().contains(&5) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*lagged_counts.lock().unwrap(), vec![3]);
+        assert!(emitted.lock().unwrap().contains(&5));
+
+        // Live events after lag recovery continue flowing normally.
+        let _ = tx.send(6);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < deadline {
+            if emitted.lock().unwrap().contains(&6) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(emitted.lock().unwrap().contains(&6));
+
+        shutdown.cancel();
+        tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .expect("broadcast forwarder must stop promptly on shutdown")
+            .unwrap();
+    }
 }
 
 mod local_logs_tests {

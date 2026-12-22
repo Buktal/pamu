@@ -1,10 +1,10 @@
 //! MainWindow-guarded Tauri IPC commands for the Agent Marketplace, official-channel
 //! command guidance, and ACP standard authentication (ADR 0001).
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode,
+    CommandFailureCode,
     diagnostics::stage,
     host_contracts::{
         AcpAuthenticateResult, AcpTerminalAuthCommand, CliCommandGuidance, CliGuidanceAction,
@@ -16,13 +16,14 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
-    host_store::settings::SettingsStore,
+    host::DesktopHost,
 };
 
-use super::service::MarketplaceManager;
-
 /// Resolves the desktop host data directory and current settings snapshot in one shared helper.
-fn resolve_host_context(app: &AppHandle) -> HostResult<(PathBuf, DesktopSettings)> {
+fn resolve_host_context(
+    app: &AppHandle,
+    host: &DesktopHost,
+) -> HostResult<(PathBuf, DesktopSettings)> {
     let data_dir = app.path().app_data_dir().map_err(|err| {
         HostCommandError::host_with_message(
             CommandFailureCode::HostCommandFailed,
@@ -31,9 +32,9 @@ fn resolve_host_context(app: &AppHandle) -> HostResult<(PathBuf, DesktopSettings
             format!("无法解析用户数据目录：{err}"),
         )
     })?;
-    let settings = app
-        .try_state::<Arc<SettingsStore>>()
-        .map(|s| s.current())
+    let settings = host
+        .services()
+        .map(|services| services.settings.current())
         .unwrap_or_default();
     Ok((data_dir, settings))
 }
@@ -109,11 +110,12 @@ fn format_terminal_auth_display(command: &str, args: &[String]) -> String {
 #[tauri::command]
 pub async fn marketplace_list_catalog(
     main: MainWindow,
-    marketplace: State<'_, MarketplaceManager>,
+    host: State<'_, DesktopHost>,
     force_refresh: Option<bool>,
 ) -> HostResult<MarketplaceCatalogSnapshot> {
-    let (data_dir, settings) = resolve_host_context(main.app_handle())?;
-    Ok(marketplace
+    let (data_dir, settings) = resolve_host_context(main.app_handle(), &host)?;
+    Ok(host
+        .marketplace
         .list_catalog(&data_dir, &settings, force_refresh.unwrap_or(false))
         .await)
 }
@@ -122,11 +124,11 @@ pub async fn marketplace_list_catalog(
 #[tauri::command]
 pub async fn marketplace_refresh_agent(
     main: MainWindow,
-    marketplace: State<'_, MarketplaceManager>,
+    host: State<'_, DesktopHost>,
     agent_id: String,
 ) -> HostResult<MarketplaceAgentEntry> {
-    let (data_dir, settings) = resolve_host_context(main.app_handle())?;
-    marketplace
+    let (data_dir, settings) = resolve_host_context(main.app_handle(), &host)?;
+    host.marketplace
         .refresh_single_agent(&agent_id, &data_dir, &settings)
         .await
         .map_err(|msg| {
@@ -143,12 +145,12 @@ pub async fn marketplace_refresh_agent(
 #[tauri::command]
 pub async fn marketplace_get_command_guidance(
     main: MainWindow,
-    marketplace: State<'_, MarketplaceManager>,
+    host: State<'_, DesktopHost>,
     agent_id: String,
     action: CliGuidanceAction,
 ) -> HostResult<CliCommandGuidance> {
-    let (data_dir, _) = resolve_host_context(main.app_handle())?;
-    marketplace
+    let (data_dir, _) = resolve_host_context(main.app_handle(), &host)?;
+    host.marketplace
         .get_command_guidance(&agent_id, action, &data_dir)
         .map_err(|msg| {
             HostCommandError::host_with_message(
@@ -164,7 +166,8 @@ pub async fn marketplace_get_command_guidance(
 /// and invalidates its cached model catalog on success.
 #[tauri::command]
 pub async fn acp_authenticate_instance(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     instance_id: String,
     method_id: String,
 ) -> HostResult<AcpAuthenticateResult> {
@@ -178,18 +181,9 @@ pub async fn acp_authenticate_instance(
             "实例 ID 与认证方法 ID 均不能为空",
         ));
     }
-    let runtime = main
-        .app_handle()
-        .try_state::<AgentRuntime>()
-        .ok_or_else(|| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::HostCommandFailed,
-                stage::PROVIDER,
-                "运行时尚未就绪",
-                "Agent Runtime 尚未初始化",
-            )
-        })?;
-    let auth = runtime
+    let services = host.require_services()?;
+    let auth = services
+        .runtime
         .authenticate_provider_instance(trimmed_id, trimmed_method)
         .await
         .map_err(HostCommandError::from)?;
@@ -204,13 +198,13 @@ pub async fn acp_authenticate_instance(
 #[tauri::command]
 pub async fn acp_prepare_terminal_auth(
     main: MainWindow,
+    host: State<'_, DesktopHost>,
     instance_id: String,
     method_id: String,
 ) -> HostResult<AcpTerminalAuthCommand> {
     let trimmed_id = instance_id.trim();
     let trimmed_method = method_id.trim();
-    let app = main.app_handle();
-    let (_, settings) = resolve_host_context(app)?;
+    let (_, settings) = resolve_host_context(main.app_handle(), &host)?;
     let instance = settings.provider_instances.get(trimmed_id).ok_or_else(|| {
         HostCommandError::host_with_message(
             CommandFailureCode::ProviderInstanceNotFound,
@@ -228,15 +222,9 @@ pub async fn acp_prepare_terminal_auth(
         ));
     }
 
-    let runtime = app.try_state::<AgentRuntime>().ok_or_else(|| {
-        HostCommandError::host_with_message(
-            CommandFailureCode::HostCommandFailed,
-            stage::PROVIDER,
-            "运行时尚未就绪",
-            "Agent Runtime 尚未初始化",
-        )
-    })?;
-    let status = runtime
+    let services = host.require_services()?;
+    let status = services
+        .runtime
         .probe_instance(trimmed_id)
         .await
         .map_err(HostCommandError::from)?;

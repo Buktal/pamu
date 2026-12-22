@@ -1,12 +1,15 @@
 //! Thin Tauri IPC command handlers for desktop startup readiness, UI failure reporting,
 //! unified safe-exit confirmation/settlement, and startup turn recovery.
 
-use pamu_agent_runtime::{AgentRuntime, host_contracts::UiFailure, model::ReconciledTurn};
-use tauri::Manager;
+use pamu_agent_runtime::{host_contracts::UiFailure, model::ReconciledTurn};
+use tauri::State;
 use uuid::Uuid;
 
 use super::{HostResult, MainWindow};
-use crate::lifecycle::{exit, startup};
+use crate::{
+    host::DesktopHost,
+    lifecycle::{exit, startup},
+};
 
 /// Acknowledges the first React render and its round trip to the desktop host.
 #[tauri::command]
@@ -29,10 +32,8 @@ pub fn shell_request_exit(main: MainWindow) -> HostResult<()> {
 
 /// Dismisses an active exit confirmation prompt so the user stays in the workbench.
 #[tauri::command]
-pub fn shell_cancel_exit(main: MainWindow) -> HostResult<()> {
-    main.app_handle()
-        .state::<exit::ExitCoordinator>()
-        .cancel_prompt();
+pub fn shell_cancel_exit(_main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
+    host.exit.cancel_prompt();
     Ok(())
 }
 
@@ -45,10 +46,12 @@ pub fn shell_confirm_exit(main: MainWindow) -> HostResult<()> {
 
 /// Returns turns reconciled from unfinished states to `interrupted` when this run opened SQLite.
 #[tauri::command]
-pub fn shell_startup_recovery(main: MainWindow) -> HostResult<Vec<ReconciledTurn>> {
-    let app = main.app_handle();
-    Ok(app
-        .try_state::<AgentRuntime>()
-        .map(|runtime| runtime.reconciled_turns())
+pub fn shell_startup_recovery(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<Vec<ReconciledTurn>> {
+    Ok(host
+        .services()
+        .map(|services| services.runtime.reconciled_turns())
         .unwrap_or_default())
 }

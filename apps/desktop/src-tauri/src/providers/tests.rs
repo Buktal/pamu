@@ -2,24 +2,19 @@
 
 #![allow(clippy::too_many_lines)]
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use super::instances::DesktopInstanceResolver;
 use crate::host_store::{secrets::InstanceSecretStore, settings::SettingsStore};
 
 impl DesktopInstanceResolver {
-    /// Creates an immediately ready resolver backed by a populated `OnceLock` for standalone tests.
+    /// Creates a ready resolver backed directly by `settings` and `secrets` for standalone tests.
     pub(crate) fn new_ready(
         data_dir: PathBuf,
         settings: Arc<SettingsStore>,
         secrets: Arc<InstanceSecretStore>,
     ) -> Self {
-        let slot = Arc::new(OnceLock::new());
-        let _ = slot.set(settings);
-        Self::new_deferred(data_dir, slot, secrets)
+        Self::new(data_dir, settings, secrets)
     }
 }
 

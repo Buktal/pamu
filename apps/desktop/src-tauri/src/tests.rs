@@ -314,3 +314,123 @@ mod security_and_ipc_permissions_tests {
         }
     }
 }
+
+mod desktop_host_container_invariants_tests {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+
+    use pamu_agent_runtime::CommandFailureCode;
+    use uuid::Uuid;
+
+    use crate::{host::DesktopHost, lifecycle::local_logs::LocalLogs};
+
+    /// Recursively collects all production `.rs` files under `dir`, skipping `tests.rs` modules.
+    fn collect_production_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect_production_rs_files(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                && path.file_name().and_then(|n| n.to_str()) != Some("tests.rs")
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Verifies the single `DesktopHost` container invariants across all production `src-tauri/src/`
+    /// files: strictly 1 `.manage(` call, 0 `OnceLock<Arc<SettingsStore>>`, and every `State<'_, T>`
+    /// / `state::<T>()` / `try_state::<T>()` extracts strictly `DesktopHost`.
+    #[test]
+    fn every_command_state_extractor_is_managed_by_host() {
+        let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_production_rs_files(&src_dir, &mut files);
+        files.sort();
+
+        let mut manage_calls = Vec::new();
+        for path in &files {
+            let content = fs::read_to_string(path).unwrap();
+            let rel = path.strip_prefix(&src_dir).unwrap().display().to_string();
+
+            assert!(
+                !content.contains("OnceLock<Arc<SettingsStore>>"),
+                "{rel} must not use deferred OnceLock<Arc<SettingsStore>> adapters"
+            );
+
+            for (idx, line) in content.lines().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if trimmed.contains(".manage(") {
+                    manage_calls.push(format!("{rel}:{}: {trimmed}", idx + 1));
+                }
+                for marker in ["State<'_, ", "state::<", "try_state::<"] {
+                    let mut rest = trimmed;
+                    while let Some(pos) = rest.find(marker) {
+                        let after = &rest[pos + marker.len()..];
+                        let extracted = after.split(['>', ',', ')']).next().unwrap_or("").trim();
+                        assert_eq!(
+                            extracted,
+                            "DesktopHost",
+                            "{rel}:{} extracts unmanaged Tauri state `{extracted}` instead of `DesktopHost`",
+                            idx + 1
+                        );
+                        rest = after;
+                    }
+                }
+            }
+        }
+
+        assert_eq!(
+            manage_calls.len(),
+            1,
+            "production src-tauri/src/ must have strictly 1 .manage() call, found: {manage_calls:?}"
+        );
+        assert!(
+            manage_calls[0].contains("lib.rs")
+                && manage_calls[0].contains("DesktopHost::default()"),
+            "the sole .manage() call must register DesktopHost::default() in lib.rs, got: {}",
+            manage_calls[0]
+        );
+    }
+
+    /// Verifies two-phase `DesktopHost` returns controlled `HostCommandFailed` errors prior to
+    /// async setup completion and exposes `LocalLogs` cleanly once registered.
+    #[test]
+    fn desktop_host_fails_gracefully_before_async_services_are_installed() {
+        let host = DesktopHost::default();
+        assert!(host.services().is_none());
+        assert!(host.local_logs().is_none());
+        assert!(host.updater().is_none());
+
+        let services_err = host
+            .require_services()
+            .err()
+            .expect("services must not be ready before install_services");
+        assert_eq!(
+            services_err.envelope().code,
+            CommandFailureCode::HostCommandFailed
+        );
+
+        let logs_err = host
+            .require_local_logs()
+            .err()
+            .expect("local logs must not be ready before set_local_logs");
+        assert_eq!(
+            logs_err.envelope().code,
+            CommandFailureCode::HostCommandFailed
+        );
+
+        let run_id = Uuid::new_v4();
+        host.set_local_logs(LocalLogs {
+            run_id,
+            directory: None,
+            log_failure_id: None,
+        });
+        assert_eq!(host.require_local_logs().unwrap().run_id, run_id);
+    }
+}

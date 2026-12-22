@@ -4,7 +4,6 @@
 
 use std::{
     path::PathBuf,
-    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -19,11 +18,8 @@ use tauri::{AppHandle, Manager};
 
 use crate::{
     commands::{HostCommandError, HostResult},
-    host_store::{
-        secrets::InstanceSecretStore,
-        settings::{DesktopSettings, LanguagePreference, SettingsStore, ThemePreference},
-    },
-    lifecycle::local_logs::LocalLogs,
+    host::DesktopHost,
+    host_store::settings::{DesktopSettings, LanguagePreference, ThemePreference},
     updater::detect_packaging,
 };
 
@@ -45,19 +41,18 @@ pub(crate) async fn export_host_diagnostic_bundle(
     // Flush active buffered diagnostic records to disk before streaming rotated logs.
     log::logger().flush();
 
-    let local_logs = app.state::<LocalLogs>();
+    let host = app.state::<DesktopHost>();
+    let local_logs = host.require_local_logs()?;
     let log_dir = local_logs.directory.clone();
     let run_id = local_logs.run_id.to_string();
     let log_failure_id = local_logs.log_failure_id.map(|id| id.to_string());
     let app_version = app.package_info().version.to_string();
 
-    let settings_snapshot = app
-        .try_state::<Arc<SettingsStore>>()
-        .map(|store| store.current())
+    let settings_snapshot = host
+        .services()
+        .map(|services| services.settings.current())
         .unwrap_or_default();
-    let secret_store = app
-        .try_state::<Arc<InstanceSecretStore>>()
-        .map(|store| store.inner().clone());
+    let secret_store = host.services().map(|services| services.secrets.clone());
 
     let providers: Vec<DiagnosticProviderSnapshot> = settings_snapshot
         .provider_instances

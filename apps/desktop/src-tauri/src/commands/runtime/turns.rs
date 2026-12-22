@@ -2,7 +2,7 @@
 //! replies, snapshots, history paging, item detail fetching, and live thread stream subscriptions.
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode,
+    CommandFailureCode,
     diagnostics::stage,
     model::{
         HistoryPageDirection, StreamMessage, ThreadHistoryPage, ThreadSnapshot, TurnItemDetail,
@@ -10,22 +10,25 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{InteractionReply, TurnInput};
 use tauri::{State, ipc::Channel};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use super::IpcSubscriptions;
-use crate::commands::{HostCommandError, HostResult, MainWindow};
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
+    host::DesktopHost,
+};
 
 /// Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`.
 #[tauri::command]
 pub async fn agent_send(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     turn_id: Uuid,
     prompt: String,
     input: Option<TurnInput>,
 ) -> HostResult<()> {
+    let runtime = &host.require_services()?.runtime;
     match input {
         Some(turn_input) => runtime
             .send_turn(thread_id, turn_id, turn_input)
@@ -42,11 +45,12 @@ pub async fn agent_send(
 #[tauri::command]
 pub async fn agent_interrupt(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     turn_id: Uuid,
 ) -> HostResult<()> {
-    runtime
+    host.require_services()?
+        .runtime
         .interrupt(thread_id, turn_id)
         .await
         .map_err(HostCommandError::from)
@@ -56,11 +60,12 @@ pub async fn agent_interrupt(
 #[tauri::command]
 pub async fn agent_cancel_subagent(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     native_subagent_id: String,
 ) -> HostResult<()> {
-    runtime
+    host.require_services()?
+        .runtime
         .cancel_subagent(thread_id, &native_subagent_id)
         .await
         .map_err(HostCommandError::from)
@@ -70,12 +75,13 @@ pub async fn agent_cancel_subagent(
 #[tauri::command]
 pub async fn agent_respond(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     request_id: Uuid,
     reply: InteractionReply,
 ) -> HostResult<()> {
-    runtime
+    host.require_services()?
+        .runtime
         .respond(thread_id, request_id, reply)
         .await
         .map_err(HostCommandError::from)
@@ -85,10 +91,11 @@ pub async fn agent_respond(
 #[tauri::command]
 pub async fn agent_snapshot(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<ThreadSnapshot> {
-    runtime
+    host.require_services()?
+        .runtime
         .snapshot(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -98,12 +105,13 @@ pub async fn agent_snapshot(
 #[tauri::command]
 pub async fn agent_get_thread_history_page(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     cursor: String,
     direction: Option<HistoryPageDirection>,
 ) -> HostResult<ThreadHistoryPage> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_thread_history_page(thread_id, cursor, direction.unwrap_or_default())
         .await
         .map_err(HostCommandError::from)
@@ -113,11 +121,12 @@ pub async fn agent_get_thread_history_page(
 #[tauri::command]
 pub async fn agent_get_thread_history_around_turn(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     turn_id: Uuid,
 ) -> HostResult<ThreadHistoryPage> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_thread_history_around_turn(thread_id, turn_id)
         .await
         .map_err(HostCommandError::from)
@@ -127,12 +136,13 @@ pub async fn agent_get_thread_history_around_turn(
 #[tauri::command]
 pub async fn agent_get_turn_item_detail(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     turn_id: Uuid,
     item_id: String,
 ) -> HostResult<TurnItemDetail> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_turn_item_detail(thread_id, turn_id, &item_id)
         .await
         .map_err(HostCommandError::from)
@@ -142,42 +152,51 @@ pub async fn agent_get_turn_item_detail(
 #[tauri::command]
 pub async fn agent_subscribe(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    subscriptions: State<'_, IpcSubscriptions>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     subscription_id: Uuid,
     events: Channel<StreamMessage>,
 ) -> HostResult<()> {
-    let subscription = runtime
+    let services = host.require_services()?;
+    let subscription = services
+        .runtime
         .subscribe(thread_id)
         .await
         .map_err(HostCommandError::from)?;
-    let (cancel, mut cancelled) = oneshot::channel();
-    subscriptions.try_register(subscription_id, cancel, || {
-        events
-            .send(StreamMessage::Snapshot {
-                snapshot: subscription.snapshot,
-            })
-            .map_err(|error| {
-                HostCommandError::host_with_message(
-                    CommandFailureCode::HostCommandFailed,
-                    stage::HOST,
-                    "无法发送会话初始快照",
-                    error.to_string(),
-                )
-            })
-    })?;
+    let mut cancelled =
+        services
+            .thread_subscriptions
+            .try_register(&host.exit, subscription_id, (), || {
+                events
+                    .send(StreamMessage::Snapshot {
+                        snapshot: subscription.snapshot,
+                    })
+                    .map_err(|error| {
+                        HostCommandError::host_with_message(
+                            CommandFailureCode::HostCommandFailed,
+                            stage::HOST,
+                            "无法发送会话初始快照",
+                            error.to_string(),
+                        )
+                    })
+            })?;
 
-    let runtime = runtime.inner().clone();
-    let subscriptions = subscriptions.inner().clone();
+    let runtime = services.runtime.clone();
+    let subscriptions = services.thread_subscriptions.clone();
+    let shutdown = host.exit.shutdown_token();
     let mut receiver = subscription.events;
-    tokio::spawn(async move {
+    host.exit.track_background_task(async move {
         loop {
             let message = tokio::select! {
                 _ = &mut cancelled => break,
+                _ = shutdown.cancelled() => break,
                 event = receiver.recv() => match event {
                     Ok(event) => StreamMessage::Event(event),
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                        log::warn!(
+                            target: "pamu::host",
+                            "thread stream {thread_id} lagged by {skipped} events; resyncing snapshot"
+                        );
                         match runtime.subscribe(thread_id).await {
                             Ok(subscription) => {
                                 receiver = subscription.events;
@@ -193,9 +212,7 @@ pub async fn agent_subscribe(
                 break;
             }
         }
-        if let Ok(mut cancellations) = subscriptions.cancellations.lock() {
-            cancellations.remove(&subscription_id);
-        }
+        subscriptions.finish(subscription_id);
     });
     Ok(())
 }
@@ -204,8 +221,11 @@ pub async fn agent_subscribe(
 #[tauri::command]
 pub fn agent_unsubscribe(
     _main: MainWindow,
-    subscriptions: State<'_, IpcSubscriptions>,
+    host: State<'_, DesktopHost>,
     subscription_id: Uuid,
 ) -> HostResult<()> {
-    subscriptions.cancel(subscription_id)
+    host.require_services()?
+        .thread_subscriptions
+        .cancel(subscription_id)?;
+    Ok(())
 }

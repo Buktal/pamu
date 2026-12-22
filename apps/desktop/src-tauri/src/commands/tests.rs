@@ -698,10 +698,15 @@ mod terminal_tests {
         CommandFailureCode, TerminalManager, TerminalPolicy, WorkspaceRoots,
         terminal::{CreateTerminalInput, TerminalStreamEvent},
     };
-    use tokio::sync::{mpsc, oneshot};
+    use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
     use uuid::Uuid;
 
     use super::super::terminal::*;
+    use crate::lifecycle::{
+        exit::ExitCoordinator,
+        subscriptions::{TerminalSubscriptionMeta, TerminalSubscriptions, ThreadSubscriptions},
+    };
 
     /// Returns a fast deterministic local shell for terminal IPC unit tests.
     fn test_shell() -> String {
@@ -720,22 +725,48 @@ mod terminal_tests {
     /// Verifies `TerminalSubscriptions` rejects duplicate IDs and cancels all active streams on shutdown.
     #[test]
     fn terminal_subscriptions_rejects_duplicates_and_cancels_all() {
-        let registry = TerminalSubscriptions::default();
+        let exit = ExitCoordinator::default();
+        let registry = TerminalSubscriptions::for_terminals();
         let sub_a = Uuid::new_v4();
         let sub_b = Uuid::new_v4();
         let term_id = Uuid::new_v4();
         let hub_a = Uuid::new_v4();
         let hub_b = Uuid::new_v4();
 
-        let (cancel_a_tx, mut cancel_a_rx) = oneshot::channel();
-        let (cancel_b_tx, mut cancel_b_rx) = oneshot::channel();
-        registry.insert(sub_a, cancel_a_tx, term_id, hub_a).unwrap();
-        registry.insert(sub_b, cancel_b_tx, term_id, hub_b).unwrap();
+        let mut cancel_a_rx = registry
+            .try_register(
+                &exit,
+                sub_a,
+                TerminalSubscriptionMeta {
+                    terminal_id: term_id,
+                    hub_subscription_id: hub_a,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        let mut cancel_b_rx = registry
+            .try_register(
+                &exit,
+                sub_b,
+                TerminalSubscriptionMeta {
+                    terminal_id: term_id,
+                    hub_subscription_id: hub_b,
+                },
+                || Ok(()),
+            )
+            .unwrap();
 
         // Duplicate client subscription ID must fail with a numbered `HostCommandError`.
-        let (dup_tx, _dup_rx) = oneshot::channel();
         let dup_err = registry
-            .insert(sub_a, dup_tx, term_id, Uuid::new_v4())
+            .try_register(
+                &exit,
+                sub_a,
+                TerminalSubscriptionMeta {
+                    terminal_id: term_id,
+                    hub_subscription_id: Uuid::new_v4(),
+                },
+                || Ok(()),
+            )
             .expect_err("duplicate subscription ID must fail");
         assert_eq!(
             dup_err.envelope().code,
@@ -749,12 +780,13 @@ mod terminal_tests {
         assert!(cancel_b_rx.try_recv().is_ok());
     }
 
-    /// Verifies both IPC and terminal registries enforce the 128 cap while still surfacing
+    /// Verifies both thread and terminal registries enforce the 128 cap while still surfacing
     /// `SubscriptionConflict` for duplicate IDs registered at capacity.
     #[test]
     fn subscription_registries_enforce_128_cap_and_prioritize_duplicate_conflict() {
-        let terminal_registry = TerminalSubscriptions::default();
-        let ipc_registry = super::super::runtime::IpcSubscriptions::default();
+        let exit = ExitCoordinator::default();
+        let terminal_registry = TerminalSubscriptions::for_terminals();
+        let ipc_registry = ThreadSubscriptions::for_threads();
         let term_id = Uuid::new_v4();
         let mut first_id = None;
 
@@ -763,49 +795,67 @@ mod terminal_tests {
             if idx == 0 {
                 first_id = Some(id);
             }
-            let (t_tx, _t_rx) = oneshot::channel();
-            terminal_registry
-                .insert(id, t_tx, term_id, Uuid::new_v4())
+            let _t_rx = terminal_registry
+                .try_register(
+                    &exit,
+                    id,
+                    TerminalSubscriptionMeta {
+                        terminal_id: term_id,
+                        hub_subscription_id: Uuid::new_v4(),
+                    },
+                    || Ok(()),
+                )
                 .expect("terminal registration within 128 cap must succeed");
-            let (i_tx, _i_rx) = oneshot::channel();
-            ipc_registry
-                .try_register(id, i_tx, || Ok(()))
+            let _i_rx = ipc_registry
+                .try_register(&exit, id, (), || Ok(()))
                 .expect("ipc registration within 128 cap must succeed");
         }
 
         let dup_id = first_id.unwrap();
-        let (t_dup, _t_dup_rx) = oneshot::channel();
         assert_eq!(
             terminal_registry
-                .insert(dup_id, t_dup, term_id, Uuid::new_v4())
+                .try_register(
+                    &exit,
+                    dup_id,
+                    TerminalSubscriptionMeta {
+                        terminal_id: term_id,
+                        hub_subscription_id: Uuid::new_v4(),
+                    },
+                    || Ok(()),
+                )
                 .unwrap_err()
                 .envelope()
                 .code,
             CommandFailureCode::SubscriptionConflict
         );
-        let (i_dup, _i_dup_rx) = oneshot::channel();
         assert_eq!(
             ipc_registry
-                .try_register(dup_id, i_dup, || Ok(()))
+                .try_register(&exit, dup_id, (), || Ok(()))
                 .unwrap_err()
                 .envelope()
                 .code,
             CommandFailureCode::SubscriptionConflict
         );
 
-        let (t_over, _t_over_rx) = oneshot::channel();
         assert_eq!(
             terminal_registry
-                .insert(Uuid::new_v4(), t_over, term_id, Uuid::new_v4())
+                .try_register(
+                    &exit,
+                    Uuid::new_v4(),
+                    TerminalSubscriptionMeta {
+                        terminal_id: term_id,
+                        hub_subscription_id: Uuid::new_v4(),
+                    },
+                    || Ok(()),
+                )
                 .unwrap_err()
                 .envelope()
                 .code,
             CommandFailureCode::HostCommandFailed
         );
-        let (i_over, _i_over_rx) = oneshot::channel();
         assert_eq!(
             ipc_registry
-                .try_register(Uuid::new_v4(), i_over, || Ok(()))
+                .try_register(&exit, Uuid::new_v4(), (), || Ok(()))
                 .unwrap_err()
                 .envelope()
                 .code,
@@ -846,14 +896,17 @@ mod terminal_tests {
         let client_subscription_id = Uuid::new_v4();
         assert_ne!(client_subscription_id, hub_subscription_id);
 
-        let subscriptions = TerminalSubscriptions::default();
-        let (cancel_tx, mut cancel_rx) = oneshot::channel();
-        subscriptions
-            .insert(
+        let exit = ExitCoordinator::default();
+        let subscriptions = TerminalSubscriptions::for_terminals();
+        let mut cancel_rx = subscriptions
+            .try_register(
+                &exit,
                 client_subscription_id,
-                cancel_tx,
-                session.terminal_id,
-                hub_subscription_id,
+                TerminalSubscriptionMeta {
+                    terminal_id: session.terminal_id,
+                    hub_subscription_id,
+                },
+                || Ok(()),
             )
             .unwrap();
 
@@ -895,12 +948,13 @@ mod terminal_tests {
             .unwrap();
 
         let subscription = terminals.attach(session.terminal_id).unwrap();
-        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
         let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
 
         let forward_task = tokio::spawn(forward_terminal_stream(
             subscription,
             cancel_rx,
+            CancellationToken::new(),
             move |frame| frame_tx.send(frame).map_err(|_| ()),
         ));
 
@@ -946,8 +1000,7 @@ mod ipc_glue_and_state_injection_tests {
     use std::{fs, future::Future, path::Path, sync::Arc};
 
     use pamu_agent_runtime::{
-        AgentRuntime, AttachmentService, CommandFailureCode, ExecutionRoot, ManagedWorktreeService,
-        PullRequestService, WorkspaceFilesService,
+        CommandFailureCode, ExecutionRoot,
         attachments::StageAttachmentInput,
         export::{ThreadExportFormat, ThreadExportResult},
         model::{CreateThread, ReconciledTurn},
@@ -1048,8 +1101,29 @@ mod ipc_glue_and_state_injection_tests {
     /// PR thread links, and managed worktree start refs.
     #[test]
     fn ipc_glue_command_signatures_match_expected_extractors_and_contracts() {
+        use crate::host::DesktopHost;
+
         fn check_sync<Args, F: Fn(MainWindow) -> HostResult<Args>>(_f: F) {}
         fn check_sync_1<A, R, F: Fn(MainWindow, A) -> HostResult<R>>(_f: F) {}
+        fn check_sync_state_0<
+            'a,
+            S: Send + Sync + 'static,
+            R,
+            F: Fn(MainWindow, State<'a, S>) -> HostResult<R>,
+        >(
+            _f: F,
+        ) {
+        }
+        fn check_sync_state_1<
+            'a,
+            S: Send + Sync + 'static,
+            A,
+            R,
+            F: Fn(MainWindow, State<'a, S>, A) -> HostResult<R>,
+        >(
+            _f: F,
+        ) {
+        }
         fn check_sync_5<A, B, C, D, E, R, F: Fn(MainWindow, A, B, C, D, E) -> HostResult<R>>(
             _f: F,
         ) {
@@ -1080,29 +1154,31 @@ mod ipc_glue_and_state_injection_tests {
         }
 
         check_sync::<(), _>(shell_request_exit);
-        check_sync::<(), _>(shell_cancel_exit);
+        check_sync_state_0::<DesktopHost, (), _>(shell_cancel_exit);
         check_sync::<(), _>(shell_confirm_exit);
-        check_sync::<Vec<ReconciledTurn>, _>(shell_startup_recovery);
-        check_sync::<(), _>(shell_open_log_dir);
+        check_sync_state_0::<DesktopHost, Vec<ReconciledTurn>, _>(shell_startup_recovery);
+        check_sync_state_0::<DesktopHost, (), _>(shell_open_log_dir);
         check_sync_1::<String, (), _>(shell_open_provider_docs);
-        check_sync_1::<Option<String>, DesktopSettings, _>(shell_set_default_provider_instance);
+        check_sync_state_1::<DesktopHost, Option<String>, DesktopSettings, _>(
+            shell_set_default_provider_instance,
+        );
         check_sync_5::<bool, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>, bool, _>(
             shell_request_unfocused_attention,
         );
         check_async_0::<Option<String>, _, _>(shell_pick_provider_executable);
-        check_async_state_2::<WorkspaceFilesService, Uuid, String, (), _, _>(
-            |main, files, ws, rel| shell_reveal_workspace_path(main, files, ws, rel, None),
-        );
-        check_async_state_2::<AgentRuntime, Uuid, ThreadExportFormat, ThreadExportResult, _, _>(
+        check_async_state_2::<DesktopHost, Uuid, String, (), _, _>(|main, host, ws, rel| {
+            shell_reveal_workspace_path(main, host, ws, rel, None)
+        });
+        check_async_state_2::<DesktopHost, Uuid, ThreadExportFormat, ThreadExportResult, _, _>(
             agent_export_thread,
         );
-        check_async_state_2::<AttachmentService, Option<Uuid>, String, Option<String>, _, _>(
+        check_async_state_2::<DesktopHost, Option<Uuid>, String, Option<String>, _, _>(
             agent_get_attachment_preview,
         );
-        check_async_state_1::<PullRequestService, Uuid, Vec<ThreadPullRequestLink>, _, _>(
+        check_async_state_1::<DesktopHost, Uuid, Vec<ThreadPullRequestLink>, _, _>(
             pr_list_thread_links,
         );
-        check_async_state_1::<ManagedWorktreeService, Uuid, WorktreeStartRefsResult, _, _>(
+        check_async_state_1::<DesktopHost, Uuid, WorktreeStartRefsResult, _, _>(
             agent_list_worktree_start_refs,
         );
     }

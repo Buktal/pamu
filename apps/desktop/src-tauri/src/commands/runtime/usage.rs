@@ -1,26 +1,27 @@
 //! Runtime Tauri IPC command handlers for usage telemetry, dynamic pricing catalog
 //! synchronization, local usage reset, and runtime status views.
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    usage::{
-        PricingSyncStatus, RuntimeStatusSnapshot, ThreadUsageSummary, UsageDashboardQuery,
-        UsageDashboardSnapshot, UsageResetResult,
-    },
+use pamu_agent_runtime::usage::{
+    PricingSyncStatus, RuntimeStatusSnapshot, ThreadUsageSummary, UsageDashboardQuery,
+    UsageDashboardSnapshot, UsageResetResult,
 };
 use tauri::State;
 use uuid::Uuid;
 
-use crate::commands::{HostCommandError, HostResult, MainWindow};
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
+    host::DesktopHost,
+};
 
 /// Queries the reconciled Settings Usage Stats dashboard across `usage_records` and `usage_daily_rollups`.
 #[tauri::command]
 pub async fn agent_get_usage_dashboard(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     query: Option<UsageDashboardQuery>,
 ) -> HostResult<UsageDashboardSnapshot> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_usage_dashboard(query.unwrap_or_default())
         .await
         .map_err(HostCommandError::from)
@@ -30,10 +31,11 @@ pub async fn agent_get_usage_dashboard(
 #[tauri::command]
 pub async fn agent_get_thread_usage_summary(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<ThreadUsageSummary> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_thread_usage_summary(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -43,9 +45,10 @@ pub async fn agent_get_thread_usage_summary(
 #[tauri::command]
 pub async fn agent_get_runtime_status(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
 ) -> HostResult<RuntimeStatusSnapshot> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_runtime_status()
         .await
         .map_err(HostCommandError::from)
@@ -55,9 +58,10 @@ pub async fn agent_get_runtime_status(
 #[tauri::command]
 pub async fn agent_reset_usage_stats(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
 ) -> HostResult<UsageResetResult> {
-    runtime
+    host.require_services()?
+        .runtime
         .reset_usage_stats()
         .await
         .map_err(HostCommandError::from)
@@ -67,9 +71,10 @@ pub async fn agent_reset_usage_stats(
 #[tauri::command]
 pub async fn agent_sync_model_pricing(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
 ) -> HostResult<PricingSyncStatus> {
-    runtime
+    host.require_services()?
+        .runtime
         .sync_model_pricing()
         .await
         .map_err(HostCommandError::from)

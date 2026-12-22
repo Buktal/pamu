@@ -8,26 +8,27 @@ use pamu_agent_runtime::{
     ExecutionRoot,
     workspace_files::{
         WorkspaceDirectoryListing, WorkspaceFilePreview, WorkspaceFileSearchResponse,
-        WorkspaceFilesService, WorkspaceGrepRequest, WorkspaceGrepResponse,
-        WorkspaceReferenceValidation,
+        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceValidation,
     },
 };
 use pamu_provider_api::WorkspaceReference;
 
 use super::{HostCommandError, HostResult, MainWindow};
+use crate::host::DesktopHost;
 
 /// Searches files and directories inside a validated execution root for `@` completion.
 #[tauri::command]
 pub async fn agent_search_workspace_files(
     _main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
     query: String,
     force_rescan: Option<bool>,
     limit: Option<usize>,
     worktree_path: Option<String>,
 ) -> HostResult<WorkspaceFileSearchResponse> {
-    workspace_files
+    host.require_services()?
+        .workspace_files
         .search_files_in_root(
             ExecutionRoot::new(workspace_id, worktree_path),
             query,
@@ -42,12 +43,13 @@ pub async fn agent_search_workspace_files(
 #[tauri::command]
 pub async fn agent_grep_workspace_files(
     _main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
     request: WorkspaceGrepRequest,
     worktree_path: Option<String>,
 ) -> HostResult<WorkspaceGrepResponse> {
-    workspace_files
+    host.require_services()?
+        .workspace_files
         .grep_files_in_root(ExecutionRoot::new(workspace_id, worktree_path), request)
         .await
         .map_err(HostCommandError::from)
@@ -57,12 +59,13 @@ pub async fn agent_grep_workspace_files(
 #[tauri::command]
 pub async fn agent_validate_workspace_references(
     _main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
     references: Vec<WorkspaceReference>,
     worktree_path: Option<String>,
 ) -> HostResult<Vec<WorkspaceReferenceValidation>> {
-    workspace_files
+    host.require_services()?
+        .workspace_files
         .validate_references_in_root(ExecutionRoot::new(workspace_id, worktree_path), references)
         .await
         .map_err(HostCommandError::from)
@@ -72,12 +75,13 @@ pub async fn agent_validate_workspace_references(
 #[tauri::command]
 pub async fn agent_list_workspace_directory(
     _main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
     relative_dir: Option<String>,
     worktree_path: Option<String>,
 ) -> HostResult<WorkspaceDirectoryListing> {
-    workspace_files
+    host.require_services()?
+        .workspace_files
         .list_directory(
             ExecutionRoot::new(workspace_id, worktree_path),
             relative_dir,
@@ -90,12 +94,13 @@ pub async fn agent_list_workspace_directory(
 #[tauri::command]
 pub async fn agent_read_workspace_file_preview(
     _main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
     relative_path: String,
     worktree_path: Option<String>,
 ) -> HostResult<WorkspaceFilePreview> {
-    workspace_files
+    host.require_services()?
+        .workspace_files
         .read_file_preview(
             ExecutionRoot::new(workspace_id, worktree_path),
             relative_path,
@@ -108,12 +113,13 @@ pub async fn agent_read_workspace_file_preview(
 #[tauri::command]
 pub async fn agent_watch_workspace_directories(
     _main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Option<Uuid>,
     relative_dirs: Vec<String>,
     worktree_path: Option<String>,
 ) -> HostResult<()> {
-    workspace_files
+    host.require_services()?
+        .workspace_files
         .watch_execution_root_directories(
             workspace_id.map(|id| ExecutionRoot::new(id, worktree_path)),
             relative_dirs,

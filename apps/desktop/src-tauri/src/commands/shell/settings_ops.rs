@@ -1,7 +1,5 @@
 //! Shell IPC commands and patch helpers for desktop settings, host info, and log directory opening.
 
-use std::sync::Arc;
-
 use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::{self, stage},
@@ -12,33 +10,36 @@ use pamu_agent_runtime::{
     normalize_terminal_shell_input, resolve_terminal_shell, strip_outer_quotes,
     terminal::TerminalShellInfo,
 };
-use tauri::Manager;
+use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
-    host_store::settings::{
-        DesktopSettings, SettingsError, SettingsStore, apply_worktrees_directory_update,
-    },
+    host::DesktopHost,
+    host_store::settings::{DesktopSettings, SettingsError, apply_worktrees_directory_update},
     lifecycle::{local_logs::LocalLogs, window::to_tauri_theme},
 };
 
 /// Returns the current persisted desktop shell settings to the main WebView.
 #[tauri::command]
-pub fn shell_get_settings(main: MainWindow) -> HostResult<DesktopSettings> {
-    Ok(main.app_handle().state::<Arc<SettingsStore>>().current())
+pub fn shell_get_settings(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<DesktopSettings> {
+    Ok(host.require_services()?.settings.current())
 }
 
 /// Persists a settings patch atomically and updates native window theme, zoom, and outbound proxy immediately.
 #[tauri::command]
 pub fn shell_update_settings(
     main: MainWindow,
+    host: State<'_, DesktopHost>,
     patch: DesktopSettingsPatch,
 ) -> HostResult<DesktopSettings> {
     let language_changed = patch.language.is_some();
-    let (updated, ()) = main
-        .app_handle()
-        .state::<Arc<SettingsStore>>()
+    let (updated, ()) = host
+        .require_services()?
+        .settings
         .try_update::<(), SettingsError>(|settings| apply_desktop_settings_patch(settings, patch))
         .map_err(HostCommandError::from)?;
     let _ = main
@@ -138,22 +139,22 @@ pub(in crate::commands) fn apply_desktop_settings_patch(
 /// Returns resolved managed worktree root directory info (default, configured, effective, and history).
 #[tauri::command]
 pub fn shell_get_worktrees_directory_info(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
 ) -> HostResult<ManagedWorktreeRootsInfo> {
-    Ok(main
-        .app_handle()
-        .state::<Arc<SettingsStore>>()
+    Ok(host
+        .require_services()?
+        .settings
         .managed_worktree_roots_info())
 }
 
 /// Returns resolved default terminal shell precedence info (env override, setting, and auto-detect).
 #[tauri::command]
-pub fn shell_get_terminal_shell_info(main: MainWindow) -> HostResult<TerminalShellInfo> {
-    let configured = main
-        .app_handle()
-        .state::<Arc<SettingsStore>>()
-        .current()
-        .terminal_shell;
+pub fn shell_get_terminal_shell_info(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<TerminalShellInfo> {
+    let configured = host.require_services()?.settings.current().terminal_shell;
     Ok(resolve_terminal_shell(configured.as_deref()))
 }
 
@@ -202,12 +203,11 @@ pub(in crate::commands) fn apply_provider_defaults_patch(
 
 /// Returns application version, runtime OS identifier, and the writable log directory if available.
 #[tauri::command]
-pub fn shell_host_info(main: MainWindow) -> HostResult<HostInfo> {
+pub fn shell_host_info(main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<HostInfo> {
     let app = main.app_handle();
-    let log_dir = app
-        .state::<LocalLogs>()
-        .directory
-        .as_ref()
+    let log_dir = host
+        .local_logs()
+        .and_then(|logs| logs.directory.as_ref())
         .map(|path| path.to_string_lossy().into_owned());
     Ok(HostInfo {
         version: app.package_info().version.to_string(),
@@ -231,10 +231,10 @@ pub(in crate::commands) fn resolve_openable_log_dir(
 
 /// Opens the host-owned diagnostic log directory in the system file manager.
 #[tauri::command]
-pub fn shell_open_log_dir(main: MainWindow) -> HostResult<()> {
-    let app = main.app_handle();
-    let path = resolve_openable_log_dir(&app.state::<LocalLogs>())?;
-    app.opener()
+pub fn shell_open_log_dir(main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
+    let path = resolve_openable_log_dir(host.require_local_logs()?)?;
+    main.app_handle()
+        .opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|_| {
             HostCommandError::host(

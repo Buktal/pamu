@@ -1,13 +1,10 @@
 //! Tauri IPC handlers for consistent database snapshot export, cold restore, and local-history reset.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, CredentialsVaultResetResult, DataExportResult,
-    DatabaseRestoreRequest, DatabaseRestoreResult, StorageError,
+    CommandFailureCode, CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest,
+    DatabaseRestoreResult, StorageError,
     diagnostics::{self, stage},
     format_utc_compact_timestamp,
     model::RuntimeExitSummary,
@@ -22,22 +19,20 @@ use super::{
     dialogs::{file_path_to_string, pick_save_file_path},
 };
 use crate::{
-    host_store::{
-        data_reset::{reset_credentials_vault, reset_local_data},
-        secrets::InstanceSecretStore,
-        settings::SettingsStore,
-    },
-    lifecycle::{
-        exit::{self, ExitCoordinator},
-        startup::DATABASE_FILE_NAME,
-    },
+    host::DesktopHost,
+    host_store::data_reset::{reset_credentials_vault, reset_local_data},
+    lifecycle::{exit, startup::DATABASE_FILE_NAME},
 };
 
 /// Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs.
 #[tauri::command]
 pub async fn shell_get_pending_exit_summary(main: MainWindow) -> HostResult<RuntimeExitSummary> {
-    let app = main.app_handle();
-    let runtime_summary = match app.try_state::<AgentRuntime>() {
+    let runtime = main
+        .app_handle()
+        .state::<DesktopHost>()
+        .services()
+        .map(|services| services.runtime.clone());
+    let runtime_summary = match runtime {
         Some(runtime) => runtime.exit_summary().await,
         None => RuntimeExitSummary::default(),
     };
@@ -75,8 +70,12 @@ pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<Data
         });
     };
 
-    let bytes_written = app
-        .state::<AgentRuntime>()
+    let runtime = app
+        .state::<DesktopHost>()
+        .require_services()?
+        .runtime
+        .clone();
+    let bytes_written = runtime
         .export_database_snapshot(&target_path)
         .await
         .map_err(HostCommandError::from)?;
@@ -208,8 +207,15 @@ pub async fn shell_reset_credentials_vault(
 ) -> HostResult<CredentialsVaultResetResult> {
     let app = main.app_handle();
     let _action = claim_data_action(app)?;
-    let settings = app.state::<Arc<SettingsStore>>().inner().clone();
-    let secrets = app.state::<Arc<InstanceSecretStore>>().inner().clone();
+    let (settings, secrets, runtime) = {
+        let host = app.state::<DesktopHost>();
+        let services = host.require_services()?;
+        (
+            services.settings.clone(),
+            services.secrets.clone(),
+            services.runtime.clone(),
+        )
+    };
 
     let outcome = tokio::task::spawn_blocking(move || reset_credentials_vault(&settings, &secrets))
         .await
@@ -222,11 +228,9 @@ pub async fn shell_reset_credentials_vault(
         })?
         .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))?;
 
-    if let Some(runtime) = app.try_state::<AgentRuntime>() {
-        runtime.invalidate_provider_catalog(None).await;
-        for server_id in &outcome.affected_external_mcp_ids {
-            runtime.notify_user_external_mcp_changed(server_id).await;
-        }
+    runtime.invalidate_provider_catalog(None).await;
+    for server_id in &outcome.affected_external_mcp_ids {
+        runtime.notify_user_external_mcp_changed(server_id).await;
     }
     diagnostics::info(stage::STORAGE, "已重置本地凭据库并清理悬空凭据引用");
     Ok(outcome.result)
@@ -234,7 +238,8 @@ pub async fn shell_reset_credentials_vault(
 
 /// Admits one export, restore, or reset action before opening any native dialog.
 fn claim_data_action(app: &AppHandle) -> HostResult<OwnedMutexGuard<()>> {
-    app.state::<ExitCoordinator>()
+    app.state::<DesktopHost>()
+        .exit
         .try_begin_data_action()
         .ok_or_else(|| {
             HostCommandError::host(
@@ -258,15 +263,18 @@ fn resolve_data_dir(app: &AppHandle) -> HostResult<PathBuf> {
 
 /// Settles live runtime resources through the Exit Barrier and releases SQLite OS file handles.
 async fn settle_and_release_live_runtime(app: &AppHandle, data_dir: &Path) -> HostResult<()> {
-    let runtime = app.state::<AgentRuntime>();
-    let coordinator = app.state::<ExitCoordinator>();
-    if !coordinator.begin_shutdown() {
-        return Err(HostCommandError::host(
-            CommandFailureCode::HostCommandFailed,
-            stage::EXIT,
-            "退出或恢复流程正在进行中，请稍候",
-        ));
-    }
+    let runtime = {
+        let host = app.state::<DesktopHost>();
+        let runtime = host.require_services()?.runtime.clone();
+        if !host.exit.begin_shutdown() {
+            return Err(HostCommandError::host(
+                CommandFailureCode::HostCommandFailed,
+                stage::EXIT,
+                "退出或恢复流程正在进行中，请稍候",
+            ));
+        }
+        runtime
+    };
     exit::settle_host_resources_bounded(app, exit::EXIT_TOTAL_BUDGET).await;
     runtime.release_storage_handles().await.map_err(|_| {
         report_cold_data_failure(

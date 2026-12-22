@@ -2,9 +2,9 @@
 //! Provides localized show/focus and quit menu actions, updates labels in place on language change,
 //! and tracks tray availability so `closeToTray` falls back cleanly when no tray host is present.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(target_os = "macos"))]
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(not(target_os = "macos"))]
 use pamu_agent_runtime::{diagnostics, diagnostics::stage};
@@ -13,7 +13,7 @@ use tauri::AppHandle;
 use tauri::Manager;
 
 #[cfg(not(target_os = "macos"))]
-use crate::host_store::settings::SettingsStore;
+use crate::host::DesktopHost;
 
 /// Localized tray menu labels for Show and Quit actions.
 #[cfg(not(target_os = "macos"))]
@@ -83,9 +83,10 @@ pub(super) fn install_system_tray(app: &AppHandle) {
     const ACTION_QUIT: &str = "tray-quit";
     const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/32x32.png");
 
-    let Some(state) = app.try_state::<TrayState>() else {
+    let Some(host) = app.try_state::<DesktopHost>() else {
         return;
     };
+    let state = &host.tray;
 
     #[cfg(target_os = "linux")]
     if !linux_status_notifier_watcher_available() {
@@ -97,8 +98,11 @@ pub(super) fn install_system_tray(app: &AppHandle) {
         return;
     }
 
-    let english =
-        super::window::resolve_is_english(app.state::<Arc<SettingsStore>>().current().language);
+    let language = host
+        .services()
+        .map(|services| services.settings.current().language)
+        .unwrap_or_default();
+    let english = super::window::resolve_is_english(language);
     let (show_label, quit_label) = tray_menu_labels(english);
 
     let build = || -> tauri::Result<TrayMenuItems> {
@@ -145,11 +149,15 @@ pub(super) fn install_system_tray(app: &AppHandle) {
 /// Updates mounted tray menu labels in place after a user language preference change.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn refresh_tray_menu_language(app: &AppHandle, english: bool) {
-    let Some(state) = app.try_state::<TrayState>() else {
+    let Some(host) = app.try_state::<DesktopHost>() else {
         return;
     };
     let (show_label, quit_label) = tray_menu_labels(english);
-    let guard = state.menu_items.lock().expect("tray menu lock poisoned");
+    let guard = host
+        .tray
+        .menu_items
+        .lock()
+        .expect("tray menu lock poisoned");
     if let Some(items) = guard.as_ref() {
         let _ = items.show.set_text(show_label);
         let _ = items.quit.set_text(quit_label);

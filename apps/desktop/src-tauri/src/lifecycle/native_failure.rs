@@ -1,10 +1,7 @@
 //! Native failure dialogs, controlled data-directory actions, and startup storage classification.
 //! Failure handling remains independent of WebView creation and runtime startup assembly.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
 use pamu_agent_runtime::{
     CommandFailureCode, RuntimeError, StorageError, StorageFailureKind,
@@ -18,9 +15,10 @@ use tauri_plugin_dialog::{
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use super::{exit, local_logs::LocalLogs, window::resolve_is_english};
-use crate::host_store::settings::{
-    LanguagePreference, SettingsError, SettingsStore, peek_persisted_language,
+use super::{exit, window::resolve_is_english};
+use crate::{
+    host::DesktopHost,
+    host_store::settings::{LanguagePreference, SettingsError, peek_persisted_language},
 };
 
 const OPEN_DATA_DIRECTORY: &str = "打开数据目录并退出";
@@ -76,8 +74,8 @@ struct NativeDialogLabels {
 /// and falling back to a read-only peek of persisted `settings.json` before `SettingsStore` commits.
 fn resolve_native_english(app: &AppHandle, data_dir: Option<&Path>) -> bool {
     let pref = app
-        .try_state::<Arc<SettingsStore>>()
-        .map(|store| store.current().language)
+        .try_state::<DesktopHost>()
+        .and_then(|host| host.services().map(|s| s.settings.current().language))
         .or_else(|| data_dir.and_then(peek_persisted_language))
         .or_else(|| {
             app.path()
@@ -350,13 +348,11 @@ pub(super) fn handle_storage_open_failure(
         .expect("the database path has a parent");
     let english = resolve_native_english(app, Some(data_dir));
     let labels = native_dialog_labels(english);
-    let message = format_storage_open_failure_message(
-        &failure,
-        data_dir,
-        app.state::<LocalLogs>().directory.as_deref(),
-        id,
-        english,
-    );
+    let log_dir = app
+        .try_state::<DesktopHost>()
+        .and_then(|host| host.local_logs().and_then(|logs| logs.directory.clone()));
+    let message =
+        format_storage_open_failure_message(&failure, data_dir, log_dir.as_deref(), id, english);
     let buttons = if failure.supports_rebuild() {
         MessageDialogButtons::YesNoCancelCustom(
             labels.open_data_dir.into(),
@@ -408,10 +404,10 @@ fn perform_storage_failure_action(
             app.exit(1);
         }
         StorageFailureAction::Rebuild => {
-            let coordinator = app.state::<exit::ExitCoordinator>();
-            let shutdown = coordinator.shutdown_token();
+            let host_state = app.state::<DesktopHost>();
+            let shutdown = host_state.exit.shutdown_token();
             let host = app.clone();
-            coordinator.track_background_task(async move {
+            host_state.exit.track_background_task(async move {
                 let data_dir = database_path.parent().map(Path::to_path_buf);
                 let result = tokio::select! {
                     _ = shutdown.cancelled() => return,
@@ -421,7 +417,7 @@ fn perform_storage_failure_action(
                 };
                 match result {
                     Ok(Ok(_)) => {
-                        if !host.state::<exit::ExitCoordinator>().begin_shutdown() {
+                        if !host.state::<DesktopHost>().exit.begin_shutdown() {
                             return;
                         }
                         diagnostics::info(stage::STORAGE, "已隔离损坏数据库并准备重新启动");
@@ -537,13 +533,18 @@ fn show_issue_with_data_dir(
     let fatal = matches!(severity, IssueSeverity::Fatal);
     let english = resolve_native_english(app, data_dir);
     let labels = native_dialog_labels(english);
-    let logs = app.state::<LocalLogs>();
-    let directory = logs.directory.clone();
+    let (directory, logs_unwritable) = app
+        .try_state::<DesktopHost>()
+        .and_then(|host| {
+            host.local_logs()
+                .map(|logs| (logs.directory.clone(), logs.log_failure_id.is_some()))
+        })
+        .unwrap_or((None, false));
     let message = format_issue_message(
         notice,
         id,
         fatal,
-        logs.log_failure_id.is_some(),
+        logs_unwritable,
         directory.as_deref(),
         english,
     );

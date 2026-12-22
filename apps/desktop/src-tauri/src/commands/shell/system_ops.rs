@@ -1,10 +1,6 @@
 //! Shell IPC commands for opening workspace files, external editors, allowlisted URLs, and OS notifications.
 
-use std::sync::Arc;
-
-use pamu_agent_runtime::{
-    CommandFailureCode, ExecutionRoot, WorkspaceFilesService, diagnostics::stage,
-};
+use pamu_agent_runtime::{CommandFailureCode, ExecutionRoot, diagnostics::stage};
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
@@ -15,19 +11,21 @@ use super::external_editor::{
 };
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
-    host_store::settings::SettingsStore,
+    host::DesktopHost,
 };
 
 /// Reveals a workspace file or directory inside a validated execution root in the OS file manager.
 #[tauri::command]
 pub async fn shell_reveal_workspace_path(
     main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
     relative_path: String,
     worktree_path: Option<String>,
 ) -> HostResult<()> {
-    let canonical = workspace_files
+    let canonical = host
+        .require_services()?
+        .workspace_files
         .resolve_entry_path(
             ExecutionRoot::new(workspace_id, worktree_path),
             relative_path,
@@ -49,20 +47,20 @@ pub async fn shell_reveal_workspace_path(
 /// Opens a validated workspace directory/file or allowlisted user-global rule/skill file (optionally
 /// at a 1-based line) in the preferred external IDE/editor, falling back to the OS default handler.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 pub async fn shell_open_in_external_editor(
     main: MainWindow,
-    settings: State<'_, Arc<SettingsStore>>,
-    workspace_files: State<'_, WorkspaceFilesService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Option<Uuid>,
     relative_path: Option<String>,
     line: Option<u32>,
     worktree_path: Option<String>,
     user_extension_path: Option<String>,
 ) -> HostResult<()> {
+    let services = host.require_services()?;
     let canonical = if let Some(ws_id) = workspace_id {
         let target_rel = relative_path.unwrap_or_default();
-        workspace_files
+        services
+            .workspace_files
             .resolve_entry_path(ExecutionRoot::new(ws_id, worktree_path), target_rel)
             .await
             .map_err(HostCommandError::from)?
@@ -84,7 +82,8 @@ pub async fn shell_open_in_external_editor(
             "缺少有效的工作区或用户扩展文件路径",
         ));
     };
-    let preferred = settings
+    let preferred = services
+        .settings
         .current()
         .preferred_external_editor
         .as_deref()

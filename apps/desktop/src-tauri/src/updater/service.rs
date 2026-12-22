@@ -13,8 +13,7 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, AgentRuntime,
-    DEFAULT_RELEASES_PAGE_URL,
+    AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
     diagnostics::{self, stage},
     model::RuntimeExitSummary,
     updater::{
@@ -34,11 +33,12 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    host::DesktopHost,
     host_store::settings::SettingsStore,
     ipc::events::{ExitSettlingEvent, UpdaterStateEvent},
     lifecycle::{
         MAIN_WINDOW,
-        exit::{self, EXIT_TOTAL_BUDGET, ExitCoordinator},
+        exit::{self, EXIT_TOTAL_BUDGET},
     },
 };
 
@@ -355,13 +355,13 @@ impl UpdateManager {
         if self.endpoint.is_none() {
             return;
         }
-        let coordinator = self.app.state::<ExitCoordinator>();
+        let host = self.app.state::<DesktopHost>();
         let (startup_settings, startup_mgr, check_mgr) =
             (Arc::clone(&settings), self.clone(), self.clone());
-        coordinator.track_background_task(run_periodic_check_loop(
+        host.exit.track_background_task(run_periodic_check_loop(
             Duration::from_millis(AUTO_UPDATE_STARTUP_DELAY_MS),
             Duration::from_millis(AUTO_UPDATE_CHECK_INTERVAL_MS),
-            coordinator.shutdown_token(),
+            host.exit.shutdown_token(),
             move || {
                 startup_settings.current().auto_check_updates
                     && startup_mgr.get_state().checked_at.is_none()
@@ -586,7 +586,8 @@ impl UpdateManager {
                 log::logger().flush();
                 tauri_plugin_single_instance::destroy(&before_exit_host);
                 before_exit_host
-                    .state::<ExitCoordinator>()
+                    .state::<DesktopHost>()
+                    .exit
                     .mark_ready_to_exit();
             });
         let proxy_cfg = current_outbound_proxy();
@@ -693,20 +694,24 @@ impl UpdateManager {
     }
 
     async fn collect_exit_summary(&self) -> RuntimeExitSummary {
-        match self.app.try_state::<AgentRuntime>() {
+        let runtime = self
+            .app
+            .try_state::<DesktopHost>()
+            .and_then(|host| host.services().map(|services| services.runtime.clone()));
+        match runtime {
             Some(rt) => rt.exit_summary().await,
             None => RuntimeExitSummary::default(),
         }
     }
 
     async fn prepare_safe_exit(&self) -> Result<(), String> {
-        let coordinator = self.app.state::<ExitCoordinator>();
-        if !coordinator.begin_shutdown() {
+        let host = self.app.state::<DesktopHost>();
+        if !host.exit.begin_shutdown() {
             return Err("应用正在退出或安装更新，请稍候".into());
         }
         let _ = ExitSettlingEvent(()).emit_to(&self.app, MAIN_WINDOW);
         exit::settle_host_resources_bounded(&self.app, EXIT_TOTAL_BUDGET).await;
-        let _ = self.app.state::<ExitCoordinator>().enter_update_install();
+        let _ = self.app.state::<DesktopHost>().exit.enter_update_install();
         Ok(())
     }
 

@@ -4,7 +4,7 @@
 //! Enforces the 64-server upper bound with transactional rollback of newly written `sec_*` files,
 //! strict 1:1 `sec_*` ownership across create/update/clone/delete, and zero plaintext exposure.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use pamu_agent_runtime::{
     CommandFailureCode, MAX_USER_EXTERNAL_MCP_SERVERS, extensions::NativeMcpImportConflictStrategy,
@@ -60,33 +60,21 @@ impl From<SecretStoreError> for ExternalMcpStoreError {
 /// Hydrates plaintext secrets strictly in memory inside `resolve_for_connection` and feeds active
 /// secret values into global redaction via `collect_active_secret_values`.
 pub struct DesktopExternalMcpResolver {
-    settings: Arc<OnceLock<Arc<SettingsStore>>>,
+    settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
 }
 
 impl DesktopExternalMcpResolver {
-    /// Creates a deferred resolver populated once desktop startup commits `SettingsStore`.
-    pub fn new_deferred(
-        settings: Arc<OnceLock<Arc<SettingsStore>>>,
-        secrets: Arc<InstanceSecretStore>,
-    ) -> Self {
+    /// Creates an external MCP resolver bound directly to `settings` and `secrets`.
+    pub fn new(settings: Arc<SettingsStore>, secrets: Arc<InstanceSecretStore>) -> Self {
         Self { settings, secrets }
-    }
-
-    /// Returns the committed `SettingsStore` reference once startup has finished.
-    fn store(&self) -> Result<&Arc<SettingsStore>, String> {
-        self.settings
-            .get()
-            .ok_or_else(|| "桌面设置尚未初始化".to_string())
     }
 }
 
 impl ExternalMcpResolver for DesktopExternalMcpResolver {
     /// Lists all persisted user external MCP definitions without touching `InstanceSecretStore`.
     fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
-        self.store()
-            .map(|store| list_user_external_mcp_servers(store))
-            .unwrap_or_default()
+        list_user_external_mcp_servers(&self.settings)
     }
 
     /// Hydrates plaintext credentials strictly in memory immediately before opening an upstream connection.
@@ -94,10 +82,7 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
         &self,
         server_id: &str,
     ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
-        let store = self
-            .store()
-            .map_err(ExternalMcpResolveError::InvalidConfig)?;
-        let current = store.current();
+        let current = self.settings.current();
         let config = current.external_mcp_servers.get(server_id).ok_or_else(|| {
             ExternalMcpResolveError::InvalidConfig(format!("找不到外部 MCP 服务：{server_id}"))
         })?;
@@ -106,10 +91,7 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
 
     /// Collects all non-empty secret values owned by persisted user external MCP configs for scrubbing.
     fn collect_active_secret_values(&self) -> Vec<String> {
-        let Ok(store) = self.store() else {
-            return Vec::new();
-        };
-        let current = store.current();
+        let current = self.settings.current();
         let all_refs: Vec<String> = current
             .external_mcp_servers
             .values()

@@ -118,6 +118,22 @@ enum PendingAction {
     QuarantineCorrupt,
 }
 
+/// Deferred corrupt-file quarantine token produced by `PendingSettings::into_uncommitted_store`.
+/// Dropping without calling `commit` leaves any corrupt `settings.json` untouched on disk.
+pub struct PendingSettingsCommit {
+    quarantine_path: Option<PathBuf>,
+}
+
+impl PendingSettingsCommit {
+    /// Quarantines a corrupt `settings.json` on disk once all startup version gates have passed.
+    pub fn commit(self) -> Result<(), SettingsError> {
+        if let Some(path) = self.quarantine_path {
+            quarantine_corrupt(&path)?;
+        }
+        Ok(())
+    }
+}
+
 /// Holds a read-only inspection result for `settings.json` awaiting startup commit.
 /// Dropping without calling `commit` guarantees zero modifications to disk.
 pub struct PendingSettings {
@@ -133,20 +149,21 @@ impl PendingSettings {
         Ok(Self { path, action })
     }
 
-    /// Commits pending corrupt-file quarantine and opens the live settings store.
-    pub fn commit(self) -> Result<SettingsStore, SettingsError> {
-        let settings = match self.action {
-            PendingAction::Ready(settings) => *settings,
+    /// Splits the inspected settings into an immediately usable in-memory `SettingsStore` and a
+    /// deferred disk quarantine commit so startup can assemble services without `OnceLock` cycles.
+    pub fn into_uncommitted_store(self) -> (SettingsStore, PendingSettingsCommit) {
+        let (settings, quarantine_path) = match self.action {
+            PendingAction::Ready(settings) => (*settings, None),
             PendingAction::QuarantineCorrupt => {
-                quarantine_corrupt(&self.path)?;
-                DesktopSettings::default()
+                (DesktopSettings::default(), Some(self.path.clone()))
             }
         };
-        Ok(SettingsStore {
+        let store = SettingsStore {
             path: self.path,
             current: Mutex::new(settings),
             mutation_lock: Mutex::new(()),
-        })
+        };
+        (store, PendingSettingsCommit { quarantine_path })
     }
 }
 

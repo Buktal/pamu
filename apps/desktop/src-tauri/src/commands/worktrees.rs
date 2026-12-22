@@ -2,27 +2,26 @@
 //! start-ref discovery, creation progress and cancellation, synchronous removal gate execution,
 //! stale metadata pruning, and explicit branch rebuild recovery.
 
-use pamu_agent_runtime::{
-    ManagedWorktreeService,
-    worktrees::{
-        ManagedWorktreeListResult, PruneManagedWorktreesResult, RebuildThreadWorktreeResult,
-        RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, WorktreeCreationRecord,
-        WorktreeStartRefsResult,
-    },
+use pamu_agent_runtime::worktrees::{
+    ManagedWorktreeListResult, PruneManagedWorktreesResult, RebuildThreadWorktreeResult,
+    RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, WorktreeCreationRecord,
+    WorktreeStartRefsResult,
 };
 use tauri::State;
 use uuid::Uuid;
 
 use super::{HostCommandError, HostResult, MainWindow};
+use crate::host::DesktopHost;
 
 /// Lists all Pamu-managed worktrees for `workspace_id` reconciled against live Git metadata and threads.
 #[tauri::command]
 pub async fn agent_list_managed_worktrees(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
 ) -> HostResult<ManagedWorktreeListResult> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .list(workspace_id)
         .await
         .map_err(HostCommandError::from)
@@ -32,10 +31,11 @@ pub async fn agent_list_managed_worktrees(
 #[tauri::command]
 pub async fn agent_list_worktree_start_refs(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
 ) -> HostResult<WorktreeStartRefsResult> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .list_start_refs(workspace_id)
         .await
         .map_err(HostCommandError::from)
@@ -45,30 +45,37 @@ pub async fn agent_list_worktree_start_refs(
 #[tauri::command]
 pub async fn agent_cancel_worktree_creation(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     operation_id: Uuid,
 ) -> HostResult<bool> {
-    Ok(worktrees.cancel_creation(operation_id))
+    Ok(host
+        .require_services()?
+        .worktrees
+        .cancel_creation(operation_id))
 }
 
 /// Returns active and recently settled in-memory worktree creation records (optionally filtered by workspace).
 #[tauri::command]
 pub async fn agent_list_worktree_creations(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Option<Uuid>,
 ) -> HostResult<Vec<WorktreeCreationRecord>> {
-    Ok(worktrees.list_creations(workspace_id))
+    Ok(host
+        .require_services()?
+        .worktrees
+        .list_creations(workspace_id))
 }
 
 /// Removes a managed worktree through the synchronous removal gate while preserving its Git local branch.
 #[tauri::command]
 pub async fn agent_remove_managed_worktree(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     request: RemoveManagedWorktreeRequest,
 ) -> HostResult<RemoveManagedWorktreeResult> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .remove(request)
         .await
         .map_err(HostCommandError::from)
@@ -78,10 +85,11 @@ pub async fn agent_remove_managed_worktree(
 #[tauri::command]
 pub async fn agent_prune_managed_worktrees(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     workspace_id: Uuid,
 ) -> HostResult<PruneManagedWorktreesResult> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .prune(workspace_id)
         .await
         .map_err(HostCommandError::from)
@@ -91,10 +99,11 @@ pub async fn agent_prune_managed_worktrees(
 #[tauri::command]
 pub async fn agent_rebuild_thread_worktree(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<RebuildThreadWorktreeResult> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .rebuild_thread_worktree(thread_id)
         .await
         .map_err(HostCommandError::from)

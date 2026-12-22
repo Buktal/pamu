@@ -47,7 +47,6 @@ use tauri::{
     webview::InvokeRequest,
 };
 use tauri_specta::{Builder, BuilderConfiguration, Event, LanguageExt, collect_commands};
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::{
@@ -60,11 +59,8 @@ use super::{
     ipc_builder,
 };
 use crate::{
-    commands::{
-        HostCommandError, HostResult, MainWindow, entry::InjectedMainWindowMarker,
-        runtime::IpcSubscriptions,
-    },
-    lifecycle::MAIN_WINDOW,
+    commands::{HostCommandError, HostResult, MainWindow, entry::InjectedMainWindowMarker},
+    lifecycle::{MAIN_WINDOW, exit::ExitCoordinator, subscriptions::ThreadSubscriptions},
 };
 
 /// TypeScript exporter wrapper that strips Tauri-injected `MainWindow` extractors from generated
@@ -420,7 +416,8 @@ mod mock_commands {
     pub(super) async fn mock_agent_subscribe(
         _main: MainWindow<MockRuntime>,
         runtime: State<'_, AgentRuntime>,
-        subscriptions: State<'_, IpcSubscriptions>,
+        exit: State<'_, ExitCoordinator>,
+        subscriptions: State<'_, ThreadSubscriptions>,
         thread_id: Uuid,
         subscription_id: Uuid,
         events: Channel<StreamMessage>,
@@ -429,8 +426,7 @@ mod mock_commands {
             .subscribe(thread_id)
             .await
             .map_err(HostCommandError::from)?;
-        let (cancel, _rx) = oneshot::channel();
-        subscriptions.try_register(subscription_id, cancel, || {
+        let _cancelled = subscriptions.try_register(&exit, subscription_id, (), || {
             events
                 .send(StreamMessage::Snapshot {
                     snapshot: subscription.snapshot,
@@ -443,16 +439,18 @@ mod mock_commands {
                         error.to_string(),
                     )
                 })
-        })
+        })?;
+        Ok(())
     }
 
     #[tauri::command]
     pub(super) fn mock_agent_unsubscribe(
         _main: MainWindow<MockRuntime>,
-        subscriptions: State<'_, IpcSubscriptions>,
+        subscriptions: State<'_, ThreadSubscriptions>,
         subscription_id: Uuid,
     ) -> HostResult<()> {
-        subscriptions.cancel(subscription_id)
+        subscriptions.cancel(subscription_id)?;
+        Ok(())
     }
 }
 
@@ -635,7 +633,8 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
 
     let app = mock_builder()
         .manage(runtime)
-        .manage(IpcSubscriptions::default())
+        .manage(ExitCoordinator::default())
+        .manage(ThreadSubscriptions::for_threads())
         .invoke_handler(specta.invoke_handler())
         .build(mock_context(noop_assets()))
         .expect("build mock tauri app");

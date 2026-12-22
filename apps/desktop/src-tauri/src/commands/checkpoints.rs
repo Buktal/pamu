@@ -1,25 +1,24 @@
 //! Tauri IPC command handlers for workspace checkpoints: bounded turn/restore diff inspection,
 //! pre-flight restore conflict classification preview, and selective file restore.
 
-use pamu_agent_runtime::{
-    CheckpointService,
-    checkpoints::{
-        CheckpointDiffRequest, CheckpointDiffResult, CheckpointRestorePreview,
-        PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, RestoreCheckpointResult,
-    },
+use pamu_agent_runtime::checkpoints::{
+    CheckpointDiffRequest, CheckpointDiffResult, CheckpointRestorePreview,
+    PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, RestoreCheckpointResult,
 };
 use tauri::State;
 
 use super::{HostCommandError, HostResult, MainWindow};
+use crate::host::DesktopHost;
 
 /// Returns a bounded unified diff (<= 8 MiB) for one turn's checkpoint or restore impact preview.
 #[tauri::command]
 pub async fn agent_get_checkpoint_diff(
     _main: MainWindow,
-    checkpoints: State<'_, CheckpointService>,
+    host: State<'_, DesktopHost>,
     request: CheckpointDiffRequest,
 ) -> HostResult<CheckpointDiffResult> {
-    checkpoints
+    host.require_services()?
+        .checkpoints
         .get_checkpoint_diff(request)
         .await
         .map_err(HostCommandError::from)
@@ -29,10 +28,11 @@ pub async fn agent_get_checkpoint_diff(
 #[tauri::command]
 pub async fn agent_preview_checkpoint_restore(
     _main: MainWindow,
-    checkpoints: State<'_, CheckpointService>,
+    host: State<'_, DesktopHost>,
     request: PreviewCheckpointRestoreRequest,
 ) -> HostResult<CheckpointRestorePreview> {
-    checkpoints
+    host.require_services()?
+        .checkpoints
         .preview_checkpoint_restore(request)
         .await
         .map_err(HostCommandError::from)
@@ -42,10 +42,11 @@ pub async fn agent_preview_checkpoint_restore(
 #[tauri::command]
 pub async fn agent_restore_checkpoint(
     _main: MainWindow,
-    checkpoints: State<'_, CheckpointService>,
+    host: State<'_, DesktopHost>,
     request: RestoreCheckpointRequest,
 ) -> HostResult<RestoreCheckpointResult> {
-    checkpoints
+    host.require_services()?
+        .checkpoints
         .restore_checkpoint(request)
         .await
         .map_err(HostCommandError::from)

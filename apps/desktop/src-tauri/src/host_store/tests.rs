@@ -2,10 +2,7 @@
 
 #![allow(clippy::too_many_lines)]
 
-use std::{
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::{path::Path, sync::Arc};
 
 use super::{
     external_mcp::DesktopExternalMcpResolver,
@@ -16,19 +13,19 @@ use super::{
 impl SettingsStore {
     /// Inspects and commits `settings.json` in one step for crate-internal unit tests.
     pub(crate) fn load(data_directory: &Path) -> Result<Self, SettingsError> {
-        PendingSettings::inspect(data_directory)?.commit()
+        let (store, commit) = PendingSettings::inspect(data_directory)?.into_uncommitted_store();
+        commit.commit()?;
+        Ok(store)
     }
 }
 
 impl DesktopExternalMcpResolver {
-    /// Creates an immediately ready resolver backed by a populated `OnceLock` for unit tests.
+    /// Creates a ready resolver backed directly by `settings` and `secrets` for unit tests.
     pub(crate) fn new_ready(
         settings: Arc<SettingsStore>,
         secrets: Arc<InstanceSecretStore>,
     ) -> Self {
-        let slot = Arc::new(OnceLock::new());
-        let _ = slot.set(settings);
-        Self::new_deferred(slot, secrets)
+        Self::new(settings, secrets)
     }
 }
 

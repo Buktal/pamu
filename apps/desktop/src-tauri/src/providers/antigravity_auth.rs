@@ -15,7 +15,7 @@ use pamu_adapters::antigravity::{
     self, AntigravityAuthController, AntigravityAuthEvent, AntigravityLoginTimeouts,
 };
 pub use pamu_agent_runtime::host_contracts::AntigravityLoginStartResult;
-use pamu_agent_runtime::{AgentRuntime, CommandFailureCode, diagnostics::stage};
+use pamu_agent_runtime::{CommandFailureCode, diagnostics::stage};
 use pamu_provider_api::{
     InstanceResolveError, MAX_PROVIDER_INSTANCES, ProviderAuthStatus, ProviderCatalogSnapshot,
     ProviderInstanceResolver, ResolvedProviderLaunch,
@@ -24,9 +24,9 @@ use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_specta::Event;
 
-use super::instances::DesktopInstanceResolver;
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
+    host::DesktopHost,
     ipc::events::AntigravityAuthPushEvent,
     lifecycle::MAIN_WINDOW,
 };
@@ -141,14 +141,15 @@ pub(super) fn map_antigravity_resolve_error(error: InstanceResolveError) -> Host
 #[tauri::command]
 pub async fn antigravity_start_login(
     main: MainWindow,
-    manager: State<'_, AntigravityAuthManager>,
+    host: State<'_, DesktopHost>,
     instance_id: String,
 ) -> HostResult<AntigravityLoginStartResult> {
     let app = main.app_handle().clone();
-    let resolver = app.state::<Arc<DesktopInstanceResolver>>();
-    let launch = resolve_antigravity_launch(resolver.inner().as_ref(), &instance_id)
+    let services = host.require_services()?;
+    let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
         .map_err(map_antigravity_resolve_error)?;
 
+    let manager = &host.antigravity_auth;
     manager.abort_post_login_refresh(&instance_id);
     let mut rx = manager
         .controller
@@ -163,7 +164,7 @@ pub async fn antigravity_start_login(
         })?;
 
     let target_instance_id = instance_id.clone();
-    let refresh_manager = manager.inner().clone();
+    let refresh_manager = manager.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             if let AntigravityAuthEvent::AuthUrl { ref url, .. } = event {
@@ -192,7 +193,10 @@ pub async fn antigravity_start_login(
                         antigravity::auth::inspect_auth_status(&refresh_launch, &profile_dir),
                         ProviderAuthStatus::Authenticated { .. }
                     );
-                    if still_authed && let Some(runtime) = refresh_app.try_state::<AgentRuntime>() {
+                    let runtime = refresh_app
+                        .try_state::<DesktopHost>()
+                        .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
+                    if still_authed && let Some(runtime) = runtime {
                         runtime
                             .invalidate_provider_catalog(Some(&refresh_instance))
                             .await;
@@ -219,38 +223,40 @@ pub async fn antigravity_start_login(
 #[tauri::command]
 pub fn antigravity_cancel_login(
     _main: MainWindow,
-    manager: State<'_, AntigravityAuthManager>,
+    host: State<'_, DesktopHost>,
     instance_id: String,
 ) -> HostResult<bool> {
-    manager.abort_post_login_refresh(&instance_id);
-    Ok(manager.controller.cancel_login(&instance_id))
+    host.antigravity_auth.abort_post_login_refresh(&instance_id);
+    Ok(host.antigravity_auth.controller.cancel_login(&instance_id))
 }
 
 /// Logs out an Antigravity instance by clearing its isolated OAuth credentials and invalidating caches.
 #[tauri::command]
 pub async fn antigravity_logout(
-    main: MainWindow,
-    manager: State<'_, AntigravityAuthManager>,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     instance_id: String,
 ) -> HostResult<ProviderAuthStatus> {
-    manager.abort_post_login_refresh(&instance_id);
-    let app = main.app_handle();
-    let resolver = app.state::<Arc<DesktopInstanceResolver>>();
-    let launch = resolve_antigravity_launch(resolver.inner().as_ref(), &instance_id)
+    host.antigravity_auth.abort_post_login_refresh(&instance_id);
+    let services = host.require_services()?;
+    let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
         .map_err(map_antigravity_resolve_error)?;
-    let status = manager.controller.logout(&launch).map_err(|msg| {
-        HostCommandError::host_with_message(
-            CommandFailureCode::ProviderAuthFailed,
-            stage::PROVIDER,
-            "退出 Antigravity 登录失败",
-            msg,
-        )
-    })?;
-    if let Some(runtime) = app.try_state::<AgentRuntime>() {
-        runtime
-            .invalidate_provider_catalog(Some(&instance_id))
-            .await;
-    }
+    let status = host
+        .antigravity_auth
+        .controller
+        .logout(&launch)
+        .map_err(|msg| {
+            HostCommandError::host_with_message(
+                CommandFailureCode::ProviderAuthFailed,
+                stage::PROVIDER,
+                "退出 Antigravity 登录失败",
+                msg,
+            )
+        })?;
+    services
+        .runtime
+        .invalidate_provider_catalog(Some(&instance_id))
+        .await;
     Ok(status)
 }
 
@@ -258,16 +264,16 @@ pub async fn antigravity_logout(
 /// by forcing a live runtime catalog probe while preserving prior disk cache if refresh fails.
 #[tauri::command]
 pub async fn antigravity_refresh_models(
-    main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     instance_id: String,
     workspace_path: PathBuf,
 ) -> HostResult<ProviderCatalogSnapshot> {
-    let app = main.app_handle();
-    let resolver = app.state::<Arc<DesktopInstanceResolver>>();
-    let _ = resolve_antigravity_launch(resolver.inner().as_ref(), &instance_id)
+    let services = host.require_services()?;
+    let _ = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
         .map_err(map_antigravity_resolve_error)?;
-    runtime
+    services
+        .runtime
         .list_instance_catalog(&instance_id, workspace_path, true)
         .await
         .map_err(HostCommandError::from)

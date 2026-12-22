@@ -10,6 +10,7 @@ pub mod run_marker;
 #[cfg(windows)]
 mod session_end;
 pub mod startup;
+pub mod subscriptions;
 pub mod tray;
 pub mod window;
 

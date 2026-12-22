@@ -4,12 +4,9 @@
 //! Guarantees 1:1 `secretRef` ownership per instance, rollback of newly written secret files
 //! if settings persistence fails, and zero plaintext secret exposure in settings or IPC responses.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-};
+use std::{path::PathBuf, sync::Arc};
 
-use pamu_agent_runtime::{AgentRuntime, CommandFailureCode, diagnostics::stage};
+use pamu_agent_runtime::{CommandFailureCode, diagnostics::stage};
 use pamu_provider_api::{
     CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES,
     ProviderDriverConfig, ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec,
@@ -17,7 +14,7 @@ use pamu_provider_api::{
     UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_instance_id,
     validate_provider_instance_config,
 };
-use tauri::Manager;
+use tauri::State;
 
 use super::instance_patches::{
     apply_driver_secret_patches, apply_env_patches, generate_instance_id,
@@ -25,6 +22,7 @@ use super::instance_patches::{
 };
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
+    host::DesktopHost,
     host_store::{
         secrets::{InstanceSecretStore, SecretHydrator, SecretStoreError},
         settings::{DesktopSettings, SettingsError, SettingsStore},
@@ -32,18 +30,17 @@ use crate::{
 };
 
 /// Host implementation of `ProviderInstanceResolver` backed by `SettingsStore` + `InstanceSecretStore`.
-/// Uses a `OnceLock` slot so `AgentRuntime` can open SQLite and pass version gates before `settings.json` commits.
 pub struct DesktopInstanceResolver {
     data_dir: PathBuf,
-    settings: Arc<OnceLock<Arc<SettingsStore>>>,
+    settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
 }
 
 impl DesktopInstanceResolver {
-    /// Creates a deferred resolver whose `SettingsStore` slot is populated immediately after startup gates pass.
-    pub fn new_deferred(
+    /// Creates a provider instance resolver bound directly to `settings` and `secrets`.
+    pub fn new(
         data_dir: PathBuf,
-        settings: Arc<OnceLock<Arc<SettingsStore>>>,
+        settings: Arc<SettingsStore>,
         secrets: Arc<InstanceSecretStore>,
     ) -> Self {
         Self {
@@ -51,13 +48,6 @@ impl DesktopInstanceResolver {
             settings,
             secrets,
         }
-    }
-
-    /// Returns the bound `SettingsStore` once startup has committed.
-    fn store(&self) -> Result<&Arc<SettingsStore>, String> {
-        self.settings
-            .get()
-            .ok_or_else(|| "桌面设置尚未初始化".to_string())
     }
 }
 
@@ -141,8 +131,7 @@ impl DesktopInstanceResolver {
 impl ProviderInstanceResolver for DesktopInstanceResolver {
     /// Resolves `instance_id` into secret-free metadata and in-memory hydrated runtime launch.
     fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, InstanceResolveError> {
-        let store = self.store().map_err(InstanceResolveError::Invalid)?;
-        let current = store.current();
+        let current = self.settings.current();
         let instance = current
             .provider_instances
             .get(instance_id)
@@ -216,16 +205,15 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
 
     /// Returns whether `instance_id` currently exists in the persisted provider instance table.
     fn exists(&self, instance_id: &str) -> bool {
-        self.store()
-            .is_ok_and(|store| store.current().provider_instances.contains_key(instance_id))
+        self.settings
+            .current()
+            .provider_instances
+            .contains_key(instance_id)
     }
 
     /// Lists secret-free metadata for all configured provider instances without reading OS secrets.
     fn list_descriptors(&self) -> Vec<pamu_provider_api::ProviderInstanceDescriptor> {
-        let Ok(store) = self.store() else {
-            return Vec::new();
-        };
-        store
+        self.settings
             .current()
             .provider_instances
             .values()
@@ -573,13 +561,12 @@ pub fn delete_instance(
 /// Creates a new provider instance, storing sensitive fields in `InstanceSecretStore`.
 #[tauri::command]
 pub async fn shell_create_provider_instance(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     input: CreateProviderInstanceInput,
 ) -> HostResult<ProviderInstanceConfig> {
-    let app = main.app_handle();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
-    let created = create_instance(settings.inner(), secrets.inner(), input).map_err(|err| {
+    let services = host.require_services()?;
+    let created = create_instance(&services.settings, &services.secrets, input).map_err(|err| {
         HostCommandError::host_with_message(
             err.code,
             stage::PROVIDER,
@@ -587,7 +574,8 @@ pub async fn shell_create_provider_instance(
             err.message,
         )
     })?;
-    app.state::<AgentRuntime>()
+    services
+        .runtime
         .invalidate_provider_catalog(Some(&created.id))
         .await;
     Ok(created)
@@ -596,13 +584,12 @@ pub async fn shell_create_provider_instance(
 /// Updates an existing provider instance with 3-state secret handling and invalidates its catalog cache.
 #[tauri::command]
 pub async fn shell_update_provider_instance(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     input: UpdateProviderInstanceInput,
 ) -> HostResult<ProviderInstanceConfig> {
-    let app = main.app_handle();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
-    let updated = update_instance(settings.inner(), secrets.inner(), input).map_err(|err| {
+    let services = host.require_services()?;
+    let updated = update_instance(&services.settings, &services.secrets, input).map_err(|err| {
         HostCommandError::host_with_message(
             err.code,
             stage::PROVIDER,
@@ -610,7 +597,8 @@ pub async fn shell_update_provider_instance(
             err.message,
         )
     })?;
-    app.state::<AgentRuntime>()
+    services
+        .runtime
         .invalidate_provider_catalog(Some(&updated.id))
         .await;
     Ok(updated)
@@ -619,13 +607,12 @@ pub async fn shell_update_provider_instance(
 /// Deletes a custom provider instance, removes its owned secret files, and invalidates its catalog cache.
 #[tauri::command]
 pub async fn shell_delete_provider_instance(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     instance_id: String,
 ) -> HostResult<()> {
-    let app = main.app_handle();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
-    delete_instance(settings.inner(), secrets.inner(), &instance_id).map_err(|err| {
+    let services = host.require_services()?;
+    delete_instance(&services.settings, &services.secrets, &instance_id).map_err(|err| {
         HostCommandError::host_with_message(
             err.code,
             stage::PROVIDER,
@@ -633,7 +620,8 @@ pub async fn shell_delete_provider_instance(
             err.message,
         )
     })?;
-    app.state::<AgentRuntime>()
+    services
+        .runtime
         .invalidate_provider_catalog(Some(&instance_id))
         .await;
     Ok(())
@@ -666,11 +654,12 @@ pub fn set_default_instance(
 /// Sets or clears the default active provider instance identifier in desktop settings.
 #[tauri::command]
 pub fn shell_set_default_provider_instance(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     instance_id: Option<String>,
 ) -> HostResult<DesktopSettings> {
-    let settings = main.app_handle().state::<Arc<SettingsStore>>();
-    set_default_instance(settings.inner(), instance_id).map_err(|err| {
+    let services = host.require_services()?;
+    set_default_instance(&services.settings, instance_id).map_err(|err| {
         HostCommandError::host_with_message(
             err.code,
             stage::PROVIDER,

@@ -1,8 +1,9 @@
-//! Assembles the desktop host: plugin registration, managed state, and `tauri-specta` v2 IPC dispatch.
+//! Assembles the desktop host: plugin registration, single `DesktopHost` state, and `tauri-specta` v2 IPC dispatch.
 //! Startup sequencing and window lifecycle are delegated to the `lifecycle` domain.
 
 mod commands;
 mod diagnostics_bundle;
+mod host;
 mod host_store;
 mod ipc;
 mod lifecycle;
@@ -19,11 +20,7 @@ pub(crate) const APP_IDENTIFIER: &str = "win.buktal.pamu";
 pub fn run() {
     let ipc = ipc::ipc_builder();
     let app = tauri::Builder::default()
-        .manage(lifecycle::startup::Startup::default())
-        .manage(lifecycle::exit::ExitCoordinator::default())
-        .manage(lifecycle::tray::TrayState::default())
-        .manage(providers::antigravity_auth::AntigravityAuthManager::default())
-        .manage(providers::marketplace::MarketplaceManager::default())
+        .manage(host::DesktopHost::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             lifecycle::startup::activate(app)
         }))
