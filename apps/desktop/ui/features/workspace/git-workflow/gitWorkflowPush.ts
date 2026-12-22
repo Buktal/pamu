@@ -24,8 +24,9 @@ import { evaluateCommitSubmitGuard } from "./gitWorkflowModel";
 import {
   commitBlockReasonToErrorKey,
   EMPTY_PUSH_STATE,
-  type GitWorkflowCallbacks,
   type GitWorkflowStoreState,
+  invalidateGitWorkflowQueries,
+  notifyGitWorkflowSuccess,
 } from "./gitWorkflowState";
 
 export interface PushActionBuilderContext {
@@ -37,7 +38,6 @@ export interface PushActionBuilderContext {
     worktreePath: string | null;
   } | null;
   getWorkspaceGen: () => number;
-  getCallbacks: () => GitWorkflowCallbacks;
 }
 
 interface PushRuntimeContext extends PushActionBuilderContext {
@@ -221,7 +221,7 @@ async function resolvePostCommitPreview(
       confirmDefaultBranch: false,
     });
     if (!isRetry) {
-      ctx.getCallbacks().onSuccessNotice?.("git.commitSuccess", { shortOid });
+      notifyGitWorkflowSuccess("git.commitSuccess", { shortOid });
     }
     return { outcome: "redirected_default" };
   }
@@ -306,9 +306,8 @@ async function executePostCommitPush(
       commitDialogOpen: false,
       commitPushPartial: null,
     });
-    const callbacks = ctx.getCallbacks();
-    callbacks.onMutationSettled?.();
-    callbacks.onSuccessNotice?.(
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess(
       isRetry ? "git.pushSuccessNotice" : "git.commitAndPushSuccess",
       {
         shortOid,
@@ -400,9 +399,8 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
       pushResult: result,
       pushFailure: null,
     });
-    const callbacks = ctx.getCallbacks();
-    callbacks.onMutationSettled?.();
-    callbacks.onSuccessNotice?.("git.pushSuccessNotice", {
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.pushSuccessNotice", {
       branch: result.localBranch ?? localBranch,
       remote: result.remoteName ?? targetRemote ?? "",
     });
@@ -495,7 +493,7 @@ async function executeSubmitCommitAndPush(
     .getState()
     .refreshStatus({ silent: true, invalidateDiffs: true });
   if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
-  ctx.getCallbacks().onMutationSettled?.();
+  invalidateGitWorkflowQueries();
 
   return await executePostCommitPush(ctx, {
     root,

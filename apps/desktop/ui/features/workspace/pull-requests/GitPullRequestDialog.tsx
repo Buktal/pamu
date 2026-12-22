@@ -21,8 +21,11 @@ import {
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { gitWorkflowStore } from "@/features/workspace/git";
-import { appToast, useLayoutStore } from "@/state";
+import {
+  handoffFromPullRequestToPush,
+  openPullRequestStatusInChangesPane,
+} from "@/features/workspace/delivery/executionRootDelivery";
+import { appToast } from "@/state";
 import {
   GitPullRequestBranchGuards,
   GitPullRequestCreateForm,
@@ -329,14 +332,12 @@ export function GitPullRequestDialog() {
 
   // Closes the PR modal and opens the Changes pane with the PR status & checks popover.
   const handleViewStatus = () => {
-    useLayoutStore.getState().openSidePaneTab("changes");
-    pullRequestStore.getState().openStatusPopover();
+    openPullRequestStatusInChangesPane();
   };
 
   // Closes the PR modal and hands off directly to `GitPushDialog` to push first.
   const handlePushBranchFirst = () => {
-    pullRequestStore.getState().closePullRequestDialog();
-    void gitWorkflowStore.getState().openPushDialog();
+    void handoffFromPullRequestToPush();
   };
 
   return (

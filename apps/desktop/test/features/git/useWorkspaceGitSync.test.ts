@@ -12,7 +12,10 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
-import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
+import {
+  createSerializedGitWatcher,
+  createWorkspaceGitSyncController,
+} from "@/features/workspace/git/useWorkspaceGitSync";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
@@ -220,12 +223,13 @@ describe("createWorkspaceGitSyncController", () => {
     });
     const gitStore = createWorkspaceGitStore();
 
+    const watcher = createSerializedGitWatcher(async (wsId) => {
+      watchedIds.push(wsId);
+    });
     const nullController = createWorkspaceGitSyncController({
       executionRoot: null,
       gitStore,
-      watchGit: async (wsId) => {
-        watchedIds.push(wsId);
-      },
+      watchCoordinator: watcher,
       externalSources: {
         subscribeWindowFocus: () => {
           subscribedExternal = true;
@@ -243,6 +247,7 @@ describe("createWorkspaceGitSyncController", () => {
     });
 
     await nullController.start();
+    await watcher.whenIdle();
     expect(watchedIds).toEqual([null]);
     expect(gitStore.getState().workspaceId).toBeNull();
     expect(subscribedExternal).toBe(false);
@@ -316,11 +321,123 @@ describe("createWorkspaceGitSyncController", () => {
     const toast = createToastCapture();
     try {
       await controller.start();
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(toast.latestErrorKey()).toBe("errors.gitWatchFailed");
     } finally {
       toast.dispose();
       controller.dispose();
     }
+  });
+
+  test("serializes StrictMode double-mount and delayed A -> B root switching via Mutex + watchSeq and settles unmount cleanly on (null, null)", async () => {
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    const completedTargets: Array<{
+      workspaceId: string | null;
+      worktreePath: string | null;
+    }> = [];
+    const deferredByKey = new Map<string, Array<() => void>>();
+
+    const watchGit = (
+      workspaceId: string | null,
+      worktreePath?: string | null,
+    ): Promise<void> => {
+      inFlight += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      const normalizedWorktree = worktreePath ?? null;
+      const key = `${workspaceId ?? "null"}::${normalizedWorktree ?? "null"}`;
+      return new Promise<void>((resolve) => {
+        const finish = () => {
+          inFlight -= 1;
+          completedTargets.push({
+            workspaceId,
+            worktreePath: normalizedWorktree,
+          });
+          resolve();
+        };
+        if (workspaceId === "ws-root-a") {
+          const queue = deferredByKey.get(key) ?? [];
+          queue.push(finish);
+          deferredByKey.set(key, queue);
+          return;
+        }
+        queueMicrotask(finish);
+      });
+    };
+
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId) => makeSnapshot(workspaceId),
+      },
+    });
+
+    const watcher = createSerializedGitWatcher(watchGit);
+    const gitStore = createWorkspaceGitStore();
+    const externalSources = {
+      subscribeWindowFocus: () => () => {},
+      subscribeTurnMetadata: () => () => {},
+      subscribeWatcher: async () => () => {},
+    };
+    const rootA = createExecutionRootTarget({
+      workspaceId: "ws-root-a",
+      workspacePath: "/repos/root-a",
+    });
+    const rootB = createExecutionRootTarget({
+      workspaceId: "ws-root-b",
+      workspacePath: "/repos/root-b",
+      worktreePath: "/repos/root-b-wt",
+    });
+
+    // 1. React StrictMode double-mount: mount A -> simulated unmount (null, null) -> remount A.
+    const mount1 = createWorkspaceGitSyncController({
+      executionRoot: rootA,
+      gitStore,
+      watchCoordinator: watcher,
+      externalSources,
+    });
+    await mount1.start();
+    mount1.dispose();
+    const strictModeTeardown = watcher.requestWatch(null);
+    const mount2 = createWorkspaceGitSyncController({
+      executionRoot: rootA,
+      gitStore,
+      watchCoordinator: watcher,
+      externalSources,
+    });
+    await mount2.start();
+
+    // 2. While root A's delayed IPC is still pending, user switches rapidly from root A -> root B.
+    mount2.dispose();
+    const controllerB = createWorkspaceGitSyncController({
+      executionRoot: rootB,
+      gitStore,
+      watchCoordinator: watcher,
+      externalSources,
+    });
+    await controllerB.start();
+
+    // Release delayed root A IPC; Mutex ensures zero overlap and watchSeq drops superseded transitions so backend lands on root B.
+    const pendingRootA = deferredByKey.get("ws-root-a::null") ?? [];
+    expect(pendingRootA).toHaveLength(1);
+    pendingRootA.shift()?.();
+    await strictModeTeardown;
+    await watcher.whenIdle();
+
+    expect(maxConcurrent).toBe(1);
+    expect(completedTargets[completedTargets.length - 1]).toEqual({
+      workspaceId: "ws-root-b",
+      worktreePath: "/repos/root-b-wt",
+    });
+
+    // 3. Final unmount settles backend watcher cleanly on (null, null).
+    controllerB.dispose();
+    await watcher.requestWatch(null);
+    await watcher.whenIdle();
+
+    expect(maxConcurrent).toBe(1);
+    expect(completedTargets[completedTargets.length - 1]).toEqual({
+      workspaceId: null,
+      worktreePath: null,
+    });
   });
 });

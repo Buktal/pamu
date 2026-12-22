@@ -1,13 +1,10 @@
 /**
  * Create/Open PR dialog, status popover, pre-flight preparation, and submission actions for `pullRequestStore`.
  */
-import type {
-  CreatePullRequestResult,
-  PullRequestSnapshot,
-} from "@pamu/contracts";
 import type { StoreApi } from "zustand/vanilla";
 import { createPullRequest, preparePullRequest } from "@/agent/client";
-import { formatCommandFailureParts } from "@/i18n";
+import i18n, { formatCommandFailureParts } from "@/i18n";
+import { appToast } from "@/state";
 import { evaluatePullRequestCreateGuard } from "./pullRequestModel";
 import {
   buildStatusFromSnapshot,
@@ -20,10 +17,6 @@ export interface PullRequestDialogActionContext {
   set: StoreApi<PullRequestStoreState>["setState"];
   get: StoreApi<PullRequestStoreState>["getState"];
   clock: () => number;
-  notifyActivePr?: (pr: PullRequestSnapshot | null) => void;
-  getOnPullRequestCreated: () =>
-    | ((result: CreatePullRequestResult) => void)
-    | undefined;
   gens: {
     activeRoot: number;
     dialogSession: number;
@@ -113,7 +106,6 @@ async function runPreparePullRequest(
         lastFetchedAt: ctx.clock(),
         error: null,
       }));
-      ctx.notifyActivePr?.(existingPr);
       void ctx.get().loadLinkedThreads(existingPr);
       if (state.activeThreadId) {
         void ctx.get().loadThreadPullRequests(state.activeThreadId, {
@@ -200,8 +192,11 @@ async function executeSubmitCreatePullRequest(
       createErrorCode: null,
       createErrorId: null,
     });
-    ctx.notifyActivePr?.(pr);
-    ctx.getOnPullRequestCreated()?.(result);
+    const noticeKey =
+      result.outcome === "opened_existing"
+        ? "pullRequests.openExistingNotice"
+        : "pullRequests.createSuccessNotice";
+    appToast.success(String(i18n.t(noticeKey, { number: pr.number })));
     await ctx.get().loadLinkedThreads(pr);
     if (state.activeThreadId) {
       void ctx.get().loadThreadPullRequests(state.activeThreadId, {

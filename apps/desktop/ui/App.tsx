@@ -32,11 +32,11 @@ import {
   relocateWorkspaceWithPicker,
   restoreWorkspaceThread,
 } from "@/features/workspace";
+import { useActiveBranchPullRequest } from "@/features/workspace/delivery";
 import {
   ComposerGitChangesPill,
   GitBranchSwitcher,
   shouldShowComposerGitPill,
-  useGitWorkflowStore,
   useWorkspaceGitStore,
   useWriteLeaseBusy,
 } from "@/features/workspace/git";
@@ -125,9 +125,7 @@ function App() {
   const stage = useAppShellStage();
   const gitStatus = useWorkspaceGitStore((state) => state.status);
   const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
-  const activeBranchPullRequest = useGitWorkflowStore(
-    (state) => state.activeBranchPullRequest,
-  );
+  const activeBranchPullRequest = useActiveBranchPullRequest();
   const writeLeaseBusy = useWriteLeaseBusy();
   const activeRootKey = stage.activeExecutionRoot
     ? buildExecutionRootKey(

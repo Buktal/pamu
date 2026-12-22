@@ -12,8 +12,7 @@ import {
   deleteWorkspaceThread,
   WorkspaceTrustDialog,
 } from "@/features/workspace";
-import { GitWorkflowHost } from "@/features/workspace/git";
-import { PullRequestHost } from "@/features/workspace/pull-requests";
+import { ExecutionRootDeliveryHost } from "@/features/workspace/delivery";
 import { ManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
 import { DiagnosticBundleDialog } from "./diagnostics";
 import { ExitConfirmDialog } from "./lifecycle";
@@ -46,8 +45,7 @@ export function ShellDialogsHost({
       <ExitConfirmDialog />
       <WorkspaceTrustDialog />
       <ThreadSearchDialog />
-      <GitWorkflowHost />
-      <PullRequestHost />
+      <ExecutionRootDeliveryHost />
       <ManagedWorktreesDialog />
       <NativeSessionImportDialog />
       <CheckpointRestoreDialog />

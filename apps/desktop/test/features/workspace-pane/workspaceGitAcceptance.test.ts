@@ -12,7 +12,6 @@
  *    and active Agent Write Lease blocking Git writes while permitting all read-only views.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import "@/i18n";
 import type {
   GitChangeEntry,
   GitDiffResult,
@@ -21,6 +20,7 @@ import type {
   WorkspaceDirectoryListing,
   WorkspaceFilePreview,
 } from "@pamu/contracts";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   installTestTransports,
   resetTestTransports,
@@ -51,6 +51,7 @@ import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitSt
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { isGitWorkflowAvailable } from "@/features/workspace/git-workflow/gitWorkflowModel";
 import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import i18n from "@/i18n";
 import {
   buildExecutionRootKey,
   createExecutionRootTarget,
@@ -686,15 +687,16 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
     expect(await gitStore.getState().unstageFiles(["src/a.ts"])).toBe(false);
 
     // Branch switch, branch creation, and local commit are blocked.
-    const errors: Array<string | null> = [];
-    const workflowStore = createGitWorkflowStore(gitStore, {
-      onErrorFeedback: (key) => errors.push(key),
-    });
-
-    expect(
-      await workflowStore.getState().requestSwitchBranch("feat/next"),
-    ).toBe(false);
-    expect(errors).toContain("git.errorWriteLeaseBusy");
+    const toast = createToastCapture();
+    const workflowStore = createGitWorkflowStore(gitStore);
+    try {
+      expect(
+        await workflowStore.getState().requestSwitchBranch("feat/next"),
+      ).toBe(false);
+      expect(toast.latestError()).toBe(i18n.t("git.errorWriteLeaseBusy"));
+    } finally {
+      toast.dispose();
+    }
 
     workflowStore.getState().openCreateBranchDialog();
     workflowStore.getState().setCreateBranchName("feat/new");

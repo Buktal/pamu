@@ -20,8 +20,9 @@ import {
 import {
   commitBlockReasonToErrorKey,
   EMPTY_SWITCH_ASSIST_STATE,
-  type GitWorkflowCallbacks,
   type GitWorkflowStoreState,
+  invalidateGitWorkflowQueries,
+  notifyGitWorkflowSuccess,
 } from "./gitWorkflowState";
 
 export interface SwitchAssistSliceContext {
@@ -33,7 +34,6 @@ export interface SwitchAssistSliceContext {
     worktreePath: string | null;
   } | null;
   getWorkspaceGen: () => number;
-  getCallbacks: () => GitWorkflowCallbacks;
 }
 
 // Refreshes switch-assist context metadata from the latest Git status after a post-commit switch failure.
@@ -82,7 +82,7 @@ async function executeSwitchAssistRetry(
   context: GitSwitchAssistContext,
   expectedWsGen: number,
 ): Promise<boolean> {
-  const { set, gitStore, getWorkspaceGen, getCallbacks } = ctx;
+  const { set, gitStore, getWorkspaceGen } = ctx;
   try {
     const retryResult = await switchGitBranch({
       workspaceId: root.workspaceId,
@@ -120,9 +120,8 @@ async function executeSwitchAssistRetry(
     await gitStore
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: true });
-    const callbacks = getCallbacks();
-    callbacks.onMutationSettled?.();
-    callbacks.onSuccessNotice?.("git.switchBranchSuccess", {
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.switchBranchSuccess", {
       branch: retryResult.branchName ?? context.targetBranch,
     });
     return true;
@@ -155,14 +154,7 @@ async function executeSwitchAssistRetry(
 async function executeSwitchAssistCommit(
   ctx: SwitchAssistSliceContext,
 ): Promise<boolean> {
-  const {
-    set,
-    get,
-    gitStore,
-    activeExecutionRoot,
-    getWorkspaceGen,
-    getCallbacks,
-  } = ctx;
+  const { set, get, gitStore, activeExecutionRoot, getWorkspaceGen } = ctx;
   const root = activeExecutionRoot();
   const state = get();
   const context = state.switchAssistContext;
@@ -223,7 +215,7 @@ async function executeSwitchAssistCommit(
     .getState()
     .refreshStatus({ silent: true, invalidateDiffs: true });
   if (getWorkspaceGen() !== expectedWsGen) return false;
-  getCallbacks().onMutationSettled?.();
+  invalidateGitWorkflowQueries();
 
   return executeSwitchAssistRetry(ctx, root, context, expectedWsGen);
 }

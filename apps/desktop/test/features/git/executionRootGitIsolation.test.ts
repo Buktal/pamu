@@ -22,7 +22,10 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import type { ThreadProjection } from "@/agent/projection";
+import {
+  deriveAllActiveMutatingExecutionRoots,
+  type ThreadProjection,
+} from "@/agent/projection";
 import { hasActiveMutatingTurnForExecutionRoot } from "@/features/workspace/git/gitModel";
 import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
@@ -224,19 +227,20 @@ describe("ExecutionRoot Git & Write Lease isolation", () => {
       false,
     );
 
+    const activeRoots = deriveAllActiveMutatingExecutionRoots(projections);
     const leaseStore = createWorkspaceWriteLeaseStore();
     leaseStore.getState().bindExecutionRoot(wtRootA);
-    leaseStore.getState().syncProjections(projections);
+    leaseStore.getState().syncActiveMutatingRoots(activeRoots);
     expect(leaseStore.getState().writeLeaseBusy).toBe(true);
 
     // Switching to Worktree B in the SAME workspace immediately unlocks Git write operations.
     leaseStore.getState().bindExecutionRoot(wtRootB);
-    leaseStore.getState().syncProjections(projections);
+    leaseStore.getState().syncActiveMutatingRoots(activeRoots);
     expect(leaseStore.getState().writeLeaseBusy).toBe(false);
 
     // Switching to Main root also remains unlocked.
     leaseStore.getState().bindExecutionRoot(mainRoot);
-    leaseStore.getState().syncProjections(projections);
+    leaseStore.getState().syncActiveMutatingRoots(activeRoots);
     expect(leaseStore.getState().writeLeaseBusy).toBe(false);
   });
 

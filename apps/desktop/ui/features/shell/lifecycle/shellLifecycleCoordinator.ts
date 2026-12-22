@@ -73,7 +73,9 @@ export function bootShellLifecycle(): () => void {
   syncUpdaterHostMetadata();
   workspaceWriteLeaseStore
     .getState()
-    .syncProjections(threadProjectionStore.getState().projections);
+    .syncActiveMutatingRoots(
+      threadProjectionStore.getState().activeMutatingExecutionRoots,
+    );
 
   const disposers: Array<() => void> = [
     useUpdaterStore.subscribe((next, prev) => {
@@ -125,8 +127,12 @@ export function bootShellLifecycle(): () => void {
     }),
 
     threadProjectionStore.subscribe((next, prev) => {
-      if (next.projections !== prev.projections) {
-        workspaceWriteLeaseStore.getState().syncProjections(next.projections);
+      if (
+        next.activeMutatingExecutionRoots !== prev.activeMutatingExecutionRoots
+      ) {
+        workspaceWriteLeaseStore
+          .getState()
+          .syncActiveMutatingRoots(next.activeMutatingExecutionRoots);
       }
     }),
   ];

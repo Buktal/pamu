@@ -26,6 +26,7 @@ import {
   getExecutionRootPullRequestSlice,
   getThreadPullRequestLinksSlice,
   MAX_CACHED_PR_THREADS,
+  selectActiveBranchPullRequest,
 } from "@/features/workspace/pull-requests";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 
@@ -144,7 +145,6 @@ describe("createPullRequestStore", () => {
   test("isolates PR snapshots per ExecutionRoot and discards late stale responses from previous root", async () => {
     const slowMain = createDeferred<BranchPullRequestStatus>();
     const wtPr = makePr({ number: 202, headBranch: "wt/feature" });
-    const syncedPrs: Array<PullRequestSnapshot | null> = [];
 
     installPrTransport({
       getBranchPullRequestStatus: async (req) => {
@@ -157,9 +157,7 @@ describe("createPullRequestStore", () => {
         });
       },
     });
-    const store = createPullRequestStore({
-      onActiveBranchPullRequestChange: (pr) => syncedPrs.push(pr),
-    });
+    const store = createPullRequestStore();
 
     const mainKey = buildExecutionRootKey("ws-1", null);
     const wtKey = buildExecutionRootKey("ws-1", "/worktrees/wt-a");
@@ -189,14 +187,14 @@ describe("createPullRequestStore", () => {
     });
     await store.getState().refreshBranchStatus();
 
-    // Worktree slice owns PR #202 and synced it to gitWorkflowStore callback.
+    // Worktree slice owns PR #202 and exposes it through `selectActiveBranchPullRequest`.
     expect(
       getExecutionRootPullRequestSlice(store.getState().byRoot, wtKey).status
         ?.pullRequest?.number,
     ).toBe(202);
-    expect(syncedPrs[syncedPrs.length - 1]?.number).toBe(202);
+    expect(selectActiveBranchPullRequest(store.getState())?.number).toBe(202);
 
-    // Late resolution for main root must NEVER overwrite worktree slice or active PR callback.
+    // Late resolution for main root must NEVER overwrite worktree slice or active branch PR selector.
     const mainPr = makePr({ number: 101, headBranch: "feat/main-task" });
     slowMain.resolve(
       makeBranchStatus({
@@ -210,7 +208,7 @@ describe("createPullRequestStore", () => {
       getExecutionRootPullRequestSlice(store.getState().byRoot, wtKey).status
         ?.pullRequest?.number,
     ).toBe(202);
-    expect(syncedPrs[syncedPrs.length - 1]?.number).toBe(202);
+    expect(selectActiveBranchPullRequest(store.getState())?.number).toBe(202);
   });
 
   test("enforces 60-second cooldown throttle for automatic refreshes while allowing forceRefresh", async () => {
@@ -263,7 +261,6 @@ describe("createPullRequestStore", () => {
   });
 
   test("invalidates cached PR snapshot and clears active PR badge when branch switches on the same root", async () => {
-    const synced: Array<PullRequestSnapshot | null> = [];
     installPrTransport({
       getBranchPullRequestStatus: async () =>
         makeBranchStatus({
@@ -271,9 +268,7 @@ describe("createPullRequestStore", () => {
           pullRequest: makePr({ number: 301, headBranch: "feat/branch-a" }),
         }),
     });
-    const store = createPullRequestStore({
-      onActiveBranchPullRequestChange: (pr) => synced.push(pr),
-    });
+    const store = createPullRequestStore();
 
     const rootKey = buildExecutionRootKey("ws-1", null);
     store.getState().syncExecutionRoot({
@@ -287,7 +282,7 @@ describe("createPullRequestStore", () => {
       detachedHead: false,
     });
     await store.getState().refreshBranchStatus();
-    expect(synced[synced.length - 1]?.number).toBe(301);
+    expect(selectActiveBranchPullRequest(store.getState())?.number).toBe(301);
     await store.getState().openCreatePullRequestDialog();
     expect(store.getState().dialogOpen).toBe(true);
 
@@ -302,7 +297,7 @@ describe("createPullRequestStore", () => {
       hasRemotes: true,
       detachedHead: false,
     });
-    expect(synced[synced.length - 1]).toBeNull();
+    expect(selectActiveBranchPullRequest(store.getState())).toBeNull();
     expect(store.getState().dialogOpen).toBe(false);
     expect(store.getState().prepareResult).toBeNull();
     expect(
@@ -335,7 +330,6 @@ describe("createPullRequestStore", () => {
 
     let capturedDraft = false;
     let capturedBase = "";
-    const synced: Array<PullRequestSnapshot | null> = [];
 
     installPrTransport({
       preparePullRequest: async () => makePrepare(),
@@ -346,9 +340,7 @@ describe("createPullRequestStore", () => {
       },
       listPullRequestLinkedThreads: async () => linkedFixture,
     });
-    const store = createPullRequestStore({
-      onActiveBranchPullRequestChange: (pr) => synced.push(pr),
-    });
+    const store = createPullRequestStore();
 
     const rootKey = buildExecutionRootKey("ws-1", null);
     store.getState().syncExecutionRoot({
@@ -388,7 +380,7 @@ describe("createPullRequestStore", () => {
     expect(capturedBase).toBe("release/v0.2");
     expect(store.getState().creating).toBe(false);
     expect(store.getState().createResult?.pullRequest.number).toBe(555);
-    expect(synced[synced.length - 1]?.number).toBe(555);
+    expect(selectActiveBranchPullRequest(store.getState())?.number).toBe(555);
 
     // Linked threads were automatically refreshed for the newly created PR.
     const slice = getExecutionRootPullRequestSlice(

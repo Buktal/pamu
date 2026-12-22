@@ -7,7 +7,6 @@ export {
   type GitPullRequestDialogBodyProps,
 } from "./GitPullRequestDialog";
 
-export { PullRequestHost } from "./PullRequestHost";
 export { navigateToPullRequestLinkedThread } from "./PullRequestLinkedThreads";
 export {
   PullRequestStatusPopover,
@@ -31,6 +30,7 @@ export {
   getThreadPullRequestLinksSlice,
   MAX_CACHED_PR_THREADS,
   pullRequestStore,
+  selectActiveBranchPullRequest,
   usePullRequestStore,
 } from "./pullRequestStore";
 export {
@@ -39,4 +39,3 @@ export {
   ThreadPullRequestsPanelBody,
   type ThreadPullRequestsPanelBodyProps,
 } from "./ThreadPullRequestsPanel";
-export { handleOpenPullRequestEvent } from "./usePullRequestHost";

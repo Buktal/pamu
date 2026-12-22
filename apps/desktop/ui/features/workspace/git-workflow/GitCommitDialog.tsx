@@ -43,6 +43,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  retryCommitPushAndRefreshPullRequest,
+  submitCommitAndPushAndRefreshPullRequest,
+} from "@/features/workspace/delivery/executionRootDelivery";
 import { GitBranchSwitcher } from "@/features/workspace/git/GitBranchSwitcher";
 import { useWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
@@ -635,7 +639,7 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
   );
 }
 
-// Renders the shared local Git Commit dialog managed by `GitWorkflowHost`.
+// Renders the shared local Git Commit dialog managed by `ExecutionRootDeliveryHost`.
 export function GitCommitDialog() {
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const status = useWorkspaceGitStore((state) => state.status);
@@ -691,14 +695,12 @@ export function GitCommitDialog() {
           }
           onSubmit={() => void gitWorkflowStore.getState().submitCommit()}
           onSubmitAndPush={() =>
-            void gitWorkflowStore.getState().submitCommitAndPush()
+            void submitCommitAndPushAndRefreshPullRequest()
           }
           onCancelActivePush={() =>
             void gitWorkflowStore.getState().cancelActivePush()
           }
-          onRetryCommitPush={() =>
-            void gitWorkflowStore.getState().retryCommitPush()
-          }
+          onRetryCommitPush={() => void retryCommitPushAndRefreshPullRequest()}
           onOpenPushDialogFromPartial={() =>
             void gitWorkflowStore.getState().openPushDialogFromCommitPartial()
           }

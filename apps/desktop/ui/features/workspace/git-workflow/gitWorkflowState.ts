@@ -1,13 +1,15 @@
 /**
- * Shared types, initial state snapshots, and commit-guard error mappers for `gitWorkflowStore`.
+ * Shared types, initial state snapshots, localized feedback helpers, and commit-guard error mappers
+ * for `gitWorkflowStore`.
  */
 import type {
   GitBranchListResult,
   GitPushBranchResult,
   GitPushPreview,
-  PullRequestSnapshot,
 } from "@pamu/contracts";
-import type { TranslationKey, TranslationParams } from "@/i18n";
+import i18n, { type TranslationKey, type TranslationParams } from "@/i18n";
+import { appQueryClient } from "@/lib/queryClient";
+import { appToast, THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY } from "@/state";
 import type {
   CommitPushPartialState,
   GitPushFailureState,
@@ -18,19 +20,6 @@ import type {
 } from "./gitWorkflowModel";
 
 export type SwitchAssistStep = "blocked" | "commit" | "retry-switch";
-
-export interface GitWorkflowCallbacks {
-  onSuccessNotice?: (
-    i18nKey: TranslationKey,
-    params?: TranslationParams,
-  ) => void;
-  onErrorFeedback?: (
-    i18nKey: TranslationKey | null,
-    detail: string | null,
-    params?: TranslationParams,
-  ) => void;
-  onMutationSettled?: () => void;
-}
 
 export interface GitWorkflowDataState {
   workspaceId: string | null;
@@ -74,12 +63,9 @@ export interface GitWorkflowDataState {
   activePushOperationId: string | null;
   pushResult: GitPushBranchResult | null;
   pushFailure: GitPushFailureState | null;
-
-  activeBranchPullRequest: PullRequestSnapshot | null;
 }
 
 export interface GitWorkflowStoreState extends GitWorkflowDataState {
-  setCallbacks: (callbacks: GitWorkflowCallbacks) => void;
   syncWorkspaceGitSnapshot: (params: {
     workspaceId: string | null;
     worktreePath?: string | null;
@@ -87,7 +73,6 @@ export interface GitWorkflowStoreState extends GitWorkflowDataState {
     revision: number;
     currentBranch: string | null;
   }) => void;
-  setActiveBranchPullRequest: (pr: PullRequestSnapshot | null) => void;
   loadBranches: (options?: { force?: boolean }) => Promise<void>;
   requestSwitchBranch: (branchName: string) => Promise<boolean>;
 
@@ -177,8 +162,6 @@ export const INITIAL_GIT_WORKFLOW_STATE: GitWorkflowDataState = {
   commitPushPartial: null,
 
   ...EMPTY_PUSH_STATE,
-
-  activeBranchPullRequest: null,
 };
 
 // Maps every commit-submit guard block reason to a localized static i18n key (null only when already pending).
@@ -203,4 +186,33 @@ export function commitBlockReasonToErrorKey(
     default:
       return null;
   }
+}
+
+// Emits a localized success toast for a settled Git workflow mutation.
+export function notifyGitWorkflowSuccess(
+  i18nKey: TranslationKey,
+  params?: TranslationParams,
+): void {
+  const message = params ? i18n.t(i18nKey, params) : i18n.t(i18nKey);
+  appToast.success(String(message));
+}
+
+// Emits a localized error toast for a failed Git workflow mutation.
+export function notifyGitWorkflowError(
+  i18nKey: TranslationKey | null,
+  detail: string | null,
+  params?: TranslationParams,
+): void {
+  const message = i18nKey
+    ? params
+      ? i18n.t(i18nKey, params)
+      : i18n.t(i18nKey)
+    : (detail ?? i18n.t("git.errorBranchMutationGeneric"));
+  appToast.error(String(message));
+}
+
+// Invalidates cached workspace and thread metadata queries after a Git mutation settles.
+export function invalidateGitWorkflowQueries(): void {
+  void appQueryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+  void appQueryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
 }

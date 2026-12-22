@@ -17,7 +17,6 @@ export function resetPullRequestStoreForTests(): void {
     hasRemotes: false,
     detachedHead: false,
   });
-  store.setCallbacks({});
   pullRequestStore.setState({
     activeRootKey: null,
     activeWorkspaceId: null,

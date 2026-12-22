@@ -16,6 +16,10 @@ import {
   type ProjectionHistoryActions,
 } from "./historyActions";
 import {
+  type ActiveMutatingExecutionRoot,
+  reconcileActiveMutatingExecutionRoots,
+} from "./mutatingRoots";
+import {
   MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   MAX_CACHED_THREAD_PROJECTIONS,
   type ThreadProjection,
@@ -49,6 +53,9 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   activeThreadId: string | null;
   projections: Record<string, ThreadProjection>;
   projectionOrder: string[];
+  activeMutatingExecutionRoots: Readonly<
+    Record<string, ActiveMutatingExecutionRoot>
+  >;
   activateThread: (
     threadId: string | null,
     options?: ActivateThreadOptions,
@@ -101,7 +108,20 @@ function createProjectionWriters(
         state.activeThreadId,
         maxCachedThreads,
       );
-      return { projections: record, projectionOrder: order };
+      const nextActiveMutatingRoots = reconcileActiveMutatingExecutionRoots(
+        state.activeMutatingExecutionRoots,
+        state.projections,
+        record,
+        threadId,
+      );
+      if (nextActiveMutatingRoots === state.activeMutatingExecutionRoots) {
+        return { projections: record, projectionOrder: order };
+      }
+      return {
+        projections: record,
+        projectionOrder: order,
+        activeMutatingExecutionRoots: nextActiveMutatingRoots,
+      };
     });
   };
 
@@ -213,9 +233,19 @@ async function evictThreadProjection(
     if (!(threadId in state.projections)) return state;
     const nextProjections = { ...state.projections };
     delete nextProjections[threadId];
+    const nextOrder = state.projectionOrder.filter((id) => id !== threadId);
+    if (!(threadId in state.activeMutatingExecutionRoots)) {
+      return {
+        projections: nextProjections,
+        projectionOrder: nextOrder,
+      };
+    }
+    const nextActiveMutatingRoots = { ...state.activeMutatingExecutionRoots };
+    delete nextActiveMutatingRoots[threadId];
     return {
       projections: nextProjections,
-      projectionOrder: state.projectionOrder.filter((id) => id !== threadId),
+      projectionOrder: nextOrder,
+      activeMutatingExecutionRoots: nextActiveMutatingRoots,
     };
   });
 }
@@ -306,6 +336,7 @@ function buildProjectionStoreState(params: {
     activeThreadId: null,
     projections: {},
     projectionOrder: [],
+    activeMutatingExecutionRoots: {},
     activateThread: async (threadId, options) => {
       const anchorTurnId = options?.anchorTurnId ?? null;
       if (

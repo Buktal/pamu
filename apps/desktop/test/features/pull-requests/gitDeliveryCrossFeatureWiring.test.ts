@@ -1,10 +1,10 @@
 /**
  * End-to-end frontend cross-feature wiring tests for Git remote delivery & PR review.
- * Exercises the complete UI state, event, and markup loop across:
+ * Exercises the complete UI state, coordinator, and markup loop across:
  * `ComposerGitChangesPill` / `WorkspaceChangesToolbar` -> `GitCommitDialog` (Commit & Push +
  * commit-succeeded / push-failed continuation & retry) -> `GitPushDialog` (default-branch
  * confirmation gate + `non_fast_forward` retry + post-push Create PR handoff via
- * `OPEN_PULL_REQUEST_DIALOG_EVENT`) -> `GitPullRequestDialog` (existing open PR continuation +
+ * `ExecutionRootDelivery`) -> `GitPullRequestDialog` (existing open PR continuation +
  * Draft PR creation) -> `PullRequestStatusPopover` (review decision + grouped CI checks + clicking
  * a Linked Thread navigates via `useNavigationStore`) -> `ExitConfirmDialog` surfacing
  * `activeGitDeliveries`.
@@ -39,27 +39,34 @@ import { countPendingExitBarrierItems } from "@/features/settings/storage/storag
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
 import { WorkspaceChangesToolbar } from "@/features/workspace/changes/WorkspaceChangesToolbar";
 import {
+  bindExecutionRootDelivery,
+  getActiveBranchPullRequest,
+  handoffFromPushToPullRequest,
+  openPullRequestAction,
+  retryCommitPushAndRefreshPullRequest,
+  submitCommitAndPushAndRefreshPullRequest,
+  submitPushAndRefreshPullRequest,
+  syncDeliveryFromGitSnapshot,
+} from "@/features/workspace/delivery";
+import {
   ComposerGitChangesPillTrigger,
   ComposerGitChangesPopoverBody,
   GitCommitDialogBody,
   GitPushDialogBody,
   gitWorkflowStore,
-  OPEN_PULL_REQUEST_DIALOG_EVENT,
-  type OpenPullRequestDialogDetail,
   shouldShowComposerGitPill,
   workspaceGitStore,
 } from "@/features/workspace/git";
 import {
   GitPullRequestDialogBody,
   getExecutionRootPullRequestSlice,
-  handleOpenPullRequestEvent,
   navigateToPullRequestLinkedThread,
   PullRequestStatusPopoverBody,
   pullRequestStore,
 } from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import { appToast, useLayoutStore, useNavigationStore } from "@/state";
+import { useLayoutStore, useNavigationStore } from "@/state";
 
 const NOOP = () => {};
 const WORKSPACE_ID = "ws-delivery-wiring";
@@ -302,29 +309,6 @@ function extractButtonTag(html: string, testId: string): string {
   return match[0];
 }
 
-// Synchronizes `gitWorkflowStore` and `pullRequestStore` from the current `workspaceGitStore` snapshot.
-function syncStoresFromWorkspaceGit(threadId: string | null): void {
-  const gitState = workspaceGitStore.getState();
-  const summary = gitState.status?.summary ?? null;
-  gitWorkflowStore.getState().syncWorkspaceGitSnapshot({
-    workspaceId: gitState.workspaceId,
-    worktreePath: gitState.worktreePath,
-    rootKey: gitState.rootKey,
-    revision: gitState.revision,
-    currentBranch: summary?.currentBranch ?? null,
-  });
-  pullRequestStore.getState().syncExecutionRoot({
-    workspaceId: gitState.workspaceId,
-    worktreePath: gitState.worktreePath,
-    rootKey: gitState.rootKey,
-    branchName: summary?.currentBranch ?? null,
-    threadId,
-    gitAvailable: Boolean(summary?.available),
-    hasRemotes: (summary?.remotes.length ?? 0) > 0,
-    detachedHead: Boolean(summary?.detachedHead),
-  });
-}
-
 afterEach(async () => {
   workspaceGitStore.getState().reset();
   gitWorkflowStore.getState().reset();
@@ -343,7 +327,7 @@ describe("Git remote delivery cross-feature wiring", () => {
     });
     let commitCalls = 0;
     let pushCalls = 0;
-    const notices: string[] = [];
+    const toast = createToastCapture();
 
     installTestTransports({
       agent: {
@@ -412,134 +396,136 @@ describe("Git remote delivery cross-feature wiring", () => {
       workspaceId: WORKSPACE_ID,
       workspacePath: WORKSPACE_PATH,
     });
-    await workspaceGitStore.getState().bindExecutionRoot(target);
-    syncStoresFromWorkspaceGit(THREAD_AUTHOR_ID);
-    gitWorkflowStore.getState().setCallbacks({
-      onSuccessNotice: (key) => notices.push(key),
-    });
+    try {
+      await bindExecutionRootDelivery(target, THREAD_AUTHOR_ID);
 
-    // 1. Composer pill & toolbar reflect staged change before Commit & Push.
-    expect(shouldShowComposerGitPill(currentGitStatus, null)).toBe(true);
-    const initialToolbarHtml = await renderMarkup(
-      "en-US",
-      createElement(WorkspaceChangesToolbar, {
-        activeSource: "staged",
-        unstagedCount: 0,
-        stagedCount: 1,
-        visibleCount: 1,
-        totalChangeCount: 1,
-        aheadCount: 0,
-        currentBranch: "feat/delivery-wiring",
-        upstreamBranch: "origin/feat/delivery-wiring",
-        remotes: ["origin"],
-        hasRemotes: true,
-        detachedHead: false,
-        branchPullRequest: null,
-        writeLeaseBusy: false,
-        mutating: false,
-        refreshing: false,
-        displayedMutationError: null,
-        onSourceChange: NOOP,
-        onBatchStageAction: NOOP,
-        onOpenCommitDialog: NOOP,
-        onOpenPushDialog: NOOP,
-        onOpenCreatePullRequest: NOOP,
-        onManualRefresh: NOOP,
-        onDismissMutationError: NOOP,
-      }),
-    );
-    expect(initialToolbarHtml).toContain(
-      'data-testid="git-changes-create-pr-trigger"',
-    );
+      // 1. Composer pill & toolbar reflect staged change before Commit & Push.
+      expect(shouldShowComposerGitPill(currentGitStatus, null)).toBe(true);
+      const initialToolbarHtml = await renderMarkup(
+        "en-US",
+        createElement(WorkspaceChangesToolbar, {
+          activeSource: "staged",
+          unstagedCount: 0,
+          stagedCount: 1,
+          visibleCount: 1,
+          totalChangeCount: 1,
+          aheadCount: 0,
+          currentBranch: "feat/delivery-wiring",
+          upstreamBranch: "origin/feat/delivery-wiring",
+          remotes: ["origin"],
+          hasRemotes: true,
+          detachedHead: false,
+          branchPullRequest: null,
+          writeLeaseBusy: false,
+          mutating: false,
+          refreshing: false,
+          displayedMutationError: null,
+          onSourceChange: NOOP,
+          onBatchStageAction: NOOP,
+          onOpenCommitDialog: NOOP,
+          onOpenPushDialog: NOOP,
+          onOpenCreatePullRequest: NOOP,
+          onManualRefresh: NOOP,
+          onDismissMutationError: NOOP,
+        }),
+      );
+      expect(initialToolbarHtml).toContain(
+        'data-testid="git-changes-create-pr-trigger"',
+      );
 
-    // 2. GitCommitDialog executes Commit & Push -> commit succeeds, push fails with `non_fast_forward`,
-    //    preserving the partial-success continuation state without re-committing.
-    gitWorkflowStore.getState().openCommitDialog();
-    gitWorkflowStore.getState().setCommitMessage("feat: ship delivery wiring");
-    const firstAttempt = await gitWorkflowStore
-      .getState()
-      .submitCommitAndPush();
-    expect(firstAttempt).toBe(false);
-    expect(commitCalls).toBe(1);
-    expect(pushCalls).toBe(1);
+      // 2. GitCommitDialog executes Commit & Push -> commit succeeds, push fails with `non_fast_forward`,
+      //    preserving the partial-success continuation state without re-committing.
+      gitWorkflowStore.getState().openCommitDialog();
+      gitWorkflowStore
+        .getState()
+        .setCommitMessage("feat: ship delivery wiring");
+      const firstAttempt = await submitCommitAndPushAndRefreshPullRequest();
+      expect(firstAttempt).toBe(false);
+      expect(commitCalls).toBe(1);
+      expect(pushCalls).toBe(1);
 
-    const partialState = gitWorkflowStore.getState().commitPushPartial;
-    expect(partialState).not.toBeNull();
-    expect(partialState?.failure.kind).toBe("non_fast_forward");
+      const partialState = gitWorkflowStore.getState().commitPushPartial;
+      expect(partialState).not.toBeNull();
+      expect(partialState?.failure.kind).toBe("non_fast_forward");
 
-    const partialDialogHtml = await renderMarkup(
-      "en-US",
-      createElement(GitCommitDialogBody, {
-        status: workspaceGitStore.getState().status,
-        platform: "windows",
-        includeUnstaged: false,
-        message: gitWorkflowStore.getState().commitMessageDraft,
-        writeLeaseBusy: false,
-        mutationPending: false,
-        pushing: false,
-        errorKey: null,
-        errorDetail: null,
-        commitPushPartial: partialState,
-        onMessageChange: NOOP,
-        onIncludeUnstagedChange: NOOP,
-        onSubmit: NOOP,
-        onSubmitAndPush: NOOP,
-        onRetryCommitPush: NOOP,
-        onOpenPushDialogFromPartial: NOOP,
-        onCancel: NOOP,
-      }),
-      { inDialog: true },
-    );
-    expect(partialDialogHtml).toContain(
-      'data-testid="git-commit-push-partial-banner"',
-    );
-    expect(partialDialogHtml).toContain(
-      'data-testid="git-commit-partial-retry-push"',
-    );
+      const partialDialogHtml = await renderMarkup(
+        "en-US",
+        createElement(GitCommitDialogBody, {
+          status: workspaceGitStore.getState().status,
+          platform: "windows",
+          includeUnstaged: false,
+          message: gitWorkflowStore.getState().commitMessageDraft,
+          writeLeaseBusy: false,
+          mutationPending: false,
+          pushing: false,
+          errorKey: null,
+          errorDetail: null,
+          commitPushPartial: partialState,
+          onMessageChange: NOOP,
+          onIncludeUnstagedChange: NOOP,
+          onSubmit: NOOP,
+          onSubmitAndPush: NOOP,
+          onRetryCommitPush: NOOP,
+          onOpenPushDialogFromPartial: NOOP,
+          onCancel: NOOP,
+        }),
+        { inDialog: true },
+      );
+      expect(partialDialogHtml).toContain(
+        'data-testid="git-commit-push-partial-banner"',
+      );
+      expect(partialDialogHtml).toContain(
+        'data-testid="git-commit-partial-retry-push"',
+      );
 
-    // 3. Clean working tree with `aheadCount == 1` keeps ComposerGitChangesPill visible for push continuation.
-    expect(shouldShowComposerGitPill(currentGitStatus, null)).toBe(true);
-    const pillTriggerHtml = await renderMarkup(
-      "en-US",
-      createElement(ComposerGitChangesPillTrigger, {
-        status: currentGitStatus,
-        activeBranchPullRequest: null,
-      }),
-    );
-    expect(pillTriggerHtml).toContain(
-      'data-testid="composer-git-changes-pill"',
-    );
-    expect(pillTriggerHtml).toContain("1 commit(s) to push");
+      // 3. Clean working tree with `aheadCount == 1` keeps ComposerGitChangesPill visible for push continuation.
+      expect(shouldShowComposerGitPill(currentGitStatus, null)).toBe(true);
+      const pillTriggerHtml = await renderMarkup(
+        "en-US",
+        createElement(ComposerGitChangesPillTrigger, {
+          status: currentGitStatus,
+          activeBranchPullRequest: null,
+        }),
+      );
+      expect(pillTriggerHtml).toContain(
+        'data-testid="composer-git-changes-pill"',
+      );
+      expect(pillTriggerHtml).toContain("1 commit(s) to push");
 
-    const pillPopoverHtml = await renderMarkup(
-      "en-US",
-      createElement(ComposerGitChangesPopoverBody, {
-        status: currentGitStatus,
-        activeBranchPullRequest: null,
-        writeLeaseBusy: false,
-        onOpenFileDiff: NOOP,
-        onViewAllChanges: NOOP,
-        onOpenBranchView: NOOP,
-        onOpenCommitDialog: NOOP,
-        onOpenPushDialog: NOOP,
-        onOpenPullRequest: NOOP,
-      }),
-    );
-    expect(pillPopoverHtml).toContain('data-testid="composer-git-push-action"');
-    expect(pillPopoverHtml).toContain('data-testid="composer-git-pr-action"');
+      const pillPopoverHtml = await renderMarkup(
+        "en-US",
+        createElement(ComposerGitChangesPopoverBody, {
+          status: currentGitStatus,
+          activeBranchPullRequest: null,
+          writeLeaseBusy: false,
+          onOpenFileDiff: NOOP,
+          onViewAllChanges: NOOP,
+          onOpenBranchView: NOOP,
+          onOpenCommitDialog: NOOP,
+          onOpenPushDialog: NOOP,
+          onOpenPullRequest: NOOP,
+        }),
+      );
+      expect(pillPopoverHtml).toContain(
+        'data-testid="composer-git-push-action"',
+      );
+      expect(pillPopoverHtml).toContain('data-testid="composer-git-pr-action"');
 
-    // 4. Retry push from Commit & Push partial-success state succeeds WITHOUT creating a second commit.
-    const retryOk = await gitWorkflowStore.getState().retryCommitPush();
-    expect(retryOk).toBe(true);
-    expect(commitCalls).toBe(1);
-    expect(pushCalls).toBe(2);
-    expect(gitWorkflowStore.getState().commitPushPartial).toBeNull();
-    expect(gitWorkflowStore.getState().commitDialogOpen).toBe(false);
-    expect(workspaceGitStore.getState().status?.summary.aheadCount).toBe(0);
-    expect(notices.length).toBeGreaterThanOrEqual(1);
+      // 4. Retry push from Commit & Push partial-success state succeeds WITHOUT creating a second commit.
+      const retryOk = await retryCommitPushAndRefreshPullRequest();
+      expect(retryOk).toBe(true);
+      expect(commitCalls).toBe(1);
+      expect(pushCalls).toBe(2);
+      expect(gitWorkflowStore.getState().commitPushPartial).toBeNull();
+      expect(gitWorkflowStore.getState().commitDialogOpen).toBe(false);
+      expect(workspaceGitStore.getState().status?.summary.aheadCount).toBe(0);
+      expect(toast.latestNotice()).toBeTruthy();
+    } finally {
+      toast.dispose();
+    }
   });
 
-  test("wires GitPushDialog (default-branch confirm + non_fast_forward retry + post-push OPEN_PULL_REQUEST_DIALOG_EVENT handoff) -> GitPullRequestDialog (existing PR & Draft creation) -> PullRequestStatusPopover -> Linked Thread navigation", async () => {
+  test("wires GitPushDialog (default-branch confirm + non_fast_forward retry + post-push ExecutionRootDelivery handoff) -> GitPullRequestDialog (existing PR & Draft creation) -> PullRequestStatusPopover -> Linked Thread navigation", async () => {
     const pushRequests: GitPushBranchRequest[] = [];
     const createPrRequests: CreatePullRequestRequest[] = [];
     const createdPr = makePullRequest({
@@ -691,8 +677,7 @@ describe("Git remote delivery cross-feature wiring", () => {
       workspaceId: WORKSPACE_ID,
       workspacePath: WORKSPACE_PATH,
     });
-    await workspaceGitStore.getState().bindExecutionRoot(target);
-    syncStoresFromWorkspaceGit(THREAD_AUTHOR_ID);
+    await bindExecutionRootDelivery(target, THREAD_AUTHOR_ID);
 
     // 1. Default branch push confirmation gate in GitPushDialog.
     await gitWorkflowStore.getState().openPushDialog();
@@ -744,7 +729,9 @@ describe("Git remote delivery cross-feature wiring", () => {
       aheadCount: 1,
     });
     await workspaceGitStore.getState().refreshStatus({ invalidateDiffs: true });
-    syncStoresFromWorkspaceGit(THREAD_AUTHOR_ID);
+    syncDeliveryFromGitSnapshot(THREAD_AUTHOR_ID, {
+      refreshPullRequest: false,
+    });
 
     await gitWorkflowStore.getState().openPushDialog();
     expect(await gitWorkflowStore.getState().submitPush()).toBe(false);
@@ -780,8 +767,8 @@ describe("Git remote delivery cross-feature wiring", () => {
     );
     expect(nffHtml).toContain('data-testid="git-push-failure"');
 
-    // Retry push succeeds and renders post-push "Create PR" handoff button.
-    expect(await gitWorkflowStore.getState().submitPush()).toBe(true);
+    // Retry push succeeds via unified coordinator and renders post-push "Create PR" handoff button.
+    expect(await submitPushAndRefreshPullRequest()).toBe(true);
     const pushSuccessHtml = await renderMarkup(
       "en-US",
       createElement(GitPushDialogBody, {
@@ -810,26 +797,14 @@ describe("Git remote delivery cross-feature wiring", () => {
     );
     expect(pushSuccessHtml).toContain('data-testid="git-push-open-pr"');
 
-    // 3. Handoff via `OPEN_PULL_REQUEST_DIALOG_EVENT` payload opens `GitPullRequestDialog` -> Draft PR creation.
-    const handoffDetail: OpenPullRequestDialogDetail = {
-      preferStatusPopover: false,
-    };
-    expect(OPEN_PULL_REQUEST_DIALOG_EVENT).toBe(
-      "pamu:open-pull-request-dialog",
-    );
-    handleOpenPullRequestEvent(handoffDetail);
-    // Allow the async preparePromise kicked off by `openCreatePullRequestDialog` to settle.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 3. Direct coordinator handoff closes `GitPushDialog` and opens `GitPullRequestDialog` -> Draft PR creation.
+    await handoffFromPushToPullRequest();
+    expect(gitWorkflowStore.getState().pushDialogOpen).toBe(false);
     expect(pullRequestStore.getState().dialogOpen).toBe(true);
     expect(pullRequestStore.getState().prepareResult?.ready).toBe(true);
 
     const toast = createToastCapture();
     try {
-      pullRequestStore.getState().setCallbacks({
-        onPullRequestCreated: (result) => {
-          appToast.success(`Created PR #${result.pullRequest.number}`);
-        },
-      });
       pullRequestStore.getState().setDraft(true);
       pullRequestStore.getState().setTitle("feat: end-to-end remote delivery");
       const created = await pullRequestStore
@@ -839,6 +814,7 @@ describe("Git remote delivery cross-feature wiring", () => {
       expect(createPrRequests).toHaveLength(1);
       expect(createPrRequests[0].draft).toBe(true);
       expect(createPrRequests[0].threadId).toBe(THREAD_AUTHOR_ID);
+      expect(getActiveBranchPullRequest()?.number).toBe(115);
       expect(toast.latestNotice()).toContain("#115");
     } finally {
       toast.dispose();
@@ -884,7 +860,7 @@ describe("Git remote delivery cross-feature wiring", () => {
 
     // 5. `preferStatusPopover: true` opens Changes pane + PR status popover, renders review decision,
     //    grouped CI checks (`attention`, `running`, collapsed `completed`), and navigates on Linked Thread click.
-    handleOpenPullRequestEvent({ preferStatusPopover: true });
+    await openPullRequestAction({ preferStatusPopover: true });
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
     expect(useLayoutStore.getState().sidePaneTab).toBe("changes");
     expect(pullRequestStore.getState().statusPopoverOpen).toBe(true);

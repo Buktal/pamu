@@ -9,16 +9,11 @@ export {
   GitPushDialogBody,
   type GitPushDialogBodyProps,
   type GitPushFailureState,
-  GitWorkflowHost,
   gitWorkflowStore,
   hasMatchingBranchUpstream,
   isGitWorkflowAvailable,
-  isOpenPullRequest,
-  OPEN_PULL_REQUEST_DIALOG_EVENT,
-  type OpenPullRequestDialogDetail,
   resolvePushFailureCopyKeys,
   shouldShowComposerGitPill,
-  useGitWorkflowStore,
 } from "@/features/workspace/git-workflow";
 export {
   ComposerGitChangesPill,

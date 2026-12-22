@@ -34,14 +34,15 @@ import {
   commitBlockReasonToErrorKey,
   EMPTY_PUSH_STATE,
   EMPTY_SWITCH_ASSIST_STATE,
-  type GitWorkflowCallbacks,
   type GitWorkflowStoreState,
   INITIAL_GIT_WORKFLOW_STATE,
+  invalidateGitWorkflowQueries,
+  notifyGitWorkflowError,
+  notifyGitWorkflowSuccess,
 } from "./gitWorkflowState";
 import { createSwitchAssistActions } from "./gitWorkflowSwitchAssist";
 
 export type {
-  GitWorkflowCallbacks,
   GitWorkflowStoreState,
   SwitchAssistStep,
 } from "./gitWorkflowState";
@@ -58,7 +59,6 @@ interface WorkflowRuntimeContext {
     workspace: number;
     branchRequest: number;
   };
-  getCallbacks: () => GitWorkflowCallbacks;
 }
 
 // Syncs execution-root binding and invalidates stale cached branch snapshots whenever external Git state changes.
@@ -94,12 +94,11 @@ function executeSyncWorkspaceGitSnapshot(
   const branchOrRevisionChanged =
     current.syncedRevision !== revision || branchChanged;
   if (branchOrRevisionChanged) {
-    // Drop stale local branch list snapshots (and stale branch PR badge on branch switch) after external Git updates.
+    // Drop stale local branch list snapshots after external Git updates.
     ctx.set({
       syncedRevision: revision,
       syncedBranch: currentBranch,
       branchesResult: null,
-      ...(branchChanged ? { activeBranchPullRequest: null } : {}),
     });
   }
 }
@@ -171,7 +170,7 @@ async function executeRequestSwitchBranch(
   }
 
   if (ctx.gitStore.getState().isWriteLeaseBusy()) {
-    ctx.getCallbacks().onErrorFeedback?.("git.errorWriteLeaseBusy", null);
+    notifyGitWorkflowError("git.errorWriteLeaseBusy", null);
     return false;
   }
 
@@ -216,11 +215,9 @@ async function executeRequestSwitchBranch(
         }
       }
       const errorKey = resolveBranchMutationErrorKey(result.kind);
-      ctx
-        .getCallbacks()
-        .onErrorFeedback?.(errorKey, result.detail ?? result.message, {
-          branch: result.branchName ?? trimmedTarget,
-        });
+      notifyGitWorkflowError(errorKey, result.detail ?? result.message, {
+        branch: result.branchName ?? trimmedTarget,
+      });
       return false;
     }
 
@@ -234,9 +231,8 @@ async function executeRequestSwitchBranch(
       await ctx.gitStore
         .getState()
         .refreshStatus({ silent: true, invalidateDiffs: true });
-      const callbacks = ctx.getCallbacks();
-      callbacks.onMutationSettled?.();
-      callbacks.onSuccessNotice?.("git.switchBranchSuccess", {
+      invalidateGitWorkflowQueries();
+      notifyGitWorkflowSuccess("git.switchBranchSuccess", {
         branch: result.branchName ?? trimmedTarget,
       });
     }
@@ -249,7 +245,7 @@ async function executeRequestSwitchBranch(
     }
     ctx.set({ mutationPending: false });
     const errorKey = writeLeaseBlocked ? "git.errorWriteLeaseBusy" : null;
-    ctx.getCallbacks().onErrorFeedback?.(errorKey, extractErrorMessage(error), {
+    notifyGitWorkflowError(errorKey, extractErrorMessage(error), {
       branch: trimmedTarget,
     });
     return false;
@@ -317,9 +313,8 @@ async function executeSubmitCreateBranch(
     await ctx.gitStore
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: true });
-    const callbacks = ctx.getCallbacks();
-    callbacks.onMutationSettled?.();
-    callbacks.onSuccessNotice?.("git.createBranchSuccess", {
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.createBranchSuccess", {
       branch: result.branchName ?? trimmedName,
     });
     return true;
@@ -393,9 +388,8 @@ async function executeSubmitCommit(
     await ctx.gitStore
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: true });
-    const callbacks = ctx.getCallbacks();
-    callbacks.onMutationSettled?.();
-    callbacks.onSuccessNotice?.("git.commitSuccess", {
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.commitSuccess", {
       shortOid: result.commitOid.slice(0, 7),
     });
     return true;
@@ -494,9 +488,7 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
 // Creates an isolated Git workflow store coordinating branch operations, switch-assist recovery, and local commits.
 export function createGitWorkflowStore(
   gitStore: StoreApi<WorkspaceGitStoreState> = workspaceGitStore,
-  initialCallbacks: GitWorkflowCallbacks = {},
 ) {
-  let callbacks: GitWorkflowCallbacks = { ...initialCallbacks };
   const gens = { workspace: 0, branchRequest: 0 };
 
   return createStore<GitWorkflowStoreState>((set, get) => {
@@ -520,7 +512,6 @@ export function createGitWorkflowStore(
       gitStore,
       activeExecutionRoot,
       gens,
-      getCallbacks: () => callbacks,
     };
 
     const sharedSliceContext = {
@@ -529,7 +520,6 @@ export function createGitWorkflowStore(
       gitStore,
       activeExecutionRoot,
       getWorkspaceGen: () => gens.workspace,
-      getCallbacks: () => callbacks,
     };
 
     return {
@@ -537,16 +527,6 @@ export function createGitWorkflowStore(
       ...createSwitchAssistActions(sharedSliceContext),
       ...createPushWorkflowActions(sharedSliceContext),
       ...createWorkflowDialogControlActions(ctx),
-
-      // Attaches host-level feedback and query-invalidation callbacks without recreating the store.
-      setCallbacks: (nextCallbacks) => {
-        callbacks = { ...nextCallbacks };
-      },
-
-      // Syncs the active branch's pull-request snapshot so composer pill and push dialog reflect PR state.
-      setActiveBranchPullRequest: (activeBranchPullRequest) => {
-        set({ activeBranchPullRequest });
-      },
 
       syncWorkspaceGitSnapshot: (params) =>
         executeSyncWorkspaceGitSnapshot(ctx, params),
@@ -560,14 +540,13 @@ export function createGitWorkflowStore(
       reset: () => {
         gens.workspace += 1;
         gens.branchRequest += 1;
-        callbacks = {};
         set({ ...INITIAL_GIT_WORKFLOW_STATE });
       },
     };
   });
 }
 
-/** Singleton Git workflow store shared across TitleBar, Composer Changes Pill, Changes Pane, and GitWorkflowHost. */
+/** Singleton Git workflow store shared across TitleBar, Composer Changes Pill, Changes Pane, and ExecutionRootDeliveryHost. */
 export const gitWorkflowStore = createGitWorkflowStore();
 
 // React selector hook bound to the shared singleton `gitWorkflowStore`.

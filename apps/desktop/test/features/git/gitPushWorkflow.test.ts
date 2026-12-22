@@ -14,6 +14,7 @@ import type {
   GitPushPreviewRequest,
   GitStatusSnapshot,
 } from "@pamu/contracts";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   installTestTransports,
@@ -167,7 +168,7 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
   test("opens push dialog, switches remotes with preview refetch, enforces default-branch confirmation, and completes push", async () => {
     const previewRequests: GitPushPreviewRequest[] = [];
     const pushRequests: GitPushBranchRequest[] = [];
-    const notices: string[] = [];
+    const toast = createToastCapture();
     let currentSnapshot = makeSnapshot({ branch: "main", aheadCount: 1 });
 
     installPushTestTransport(() => currentSnapshot, {
@@ -223,37 +224,41 @@ describe("gitWorkflowStore remote push & Commit & Push flows", () => {
     });
 
     const gitStore = createWorkspaceGitStore();
-    const workflowStore = createGitWorkflowStore(gitStore, {
-      onSuccessNotice: (key) => notices.push(key),
-    });
-    await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
+    const workflowStore = createGitWorkflowStore(gitStore);
+    try {
+      await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
-    await workflowStore.getState().openPushDialog();
-    expect(workflowStore.getState().pushDialogOpen).toBe(true);
-    expect(workflowStore.getState().pushPreview?.remoteName).toBe("origin");
-    expect(previewRequests).toHaveLength(1);
+      await workflowStore.getState().openPushDialog();
+      expect(workflowStore.getState().pushDialogOpen).toBe(true);
+      expect(workflowStore.getState().pushPreview?.remoteName).toBe("origin");
+      expect(previewRequests).toHaveLength(1);
 
-    // Switching remote refetches preview and resets default-branch confirmation.
-    workflowStore.getState().setConfirmDefaultBranch(true);
-    await workflowStore.getState().selectPushRemote("upstream");
-    expect(previewRequests).toHaveLength(2);
-    expect(previewRequests[1]?.remoteOverride).toBe("upstream");
-    expect(workflowStore.getState().selectedRemote).toBe("upstream");
-    expect(workflowStore.getState().confirmDefaultBranch).toBe(false);
+      // Switching remote refetches preview and resets default-branch confirmation.
+      workflowStore.getState().setConfirmDefaultBranch(true);
+      await workflowStore.getState().selectPushRemote("upstream");
+      expect(previewRequests).toHaveLength(2);
+      expect(previewRequests[1]?.remoteOverride).toBe("upstream");
+      expect(workflowStore.getState().selectedRemote).toBe("upstream");
+      expect(workflowStore.getState().confirmDefaultBranch).toBe(false);
 
-    // Default branch push is blocked until confirmation checkbox is checked.
-    expect(await workflowStore.getState().submitPush()).toBe(false);
-    expect(pushRequests).toHaveLength(0);
+      // Default branch push is blocked until confirmation checkbox is checked.
+      expect(await workflowStore.getState().submitPush()).toBe(false);
+      expect(pushRequests).toHaveLength(0);
 
-    // After checking default-branch confirmation, push proceeds and preserves open dialog with result for PR handoff.
-    workflowStore.getState().setConfirmDefaultBranch(true);
-    expect(await workflowStore.getState().submitPush()).toBe(true);
-    expect(pushRequests).toHaveLength(1);
-    expect(pushRequests[0]?.remoteName).toBe("upstream");
-    expect(pushRequests[0]?.confirmDefaultBranch).toBe(true);
-    expect(workflowStore.getState().pushResult?.ok).toBe(true);
-    expect(workflowStore.getState().pushDialogOpen).toBe(true);
-    expect(notices).toContain("git.pushSuccessNotice");
+      // After checking default-branch confirmation, push proceeds and preserves open dialog with result for PR handoff.
+      workflowStore.getState().setConfirmDefaultBranch(true);
+      expect(await workflowStore.getState().submitPush()).toBe(true);
+      expect(pushRequests).toHaveLength(1);
+      expect(pushRequests[0]?.remoteName).toBe("upstream");
+      expect(pushRequests[0]?.confirmDefaultBranch).toBe(true);
+      expect(workflowStore.getState().pushResult?.ok).toBe(true);
+      expect(workflowStore.getState().pushDialogOpen).toBe(true);
+      expect(toast.latestNotice()).toBe(
+        i18n.t("git.pushSuccessNotice", { branch: "main", remote: "upstream" }),
+      );
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("locks push dialog dismissal while pushing, cancels active operationId, and preserves structured failure for retry", async () => {

@@ -1,6 +1,6 @@
 /**
  * Unit and static-markup tests for `WorkspaceChangesToolbar` Push & PR controls
- * and `handleOpenPullRequestEvent` cross-feature dispatch wiring.
+ * and `openPullRequestAction` delivery coordination wiring.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type {
@@ -18,10 +18,8 @@ import {
   WorkspaceChangesToolbar,
   type WorkspaceChangesToolbarProps,
 } from "@/features/workspace/changes/WorkspaceChangesToolbar";
-import {
-  handleOpenPullRequestEvent,
-  pullRequestStore,
-} from "@/features/workspace/pull-requests";
+import { openPullRequestAction } from "@/features/workspace/delivery";
+import { pullRequestStore } from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { useLayoutStore } from "@/state";
@@ -201,7 +199,7 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
     expect(html).not.toContain('data-testid="git-changes-create-pr-trigger"');
   });
 
-  test("routes OPEN_PULL_REQUEST_DIALOG_EVENT to create dialog or Changes status popover cleanly", async () => {
+  test("routes openPullRequestAction to create dialog or Changes status popover cleanly", async () => {
     const existingPr = makePr({ number: 314 });
     const branchStatus: BranchPullRequestStatus = {
       available: true,
@@ -257,7 +255,7 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
     });
 
     // Without cached open PR, opens Create PR dialog.
-    handleOpenPullRequestEvent({ preferStatusPopover: false });
+    await openPullRequestAction({ preferStatusPopover: false });
     expect(pullRequestStore.getState().dialogOpen).toBe(true);
     pullRequestStore.getState().closePullRequestDialog();
 
@@ -265,7 +263,7 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
     await pullRequestStore
       .getState()
       .refreshBranchStatus({ forceRefresh: true });
-    handleOpenPullRequestEvent({ preferStatusPopover: true });
+    await openPullRequestAction({ preferStatusPopover: true });
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
     expect(useLayoutStore.getState().sidePaneTab).toBe("changes");
     expect(pullRequestStore.getState().statusPopoverOpen).toBe(true);

@@ -16,7 +16,6 @@ import {
   listPullRequestLinkedThreads,
   listThreadPullRequests,
 } from "@/agent/client";
-import { gitWorkflowStore } from "@/features/workspace/git";
 import { formatCommandFailureParts } from "@/i18n";
 import { normalizeWorktreePath } from "@/lib/executionRoot";
 import { upsertLruRecord } from "@/lib/utils";
@@ -44,13 +43,13 @@ export {
   MAX_CACHED_PR_THREADS,
   type PullRequestStoreOptions,
   type PullRequestStoreState,
+  selectActiveBranchPullRequest,
 } from "./pullRequestStoreState";
 
 interface PullRequestRuntimeContext {
   set: StoreApi<PullRequestStoreState>["setState"];
   get: StoreApi<PullRequestStoreState>["getState"];
   clock: () => number;
-  notifyActivePr?: (pr: PullRequestSnapshot | null) => void;
   gens: {
     activeRoot: number;
     dialogSession: number;
@@ -166,14 +165,6 @@ function executeSyncExecutionRoot(
     ctx.gens.activeRoot += 1;
     ctx.gens.dialogSession += 1;
     ctx.gens.prepare += 1;
-    const nextSlice = getExecutionRootPullRequestSlice(
-      current.byRoot,
-      params.rootKey,
-    );
-    const matchingPr =
-      nextSlice.branchName === params.branchName
-        ? (nextSlice.status?.pullRequest ?? null)
-        : null;
 
     ctx.set({
       activeRootKey: params.rootKey,
@@ -187,7 +178,6 @@ function executeSyncExecutionRoot(
       statusPopoverOpen: false,
       ...EMPTY_DIALOG_STATE,
     });
-    ctx.notifyActivePr?.(matchingPr);
     return;
   }
 
@@ -210,7 +200,6 @@ function executeSyncExecutionRoot(
       statusPopoverOpen: false,
       ...EMPTY_DIALOG_STATE,
     });
-    ctx.notifyActivePr?.(null);
     return;
   }
 
@@ -303,7 +292,6 @@ async function executeRefreshBranchStatus(
       latest.activeRootKey === rootKey &&
       ctx.gens.activeRoot === expectedRootGen
     ) {
-      ctx.notifyActivePr?.(result.pullRequest);
       if (result.pullRequest && latest.statusPopoverOpen) {
         void ctx.get().loadLinkedThreads(result.pullRequest);
       }
@@ -429,11 +417,9 @@ async function executeLoadThreadPullRequests(
   }
 }
 
-// Creates an isolated per-ExecutionRoot pull-request store with optional clock and lifecycle callbacks.
+// Creates an isolated per-ExecutionRoot pull-request store with optional clock injection.
 export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
   const clock = options.now ?? (() => Date.now());
-  const notifyActivePr = options.onActiveBranchPullRequestChange;
-  let onPullRequestCreated = options.onPullRequestCreated;
 
   const gens = { activeRoot: 0, dialogSession: 0, prepare: 0 };
   const statusGenByRoot = new Map<string, number>();
@@ -445,7 +431,6 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
       set,
       get,
       clock,
-      notifyActivePr,
       gens,
       statusGenByRoot,
       linkedThreadsGenByRoot,
@@ -456,8 +441,6 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
       set,
       get,
       clock,
-      notifyActivePr,
-      getOnPullRequestCreated: () => onPullRequestCreated,
       gens,
       patchRootSlice: (rootKey, updater) =>
         patchRootSlice(ctx, rootKey, updater),
@@ -466,11 +449,6 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
     return {
       ...INITIAL_PR_DATA_STATE,
       ...dialogActions,
-
-      // Attaches host-level notification callbacks without recreating the store.
-      setCallbacks: (callbacks) => {
-        onPullRequestCreated = callbacks.onPullRequestCreated;
-      },
 
       syncExecutionRoot: (params) => executeSyncExecutionRoot(ctx, params),
       refreshBranchStatus: (options) =>
@@ -483,12 +461,8 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
   });
 }
 
-/** Singleton PR store synchronized with `gitWorkflowStore.setActiveBranchPullRequest`. */
-export const pullRequestStore = createPullRequestStore({
-  onActiveBranchPullRequestChange: (pr) => {
-    gitWorkflowStore.getState().setActiveBranchPullRequest(pr);
-  },
-});
+/** Singleton per-ExecutionRoot pull-request store coordinated by `ExecutionRootDelivery`. */
+export const pullRequestStore = createPullRequestStore();
 
 // React selector hook bound to the shared singleton `pullRequestStore`.
 export function usePullRequestStore<T>(

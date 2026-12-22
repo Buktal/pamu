@@ -1,13 +1,29 @@
 /**
  * Unit tests for the single-source workspace write-lease store (`writeLeaseStore`).
- * Covers live derivation across all three authoritative sources: active mutating Agent turn
- * projections, backend Git status snapshot flags, and transient mutation rejections.
+ * Covers live derivation across all three authoritative sources (active mutating execution roots,
+ * backend Git status snapshot flags, and transient mutation rejections) and verifies zero
+ * write-lease recomputations across 60fps streaming `textDelta` frames.
  */
 
-import { describe, expect, test } from "bun:test";
-import type { PermissionMode, TurnStatus, Workspace } from "@pamu/contracts";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type {
+  PermissionMode,
+  StreamMessage,
+  TurnStatus,
+  Workspace,
+} from "@pamu/contracts";
 import { createStore } from "zustand/vanilla";
-import type { ThreadProjection } from "@/agent/projection";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import {
+  type ActiveMutatingExecutionRoot,
+  createThreadProjectionStore,
+  deriveAllActiveMutatingExecutionRoots,
+  type StreamFrameScheduler,
+  type ThreadProjection,
+} from "@/agent/projection";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
@@ -33,6 +49,10 @@ const WORKSPACE_A: Workspace = {
   defaultModelId: null,
   defaultPermissionMode: null,
 };
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 // Builds a minimal thread projection fixture for write-lease reactivity tests.
 function makeProjection(params: {
@@ -152,10 +172,12 @@ function makeProjection(params: {
 }
 
 describe("writeLeaseStore", () => {
-  test("reactively tracks active mutating turns, ignores read_only turns, and clears on completion", () => {
+  test("reactively tracks active mutating roots, ignores read_only turns, and clears on completion", () => {
     const projectionStore = createStore<{
-      projections: Record<string, ThreadProjection>;
-    }>(() => ({ projections: {} }));
+      activeMutatingExecutionRoots: Readonly<
+        Record<string, ActiveMutatingExecutionRoot>
+      >;
+    }>(() => ({ activeMutatingExecutionRoots: {} }));
 
     const leaseStore = createWorkspaceWriteLeaseStore({ projectionStore });
     leaseStore.getState().bindExecutionRoot(ROOT_A);
@@ -163,7 +185,7 @@ describe("writeLeaseStore", () => {
 
     // Read-only turn on the same workspace does NOT occupy the write lease.
     projectionStore.setState({
-      projections: {
+      activeMutatingExecutionRoots: deriveAllActiveMutatingExecutionRoots({
         t1: makeProjection({
           threadId: "t1",
           workspaceId: "ws-a",
@@ -171,14 +193,14 @@ describe("writeLeaseStore", () => {
           permissionMode: "read_only",
           turnStatus: "running",
         }),
-      },
+      }),
     });
     expect(leaseStore.getState().activeMutatingTurn).toBe(false);
     expect(leaseStore.getState().writeLeaseBusy).toBe(false);
 
     // Active mutating turn on matching physical path occupies the write lease reactively.
     projectionStore.setState({
-      projections: {
+      activeMutatingExecutionRoots: deriveAllActiveMutatingExecutionRoots({
         t2: makeProjection({
           threadId: "t2",
           workspaceId: null,
@@ -186,7 +208,7 @@ describe("writeLeaseStore", () => {
           permissionMode: "auto_edit",
           turnStatus: "running",
         }),
-      },
+      }),
     });
     expect(leaseStore.getState().activeMutatingTurn).toBe(true);
     expect(leaseStore.getState().writeLeaseBusy).toBe(true);
@@ -206,7 +228,7 @@ describe("writeLeaseStore", () => {
     // Completing the turn also clears any stale mutation-blocked latch automatically.
     leaseStore.getState().markMutationBlocked(true);
     projectionStore.setState({
-      projections: {
+      activeMutatingExecutionRoots: deriveAllActiveMutatingExecutionRoots({
         t2: makeProjection({
           threadId: "t2",
           workspaceId: null,
@@ -214,7 +236,7 @@ describe("writeLeaseStore", () => {
           permissionMode: "auto_edit",
           turnStatus: "completed",
         }),
-      },
+      }),
     });
     expect(leaseStore.getState().activeMutatingTurn).toBe(false);
     expect(leaseStore.getState().mutationWriteLeaseBlocked).toBe(false);
@@ -228,7 +250,7 @@ describe("writeLeaseStore", () => {
     leaseStore.getState().bindExecutionRoot(ROOT_A);
     leaseStore.getState().dispose();
     projectionStore.setState({
-      projections: {
+      activeMutatingExecutionRoots: deriveAllActiveMutatingExecutionRoots({
         t3: makeProjection({
           threadId: "t3",
           workspaceId: "ws-a",
@@ -236,9 +258,105 @@ describe("writeLeaseStore", () => {
           permissionMode: "auto_edit",
           turnStatus: "running",
         }),
-      },
+      }),
     });
     expect(leaseStore.getState().activeMutatingTurn).toBe(false);
+  });
+
+  test("triggers zero write-lease recomputations across 60 consecutive streaming textDelta frames", async () => {
+    const stream = {
+      emit: null as ((message: StreamMessage) => void) | null,
+    };
+    const pendingFrames: Array<() => void> = [];
+    const manualScheduler: StreamFrameScheduler = {
+      schedule: (cb) => {
+        pendingFrames.push(cb);
+        return () => {};
+      },
+    };
+
+    installTestTransports({
+      agent: {
+        subscribeThread: async (_threadId, onMessage) => {
+          stream.emit = onMessage;
+          return { subscriptionId: "sub-stream", unsubscribe: async () => {} };
+        },
+      },
+    });
+
+    const projectionStore = createThreadProjectionStore(12, 24, {
+      frameScheduler: manualScheduler,
+    });
+    const leaseStore = createWorkspaceWriteLeaseStore({ projectionStore });
+    leaseStore.getState().bindExecutionRoot(ROOT_A);
+
+    const syncSpy = spyOn(leaseStore.getState(), "syncActiveMutatingRoots");
+
+    await projectionStore.getState().activateThread("t-stream");
+    const initialSnapshot = makeProjection({
+      threadId: "t-stream",
+      workspaceId: "ws-a",
+      workspacePath: WORKSPACE_A.path,
+      permissionMode: "auto_edit",
+      turnStatus: "running",
+    }).snapshot;
+    const emit = stream.emit;
+    if (!initialSnapshot || !emit) {
+      throw new Error("Expected initial snapshot and active stream emitter");
+    }
+
+    // Turn enters active mutating state -> write lease recomputes once and marks busy.
+    emit({ type: "snapshot", snapshot: initialSnapshot });
+    expect(leaseStore.getState().writeLeaseBusy).toBe(true);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+
+    const rootsRefBeforeDeltas =
+      projectionStore.getState().activeMutatingExecutionRoots;
+
+    // Push 60 consecutive textDelta frames (~1 second of 60fps streaming).
+    for (let i = 1; i <= 60; i += 1) {
+      emit({
+        type: "event",
+        seq: 1 + i,
+        change: {
+          type: "textDelta",
+          turnId: "turn-1",
+          itemId: "item-1",
+          text: `chunk-${i} `,
+        },
+      });
+      const flush = pendingFrames.shift();
+      flush?.();
+    }
+
+    // Projection text updated 60 times, yet activeMutatingExecutionRoots stayed referentially identical -> 0 recomputations!
+    expect(
+      projectionStore.getState().projections["t-stream"]?.snapshot?.turns[0]
+        ?.response,
+    ).toContain("chunk-60");
+    expect(projectionStore.getState().activeMutatingExecutionRoots).toBe(
+      rootsRefBeforeDeltas,
+    );
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+
+    // Turn finishes -> write lease recomputes once more and unlocks.
+    emit({
+      type: "event",
+      seq: 62,
+      change: {
+        type: "turnState",
+        turnId: "turn-1",
+        status: "completed",
+        queue: null,
+        error: null,
+        failure: null,
+        completedAt: 2,
+      },
+    });
+    expect(leaseStore.getState().writeLeaseBusy).toBe(false);
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+
+    leaseStore.getState().dispose();
   });
 
   test("combines snapshot busy and mutation rejection flags and resets cleanly on execution root switch", () => {

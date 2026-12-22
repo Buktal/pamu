@@ -29,6 +29,11 @@ import {
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  handoffFromPushToPullRequest,
+  submitPushAndRefreshPullRequest,
+  useActiveBranchPullRequest,
+} from "@/features/workspace/delivery/executionRootDelivery";
 import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import {
   GitPushCommitsSection,
@@ -37,7 +42,6 @@ import {
   GitPushVerificationCard,
 } from "./GitPushDialogSections";
 import {
-  dispatchOpenPullRequestDialog,
   evaluatePushSubmitGuard,
   type GitPushFailureState,
   isOpenPullRequest,
@@ -497,23 +501,11 @@ export function GitPushDialog() {
   const cancellingPush = useGitWorkflowStore((state) => state.cancellingPush);
   const pushResult = useGitWorkflowStore((state) => state.pushResult);
   const pushFailure = useGitWorkflowStore((state) => state.pushFailure);
-  const activeBranchPullRequest = useGitWorkflowStore(
-    (state) => state.activeBranchPullRequest,
-  );
-  const workspaceId = useGitWorkflowStore((state) => state.workspaceId);
-  const worktreePath = useGitWorkflowStore((state) => state.worktreePath);
+  const activeBranchPullRequest = useActiveBranchPullRequest();
 
-  // Dispatches the decoupled PR dialog or status-popover open event after push and closes the push modal.
+  // Closes the push modal and hands off directly to the PR dialog or status popover via `ExecutionRootDelivery`.
   const handleOpenPullRequest = () => {
-    const branchName = pushResult?.localBranch ?? preview?.localBranch ?? null;
-    const preferStatusPopover = isOpenPullRequest(activeBranchPullRequest);
-    gitWorkflowStore.getState().closePushDialog();
-    dispatchOpenPullRequestDialog({
-      workspaceId,
-      worktreePath,
-      branchName,
-      preferStatusPopover,
-    });
+    void handoffFromPushToPullRequest();
   };
 
   return (
@@ -555,7 +547,7 @@ export function GitPushDialog() {
           onSwitchToCreateBranch={() =>
             gitWorkflowStore.getState().switchFromPushToCreateBranch()
           }
-          onSubmit={() => void gitWorkflowStore.getState().submitPush()}
+          onSubmit={() => void submitPushAndRefreshPullRequest()}
           onCancelActivePush={() =>
             void gitWorkflowStore.getState().cancelActivePush()
           }

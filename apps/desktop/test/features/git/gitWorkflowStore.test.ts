@@ -13,12 +13,14 @@ import type {
   GitCommitResult,
   GitStatusSnapshot,
 } from "@pamu/contracts";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import i18n from "@/i18n";
 import {
   buildExecutionRootKey,
   createExecutionRootTarget,
@@ -209,7 +211,7 @@ describe("gitWorkflowStore", () => {
     let committed = false;
     let switchAttempts = 0;
     let commitPayload: GitCommitRequest | null = null;
-    const notices: string[] = [];
+    const toast = createToastCapture();
 
     installTestTransports({
       agent: {
@@ -305,20 +307,20 @@ describe("gitWorkflowStore", () => {
     });
 
     const gitStore = createWorkspaceGitStore();
-    const workflowStore = createGitWorkflowStore(gitStore, {
-      onSuccessNotice: (key) => notices.push(key),
-    });
-    await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
+    const workflowStore = createGitWorkflowStore(gitStore);
+    try {
+      await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
-    // Attempt switch -> enters Step 1 ("blocked") with resolved affected files.
-    const firstSwitchOk = await workflowStore
-      .getState()
-      .requestSwitchBranch("main");
-    expect(firstSwitchOk).toBe(false);
-    expect(switchAttempts).toBe(1);
-    expect(workflowStore.getState().switchAssistStep).toBe("blocked");
-    expect(workflowStore.getState().switchAssistContext?.affectedFiles).toEqual(
-      [
+      // Attempt switch -> enters Step 1 ("blocked") with resolved affected files.
+      const firstSwitchOk = await workflowStore
+        .getState()
+        .requestSwitchBranch("main");
+      expect(firstSwitchOk).toBe(false);
+      expect(switchAttempts).toBe(1);
+      expect(workflowStore.getState().switchAssistStep).toBe("blocked");
+      expect(
+        workflowStore.getState().switchAssistContext?.affectedFiles,
+      ).toEqual([
         {
           path: "src/shared.ts",
           workspaceRelativePath: "src/shared.ts",
@@ -327,37 +329,41 @@ describe("gitWorkflowStore", () => {
           deletions: 2,
           isBinary: false,
         },
-      ],
-    );
+      ]);
 
-    // Advance to Step 2 ("commit"), enter commit message, and submit.
-    workflowStore.getState().proceedSwitchAssistToCommit();
-    expect(workflowStore.getState().switchAssistStep).toBe("commit");
+      // Advance to Step 2 ("commit"), enter commit message, and submit.
+      workflowStore.getState().proceedSwitchAssistToCommit();
+      expect(workflowStore.getState().switchAssistStep).toBe("commit");
 
-    workflowStore
-      .getState()
-      .setSwitchAssistCommitMessage("chore: save wip before switch");
-    const assistResult = await workflowStore
-      .getState()
-      .submitSwitchAssistCommit();
+      workflowStore
+        .getState()
+        .setSwitchAssistCommitMessage("chore: save wip before switch");
+      const assistResult = await workflowStore
+        .getState()
+        .submitSwitchAssistCommit();
 
-    expect(assistResult).toBe(true);
-    expect<GitCommitRequest | null>(commitPayload).toEqual({
-      workspaceId: "ws-1",
-      worktreePath: null,
-      message: "chore: save wip before switch",
-      includeUnstaged: true,
-      paths: null,
-    });
-    expect(switchAttempts).toBe(2);
-    expect(gitStore.getState().status?.summary.currentBranch).toBe("main");
-    expect(workflowStore.getState().switchAssistStep).toBeNull();
-    expect(workflowStore.getState().switchAssistCommitDraft).toBe("");
-    expect(notices).toContain("git.switchBranchSuccess");
+      expect(assistResult).toBe(true);
+      expect<GitCommitRequest | null>(commitPayload).toEqual({
+        workspaceId: "ws-1",
+        worktreePath: null,
+        message: "chore: save wip before switch",
+        includeUnstaged: true,
+        paths: null,
+      });
+      expect(switchAttempts).toBe(2);
+      expect(gitStore.getState().status?.summary.currentBranch).toBe("main");
+      expect(workflowStore.getState().switchAssistStep).toBeNull();
+      expect(workflowStore.getState().switchAssistCommitDraft).toBe("");
+      expect(toast.latestNotice()).toBe(
+        i18n.t("git.switchBranchSuccess", { branch: "main" }),
+      );
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("preserves switch-assist commit draft on failure and reports localized error for non-overwrite blocks", async () => {
-    const errors: Array<{ key: string | null; detail: string | null }> = [];
+    const toast = createToastCapture();
     installTestTransports({
       agent: {
         getGitStatus: async () =>
@@ -428,15 +434,17 @@ describe("gitWorkflowStore", () => {
     });
 
     const gitStore = createWorkspaceGitStore();
-    const workflowStore = createGitWorkflowStore(gitStore, {
-      onErrorFeedback: (key, detail) => errors.push({ key, detail }),
-    });
-    await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
+    const workflowStore = createGitWorkflowStore(gitStore);
+    try {
+      await gitStore.getState().bindExecutionRoot(mainRoot("ws-1"));
 
-    // Non-overwrite error surfaces localized error key without entering switch-assist.
-    await workflowStore.getState().requestSwitchBranch("blocked-conflict");
-    expect(workflowStore.getState().switchAssistStep).toBeNull();
-    expect(errors[0]?.key).toBe("git.errorConflictsPresent");
+      // Non-overwrite error surfaces localized error toast without entering switch-assist.
+      await workflowStore.getState().requestSwitchBranch("blocked-conflict");
+      expect(workflowStore.getState().switchAssistStep).toBeNull();
+      expect(toast.latestError()).toBe(i18n.t("git.errorConflictsPresent"));
+    } finally {
+      toast.dispose();
+    }
 
     // Overwrite error -> Step 2 commit fails -> draft MUST be preserved for retry!
     await workflowStore.getState().requestSwitchBranch("main");
@@ -582,7 +590,7 @@ describe("gitWorkflowStore", () => {
   });
 
   test("blocks write mutations under active write lease and resets dialog state on workspace switch", async () => {
-    const errors: Array<string | null> = [];
+    const toast = createToastCapture();
     const busySnapshot: GitStatusSnapshot = {
       ...makeSnapshot("main", {
         writeLeaseBusy: true,
@@ -611,14 +619,15 @@ describe("gitWorkflowStore", () => {
     const gitStore = createWorkspaceGitStore();
     await gitStore.getState().bindExecutionRoot(mainRoot("ws-busy"));
 
-    const workflowStore = createGitWorkflowStore(gitStore, {
-      onErrorFeedback: (key) => errors.push(key),
-    });
-
-    expect(
-      await workflowStore.getState().requestSwitchBranch("feat/next"),
-    ).toBe(false);
-    expect(errors).toContain("git.errorWriteLeaseBusy");
+    const workflowStore = createGitWorkflowStore(gitStore);
+    try {
+      expect(
+        await workflowStore.getState().requestSwitchBranch("feat/next"),
+      ).toBe(false);
+      expect(toast.latestError()).toBe(i18n.t("git.errorWriteLeaseBusy"));
+    } finally {
+      toast.dispose();
+    }
 
     workflowStore.getState().openCreateBranchDialog();
     workflowStore.getState().setCreateBranchName("feat/new");
