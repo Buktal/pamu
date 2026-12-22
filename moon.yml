@@ -14,6 +14,10 @@ fileGroups:
     - "sgconfig.yml"
     - "rules/**/*"
     - "rule-tests/**/*"
+    - ".dependency-cruiser.cjs"
+    - "knip.json"
+    - "deny.toml"
+    - ".remarkrc.mjs"
     - "docker/ci.Dockerfile"
     - "docker/ci.Dockerfile.dockerignore"
   tsConfigs:
@@ -37,6 +41,7 @@ fileGroups:
   rustSources:
     - "Cargo.toml"
     - "Cargo.lock"
+    - "deny.toml"
     - "rust-toolchain.toml"
     - "clippy.toml"
     - ".cargo/**/*"
@@ -86,21 +91,76 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
-  check-structure:
-    description: "Verify architecture, directory/file size caps, and test physical isolation."
-    command: "node scripts/check-structure.mjs"
+  depcruise:
+    description: "Enforce frontend module layering, feature-domain isolation, and acyclicity via dependency-cruiser."
+    command: "bunx --no-install depcruise --config .dependency-cruiser.cjs --cache .cache/depcruise apps/desktop/ui"
     inputs:
-      - "scripts/check-structure.mjs"
-      - "scripts/structure-code-rules.mjs"
-      - "scripts/contracts-symmetry/rust.mjs"
-      - "apps/desktop/ui/**/*.{ts,tsx,js,mjs,css}"
-      - "packages/**/*.{ts,tsx,js,mjs}"
-      - "core/**/*.{rs,js,mjs,ts,tsx}"
-      - "core/provider-api/Cargo.toml"
-      - "apps/desktop/src-tauri/src/**/*.rs"
-      - "xtask/src/**/*.rs"
-      - "scripts/**/*.{ts,tsx,js,mjs}"
+      - ".dependency-cruiser.cjs"
+      - "@group(tsConfigs)"
+      - "@group(contracts)"
+      - "apps/desktop/ui/**/*"
     options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  knip:
+    description: "Detect unused exports, orphan files, and unused npm dependencies via knip."
+    command: "bunx --no-install knip --cache --cache-location .cache/knip --no-progress"
+    inputs:
+      - "knip.json"
+      - "@group(tsConfigs)"
+      - "@group(contracts)"
+      - "apps/desktop/ui/**/*"
+      - "apps/desktop/test/**/*"
+      - "packages/claude-bridge/src/**/*"
+      - "packages/claude-bridge/test/**/*"
+      - "scripts/**/*"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  docs-links:
+    description: "Validate offline relative Markdown links and heading anchors via remark."
+    command: "bunx --no-install remark --frail --no-stdout . --ignore-path .gitignore"
+    inputs:
+      - ".remarkrc.mjs"
+      - "@group(docs)"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  repo-invariants:
+    description: "Run thin repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
+    command: "node scripts/check-repo-invariants.mjs"
+    inputs:
+      - "scripts/check-repo-invariants.mjs"
+      - "@group(tsConfigs)"
+      - "@group(rustSources)"
+      - "@group(docs)"
+      - "apps/desktop/ui/**/*"
+      - "packages/claude-bridge/src/**/*"
+      - "scripts/**/*"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
+  rust-deps:
+    description: "Audit Rust supply-chain advisories, licenses, bans, sources, and unused dependencies via cargo-deny and cargo-shear."
+    script: |
+      cargo deny check
+      cargo shear
+    inputs:
+      - "deny.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "core/**/Cargo.toml"
+      - "core/**/*.rs"
+      - "apps/desktop/src-tauri/Cargo.toml"
+      - "apps/desktop/src-tauri/**/*.rs"
+      - "xtask/Cargo.toml"
+      - "xtask/**/*.rs"
+    options:
+      mutex: "cargo"
       runFromWorkspaceRoot: true
       inferInputs: false
 
@@ -127,7 +187,7 @@ tasks:
     deps:
       - "lint"
       - "ast-grep"
-      - "check-structure"
+      - "repo-invariants"
       - "check-contracts"
     inputs: []
     options:
@@ -147,6 +207,7 @@ tasks:
       - "packages/claude-bridge/test/**/*"
       - "scripts/**/*"
     options:
+      mutex: "cargo"
       runFromWorkspaceRoot: true
       inferInputs: false
 
@@ -272,9 +333,13 @@ tasks:
     deps:
       - "lint"
       - "ast-grep"
-      - "check-structure"
+      - "depcruise"
+      - "knip"
+      - "docs-links"
+      - "repo-invariants"
       - "check-contracts"
       - "rust-fmt"
+      - "rust-deps"
       - "contracts-check"
       - "typecheck"
       - "claude-bridge:test"

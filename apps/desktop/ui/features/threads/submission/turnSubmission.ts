@@ -18,11 +18,11 @@ import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import type {
   ComposerEditorHandle,
   ComposerRichDraftPayload,
-} from "@/features/threads/composer-editor/ComposerEditor";
-import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
+} from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 import { extractErrorMessage } from "@/i18n";
 import { useDraftStore, useSettingsStore } from "@/state";
 import type { ThreadRecoveryBannerModel } from "./recoveryModel";

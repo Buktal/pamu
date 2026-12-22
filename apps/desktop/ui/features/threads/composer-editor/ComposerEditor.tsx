@@ -57,40 +57,21 @@ import { WorkspaceMentionPlugin } from "./WorkspaceMentionPlugin";
 import {
   $applyWorkspaceReferenceIssues,
   $createWorkspaceReferenceNode,
-  type ComposerLoadedSnapshot,
+  type ComposerEditorChange,
+  type ComposerEditorHandle,
   type ComposerLoadPayload,
+  type ComposerRichDraftPayload,
   loadComposerPayloadIntoEditor,
   readEditorLexicalSnapshot,
   setEditorPlainTextParagraphs,
   WorkspaceReferenceNode,
 } from "./WorkspaceReferenceNode";
 
-export interface ComposerRichDraftPayload {
-  editorStateJson: string;
-  references: WorkspaceReference[];
-}
-
-export interface ComposerEditorChange {
-  text: string;
-  editorStateJson: string;
-  references: WorkspaceReference[];
-  hasInvalidReferences: boolean;
-}
-
-export interface ComposerEditorHandle {
-  focus: () => void;
-  clear: () => void;
-  setText: (text: string) => void;
-  loadDraft: (payload: ComposerLoadPayload) => ComposerLoadedSnapshot | null;
-  insertMentionTrigger: () => void;
-  insertSlashTrigger: () => void;
-  insertText: (text: string) => void;
-  insertWorkspaceReference: (reference: WorkspaceReference) => void;
-  applyReferenceValidations: (
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => number;
-  getSnapshot: () => ComposerEditorChange;
-}
+export type {
+  ComposerEditorChange,
+  ComposerEditorHandle,
+  ComposerRichDraftPayload,
+};
 
 export interface ComposerEditorProps {
   editorKey: string;

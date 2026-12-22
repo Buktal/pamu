@@ -632,11 +632,6 @@ export type DesktopTransport = AgentTransport & ShellTransport;
 
 let desktopTransportOverride: DesktopTransport | null = null;
 
-// Returns the active per-test DesktopTransport override, or null when the production adapter is bound.
-export function getDesktopTransportOverride(): DesktopTransport | null {
-  return desktopTransportOverride;
-}
-
 // Sets or clears the per-test DesktopTransport override and returns the previous override.
 export function setDesktopTransportOverride(
   transport: DesktopTransport | null,

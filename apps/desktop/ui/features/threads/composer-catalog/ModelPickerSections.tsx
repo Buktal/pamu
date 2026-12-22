@@ -28,10 +28,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
 
-export {
-  ReasoningEffortSlider,
-  type ReasoningEffortSliderProps,
-} from "./ReasoningEffortSlider";
+export { ReasoningEffortSlider } from "./ReasoningEffortSlider";
 
 export interface ProviderInstanceSwitchOption {
   instanceId: string;

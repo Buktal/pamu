@@ -4,11 +4,7 @@
  */
 import { hasAsciiControlCharacter } from "@/lib/externalUrl";
 
-export {
-  type AllowedExternalProtocol,
-  type ClassifiedExternalUrl,
-  classifyExternalUrl,
-} from "@/lib/externalUrl";
+export { classifyExternalUrl } from "@/lib/externalUrl";
 
 export type ClassifiedMarkdownImage =
   | {

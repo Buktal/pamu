@@ -51,7 +51,6 @@ import {
   reconcileSplitLayout,
   reconcileSyncedSlice,
   type TerminalInlineNotice,
-  type TerminalNoticeKind,
   type TerminalSplitLayout,
   type TerminalSplitOrientation,
 } from "./terminalStoreState";
@@ -71,7 +70,6 @@ export {
   reconcileSplitLayout,
   type TerminalExecutionRootRef,
   type TerminalInlineNotice,
-  type TerminalNoticeKind,
   type TerminalSplitLayout,
   type TerminalSplitOrientation,
 };

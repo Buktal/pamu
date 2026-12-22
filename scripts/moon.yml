@@ -26,6 +26,13 @@ tasks:
       - "/.moon/**/*"
       - "/lefthook.yml"
       - "/commitlint.config.mjs"
+      - "/sgconfig.yml"
+      - "/rules/**/*"
+      - "/rule-tests/**/*"
+      - "/.dependency-cruiser.cjs"
+      - "/knip.json"
+      - "/deny.toml"
+      - "/.remarkrc.mjs"
       - "/docker/ci.Dockerfile"
       - "/docker/ci.Dockerfile.dockerignore"
       - "/Cargo.toml"
@@ -45,5 +52,6 @@ tasks:
       - "/apps/desktop/src-tauri/src/**/*.rs"
       - "/xtask/src/**/*.rs"
     options:
+      mutex: "cargo"
       runFromWorkspaceRoot: true
       inferInputs: false

@@ -35,14 +35,10 @@ import type {
   TurnItemDetail,
 } from "@pamu/contracts";
 import { createChannel, invokeCommand, randomUUID } from "./bridge";
-import {
-  bindCommand,
-  type TerminalAttachmentHandle,
-  type ThreadSubscriptionHandle,
-} from "./transport";
+import { bindCommand, type ThreadSubscriptionHandle } from "./transport";
 
 export * from "./workspaceClient";
-export type { TerminalAttachmentHandle, ThreadSubscriptionHandle };
+export type { ThreadSubscriptionHandle };
 
 // Providers
 export const listProviders = bindCommand("listProviders", () =>

@@ -41,6 +41,33 @@ import {
   workspaceReferenceLabelFromPath,
 } from "./referenceMarkdown";
 
+export interface ComposerRichDraftPayload {
+  editorStateJson: string;
+  references: WorkspaceReference[];
+}
+
+export interface ComposerEditorChange {
+  text: string;
+  editorStateJson: string;
+  references: WorkspaceReference[];
+  hasInvalidReferences: boolean;
+}
+
+export interface ComposerEditorHandle {
+  focus: () => void;
+  clear: () => void;
+  setText: (text: string) => void;
+  loadDraft: (payload: ComposerLoadPayload) => ComposerLoadedSnapshot | null;
+  insertMentionTrigger: () => void;
+  insertSlashTrigger: () => void;
+  insertText: (text: string) => void;
+  insertWorkspaceReference: (reference: WorkspaceReference) => void;
+  applyReferenceValidations: (
+    validations: readonly WorkspaceReferenceValidation[],
+  ) => number;
+  getSnapshot: () => ComposerEditorChange;
+}
+
 export interface WorkspaceReferencePayload {
   relativePath: string;
   label: string;

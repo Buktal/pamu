@@ -57,17 +57,6 @@ export interface SubagentSummaryRowProps {
   onOpenDetail?: (item: SubagentSummaryRowItem) => void;
 }
 
-export const SUBAGENT_STATUS_DOT_CLASSES: Record<SubagentStatus, string> = {
-  pending: "bg-info",
-  running: "bg-info",
-  waiting: "bg-warning",
-  idle: "bg-muted-foreground",
-  completed: "bg-success",
-  failed: "bg-destructive",
-  cancelled: "bg-muted-foreground",
-  interrupted: "bg-warning",
-};
-
 export const SUBAGENT_STATUS_LABEL_KEYS: Record<
   SubagentStatus,
   TranslationKey

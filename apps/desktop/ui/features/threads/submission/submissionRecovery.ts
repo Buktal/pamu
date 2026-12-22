@@ -15,11 +15,11 @@ import {
   toTurnAttachmentMetas,
 } from "@/features/threads/composer-attachments/attachmentModel";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { buildWorkspaceReferenceMarkdown } from "@/features/threads/composer-editor/referenceMarkdown";
 import type {
   ComposerEditorHandle,
   ComposerRichDraftPayload,
-} from "@/features/threads/composer-editor/ComposerEditor";
-import { buildWorkspaceReferenceMarkdown } from "@/features/threads/composer-editor/referenceMarkdown";
+} from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 import { writeClipboardText } from "@/lib/clipboard";
 import { appToast, TOAST_PERSISTENT_TIMEOUT_MS, useDraftStore } from "@/state";
 import {

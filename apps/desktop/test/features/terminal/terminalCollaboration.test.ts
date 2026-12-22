@@ -355,10 +355,11 @@ describe("terminal collaboration enhancements", () => {
       end: { x: 23, y: 2 },
     });
 
-    const pyLine = '  File "scripts/check-structure.mjs", line 77, in run';
+    const pyLine =
+      '  File "scripts/check-repo-invariants.mjs", line 77, in run';
     const parsedPy = parseTerminalPathCandidates(pyLine, winRoot);
     expect(parsedPy).toHaveLength(1);
-    expect(parsedPy[0]?.relativePath).toBe("scripts/check-structure.mjs");
+    expect(parsedPy[0]?.relativePath).toBe("scripts/check-repo-invariants.mjs");
     expect(parsedPy[0]?.line).toBe(77);
 
     // Rejects outside absolute paths, parent traversal escapes, and HTTP/HTTPS URLs.

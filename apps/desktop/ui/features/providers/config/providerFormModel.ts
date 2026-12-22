@@ -1,7 +1,7 @@
 /**
  * Pure form state models, validation rules, and secret-safe patch compilers for Provider Instances.
  * Delegates zero-echo secret transitions to `SecretField.tsx` and per-driver schema compilation to
- * `driverFieldSchema.ts`, while preserving backward-compatible re-exports for all callers.
+ * `driverFieldSchema.ts`.
  */
 
 import type {
@@ -18,40 +18,13 @@ import {
 import { compileSecretFieldPatch } from "./SecretField";
 
 export {
-  type AddInstanceDraft,
-  type AddInstanceValidationError,
-  buildDriverConfigFromDraft,
   compileCreateInstanceInput,
-  createEnvVarDraftRows,
-  createInitialAddDraft,
   createInstanceFormDraft,
-  DRIVER_FIELD_SCHEMA,
-  type DriverFieldDescriptor,
-  type DriverFieldId,
-  type DriverFieldKind,
-  type DriverFieldSection,
-  type DriverSchemaDefinition,
-  type EditInstanceValidationError,
   type EnvVarDraftRow,
-  getDriverAddFields,
-  getDriverEditConfigFields,
-  getDriverExecutableField,
-  isValidOptionalServerUrl,
-  normalizeCustomModels,
-  normalizeLiteralCommandArgs,
   type ProviderInstanceFormDraft,
   validateAddInstanceDraft,
-  validateEditInstanceDraft,
 } from "./driverFieldSchema";
-export {
-  beginReplaceSecret,
-  cancelSecretEdit,
-  compileSecretFieldPatch,
-  createSecretFieldDraft,
-  markClearSecret,
-  type SecretFieldDraft,
-  updateSecretInputValue,
-} from "./SecretField";
+export { compileSecretFieldPatch } from "./SecretField";
 
 // Compiles UI env-var draft rows into ProviderEnvVarPatch[] with strict redaction for sensitive entries.
 export function compileEnvVarPatches(

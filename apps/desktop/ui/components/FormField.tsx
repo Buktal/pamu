@@ -12,7 +12,6 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSet,
   FieldTitle,
 } from "@/components/ui/field";
 import {
@@ -20,7 +19,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
-import { Kbd, KbdGroup } from "@/components/ui/kbd";
+import { Kbd } from "@/components/ui/kbd";
 
 // Renders a FieldGroup with consistent vertical spacing for forms and settings sections.
 export function FormFieldGroup({
@@ -139,4 +138,4 @@ export function ShortcutKbd({
   );
 }
 
-export { FieldContent, FieldSet, InputGroupAddon, InputGroupButton, KbdGroup };
+export { FieldContent, InputGroupAddon, InputGroupButton };

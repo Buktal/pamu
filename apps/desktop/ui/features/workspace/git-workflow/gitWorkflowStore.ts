@@ -45,12 +45,11 @@ import {
 } from "./gitWorkflowState";
 import { createSwitchAssistActions } from "./gitWorkflowSwitchAssist";
 
-export {
-  commitBlockReasonToErrorKey,
-  type GitWorkflowCallbacks,
-  type GitWorkflowStoreState,
-  type GitWorkflowTransport,
-  type SwitchAssistStep,
+export type {
+  GitWorkflowCallbacks,
+  GitWorkflowStoreState,
+  GitWorkflowTransport,
+  SwitchAssistStep,
 } from "./gitWorkflowState";
 
 const defaultTransport: GitWorkflowTransport = {

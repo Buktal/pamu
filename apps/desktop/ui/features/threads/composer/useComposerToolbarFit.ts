@@ -9,9 +9,6 @@ import { type RefObject, useLayoutEffect, useRef } from "react";
 
 export const COMPOSER_COLLAPSE_PRIORITIES = ["0", "1", "2", "3"] as const;
 
-export type ComposerCollapsePriority =
-  (typeof COMPOSER_COLLAPSE_PRIORITIES)[number];
-
 export interface FitComposerToolbarOptions {
   iconOnly?: boolean;
 }

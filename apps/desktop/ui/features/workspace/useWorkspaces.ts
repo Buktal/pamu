@@ -6,29 +6,17 @@
 import type { Thread, Workspace } from "@pamu/contracts";
 import { useEffect, useMemo } from "react";
 import {
-  ARCHIVED_THREADS_QUERY_KEY,
-  THREADS_QUERY_KEY,
   useArchivedThreadsQuery,
   useNavigationStore,
   useThreadsQuery,
   useWorkspacesQuery,
-  WORKSPACES_QUERY_KEY,
 } from "@/state";
 import {
   reconcileActiveWorkspaceSelection,
-  selectRelocatedWorkspace,
   useWorkspaceCommandStore,
 } from "./workspaceCommands";
 
-export {
-  ARCHIVED_THREADS_QUERY_KEY,
-  selectRelocatedWorkspace,
-  THREADS_QUERY_KEY,
-  useArchivedThreadsQuery,
-  useThreadsQuery,
-  useWorkspacesQuery,
-  WORKSPACES_QUERY_KEY,
-};
+export { useArchivedThreadsQuery, useThreadsQuery, useWorkspacesQuery };
 
 // Resolves the currently selected Workspace object from `workspaces` and `navigationStore`.
 export function useActiveWorkspace(

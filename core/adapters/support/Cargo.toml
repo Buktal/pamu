@@ -13,7 +13,6 @@ workspace = true
 
 [dependencies]
 dunce = { workspace = true }
-humantime = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
 pamu-provider-api = { workspace = true }

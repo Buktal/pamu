@@ -1,0 +1,28 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreExportsUsedInFile": true,
+  "ignore": ["apps/desktop/ui/components/ui/**"],
+  "ignoreDependencies": ["remark-cli"],
+  "ignoreBinaries": ["moon", "git-cliff"],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.mjs",
+        "scripts/release/*.mjs",
+        "scripts/test/**/*.ts"
+      ],
+      "project": ["scripts/**/*.{ts,mjs,js}"]
+    },
+    "apps/desktop": {
+      "entry": ["ui/main.tsx", "ui/**/index.{ts,tsx}", "test/**/*.{ts,tsx}"],
+      "project": ["ui/**/*.{ts,tsx,css}", "test/**/*.{ts,tsx}"]
+    },
+    "packages/claude-bridge": {
+      "entry": ["src/index.ts", "test/**/*.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"]
+    },
+    "packages/tsconfig": {
+      "entry": ["*.json"]
+    }
+  }
+}

@@ -14,14 +14,9 @@ import type { TerminalAttachmentHandle } from "@/agent/transport";
 import {
   evaluateTerminalKeyEvent,
   openTerminalWebLink,
-  type TerminalKeyDecision,
 } from "./terminalInputHelpers";
 
-export {
-  evaluateTerminalKeyEvent,
-  openTerminalWebLink,
-  type TerminalKeyDecision,
-};
+export { evaluateTerminalKeyEvent, openTerminalWebLink };
 
 export const TERMINAL_RESIZE_THROTTLE_MS = 160;
 

@@ -18,13 +18,22 @@ import {
   ContextUsagePopoverBody,
   ContextUsageRingIcon,
 } from "./context/ContextUsageCardBody";
+import {
+  type ComposerCompactionState,
+  type ContextUsageRingModel,
+  formatCompactTokenCount,
+} from "./context/contextUsageModel";
 
-export { ContextUsagePopoverBody, ContextUsageRingIcon };
+export {
+  type ComposerCompactionState,
+  ContextUsagePopoverBody,
+  ContextUsageRingIcon,
+  type ContextUsageRingModel,
+  formatCompactTokenCount,
+};
 
 /** Confirmed context occupancy threshold (~85%) that triggers the gentle inline compaction reminder. */
 export const CONTEXT_COMPACTION_REMINDER_THRESHOLD = 0.85;
-
-export type ComposerCompactionState = "idle" | "queued" | "running";
 
 export interface ContextCompactionReminderParams {
   usage: ContextUsage | null;
@@ -57,12 +66,6 @@ export interface ContextCompactionReminderBannerProps {
   onDismiss: () => void;
 }
 
-export interface ContextUsageRingModel {
-  ratio: number | null;
-  percent: number | null;
-  tone: "normal" | "warning" | "critical" | "pending";
-}
-
 export interface ContextUsageButtonProps {
   threadId?: string;
   usage: ContextUsage | null;
@@ -76,20 +79,6 @@ export interface ContextUsageButtonProps {
   onCompact: () => void;
   onCancelCompaction?: () => void;
   onOpenFullStats?: () => void;
-}
-
-// Formats token counts concisely using K/M suffixes while keeping sub-thousand values exact.
-export function formatCompactTokenCount(tokens: number): string {
-  const safe = Math.max(0, Math.round(tokens));
-  if (safe >= 1_000_000) {
-    const millions = safe / 1_000_000;
-    return `${millions >= 10 ? Math.round(millions) : Number(millions.toFixed(1))}M`;
-  }
-  if (safe >= 1_000) {
-    const thousands = safe / 1_000;
-    return `${thousands >= 100 ? Math.round(thousands) : Number(thousands.toFixed(1))}k`;
-  }
-  return String(safe);
 }
 
 // Computes clamped usage ratio, rounded percentage, and semantic tone for the context progress ring.

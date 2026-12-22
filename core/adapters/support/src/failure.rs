@@ -452,7 +452,7 @@ fn extract_retry_after_from_text(text: &str) -> Option<u64> {
     None
 }
 
-/// Parses relative durations like `45`, `30s`, `2m 15s`, `1.5s`, or `2 mins` via `humantime`.
+/// Parses relative durations like `45`, `30s`, `2m 15s`, `1.5s`, or `2 mins` via `jiff`.
 fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
     let mut total_ms: u64 = 0;
     let mut matched_any = false;
@@ -475,23 +475,23 @@ fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
         rest = rest[num_len..].trim_start();
         let unit_len = rest.bytes().take_while(|b| b.is_ascii_alphabetic()).count();
         let raw_unit = &rest[..unit_len];
-        let unit = match raw_unit {
-            "" => "s",
-            "secs" => "sec",
-            "mins" => "min",
-            "hrs" => "hr",
-            other => other,
-        };
+        let unit = if raw_unit.is_empty() { "s" } else { raw_unit };
         let part_ms = if num_str.contains('.') {
-            let Ok(unit_dur) = humantime::parse_duration(&format!("1{unit}")) else {
+            let Ok(unit_dur) = format!("1{unit}").parse::<jiff::SignedDuration>() else {
                 break;
             };
+            if unit_dur.is_negative() {
+                break;
+            }
             (value * unit_dur.as_secs_f64() * 1_000.0).round() as u64
         } else {
-            let Ok(dur) = humantime::parse_duration(&format!("{num_str}{unit}")) else {
+            let Ok(dur) = format!("{num_str}{unit}").parse::<jiff::SignedDuration>() else {
                 break;
             };
-            dur.as_millis().min(u64::MAX as u128) as u64
+            if dur.is_negative() {
+                break;
+            }
+            u64::try_from(dur.as_millis()).unwrap_or(u64::MAX)
         };
         total_ms = total_ms.saturating_add(part_ms);
         matched_any = true;
