@@ -1,0 +1,21 @@
+name: Install PSScriptAnalyzer
+description: Download, SHA-256-verify, and install the pinned PSScriptAnalyzer module for pwsh on Linux.
+
+runs:
+  using: composite
+  steps:
+    - name: Download and verify PSScriptAnalyzer
+      shell: bash
+      run: |
+        set -euo pipefail
+        PSSA_VERSION="1.25.0"
+        PSSA_SHA256="14e634c828eb98efb9f40b2918ba90f139ed5eccdf663a2a747736d996995d60"
+        module_dir="${HOME}/.local/share/powershell/Modules/PSScriptAnalyzer/${PSSA_VERSION}"
+        if [[ -f "${module_dir}/PSScriptAnalyzer.psd1" ]]; then
+          exit 0
+        fi
+        nupkg="${RUNNER_TEMP}/PSScriptAnalyzer.${PSSA_VERSION}.nupkg"
+        curl -fsSL "https://www.powershellgallery.com/api/v2/package/PSScriptAnalyzer/${PSSA_VERSION}" -o "$nupkg"
+        echo "${PSSA_SHA256}  ${nupkg}" | sha256sum -c -
+        mkdir -p "$module_dir"
+        unzip -q "$nupkg" -d "$module_dir"

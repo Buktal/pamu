@@ -6,29 +6,19 @@
  */
 import {
   ANTIGRAVITY_AUTH_EVENT,
-  type AntigravityAuthEvent,
   type CommandFailureEnvelope,
-  type DesktopUpdateState,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
-  type GitChangedEvent,
+  events as ipcEvents,
   MENU_ACTION_EVENT,
-  type MenuAction,
   NOTIFICATION_CLICKED_EVENT,
-  type NotificationClickedEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
-  type ProviderAuthChangedEvent,
   RUNTIME_QUOTA_UPDATED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
-  type RuntimeExitSummary,
-  type RuntimeQuotaUpdatedEvent,
-  type ThreadActivityEvent,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
-  type WorkspaceDirectoriesChangedEvent,
-  type WorktreeCreationProgressEvent,
 } from "@pamu/contracts";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -91,21 +81,59 @@ export interface TauriBridge {
   randomUUID(): string;
 }
 
-/** Typed map from Rust-emitted desktop event names to their `@pamu/contracts` payload types. */
-export interface HostEventMap {
-  [ANTIGRAVITY_AUTH_EVENT]: AntigravityAuthEvent;
-  [EXIT_PROMPT_EVENT]: RuntimeExitSummary;
-  [EXIT_SETTLING_EVENT]: unknown;
-  [GIT_CHANGED_EVENT]: GitChangedEvent;
-  [MENU_ACTION_EVENT]: MenuAction;
-  [NOTIFICATION_CLICKED_EVENT]: NotificationClickedEvent;
-  [PROVIDER_AUTH_CHANGED_EVENT]: ProviderAuthChangedEvent;
-  [RUNTIME_QUOTA_UPDATED_EVENT]: RuntimeQuotaUpdatedEvent;
-  [RUNTIME_THREAD_ACTIVITY_EVENT]: ThreadActivityEvent;
-  [UPDATER_STATE_EVENT]: DesktopUpdateState;
-  [WORKSPACE_DIRS_CHANGED_EVENT]: WorkspaceDirectoriesChangedEvent;
-  [WORKTREE_CREATION_PROGRESS_EVENT]: WorktreeCreationProgressEvent;
+/** Authoritative map from host event names to their generated `tauri-specta` v2 event bindings. */
+// Wraps one generated `tauri-specta` event binding into a payload-only listener.
+function bindGeneratedEvent<TPayload>(binding: {
+  listen: (cb: (event: { payload: TPayload }) => void) => Promise<UnlistenFn>;
+}): (onPayload: (payload: TPayload) => void) => Promise<UnlistenFn> {
+  return (onPayload) =>
+    binding.listen((received) => {
+      onPayload(received.payload);
+    });
 }
+
+/** Authoritative map from host event names to their generated `tauri-specta` v2 event listeners. */
+const HOST_EVENT_LISTENERS = {
+  [ANTIGRAVITY_AUTH_EVENT]: bindGeneratedEvent(
+    ipcEvents.pamuAntigravityAuthEvent,
+  ),
+  [EXIT_PROMPT_EVENT]: bindGeneratedEvent(ipcEvents.pamuExitRequested),
+  [EXIT_SETTLING_EVENT]: bindGeneratedEvent(ipcEvents.pamuExitSettling),
+  [GIT_CHANGED_EVENT]: bindGeneratedEvent(ipcEvents.pamuGitChanged),
+  [MENU_ACTION_EVENT]: bindGeneratedEvent(ipcEvents.pamuMenuAction),
+  [NOTIFICATION_CLICKED_EVENT]: bindGeneratedEvent(
+    ipcEvents.pamuNotificationClicked,
+  ),
+  [PROVIDER_AUTH_CHANGED_EVENT]: bindGeneratedEvent(
+    ipcEvents.pamuProviderAuthChanged,
+  ),
+  [RUNTIME_QUOTA_UPDATED_EVENT]: bindGeneratedEvent(
+    ipcEvents.pamuRuntimeQuotaUpdated,
+  ),
+  [RUNTIME_THREAD_ACTIVITY_EVENT]: bindGeneratedEvent(
+    ipcEvents.pamuRuntimeThreadActivity,
+  ),
+  [UPDATER_STATE_EVENT]: bindGeneratedEvent(ipcEvents.pamuUpdaterState),
+  [WORKSPACE_DIRS_CHANGED_EVENT]: bindGeneratedEvent(
+    ipcEvents.pamuWorkspaceDirsChanged,
+  ),
+  [WORKTREE_CREATION_PROGRESS_EVENT]: bindGeneratedEvent(
+    ipcEvents.pamuWorktreeCreationProgress,
+  ),
+} as const;
+
+type ListenerPayload<TListener> = TListener extends (
+  onPayload: (payload: infer TPayload) => void,
+) => Promise<UnlistenFn>
+  ? TPayload
+  : never;
+
+/** Typed map from Rust-emitted desktop event names to their generated `tauri-specta` payload types. */
+export type HostEventMap = {
+  [K in keyof typeof HOST_EVENT_LISTENERS]: ListenerPayload<
+    (typeof HOST_EVENT_LISTENERS)[K]
+  >;
+};
 
 /** Union of all known desktop host event names. */
 export type HostEventName = keyof HostEventMap;
@@ -163,14 +191,22 @@ export async function unwrapVoidCommand(
   await unwrapCommand(call);
 }
 
-// Subscribes to one typed in-process Rust host event without redundant runtime payload re-validation.
+// Subscribes to one typed in-process Rust host event via the generated `tauri-specta` event binding (or active test bridge override).
 export function listenEvent<K extends HostEventName>(
   event: K,
   onPayload: (payload: HostEventMap[K]) => void,
 ): Promise<UnlistenFn> {
-  return getTauriBridge().listen<HostEventMap[K]>(event, (received) => {
-    onPayload(received.payload);
-  });
+  if (tauriBridgeOverride) {
+    return tauriBridgeOverride.listen<HostEventMap[K]>(event, (received) => {
+      onPayload(received.payload);
+    });
+  }
+  const listeners: {
+    [P in HostEventName]: (
+      handler: (payload: HostEventMap[P]) => void,
+    ) => Promise<UnlistenFn>;
+  } = HOST_EVENT_LISTENERS;
+  return listeners[event](onPayload);
 }
 
 // Creates a typed streaming channel compatible with `tauri-specta` `Channel<T>` command parameters.

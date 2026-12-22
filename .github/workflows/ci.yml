@@ -94,11 +94,8 @@ jobs:
         with:
           version: "2026.12.15"
           install_args: "moon actionlint shellcheck zizmor"
-      - name: Ensure PSScriptAnalyzer module is installed
-        timeout-minutes: 3
-        run: >
-          pwsh -NoProfile -Command
-          "if (-not (Get-Module -ListAvailable -Name PSScriptAnalyzer)) { Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -Repository PSGallery }"
+      - name: Install SHA-256-verified PSScriptAnalyzer module
+        uses: ./.github/actions/install-psscriptanalyzer
       - name: Run workflow syntax, security, and script lint audits via moon
         timeout-minutes: 3
         run: moon run workspace:workflow-lint workspace:script-lint

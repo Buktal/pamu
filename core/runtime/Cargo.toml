@@ -8,6 +8,9 @@ publish = false
 [lib]
 doctest = false
 
+[features]
+contracts-export = []
+
 [lints]
 workspace = true
 

@@ -29,7 +29,10 @@ use specta::{
 use specta_typescript::Typescript;
 use tauri_specta::{BuilderConfiguration, LanguageExt};
 
-use super::{MenuActionEvent, UpdaterStateEvent, ipc_builder};
+use super::{
+    events::{MenuActionEvent, UpdaterStateEvent},
+    ipc_builder,
+};
 use crate::commands::{HostCommandError, entry::InjectedMainWindowMarker};
 
 /// TypeScript exporter wrapper that strips Tauri-injected `MainWindow` extractors from generated

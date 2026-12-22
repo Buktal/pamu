@@ -4,18 +4,11 @@
 
 [test-groups]
 heavy-git-io = { max-threads = 4 }
-contracts-export = { max-threads = 1 }
 
 [profile.default]
 test-threads = "num-cpus"
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 5 }
-
-# Serialize contract exporters because `pamu-provider-api` writes `provider.ts` while
-# `pamu-agent-runtime` reads it to verify cross-crate import separation.
-[[profile.default.overrides]]
-filter = "(package(pamu-provider-api) | package(pamu-agent-runtime)) & test(=contracts_export::export_bindings)"
-test-group = "contracts-export"
 
 # The capacity acceptance runs eight Git workers and owns the entire fixture budget.
 [[profile.default.overrides]]

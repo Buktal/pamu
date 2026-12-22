@@ -30,7 +30,7 @@ Pamu/
 ├─ apps/desktop/
 │  ├─ ui/                  # 前端生产源码（零测试文件）：agent/、components/、features/（8 域）、i18n/、state/、lib/
 │  ├─ test/                # 独立前端测试树与内存桥接桩
-│  └─ src-tauri/           # Rust 宿主：commands/、lifecycle/、host_store/、providers/、diagnostics_bundle.rs、updater/、windows/hooks.nsi
+│  └─ src-tauri/           # Rust 宿主：ipc/、commands/、lifecycle/、host_store/、providers/、diagnostics_bundle.rs、updater/、windows/hooks.nsi
 ├─ packages/
 │  ├─ contracts/           # @pamu/contracts（tauri-specta v2 单源生成，禁止手改）
 │  ├─ claude-bridge/       # Claude Code TypeScript SDK 桥接包（单锁 Workspace，构建后暂存至 apps/desktop/.stage/）
@@ -42,7 +42,7 @@ Pamu/
 │  └─ testing/             # 真实 Runtime 协议回放基座
 ├─ xtask/                  # 独立 Rust 自动化工具箱（Ed25519 验签与真实 Runtime 冒烟库生成，不进入发行包）
 ├─ scripts/                # 构建、静态门禁（design/structure/contracts）、CI 与发布脚本
-├─ docker/                 # Linux CI 容器镜像
+├─ docker/                 # Linux CI 与冒烟容器镜像
 └─ docs/                   # 唯一父索引树形文档目录
 ```
 
