@@ -7,7 +7,7 @@ use pamu_agent_runtime::{
     diagnostics::{self, stage},
     host_contracts::{
         DesktopSettingsPatch, HostInfo, HostPlatform, ManagedWorktreeRootsInfo,
-        ProviderDefaultsPatch, ProviderPathPatch,
+        ProviderDefaultsPatch,
     },
     normalize_terminal_shell_input, resolve_terminal_shell, strip_outer_quotes,
     terminal::TerminalShellInfo,
@@ -100,9 +100,8 @@ pub(in crate::commands) fn commit_desktop_settings_patch_with_proxy(
     patch: DesktopSettingsPatch,
     mut apply_proxy: impl FnMut(OutboundProxyConfig) -> Result<(), String>,
 ) -> HostResult<SettingsPatchCommit> {
-    let touches_providers = patch.default_provider_instance_id.is_some()
-        || patch.provider_path.is_some()
-        || patch.provider_defaults.is_some();
+    let touches_providers =
+        patch.default_provider_instance_id.is_some() || patch.provider_defaults.is_some();
     let _mutation_guard = touches_providers.then(|| settings.lock_mutation());
     let catalog_invalidation = resolve_catalog_invalidation(&patch);
     let proxy_changed = patch.outbound_proxy.is_some();
@@ -143,11 +142,8 @@ pub(in crate::commands) fn commit_desktop_settings_patch_with_proxy(
 /// Determines which provider catalog cache entry (or all entries) must be invalidated for `patch`.
 fn resolve_catalog_invalidation(patch: &DesktopSettingsPatch) -> Option<Option<String>> {
     let mut targets: Vec<Option<String>> = Vec::new();
-    if let Some(path_patch) = &patch.provider_path {
-        targets.push(Some(path_patch.provider.trim().to_string()));
-    }
     if let Some(defaults_patch) = &patch.provider_defaults {
-        targets.push(Some(defaults_patch.provider.trim().to_string()));
+        targets.push(Some(defaults_patch.instance_id.trim().to_string()));
     }
     if let Some(default_id) = &patch.default_provider_instance_id {
         let trimmed = default_id.trim();
@@ -181,9 +177,6 @@ pub(in crate::commands) fn apply_desktop_settings_patch(
     }
     if let Some(language) = patch.language {
         settings.language = language;
-    }
-    if let Some(provider_patch) = patch.provider_path {
-        apply_provider_path_patch(settings, provider_patch)?;
     }
     if let Some(defaults_patch) = patch.provider_defaults {
         apply_provider_defaults_patch(settings, defaults_patch)?;
@@ -275,31 +268,12 @@ pub fn shell_get_terminal_shell_info(
     Ok(resolve_terminal_shell(configured.as_deref()))
 }
 
-/// Normalizes and applies a single provider executable path patch onto the matching provider instance.
-pub(in crate::commands) fn apply_provider_path_patch(
-    settings: &mut DesktopSettings,
-    patch: ProviderPathPatch,
-) -> HostResult<()> {
-    let instance_id = patch.provider.trim();
-    let cleaned = patch
-        .executable_path
-        .as_deref()
-        .map(strip_outer_quotes)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    let Some(instance) = settings.provider_instances.get_mut(instance_id) else {
-        return Err(provider_instance_not_found(instance_id));
-    };
-    instance.config.set_binary_or_command_path(cleaned);
-    Ok(())
-}
-
 /// Applies per-instance last successful turn defaults (permission mode, model, reasoning effort).
 pub(in crate::commands) fn apply_provider_defaults_patch(
     settings: &mut DesktopSettings,
     patch: ProviderDefaultsPatch,
 ) -> HostResult<()> {
-    let instance_id = patch.provider.trim();
+    let instance_id = patch.instance_id.trim();
     let Some(entry) = settings.provider_instances.get_mut(instance_id) else {
         return Err(provider_instance_not_found(instance_id));
     };

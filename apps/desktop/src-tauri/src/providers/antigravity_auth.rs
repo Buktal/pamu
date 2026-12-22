@@ -1,4 +1,4 @@
-//! Desktop Tauri IPC controller for Google Antigravity in-app OAuth login, cancellation,
+//! Desktop host service supervising Google Antigravity in-app OAuth login, cancellation,
 //! logout, and explicit per-model catalog refresh.
 //! Emits validated OAuth URLs and lifecycle events on `pamu://antigravity-auth-event`.
 
@@ -14,18 +14,19 @@ use std::{
 use pamu_adapters::antigravity::{
     self, AntigravityAuthController, AntigravityAuthEvent, AntigravityLoginTimeouts,
 };
-pub use pamu_agent_runtime::host_contracts::AntigravityLoginStartResult;
-use pamu_agent_runtime::{CommandFailureCode, diagnostics::stage};
+use pamu_agent_runtime::{
+    CommandFailureCode, diagnostics::stage, host_contracts::AntigravityLoginStartResult,
+};
 use pamu_provider_api::{
     InstanceResolveError, MAX_PROVIDER_INSTANCES, ProviderAuthStatus, ProviderCatalogSnapshot,
     ProviderInstanceResolver, ResolvedProviderLaunch,
 };
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 use tauri_specta::Event;
 
 use crate::{
-    commands::{HostCommandError, HostResult, MainWindow},
+    commands::{HostCommandError, HostResult},
     host::DesktopHost,
     ipc::events::AntigravityAuthPushEvent,
     lifecycle::MAIN_WINDOW,
@@ -136,116 +137,109 @@ pub(super) fn map_antigravity_resolve_error(error: InstanceResolveError) -> Host
     )
 }
 
-/// Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS browser,
-/// and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
-#[tauri::command]
-pub async fn antigravity_start_login(
-    main: MainWindow,
-    host: State<'_, DesktopHost>,
-    instance_id: String,
-) -> HostResult<AntigravityLoginStartResult> {
-    let app = main.app_handle().clone();
-    let services = host.require_services()?;
-    let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
-        .map_err(map_antigravity_resolve_error)?;
+impl AntigravityAuthManager {
+    /// Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS
+    /// browser, and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
+    pub(crate) fn start_login(
+        &self,
+        app: AppHandle,
+        host: &DesktopHost,
+        instance_id: String,
+    ) -> HostResult<AntigravityLoginStartResult> {
+        let services = host.require_services()?;
+        let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
+            .map_err(map_antigravity_resolve_error)?;
 
-    let manager = &host.antigravity_auth;
-    manager.abort_post_login_refresh(&instance_id);
-    let mut rx = manager
-        .controller
-        .start_login(launch.clone(), AntigravityLoginTimeouts::default())
-        .map_err(|msg| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::ProviderAuthFailed,
-                stage::PROVIDER,
-                "启动 Antigravity 登录失败",
-                msg,
-            )
-        })?;
+        self.abort_post_login_refresh(&instance_id);
+        let mut rx = self
+            .controller
+            .start_login(launch.clone(), AntigravityLoginTimeouts::default())
+            .map_err(|msg| {
+                HostCommandError::host_with_message(
+                    CommandFailureCode::ProviderAuthFailed,
+                    stage::PROVIDER,
+                    "启动 Antigravity 登录失败",
+                    msg,
+                )
+            })?;
 
-    let target_instance_id = instance_id.clone();
-    let refresh_manager = manager.clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            if let AntigravityAuthEvent::AuthUrl { ref url, .. } = event {
-                let _ = app.opener().open_url(url, None::<&str>);
-            }
-            let completed_authed = matches!(
-                event,
-                AntigravityAuthEvent::Completed {
-                    auth: ProviderAuthStatus::Authenticated { .. },
-                    ..
+        let target_instance_id = instance_id.clone();
+        let refresh_manager = self.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if let AntigravityAuthEvent::AuthUrl { ref url, .. } = event {
+                    let _ = app.opener().open_url(url, None::<&str>);
                 }
-            );
-            let _ = AntigravityAuthPushEvent(event).emit_to(&app, MAIN_WINDOW);
-            if completed_authed {
-                let seq = refresh_manager
-                    .next_refresh_seq
-                    .fetch_add(1, Ordering::Relaxed)
-                    .wrapping_add(1);
-                let refresh_app = app.clone();
-                let refresh_launch = launch.clone();
-                let refresh_instance = target_instance_id.clone();
-                let cleanup_manager = refresh_manager.clone();
-                let join_handle = tauri::async_runtime::spawn(async move {
-                    let profile_dir = antigravity::resolve_profile_dir(&refresh_launch);
-                    let still_authed = matches!(
-                        antigravity::auth::inspect_auth_status(&refresh_launch, &profile_dir),
-                        ProviderAuthStatus::Authenticated { .. }
-                    );
-                    let runtime = refresh_app
-                        .try_state::<DesktopHost>()
-                        .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
-                    if still_authed && let Some(runtime) = runtime {
-                        runtime
-                            .invalidate_provider_catalog(Some(&refresh_instance))
-                            .await;
-                        if profile_dir.is_dir() {
-                            let _ = runtime
-                                .list_instance_catalog(&refresh_instance, profile_dir, true)
-                                .await;
-                        }
+                let completed_authed = matches!(
+                    event,
+                    AntigravityAuthEvent::Completed {
+                        auth: ProviderAuthStatus::Authenticated { .. },
+                        ..
                     }
-                    cleanup_manager.clear_post_login_refresh(&refresh_instance, seq);
-                });
-                refresh_manager.register_post_login_refresh(&target_instance_id, seq, join_handle);
+                );
+                let _ = AntigravityAuthPushEvent(event).emit_to(&app, MAIN_WINDOW);
+                if completed_authed {
+                    let seq = refresh_manager
+                        .next_refresh_seq
+                        .fetch_add(1, Ordering::Relaxed)
+                        .wrapping_add(1);
+                    let refresh_app = app.clone();
+                    let refresh_launch = launch.clone();
+                    let refresh_instance = target_instance_id.clone();
+                    let cleanup_manager = refresh_manager.clone();
+                    let join_handle = tauri::async_runtime::spawn(async move {
+                        let profile_dir = antigravity::resolve_profile_dir(&refresh_launch);
+                        let still_authed = matches!(
+                            antigravity::auth::inspect_auth_status(&refresh_launch, &profile_dir),
+                            ProviderAuthStatus::Authenticated { .. }
+                        );
+                        let runtime = refresh_app
+                            .try_state::<DesktopHost>()
+                            .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
+                        if still_authed && let Some(runtime) = runtime {
+                            runtime
+                                .invalidate_provider_catalog(Some(&refresh_instance))
+                                .await;
+                            if profile_dir.is_dir() {
+                                let _ = runtime
+                                    .list_instance_catalog(&refresh_instance, profile_dir, true)
+                                    .await;
+                            }
+                        }
+                        cleanup_manager.clear_post_login_refresh(&refresh_instance, seq);
+                    });
+                    refresh_manager.register_post_login_refresh(
+                        &target_instance_id,
+                        seq,
+                        join_handle,
+                    );
+                }
             }
-        }
-    });
+        });
 
-    Ok(AntigravityLoginStartResult {
-        instance_id,
-        started: true,
-    })
-}
+        Ok(AntigravityLoginStartResult {
+            instance_id,
+            started: true,
+        })
+    }
 
-/// Cancels an active Antigravity login flow for `instance_id` and terminates its subprocess tree.
-#[tauri::command]
-pub fn antigravity_cancel_login(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    instance_id: String,
-) -> HostResult<bool> {
-    host.antigravity_auth.abort_post_login_refresh(&instance_id);
-    Ok(host.antigravity_auth.controller.cancel_login(&instance_id))
-}
+    /// Cancels an active Antigravity login flow for `instance_id` and terminates its subprocess tree.
+    pub(crate) fn cancel_login(&self, instance_id: &str) -> bool {
+        self.abort_post_login_refresh(instance_id);
+        self.controller.cancel_login(instance_id)
+    }
 
-/// Logs out an Antigravity instance by clearing its isolated OAuth credentials and invalidating caches.
-#[tauri::command]
-pub async fn antigravity_logout(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    instance_id: String,
-) -> HostResult<ProviderAuthStatus> {
-    host.antigravity_auth.abort_post_login_refresh(&instance_id);
-    let services = host.require_services()?;
-    let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
-        .map_err(map_antigravity_resolve_error)?;
-    let status = host
-        .antigravity_auth
-        .controller
-        .logout(&launch)
-        .map_err(|msg| {
+    /// Logs out an Antigravity instance by clearing its isolated OAuth credentials and invalidating caches.
+    pub(crate) async fn logout(
+        &self,
+        host: &DesktopHost,
+        instance_id: String,
+    ) -> HostResult<ProviderAuthStatus> {
+        self.abort_post_login_refresh(&instance_id);
+        let services = host.require_services()?;
+        let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
+            .map_err(map_antigravity_resolve_error)?;
+        let status = self.controller.logout(&launch).map_err(|msg| {
             HostCommandError::host_with_message(
                 CommandFailureCode::ProviderAuthFailed,
                 stage::PROVIDER,
@@ -253,30 +247,29 @@ pub async fn antigravity_logout(
                 msg,
             )
         })?;
-    services
-        .runtime
-        .invalidate_provider_catalog(Some(&instance_id))
-        .await;
-    Ok(status)
-}
+        services
+            .runtime
+            .invalidate_provider_catalog(Some(&instance_id))
+            .await;
+        Ok(status)
+    }
 
-/// Explicitly refreshes an Antigravity instance's model catalog (including per-model thought levels)
-/// by forcing a live runtime catalog probe while preserving prior disk cache if refresh fails.
-#[tauri::command]
-pub async fn antigravity_refresh_models(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    instance_id: String,
-    workspace_path: PathBuf,
-) -> HostResult<ProviderCatalogSnapshot> {
-    let services = host.require_services()?;
-    let _ = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
-        .map_err(map_antigravity_resolve_error)?;
-    services
-        .runtime
-        .list_instance_catalog(&instance_id, workspace_path, true)
-        .await
-        .map_err(HostCommandError::from)
+    /// Explicitly refreshes an Antigravity instance's model catalog by forcing a live runtime probe.
+    pub(crate) async fn refresh_models(
+        &self,
+        host: &DesktopHost,
+        instance_id: String,
+        workspace_path: PathBuf,
+    ) -> HostResult<ProviderCatalogSnapshot> {
+        let services = host.require_services()?;
+        let _ = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
+            .map_err(map_antigravity_resolve_error)?;
+        services
+            .runtime
+            .list_instance_catalog(&instance_id, workspace_path, true)
+            .await
+            .map_err(HostCommandError::from)
+    }
 }
 
 /// Helper invoked at startup to clean orphaned Antigravity per-run temp directories.

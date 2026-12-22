@@ -383,7 +383,7 @@ describe("In-memory desktop bridge command wrappers", () => {
         agent_read_workspace_file_preview: () => previewResp,
         agent_git_watch_workspace: () => undefined,
         agent_list_worktree_start_refs: () => startRefs,
-        pr_list_thread_links: () => prLinks,
+        agent_pr_list_thread_links: () => prLinks,
       },
     });
 
@@ -497,7 +497,7 @@ describe("In-memory desktop bridge command wrappers", () => {
         command: "agent_list_worktree_start_refs",
         args: { workspaceId: "ws-1" },
       },
-      { command: "pr_list_thread_links", args: { threadId: "t-1" } },
+      { command: "agent_pr_list_thread_links", args: { threadId: "t-1" } },
     ]);
   });
 

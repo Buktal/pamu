@@ -247,7 +247,7 @@ pub async fn agent_git_watch_workspace(
 
 /// Previews target remote, branch mapping, default-branch warning, and pending commits before pushing.
 #[tauri::command]
-pub async fn git_preview_push(
+pub async fn agent_git_preview_push(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     request: GitPushPreviewRequest,
@@ -261,7 +261,7 @@ pub async fn git_preview_push(
 
 /// Executes a controlled non-force Git branch push reusing user-native Git/SSH credentials.
 #[tauri::command]
-pub async fn git_push_branch(
+pub async fn agent_git_push_branch(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     request: GitPushBranchRequest,
@@ -275,7 +275,7 @@ pub async fn git_push_branch(
 
 /// Cancels an in-flight controlled Git branch push and reclaims its subprocess tree.
 #[tauri::command]
-pub async fn git_cancel_push(
+pub async fn agent_git_cancel_push(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     operation_id: String,

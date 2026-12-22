@@ -6,9 +6,7 @@ use pamu_agent_runtime::{
     CommandFailureCode, CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest,
     DatabaseRestoreResult, StorageError,
     diagnostics::{self, stage},
-    format_utc_compact_timestamp,
-    model::RuntimeExitSummary,
-    prepare_database_restore,
+    format_utc_compact_timestamp, prepare_database_restore,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -23,21 +21,6 @@ use crate::{
     host_store::data_reset::{reset_credentials_vault, reset_local_data},
     lifecycle::{exit, startup::DATABASE_FILE_NAME},
 };
-
-/// Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs.
-#[tauri::command]
-pub async fn shell_get_pending_exit_summary(main: MainWindow) -> HostResult<RuntimeExitSummary> {
-    let runtime = main
-        .app_handle()
-        .state::<DesktopHost>()
-        .services()
-        .map(|services| services.runtime.clone());
-    let runtime_summary = match runtime {
-        Some(runtime) => runtime.exit_summary().await,
-        None => RuntimeExitSummary::default(),
-    };
-    Ok(runtime_summary)
-}
 
 /// Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`.
 #[tauri::command]

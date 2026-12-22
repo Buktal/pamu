@@ -14,7 +14,7 @@ use crate::host::DesktopHost;
 
 /// Returns the current branch's pull-request status, review decision, and deduplicated CI checks.
 #[tauri::command]
-pub async fn pr_get_branch_status(
+pub async fn agent_pr_get_branch_status(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     request: BranchPullRequestStatusRequest,
@@ -28,7 +28,7 @@ pub async fn pr_get_branch_status(
 
 /// Runs pre-flight readiness checks and resolves default base branch and title suggestions for PR creation.
 #[tauri::command]
-pub async fn pr_prepare_create(
+pub async fn agent_pr_prepare_create(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     request: PreparePullRequestRequest,
@@ -42,7 +42,7 @@ pub async fn pr_prepare_create(
 
 /// Creates a pull request (or returns `opened_existing` if an open PR already exists for the branch).
 #[tauri::command]
-pub async fn pr_create(
+pub async fn agent_pr_create(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     request: CreatePullRequestRequest,
@@ -56,7 +56,7 @@ pub async fn pr_create(
 
 /// Lists all persisted pull-request links associated with a local thread.
 #[tauri::command]
-pub async fn pr_list_thread_links(
+pub async fn agent_pr_list_thread_links(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     thread_id: Uuid,
@@ -70,7 +70,7 @@ pub async fn pr_list_thread_links(
 
 /// Lists all non-deleted local threads linked to the specified pull request for one-click navigation.
 #[tauri::command]
-pub async fn pr_list_linked_threads(
+pub async fn agent_pr_list_linked_threads(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     request: PullRequestLinkedThreadsRequest,

@@ -17,7 +17,7 @@ import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   getWorktreesDirectoryInfo,
-  pickWorktreesDirectory,
+  pickWorkspaceDirectory,
 } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
@@ -280,7 +280,7 @@ export function WorktreesDirectorySettingRow() {
         saveDirectory: (directory) =>
           useSettingsStore.getState().setWorktreesDirectory(directory),
         getWorktreesDirectoryInfo,
-        pickWorktreesDirectory,
+        pickWorktreesDirectory: pickWorkspaceDirectory,
       }),
     [],
   );

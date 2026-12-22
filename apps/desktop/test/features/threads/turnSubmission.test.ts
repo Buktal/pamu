@@ -443,8 +443,8 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
       fallbackError: "send failed",
       transport: {
         ensureLatestHistoryTail: async () => {},
-        sendTurn: async ({ prompt, turnId }) => {
-          expect(prompt).toBe("Retry me");
+        sendTurn: async ({ input, turnId }) => {
+          expect(input.prompt).toBe("Retry me");
           expect(turnId).toBe("retry-turn-2");
         },
         persistExecutionDefaults: async (execution) => {
@@ -510,9 +510,9 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
       fallbackError: "fallback",
       transport: {
         ensureLatestHistoryTail: async () => {},
-        sendTurn: async ({ prompt }) => {
+        sendTurn: async ({ input }) => {
           sendCalls += 1;
-          expect(prompt).toBe("Continue safely");
+          expect(input.prompt).toBe("Continue safely");
           await new Promise<void>((resolve) => {
             releaseSend = resolve;
           });

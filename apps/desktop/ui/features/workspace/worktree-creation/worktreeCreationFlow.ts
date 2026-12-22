@@ -165,7 +165,6 @@ async function finishCreatedThreadHandoff(params: {
     await sendTurn({
       threadId: thread.id,
       turnId,
-      prompt: params.promptText,
       input: {
         prompt: params.promptText,
         attachments,

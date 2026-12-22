@@ -9,11 +9,11 @@ import { bindCommand } from "./transport";
 const reported = new Set<UiFailure>();
 
 const invokeReportUiFailure = bindCommand("reportUiFailure", (kind) =>
-  unwrapCommand(() => ipcCommands.reportUiFailure(kind)),
+  unwrapCommand(() => ipcCommands.shellReportUiFailure(kind)),
 );
 
 const invokeNotifyMainWindowReady = bindCommand("notifyMainWindowReady", () =>
-  unwrapVoidCommand(() => ipcCommands.mainWindowReady()),
+  unwrapVoidCommand(() => ipcCommands.shellMainWindowReady()),
 );
 
 // Runs `action` only inside the desktop WebView: the one host-environment decision for startup reports.

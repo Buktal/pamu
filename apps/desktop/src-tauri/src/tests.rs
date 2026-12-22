@@ -508,4 +508,107 @@ mod desktop_host_container_invariants_tests {
         });
         assert_eq!(host.require_local_logs().unwrap().run_id, run_id);
     }
+
+    /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
+    /// under `src/commands/`, has exact count 155, uses strictly `shell_*` or `agent_*` prefixes,
+    /// requires the `MainWindow` extractor, and never reintroduces retired command names.
+    #[test]
+    fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
+        let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_production_rs_files(&src_dir, &mut files);
+        files.sort();
+
+        let mut command_names = Vec::new();
+        for path in &files {
+            let content = fs::read_to_string(path).unwrap();
+            let rel = path
+                .strip_prefix(&src_dir)
+                .unwrap()
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            let lines: Vec<&str> = content.lines().collect();
+
+            for (idx, line) in lines.iter().enumerate() {
+                if line.trim() != "#[tauri::command]" {
+                    continue;
+                }
+                assert!(
+                    rel.starts_with("commands/"),
+                    "#[tauri::command] found outside src/commands/: {rel}:{}",
+                    idx + 1
+                );
+                let signature: String = lines
+                    .iter()
+                    .skip(idx + 1)
+                    .take(12)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert!(
+                    signature.contains(": MainWindow"),
+                    "#[tauri::command] at {rel}:{} must require `MainWindow` extractor",
+                    idx + 1
+                );
+                let name = lines
+                    .iter()
+                    .skip(idx + 1)
+                    .take(6)
+                    .find_map(|candidate| {
+                        let trimmed = candidate.trim();
+                        trimmed
+                            .strip_prefix("pub async fn ")
+                            .or_else(|| trimmed.strip_prefix("pub fn "))
+                            .or_else(|| trimmed.strip_prefix("pub(crate) async fn "))
+                            .or_else(|| trimmed.strip_prefix("pub(crate) fn "))
+                            .and_then(|rest| rest.split(['(', '<']).next())
+                            .map(str::trim)
+                    })
+                    .unwrap_or_else(|| panic!("could not parse command name at {rel}:{}", idx + 1));
+                assert!(
+                    name.starts_with("shell_") || name.starts_with("agent_"),
+                    "command `{name}` at {rel}:{} must start with `shell_` or `agent_`",
+                    idx + 1
+                );
+                command_names.push(name.to_string());
+            }
+        }
+
+        assert_eq!(
+            command_names.len(),
+            155,
+            "expected exact 155 production #[tauri::command] handlers under src/commands/"
+        );
+
+        for retired in [
+            "agent_list_instance_catalog",
+            "agent_set_thread_permission_mode",
+            "shell_pick_worktrees_directory",
+            "main_window_ready",
+            "report_ui_failure",
+            "git_preview_push",
+            "git_push_branch",
+            "git_cancel_push",
+            "pr_get_branch_status",
+            "pr_prepare_create",
+            "pr_create",
+            "pr_list_thread_links",
+            "pr_list_linked_threads",
+            "antigravity_start_login",
+            "antigravity_cancel_login",
+            "antigravity_logout",
+            "antigravity_refresh_models",
+            "marketplace_list_catalog",
+            "marketplace_refresh_agent",
+            "marketplace_get_command_guidance",
+            "acp_authenticate_instance",
+            "acp_prepare_terminal_auth",
+        ] {
+            assert!(
+                !command_names.iter().any(|name| name == retired),
+                "retired command name must not exist: {retired}"
+            );
+        }
+    }
 }

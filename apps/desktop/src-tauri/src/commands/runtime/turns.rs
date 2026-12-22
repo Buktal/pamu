@@ -18,27 +18,20 @@ use crate::{
     host::DesktopHost,
 };
 
-/// Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`.
+/// Submits a structured `TurnInput` with client-generated idempotency key `turn_id` on `thread_id`.
 #[tauri::command]
 pub async fn agent_send(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     thread_id: Uuid,
     turn_id: Uuid,
-    prompt: String,
-    input: Option<TurnInput>,
+    input: TurnInput,
 ) -> HostResult<()> {
-    let runtime = &host.require_services()?.runtime;
-    match input {
-        Some(turn_input) => runtime
-            .send_turn(thread_id, turn_id, turn_input)
-            .await
-            .map_err(HostCommandError::from),
-        None => runtime
-            .send(thread_id, turn_id, prompt)
-            .await
-            .map_err(HostCommandError::from),
-    }
+    host.require_services()?
+        .runtime
+        .send_turn(thread_id, turn_id, input)
+        .await
+        .map_err(HostCommandError::from)
 }
 
 /// Interrupts an in-progress turn on `thread_id`.

@@ -160,23 +160,10 @@ pub enum MarketplaceVersionState {
     InstalledButBroken,
 }
 
-/// Validated `npx` distribution descriptor extracted from an official ACP Registry entry.
+/// Validated package-runner (`npx` or `uvx`) distribution descriptor extracted from an official ACP Registry entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct AcpRegistryNpxDist {
-    pub package: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub version: Option<String>,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-}
-
-/// Validated `uvx` distribution descriptor extracted from an official ACP Registry entry.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpRegistryUvxDist {
+pub struct AcpRegistryPackageDist {
     pub package: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -203,9 +190,9 @@ pub struct AcpRegistryBinaryDist {
 #[serde(rename_all = "camelCase")]
 pub struct AcpRegistryDistribution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub npx: Option<AcpRegistryNpxDist>,
+    pub npx: Option<AcpRegistryPackageDist>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uvx: Option<AcpRegistryUvxDist>,
+    pub uvx: Option<AcpRegistryPackageDist>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<AcpRegistryBinaryDist>,
 }
@@ -287,14 +274,6 @@ pub struct MarketplaceCatalogSnapshot {
     pub registry_error: Option<String>,
     pub skipped_malformed_count: usize,
     pub deduped_builtin_count: usize,
-}
-
-/// Request payload for executing standard ACP `agent` authentication (`authenticate(methodId)`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct AcpAuthenticateRequest {
-    pub instance_id: String,
-    pub method_id: String,
 }
 
 /// Outcome returned after executing standard ACP `agent` authentication.

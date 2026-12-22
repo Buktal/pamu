@@ -58,8 +58,7 @@ export interface TurnSubmissionTransport {
   sendTurn: (params: {
     threadId: string;
     turnId: string;
-    prompt: string;
-    input?: TurnInput;
+    input: TurnInput;
   }) => Promise<void>;
   ensureLatestHistoryTail: (threadId: string) => Promise<void>;
   validateReferences: typeof validateReferencesBeforeSubmit;
@@ -229,8 +228,7 @@ async function sendTurnOnLatestTail(
   params: {
     threadId: string;
     turnId: string;
-    prompt: string;
-    input?: TurnInput;
+    input: TurnInput;
   },
 ): Promise<void> {
   await transport.ensureLatestHistoryTail(params.threadId);
@@ -330,7 +328,8 @@ export async function submitComposerTurn(
       fromPreparation: true,
       send: (sendParams) =>
         sendTurnOnLatestTail(transport, {
-          ...sendParams,
+          threadId: sendParams.threadId,
+          turnId: sendParams.turnId,
           input: {
             prompt: sendParams.prompt,
             attachments,
@@ -391,7 +390,19 @@ export async function submitRetryTurn(
     guard: params.guard,
     threadId: params.threadId,
     readDraft: () => params.failedPrompt,
-    send: (sendParams) => sendTurnOnLatestTail(transport, sendParams),
+    send: (sendParams) =>
+      sendTurnOnLatestTail(transport, {
+        threadId: sendParams.threadId,
+        turnId: sendParams.turnId,
+        input: {
+          prompt: sendParams.prompt,
+          attachments: [],
+          references: [],
+          permissionMode: params.execution.permissionMode,
+          modelId: params.execution.modelId,
+          reasoningEffort: params.execution.reasoningEffort,
+        },
+      }),
     onSubmittingChange: params.onSubmittingChange,
     onBeforeSend: params.onBeforeSend,
     onSuccess: () => {
@@ -422,7 +433,14 @@ export async function submitRecoveryContinuation(
     await sendTurnOnLatestTail(transport, {
       threadId: params.threadId,
       turnId: transport.createTurnId(),
-      prompt: params.pendingRecovery.resumePrompt,
+      input: {
+        prompt: params.pendingRecovery.resumePrompt,
+        attachments: [],
+        references: [],
+        permissionMode: params.execution.permissionMode,
+        modelId: params.execution.modelId,
+        reasoningEffort: params.execution.reasoningEffort,
+      },
     });
     void transport.persistExecutionDefaults(params.execution);
     params.onDismissRecovery(params.pendingRecovery.turnId);

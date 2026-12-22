@@ -6,14 +6,15 @@
 use std::{collections::BTreeMap, env, fs};
 
 use pamu_agent_runtime::host_contracts::{
-    AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryNpxDist,
-    AcpRegistryUvxDist, BuiltinDriver, CliGuidanceAction, MarketplaceVersionState,
+    AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist,
+    BuiltinDriver, CliGuidanceAction, MarketplaceVersionState,
 };
 use pamu_provider_api::AcpDistributionKind;
 use tempfile::tempdir;
 
+use crate::commands::providers::marketplace::validate_terminal_auth_argv;
+
 use super::{
-    commands::validate_terminal_auth_argv,
     discovery::{DiscoveryTarget, discover_primary_binary_in},
     guidance::{
         TargetPlatform, build_builtin_guidance, build_registry_guidance, registry_has_cli_command,
@@ -177,7 +178,7 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
         "goose",
         Some(AcpDistributionKind::Npx),
         AcpRegistryDistribution {
-            npx: Some(AcpRegistryNpxDist {
+            npx: Some(AcpRegistryPackageDist {
                 package: "@block/goose-acp".into(),
                 version: None,
                 args: Vec::new(),
@@ -197,7 +198,7 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
         "aider-acp",
         Some(AcpDistributionKind::Uvx),
         AcpRegistryDistribution {
-            uvx: Some(AcpRegistryUvxDist {
+            uvx: Some(AcpRegistryPackageDist {
                 package: "aider-acp".into(),
                 version: None,
                 args: Vec::new(),
@@ -240,7 +241,7 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
         "mismatched-npx",
         Some(AcpDistributionKind::Npx),
         AcpRegistryDistribution {
-            uvx: Some(AcpRegistryUvxDist {
+            uvx: Some(AcpRegistryPackageDist {
                 package: "aider-acp".into(),
                 version: None,
                 args: Vec::new(),
@@ -340,7 +341,7 @@ fn build_registry_guidance_strips_pinned_npm_and_uv_versions() {
         "claude-acp",
         Some(AcpDistributionKind::Npx),
         AcpRegistryDistribution {
-            npx: Some(AcpRegistryNpxDist {
+            npx: Some(AcpRegistryPackageDist {
                 package: "@zed-industries/claude-code-acp@0.12.0".into(),
                 version: None,
                 args: Vec::new(),
@@ -372,7 +373,7 @@ fn build_registry_guidance_strips_pinned_npm_and_uv_versions() {
         "uv-acp",
         Some(AcpDistributionKind::Uvx),
         AcpRegistryDistribution {
-            uvx: Some(AcpRegistryUvxDist {
+            uvx: Some(AcpRegistryPackageDist {
                 package: "my-mcp-agent==1.4.0".into(),
                 version: None,
                 args: Vec::new(),

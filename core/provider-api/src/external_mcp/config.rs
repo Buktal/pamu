@@ -80,7 +80,6 @@ pub enum ExternalMcpTransportKind {
 }
 
 /// Persisted, secret-free authentication configuration for remote external MCP transports.
-/// Reserves an `oauth2` discriminated variant for future OAuth 2.1 interactive authorization.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ExternalMcpAuthConfig {
@@ -92,17 +91,6 @@ pub enum ExternalMcpAuthConfig {
         token_secret_ref: Option<String>,
     },
     CustomHeaders,
-    #[serde(rename = "oauth2", rename_all = "camelCase")]
-    OAuth2 {
-        #[serde(default)]
-        client_id: Option<String>,
-        #[serde(default)]
-        authorization_url: Option<String>,
-        #[serde(default)]
-        token_url: Option<String>,
-        #[serde(default)]
-        scopes: Vec<String>,
-    },
 }
 
 /// Persisted HTTP header entry on a remote external MCP server.
@@ -514,16 +502,5 @@ fn strip_auth_secret_ref(auth: &ExternalMcpAuthConfig) -> ExternalMcpAuthConfig 
             token_secret_ref: None,
         },
         ExternalMcpAuthConfig::CustomHeaders => ExternalMcpAuthConfig::CustomHeaders,
-        ExternalMcpAuthConfig::OAuth2 {
-            client_id,
-            authorization_url,
-            token_url,
-            scopes,
-        } => ExternalMcpAuthConfig::OAuth2 {
-            client_id: client_id.clone(),
-            authorization_url: authorization_url.clone(),
-            token_url: token_url.clone(),
-            scopes: scopes.clone(),
-        },
     }
 }

@@ -15,18 +15,14 @@ import {
   createThread,
   fetchThreadSnapshot,
   interruptTurn,
-  setThreadPermissionMode,
+  setThreadExecutionSettings,
 } from "@/agent/client";
 import {
   applyStreamMessage,
   isTurnStatusActive,
   isTurnStatusTerminal,
 } from "@/agent/projection/reducer";
-import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-  getInstanceExecutablePath,
-} from "@/agent/shell";
+import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import { FullAccessConfirmDialog } from "@/features/threads/composer/FullAccessConfirmDialog";
 import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
 import {
@@ -94,11 +90,11 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
       resolveProviderSeedPermissionMode(DEFAULT_DESKTOP_SETTINGS, "codex"),
     ).toBe("read_only");
 
-    const withPath = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
-      providerPath: { provider: "codex", executablePath: "C:\\bin\\codex.exe" },
-    });
-    const withSeed = applySettingsPatch(withPath, {
-      providerDefaults: { provider: "codex", lastPermissionMode: "auto_edit" },
+    const withSeed = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
+      providerDefaults: {
+        instanceId: "codex",
+        lastPermissionMode: "auto_edit",
+      },
     });
     expect(withSeed.version).toBe(1);
     expect(resolveProviderSeedPermissionMode(withSeed, "codex")).toBe(
@@ -107,18 +103,10 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
     expect(resolveProviderSeedPermissionMode(withSeed, "claude")).toBe(
       "read_only",
     );
-    expect(getInstanceExecutablePath(withSeed.providerInstances.codex)).toBe(
-      "C:\\bin\\codex.exe",
-    );
 
-    // Clearing executablePath must preserve persisted provider defaults.
-    const clearedPath = applySettingsPatch(withSeed, {
-      providerPath: { provider: "codex", executablePath: null },
-    });
-    expect(
-      getInstanceExecutablePath(clearedPath.providerInstances.codex),
-    ).toBeNull();
-    expect(resolveProviderSeedPermissionMode(clearedPath, "codex")).toBe(
+    // Unrelated shell preference patches must preserve persisted provider defaults.
+    const withTheme = applySettingsPatch(withSeed, { theme: "dark" });
+    expect(resolveProviderSeedPermissionMode(withTheme, "codex")).toBe(
       "auto_edit",
     );
   });
@@ -277,10 +265,15 @@ describe("queued turn status, projection, and per-thread permission isolation", 
           });
           return thread;
         },
-        setThreadPermissionMode: async ({ threadId, permissionMode }) => {
+        setThreadExecutionSettings: async ({ threadId, permissionMode }) => {
           const snap = snapshots.get(threadId);
           if (!snap) throw new Error(`missing thread ${threadId}`);
-          const updatedThread: Thread = { ...snap.thread, permissionMode };
+          const updatedThread: Thread = {
+            ...snap.thread,
+            ...(permissionMode !== undefined && permissionMode !== null
+              ? { permissionMode }
+              : {}),
+          };
           snapshots.set(threadId, {
             ...snap,
             seq: snap.seq + 1,
@@ -332,7 +325,7 @@ describe("queued turn status, projection, and per-thread permission isolation", 
       permissionMode: "read_only",
     });
 
-    await setThreadPermissionMode({
+    await setThreadExecutionSettings({
       threadId: threadA.id,
       permissionMode: "auto_edit",
     });

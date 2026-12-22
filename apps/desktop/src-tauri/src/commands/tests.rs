@@ -283,7 +283,7 @@ mod entry_tests {
 }
 
 mod shell_tests {
-    use pamu_agent_runtime::host_contracts::{DesktopSettingsPatch, ProviderPathPatch};
+    use pamu_agent_runtime::host_contracts::DesktopSettingsPatch;
     use pamu_provider_api::PermissionMode;
 
     #[cfg(windows)]
@@ -296,49 +296,10 @@ mod shell_tests {
             resolve_allowlisted_user_extension_path, resolve_external_editor,
             resolve_macos_app_bundle_cli,
         },
-        settings_ops::{
-            apply_desktop_settings_patch, apply_provider_defaults_patch, apply_provider_path_patch,
-        },
+        settings_ops::{apply_desktop_settings_patch, apply_provider_defaults_patch},
         system_ops::{allowlisted_provider_docs_url, validate_external_url},
     };
     use crate::host_store::settings::DesktopSettings;
-
-    /// Verifies provider path patches strip quotes, persist non-empty paths, and clear paths on the instance.
-    #[test]
-    fn normalizes_and_clears_provider_path_patches() {
-        let mut settings = DesktopSettings::default();
-        apply_provider_path_patch(
-            &mut settings,
-            ProviderPathPatch {
-                provider: " codex ".into(),
-                executable_path: Some(r#"  "C:\Tools\codex.exe"  "#.into()),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            settings
-                .provider_instances
-                .get("codex")
-                .and_then(|instance| instance.config.binary_or_command_path()),
-            Some(r"C:\Tools\codex.exe")
-        );
-
-        apply_provider_path_patch(
-            &mut settings,
-            ProviderPathPatch {
-                provider: "codex".into(),
-                executable_path: Some("   ".into()),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            settings
-                .provider_instances
-                .get("codex")
-                .and_then(|instance| instance.config.binary_or_command_path()),
-            None
-        );
-    }
 
     /// Verifies saving model/effort defaults and resetting them to `null` (Default) persists `None` across JSON patches.
     #[test]
@@ -347,7 +308,7 @@ mod shell_tests {
 
         // 1. Persist permission mode, model, and effort seed.
         let save_patch: DesktopSettingsPatch = serde_json::from_str(
-            r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"auto_edit","lastModelId":"o3","lastReasoningEffort":"high"}}"#,
+            r#"{"providerDefaults":{"instanceId":"codex","lastPermissionMode":"auto_edit","lastModelId":"o3","lastReasoningEffort":"high"}}"#,
         )
         .unwrap();
         apply_provider_defaults_patch(&mut settings, save_patch.provider_defaults.unwrap())
@@ -359,7 +320,7 @@ mod shell_tests {
 
         // 2. Omitting model/effort fields preserves existing saved values.
         let partial_patch: DesktopSettingsPatch = serde_json::from_str(
-            r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"ask"}}"#,
+            r#"{"providerDefaults":{"instanceId":"codex","lastPermissionMode":"ask"}}"#,
         )
         .unwrap();
         apply_provider_defaults_patch(&mut settings, partial_patch.provider_defaults.unwrap())
@@ -371,7 +332,7 @@ mod shell_tests {
 
         // 3. Explicit JSON `null` clears model/effort back to `None` (Default) without requiring `clear*` flags.
         let reset_patch: DesktopSettingsPatch = serde_json::from_str(
-            r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"ask","lastModelId":null,"lastReasoningEffort":null}}"#,
+            r#"{"providerDefaults":{"instanceId":"codex","lastPermissionMode":"ask","lastModelId":null,"lastReasoningEffort":null}}"#,
         )
         .unwrap();
         apply_provider_defaults_patch(&mut settings, reset_patch.provider_defaults.unwrap())
@@ -793,7 +754,7 @@ mod shell_tests {
         assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
 
         let unknown_defaults_patch: DesktopSettingsPatch = serde_json::from_str(
-            r#"{"providerDefaults":{"provider":"missing-instance","lastModelId":"o3"}}"#,
+            r#"{"providerDefaults":{"instanceId":"missing-instance","lastModelId":"o3"}}"#,
         )
         .unwrap();
         let unknown_defaults = commit_desktop_settings_patch(&store, unknown_defaults_patch)
@@ -1169,7 +1130,8 @@ mod ipc_glue_and_state_injection_tests {
         lifecycle::{
             shell_cancel_exit, shell_confirm_exit, shell_request_exit, shell_startup_recovery,
         },
-        pull_requests::pr_list_thread_links,
+        providers::instances::shell_set_default_provider_instance,
+        pull_requests::agent_pr_list_thread_links,
         runtime::{attachments::agent_get_attachment_preview, threads::agent_export_thread},
         shell::{
             settings_ops::{resolve_openable_log_dir, shell_open_log_dir},
@@ -1183,7 +1145,7 @@ mod ipc_glue_and_state_injection_tests {
     use crate::{
         host_store::settings::{DesktopSettings, SettingsStore},
         lifecycle::{exit::ExitCoordinator, local_logs::LocalLogs},
-        providers::instances::{set_default_instance, shell_set_default_provider_instance},
+        providers::instances::set_default_instance,
     };
 
     /// Minimal stub adapter for host IPC glue tests that optionally hangs on `connect` to test crash recovery.
@@ -1318,7 +1280,7 @@ mod ipc_glue_and_state_injection_tests {
             agent_get_attachment_preview,
         );
         check_async_state_1::<DesktopHost, Uuid, Vec<ThreadPullRequestLink>, _, _>(
-            pr_list_thread_links,
+            agent_pr_list_thread_links,
         );
         check_async_state_1::<DesktopHost, Uuid, WorktreeStartRefsResult, _, _>(
             agent_list_worktree_start_refs,

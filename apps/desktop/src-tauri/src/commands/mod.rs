@@ -9,6 +9,7 @@ pub(crate) mod entry;
 pub mod extensions;
 pub mod git;
 pub mod lifecycle;
+pub mod providers;
 pub mod pull_requests;
 pub mod runtime;
 pub mod shell;

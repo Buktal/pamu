@@ -291,10 +291,6 @@ fn stage_auth_patch(
             }
             Ok(ExternalMcpAuthConfig::CustomHeaders)
         }
-        ExternalMcpAuthPatch::OAuth2 { .. } => Err(ExternalMcpStoreError::new(
-            CommandFailureCode::ExternalMcpInvalidConfig,
-            "当前版本暂不支持外部 MCP OAuth2 认证，请改用 Bearer Token 或自定义请求头",
-        )),
     }
 }
 

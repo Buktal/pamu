@@ -258,39 +258,41 @@ export const onGitChanged = bindCommand("onGitChanged", (onEvent) =>
 );
 
 export const previewGitPush = bindCommand("previewGitPush", (request) =>
-  unwrapCommand(() => ipcCommands.gitPreviewPush(request)),
+  unwrapCommand(() => ipcCommands.agentGitPreviewPush(request)),
 );
 
 export const pushGitBranch = bindCommand("pushGitBranch", (request) =>
-  unwrapCommand(() => ipcCommands.gitPushBranch(request)),
+  unwrapCommand(() => ipcCommands.agentGitPushBranch(request)),
 );
 
 export const cancelGitPush = bindCommand("cancelGitPush", (operationId) =>
-  unwrapCommand(() => ipcCommands.gitCancelPush(operationId)),
+  unwrapCommand(() => ipcCommands.agentGitCancelPush(operationId)),
 );
 
 // Pull requests
 export const getBranchPullRequestStatus = bindCommand(
   "getBranchPullRequestStatus",
-  (request) => unwrapCommand(() => ipcCommands.prGetBranchStatus(request)),
+  (request) => unwrapCommand(() => ipcCommands.agentPrGetBranchStatus(request)),
 );
 
 export const preparePullRequest = bindCommand("preparePullRequest", (request) =>
-  unwrapCommand(() => ipcCommands.prPrepareCreate(request)),
+  unwrapCommand(() => ipcCommands.agentPrPrepareCreate(request)),
 );
 
 export const createPullRequest = bindCommand("createPullRequest", (request) =>
-  unwrapCommand(() => ipcCommands.prCreate(request)),
+  unwrapCommand(() => ipcCommands.agentPrCreate(request)),
 );
 
 export const listThreadPullRequests = bindCommand(
   "listThreadPullRequests",
-  (threadId) => unwrapCommand(() => ipcCommands.prListThreadLinks(threadId)),
+  (threadId) =>
+    unwrapCommand(() => ipcCommands.agentPrListThreadLinks(threadId)),
 );
 
 export const listPullRequestLinkedThreads = bindCommand(
   "listPullRequestLinkedThreads",
-  (request) => unwrapCommand(() => ipcCommands.prListLinkedThreads(request)),
+  (request) =>
+    unwrapCommand(() => ipcCommands.agentPrListLinkedThreads(request)),
 );
 
 // Managed worktrees

@@ -560,11 +560,22 @@ fn export_contracts() {
         "tauri-specta bindings export must be byte-for-byte deterministic"
     );
 
-    // Verify every `#[tauri::command]` under `src/{commands,providers}` is registered in `ipc_builder()`.
+    // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
+    // matches the exact 155 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
-    collect_tauri_command_names(&src_root.join("providers"), &mut source_commands);
+    let mut all_src_commands = BTreeSet::new();
+    collect_tauri_command_names(&src_root, &mut all_src_commands);
+    assert_eq!(
+        all_src_commands, source_commands,
+        "every #[tauri::command] must live under src/commands/ with zero commands elsewhere"
+    );
+    assert_eq!(
+        source_commands.len(),
+        155,
+        "expected exact 155 Tauri IPC commands under src/commands/"
+    );
 
     let mut exported_commands = BTreeSet::new();
     for line in bindings.lines() {
@@ -578,6 +589,12 @@ fn export_contracts() {
         exported_commands, source_commands,
         "exported bindings commands must match every #[tauri::command] in src-tauri"
     );
+    for cmd in &exported_commands {
+        assert!(
+            cmd.starts_with("shell_") || cmd.starts_with("agent_"),
+            "IPC command `{cmd}` must start with `shell_` or `agent_`"
+        );
+    }
 
     // Verify both Channel<T> streaming commands emit typed `Channel<...>` parameters.
     assert!(bindings.contains("Channel<StreamMessage>"));
@@ -585,7 +602,8 @@ fn export_contracts() {
     assert!(bindings.contains("CommandFailureEnvelope"));
 
     // Verify injected `MainWindow` extractors never leak into frontend parameters or exported types.
-    assert!(!bindings.contains("MainWindow"));
+    assert!(!bindings.contains(": MainWindow"));
+    assert!(!bindings.contains("type MainWindow"));
     assert!(!bindings.contains("_main:") && !bindings.contains("main:"));
 }
 

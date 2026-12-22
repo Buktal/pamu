@@ -1,7 +1,10 @@
 //! Thin Tauri IPC command handlers for desktop startup readiness, UI failure reporting,
 //! unified safe-exit confirmation/settlement, and startup recovery reporting.
 
-use pamu_agent_runtime::host_contracts::{StartupRecoveryState, UiFailure};
+use pamu_agent_runtime::{
+    host_contracts::{StartupRecoveryState, UiFailure},
+    model::RuntimeExitSummary,
+};
 use tauri::State;
 use uuid::Uuid;
 
@@ -13,13 +16,13 @@ use crate::{
 
 /// Acknowledges the first React render and its round trip to the desktop host.
 #[tauri::command]
-pub fn main_window_ready(main: MainWindow) -> HostResult<()> {
+pub fn shell_main_window_ready(main: MainWindow) -> HostResult<()> {
     startup::handle_main_window_ready(main.app_handle())
 }
 
 /// Records a UI failure without retaining exception data from scripts or React.
 #[tauri::command]
-pub fn report_ui_failure(main: MainWindow, kind: UiFailure) -> HostResult<Uuid> {
+pub fn shell_report_ui_failure(main: MainWindow, kind: UiFailure) -> HostResult<Uuid> {
     startup::handle_report_ui_failure(main.app_handle(), kind)
 }
 
@@ -65,4 +68,18 @@ pub fn shell_startup_recovery(
     host: State<'_, DesktopHost>,
 ) -> HostResult<StartupRecoveryState> {
     Ok(collect_startup_recovery(&host))
+}
+
+/// Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs.
+#[tauri::command]
+pub async fn shell_get_pending_exit_summary(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<RuntimeExitSummary> {
+    let runtime = host.services().map(|services| services.runtime.clone());
+    let runtime_summary = match runtime {
+        Some(runtime) => runtime.exit_summary().await,
+        None => RuntimeExitSummary::default(),
+    };
+    Ok(runtime_summary)
 }

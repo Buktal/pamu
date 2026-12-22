@@ -54,17 +54,6 @@ pub enum ExternalMcpAuthPatch {
         token: SecretFieldPatch,
     },
     CustomHeaders,
-    #[serde(rename = "oauth2", rename_all = "camelCase")]
-    OAuth2 {
-        #[serde(default)]
-        client_id: Option<String>,
-        #[serde(default)]
-        authorization_url: Option<String>,
-        #[serde(default)]
-        token_url: Option<String>,
-        #[serde(default)]
-        scopes: Vec<String>,
-    },
 }
 
 /// Shared remote transport write-time patch fields reused by Streamable HTTP and SSE inputs.

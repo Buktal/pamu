@@ -85,7 +85,6 @@ import type {
   ProviderCatalogSnapshot,
   ProviderDescription,
   ProviderInstanceConfig,
-  ProviderLaunchSpec,
   ProviderStatus,
   ProviderSwitchPreview,
   ProviderSwitchPreviewRequest,
@@ -179,8 +178,8 @@ export interface AgentTransport {
   listProviders(): Promise<ProviderDescription[]>;
   probeProviderInstance(instanceId: string): Promise<ProviderStatus>;
   listProviderCatalog(params: {
-    settings: ProviderLaunchSpec;
-    workspacePath: string;
+    instanceId: string;
+    workspacePath?: string | null;
     forceRefresh?: boolean;
   }): Promise<ProviderCatalogSnapshot>;
   listWorkspaces(): Promise<Workspace[]>;
@@ -241,10 +240,6 @@ export interface AgentTransport {
     threadId: string;
     pinned: boolean;
   }): Promise<Thread>;
-  setThreadPermissionMode(params: {
-    threadId: string;
-    permissionMode: PermissionMode;
-  }): Promise<Thread>;
   setThreadExecutionSettings(
     params: { threadId: string } & ThreadExecutionSettingsPatch,
   ): Promise<Thread>;
@@ -273,8 +268,7 @@ export interface AgentTransport {
   sendTurn(params: {
     threadId: string;
     turnId: string;
-    prompt: string;
-    input?: TurnInput;
+    input: TurnInput;
   }): Promise<void>;
   respondInteraction(params: {
     threadId: string;
@@ -491,7 +485,6 @@ export interface ShellTransport {
   getTerminalShellInfo(): Promise<TerminalShellInfo>;
   pickTerminalShell(): Promise<string | null>;
   getWorktreesDirectoryInfo(): Promise<ManagedWorktreeRootsInfo>;
-  pickWorktreesDirectory(): Promise<string | null>;
   createProviderInstance(
     input: CreateProviderInstanceInput,
   ): Promise<ProviderInstanceConfig>;

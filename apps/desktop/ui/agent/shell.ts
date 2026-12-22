@@ -62,11 +62,6 @@ export const getWorktreesDirectoryInfo = bindCommand(
   () => unwrapCommand(() => ipcCommands.shellGetWorktreesDirectoryInfo()),
 );
 
-export const pickWorktreesDirectory = bindCommand(
-  "pickWorktreesDirectory",
-  () => unwrapCommand(() => ipcCommands.shellPickWorktreesDirectory()),
-);
-
 export const createProviderInstance = bindCommand(
   "createProviderInstance",
   (input) =>

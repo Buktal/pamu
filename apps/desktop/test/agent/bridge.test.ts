@@ -116,7 +116,14 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     await sendTurn({
       threadId: "t-1",
       turnId: "turn-6",
-      prompt: "hello",
+      input: {
+        prompt: "hello",
+        attachments: [],
+        references: [],
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      },
     });
 
     expect(fake.invokes).toEqual([
@@ -137,8 +144,14 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
         args: {
           threadId: "t-1",
           turnId: "turn-6",
-          prompt: "hello",
-          input: null,
+          input: {
+            prompt: "hello",
+            attachments: [],
+            references: [],
+            permissionMode: "read_only",
+            modelId: null,
+            reasoningEffort: null,
+          },
         },
       },
     ]);

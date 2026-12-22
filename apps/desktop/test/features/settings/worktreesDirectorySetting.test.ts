@@ -23,7 +23,7 @@ import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
   getWorktreesDirectoryInfo,
-  pickWorktreesDirectory,
+  pickWorkspaceDirectory,
 } from "@/agent/shell";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { GeneralSettingsSection } from "@/features/settings/SettingsView";
@@ -75,7 +75,7 @@ function installWorktreesDirectoryTestHarness(options?: {
         return persisted;
       },
       getWorktreesDirectoryInfo: async () => resolveInfo(),
-      pickWorktreesDirectory: () => pickHandler(),
+      pickWorkspaceDirectory: () => pickHandler(),
     },
   });
 
@@ -257,7 +257,7 @@ describe("createWorktreesDirectorySettingController", () => {
       saveDirectory: (dir) =>
         useSettingsStore.getState().setWorktreesDirectory(dir),
       getWorktreesDirectoryInfo,
-      pickWorktreesDirectory,
+      pickWorktreesDirectory: pickWorkspaceDirectory,
     });
 
     await controller.refreshInfo();

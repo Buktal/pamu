@@ -1,5 +1,5 @@
-//! Multi-instance provider management service, `DesktopInstanceResolver` implementation of
-//! `ProviderInstanceResolver`, and host Tauri IPC commands for instance CRUD.
+//! Multi-instance provider management service and `DesktopInstanceResolver` implementation of
+//! `ProviderInstanceResolver`.
 //!
 //! Guarantees 1:1 `secretRef` ownership per instance, single-batch atomic vault writes with
 //! rollback of newly minted `sec_*` entries if settings persistence fails, and zero plaintext
@@ -7,7 +7,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pamu_agent_runtime::{CommandFailureCode, diagnostics::stage};
+use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
     CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES,
     ProviderDriverConfig, ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec,
@@ -15,19 +15,14 @@ use pamu_provider_api::{
     UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_instance_id,
     validate_provider_instance_config,
 };
-use tauri::State;
 
 use super::instance_patches::{
     generate_instance_id, preserve_driver_secret_refs, stage_driver_secret_patches,
 };
-use crate::{
-    commands::{HostCommandError, HostResult, MainWindow},
-    host::DesktopHost,
-    host_store::{
-        secret_patches::{SecretPatchError, stage_env_patches},
-        secrets::{InstanceSecretStore, SecretBatchPatch, SecretHydrator, SecretStoreError},
-        settings::{DesktopSettings, SettingsError, SettingsStore},
-    },
+use crate::host_store::{
+    secret_patches::{SecretPatchError, stage_env_patches},
+    secrets::{InstanceSecretStore, SecretBatchPatch, SecretHydrator, SecretStoreError},
+    settings::{DesktopSettings, SettingsError, SettingsStore},
 };
 
 /// Host implementation of `ProviderInstanceResolver` backed by `SettingsStore` + `InstanceSecretStore`.
@@ -519,86 +514,6 @@ pub fn delete_instance(
     Ok(())
 }
 
-/// Runs a blocking provider store operation on Tokio's blocking pool and maps failures uniformly.
-async fn run_blocking_provider_op<T: Send + 'static>(
-    summary: &'static str,
-    op: impl FnOnce() -> Result<T, ProviderInstanceStoreError> + Send + 'static,
-) -> HostResult<T> {
-    let result = tokio::task::spawn_blocking(op).await.map_err(|_| {
-        HostCommandError::host(CommandFailureCode::IoError, stage::PROVIDER, summary)
-    })?;
-    result.map_err(|err| {
-        HostCommandError::host_with_message(err.code, stage::PROVIDER, summary, err.message)
-    })
-}
-
-/// Creates a new provider instance, storing sensitive fields in `InstanceSecretStore`.
-#[tauri::command]
-pub async fn shell_create_provider_instance(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    input: CreateProviderInstanceInput,
-) -> HostResult<ProviderInstanceConfig> {
-    let services = host.require_services()?;
-    let settings = Arc::clone(&services.settings);
-    let secrets = Arc::clone(&services.secrets);
-    let created = run_blocking_provider_op("创建 Provider 实例失败", move || {
-        create_instance(&settings, &secrets, input)
-    })
-    .await?;
-    services.codex_auth_watcher.refresh_targets();
-    services
-        .runtime
-        .invalidate_provider_catalog(Some(&created.id))
-        .await;
-    Ok(created)
-}
-
-/// Updates an existing provider instance with 3-state secret handling and invalidates its catalog cache.
-#[tauri::command]
-pub async fn shell_update_provider_instance(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    input: UpdateProviderInstanceInput,
-) -> HostResult<ProviderInstanceConfig> {
-    let services = host.require_services()?;
-    let settings = Arc::clone(&services.settings);
-    let secrets = Arc::clone(&services.secrets);
-    let updated = run_blocking_provider_op("更新 Provider 实例失败", move || {
-        update_instance(&settings, &secrets, input)
-    })
-    .await?;
-    services.codex_auth_watcher.refresh_targets();
-    services
-        .runtime
-        .invalidate_provider_catalog(Some(&updated.id))
-        .await;
-    Ok(updated)
-}
-
-/// Deletes a custom provider instance, removes its owned vault entries, and invalidates its catalog cache.
-#[tauri::command]
-pub async fn shell_delete_provider_instance(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    instance_id: String,
-) -> HostResult<()> {
-    let services = host.require_services()?;
-    let settings = Arc::clone(&services.settings);
-    let secrets = Arc::clone(&services.secrets);
-    let target_id = instance_id.clone();
-    run_blocking_provider_op("删除 Provider 实例失败", move || {
-        delete_instance(&settings, &secrets, &target_id)
-    })
-    .await?;
-    services.codex_auth_watcher.refresh_targets();
-    services
-        .runtime
-        .invalidate_provider_catalog(Some(&instance_id))
-        .await;
-    Ok(())
-}
-
 /// Persists or clears the default active provider instance identifier in `settings.json`.
 pub fn set_default_instance(
     settings: &SettingsStore,
@@ -621,19 +536,4 @@ pub fn set_default_instance(
             Ok(())
         })
         .map(|(updated, ())| updated)
-}
-
-/// Sets or clears the default active provider instance identifier in desktop settings.
-#[tauri::command]
-pub async fn shell_set_default_provider_instance(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    instance_id: Option<String>,
-) -> HostResult<DesktopSettings> {
-    let services = host.require_services()?;
-    let settings = Arc::clone(&services.settings);
-    run_blocking_provider_op("设置默认 Provider 实例失败", move || {
-        set_default_instance(&settings, instance_id)
-    })
-    .await
 }

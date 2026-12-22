@@ -110,13 +110,13 @@ describe("startup lifecycle host gate", () => {
     const fake = installFakeTauriBridge({
       isTauri: true,
       handlers: {
-        report_ui_failure: (args) => {
+        shell_report_ui_failure: (args) => {
           const kind = args?.kind as UiFailure;
           reports.push(kind);
           return `PAMU-${kind}`;
         },
-        main_window_ready: () => {
-          readyCalls.push("main_window_ready");
+        shell_main_window_ready: () => {
+          readyCalls.push("shell_main_window_ready");
           if (!acceptReady) {
             throw new Error("rejected by the stub");
           }
@@ -133,7 +133,7 @@ describe("startup lifecycle host gate", () => {
 
       notifyMainWindowReady();
       await settleReports();
-      expect(readyCalls).toEqual(["main_window_ready"]);
+      expect(readyCalls).toEqual(["shell_main_window_ready"]);
 
       // A rejected ready notification is reported as a script failure carrying the host identifier.
       acceptReady = false;
@@ -153,7 +153,10 @@ describe("startup lifecycle host gate", () => {
       reportUiFailure("recoverable");
       await settleReports();
       expect(reports).toEqual(["script", "unhandled_rejection", "recoverable"]);
-      expect(readyCalls).toEqual(["main_window_ready", "main_window_ready"]);
+      expect(readyCalls).toEqual([
+        "shell_main_window_ready",
+        "shell_main_window_ready",
+      ]);
     } finally {
       fake.restore();
     }

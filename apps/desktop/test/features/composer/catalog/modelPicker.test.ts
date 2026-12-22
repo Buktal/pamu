@@ -123,7 +123,7 @@ describe("modelCatalogUtils filtering, effort resolution, cycling, and seed inhe
 
     const saved = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
       providerDefaults: {
-        provider: "claude",
+        instanceId: "claude",
         lastPermissionMode: "auto_edit",
         lastModelId: "claude-opus-4-6",
         lastReasoningEffort: "max",
@@ -296,7 +296,7 @@ describe("per-thread model & effort isolation and catalog client transport", () 
     });
 
     const snap = await listProviderCatalog({
-      settings: { provider: "claude", executablePath: null, serverUrl: null },
+      instanceId: "claude",
       workspacePath: "/repo",
     });
     expect(snap.models.map((m) => m.id)).toEqual([
@@ -307,13 +307,13 @@ describe("per-thread model & effort isolation and catalog client transport", () 
 
     mode = "fetcher";
     const errored = await listProviderCatalog({
-      settings: { provider: "claude", executablePath: null, serverUrl: null },
+      instanceId: "claude",
       workspacePath: "/repo",
       forceRefresh: false,
     });
     expect(errored.error).toBe("CLI unavailable");
     const retried = await listProviderCatalog({
-      settings: { provider: "claude", executablePath: null, serverUrl: null },
+      instanceId: "claude",
       workspacePath: "/repo",
       forceRefresh: true,
     });

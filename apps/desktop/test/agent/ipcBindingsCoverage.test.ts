@@ -74,7 +74,7 @@ import {
   restoreCheckpoint,
   restoreThread,
   searchThreads,
-  setThreadPermissionMode,
+  setThreadExecutionSettings,
   stageAttachment,
   stageGitFiles,
   stashPopGitChanges,
@@ -106,7 +106,6 @@ import {
   pickDatabaseSnapshot,
   pickTerminalShell,
   pickWorkspaceDirectory,
-  pickWorktreesDirectory,
   resetLocalData,
   restoreDatabaseSnapshot,
   updateDesktopSettings,
@@ -149,7 +148,6 @@ describe("generated IPC bindings dispatch coverage", () => {
     });
     await pickTerminalShell();
     await pickWorkspaceDirectory();
-    await pickWorktreesDirectory();
     await pickAttachments();
     await createProviderInstance({
       driver: "claude",
@@ -188,7 +186,6 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_open_in_external_editor",
         "shell_pick_terminal_shell",
         "shell_pick_workspace_directory",
-        "shell_pick_worktrees_directory",
         "shell_pick_attachments",
         "shell_create_provider_instance",
         "shell_update_provider_instance",
@@ -306,13 +303,13 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_git_list_branches",
       "agent_git_switch_branch",
       "agent_git_create_branch",
-      "git_preview_push",
-      "git_push_branch",
-      "git_cancel_push",
-      "pr_get_branch_status",
-      "pr_prepare_create",
-      "pr_create",
-      "pr_list_linked_threads",
+      "agent_git_preview_push",
+      "agent_git_push_branch",
+      "agent_git_cancel_push",
+      "agent_pr_get_branch_status",
+      "agent_pr_prepare_create",
+      "agent_pr_create",
+      "agent_pr_list_linked_threads",
     ]);
   });
 
@@ -378,13 +375,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     restoreBridge = fake.restore;
 
     await listProviderCatalog({
-      settings: {
-        provider: "claude",
-        instanceId: "claude",
-        executablePath: null,
-        serverUrl: null,
-        driverConfig: null,
-      },
+      instanceId: "claude",
       workspacePath: "/repo/pamu",
     });
     await searchThreads({ query: "needle" });
@@ -399,7 +390,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       },
       permissionMode: "ask",
     });
-    await setThreadPermissionMode({
+    await setThreadExecutionSettings({
       threadId: "th-1",
       permissionMode: "auto_edit",
     });
@@ -447,7 +438,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_list_provider_catalog",
       "agent_search_threads",
       "agent_create_thread",
-      "agent_set_thread_permission_mode",
+      "agent_set_thread_execution_settings",
       "agent_archive_thread",
       "agent_restore_thread",
       "agent_delete_archived_threads",

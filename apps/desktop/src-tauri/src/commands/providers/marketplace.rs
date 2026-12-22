@@ -1,5 +1,5 @@
-//! MainWindow-guarded Tauri IPC commands for the Agent Marketplace, official-channel
-//! command guidance, and ACP standard authentication (ADR 0001).
+//! MainWindow-guarded `shell_marketplace_*` and `shell_acp_*` Tauri IPC commands for the Agent
+//! Marketplace, official-channel CLI command guidance, and ACP standard authentication (ADR 0001).
 
 use std::path::PathBuf;
 
@@ -41,7 +41,7 @@ fn resolve_host_context(
 
 /// Rejects control chars on all platforms and shell-expansion or quote-breakout chars on Windows
 /// before `display_command` is typed into an interactive terminal PTY.
-pub(super) fn validate_terminal_auth_argv(
+pub(crate) fn validate_terminal_auth_argv(
     command: &str,
     args: &[String],
     is_windows: bool,
@@ -108,7 +108,7 @@ fn format_terminal_auth_display(command: &str, args: &[String]) -> String {
 
 /// Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry).
 #[tauri::command]
-pub async fn marketplace_list_catalog(
+pub async fn shell_marketplace_list_catalog(
     main: MainWindow,
     host: State<'_, DesktopHost>,
     force_refresh: Option<bool>,
@@ -122,7 +122,7 @@ pub async fn marketplace_list_catalog(
 
 /// Force-refreshes local discovery and version comparison for one agent.
 #[tauri::command]
-pub async fn marketplace_refresh_agent(
+pub async fn shell_marketplace_refresh_agent(
     main: MainWindow,
     host: State<'_, DesktopHost>,
     agent_id: String,
@@ -143,7 +143,7 @@ pub async fn marketplace_refresh_agent(
 
 /// Returns read-only official-channel CLI command guidance for copying or running in Pamu's terminal.
 #[tauri::command]
-pub async fn marketplace_get_command_guidance(
+pub async fn shell_marketplace_get_command_guidance(
     main: MainWindow,
     host: State<'_, DesktopHost>,
     agent_id: String,
@@ -165,7 +165,7 @@ pub async fn marketplace_get_command_guidance(
 /// Executes standard ACP `agent` authentication (`authenticate(methodId)`) for one instance
 /// and invalidates its cached model catalog on success.
 #[tauri::command]
-pub async fn acp_authenticate_instance(
+pub async fn shell_acp_authenticate_instance(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     instance_id: String,
@@ -196,7 +196,7 @@ pub async fn acp_authenticate_instance(
 /// Builds a controlled read-only terminal command for ACP `terminal` interactive login while
 /// preserving structured command binaries and literal arguments verbatim.
 #[tauri::command]
-pub async fn acp_prepare_terminal_auth(
+pub async fn shell_acp_prepare_terminal_auth(
     main: MainWindow,
     host: State<'_, DesktopHost>,
     instance_id: String,

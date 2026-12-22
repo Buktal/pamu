@@ -9,11 +9,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/** Acknowledges the first React render and its round trip to the desktop host. */
-	mainWindowReady: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("main_window_ready", undefined, options)),
+	shellMainWindowReady: (options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_main_window_ready", undefined, options)),
 	/** Records a UI failure without retaining exception data from scripts or React. */
-	reportUiFailure: (kind: UiFailure, options?: InvokeOptions) =>
-		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("report_ui_failure", { kind }, options)),
+	shellReportUiFailure: (kind: UiFailure, options?: InvokeOptions) =>
+		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_report_ui_failure", { kind }, options)),
 	/** Initiates the unified exit barrier from explicit UI actions or `Mod+Q`. */
 	shellRequestExit: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_request_exit", undefined, options)),
@@ -102,9 +102,6 @@ export const commands = {
 	/** Opens a native folder dialog so the user can choose or relocate a local workspace directory. */
 	shellPickWorkspaceDirectory: (options?: InvokeOptions) =>
 		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_workspace_directory", undefined, options)),
-	/** Opens a native folder dialog so the user can choose a custom managed worktree root directory. */
-	shellPickWorktreesDirectory: (options?: InvokeOptions) =>
-		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_worktrees_directory", undefined, options)),
 	/** Opens a native multi-file dialog so the user can pick one or more local files to stage as turn attachments. */
 	shellPickAttachments: (options?: InvokeOptions) =>
 		typedError<string[], CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_attachments", undefined, options)),
@@ -124,41 +121,41 @@ export const commands = {
 	 * Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS browser,
 	 * and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
 	 */
-	antigravityStartLogin: (instanceId: string, options?: InvokeOptions) =>
-		typedError<AntigravityLoginStartResult, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_start_login", { instanceId }, options)),
+	shellAntigravityStartLogin: (instanceId: string, options?: InvokeOptions) =>
+		typedError<AntigravityLoginStartResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_start_login", { instanceId }, options)),
 	/** Cancels an active Antigravity login flow for `instance_id` and terminates its subprocess tree. */
-	antigravityCancelLogin: (instanceId: string, options?: InvokeOptions) =>
-		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_cancel_login", { instanceId }, options)),
+	shellAntigravityCancelLogin: (instanceId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_cancel_login", { instanceId }, options)),
 	/** Logs out an Antigravity instance by clearing its isolated OAuth credentials and invalidating caches. */
-	antigravityLogout: (instanceId: string, options?: InvokeOptions) =>
-		typedError<ProviderAuthStatus, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_logout", { instanceId }, options)),
+	shellAntigravityLogout: (instanceId: string, options?: InvokeOptions) =>
+		typedError<ProviderAuthStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_logout", { instanceId }, options)),
 	/**
 	 * Explicitly refreshes an Antigravity instance's model catalog (including per-model thought levels)
 	 * by forcing a live runtime catalog probe while preserving prior disk cache if refresh fails.
 	 */
-	antigravityRefreshModels: (instanceId: string, workspacePath: string, options?: InvokeOptions) =>
-		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_refresh_models", { instanceId, workspacePath }, options)),
+	shellAntigravityRefreshModels: (instanceId: string, workspacePath: string, options?: InvokeOptions) =>
+		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_refresh_models", { instanceId, workspacePath }, options)),
 	/** Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry). */
-	marketplaceListCatalog: (forceRefresh: boolean | null, options?: InvokeOptions) =>
-		typedError<MarketplaceCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("marketplace_list_catalog", { forceRefresh }, options)),
+	shellMarketplaceListCatalog: (forceRefresh: boolean | null, options?: InvokeOptions) =>
+		typedError<MarketplaceCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_list_catalog", { forceRefresh }, options)),
 	/** Force-refreshes local discovery and version comparison for one agent. */
-	marketplaceRefreshAgent: (agentId: string, options?: InvokeOptions) =>
-		typedError<MarketplaceAgentEntry, CommandFailureEnvelope>(__TAURI_INVOKE("marketplace_refresh_agent", { agentId }, options)),
+	shellMarketplaceRefreshAgent: (agentId: string, options?: InvokeOptions) =>
+		typedError<MarketplaceAgentEntry, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_refresh_agent", { agentId }, options)),
 	/** Returns read-only official-channel CLI command guidance for copying or running in Pamu's terminal. */
-	marketplaceGetCommandGuidance: (agentId: string, action: CliGuidanceAction, options?: InvokeOptions) =>
-		typedError<CliCommandGuidance, CommandFailureEnvelope>(__TAURI_INVOKE("marketplace_get_command_guidance", { agentId, action }, options)),
+	shellMarketplaceGetCommandGuidance: (agentId: string, action: CliGuidanceAction, options?: InvokeOptions) =>
+		typedError<CliCommandGuidance, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_get_command_guidance", { agentId, action }, options)),
 	/**
 	 * Executes standard ACP `agent` authentication (`authenticate(methodId)`) for one instance
 	 * and invalidates its cached model catalog on success.
 	 */
-	acpAuthenticateInstance: (instanceId: string, methodId: string, options?: InvokeOptions) =>
-		typedError<AcpAuthenticateResult, CommandFailureEnvelope>(__TAURI_INVOKE("acp_authenticate_instance", { instanceId, methodId }, options)),
+	shellAcpAuthenticateInstance: (instanceId: string, methodId: string, options?: InvokeOptions) =>
+		typedError<AcpAuthenticateResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_acp_authenticate_instance", { instanceId, methodId }, options)),
 	/**
 	 * Builds a controlled read-only terminal command for ACP `terminal` interactive login while
 	 * preserving structured command binaries and literal arguments verbatim.
 	 */
-	acpPrepareTerminalAuth: (instanceId: string, methodId: string, options?: InvokeOptions) =>
-		typedError<AcpTerminalAuthCommand, CommandFailureEnvelope>(__TAURI_INVOKE("acp_prepare_terminal_auth", { instanceId, methodId }, options)),
+	shellAcpPrepareTerminalAuth: (instanceId: string, methodId: string, options?: InvokeOptions) =>
+		typedError<AcpTerminalAuthCommand, CommandFailureEnvelope>(__TAURI_INVOKE("shell_acp_prepare_terminal_auth", { instanceId, methodId }, options)),
 	/** Prompts for a native Save path, streams a redacted diagnostic `.zip` offline, and reveals it in the file manager. */
 	shellExportDiagnosticBundle: (options?: InvokeOptions) =>
 		typedError<DiagnosticBundleExportResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_export_diagnostic_bundle", undefined, options)),
@@ -280,29 +277,29 @@ export const commands = {
 	agentGitWatchWorkspace: (workspaceId: string | null, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_watch_workspace", { workspaceId, worktreePath }, options)),
 	/** Previews target remote, branch mapping, default-branch warning, and pending commits before pushing. */
-	gitPreviewPush: (request: GitPushPreviewRequest, options?: InvokeOptions) =>
-		typedError<GitPushPreview, CommandFailureEnvelope>(__TAURI_INVOKE("git_preview_push", { request }, options)),
+	agentGitPreviewPush: (request: GitPushPreviewRequest, options?: InvokeOptions) =>
+		typedError<GitPushPreview, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_preview_push", { request }, options)),
 	/** Executes a controlled non-force Git branch push reusing user-native Git/SSH credentials. */
-	gitPushBranch: (request: GitPushBranchRequest, options?: InvokeOptions) =>
-		typedError<GitPushBranchResult, CommandFailureEnvelope>(__TAURI_INVOKE("git_push_branch", { request }, options)),
+	agentGitPushBranch: (request: GitPushBranchRequest, options?: InvokeOptions) =>
+		typedError<GitPushBranchResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_push_branch", { request }, options)),
 	/** Cancels an in-flight controlled Git branch push and reclaims its subprocess tree. */
-	gitCancelPush: (operationId: string, options?: InvokeOptions) =>
-		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("git_cancel_push", { operationId }, options)),
+	agentGitCancelPush: (operationId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_cancel_push", { operationId }, options)),
 	/** Returns the current branch's pull-request status, review decision, and deduplicated CI checks. */
-	prGetBranchStatus: (request: BranchPullRequestStatusRequest, options?: InvokeOptions) =>
-		typedError<BranchPullRequestStatus, CommandFailureEnvelope>(__TAURI_INVOKE("pr_get_branch_status", { request }, options)),
+	agentPrGetBranchStatus: (request: BranchPullRequestStatusRequest, options?: InvokeOptions) =>
+		typedError<BranchPullRequestStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_get_branch_status", { request }, options)),
 	/** Runs pre-flight readiness checks and resolves default base branch and title suggestions for PR creation. */
-	prPrepareCreate: (request: PreparePullRequestRequest, options?: InvokeOptions) =>
-		typedError<PreparePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("pr_prepare_create", { request }, options)),
+	agentPrPrepareCreate: (request: PreparePullRequestRequest, options?: InvokeOptions) =>
+		typedError<PreparePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_prepare_create", { request }, options)),
 	/** Creates a pull request (or returns `opened_existing` if an open PR already exists for the branch). */
-	prCreate: (request: CreatePullRequestRequest, options?: InvokeOptions) =>
-		typedError<CreatePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("pr_create", { request }, options)),
+	agentPrCreate: (request: CreatePullRequestRequest, options?: InvokeOptions) =>
+		typedError<CreatePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_create", { request }, options)),
 	/** Lists all persisted pull-request links associated with a local thread. */
-	prListThreadLinks: (threadId: string, options?: InvokeOptions) =>
-		typedError<ThreadPullRequestLink[], CommandFailureEnvelope>(__TAURI_INVOKE("pr_list_thread_links", { threadId }, options)),
+	agentPrListThreadLinks: (threadId: string, options?: InvokeOptions) =>
+		typedError<ThreadPullRequestLink[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_list_thread_links", { threadId }, options)),
 	/** Lists all non-deleted local threads linked to the specified pull request for one-click navigation. */
-	prListLinkedThreads: (request: PullRequestLinkedThreadsRequest, options?: InvokeOptions) =>
-		typedError<PullRequestLinkedThread[], CommandFailureEnvelope>(__TAURI_INVOKE("pr_list_linked_threads", { request }, options)),
+	agentPrListLinkedThreads: (request: PullRequestLinkedThreadsRequest, options?: InvokeOptions) =>
+		typedError<PullRequestLinkedThread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_list_linked_threads", { request }, options)),
 	/** Lists all Pamu-managed worktrees for `workspace_id` reconciled against live Git metadata and threads. */
 	agentListManagedWorktrees: (workspaceId: string, options?: InvokeOptions) =>
 		typedError<ManagedWorktreeListResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_managed_worktrees", { workspaceId }, options)),
@@ -372,9 +369,12 @@ export const commands = {
 	/** Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side. */
 	agentProbeInstance: (instanceId: string, options?: InvokeOptions) =>
 		typedError<ProviderStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_instance", { instanceId }, options)),
-	/** Returns the cached or freshly probed model and native slash-command catalog for one provider + workspace. */
-	agentListProviderCatalog: (settings: ProviderLaunchSpec, workspacePath: string, forceRefresh: boolean | null, options?: InvokeOptions) =>
-		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_provider_catalog", { settings, workspacePath, forceRefresh }, options)),
+	/**
+	 * Returns the cached or freshly probed model and native slash-command catalog for one configured
+	 * provider instance and workspace, hydrating all settings and secrets strictly server-side.
+	 */
+	agentListProviderCatalog: (instanceId: string, workspacePath: string | null, forceRefresh: boolean, options?: InvokeOptions) =>
+		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_provider_catalog", { instanceId, workspacePath, forceRefresh }, options)),
 	/** Lists all registered local workspaces with live availability and Git branch metadata. */
 	agentWorkspaces: (options?: InvokeOptions) =>
 		typedError<Workspace[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_workspaces", undefined, options)),
@@ -402,9 +402,6 @@ export const commands = {
 	 */
 	agentCreateThread: (input: CreateThreadInput, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_create_thread", { input }, options)),
-	/** Updates a thread's persisted permission mode (taking effect on the next submitted turn). */
-	agentSetThreadPermissionMode: (threadId: string, permissionMode: PermissionMode, options?: InvokeOptions) =>
-		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_thread_permission_mode", { threadId, permissionMode }, options)),
 	/** Updates a thread's persisted permission mode, model, and/or reasoning effort (`apply_on_next_turn`). */
 	agentSetThreadExecutionSettings: (threadId: string, patch: ThreadExecutionSettingsPatch, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_thread_execution_settings", { threadId, patch }, options)),
@@ -468,9 +465,9 @@ export const commands = {
 	/** Fetches the full retained payload (up to 64 KiB / 32 KiB) of one historical reasoning or tool item on demand. */
 	agentGetTurnItemDetail: (threadId: string, turnId: string, itemId: string, options?: InvokeOptions) =>
 		typedError<TurnItemDetail, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_turn_item_detail", { threadId, turnId, itemId }, options)),
-	/** Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`. */
-	agentSend: (threadId: string, turnId: string, prompt: string, input: TurnInput | null, options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_send", { threadId, turnId, prompt, input }, options)),
+	/** Submits a structured `TurnInput` with client-generated idempotency key `turn_id` on `thread_id`. */
+	agentSend: (threadId: string, turnId: string, input: TurnInput, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_send", { threadId, turnId, input }, options)),
 	/** Interrupts an in-progress turn on `thread_id`. */
 	agentInterrupt: (threadId: string, turnId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_interrupt", { threadId, turnId }, options)),
@@ -637,21 +634,13 @@ export type AcpRegistryBinaryDist = {
 
 /**  Aggregated validated distribution channels available for one official ACP Registry agent. */
 export type AcpRegistryDistribution = {
-	npx?: AcpRegistryNpxDist | null,
-	uvx?: AcpRegistryUvxDist | null,
+	npx?: AcpRegistryPackageDist | null,
+	uvx?: AcpRegistryPackageDist | null,
 	binary?: AcpRegistryBinaryDist | null,
 };
 
-/**  Validated `npx` distribution descriptor extracted from an official ACP Registry entry. */
-export type AcpRegistryNpxDist = {
-	package: string,
-	version?: string | null,
-	args: string[],
-	env: { [key in string]: string },
-};
-
-/**  Validated `uvx` distribution descriptor extracted from an official ACP Registry entry. */
-export type AcpRegistryUvxDist = {
+/**  Validated package-runner (`npx` or `uvx`) distribution descriptor extracted from an official ACP Registry entry. */
+export type AcpRegistryPackageDist = {
 	package: string,
 	version?: string | null,
 	args: string[],
@@ -1160,13 +1149,12 @@ export type DesktopSettings = {
 };
 
 /**
- *  Partial update sent by the UI when the user changes preferences or provider CLI overrides.
+ *  Partial update sent by the UI when the user changes desktop shell preferences or turn defaults.
  *  Only desktop shell fields are accepted; window geometry is tracked exclusively by the host.
  */
 export type DesktopSettingsPatch = {
 	theme?: ThemePreference | null,
 	language?: LanguagePreference | null,
-	providerPath?: ProviderPathPatch | null,
 	providerDefaults?: ProviderDefaultsPatch | null,
 	defaultProviderInstanceId?: string | null,
 	onboardingDismissed?: boolean | null,
@@ -1275,14 +1263,11 @@ export type ExtensionDiscoveryDiagnostic = {
 	message: string,
 };
 
-/**
- *  Persisted, secret-free authentication configuration for remote external MCP transports.
- *  Reserves an `oauth2` discriminated variant for future OAuth 2.1 interactive authorization.
- */
-export type ExternalMcpAuthConfig = { kind: "none" } | { kind: "bearer"; tokenSecretRef: string | null } | { kind: "custom_headers" } | { kind: "oauth2"; clientId: string | null; authorizationUrl: string | null; tokenUrl: string | null; scopes: string[] };
+/**  Persisted, secret-free authentication configuration for remote external MCP transports. */
+export type ExternalMcpAuthConfig = { kind: "none" } | { kind: "bearer"; tokenSecretRef: string | null } | { kind: "custom_headers" };
 
 /**  Authentication patch payload accepted when creating or updating a remote external MCP server. */
-export type ExternalMcpAuthPatch = { kind: "none" } | { kind: "bearer"; token?: SecretFieldPatch } | { kind: "custom_headers" } | { kind: "oauth2"; clientId?: string | null; authorizationUrl?: string | null; tokenUrl?: string | null; scopes?: string[] };
+export type ExternalMcpAuthPatch = { kind: "none" } | { kind: "bearer"; token?: SecretFieldPatch } | { kind: "custom_headers" };
 
 /**
  *  Persisted HTTP header entry on a remote external MCP server.
@@ -2164,11 +2149,11 @@ export type ProviderCatalogSnapshot = {
 export type ProviderCommand = { type: "start"; turnId: string; input: TurnInput } | { type: "interrupt"; turnId: string } | { type: "respond"; requestId: string; reply: InteractionReply } | { type: "compact"; turnId: string; customInstructions: string | null } | { type: "cancelSubagent"; nativeSubagentId: string } | { type: "shutdown" };
 
 /**
- *  Per-provider last successful turn defaults updated only after a turn submits cleanly.
+ *  Per-instance last successful turn defaults updated only after a turn submits cleanly.
  *  Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
  */
 export type ProviderDefaultsPatch = {
-	provider: string,
+	instanceId: string,
 	lastPermissionMode?: PermissionMode | null,
 	lastModelId?: string | null,
 	lastReasoningEffort?: string | null,
@@ -2274,15 +2259,6 @@ export type ProviderLaunchSpec = {
 
 /**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
 export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] };
-
-/**
- *  Single-provider executable path update sent from the UI to persist or reset a CLI override.
- *  Passing `None` or a blank string removes the custom override and returns to PATH auto-detection.
- */
-export type ProviderPathPatch = {
-	provider: string,
-	executablePath?: string | null,
-};
 
 /**  Runtime readiness and latest failure diagnostic card for one configured provider instance. */
 export type ProviderRuntimeStatusItem = {

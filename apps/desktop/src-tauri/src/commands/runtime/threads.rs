@@ -12,7 +12,6 @@ use pamu_agent_runtime::{
     },
     worktrees::DeleteThreadOptions,
 };
-use pamu_provider_api::PermissionMode;
 use tauri::State;
 use uuid::Uuid;
 
@@ -289,21 +288,6 @@ pub async fn agent_export_thread(
         turn_count: exported.turn_count,
         bytes_written: bytes.len() as u64,
     })
-}
-
-/// Updates a thread's persisted permission mode (taking effect on the next submitted turn).
-#[tauri::command]
-pub async fn agent_set_thread_permission_mode(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    thread_id: Uuid,
-    permission_mode: PermissionMode,
-) -> HostResult<Thread> {
-    host.require_services()?
-        .runtime
-        .set_thread_permission_mode(thread_id, permission_mode)
-        .await
-        .map_err(HostCommandError::from)
 }
 
 /// Updates a thread's persisted permission mode, model, and/or reasoning effort (`apply_on_next_turn`).

@@ -513,11 +513,6 @@ fn hydrate_remote_fields(
         | ExternalMcpAuthConfig::Bearer {
             token_secret_ref: None,
         } => None,
-        ExternalMcpAuthConfig::OAuth2 { .. } => {
-            return Err(ExternalMcpResolveError::InvalidConfig(
-                "当前版本暂不支持外部 MCP OAuth2 认证".into(),
-            ));
-        }
     };
     Ok(HydratedRemoteFields {
         headers: resolved_headers,

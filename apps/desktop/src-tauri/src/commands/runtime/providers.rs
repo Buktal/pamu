@@ -2,9 +2,7 @@
 
 use std::path::PathBuf;
 
-use pamu_provider_api::{
-    ProviderCatalogSnapshot, ProviderDescription, ProviderLaunchSpec, ProviderStatus,
-};
+use pamu_provider_api::{ProviderCatalogSnapshot, ProviderDescription, ProviderStatus};
 use tauri::State;
 
 use crate::{
@@ -35,18 +33,25 @@ pub async fn agent_probe_instance(
         .map_err(HostCommandError::from)
 }
 
-/// Returns the cached or freshly probed model and native slash-command catalog for one provider + workspace.
+/// Returns the cached or freshly probed model and native slash-command catalog for one configured
+/// provider instance and workspace, hydrating all settings and secrets strictly server-side.
 #[tauri::command]
 pub async fn agent_list_provider_catalog(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
-    settings: ProviderLaunchSpec,
-    workspace_path: PathBuf,
-    force_refresh: Option<bool>,
+    instance_id: String,
+    workspace_path: Option<String>,
+    force_refresh: bool,
 ) -> HostResult<ProviderCatalogSnapshot> {
+    let workspace = workspace_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default();
     host.require_services()?
         .runtime
-        .list_provider_catalog(settings, workspace_path, force_refresh.unwrap_or(false))
+        .list_instance_catalog(&instance_id, workspace, force_refresh)
         .await
         .map_err(HostCommandError::from)
 }

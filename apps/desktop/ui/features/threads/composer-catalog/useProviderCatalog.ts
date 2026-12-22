@@ -141,8 +141,10 @@ export function useProviderCatalog({
         const previous =
           queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey);
         try {
+          const instanceId =
+            settings.instanceId?.trim() || settings.provider.trim();
           const next = await listProviderCatalog({
-            settings,
+            instanceId,
             workspacePath: targetWorkspace,
             forceRefresh,
           });

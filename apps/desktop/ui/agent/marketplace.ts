@@ -10,21 +10,24 @@ export const listMarketplaceCatalog = bindCommand(
   "listMarketplaceCatalog",
   (options) =>
     unwrapCommand(() =>
-      ipcCommands.marketplaceListCatalog(options?.forceRefresh ?? false),
+      ipcCommands.shellMarketplaceListCatalog(options?.forceRefresh ?? false),
     ),
 );
 
 export const refreshMarketplaceAgent = bindCommand(
   "refreshMarketplaceAgent",
   (agentId) =>
-    unwrapCommand(() => ipcCommands.marketplaceRefreshAgent(agentId)),
+    unwrapCommand(() => ipcCommands.shellMarketplaceRefreshAgent(agentId)),
 );
 
 export const getMarketplaceCommandGuidance = bindCommand(
   "getMarketplaceCommandGuidance",
   (params) =>
     unwrapCommand(() =>
-      ipcCommands.marketplaceGetCommandGuidance(params.agentId, params.action),
+      ipcCommands.shellMarketplaceGetCommandGuidance(
+        params.agentId,
+        params.action,
+      ),
     ),
 );
 
@@ -32,7 +35,10 @@ export const authenticateAcpInstance = bindCommand(
   "authenticateAcpInstance",
   (params) =>
     unwrapCommand(() =>
-      ipcCommands.acpAuthenticateInstance(params.instanceId, params.methodId),
+      ipcCommands.shellAcpAuthenticateInstance(
+        params.instanceId,
+        params.methodId,
+      ),
     ),
 );
 
@@ -40,6 +46,9 @@ export const prepareAcpTerminalAuth = bindCommand(
   "prepareAcpTerminalAuth",
   (params) =>
     unwrapCommand(() =>
-      ipcCommands.acpPrepareTerminalAuth(params.instanceId, params.methodId),
+      ipcCommands.shellAcpPrepareTerminalAuth(
+        params.instanceId,
+        params.methodId,
+      ),
     ),
 );

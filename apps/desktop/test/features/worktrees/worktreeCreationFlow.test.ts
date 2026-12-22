@@ -132,7 +132,7 @@ describe("worktreeCreationFlow", () => {
           return createdThread;
         },
         sendTurn: async (params) => {
-          capturedSentPrompts.push(params.prompt);
+          capturedSentPrompts.push(params.input.prompt);
         },
       },
       shell: {

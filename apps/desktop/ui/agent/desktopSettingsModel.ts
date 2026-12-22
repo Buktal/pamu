@@ -146,17 +146,6 @@ export function getInstanceExecutablePath(
   return instance.config.binaryPath;
 }
 
-// Returns a shallow-cloned driver config with its executable or command path replaced.
-function withDriverExecutablePath(
-  config: ProviderDriverConfig,
-  path: string | null,
-): ProviderDriverConfig {
-  if (config.driver === "acp") {
-    return { ...config, commandPath: path };
-  }
-  return { ...config, binaryPath: path };
-}
-
 // Trims whitespace and one outer pair of matching quotes from a user-entered path.
 export function normalizePathInput(raw: string): string | null {
   const trimmed = raw.trim();
@@ -221,21 +210,8 @@ export function applySettingsPatch(
   const providerInstances: Record<string, ProviderInstanceConfig> = {
     ...current.providerInstances,
   };
-  if (patch.providerPath) {
-    const key = patch.providerPath.provider.trim();
-    const existing = providerInstances[key];
-    if (existing) {
-      const cleaned = patch.providerPath.executablePath
-        ? normalizePathInput(patch.providerPath.executablePath)
-        : null;
-      providerInstances[key] = {
-        ...existing,
-        config: withDriverExecutablePath(existing.config, cleaned),
-      };
-    }
-  }
   if (patch.providerDefaults) {
-    const key = patch.providerDefaults.provider.trim();
+    const key = patch.providerDefaults.instanceId.trim();
     const existing = key ? providerInstances[key] : undefined;
     if (existing) {
       providerInstances[key] = {

@@ -1,6 +1,13 @@
 # 事件通道与命令失败码
 
-来源：`packages/contracts/constants.ts`（由 Rust `host_contracts` 与 `contracts_export` 单源生成）。
+来源：`packages/contracts/bindings.ts` 与 `packages/contracts/constants.ts`（由 Rust `host_contracts` 与 `apps/desktop/src-tauri/src/ipc/` 经 `tauri-specta` v2 单源生成）。
+
+## IPC 命令双前缀约定（155 个）
+
+全部 `#[tauri::command]` 统一归位于 `apps/desktop/src-tauri/src/commands/`，强制要求 `MainWindow` 提取器并仅允许两类前缀：
+
+- **`shell_*`**：宿主壳层、生命周期、设置、数据恢复、Provider 实例 CRUD、Antigravity 登录、Agent Marketplace、ACP 认证、诊断包、外部 MCP CRUD 与自动更新。
+- **`agent_*`**：Runtime 会话与工作区、线程与轮次（`agent_send` 携带 `turnId` 与 `TurnInput`）、模型目录（`agent_list_provider_catalog` 仅传 `instanceId`）、工作区文件、本地 Git 与远端推送（`agent_git_*`）、拉取请求（`agent_pr_*`）、受管 Worktree、检查点、扩展信任与集成终端。
 
 ## IPC 事件通道（12 个）
 

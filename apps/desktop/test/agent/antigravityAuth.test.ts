@@ -58,19 +58,19 @@ describe("antigravityAuth facade", () => {
     expect(received).toEqual([{ type: "started", instanceId: "antigravity" }]);
     expect(fake.invokes).toEqual([
       {
-        command: "antigravity_start_login",
+        command: "shell_antigravity_start_login",
         args: { instanceId: "antigravity" },
       },
       {
-        command: "antigravity_cancel_login",
+        command: "shell_antigravity_cancel_login",
         args: { instanceId: "antigravity" },
       },
       {
-        command: "antigravity_logout",
+        command: "shell_antigravity_logout",
         args: { instanceId: "antigravity" },
       },
       {
-        command: "antigravity_refresh_models",
+        command: "shell_antigravity_refresh_models",
         args: { instanceId: "antigravity", workspacePath: "/repo/demo" },
       },
     ]);

@@ -65,16 +65,12 @@ export interface SettingsStoreState {
   setPreferredExternalEditor: (editor: string | null) => Promise<boolean>;
   setOutboundProxy: (outboundProxy: OutboundProxySettings) => Promise<boolean>;
   setDisabledUserSkills: (disabledUserSkills: string[]) => Promise<boolean>;
-  setProviderExecutablePath: (
-    provider: string,
-    executablePath: string | null,
-  ) => Promise<boolean>;
   setProviderDefaultPermissionMode: (
-    provider: string,
+    instanceId: string,
     permissionMode: PermissionMode,
   ) => Promise<boolean>;
   setProviderExecutionDefaults: (
-    provider: string,
+    instanceId: string,
     defaults: {
       lastPermissionMode?: PermissionMode | null;
       lastModelId?: string | null;
@@ -417,18 +413,14 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { outboundProxy }),
   setDisabledUserSkills: (disabledUserSkills) =>
     commitSettingsPatch(get, set, { disabledUserSkills }),
-  setProviderExecutablePath: (provider, executablePath) =>
+  setProviderDefaultPermissionMode: (instanceId, permissionMode) =>
     commitSettingsPatch(get, set, {
-      providerPath: { provider, executablePath },
+      providerDefaults: { instanceId, lastPermissionMode: permissionMode },
     }),
-  setProviderDefaultPermissionMode: (provider, permissionMode) =>
-    commitSettingsPatch(get, set, {
-      providerDefaults: { provider, lastPermissionMode: permissionMode },
-    }),
-  setProviderExecutionDefaults: (provider, defaults) =>
+  setProviderExecutionDefaults: (instanceId, defaults) =>
     commitSettingsPatch(get, set, {
       providerDefaults: {
-        provider,
+        instanceId,
         ...(defaults.lastPermissionMode !== undefined
           ? { lastPermissionMode: defaults.lastPermissionMode }
           : {}),

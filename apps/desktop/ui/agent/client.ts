@@ -39,8 +39,8 @@ export const listProviderCatalog = bindCommand(
   (params) =>
     unwrapCommand(() =>
       ipcCommands.agentListProviderCatalog(
-        params.settings,
-        params.workspacePath,
+        params.instanceId,
+        params.workspacePath ?? null,
         params.forceRefresh ?? false,
       ),
     ),
@@ -83,17 +83,6 @@ export const setThreadPinned = bindCommand("setThreadPinned", (params) =>
   unwrapCommand(() =>
     ipcCommands.agentSetThreadPinned(params.threadId, params.pinned),
   ),
-);
-
-export const setThreadPermissionMode = bindCommand(
-  "setThreadPermissionMode",
-  (params) =>
-    unwrapCommand(() =>
-      ipcCommands.agentSetThreadPermissionMode(
-        params.threadId,
-        params.permissionMode,
-      ),
-    ),
 );
 
 export const setThreadExecutionSettings = bindCommand(
@@ -200,12 +189,7 @@ export const getAttachmentPreview = bindCommand(
 // Turns & live streaming
 export const sendTurn = bindCommand("sendTurn", (params) =>
   unwrapVoidCommand(() =>
-    ipcCommands.agentSend(
-      params.threadId,
-      params.turnId,
-      params.prompt,
-      params.input ?? null,
-    ),
+    ipcCommands.agentSend(params.threadId, params.turnId, params.input),
   ),
 );
 

@@ -204,21 +204,12 @@ pub struct ManagedWorktreeRootsInfo {
     pub previous_directories: Vec<String>,
 }
 
-/// Single-provider executable path update sent from the UI to persist or reset a CLI override.
-/// Passing `None` or a blank string removes the custom override and returns to PATH auto-detection.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderPathPatch {
-    pub provider: String,
-    pub executable_path: Option<String>,
-}
-
-/// Per-provider last successful turn defaults updated only after a turn submits cleanly.
+/// Per-instance last successful turn defaults updated only after a turn submits cleanly.
 /// Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderDefaultsPatch {
-    pub provider: String,
+    pub instance_id: String,
     #[serde(default, with = "double_option")]
     #[specta(optional, type = Option<PermissionMode>)]
     pub last_permission_mode: Option<Option<PermissionMode>>,
@@ -230,7 +221,7 @@ pub struct ProviderDefaultsPatch {
     pub last_reasoning_effort: Option<Option<String>>,
 }
 
-/// Partial update sent by the UI when the user changes preferences or provider CLI overrides.
+/// Partial update sent by the UI when the user changes desktop shell preferences or turn defaults.
 /// Only desktop shell fields are accepted; window geometry is tracked exclusively by the host.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -239,8 +230,6 @@ pub struct DesktopSettingsPatch {
     pub theme: Option<ThemePreference>,
     #[serde(default)]
     pub language: Option<LanguagePreference>,
-    #[serde(default)]
-    pub provider_path: Option<ProviderPathPatch>,
     #[serde(default)]
     pub provider_defaults: Option<ProviderDefaultsPatch>,
     #[serde(default)]
