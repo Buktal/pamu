@@ -16,7 +16,7 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, FailureCategory, Interaction, InteractionReply,
-    PermissionMode, PlanStepStatus, ProviderAccentColor, ProviderAdapter, ProviderDriverConfig,
+    PermissionMode, PlanStepStatus, ProviderAccentColor, ProviderAdapter, ProviderConfig,
     ProviderLaunchSpec, QuestionAnswer, ResolvedProviderInstance, ResolvedProviderLaunch,
     ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
     TurnInput, TurnStatus,
@@ -35,7 +35,7 @@ fn generic_acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> Prov
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
         server_url: None,
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Local,
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: args.into_iter().map(str::to_string).collect(),
@@ -951,7 +951,7 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
         instance_id: Some("acp-auth".into()),
         executable_path: Some(peer.to_path_buf()),
         server_url: None,
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Local,
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: vec![],

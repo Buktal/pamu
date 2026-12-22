@@ -155,7 +155,7 @@ mod settings_tests {
     use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
     use pamu_provider_api::{
         AcpInstanceConfig, AcpSourceKind, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES,
-        ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
+        ProviderAccentColor, ProviderConfig, ProviderInstanceConfig, ProviderKind,
     };
 
     use super::super::settings::*;
@@ -194,13 +194,13 @@ mod settings_tests {
                     "claude-work".into(),
                     ProviderInstanceConfig {
                         id: "claude-work".into(),
-                        driver: ProviderDriverKind::Claude,
+                        provider_kind: ProviderKind::Claude,
                         display_name: "Claude Work".into(),
                         accent_color: Some(ProviderAccentColor::Cyan),
                         enabled: true,
                         builtin_default: false,
                         environment: Vec::new(),
-                        config: ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                        config: ProviderConfig::Claude(ClaudeInstanceConfig {
                             binary_path: Some(r"C:\Tools\claude.exe".into()),
                             home_path: Some(r"C:\Users\dev\.claude-work".into()),
                             custom_models: vec!["claude-opus-4-6".into()],
@@ -214,13 +214,13 @@ mod settings_tests {
                     "acp-custom".into(),
                     ProviderInstanceConfig {
                         id: "acp-custom".into(),
-                        driver: ProviderDriverKind::Acp,
+                        provider_kind: ProviderKind::Acp,
                         display_name: "Custom Local ACP".into(),
                         accent_color: Some(ProviderAccentColor::Slate),
                         enabled: true,
                         builtin_default: false,
                         environment: Vec::new(),
-                        config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                        config: ProviderConfig::Acp(AcpInstanceConfig {
                             source: AcpSourceKind::Local,
                             agent_id: None,
                             command_path: Some("my-acp".into()),
@@ -264,13 +264,13 @@ mod settings_tests {
                         id.clone(),
                         ProviderInstanceConfig {
                             id,
-                            driver: ProviderDriverKind::Acp,
+                            provider_kind: ProviderKind::Acp,
                             display_name: format!("ACP {index}"),
                             accent_color: Some(ProviderAccentColor::Blue),
                             enabled: true,
                             builtin_default: false,
                             environment: Vec::new(),
-                            config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                            config: ProviderConfig::Acp(AcpInstanceConfig {
                                 source: AcpSourceKind::Local,
                                 command_path: Some("/usr/local/bin/my-acp".into()),
                                 ..AcpInstanceConfig::default()
@@ -292,13 +292,13 @@ mod settings_tests {
                     "acp-overflow-65".into(),
                     ProviderInstanceConfig {
                         id: "acp-overflow-65".into(),
-                        driver: ProviderDriverKind::Acp,
+                        provider_kind: ProviderKind::Acp,
                         display_name: "Overflow 65".into(),
                         accent_color: None,
                         enabled: true,
                         builtin_default: false,
                         environment: Vec::new(),
-                        config: ProviderDriverConfig::Acp(AcpInstanceConfig::default()),
+                        config: ProviderConfig::Acp(AcpInstanceConfig::default()),
                         last_permission_mode: None,
                         last_model_id: None,
                         last_reasoning_effort: None,
@@ -610,13 +610,13 @@ mod settings_tests {
                         id.clone(),
                         ProviderInstanceConfig {
                             id,
-                            driver: ProviderDriverKind::Acp,
+                            provider_kind: ProviderKind::Acp,
                             display_name: format!("ACP {index}"),
                             accent_color: None,
                             enabled: true,
                             builtin_default: false,
                             environment: Vec::new(),
-                            config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                            config: ProviderConfig::Acp(AcpInstanceConfig {
                                 source: AcpSourceKind::Local,
                                 command_path: Some("/usr/local/bin/acp".into()),
                                 command_args: vec![arg.clone()],

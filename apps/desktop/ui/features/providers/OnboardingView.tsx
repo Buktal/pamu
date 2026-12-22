@@ -21,7 +21,7 @@ import {
   useSettingsStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
-import { resolveAccentDotClass } from "./providerDrivers";
+import { resolveAccentDotClass } from "./providerDescriptorUi";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
 import { readinessBadgeSpec } from "./status/providerReadiness";
 import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
@@ -61,7 +61,7 @@ export function OnboardingView() {
     builtinDefaults[0];
 
   const guidance = useProviderCliGuidance({
-    driver: selectedEntry?.instance.driver ?? "claude",
+    providerKind: selectedEntry?.instance.providerKind ?? "claude",
     installed: selectedEntry?.readiness.cliAvailable ?? false,
   });
 
@@ -137,7 +137,7 @@ export function OnboardingView() {
                         "size-2 shrink-0 rounded-full",
                         resolveAccentDotClass(
                           entry.instance.accentColor,
-                          entry.instance.driver,
+                          entry.instance.providerKind,
                         ),
                       )}
                     />
@@ -179,7 +179,9 @@ export function OnboardingView() {
                 hostActionsAvailable ? handleResolveTerminalRoot : undefined
               }
               onRecheck={() => void recheckInstance(selectedEntry.instance.id)}
-              onOpenDocs={() => void openDocs(selectedEntry.instance.driver)}
+              onOpenDocs={() =>
+                void openDocs(selectedEntry.instance.providerKind)
+              }
             />
 
             <div className="flex flex-wrap justify-end gap-2">

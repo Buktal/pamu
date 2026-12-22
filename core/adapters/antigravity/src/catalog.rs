@@ -15,7 +15,7 @@ use pamu_adapter_acp::{
 };
 use pamu_adapter_support::models::merge_custom_models;
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ResolvedProviderLaunch,
+    ModelInfo, ProviderCatalog, ProviderConfig, ProviderError, ResolvedProviderLaunch,
 };
 use tokio::time::timeout;
 
@@ -104,8 +104,8 @@ pub(crate) async fn probe_antigravity_catalog(
     let resolved = flavor.resolve_command(&launch)?;
     let auth_method = configured_auth_method(&launch.spec);
     let profile_dir = resolve_profile_dir(&launch);
-    let custom_models: Vec<String> = match &launch.spec.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
+    let custom_models: Vec<String> = match &launch.spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
         _ => Vec::new(),
     };
 

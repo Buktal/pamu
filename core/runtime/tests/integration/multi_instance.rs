@@ -23,11 +23,10 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     ClaudeInstanceConfig, ModelInfo, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderDescription,
-    ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
-    ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession,
-    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext, TurnStatus,
-    compute_config_fingerprint,
+    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderConfig, ProviderDescription,
+    ProviderEvent, ProviderFuture, ProviderInstanceConfig, ProviderInstanceResolver, ProviderKind,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
+    ResolvedRuntimeContext, SessionContext, TurnStatus, compute_config_fingerprint,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -73,14 +72,17 @@ impl ProviderInstanceResolver for MemoryInstanceResolver {
                 "Provider instance '{instance_id}' not found"
             ))
         })?;
-        let fingerprint =
-            compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
+        let fingerprint = compute_config_fingerprint(
+            instance.provider_kind,
+            &instance.config,
+            &instance.environment,
+        );
         let sanitized_spec = ProviderLaunchSpec {
-            provider: instance.driver.as_str().to_string(),
+            provider: instance.provider_kind.as_str().to_string(),
             instance_id: Some(instance.id.clone()),
             executable_path: instance.config.binary_or_command_path().map(PathBuf::from),
             server_url: instance.config.server_url().map(ToOwned::to_owned),
-            driver_config: Some(instance.config.clone()),
+            provider_config: Some(instance.config.clone()),
         };
         let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
             spec: sanitized_spec.clone(),
@@ -278,13 +280,13 @@ fn claude_instance(
 ) -> ProviderInstanceConfig {
     ProviderInstanceConfig {
         id: id.into(),
-        driver: ProviderDriverKind::Claude,
+        provider_kind: ProviderKind::Claude,
         display_name: display_name.into(),
         accent_color: Some(accent),
         enabled,
         builtin_default: false,
         environment: Vec::new(),
-        config: ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        config: ProviderConfig::Claude(ClaudeInstanceConfig {
             home_path: home_path.map(ToOwned::to_owned),
             ..ClaudeInstanceConfig::default()
         }),

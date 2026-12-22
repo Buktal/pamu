@@ -17,13 +17,13 @@ import {
   createInstanceFormDraft,
   validateAddInstanceDraft,
 } from "@/features/providers/config/providerFormModel";
-import { MAX_PROVIDER_INSTANCES } from "@/features/providers/providerDrivers";
+import { MAX_PROVIDER_INSTANCES } from "@/features/providers/providerDescriptorUi";
 
 describe("SecretFieldPatch zero-plaintext-echo invariant", () => {
   test("never echoes stored secret refs into form values and compiles keep/set/clear cleanly", () => {
     const opencodeInstance: ProviderInstanceConfig = {
       id: "opencode-remote",
-      driver: "opencode",
+      providerKind: "opencode",
       displayName: "Remote OpenCode",
       accentColor: "violet",
       enabled: true,
@@ -43,7 +43,7 @@ describe("SecretFieldPatch zero-plaintext-echo invariant", () => {
         },
       ],
       config: {
-        driver: "opencode",
+        providerKind: "opencode",
         binaryPath: null,
         serverUrl: "https://opencode.internal:4096",
         serverPasswordSecretRef: "sec_opencode_server_pw",
@@ -110,7 +110,7 @@ describe("SecretFieldPatch zero-plaintext-echo invariant", () => {
 describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", () => {
   test("preserves literal ACP commandArgs with spaces verbatim without shell-splitting", () => {
     const payload = compileCreateInstanceInput({
-      driver: "acp",
+      providerKind: "acp",
       displayName: "My ACP Agent",
       accentColor: "cyan",
       commandPath: '  "/opt/agents/my-acp"  ',
@@ -118,8 +118,8 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
       serverUrl: "",
       homePath: "",
     });
-    expect(payload.config.driver).toBe("acp");
-    if (payload.config.driver === "acp") {
+    expect(payload.config.providerKind).toBe("acp");
+    if (payload.config.providerKind === "acp") {
       expect(payload.config.source).toBe("local");
       expect(payload.config.commandPath).toBe("/opt/agents/my-acp");
       expect(payload.config.commandArgs).toEqual([
@@ -132,7 +132,7 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
 
   test("allows instance #64 and rejects #65 with explicit limit error", () => {
     const baseDraft = {
-      driver: "claude" as const,
+      providerKind: "claude" as const,
       displayName: "Claude Extra",
       accentColor: "blue" as const,
       commandPath: "",
@@ -153,7 +153,7 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
     expect(
       validateAddInstanceDraft(
         {
-          driver: "claude",
+          providerKind: "claude",
           displayName: "   ",
           accentColor: "blue",
           commandPath: "",
@@ -168,7 +168,7 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
     expect(
       validateAddInstanceDraft(
         {
-          driver: "acp",
+          providerKind: "acp",
           displayName: "Custom ACP",
           accentColor: "slate",
           commandPath: "  ",
@@ -183,7 +183,7 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
     expect(
       validateAddInstanceDraft(
         {
-          driver: "opencode",
+          providerKind: "opencode",
           displayName: "Bad URL",
           accentColor: "violet",
           commandPath: "",
@@ -199,14 +199,14 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
   test("reconcileInstanceFormDraft syncs clean enabled toggles, preserves dirty edits with external enabled, and resets on instance switch", () => {
     const baseInstance: ProviderInstanceConfig = {
       id: "claude-work",
-      driver: "claude",
+      providerKind: "claude",
       displayName: "Claude Work",
       accentColor: "amber",
       enabled: true,
       builtinDefault: false,
       environment: [],
       config: {
-        driver: "claude",
+        providerKind: "claude",
         binaryPath: null,
         homePath: null,
         customModels: [],
@@ -222,10 +222,10 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
     const otherInstance: ProviderInstanceConfig = {
       ...baseInstance,
       id: "codex-work",
-      driver: "codex",
+      providerKind: "codex",
       displayName: "Codex Work",
       config: {
-        driver: "codex",
+        providerKind: "codex",
         binaryPath: null,
         homePath: null,
         shadowHomePath: null,

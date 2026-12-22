@@ -131,7 +131,7 @@ const SAMPLE_THREAD: Thread = {
     instanceId: "claude-default",
     executablePath: null,
     serverUrl: null,
-    driverConfig: null,
+    providerConfig: null,
   },
   instanceId: "claude-default",
   instanceDisplayName: "Claude Code",

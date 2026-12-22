@@ -3,9 +3,7 @@
 #![allow(clippy::too_many_lines)]
 
 mod catalog {
-    use pamu_provider_api::{
-        AcpInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderLaunchSpec,
-    };
+    use pamu_provider_api::{AcpInstanceConfig, ModelInfo, ProviderConfig, ProviderLaunchSpec};
 
     use crate::catalog::*;
 
@@ -23,7 +21,7 @@ mod catalog {
         }];
         let settings = ProviderLaunchSpec {
             provider: "acp".into(),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 custom_models: vec![
                     "GEMINI-2.5-PRO".into(),
                     "  custom-acp-model  ".into(),
@@ -663,7 +661,7 @@ mod elicitation {
         MultiSelectPropertySchema, NumberPropertySchema, OtherElicitationPropertySchema,
         StringPropertySchema,
     };
-    use pamu_provider_api::{Interaction, InteractionReply, ProviderDriverKind, QuestionAnswer};
+    use pamu_provider_api::{Interaction, InteractionReply, ProviderKind, QuestionAnswer};
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -679,12 +677,8 @@ mod elicitation {
         const {
             assert!(GENERIC_ACP_BASELINE_CAPABILITIES.question);
         }
-        assert!(ProviderDriverKind::Acp.baseline_capabilities().question);
-        assert!(
-            ProviderDriverKind::Antigravity
-                .baseline_capabilities()
-                .question
-        );
+        assert!(ProviderKind::Acp.baseline_capabilities().question);
+        assert!(ProviderKind::Antigravity.baseline_capabilities().question);
 
         let init = build_initialize_request();
         let json = serde_json::to_value(&init).unwrap();

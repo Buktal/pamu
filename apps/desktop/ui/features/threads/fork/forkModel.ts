@@ -11,7 +11,7 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
-import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
+import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 
 export interface ForkAvailability {
   allowed: boolean;
@@ -46,7 +46,7 @@ function resolveCapabilitiesForProvider(
     return { capabilities: liveCapabilities, isLive: true };
   }
   return {
-    capabilities: getDefaultDriverCapabilities(providerId),
+    capabilities: getDefaultProviderCapabilities(providerId),
     isLive: false,
   };
 }

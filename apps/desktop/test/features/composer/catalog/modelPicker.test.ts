@@ -407,15 +407,15 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     expect(triggerHtml).toContain('data-model-id="default"');
   });
 
-  test("catalog query keys isolate distinct instances of the same driver and driverConfig changes", () => {
+  test("catalog query keys isolate distinct instances of the same driver and providerConfig changes", () => {
     const keyWork = buildProviderCatalogQueryKey(
       {
         provider: "claude",
         instanceId: "claude-work",
         executablePath: null,
         serverUrl: null,
-        driverConfig: {
-          driver: "claude",
+        providerConfig: {
+          providerKind: "claude",
           binaryPath: null,
           homePath: "/profiles/work",
           customModels: [],
@@ -429,8 +429,8 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
         instanceId: "claude-personal",
         executablePath: null,
         serverUrl: null,
-        driverConfig: {
-          driver: "claude",
+        providerConfig: {
+          providerKind: "claude",
           binaryPath: null,
           homePath: "/profiles/work",
           customModels: [],
@@ -444,8 +444,8 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
         instanceId: "claude-work",
         executablePath: null,
         serverUrl: null,
-        driverConfig: {
-          driver: "claude",
+        providerConfig: {
+          providerKind: "claude",
           binaryPath: null,
           homePath: "/profiles/work-v2",
           customModels: [],

@@ -503,7 +503,7 @@ export function useHomeComposerState() {
 
   const attachments = useComposerAttachments({
     scopeKey: HOME_ATTACHMENT_SCOPE,
-    providerId: presets.resolvedActiveInstance.instance.driver,
+    providerId: presets.resolvedActiveInstance.instance.providerKind,
     capabilities: presets.resolvedActiveInstance.capabilities,
     workspacePath:
       selectedExistingWorktreePath ?? activeWorkspace?.path ?? null,

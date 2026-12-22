@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use pamu_provider_api::{
-    ContextUsage, PermissionMode, ProviderAccentColor, ProviderDriverConfig, ProviderLaunchSpec,
+    ContextUsage, PermissionMode, ProviderAccentColor, ProviderConfig, ProviderLaunchSpec,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -99,7 +99,7 @@ impl Store {
         }
         let sanitized_snapshot = thread
             .provider
-            .driver_config
+            .provider_config
             .as_ref()
             .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
             .transpose()
@@ -387,9 +387,9 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         .get::<_, Option<String>>("instance_accent_color")?
         .as_deref()
         .and_then(ProviderAccentColor::parse);
-    let driver_config = row
+    let provider_config = row
         .get::<_, Option<String>>("instance_config_snapshot")?
-        .and_then(|json| serde_json::from_str::<ProviderDriverConfig>(&json).ok());
+        .and_then(|json| serde_json::from_str::<ProviderConfig>(&json).ok());
     let imported_at: Option<i64> = row.get("imported_at")?;
     let context_used_tokens: Option<i64> = row.get("context_used_tokens")?;
     let context_max_tokens: Option<i64> = row.get("context_max_tokens")?;
@@ -416,7 +416,7 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
                 .get::<_, Option<String>>("executable_path")?
                 .map(Into::into),
             server_url: row.get("server_url")?,
-            driver_config,
+            provider_config,
         },
         instance_id,
         instance_display_name: row.get("instance_display_name")?,

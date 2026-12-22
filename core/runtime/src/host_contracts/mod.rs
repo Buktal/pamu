@@ -23,7 +23,7 @@ pub use marketplace::{
     ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
     ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpAuthenticateResult, AcpRegistryBinaryDist,
     AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist, AcpTerminalAuthCommand,
-    BuiltinDriver, CliCommandGuidance, CliGuidanceAction, CliGuidanceChannelKind,
+    BuiltinProvider, CliCommandGuidance, CliGuidanceAction, CliGuidanceChannelKind,
     CliGuidanceTemplateKind, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
     MARKETPLACE_PROBE_MAX_CONCURRENCY, MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
     MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin, MarketplaceVersionState,

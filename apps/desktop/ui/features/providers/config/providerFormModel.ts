@@ -1,7 +1,7 @@
 /**
  * Pure form state models, validation rules, and secret-safe patch compilers for Provider Instances.
- * Delegates zero-echo secret transitions to `SecretField.tsx` and per-driver schema compilation to
- * `driverFieldSchema.ts`.
+ * Delegates zero-echo secret transitions to `SecretField.tsx` and per-provider schema compilation to
+ * `providerFieldSchema.ts`.
  */
 
 import type {
@@ -9,12 +9,12 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
-import { PROVIDER_DRIVER_CATALOG } from "@/features/providers/providerDrivers";
+import { PROVIDER_UI_CATALOG } from "@/features/providers/providerDescriptorUi";
 import {
-  buildDriverConfigFromDraft,
+  buildProviderConfigFromDraft,
   type EnvVarDraftRow,
   type ProviderInstanceFormDraft,
-} from "./driverFieldSchema";
+} from "./providerFieldSchema";
 import { compileSecretFieldPatch } from "./SecretField";
 
 export {
@@ -23,7 +23,7 @@ export {
   type EnvVarDraftRow,
   type ProviderInstanceFormDraft,
   validateAddInstanceDraft,
-} from "./driverFieldSchema";
+} from "./providerFieldSchema";
 export { compileSecretFieldPatch } from "./SecretField";
 
 // Compiles UI env-var draft rows into ProviderEnvVarPatch[] with strict redaction for sensitive entries.
@@ -65,7 +65,7 @@ export function compileUpdateInstanceInput(
   existing: ProviderInstanceConfig,
   draft: ProviderInstanceFormDraft,
 ): UpdateProviderInstanceInput {
-  const config = buildDriverConfigFromDraft(existing, draft);
+  const config = buildProviderConfigFromDraft(existing, draft);
   return {
     id: existing.id,
     displayName: draft.displayName.trim() || existing.displayName,
@@ -74,11 +74,11 @@ export function compileUpdateInstanceInput(
     environment: compileEnvVarPatches(draft.environment),
     config,
     apiKey:
-      existing.driver === "antigravity"
+      existing.providerKind === "antigravity"
         ? compileSecretFieldPatch(draft.apiKey)
         : null,
     serverPassword:
-      existing.driver === "opencode"
+      existing.providerKind === "opencode"
         ? compileSecretFieldPatch(draft.serverPassword)
         : null,
   };
@@ -94,7 +94,7 @@ export function isInstanceDraftDirty(
   if (
     (compiled.accentColor ?? null) !==
     (existing.accentColor ??
-      PROVIDER_DRIVER_CATALOG[existing.driver].defaultAccentColor)
+      PROVIDER_UI_CATALOG[existing.providerKind].defaultAccentColor)
   ) {
     return true;
   }

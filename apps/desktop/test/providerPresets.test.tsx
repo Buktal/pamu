@@ -6,8 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import type { EnvVarDraftRow } from "@/features/providers/config/driverFieldSchema";
 import { ProviderApiCredentialsPanel } from "@/features/providers/config/ProviderApiCredentialsPanel";
+import type { EnvVarDraftRow } from "@/features/providers/config/providerFieldSchema";
 import {
   applyProviderPresetToEnv,
   DRIVER_API_CREDENTIAL_BINDINGS,
@@ -56,7 +56,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <ProviderApiCredentialsPanel
-          driver="claude"
+          providerKind="claude"
           rows={[]}
           disabled={false}
           onChange={() => {}}
@@ -71,7 +71,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
     const acpHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <ProviderApiCredentialsPanel
-          driver="acp"
+          providerKind="acp"
           rows={[]}
           disabled={false}
           onChange={() => {}}
@@ -125,7 +125,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <ProviderApiCredentialsPanel
-          driver="opencode"
+          providerKind="opencode"
           rows={openrouterRows}
           disabled={false}
           onChange={() => {}}

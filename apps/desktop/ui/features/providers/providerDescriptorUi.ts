@@ -1,71 +1,47 @@
 /**
- * Declares the 5 first-class built-in provider drivers plus the generic ACP driver,
- * semantic accent color presets, instance grouping/labeling rules, and default config builders.
- * Mirrors Rust source-of-truth contracts in `core/provider-api/src/instances/`.
- * Zero raw hex/rgb/hsl/oklch literals are used here; accent presets bind to App.css tokens.
+ * UI-layer provider catalog metadata (i18n translation keys, login command hints) and
+ * instance grouping/switcher label presentation built atop `ui/lib/providerDescriptors.ts`.
  */
-import {
-  MAX_PROVIDER_INSTANCES,
-  type ProviderAccentColor,
-  type ProviderDriverConfig,
-  type ProviderDriverKind,
-  type ProviderInstanceConfig,
+import type {
+  ProviderAccentColor,
+  ProviderInstanceConfig,
+  ProviderKind,
 } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
 import {
+  ALL_PROVIDER_IDS,
+  BUILTIN_PROVIDER_IDS,
+  type BuiltinProviderId,
   buildInstanceProviderSettings,
-  DEFAULT_DRIVER_ACCENT_COLOR,
+  createDefaultProviderConfig,
+  DEFAULT_PROVIDER_ACCENT_COLOR,
+  isBuiltinProviderId,
+  MAX_PROVIDER_INSTANCES,
+  PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
   resolveAccentDotClass,
-} from "@/lib/providerDrivers";
+} from "@/lib/providerDescriptors";
 
 export {
+  ALL_PROVIDER_IDS,
+  BUILTIN_PROVIDER_IDS,
+  type BuiltinProviderId,
   buildInstanceProviderSettings,
+  createDefaultProviderConfig,
+  isBuiltinProviderId,
   MAX_PROVIDER_INSTANCES,
+  PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
   resolveAccentDotClass,
 };
-
-/** Canonical ordering of the 5 built-in first-class drivers. */
-export const BUILTIN_DRIVER_IDS = [
-  "claude",
-  "codex",
-  "antigravity",
-  "opencode",
-  "pi",
-] as const;
-
-export type BuiltinDriverId = (typeof BUILTIN_DRIVER_IDS)[number];
-
-/** All 6 supported provider driver kinds (5 built-ins + 1 generic ACP). */
-export const ALL_DRIVER_IDS = [
-  "claude",
-  "codex",
-  "antigravity",
-  "opencode",
-  "pi",
-  "acp",
-] as const;
-
-/** Ordered semantic accent color preset IDs mapped to App.css tokens. */
-export const PROVIDER_ACCENT_COLORS: readonly ProviderAccentColor[] = [
-  "blue",
-  "emerald",
-  "amber",
-  "rose",
-  "violet",
-  "cyan",
-  "orange",
-  "slate",
-] as const;
 
 export interface ProviderCommandHint {
   command: string;
   labelKey: TranslationKey;
 }
 
-export interface ProviderDriverMeta {
-  id: ProviderDriverKind;
+export interface ProviderUiMeta {
+  id: ProviderKind;
   nameKey: TranslationKey;
   shortNameKey: TranslationKey;
   protocolTagKey: TranslationKey;
@@ -79,8 +55,8 @@ export interface ProviderDriverMeta {
   loginHintKey: TranslationKey;
 }
 
-export const PROVIDER_DRIVER_CATALOG: Readonly<
-  Record<ProviderDriverKind, ProviderDriverMeta>
+export const PROVIDER_UI_CATALOG: Readonly<
+  Record<ProviderKind, ProviderUiMeta>
 > = {
   claude: {
     id: "claude",
@@ -91,7 +67,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.claudePathWindows",
     pathPlaceholderUnixKey: "provider.claudePathUnix",
     authUnknownHintKey: "provider.authUnknownHint",
-    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.claude,
+    defaultAccentColor: DEFAULT_PROVIDER_ACCENT_COLOR.claude,
     supportsDocs: true,
     loginCommand: {
       command: "claude auth login",
@@ -108,7 +84,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.codexPathWindows",
     pathPlaceholderUnixKey: "provider.codexPathUnix",
     authUnknownHintKey: "provider.authUnknownHint",
-    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.codex,
+    defaultAccentColor: DEFAULT_PROVIDER_ACCENT_COLOR.codex,
     supportsDocs: true,
     loginCommand: {
       command: "codex login",
@@ -125,7 +101,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.antigravityPathWindows",
     pathPlaceholderUnixKey: "provider.antigravityPathUnix",
     authUnknownHintKey: "provider.antigravityAuthUnknownHint",
-    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.antigravity,
+    defaultAccentColor: DEFAULT_PROVIDER_ACCENT_COLOR.antigravity,
     supportsDocs: true,
     loginCommand: {
       command: "agy acp --login",
@@ -142,7 +118,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.opencodePathWindows",
     pathPlaceholderUnixKey: "provider.opencodePathUnix",
     authUnknownHintKey: "provider.opencodeAuthUnknownHint",
-    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.opencode,
+    defaultAccentColor: DEFAULT_PROVIDER_ACCENT_COLOR.opencode,
     supportsDocs: true,
     loginCommand: {
       command: "opencode auth login",
@@ -159,7 +135,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.piPathWindows",
     pathPlaceholderUnixKey: "provider.piPathUnix",
     authUnknownHintKey: "provider.piAuthUnknownHint",
-    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.pi,
+    defaultAccentColor: DEFAULT_PROVIDER_ACCENT_COLOR.pi,
     supportsDocs: true,
     loginCommand: {
       command: "pi",
@@ -176,100 +152,28 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.acpPathWindows",
     pathPlaceholderUnixKey: "provider.acpPathUnix",
     authUnknownHintKey: "provider.acpAuthUnknownHint",
-    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.acp,
+    defaultAccentColor: DEFAULT_PROVIDER_ACCENT_COLOR.acp,
     supportsDocs: false,
     loginCommand: null,
     loginHintKey: "provider.acpLoginHint",
   },
 };
 
-// Checks whether a string identifies one of the 5 built-in first-class drivers.
-export function isBuiltinDriverId(
-  value: string | null | undefined,
-): value is BuiltinDriverId {
-  return (
-    value === "claude" ||
-    value === "codex" ||
-    value === "antigravity" ||
-    value === "opencode" ||
-    value === "pi"
-  );
-}
-
-// Constructs a clean default typed driver configuration block for a newly created instance.
-export function createDefaultDriverConfig(
-  driver: ProviderDriverKind,
-): ProviderDriverConfig {
-  switch (driver) {
-    case "claude":
-      return {
-        driver: "claude",
-        binaryPath: null,
-        homePath: null,
-        customModels: [],
-      };
-    case "codex":
-      return {
-        driver: "codex",
-        binaryPath: null,
-        homePath: null,
-        shadowHomePath: null,
-        customModels: [],
-      };
-    case "antigravity":
-      return {
-        driver: "antigravity",
-        binaryPath: null,
-        authMethod: "oauth-personal",
-        apiKeySecretRef: null,
-        gcpProject: null,
-        gcpLocation: null,
-        customModels: [],
-      };
-    case "opencode":
-      return {
-        driver: "opencode",
-        binaryPath: null,
-        serverUrl: null,
-        serverPasswordSecretRef: null,
-        customModels: [],
-      };
-    case "pi":
-      return {
-        driver: "pi",
-        binaryPath: null,
-        launchArgs: null,
-        customModels: [],
-      };
-    case "acp":
-      return {
-        driver: "acp",
-        source: "local",
-        agentId: null,
-        commandPath: null,
-        commandArgs: [],
-        authMethodId: null,
-        distribution: null,
-        customModels: [],
-      };
-  }
-}
-
-// Sorts and partitions configured instances into Built-in (5 drivers + clones) and Generic ACP groups.
+// Sorts and partitions configured instances into Built-in (5 providers + clones) and Generic ACP groups.
 export function groupProviderInstances(
   instances: readonly ProviderInstanceConfig[],
 ): {
   builtin: ProviderInstanceConfig[];
   acp: ProviderInstanceConfig[];
 } {
-  const driverRank = new Map<string, number>(
-    BUILTIN_DRIVER_IDS.map((id, index) => [id, index]),
+  const providerRank = new Map<string, number>(
+    BUILTIN_PROVIDER_IDS.map((id, index) => [id, index]),
   );
   const builtin: ProviderInstanceConfig[] = [];
   const acp: ProviderInstanceConfig[] = [];
 
   for (const instance of instances) {
-    if (instance.driver === "acp") {
+    if (instance.providerKind === "acp") {
       acp.push(instance);
     } else {
       builtin.push(instance);
@@ -278,7 +182,8 @@ export function groupProviderInstances(
 
   builtin.sort((a, b) => {
     const rankDiff =
-      (driverRank.get(a.driver) ?? 99) - (driverRank.get(b.driver) ?? 99);
+      (providerRank.get(a.providerKind) ?? 99) -
+      (providerRank.get(b.providerKind) ?? 99);
     if (rankDiff !== 0) return rankDiff;
     if (a.builtinDefault !== b.builtinDefault) {
       return a.builtinDefault ? -1 : 1;
@@ -294,43 +199,43 @@ export function groupProviderInstances(
 export interface InstanceSwitcherLabel {
   label: string;
   showAccentDot: boolean;
-  showDriverTag: boolean;
+  showProviderTag: boolean;
 }
 
 // Computes the concise switcher label: clean provider name for a single default instance,
-// or custom displayName + semantic accent dot when multiple instances share a driver or for ACP.
+// or custom displayName + semantic accent dot when multiple instances share a provider kind or for ACP.
 export function resolveInstanceSwitcherLabel(
   instance: ProviderInstanceConfig,
   visibleInstances: readonly ProviderInstanceConfig[],
-  driverShortName: string,
+  providerShortName: string,
 ): InstanceSwitcherLabel {
-  const sameDriverCount = visibleInstances.filter(
-    (entry) => entry.driver === instance.driver,
+  const sameKindCount = visibleInstances.filter(
+    (entry) => entry.providerKind === instance.providerKind,
   ).length;
   const isSingleDefault =
     instance.builtinDefault &&
-    instance.driver !== "acp" &&
-    sameDriverCount <= 1;
+    instance.providerKind !== "acp" &&
+    sameKindCount <= 1;
 
   if (isSingleDefault) {
     const trimmed = instance.displayName.trim();
     const isCustomized =
       trimmed.length > 0 &&
-      trimmed.toLowerCase() !== driverShortName.toLowerCase() &&
+      trimmed.toLowerCase() !== providerShortName.toLowerCase() &&
       trimmed.toLowerCase() !==
-        (instance.driver === "antigravity"
+        (instance.providerKind === "antigravity"
           ? "google antigravity"
-          : driverShortName.toLowerCase());
+          : providerShortName.toLowerCase());
     return {
-      label: isCustomized ? trimmed : driverShortName,
+      label: isCustomized ? trimmed : providerShortName,
       showAccentDot: isCustomized,
-      showDriverTag: false,
+      showProviderTag: false,
     };
   }
 
   return {
-    label: instance.displayName.trim() || driverShortName,
+    label: instance.displayName.trim() || providerShortName,
     showAccentDot: true,
-    showDriverTag: true,
+    showProviderTag: true,
   };
 }

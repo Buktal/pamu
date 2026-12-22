@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 use pamu_adapter_pi::PiAdapter;
 use pamu_provider_api::{
     ForkNativeSessionRequest, NativeSessionOpError, PiInstanceConfig, ProviderAdapter,
-    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Builds Pi fixture settings pointing at `tests/fixtures/pi.js`.
@@ -16,7 +16,7 @@ fn pi_fixture_settings() -> ResolvedProviderLaunch {
     ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "pi".into(),
         executable_path: Some(fixture.clone()),
-        driver_config: Some(ProviderDriverConfig::Pi(PiInstanceConfig {
+        provider_config: Some(ProviderConfig::Pi(PiInstanceConfig {
             binary_path: Some(fixture.to_string_lossy().into_owned()),
             ..PiInstanceConfig::default()
         })),

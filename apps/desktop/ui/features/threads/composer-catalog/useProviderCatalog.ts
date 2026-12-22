@@ -29,24 +29,24 @@ export const PROVIDER_CATALOG_STALE_MS = 5 * 60 * 1000;
 /** Bounded React Query garbage-collection window for inactive catalog entries (15 minutes). */
 const PROVIDER_CATALOG_GC_MS = 15 * 60 * 1000;
 
-// Computes a deterministic non-secret fingerprint for an optional typed driver configuration block.
-function computeDriverConfigKey(
-  driverConfig: ProviderLaunchSpec["driverConfig"],
+// Computes a deterministic non-secret fingerprint for an optional typed provider configuration block.
+function computeProviderConfigKey(
+  providerConfig: ProviderLaunchSpec["providerConfig"],
 ): string {
-  if (!driverConfig) return "";
-  switch (driverConfig.driver) {
+  if (!providerConfig) return "";
+  switch (providerConfig.providerKind) {
     case "claude":
-      return `claude|${driverConfig.binaryPath ?? ""}|${driverConfig.homePath ?? ""}|${driverConfig.customModels.join(",")}`;
+      return `claude|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.customModels.join(",")}`;
     case "codex":
-      return `codex|${driverConfig.binaryPath ?? ""}|${driverConfig.homePath ?? ""}|${driverConfig.shadowHomePath ?? ""}|${driverConfig.customModels.join(",")}`;
+      return `codex|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.shadowHomePath ?? ""}|${providerConfig.customModels.join(",")}`;
     case "antigravity":
-      return `antigravity|${driverConfig.binaryPath ?? ""}|${driverConfig.authMethod}|${driverConfig.apiKeySecretRef ?? ""}|${driverConfig.gcpProject ?? ""}|${driverConfig.gcpLocation ?? ""}|${driverConfig.customModels.join(",")}`;
+      return `antigravity|${providerConfig.binaryPath ?? ""}|${providerConfig.authMethod}|${providerConfig.apiKeySecretRef ?? ""}|${providerConfig.gcpProject ?? ""}|${providerConfig.gcpLocation ?? ""}|${providerConfig.customModels.join(",")}`;
     case "opencode":
-      return `opencode|${driverConfig.binaryPath ?? ""}|${driverConfig.serverUrl ?? ""}|${driverConfig.serverPasswordSecretRef ?? ""}|${driverConfig.customModels.join(",")}`;
+      return `opencode|${providerConfig.binaryPath ?? ""}|${providerConfig.serverUrl ?? ""}|${providerConfig.serverPasswordSecretRef ?? ""}|${providerConfig.customModels.join(",")}`;
     case "pi":
-      return `pi|${driverConfig.binaryPath ?? ""}|${driverConfig.launchArgs ?? ""}|${driverConfig.customModels.join(",")}`;
+      return `pi|${providerConfig.binaryPath ?? ""}|${providerConfig.launchArgs ?? ""}|${providerConfig.customModels.join(",")}`;
     case "acp":
-      return `acp|${driverConfig.source}|${driverConfig.agentId ?? ""}|${driverConfig.commandPath ?? ""}|${driverConfig.commandArgs.join("\0")}|${driverConfig.authMethodId ?? ""}|${driverConfig.distribution ?? ""}|${driverConfig.customModels.join(",")}`;
+      return `acp|${providerConfig.source}|${providerConfig.agentId ?? ""}|${providerConfig.commandPath ?? ""}|${providerConfig.commandArgs.join("\0")}|${providerConfig.authMethodId ?? ""}|${providerConfig.distribution ?? ""}|${providerConfig.customModels.join(",")}`;
   }
 }
 
@@ -59,7 +59,7 @@ export function buildProviderCatalogQueryKey(
   const instanceId = settings.instanceId?.trim().toLowerCase() || provider;
   const exe = settings.executablePath?.trim().toLowerCase() ?? "";
   const url = settings.serverUrl?.trim().toLowerCase() ?? "";
-  const fingerprint = computeDriverConfigKey(settings.driverConfig);
+  const fingerprint = computeProviderConfigKey(settings.providerConfig);
   const ws =
     workspacePath
       ?.trim()

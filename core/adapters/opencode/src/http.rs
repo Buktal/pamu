@@ -13,7 +13,7 @@ use pamu_platform::{
     process,
 };
 use pamu_provider_api::{
-    ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverConfig,
+    ProviderAuthStatus, ProviderConfig, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
     ProviderLaunchSpec, ProviderUnavailableKind, redaction::redact_secrets_with_values,
     util::encode_base64,
 };
@@ -487,10 +487,10 @@ pub(crate) fn parse_server_url(raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Extracts the effective OpenCode external server URL from typed `driver_config` or top-level spec.
+/// Extracts the effective OpenCode external server URL from typed `provider_config` or top-level spec.
 pub(crate) fn effective_server_url(spec: &ProviderLaunchSpec) -> Option<&str> {
-    let from_driver = match spec.driver_config.as_ref() {
-        Some(ProviderDriverConfig::OpenCode(cfg)) => cfg.server_url.as_deref(),
+    let from_driver = match spec.provider_config.as_ref() {
+        Some(ProviderConfig::OpenCode(cfg)) => cfg.server_url.as_deref(),
         _ => None,
     };
     from_driver
@@ -499,10 +499,10 @@ pub(crate) fn effective_server_url(spec: &ProviderLaunchSpec) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-/// Extracts the effective OpenCode binary path override from typed `driver_config` or top-level spec.
+/// Extracts the effective OpenCode binary path override from typed `provider_config` or top-level spec.
 pub(crate) fn effective_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
-    let from_driver = match spec.driver_config.as_ref() {
-        Some(ProviderDriverConfig::OpenCode(cfg)) => cfg
+    let from_driver = match spec.provider_config.as_ref() {
+        Some(ProviderConfig::OpenCode(cfg)) => cfg
             .binary_path
             .as_deref()
             .map(str::trim)

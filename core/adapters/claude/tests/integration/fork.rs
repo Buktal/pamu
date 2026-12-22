@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 use pamu_adapter_claude::ClaudeAdapter;
 use pamu_provider_api::{
     ClaudeInstanceConfig, ForkNativeSessionRequest, NativeSessionOpError, ProviderAdapter,
-    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Writes a self-contained Node fixture bridge script handling `--fork-session` over stdin/stdout.
@@ -51,7 +51,7 @@ async fn claude_fork_native_session_handles_full_turn_level_and_not_found() {
     let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "claude".into(),
         executable_path: Some(claude_cli.clone()),
-        driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
             binary_path: Some(claude_cli.to_string_lossy().into_owned()),
             home_path: Some(config_home.to_string_lossy().into_owned()),
             ..ClaudeInstanceConfig::default()

@@ -29,8 +29,8 @@ use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ExternalSessionLockStatus, ForkNativeSessionRequest, ForkNativeSessionResult,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
-    ProviderAdapter, ProviderCatalog, ProviderCommand, ProviderDescription, ProviderDriverKind,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    ProviderAdapter, ProviderCatalog, ProviderCommand, ProviderDescription, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderKind, ProviderSession, ProviderStatus,
     ResolvedProviderLaunch, SessionContext, WorkspaceSessionTrustPolicy,
 };
 
@@ -55,7 +55,7 @@ impl ProviderAdapter for ClaudeAdapter {
             id: "claude",
             name: "Claude Code",
             supports_server_url: false,
-            capabilities: ProviderDriverKind::Claude.baseline_capabilities(),
+            capabilities: ProviderKind::Claude.baseline_capabilities(),
         }
     }
 

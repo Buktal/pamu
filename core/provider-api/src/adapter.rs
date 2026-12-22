@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::{
-    instances::{ProviderDriverConfig, ResolvedRuntimeContext},
+    instances::{ProviderConfig, ResolvedRuntimeContext},
     protocol::{ProviderCommand, ProviderEvent},
     session_ops::{
         ExternalSessionLockStatus, ForkNativeSessionRequest, ForkNativeSessionResult,
@@ -209,7 +209,7 @@ pub struct ProviderLaunchSpec {
     pub executable_path: Option<PathBuf>,
     pub server_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub driver_config: Option<ProviderDriverConfig>,
+    pub provider_config: Option<ProviderConfig>,
 }
 
 impl ProviderLaunchSpec {
@@ -230,17 +230,17 @@ impl ProviderLaunchSpec {
             .unwrap_or(&self.provider)
     }
 
-    /// Returns a secret-free copy with all opaque `secret_ref` handles stripped from `driver_config`.
+    /// Returns a secret-free copy with all opaque `secret_ref` handles stripped from `provider_config`.
     pub fn sanitized(&self) -> Self {
         Self {
             provider: self.provider.clone(),
             instance_id: self.instance_id.clone(),
             executable_path: self.executable_path.clone(),
             server_url: self.server_url.clone(),
-            driver_config: self
-                .driver_config
+            provider_config: self
+                .provider_config
                 .as_ref()
-                .map(ProviderDriverConfig::without_secret_refs),
+                .map(ProviderConfig::without_secret_refs),
         }
     }
 

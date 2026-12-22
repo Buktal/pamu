@@ -5,9 +5,8 @@ use std::{fs, path::Path};
 
 use pamu_adapter_codex::CodexAdapter;
 use pamu_provider_api::{
-    CodexInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderDriverConfig,
-    ProviderLaunchSpec, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
-    ResolvedRuntimeContext,
+    CodexInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderConfig, ProviderLaunchSpec,
+    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, ResolvedRuntimeContext,
 };
 
 /// Creates a lightweight JS fixture wrapper that pins PAMU_CODEX_AUTH_MODE without mutating test env.
@@ -175,7 +174,7 @@ async fn isolates_codex_home_and_shadow_home_auth_while_sharing_subdirs() {
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "codex".into(),
             instance_id: Some("codex-base".into()),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: Some(base_home.to_string_lossy().into_owned()),
                 shadow_home_path: None,
@@ -201,7 +200,7 @@ async fn isolates_codex_home_and_shadow_home_auth_while_sharing_subdirs() {
         spec: ProviderLaunchSpec {
             provider: "codex".into(),
             instance_id: Some("codex-shadow".into()),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: Some(base_home.to_string_lossy().into_owned()),
                 shadow_home_path: Some(shadow_home.to_string_lossy().into_owned()),

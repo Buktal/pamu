@@ -1,24 +1,24 @@
 /**
- * Declarative per-driver field schema for all 6 Provider drivers (`claude`, `codex`, `antigravity`,
+ * Declarative per-provider field schema for all 6 Provider kinds (`claude`, `codex`, `antigravity`,
  * `opencode`, `pi`, `acp`). Single source of truth for Add/Edit field visibility, i18n copy keys,
- * test IDs, input normalization, validation parity, and typed driver config compilation.
+ * test IDs, input normalization, validation parity, and typed provider config compilation.
  */
 
 import type {
   AntigravityAuthMethod,
   CreateProviderInstanceInput,
   ProviderAccentColor,
-  ProviderDriverConfig,
-  ProviderDriverKind,
+  ProviderConfig,
   ProviderEnvVarEntry,
   ProviderInstanceConfig,
+  ProviderKind,
 } from "@pamu/contracts";
 import { normalizePathInput } from "@/agent/shell";
 import {
-  createDefaultDriverConfig,
+  createDefaultProviderConfig,
   MAX_PROVIDER_INSTANCES,
-  PROVIDER_DRIVER_CATALOG,
-} from "@/features/providers/providerDrivers";
+  PROVIDER_UI_CATALOG,
+} from "@/features/providers/providerDescriptorUi";
 import type { TranslationKey } from "@/i18n";
 import { createSecretFieldDraft, type SecretFieldDraft } from "./SecretField";
 
@@ -53,7 +53,7 @@ export interface ProviderInstanceFormDraft {
 }
 
 export interface AddInstanceDraft {
-  driver: ProviderDriverKind;
+  providerKind: ProviderKind;
   displayName: string;
   accentColor: ProviderAccentColor;
   commandPath: string;
@@ -72,7 +72,7 @@ export type EditInstanceValidationError =
   | "provider.acpCommandRequired"
   | "provider.invalidServerUrl";
 
-export type DriverFieldKind =
+export type ProviderFieldKind =
   | "path"
   | "directory"
   | "url"
@@ -81,9 +81,9 @@ export type DriverFieldKind =
   | "literalArgs"
   | "authMethod";
 
-export type DriverFieldSection = "executable" | "config" | "auth";
+export type ProviderFieldSection = "executable" | "config" | "auth";
 
-export type DriverFieldId =
+export type ProviderFieldId =
   | "binaryPath"
   | "commandPath"
   | "homePath"
@@ -98,10 +98,10 @@ export type DriverFieldId =
   | "gcpProject"
   | "gcpLocation";
 
-export interface DriverFieldDescriptor {
-  id: DriverFieldId;
-  kind: DriverFieldKind;
-  section: DriverFieldSection;
+export interface ProviderFieldDescriptor {
+  id: ProviderFieldId;
+  kind: ProviderFieldKind;
+  section: ProviderFieldSection;
   showInAdd: boolean;
   showInEdit: boolean;
   required?: boolean;
@@ -118,13 +118,13 @@ export interface DriverFieldDescriptor {
   clearTestId?: string;
 }
 
-export interface DriverSchemaDefinition {
-  driver: ProviderDriverKind;
-  executableField: DriverFieldDescriptor;
-  fields: readonly DriverFieldDescriptor[];
+export interface ProviderSchemaDefinition {
+  providerKind: ProviderKind;
+  executableField: ProviderFieldDescriptor;
+  fields: readonly ProviderFieldDescriptor[];
 }
 
-const STANDARD_EXECUTABLE_FIELD: DriverFieldDescriptor = {
+const STANDARD_EXECUTABLE_FIELD: ProviderFieldDescriptor = {
   id: "binaryPath",
   kind: "path",
   section: "executable",
@@ -135,7 +135,7 @@ const STANDARD_EXECUTABLE_FIELD: DriverFieldDescriptor = {
   editTestId: "provider-path-input",
 };
 
-const ACP_EXECUTABLE_FIELD: DriverFieldDescriptor = {
+const ACP_EXECUTABLE_FIELD: ProviderFieldDescriptor = {
   id: "commandPath",
   kind: "path",
   section: "executable",
@@ -151,12 +151,12 @@ const ACP_EXECUTABLE_FIELD: DriverFieldDescriptor = {
   editTestId: "provider-path-input",
 };
 
-/** Declarative single source of truth describing all driver-specific form fields across the 6 drivers. */
-export const DRIVER_FIELD_SCHEMA: Readonly<
-  Record<ProviderDriverKind, DriverSchemaDefinition>
+/** Declarative single source of truth describing all provider-specific form fields across the 6 kinds. */
+export const PROVIDER_FIELD_SCHEMA: Readonly<
+  Record<ProviderKind, ProviderSchemaDefinition>
 > = {
   claude: {
-    driver: "claude",
+    providerKind: "claude",
     executableField: STANDARD_EXECUTABLE_FIELD,
     fields: [
       {
@@ -176,7 +176,7 @@ export const DRIVER_FIELD_SCHEMA: Readonly<
     ],
   },
   codex: {
-    driver: "codex",
+    providerKind: "codex",
     executableField: STANDARD_EXECUTABLE_FIELD,
     fields: [
       {
@@ -208,7 +208,7 @@ export const DRIVER_FIELD_SCHEMA: Readonly<
     ],
   },
   antigravity: {
-    driver: "antigravity",
+    providerKind: "antigravity",
     executableField: STANDARD_EXECUTABLE_FIELD,
     fields: [
       {
@@ -258,7 +258,7 @@ export const DRIVER_FIELD_SCHEMA: Readonly<
     ],
   },
   opencode: {
-    driver: "opencode",
+    providerKind: "opencode",
     executableField: STANDARD_EXECUTABLE_FIELD,
     fields: [
       {
@@ -293,7 +293,7 @@ export const DRIVER_FIELD_SCHEMA: Readonly<
     ],
   },
   pi: {
-    driver: "pi",
+    providerKind: "pi",
     executableField: STANDARD_EXECUTABLE_FIELD,
     fields: [
       {
@@ -311,7 +311,7 @@ export const DRIVER_FIELD_SCHEMA: Readonly<
     ],
   },
   acp: {
-    driver: "acp",
+    providerKind: "acp",
     executableField: ACP_EXECUTABLE_FIELD,
     fields: [
       {
@@ -341,28 +341,28 @@ export const DRIVER_FIELD_SCHEMA: Readonly<
   },
 };
 
-// Returns the executable/command path descriptor declared for a provider driver.
-export function getDriverExecutableField(
-  driver: ProviderDriverKind,
-): DriverFieldDescriptor {
-  return DRIVER_FIELD_SCHEMA[driver].executableField;
+// Returns the executable/command path descriptor declared for a provider kind.
+export function getProviderExecutableField(
+  providerKind: ProviderKind,
+): ProviderFieldDescriptor {
+  return PROVIDER_FIELD_SCHEMA[providerKind].executableField;
 }
 
-// Returns the ordered schema fields rendered in the Add Provider Instance dialog for a driver.
-export function getDriverAddFields(
-  driver: ProviderDriverKind,
-): readonly DriverFieldDescriptor[] {
-  const schema = DRIVER_FIELD_SCHEMA[driver];
+// Returns the ordered schema fields rendered in the Add Provider Instance dialog for a provider kind.
+export function getProviderAddFields(
+  providerKind: ProviderKind,
+): readonly ProviderFieldDescriptor[] {
+  const schema = PROVIDER_FIELD_SCHEMA[providerKind];
   return [schema.executableField, ...schema.fields].filter(
     (field) => field.showInAdd,
   );
 }
 
-// Returns the ordered config-section fields rendered by ProviderDriverFields for a driver.
-export function getDriverEditConfigFields(
-  driver: ProviderDriverKind,
-): readonly DriverFieldDescriptor[] {
-  return DRIVER_FIELD_SCHEMA[driver].fields.filter(
+// Returns the ordered config-section fields rendered by ProviderConfigFields for a provider kind.
+export function getProviderEditConfigFields(
+  providerKind: ProviderKind,
+): readonly ProviderFieldDescriptor[] {
+  return PROVIDER_FIELD_SCHEMA[providerKind].fields.filter(
     (field) => field.section === "config" && field.showInEdit,
   );
 }
@@ -412,14 +412,14 @@ export function createEnvVarDraftRows(
   }));
 }
 
-// Creates a clean default AddInstanceDraft when selecting a driver inside the Add Instance dialog.
+// Creates a clean default AddInstanceDraft when selecting a provider kind inside the Add Instance dialog.
 export function createInitialAddDraft(
-  driver: ProviderDriverKind,
+  providerKind: ProviderKind,
 ): AddInstanceDraft {
   return {
-    driver,
+    providerKind,
     displayName: "",
-    accentColor: PROVIDER_DRIVER_CATALOG[driver].defaultAccentColor,
+    accentColor: PROVIDER_UI_CATALOG[providerKind].defaultAccentColor,
     commandPath: "",
     commandArgs: [],
     serverUrl: "",
@@ -436,32 +436,39 @@ export function createInstanceFormDraft(
     displayName: instance.displayName,
     accentColor:
       instance.accentColor ??
-      PROVIDER_DRIVER_CATALOG[instance.driver].defaultAccentColor,
+      PROVIDER_UI_CATALOG[instance.providerKind].defaultAccentColor,
     enabled: instance.enabled,
-    binaryPath: config.driver === "acp" ? "" : (config.binaryPath ?? ""),
+    binaryPath: config.providerKind === "acp" ? "" : (config.binaryPath ?? ""),
     homePath:
-      config.driver === "claude" || config.driver === "codex"
+      config.providerKind === "claude" || config.providerKind === "codex"
         ? (config.homePath ?? "")
         : "",
     shadowHomePath:
-      config.driver === "codex" ? (config.shadowHomePath ?? "") : "",
+      config.providerKind === "codex" ? (config.shadowHomePath ?? "") : "",
     authMethod:
-      config.driver === "antigravity" ? config.authMethod : "oauth-personal",
+      config.providerKind === "antigravity"
+        ? config.authMethod
+        : "oauth-personal",
     apiKey: createSecretFieldDraft(
-      config.driver === "antigravity" ? config.apiKeySecretRef : null,
+      config.providerKind === "antigravity" ? config.apiKeySecretRef : null,
     ),
     gcpProject:
-      config.driver === "antigravity" ? (config.gcpProject ?? "") : "",
+      config.providerKind === "antigravity" ? (config.gcpProject ?? "") : "",
     gcpLocation:
-      config.driver === "antigravity" ? (config.gcpLocation ?? "") : "",
-    serverUrl: config.driver === "opencode" ? (config.serverUrl ?? "") : "",
+      config.providerKind === "antigravity" ? (config.gcpLocation ?? "") : "",
+    serverUrl:
+      config.providerKind === "opencode" ? (config.serverUrl ?? "") : "",
     serverPassword: createSecretFieldDraft(
-      config.driver === "opencode" ? config.serverPasswordSecretRef : null,
+      config.providerKind === "opencode"
+        ? config.serverPasswordSecretRef
+        : null,
     ),
-    launchArgs: config.driver === "pi" ? (config.launchArgs ?? "") : "",
-    commandPath: config.driver === "acp" ? (config.commandPath ?? "") : "",
-    commandArgs: config.driver === "acp" ? [...config.commandArgs] : [],
-    authMethodId: config.driver === "acp" ? (config.authMethodId ?? "") : "",
+    launchArgs: config.providerKind === "pi" ? (config.launchArgs ?? "") : "",
+    commandPath:
+      config.providerKind === "acp" ? (config.commandPath ?? "") : "",
+    commandArgs: config.providerKind === "acp" ? [...config.commandArgs] : [],
+    authMethodId:
+      config.providerKind === "acp" ? (config.authMethodId ?? "") : "",
     customModels: [...config.customModels],
     environment: createEnvVarDraftRows(instance.environment),
   };
@@ -469,7 +476,7 @@ export function createInstanceFormDraft(
 
 // Validates a single schema field value against its declarative required and format rules.
 function validateSchemaField(
-  field: DriverFieldDescriptor,
+  field: ProviderFieldDescriptor,
   rawValue: string,
 ): EditInstanceValidationError | null {
   if (field.required && field.kind === "path") {
@@ -486,7 +493,7 @@ function validateSchemaField(
 // Reads a string value from AddInstanceDraft for a schema-declared Add field.
 function readAddDraftStringValue(
   draft: AddInstanceDraft,
-  fieldId: DriverFieldId,
+  fieldId: ProviderFieldId,
 ): string | null {
   switch (fieldId) {
     case "commandPath":
@@ -503,7 +510,7 @@ function readAddDraftStringValue(
 // Reads a string value from ProviderInstanceFormDraft for a schema-declared Edit field.
 function readEditDraftStringValue(
   draft: ProviderInstanceFormDraft,
-  fieldId: DriverFieldId,
+  fieldId: ProviderFieldId,
 ): string | null {
   switch (fieldId) {
     case "binaryPath":
@@ -540,7 +547,7 @@ export function validateAddInstanceDraft(
   if (draft.displayName.trim().length === 0) {
     return "provider.displayNameRequired";
   }
-  for (const field of getDriverAddFields(draft.driver)) {
+  for (const field of getProviderAddFields(draft.providerKind)) {
     const rawValue = readAddDraftStringValue(draft, field.id);
     if (rawValue === null) continue;
     const error = validateSchemaField(field, rawValue);
@@ -549,12 +556,12 @@ export function validateAddInstanceDraft(
   return null;
 }
 
-// Validates an in-progress Provider Instance edit draft against the same per-driver schema rules.
+// Validates an in-progress Provider Instance edit draft against the same per-provider schema rules.
 export function validateEditInstanceDraft(
-  driver: ProviderDriverKind,
+  providerKind: ProviderKind,
   draft: ProviderInstanceFormDraft,
 ): EditInstanceValidationError | null {
-  const schema = DRIVER_FIELD_SCHEMA[driver];
+  const schema = PROVIDER_FIELD_SCHEMA[providerKind];
   for (const field of [schema.executableField, ...schema.fields]) {
     if (!field.showInEdit) continue;
     const rawValue = readEditDraftStringValue(draft, field.id);
@@ -565,23 +572,23 @@ export function validateEditInstanceDraft(
   return null;
 }
 
-// Rebuilds the strongly typed ProviderDriverConfig from a form draft while keeping opaque secret refs intact.
-export function buildDriverConfigFromDraft(
+// Rebuilds the strongly typed ProviderConfig from a form draft while keeping opaque secret refs intact.
+export function buildProviderConfigFromDraft(
   existing: ProviderInstanceConfig,
   draft: ProviderInstanceFormDraft,
-): ProviderDriverConfig {
+): ProviderConfig {
   const customModels = normalizeCustomModels(draft.customModels);
-  switch (existing.config.driver) {
+  switch (existing.config.providerKind) {
     case "claude":
       return {
-        driver: "claude",
+        providerKind: "claude",
         binaryPath: normalizePathInput(draft.binaryPath),
         homePath: normalizePathInput(draft.homePath),
         customModels,
       };
     case "codex":
       return {
-        driver: "codex",
+        providerKind: "codex",
         binaryPath: normalizePathInput(draft.binaryPath),
         homePath: normalizePathInput(draft.homePath),
         shadowHomePath: normalizePathInput(draft.shadowHomePath),
@@ -589,7 +596,7 @@ export function buildDriverConfigFromDraft(
       };
     case "antigravity":
       return {
-        driver: "antigravity",
+        providerKind: "antigravity",
         binaryPath: normalizePathInput(draft.binaryPath),
         authMethod: draft.authMethod,
         apiKeySecretRef: existing.config.apiKeySecretRef,
@@ -599,7 +606,7 @@ export function buildDriverConfigFromDraft(
       };
     case "opencode":
       return {
-        driver: "opencode",
+        providerKind: "opencode",
         binaryPath: normalizePathInput(draft.binaryPath),
         serverUrl: draft.serverUrl.trim() || null,
         serverPasswordSecretRef: existing.config.serverPasswordSecretRef,
@@ -607,14 +614,14 @@ export function buildDriverConfigFromDraft(
       };
     case "pi":
       return {
-        driver: "pi",
+        providerKind: "pi",
         binaryPath: normalizePathInput(draft.binaryPath),
         launchArgs: draft.launchArgs.trim() || null,
         customModels,
       };
     case "acp":
       return {
-        driver: "acp",
+        providerKind: "acp",
         source: existing.config.source,
         agentId: existing.config.agentId,
         commandPath: normalizePathInput(draft.commandPath),
@@ -627,14 +634,14 @@ export function buildDriverConfigFromDraft(
   }
 }
 
-// Builds a CreateProviderInstanceInput payload from a validated AddInstanceDraft using the driver schema.
+// Builds a CreateProviderInstanceInput payload from a validated AddInstanceDraft using the provider schema.
 export function compileCreateInstanceInput(
   draft: AddInstanceDraft,
 ): CreateProviderInstanceInput {
-  const baseConfig = createDefaultDriverConfig(draft.driver);
-  let config: ProviderDriverConfig = baseConfig;
+  const baseConfig = createDefaultProviderConfig(draft.providerKind);
+  let config: ProviderConfig = baseConfig;
 
-  switch (baseConfig.driver) {
+  switch (baseConfig.providerKind) {
     case "claude":
       config = {
         ...baseConfig,
@@ -667,7 +674,7 @@ export function compileCreateInstanceInput(
   }
 
   return {
-    driver: draft.driver,
+    providerKind: draft.providerKind,
     displayName: draft.displayName.trim(),
     accentColor: draft.accentColor,
     enabled: true,

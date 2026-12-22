@@ -6,7 +6,7 @@ use std::path::Path;
 
 use pamu_adapter_acp::AcpAdapter;
 use pamu_provider_api::{
-    AcpInstanceConfig, AcpSourceKind, ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec,
+    AcpInstanceConfig, AcpSourceKind, ProviderAdapter, ProviderConfig, ProviderLaunchSpec,
     ProviderStatus, ResolvedProviderLaunch,
 };
 
@@ -22,7 +22,7 @@ async fn probes_generic_acp_local_command_with_honest_negotiated_capabilities() 
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-minimal".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Local,
                 command_path: Some(fixture.to_string_lossy().into_owned()),
                 command_args: vec!["--no-resume".into()],
@@ -58,7 +58,7 @@ async fn probes_generic_acp_local_command_with_honest_negotiated_capabilities() 
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-rich".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Local,
                 command_path: Some(fixture.to_string_lossy().into_owned()),
                 command_args: vec!["--image-cap".into()],
@@ -84,7 +84,7 @@ async fn probes_generic_acp_local_command_with_honest_negotiated_capabilities() 
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-reg".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Registry,
                 agent_id: Some("some-registry-agent".into()),
                 ..AcpInstanceConfig::default()

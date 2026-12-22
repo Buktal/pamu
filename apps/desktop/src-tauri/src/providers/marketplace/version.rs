@@ -13,7 +13,7 @@ use lru::LruCache;
 use pamu_agent_runtime::{
     current_epoch_ms,
     host_contracts::{
-        BuiltinDriver, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
+        BuiltinProvider, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
         MARKETPLACE_PROBE_MAX_CONCURRENCY, MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
         MarketplaceVersionState,
     },
@@ -119,10 +119,10 @@ pub fn evaluate_version_state(
 /// zero repeated PyInstaller extraction.
 pub async fn probe_local_cli_version(
     executable: &Path,
-    builtin: Option<BuiltinDriver>,
+    builtin: Option<BuiltinProvider>,
     data_dir: Option<&Path>,
 ) -> LocalVersionProbe {
-    if builtin == Some(BuiltinDriver::Antigravity)
+    if builtin == Some(BuiltinProvider::Antigravity)
         && let Some(dir) = data_dir
         && let Some(cached) =
             pamu_adapters::antigravity::version_cache::lookup_cached_version(dir, executable)
@@ -142,7 +142,7 @@ pub async fn probe_local_cli_version(
     };
     let result = classify_version_stdout(&combined);
 
-    if builtin == Some(BuiltinDriver::Antigravity)
+    if builtin == Some(BuiltinProvider::Antigravity)
         && let Some(dir) = data_dir
         && let LocalVersionProbe::FoundSemver(ref ver) = result
     {
@@ -176,7 +176,7 @@ const MAX_NPM_METADATA_BYTES: usize = 512 * 1024;
 /// under a strict 10-second total budget and 512 KiB response ceiling; degrades to `None` on error.
 pub async fn fetch_builtin_latest_version(
     client: &reqwest::Client,
-    driver: BuiltinDriver,
+    driver: BuiltinProvider,
 ) -> Option<String> {
     let pkg = driver.npm_package()?;
     let encoded = utf8_percent_encode(pkg, NPM_PACKAGE_ENCODE_SET);

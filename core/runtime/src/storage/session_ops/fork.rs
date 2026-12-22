@@ -48,7 +48,7 @@ fn insert_forked_thread_row(
 ) -> Result<(), RuntimeError> {
     let sanitized_snapshot = child
         .provider
-        .driver_config
+        .provider_config
         .as_ref()
         .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
         .transpose()

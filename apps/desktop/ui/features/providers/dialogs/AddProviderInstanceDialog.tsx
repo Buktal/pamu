@@ -1,13 +1,13 @@
 /**
  * Modal dialog for adding a new Provider Instance (multi-account built-in, remote OpenCode,
  * or Generic ACP local command) while enforcing the 64-instance ceiling with explicit guidance.
- * Reuses `driverFieldSchema` and `AcpCommandArgsEditor` to stay in lockstep with the edit form.
+ * Reuses `providerFieldSchema` and `AcpCommandArgsEditor` to stay in lockstep with the edit form.
  */
 
 import type {
   CreateProviderInstanceInput,
   ProviderAccentColor,
-  ProviderDriverKind,
+  ProviderKind,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertCircle } from "lucide-react";
@@ -34,17 +34,17 @@ import {
   type AddInstanceDraft,
   compileCreateInstanceInput,
   createInitialAddDraft,
-  type DriverFieldDescriptor,
-  getDriverAddFields,
+  getProviderAddFields,
+  type ProviderFieldDescriptor,
   validateAddInstanceDraft,
-} from "@/features/providers/config/driverFieldSchema";
+} from "@/features/providers/config/providerFieldSchema";
 import {
-  ALL_DRIVER_IDS,
+  ALL_PROVIDER_IDS,
   MAX_PROVIDER_INSTANCES,
   PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
-  PROVIDER_DRIVER_CATALOG,
-} from "@/features/providers/providerDrivers";
+  PROVIDER_UI_CATALOG,
+} from "@/features/providers/providerDescriptorUi";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
 import { useModalScope } from "@/state";
@@ -62,7 +62,7 @@ export interface AddProviderInstanceDialogBodyProps {
   argRowIds?: readonly string[];
   submitting: boolean;
   visibleError: TranslationKey | null;
-  onSelectDriver: (driver: ProviderDriverKind) => void;
+  onSelectDriver: (driver: ProviderKind) => void;
   onDraftChange: (
     updater: (prev: AddInstanceDraft) => AddInstanceDraft,
   ) => void;
@@ -75,7 +75,7 @@ export interface AddProviderInstanceDialogBodyProps {
 // Reads a string-valued Add-dialog field from AddInstanceDraft by schema field ID.
 function readAddFieldValue(
   draft: AddInstanceDraft,
-  fieldId: DriverFieldDescriptor["id"],
+  fieldId: ProviderFieldDescriptor["id"],
 ): string {
   switch (fieldId) {
     case "homePath":
@@ -91,7 +91,7 @@ function readAddFieldValue(
 
 // Returns a pure draft updater for a single Add-dialog string field.
 function updateAddFieldValue(
-  fieldId: DriverFieldDescriptor["id"],
+  fieldId: ProviderFieldDescriptor["id"],
   value: string,
 ): (prev: AddInstanceDraft) => AddInstanceDraft {
   return (prev) => {
@@ -124,7 +124,7 @@ export function AddProviderInstanceDialogBody({
 }: AddProviderInstanceDialogBodyProps) {
   const { t } = useTranslation();
   const atLimit = existingInstanceCount >= MAX_PROVIDER_INSTANCES;
-  const driverAddFields = getDriverAddFields(draft.driver);
+  const driverAddFields = getProviderAddFields(draft.providerKind);
 
   return (
     <div
@@ -149,9 +149,9 @@ export function AddProviderInstanceDialogBody({
           {t("provider.addSelectDriver")}
         </FormFieldLabel>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {ALL_DRIVER_IDS.map((driverId) => {
-            const meta = PROVIDER_DRIVER_CATALOG[driverId];
-            const selected = draft.driver === driverId;
+          {ALL_PROVIDER_IDS.map((driverId) => {
+            const meta = PROVIDER_UI_CATALOG[driverId];
+            const selected = draft.providerKind === driverId;
             return (
               <Pressable
                 key={driverId}
@@ -377,7 +377,7 @@ export function AddProviderInstanceDialog({
       : null;
 
   // Switches the selected driver while preserving any typed display name.
-  const handleSelectDriver = (driver: ProviderDriverKind) => {
+  const handleSelectDriver = (driver: ProviderKind) => {
     setArgRowIds([]);
     setDraft((prev) => ({
       ...createInitialAddDraft(driver),

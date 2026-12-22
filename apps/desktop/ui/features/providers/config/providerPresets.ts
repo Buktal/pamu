@@ -3,8 +3,8 @@
  * onto encrypted per-instance `EnvVarDraftRow` entries for Claude, Codex, OpenCode, and Pi.
  */
 
-import type { ProviderDriverKind } from "@pamu/contracts";
-import type { EnvVarDraftRow } from "./driverFieldSchema";
+import type { ProviderKind } from "@pamu/contracts";
+import type { EnvVarDraftRow } from "./providerFieldSchema";
 import type { SecretFieldDraft } from "./SecretField";
 
 export interface ProviderApiEndpointPreset {
@@ -23,7 +23,7 @@ export interface DriverApiCredentialBinding {
 }
 
 export const DRIVER_API_CREDENTIAL_BINDINGS: Readonly<
-  Partial<Record<ProviderDriverKind, DriverApiCredentialBinding>>
+  Partial<Record<ProviderKind, DriverApiCredentialBinding>>
 > = {
   claude: {
     defaultApiKeyEnvName: "ANTHROPIC_API_KEY",
@@ -272,7 +272,7 @@ export function upsertSecretEnvVar(
 
 // Infers the active endpoint preset for a driver from persisted/draft environment rows.
 export function inferProviderPresetFromEnv(
-  driver: ProviderDriverKind,
+  driver: ProviderKind,
   rows: readonly EnvVarDraftRow[],
 ): ProviderApiEndpointPreset | null {
   const binding = DRIVER_API_CREDENTIAL_BINDINGS[driver];

@@ -103,7 +103,7 @@ impl Store {
         let tx = self.write_tx()?;
         let sanitized_snapshot = input
             .target_settings
-            .driver_config
+            .provider_config
             .as_ref()
             .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
             .transpose()

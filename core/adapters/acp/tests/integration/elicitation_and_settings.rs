@@ -13,8 +13,8 @@ use pamu_provider_api::{
     ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
     ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
     HydratedExternalMcpTransport, Interaction, InteractionReply, PermissionMode, ProviderAdapter,
-    ProviderDriverConfig, ProviderLaunchSpec, ProviderNotice, QuestionAnswer,
-    ResolvedExternalMcpServer, TurnStatus,
+    ProviderConfig, ProviderLaunchSpec, ProviderNotice, QuestionAnswer, ResolvedExternalMcpServer,
+    TurnStatus,
 };
 use pamu_runtime_testing::{next_change, send_complete};
 use tokio::time::timeout;
@@ -27,7 +27,7 @@ fn acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderLaun
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
         server_url: None,
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Local,
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: args.into_iter().map(str::to_string).collect(),

@@ -25,7 +25,7 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { getDefaultDriverCapabilities } from "@/features/providers/status/providerCapabilitiesModel";
+import { getDefaultProviderCapabilities } from "@/features/providers/status/providerCapabilitiesModel";
 import { ComposerActionMenuBody } from "@/features/threads/composer/ComposerActionMenu";
 import {
   MUTATING_PERMISSION_SPECS,
@@ -146,7 +146,7 @@ describe("Composer Acceptance Matrix — Attachments (Normal / Interrupted / At-
     ).toBe(true);
 
     // Provider inline cap < 50 MiB proactive warning (small item) + oversized path degrade (> 28 MiB).
-    const claudeCaps = getDefaultDriverCapabilities("claude");
+    const claudeCaps = getDefaultProviderCapabilities("claude");
     expect(
       evaluateProviderAttachmentWarnings(
         [{ mimeType: "image/png", sizeBytes: 1024 }],
@@ -160,7 +160,7 @@ describe("Composer Acceptance Matrix — Attachments (Normal / Interrupted / At-
       ).map((w) => w.kind),
     ).toContain("oversized_inline_fallback");
     const noImageCaps: ProviderCapabilities = {
-      ...getDefaultDriverCapabilities("antigravity"),
+      ...getDefaultProviderCapabilities("antigravity"),
       imageInline: false,
       pdfInline: false,
     };

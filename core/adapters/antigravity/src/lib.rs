@@ -22,8 +22,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::process;
 use pamu_provider_api::{
-    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderDriverConfig,
-    ProviderDriverKind, ProviderError, ProviderFuture, ProviderStatus, ResolvedProviderLaunch,
+    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderConfig, ProviderError,
+    ProviderFuture, ProviderKind, ProviderStatus, ResolvedProviderLaunch,
 };
 
 use pamu_adapter_acp::{
@@ -46,7 +46,7 @@ const ANTIGRAVITY_USAGE_MAX_BYTES: u64 = 256 * 1024;
 
 /// Baseline capabilities declared for the curated Google Antigravity built-in flavor.
 const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities =
-    ProviderDriverKind::Antigravity.baseline_capabilities();
+    ProviderKind::Antigravity.baseline_capabilities();
 
 /// Dedicated ACP flavor for Google Antigravity (`agy acp`).
 pub struct AntigravityFlavor;
@@ -151,8 +151,8 @@ impl AcpFlavor for AntigravityFlavor {
     fn load_cached_catalog(&self, launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
         let (profile_dir, auth_method) = catalog_cache_target(launch);
         let mut catalog = load_model_catalog_cache(&profile_dir, auth_method)?;
-        let custom_models: Vec<String> = match &launch.spec.driver_config {
-            Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
+        let custom_models: Vec<String> = match &launch.spec.provider_config {
+            Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
             _ => Vec::new(),
         };
         pamu_adapter_support::models::merge_custom_models(&mut catalog.models, &custom_models);

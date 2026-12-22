@@ -19,7 +19,7 @@ import type {
 import {
   buildInstanceProviderSettings,
   resolveAccentDotClass,
-} from "@/lib/providerDrivers";
+} from "@/lib/providerDescriptors";
 import { useSettingsStore } from "@/state";
 import {
   type PendingProviderSwitchDraft,
@@ -61,7 +61,7 @@ function buildProviderSwitchOptions(
     .map((instance) => ({
       instanceId: instance.id,
       displayName: instance.displayName,
-      provider: instance.driver,
+      provider: instance.providerKind,
       dotClass: resolveAccentDotClass(instance.accentColor),
       defaultModelId: instance.lastModelId,
     }));
@@ -82,7 +82,7 @@ function resolveEffectiveProviderSettings(
     instanceId: draft.targetInstanceId,
     executablePath: null,
     serverUrl: null,
-    driverConfig: null,
+    providerConfig: null,
   };
 }
 

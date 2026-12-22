@@ -7,7 +7,7 @@ use std::path::Path;
 use pamu_adapter_codex::CodexAdapter;
 use pamu_provider_api::{
     CodexInstanceConfig, NativeSessionListRequest, NativeSessionOpError, ProviderAdapter,
-    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Builds Codex fixture settings pointing at `tests/fixtures/codex.js`.
@@ -16,7 +16,7 @@ fn codex_fixture_settings(home_path: &Path) -> ResolvedProviderLaunch {
     ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "codex".into(),
         executable_path: Some(fixture.clone()),
-        driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+        provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
             binary_path: Some(fixture.to_string_lossy().into_owned()),
             home_path: Some(home_path.to_string_lossy().into_owned()),
             ..CodexInstanceConfig::default()

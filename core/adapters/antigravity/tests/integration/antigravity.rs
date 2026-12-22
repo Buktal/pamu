@@ -16,7 +16,7 @@ use pamu_adapter_antigravity as antigravity;
 use pamu_agent_runtime::model::CreateThread;
 use pamu_provider_api::{
     AntigravityAuthMethod, AntigravityInstanceConfig, PermissionMode, ProviderAdapter,
-    ProviderAuthStatus, ProviderDriverConfig, ProviderLaunchSpec, ProviderStatus,
+    ProviderAuthStatus, ProviderConfig, ProviderLaunchSpec, ProviderStatus,
     ProviderUnavailableKind, ResolvedProviderInstance, ResolvedProviderLaunch,
     ResolvedRuntimeContext, TurnStatus,
 };
@@ -44,13 +44,11 @@ async fn antigravity_probe_uses_fingerprint_disk_cache_without_respawning() {
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some("antigravity".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::GeminiApiKey,
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::GeminiApiKey,
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {
@@ -138,13 +136,11 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some("agy-personal".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::OauthPersonal,
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::OauthPersonal,
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {
@@ -158,15 +154,13 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some("agy-business".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::OauthBusiness,
-                    gcp_project: Some("acme-prod-123".into()),
-                    gcp_location: Some("us-central1".into()),
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::OauthBusiness,
+                gcp_project: Some("acme-prod-123".into()),
+                gcp_location: Some("us-central1".into()),
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {
@@ -338,14 +332,12 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some("agy-cat".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::GeminiApiKey,
-                    custom_models: vec!["gemini-custom-preview".into()],
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::GeminiApiKey,
+                custom_models: vec!["gemini-custom-preview".into()],
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {
@@ -489,13 +481,11 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some("agy-login".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::OauthPersonal,
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::OauthPersonal,
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {
@@ -623,15 +613,13 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some("agy-vertex".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::AgentPlatform,
-                    gcp_project: Some("vertex-proj".into()),
-                    gcp_location: Some("europe-west4".into()),
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::AgentPlatform,
+                gcp_project: Some("vertex-proj".into()),
+                gcp_location: Some("europe-west4".into()),
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {
@@ -662,15 +650,13 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some("agy-vertex".into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::AgentPlatform,
-                    gcp_project: Some("vertex-proj".into()),
-                    gcp_location: Some("europe-west4".into()),
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::AgentPlatform,
+                gcp_project: Some("vertex-proj".into()),
+                gcp_location: Some("europe-west4".into()),
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {

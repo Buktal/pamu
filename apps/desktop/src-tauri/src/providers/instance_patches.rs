@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use pamu_provider_api::{ProviderDriverConfig, ProviderInstanceConfig, SecretFieldPatch};
+use pamu_provider_api::{ProviderConfig, ProviderInstanceConfig, SecretFieldPatch};
 use uuid::Uuid;
 
 use super::instances::ProviderInstanceStoreError;
@@ -11,15 +11,15 @@ use crate::host_store::{secret_patches::stage_secret_slot, secrets::SecretBatchP
 
 /// Preserves existing opaque `secretRef` fields when merging an updated driver config struct.
 pub(super) fn preserve_driver_secret_refs(
-    existing: &ProviderDriverConfig,
-    incoming: ProviderDriverConfig,
-) -> ProviderDriverConfig {
+    existing: &ProviderConfig,
+    incoming: ProviderConfig,
+) -> ProviderConfig {
     let mut sanitized = incoming.without_secret_refs();
     match (existing, &mut sanitized) {
-        (ProviderDriverConfig::Antigravity(old), ProviderDriverConfig::Antigravity(next)) => {
+        (ProviderConfig::Antigravity(old), ProviderConfig::Antigravity(next)) => {
             next.api_key_secret_ref = old.api_key_secret_ref.clone();
         }
-        (ProviderDriverConfig::OpenCode(old), ProviderDriverConfig::OpenCode(next)) => {
+        (ProviderConfig::OpenCode(old), ProviderConfig::OpenCode(next)) => {
             next.server_password_secret_ref = old.server_password_secret_ref.clone();
         }
         _ => {}
@@ -29,16 +29,16 @@ pub(super) fn preserve_driver_secret_refs(
 
 /// Stages optional 3-state `apiKey` / `serverPassword` secret patches onto `config` inside `batch`.
 pub(super) fn stage_driver_secret_patches(
-    config: &mut ProviderDriverConfig,
+    config: &mut ProviderConfig,
     api_key: Option<SecretFieldPatch>,
     server_password: Option<SecretFieldPatch>,
     batch: &mut SecretBatchPatch,
     obsolete: &mut Vec<String>,
 ) -> Result<(), ProviderInstanceStoreError> {
-    if let (ProviderDriverConfig::Antigravity(cfg), Some(patch)) = (&mut *config, api_key) {
+    if let (ProviderConfig::Antigravity(cfg), Some(patch)) = (&mut *config, api_key) {
         stage_secret_slot(&mut cfg.api_key_secret_ref, patch, batch, obsolete)?;
     }
-    if let (ProviderDriverConfig::OpenCode(cfg), Some(patch)) = (config, server_password) {
+    if let (ProviderConfig::OpenCode(cfg), Some(patch)) = (config, server_password) {
         stage_secret_slot(&mut cfg.server_password_secret_ref, patch, batch, obsolete)?;
     }
     Ok(())

@@ -25,7 +25,7 @@ import {
 import { fileTreeRevealStore } from "@/features/workspace/file-tree";
 import { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   useDialogStore,

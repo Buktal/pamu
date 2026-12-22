@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 use super::{
     AcpDistributionKind, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN, MAX_CUSTOM_MODELS_PER_INSTANCE,
     MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN, MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN,
-    ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
-    SECRET_REF_PREFIX, default_true,
+    ProviderAccentColor, ProviderConfig, ProviderInstanceConfig, ProviderKind, SECRET_REF_PREFIX,
+    default_true,
 };
 use crate::{ProviderLaunchSpec, ResolvedProviderLaunch};
 
@@ -92,7 +92,7 @@ impl fmt::Debug for ProviderEnvVarPatch {
 pub struct CreateProviderInstanceInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    pub driver: ProviderDriverKind,
+    pub provider_kind: ProviderKind,
     pub display_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent_color: Option<ProviderAccentColor>,
@@ -100,7 +100,7 @@ pub struct CreateProviderInstanceInput {
     pub enabled: bool,
     #[serde(default)]
     pub environment: Vec<ProviderEnvVarPatch>,
-    pub config: ProviderDriverConfig,
+    pub config: ProviderConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretFieldPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,7 +126,7 @@ pub struct UpdateProviderInstanceInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<Vec<ProviderEnvVarPatch>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config: Option<ProviderDriverConfig>,
+    pub config: Option<ProviderConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretFieldPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,13 +295,13 @@ pub fn validate_provider_instance_config(instance: &ProviderInstanceConfig) -> R
     {
         return Err("Provider 实例名称无效或超过 64 个字符".into());
     }
-    if instance.config.driver() != instance.driver {
-        return Err("Provider 实例配置与驱动类型不匹配".into());
+    if instance.config.provider_kind() != instance.provider_kind {
+        return Err("Provider instance config does not match provider kind".into());
     }
     if instance.builtin_default
-        && instance.driver.default_instance_id() != Some(instance.id.as_str())
+        && instance.provider_kind.default_instance_id() != Some(instance.id.as_str())
     {
-        return Err("内置默认实例标识不匹配".into());
+        return Err("Built-in default instance identifier mismatch".into());
     }
     if instance.environment.len() > MAX_ENV_VARS_PER_INSTANCE {
         return Err("单个 Provider 实例的环境变量数量超过上限".into());
@@ -345,11 +345,11 @@ pub fn validate_provider_instance_config(instance: &ProviderInstanceConfig) -> R
     if !is_valid_optional_text(instance.last_reasoning_effort.as_deref(), 64) {
         return Err("默认推理强度标识无效".into());
     }
-    validate_driver_config(&instance.config)
+    validate_provider_config(&instance.config)
 }
 
-/// Validates driver-specific configuration bounds and opaque secret references.
-fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
+/// Validates provider-specific configuration bounds and opaque secret references.
+fn validate_provider_config(config: &ProviderConfig) -> Result<(), String> {
     let check_models = |models: &[String]| -> Result<(), String> {
         if models.len() > MAX_CUSTOM_MODELS_PER_INSTANCE {
             return Err("自定义模型数量超过上限".into());
@@ -363,7 +363,7 @@ fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
     };
 
     match config {
-        ProviderDriverConfig::Claude(cfg) => {
+        ProviderConfig::Claude(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.home_path.as_deref(), MAX_CONFIG_PATH_LEN)
             {
@@ -371,7 +371,7 @@ fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
             }
             check_models(&cfg.custom_models)
         }
-        ProviderDriverConfig::Codex(cfg) => {
+        ProviderConfig::Codex(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.home_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.shadow_home_path.as_deref(), MAX_CONFIG_PATH_LEN)
@@ -380,7 +380,7 @@ fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
             }
             check_models(&cfg.custom_models)
         }
-        ProviderDriverConfig::Antigravity(cfg) => {
+        ProviderConfig::Antigravity(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.gcp_project.as_deref(), 256)
                 || !is_valid_optional_text(cfg.gcp_location.as_deref(), 128)
@@ -394,7 +394,7 @@ fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
             }
             check_models(&cfg.custom_models)
         }
-        ProviderDriverConfig::OpenCode(cfg) => {
+        ProviderConfig::OpenCode(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.server_url.as_deref(), MAX_CONFIG_PATH_LEN)
             {
@@ -407,7 +407,7 @@ fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
             }
             check_models(&cfg.custom_models)
         }
-        ProviderDriverConfig::Pi(cfg) => {
+        ProviderConfig::Pi(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.launch_args.as_deref(), MAX_CONFIG_PATH_LEN)
             {
@@ -415,7 +415,7 @@ fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
             }
             check_models(&cfg.custom_models)
         }
-        ProviderDriverConfig::Acp(cfg) => {
+        ProviderConfig::Acp(cfg) => {
             if !is_valid_optional_text(cfg.agent_id.as_deref(), 128)
                 || !is_valid_optional_text(cfg.command_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.auth_method_id.as_deref(), 128)
@@ -463,27 +463,27 @@ fn feed_hash_vec(hasher: &mut Sha256, items: &[String]) {
 /// Computes a deterministic non-secret SHA-256 hex fingerprint for an instance's persisted config + env descriptors.
 /// Used by Rust and TS catalog caches so config edits immediately invalidate stale cache entries.
 pub fn compute_config_fingerprint(
-    driver: ProviderDriverKind,
-    config: &ProviderDriverConfig,
+    provider_kind: ProviderKind,
+    config: &ProviderConfig,
     environment: &[ProviderEnvVarEntry],
 ) -> String {
     let mut hasher = Sha256::new();
-    feed_hash_bytes(&mut hasher, driver.as_str().as_bytes());
+    feed_hash_bytes(&mut hasher, provider_kind.as_str().as_bytes());
     match config {
-        ProviderDriverConfig::Claude(cfg) => {
+        ProviderConfig::Claude(cfg) => {
             feed_hash_bytes(&mut hasher, b"claude");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.home_path.as_deref());
             feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
-        ProviderDriverConfig::Codex(cfg) => {
+        ProviderConfig::Codex(cfg) => {
             feed_hash_bytes(&mut hasher, b"codex");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.home_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.shadow_home_path.as_deref());
             feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
-        ProviderDriverConfig::Antigravity(cfg) => {
+        ProviderConfig::Antigravity(cfg) => {
             feed_hash_bytes(&mut hasher, b"antigravity");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_bytes(&mut hasher, format!("{:?}", cfg.auth_method).as_bytes());
@@ -492,20 +492,20 @@ pub fn compute_config_fingerprint(
             feed_hash_opt(&mut hasher, cfg.gcp_location.as_deref());
             feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
-        ProviderDriverConfig::OpenCode(cfg) => {
+        ProviderConfig::OpenCode(cfg) => {
             feed_hash_bytes(&mut hasher, b"opencode");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.server_url.as_deref());
             feed_hash_opt(&mut hasher, cfg.server_password_secret_ref.as_deref());
             feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
-        ProviderDriverConfig::Pi(cfg) => {
+        ProviderConfig::Pi(cfg) => {
             feed_hash_bytes(&mut hasher, b"pi");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.launch_args.as_deref());
             feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
-        ProviderDriverConfig::Acp(cfg) => {
+        ProviderConfig::Acp(cfg) => {
             feed_hash_bytes(&mut hasher, b"acp");
             feed_hash_bytes(&mut hasher, format!("{:?}", cfg.source).as_bytes());
             feed_hash_opt(&mut hasher, cfg.agent_id.as_deref());

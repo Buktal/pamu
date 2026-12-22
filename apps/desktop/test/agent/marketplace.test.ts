@@ -122,7 +122,7 @@ describe("agent marketplace transport and contracts", () => {
         refreshMarketplaceAgent: async (agentId) => ({
           id: agentId,
           origin: "acp_registry",
-          driver: "acp",
+          providerKind: "acp",
           name: "Gemini CLI",
           description: "Test",
           authors: [],

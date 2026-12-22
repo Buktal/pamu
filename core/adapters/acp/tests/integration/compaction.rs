@@ -10,7 +10,7 @@ use uuid::Uuid;
 use pamu_adapter_acp::AcpAdapter;
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, CompactionTrigger, PermissionMode, ProviderAdapter,
-    ProviderCapabilities, ProviderCommand, ProviderDriverConfig, ProviderEvent, ProviderLaunchSpec,
+    ProviderCapabilities, ProviderCommand, ProviderConfig, ProviderEvent, ProviderLaunchSpec,
     ProviderSession, ResolvedProviderLaunch, SessionContext, TurnInput, TurnStatus,
 };
 
@@ -25,7 +25,7 @@ fn acp_fixture_settings(
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
         server_url: None,
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Local,
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: extra_args.into_iter().map(str::to_string).collect(),

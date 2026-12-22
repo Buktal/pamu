@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, env, fs};
 
 use pamu_agent_runtime::host_contracts::{
     AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist,
-    BuiltinDriver, CliGuidanceAction, CliGuidanceChannelKind, CliGuidanceTemplateKind,
+    BuiltinProvider, CliGuidanceAction, CliGuidanceChannelKind, CliGuidanceTemplateKind,
     MarketplaceVersionState,
 };
 use pamu_provider_api::AcpDistributionKind;
@@ -88,7 +88,7 @@ fn discovery_skips_windows_apps_alias_and_prefers_real_path_entry() {
 
     let path_env = env::join_paths([&alias_dir, &real_dir]).unwrap();
     let target = DiscoveryTarget {
-        builtin: Some(BuiltinDriver::Claude),
+        builtin: Some(BuiltinProvider::Claude),
         binary_names: vec!["claude".into()],
     };
     let found = discover_primary_binary_in(&target, None, Some(path_env.as_os_str()), &[]);
@@ -112,7 +112,7 @@ fn discovery_prefers_explicit_configured_binary_over_path() {
 
     let path_env = env::join_paths([&path_dir]).unwrap();
     let target = DiscoveryTarget {
-        builtin: Some(BuiltinDriver::OpenCode),
+        builtin: Some(BuiltinProvider::OpenCode),
         binary_names: vec!["opencode".into()],
     };
     let found =
@@ -127,11 +127,11 @@ fn discovery_prefers_explicit_configured_binary_over_path() {
 #[test]
 fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
     for driver in [
-        BuiltinDriver::Claude,
-        BuiltinDriver::Codex,
-        BuiltinDriver::Antigravity,
-        BuiltinDriver::OpenCode,
-        BuiltinDriver::Pi,
+        BuiltinProvider::Claude,
+        BuiltinProvider::Codex,
+        BuiltinProvider::Antigravity,
+        BuiltinProvider::OpenCode,
+        BuiltinProvider::Pi,
     ] {
         for platform in [
             TargetPlatform::Windows,
@@ -161,7 +161,7 @@ fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
     }
 
     let opencode_upgrade = build_builtin_guidance(
-        BuiltinDriver::OpenCode,
+        BuiltinProvider::OpenCode,
         CliGuidanceAction::Upgrade,
         TargetPlatform::Linux,
     );
@@ -179,7 +179,7 @@ fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
     );
 
     let agy_uninstall = build_builtin_guidance(
-        BuiltinDriver::Antigravity,
+        BuiltinProvider::Antigravity,
         CliGuidanceAction::Uninstall,
         TargetPlatform::Windows,
     );

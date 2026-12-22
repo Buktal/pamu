@@ -22,7 +22,7 @@ import { ProviderDetailSection } from "./ProviderDetailSection";
 import {
   MAX_PROVIDER_INSTANCES,
   resolveAccentDotClass,
-} from "./providerDrivers";
+} from "./providerDescriptorUi";
 import { readinessBadgeSpec } from "./status/providerReadiness";
 import {
   type ProviderInstanceState,
@@ -220,7 +220,7 @@ function ProviderInstanceRailRow({
             "size-2 shrink-0 rounded-full",
             resolveAccentDotClass(
               entry.instance.accentColor,
-              entry.instance.driver,
+              entry.instance.providerKind,
             ),
           )}
         />

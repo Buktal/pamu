@@ -38,7 +38,7 @@ import {
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import i18n, { resolveCommandFailureMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { buildInstanceProviderSettings } from "@/lib/providerDrivers";
+import { buildInstanceProviderSettings } from "@/lib/providerDescriptors";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   appToast,
@@ -266,7 +266,7 @@ export async function createWorkspaceThread(
           instanceId: params.instanceId,
           executablePath: getInstanceExecutablePath(providerInstance),
           serverUrl: null,
-          driverConfig: null,
+          providerConfig: null,
         };
     const thread = await createThread({
       workspace: params.workspace.path,

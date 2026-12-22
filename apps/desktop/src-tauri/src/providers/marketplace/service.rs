@@ -11,12 +11,12 @@ use pamu_agent_runtime::{
     AcpRegistryCache, current_epoch_ms,
     host_contracts::{
         ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpRegistryEntry,
-        BuiltinDriver, CliCommandGuidance, CliGuidanceAction, DesktopSettings,
+        BuiltinProvider, CliCommandGuidance, CliGuidanceAction, DesktopSettings,
         MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin,
     },
     registry_executable_candidates,
 };
-use pamu_provider_api::{AcpSourceKind, ProviderDriverConfig, ProviderDriverKind};
+use pamu_provider_api::{AcpSourceKind, ProviderConfig, ProviderKind};
 
 use super::{
     discovery::{DiscoveryTarget, discover_primary_binary},
@@ -31,12 +31,12 @@ use super::{
 };
 
 /// Ordered list of the five first-class built-in providers displayed in the Agent Marketplace.
-pub(crate) const BUILTIN_MARKETPLACE_DRIVERS: &[BuiltinDriver] = &[
-    BuiltinDriver::Claude,
-    BuiltinDriver::Codex,
-    BuiltinDriver::Antigravity,
-    BuiltinDriver::OpenCode,
-    BuiltinDriver::Pi,
+pub(crate) const BUILTIN_MARKETPLACE_PROVIDERS: &[BuiltinProvider] = &[
+    BuiltinProvider::Claude,
+    BuiltinProvider::Codex,
+    BuiltinProvider::Antigravity,
+    BuiltinProvider::OpenCode,
+    BuiltinProvider::Pi,
 ];
 
 /// Tauri managed state holding the shared 10-minute probe cache and 6-concurrency semaphore
@@ -100,9 +100,9 @@ impl MarketplaceManager {
             .await;
 
         let mut handles =
-            Vec::with_capacity(BUILTIN_MARKETPLACE_DRIVERS.len() + loaded.entries.len());
+            Vec::with_capacity(BUILTIN_MARKETPLACE_PROVIDERS.len() + loaded.entries.len());
 
-        for &driver in BUILTIN_MARKETPLACE_DRIVERS {
+        for &driver in BUILTIN_MARKETPLACE_PROVIDERS {
             let manager = self.clone();
             let dir = data_dir.to_path_buf();
             let settings_clone = settings.clone();
@@ -151,8 +151,8 @@ impl MarketplaceManager {
     ) -> Result<MarketplaceAgentEntry, String> {
         let trimmed = agent_id.trim();
         self.coordinator.invalidate(Some(trimmed));
-        if let Ok(driver) = BuiltinDriver::parse(trimmed) {
-            if driver == BuiltinDriver::Antigravity {
+        if let Ok(driver) = BuiltinProvider::parse(trimmed) {
+            if driver == BuiltinProvider::Antigravity {
                 let _ = pamu_adapters::antigravity::invalidate_version_cache(data_dir, None);
             }
             return Ok(self
@@ -176,7 +176,7 @@ impl MarketplaceManager {
         data_dir: &Path,
     ) -> Result<CliCommandGuidance, String> {
         let trimmed = agent_id.trim();
-        if let Ok(driver) = BuiltinDriver::parse(trimmed) {
+        if let Ok(driver) = BuiltinProvider::parse(trimmed) {
             return Ok(build_builtin_guidance(
                 driver,
                 action,
@@ -193,7 +193,7 @@ impl MarketplaceManager {
     /// Probes and assembles one built-in first-class provider's `MarketplaceAgentEntry`.
     async fn build_builtin_entry(
         &self,
-        driver: BuiltinDriver,
+        driver: BuiltinProvider,
         data_dir: &Path,
         settings: &DesktopSettings,
         force_refresh: bool,
@@ -257,7 +257,7 @@ impl MarketplaceManager {
         MarketplaceAgentEntry {
             id: driver.as_str().to_string(),
             origin: MarketplaceOrigin::Builtin,
-            driver: driver.driver_kind(),
+            provider_kind: driver.provider_kind(),
             name: driver.display_name().to_string(),
             description: description.to_string(),
             authors: Vec::new(),
@@ -277,7 +277,7 @@ impl MarketplaceManager {
             configured_instance_ids: configured_instance_ids_for(
                 settings,
                 MarketplaceOrigin::Builtin,
-                driver.driver_kind(),
+                driver.provider_kind(),
                 driver.as_str(),
             ),
         }
@@ -341,14 +341,14 @@ impl MarketplaceManager {
         let configured_instance_ids = configured_instance_ids_for(
             settings,
             MarketplaceOrigin::AcpRegistry,
-            ProviderDriverKind::Acp,
+            ProviderKind::Acp,
             &entry.id,
         );
 
         MarketplaceAgentEntry {
             id: entry.id,
             origin: MarketplaceOrigin::AcpRegistry,
-            driver: ProviderDriverKind::Acp,
+            provider_kind: ProviderKind::Acp,
             name: entry.name,
             description: entry.description,
             authors: entry.authors,
@@ -373,7 +373,7 @@ impl MarketplaceManager {
 /// Resolves any user-configured custom binary path for a built-in provider from desktop settings.
 fn resolve_configured_binary_override(
     settings: &DesktopSettings,
-    driver: BuiltinDriver,
+    driver: BuiltinProvider,
 ) -> Option<PathBuf> {
     settings
         .provider_instances
@@ -383,7 +383,7 @@ fn resolve_configured_binary_override(
 }
 
 /// Builds a `DiscoveryTarget` for one of the 5 built-in native drivers.
-pub(crate) fn builtin_discovery_target(driver: BuiltinDriver) -> DiscoveryTarget {
+pub(crate) fn builtin_discovery_target(driver: BuiltinProvider) -> DiscoveryTarget {
     DiscoveryTarget {
         builtin: Some(driver),
         binary_names: vec![driver.binary_name().to_string()],
@@ -402,16 +402,16 @@ pub(crate) fn registry_discovery_target(entry: &AcpRegistryEntry) -> DiscoveryTa
 fn configured_instance_ids_for(
     settings: &DesktopSettings,
     origin: MarketplaceOrigin,
-    driver: ProviderDriverKind,
+    driver: ProviderKind,
     agent_id: &str,
 ) -> Vec<String> {
     settings
         .provider_instances
         .values()
         .filter(|inst| match origin {
-            MarketplaceOrigin::Builtin => inst.driver == driver,
+            MarketplaceOrigin::Builtin => inst.provider_kind == driver,
             MarketplaceOrigin::AcpRegistry => match &inst.config {
-                ProviderDriverConfig::Acp(cfg) => {
+                ProviderConfig::Acp(cfg) => {
                     cfg.source == AcpSourceKind::Registry
                         && cfg.agent_id.as_deref() == Some(agent_id)
                 }

@@ -7,12 +7,12 @@
 import {
   ACP_REGISTRY_ICON_PREFIX,
   type CreateProviderInstanceInput,
-  DEFAULT_DRIVER_ACCENT_COLOR,
+  DEFAULT_PROVIDER_ACCENT_COLOR,
   type MarketplaceAgentEntry,
   type MarketplaceVersionState,
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
-import { createDefaultDriverConfig } from "@/features/providers";
+import { createDefaultProviderConfig } from "@/features/providers";
 import type { TranslationKey } from "@/i18n";
 
 export type MarketplaceFilterKey =
@@ -82,11 +82,11 @@ export function resolveConfiguredInstanceIds(
   const ids = new Set<string>(entry.configuredInstanceIds);
   for (const instance of configuredInstances) {
     if (entry.origin === "builtin") {
-      if (instance.driver === entry.driver) {
+      if (instance.providerKind === entry.providerKind) {
         ids.add(instance.id);
       }
     } else if (
-      instance.config.driver === "acp" &&
+      instance.config.providerKind === "acp" &&
       instance.config.source === "registry" &&
       instance.config.agentId === entry.id
     ) {
@@ -230,22 +230,22 @@ export function buildMarketplaceInstanceInput(
 ): CreateProviderInstanceInput {
   if (entry.origin === "builtin") {
     return {
-      driver: entry.driver,
+      providerKind: entry.providerKind,
       displayName: entry.name,
       enabled: true,
       environment: [],
-      config: createDefaultDriverConfig(entry.driver),
+      config: createDefaultProviderConfig(entry.providerKind),
     };
   }
 
   return {
-    driver: "acp",
+    providerKind: "acp",
     displayName: entry.name,
-    accentColor: DEFAULT_DRIVER_ACCENT_COLOR.acp,
+    accentColor: DEFAULT_PROVIDER_ACCENT_COLOR.acp,
     enabled: true,
     environment: [],
     config: {
-      driver: "acp",
+      providerKind: "acp",
       source: "registry",
       agentId: entry.id,
       commandPath: entry.binaryPath ?? null,

@@ -10,7 +10,7 @@ use pamu_adapter_acp::AcpAdapter;
 use pamu_agent_runtime::model::{CreateThread, ThreadChange};
 use pamu_provider_api::{
     AcpAuthMethodKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind, InteractionReply,
-    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderDriverConfig, ProviderLaunchSpec,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderConfig, ProviderLaunchSpec,
     ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, ResolvedRuntimeContext,
     TurnInput, TurnStatus,
 };
@@ -35,7 +35,7 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-missing".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Registry,
                 agent_id: Some("definitely-nonexistent-acp-agent-xyz".into()),
                 ..AcpInstanceConfig::default()
@@ -56,7 +56,7 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
         spec: ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-reg-args".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Registry,
                 agent_id: Some("demo-registry".into()),
                 command_path: Some(fixture.clone()),
@@ -89,7 +89,7 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
 
     // 3. Decoupled auth: CLI is Available with Unknown auth when interactive Terminal/Agent
     // methods exist without configured EnvVar credentials.
-    settings.spec.driver_config = Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+    settings.spec.provider_config = Some(ProviderConfig::Acp(AcpInstanceConfig {
         source: AcpSourceKind::Registry,
         agent_id: Some("demo-registry".into()),
         command_path: Some(fixture.clone()),
@@ -168,7 +168,7 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
     let make_settings = || ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some("acp".into()),
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Registry,
             agent_id: Some("demo-registry".into()),
             command_path: Some(fixture.clone()),
@@ -318,7 +318,7 @@ async fn live_local_acp_cli_probe_and_handshake() {
     let adapter = AcpAdapter::generic();
 
     let mut settings = ResolvedProviderLaunch::new("acp");
-    settings.spec.driver_config = Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+    settings.spec.provider_config = Some(ProviderConfig::Acp(AcpInstanceConfig {
         source: AcpSourceKind::Registry,
         agent_id: Some("antigravity-acp".into()),
         command_path: None,

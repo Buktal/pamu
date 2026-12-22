@@ -18,9 +18,9 @@ import "@/i18n";
 import type {
   CliCommandGuidance,
   CreateProviderInstanceInput,
-  ProviderDriverConfig,
-  ProviderDriverKind,
+  ProviderConfig,
   ProviderInstanceConfig,
+  ProviderKind,
 } from "@pamu/contracts";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
@@ -35,15 +35,15 @@ import {
 } from "@/features/providers/config/providerFormModel";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import {
-  ALL_DRIVER_IDS,
-  BUILTIN_DRIVER_IDS,
+  ALL_PROVIDER_IDS,
+  BUILTIN_PROVIDER_IDS,
   MAX_PROVIDER_INSTANCES,
-  PROVIDER_DRIVER_CATALOG,
-} from "@/features/providers/providerDrivers";
+  PROVIDER_UI_CATALOG,
+} from "@/features/providers/providerDescriptorUi";
 import { ProviderAuthSection } from "@/features/providers/status/ProviderAuthSection";
 import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCapabilityMatrix";
 import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
-import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { useSettingsStore } from "@/state";
@@ -65,13 +65,16 @@ function installScopedCreateInstanceTransport(): void {
             `Provider instance ceiling of ${MAX_PROVIDER_INSTANCES} reached`,
           );
         }
-        const id = input.id?.trim() || `${input.driver}-custom-${seq++}`;
-        let config: ProviderDriverConfig = input.config;
-        if (config.driver === "antigravity" && input.apiKey?.action === "set") {
+        const id = input.id?.trim() || `${input.providerKind}-custom-${seq++}`;
+        let config: ProviderConfig = input.config;
+        if (
+          config.providerKind === "antigravity" &&
+          input.apiKey?.action === "set"
+        ) {
           config = { ...config, apiKeySecretRef: `secret:${id}:apiKey` };
         }
         if (
-          config.driver === "opencode" &&
+          config.providerKind === "opencode" &&
           input.serverPassword?.action === "set"
         ) {
           config = {
@@ -81,7 +84,7 @@ function installScopedCreateInstanceTransport(): void {
         }
         const created: ProviderInstanceConfig = {
           id,
-          driver: input.driver,
+          providerKind: input.providerKind,
           displayName: input.displayName,
           accentColor: input.accentColor ?? null,
           enabled: input.enabled ?? true,
@@ -122,7 +125,7 @@ function buildInstanceState(
 ): ProviderInstanceState {
   return {
     instance,
-    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
+    meta: PROVIDER_UI_CATALOG[instance.providerKind],
     configuredPath: null,
     readiness: deriveProviderReadiness({
       status: {
@@ -139,7 +142,7 @@ function buildInstanceState(
       configuredPath: null,
       probeError: null,
     }),
-    capabilities: DEFAULT_DRIVER_CAPABILITIES[instance.driver],
+    capabilities: DEFAULT_PROVIDER_CAPABILITIES[instance.providerKind],
     capabilitiesNegotiated: false,
     isProbing: false,
     isDefault: instance.builtinDefault,
@@ -153,14 +156,14 @@ afterEach(() => {
 describe("Provider Matrix — 5 Built-in Drivers + Generic ACP & Honest Capabilities", () => {
   test("locks the converged 6-driver catalog and renders honest capabilities for every driver", () => {
     expect(MAX_PROVIDER_INSTANCES).toBe(64);
-    expect([...BUILTIN_DRIVER_IDS]).toEqual([
+    expect([...BUILTIN_PROVIDER_IDS]).toEqual([
       "claude",
       "codex",
       "antigravity",
       "opencode",
       "pi",
     ]);
-    expect([...ALL_DRIVER_IDS]).toEqual([
+    expect([...ALL_PROVIDER_IDS]).toEqual([
       "claude",
       "codex",
       "antigravity",
@@ -168,7 +171,7 @@ describe("Provider Matrix — 5 Built-in Drivers + Generic ACP & Honest Capabili
       "pi",
       "acp",
     ]);
-    const catalogIds = Object.keys(PROVIDER_DRIVER_CATALOG).sort();
+    const catalogIds = Object.keys(PROVIDER_UI_CATALOG).sort();
     expect(catalogIds).toEqual([
       "acp",
       "antigravity",
@@ -188,7 +191,7 @@ describe("Provider Matrix — 5 Built-in Drivers + Generic ACP & Honest Capabili
       expect(catalogIds).not.toContain(legacy);
     }
 
-    const drivers: ProviderDriverKind[] = [
+    const drivers: ProviderKind[] = [
       "claude",
       "codex",
       "antigravity",
@@ -196,16 +199,16 @@ describe("Provider Matrix — 5 Built-in Drivers + Generic ACP & Honest Capabili
       "pi",
       "acp",
     ];
-    for (const driver of drivers) {
+    for (const providerKind of drivers) {
       const html = renderToStaticMarkup(
         createElement(ProviderCapabilityMatrix, {
-          driver,
-          capabilities: DEFAULT_DRIVER_CAPABILITIES[driver],
+          providerKind,
+          capabilities: DEFAULT_PROVIDER_CAPABILITIES[providerKind],
           isNegotiated: false,
         }),
       );
       expect(html).toContain('data-testid="provider-capability-matrix"');
-      if (driver === "acp") {
+      if (providerKind === "acp") {
         expect(html).toContain("capability-matrix-acp-badge");
         expect(html).toContain('data-capability-state="negotiated-pending"');
       } else {
@@ -225,7 +228,7 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
     for (let slot = 6; slot <= MAX_PROVIDER_INSTANCES; slot += 1) {
       const created = await store.createProviderInstance(
         compileCreateInstanceInput({
-          driver: "acp",
+          providerKind: "acp",
           displayName: `Local ACP #${slot}`,
           accentColor: "cyan",
           homePath: "",
@@ -243,7 +246,7 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
     // 65th instance must be rejected without mutating the 64 stored instances.
     const rejected = await store.createProviderInstance(
       compileCreateInstanceInput({
-        driver: "acp",
+        providerKind: "acp",
         displayName: "Local ACP #65",
         accentColor: "rose",
         homePath: "",
@@ -261,7 +264,7 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
       createElement(AddProviderInstanceDialogBody, {
         existingInstanceCount: 64,
         draft: {
-          driver: "acp",
+          providerKind: "acp",
           displayName: "Overflow",
           accentColor: "rose",
           homePath: "",
@@ -337,7 +340,7 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
 
     const store = useSettingsStore.getState();
     const agyInst = await store.createProviderInstance({
-      driver: "antigravity",
+      providerKind: "antigravity",
       displayName: "Antigravity Secret Audit",
       accentColor: "emerald",
       enabled: true,
@@ -350,7 +353,7 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
         },
       ],
       config: {
-        driver: "antigravity",
+        providerKind: "antigravity",
         binaryPath: null,
         authMethod: "gemini-api-key",
         apiKeySecretRef: null,
@@ -363,13 +366,13 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
     });
 
     const ocInst = await store.createProviderInstance({
-      driver: "opencode",
+      providerKind: "opencode",
       displayName: "OpenCode Secret Audit",
       accentColor: "violet",
       enabled: true,
       environment: [],
       config: {
-        driver: "opencode",
+        providerKind: "opencode",
         binaryPath: null,
         serverUrl: "https://audit.internal:4096",
         serverPasswordSecretRef: null,

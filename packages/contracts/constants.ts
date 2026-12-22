@@ -3,7 +3,7 @@
 import type {
   ProviderAccentColor,
   ProviderCapabilities,
-  ProviderDriverKind,
+  ProviderKind,
 } from "./bindings";
 
 export const CURRENT_SETTINGS_VERSION = 1;
@@ -310,8 +310,8 @@ export const COMMAND_FAILURE_CODES = [
   "host_command_failed",
   "unknown_failure",
 ] as const;
-export const DEFAULT_DRIVER_ACCENT_COLOR: Readonly<
-  Record<ProviderDriverKind, ProviderAccentColor>
+export const DEFAULT_PROVIDER_ACCENT_COLOR: Readonly<
+  Record<ProviderKind, ProviderAccentColor>
 > = {
   claude: "orange",
   codex: "emerald",
@@ -320,8 +320,8 @@ export const DEFAULT_DRIVER_ACCENT_COLOR: Readonly<
   pi: "amber",
   acp: "slate",
 };
-export const DEFAULT_DRIVER_CAPABILITIES: Readonly<
-  Record<ProviderDriverKind, ProviderCapabilities>
+export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
+  Record<ProviderKind, ProviderCapabilities>
 > = {
   claude: {
     textStreaming: true,

@@ -1,11 +1,11 @@
 /**
- * Per-driver typed configuration fieldsets rendered from `driverFieldSchema.ts`.
+ * Per-provider typed configuration fieldsets rendered from `providerFieldSchema.ts`.
  * Composes `SecretField`, `AcpCommandArgsEditor`, `FormField`, and `Button` across
  * Claude/Codex isolated homes, OpenCode URL/Basic Auth password, Pi launchArgs,
  * and Generic ACP literal commandArgs + authMethodId.
  */
 
-import type { ProviderDriverKind } from "@pamu/contracts";
+import type { ProviderKind } from "@pamu/contracts";
 import { cn } from "cn";
 import { FolderOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -20,14 +20,14 @@ import {
 import { Input } from "@/components/ui/input";
 import { AcpCommandArgsEditor } from "./AcpCommandArgsEditor";
 import {
-  type DriverFieldDescriptor,
-  getDriverEditConfigFields,
+  getProviderEditConfigFields,
+  type ProviderFieldDescriptor,
   type ProviderInstanceFormDraft,
-} from "./driverFieldSchema";
+} from "./providerFieldSchema";
 import { SecretField } from "./SecretField";
 
-export interface ProviderDriverFieldsProps {
-  driver: ProviderDriverKind;
+export interface ProviderConfigFieldsProps {
+  providerKind: ProviderKind;
   draft: ProviderInstanceFormDraft;
   hostActionsAvailable: boolean;
   saving: boolean;
@@ -41,7 +41,7 @@ export interface ProviderDriverFieldsProps {
 // Reads a string-valued edit config field from ProviderInstanceFormDraft by schema ID.
 function readDraftTextValue(
   draft: ProviderInstanceFormDraft,
-  fieldId: DriverFieldDescriptor["id"],
+  fieldId: ProviderFieldDescriptor["id"],
 ): string {
   switch (fieldId) {
     case "homePath":
@@ -61,7 +61,7 @@ function readDraftTextValue(
 
 // Returns a pure draft updater for a single string-valued edit config field.
 function updateDraftTextValue(
-  fieldId: DriverFieldDescriptor["id"],
+  fieldId: ProviderFieldDescriptor["id"],
   value: string,
 ): (prev: ProviderInstanceFormDraft) => ProviderInstanceFormDraft {
   return (prev) => {
@@ -82,18 +82,18 @@ function updateDraftTextValue(
   };
 }
 
-// Renders schema-declared driver-specific configuration fields for the active ProviderDriverKind.
-export function ProviderDriverFields({
-  driver,
+// Renders schema-declared provider-specific configuration fields for the active ProviderKind.
+export function ProviderConfigFields({
+  providerKind,
   draft,
   hostActionsAvailable,
   saving,
   urlInvalid,
   onDraftChange,
   onBrowseDirectory,
-}: ProviderDriverFieldsProps) {
+}: ProviderConfigFieldsProps) {
   const { t } = useTranslation();
-  const fields = getDriverEditConfigFields(driver);
+  const fields = getProviderEditConfigFields(providerKind);
 
   if (fields.length === 0) {
     return null;

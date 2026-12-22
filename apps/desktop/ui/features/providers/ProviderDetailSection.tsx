@@ -25,7 +25,7 @@ import {
   PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
   resolveAccentDotClass,
-} from "./providerDrivers";
+} from "./providerDescriptorUi";
 import {
   AcpAuthMethodsPanel,
   shouldShowAcpAuthPanel,
@@ -75,13 +75,13 @@ export function ProviderDetailSection({
   });
 
   const guidance = useProviderCliGuidance({
-    driver: active.instance.driver,
+    providerKind: active.instance.providerKind,
     installed: active.readiness.cliAvailable,
   });
 
   const agyAuth = useAntigravityAuth({
     instanceId: active.instance.id,
-    enabled: active.instance.driver === "antigravity",
+    enabled: active.instance.providerKind === "antigravity",
     onAuthChanged: (id) => {
       void onRecheck(id);
     },
@@ -102,7 +102,7 @@ export function ProviderDetailSection({
                 "size-2.5 shrink-0 rounded-full",
                 resolveAccentDotClass(
                   form.draft.accentColor,
-                  active.instance.driver,
+                  active.instance.providerKind,
                 ),
               )}
             />
@@ -220,7 +220,7 @@ export function ProviderDetailSection({
         loadingGuidance={guidance.loading}
         terminalRoot={terminalRoot}
         onRecheck={() => void onRecheck(active.instance.id)}
-        onOpenDocs={() => void onOpenDocs(active.instance.driver)}
+        onOpenDocs={() => void onOpenDocs(active.instance.providerKind)}
       />
 
       {/* 2. Authentication & Antigravity Login (+ 3-way ACP Standard Auth for all ACP instances) */}
@@ -282,7 +282,7 @@ export function ProviderDetailSection({
       />
 
       {/* 4. Honest Capability Matrix */}
-      {active.instance.driver === "pi" && (
+      {active.instance.providerKind === "pi" && (
         <StatusAlert
           tone="neutral"
           density="compact"
@@ -293,7 +293,7 @@ export function ProviderDetailSection({
         />
       )}
       <ProviderCapabilityMatrix
-        driver={active.instance.driver}
+        providerKind={active.instance.providerKind}
         capabilities={active.capabilities}
         isNegotiated={active.capabilitiesNegotiated}
       />

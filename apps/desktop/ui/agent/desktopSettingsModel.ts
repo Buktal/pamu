@@ -7,106 +7,46 @@
 import {
   CURRENT_SETTINGS_VERSION,
   DEFAULT_CODE_FONT_SIZE,
-  DEFAULT_DRIVER_ACCENT_COLOR,
   DEFAULT_UI_FONT_SIZE,
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
   type DesktopSettingsPatch,
   MAX_PREVIOUS_WORKTREE_DIRS,
-  type ProviderDriverConfig,
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { uniq } from "es-toolkit";
+import {
+  BUILTIN_PROVIDER_IDS,
+  createDefaultProviderConfig,
+  DEFAULT_PROVIDER_ACCENT_COLOR,
+  getInstanceExecutablePath,
+  PROVIDER_DISPLAY_NAMES,
+} from "@/lib/providerDescriptors";
 
-// Constructs a default built-in provider instance record with shared base defaults.
-function makeBuiltinInstance(
-  id: string,
-  driver: ProviderInstanceConfig["driver"],
-  displayName: string,
-  accentColor: ProviderInstanceConfig["accentColor"],
-  config: ProviderDriverConfig,
-): ProviderInstanceConfig {
-  return {
-    id,
-    driver,
-    displayName,
-    accentColor,
-    enabled: true,
-    builtinDefault: true,
-    environment: [],
-    config,
-    lastPermissionMode: null,
-    lastModelId: null,
-    lastReasoningEffort: null,
-  };
-}
+export { getInstanceExecutablePath };
 
-// Builds the 5 default built-in provider instances mirroring core/provider-api::default_builtin_instances (never seeds `acp`).
+// Builds the 5 default built-in provider instances from `providerDescriptors.ts` mirroring core/provider-api::default_builtin_instances.
 export function createDefaultBuiltinInstances(): Record<
   string,
   ProviderInstanceConfig
 > {
-  return {
-    claude: makeBuiltinInstance(
-      "claude",
-      "claude",
-      "Claude Code",
-      DEFAULT_DRIVER_ACCENT_COLOR.claude,
-      {
-        driver: "claude",
-        binaryPath: null,
-        homePath: null,
-        customModels: [],
-      },
-    ),
-    codex: makeBuiltinInstance(
-      "codex",
-      "codex",
-      "Codex",
-      DEFAULT_DRIVER_ACCENT_COLOR.codex,
-      {
-        driver: "codex",
-        binaryPath: null,
-        homePath: null,
-        shadowHomePath: null,
-        customModels: [],
-      },
-    ),
-    antigravity: makeBuiltinInstance(
-      "antigravity",
-      "antigravity",
-      "Google Antigravity",
-      DEFAULT_DRIVER_ACCENT_COLOR.antigravity,
-      {
-        driver: "antigravity",
-        binaryPath: null,
-        authMethod: "oauth-personal",
-        apiKeySecretRef: null,
-        gcpProject: null,
-        gcpLocation: null,
-        customModels: [],
-      },
-    ),
-    opencode: makeBuiltinInstance(
-      "opencode",
-      "opencode",
-      "OpenCode",
-      DEFAULT_DRIVER_ACCENT_COLOR.opencode,
-      {
-        driver: "opencode",
-        binaryPath: null,
-        serverUrl: null,
-        serverPasswordSecretRef: null,
-        customModels: [],
-      },
-    ),
-    pi: makeBuiltinInstance("pi", "pi", "Pi", DEFAULT_DRIVER_ACCENT_COLOR.pi, {
-      driver: "pi",
-      binaryPath: null,
-      launchArgs: null,
-      customModels: [],
-    }),
-  };
+  const instances: Record<string, ProviderInstanceConfig> = {};
+  for (const id of BUILTIN_PROVIDER_IDS) {
+    instances[id] = {
+      id,
+      providerKind: id,
+      displayName: PROVIDER_DISPLAY_NAMES[id],
+      accentColor: DEFAULT_PROVIDER_ACCENT_COLOR[id],
+      enabled: true,
+      builtinDefault: true,
+      environment: [],
+      config: createDefaultProviderConfig(id),
+      lastPermissionMode: null,
+      lastModelId: null,
+      lastReasoningEffort: null,
+    };
+  }
+  return instances;
 }
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
@@ -134,17 +74,6 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   },
   disabledUserSkills: [],
 };
-
-// Extracts the configured executable or command path from a typed driver config block.
-export function getInstanceExecutablePath(
-  instance: ProviderInstanceConfig | undefined,
-): string | null {
-  if (!instance) return null;
-  if (instance.config.driver === "acp") {
-    return instance.config.commandPath;
-  }
-  return instance.config.binaryPath;
-}
 
 // Trims whitespace and one outer pair of matching quotes from a user-entered path.
 export function normalizePathInput(raw: string): string | null {

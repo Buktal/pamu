@@ -12,7 +12,7 @@ use std::{
 use pamu_adapter_pi::PiAdapter;
 use pamu_agent_runtime::{AgentRuntime, model::CreateThread};
 use pamu_provider_api::{
-    PermissionMode, PiInstanceConfig, ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec,
+    PermissionMode, PiInstanceConfig, ProviderAdapter, ProviderConfig, ProviderLaunchSpec,
     ProviderStatus, ResolvedProviderLaunch, ResolvedRuntimeContext, TurnStatus,
 };
 use pamu_runtime_testing::{crash_scenarios, protocol_round_trip, reopen_runtime, send_complete};
@@ -38,7 +38,7 @@ fn pi_settings(
             instance_id: Some("pi-test".into()),
             executable_path: None,
             server_url: None,
-            driver_config: Some(ProviderDriverConfig::Pi(PiInstanceConfig {
+            provider_config: Some(ProviderConfig::Pi(PiInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 launch_args: launch_args.map(str::to_string),
                 custom_models,

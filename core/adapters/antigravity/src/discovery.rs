@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::{paths as platform_paths, process};
-use pamu_provider_api::{ProviderDriverConfig, ProviderLaunchSpec, ProviderUnavailableKind};
+use pamu_provider_api::{ProviderConfig, ProviderLaunchSpec, ProviderUnavailableKind};
 
 use pamu_adapter_acp::flavor::resolve_acp_entry;
 
 /// Extracts the configured Antigravity binary path override from typed config or `executable_path`.
 pub fn configured_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => cfg
+    match &spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => cfg
             .binary_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),

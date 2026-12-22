@@ -13,7 +13,7 @@ use pamu_adapter_support::stdio::SkippingLineReader;
 use pamu_platform::process::{self, ManagedChild};
 pub use pamu_provider_api::AntigravityAuthEvent;
 use pamu_provider_api::{
-    AntigravityAuthMethod, ProviderAuthStatus, ProviderDriverConfig, ResolvedProviderLaunch,
+    AntigravityAuthMethod, ProviderAuthStatus, ProviderConfig, ResolvedProviderLaunch,
     redaction::redact_secrets_with_values,
 };
 use serde_json::Value;
@@ -101,8 +101,8 @@ pub fn inspect_auth_status(
     launch: &ResolvedProviderLaunch,
     profile_dir: &Path,
 ) -> ProviderAuthStatus {
-    let (auth_method, gcp_project, gcp_location) = match &launch.spec.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => (
+    let (auth_method, gcp_project, gcp_location) = match &launch.spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => (
             cfg.auth_method,
             cfg.gcp_project
                 .as_deref()
@@ -276,8 +276,8 @@ impl AntigravityAuthController {
             AntigravityAuthMethod::OauthPersonal => {}
             AntigravityAuthMethod::OauthBusiness => {
                 let has_gcp = matches!(
-                    &launch.spec.driver_config,
-                    Some(ProviderDriverConfig::Antigravity(cfg))
+                    &launch.spec.provider_config,
+                    Some(ProviderConfig::Antigravity(cfg))
                         if cfg.gcp_project.as_deref().is_some_and(|s| !s.trim().is_empty())
                         && cfg.gcp_location.as_deref().is_some_and(|s| !s.trim().is_empty())
                 );

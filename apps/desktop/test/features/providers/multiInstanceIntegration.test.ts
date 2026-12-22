@@ -22,10 +22,10 @@ import { createDefaultBuiltinInstances } from "@/agent/shell";
 import { OnboardingView } from "@/features/providers/OnboardingView";
 import {
   buildInstanceProviderSettings,
-  createDefaultDriverConfig,
+  createDefaultProviderConfig,
   resolveInstanceSwitcherLabel,
-} from "@/features/providers/providerDrivers";
-import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
+} from "@/features/providers/providerDescriptorUi";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { ComposerToolbar } from "@/features/threads/composer/ComposerToolbar";
 import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
@@ -97,7 +97,7 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
               defaults,
               inst.displayName,
             ).label,
-            provider: inst.driver,
+            provider: inst.providerKind,
           })),
           onSelectInstance: () => {},
         },
@@ -109,13 +109,13 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     // Add a second Claude instance with custom displayName + violet accent color
     const claudeWork: ProviderInstanceConfig = {
       id: "claude-work",
-      driver: "claude",
+      providerKind: "claude",
       displayName: "Claude Work",
       accentColor: "violet",
       enabled: true,
       builtinDefault: false,
       environment: [],
-      config: createDefaultDriverConfig("claude"),
+      config: createDefaultProviderConfig("claude"),
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
@@ -151,7 +151,7 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
               multiPool,
               inst.displayName,
             ).label,
-            provider: inst.driver,
+            provider: inst.providerKind,
             dotClass:
               inst.id === "claude-work"
                 ? "bg-provider-accent-violet"
@@ -169,14 +169,14 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     resetAppStateForTests();
     const workClaude: ProviderInstanceConfig = {
       id: "claude-work",
-      driver: "claude",
+      providerKind: "claude",
       displayName: "Claude Work",
       accentColor: "blue",
       enabled: true,
       builtinDefault: false,
       environment: [],
       config: {
-        driver: "claude",
+        providerKind: "claude",
         binaryPath: null,
         homePath: "/home/dev/.claude-work",
         customModels: [],
@@ -259,13 +259,13 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
   test("ComposerToolbar enforces instance modelCatalog capability and ThreadComposerArea renders deleted-instance read-only notice", () => {
     const acpSettings = buildInstanceProviderSettings({
       id: "acp-custom",
-      driver: "acp",
+      providerKind: "acp",
       displayName: "Local ACP",
       accentColor: "cyan",
       enabled: true,
       builtinDefault: false,
       environment: [],
-      config: createDefaultDriverConfig("acp"),
+      config: createDefaultProviderConfig("acp"),
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
@@ -275,7 +275,7 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     const disabledToolbarHtml = renderToStaticMarkup(
       createElement(ComposerToolbar, {
         providerSettings: acpSettings,
-        providerCapabilities: DEFAULT_DRIVER_CAPABILITIES.acp,
+        providerCapabilities: DEFAULT_PROVIDER_CAPABILITIES.acp,
         providerLabel: "Local ACP",
         workspacePath: "/repo/app",
         workspaceAvailable: true,

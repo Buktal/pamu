@@ -21,7 +21,7 @@ use pamu_agent_runtime::{
     AgentRuntime,
     diagnostics::{self, stage},
 };
-use pamu_provider_api::{ProviderDriverKind, ProviderLaunchSpec};
+use pamu_provider_api::{ProviderKind, ProviderLaunchSpec};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::sync::Notify;
@@ -78,12 +78,12 @@ fn collect_codex_targets(settings: &SettingsStore) -> Vec<(String, PathBuf)> {
         current
             .provider_instances
             .values()
-            .filter(|inst| inst.enabled && inst.driver == ProviderDriverKind::Codex)
+            .filter(|inst| inst.enabled && inst.provider_kind == ProviderKind::Codex)
             .filter_map(|inst| {
                 let launch_spec = ProviderLaunchSpec {
                     provider: "codex".into(),
                     instance_id: Some(inst.id.clone()),
-                    driver_config: Some(inst.config.clone()),
+                    provider_config: Some(inst.config.clone()),
                     ..ProviderLaunchSpec::default()
                 };
                 let env_pairs: Vec<(String, String)> = inst
@@ -209,7 +209,7 @@ async fn run_codex_auth_watch_loop(
                     runtime.invalidate_provider_catalog(Some(&instance_id)).await;
                     let _ = ProviderAuthChangedPushEvent(ProviderAuthChangedPayload {
                         instance_id,
-                        driver: "codex".into(),
+                        provider_kind: "codex".into(),
                     })
                     .emit_to(&app, MAIN_WINDOW);
                 }

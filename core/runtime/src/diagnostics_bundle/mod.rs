@@ -564,7 +564,7 @@ fn redact_provider_snapshot(
 
     DiagnosticProviderSnapshot {
         id: provider.id.clone(),
-        driver: provider.driver.clone(),
+        provider_kind: provider.provider_kind.clone(),
         display_name: redactor.redact_text(&provider.display_name, counters),
         enabled: provider.enabled,
         builtin_default: provider.builtin_default,

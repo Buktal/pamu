@@ -16,7 +16,7 @@ use tokio::time::timeout;
 
 use pamu_adapter_support::models::merge_custom_models;
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ProviderLaunchSpec,
+    ModelInfo, ProviderCatalog, ProviderConfig, ProviderError, ProviderLaunchSpec,
     ResolvedProviderLaunch, SlashCommandInfo, SlashCommandSource,
 };
 
@@ -188,8 +188,8 @@ pub fn extract_slash_commands(update: &AvailableCommandsUpdate) -> Vec<SlashComm
 
 /// Extracts the trimmed non-empty `authMethodId` configured on a generic ACP instance, if any.
 pub(crate) fn configured_acp_auth_method_id(spec: &ProviderLaunchSpec) -> Option<String> {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Acp(cfg)) => cfg
+    match &spec.provider_config {
+        Some(ProviderConfig::Acp(cfg)) => cfg
             .auth_method_id
             .as_deref()
             .map(str::trim)
@@ -219,8 +219,8 @@ pub(crate) async fn authenticate_if_configured(
 
 /// Extracts user-configured generic ACP `custom_models` from `spec`.
 pub(crate) fn acp_custom_models(spec: &ProviderLaunchSpec) -> &[String] {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Acp(cfg)) => &cfg.custom_models,
+    match &spec.provider_config {
+        Some(ProviderConfig::Acp(cfg)) => &cfg.custom_models,
         _ => &[],
     }
 }

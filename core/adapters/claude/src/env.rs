@@ -8,7 +8,7 @@ use std::{
 };
 
 use pamu_platform::process;
-use pamu_provider_api::{ProviderDriverConfig, ResolvedProviderLaunch};
+use pamu_provider_api::{ProviderConfig, ResolvedProviderLaunch};
 
 /// Host Claude Code and Electron session variables stripped before spawning any Claude child process.
 pub(crate) const SCRUBBED_CLAUDE_ENV_VARS: &[&str] = &[
@@ -29,8 +29,8 @@ pub(crate) const SCRUBBED_CLAUDE_ENV_VARS: &[&str] = &[
 
 /// Returns the configured Claude CLI binary path override from typed config or fallback `executable_path`.
 pub(crate) fn configured_binary_path(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
-    match &launch.spec.driver_config {
-        Some(ProviderDriverConfig::Claude(cfg)) => cfg
+    match &launch.spec.provider_config {
+        Some(ProviderConfig::Claude(cfg)) => cfg
             .binary_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
@@ -41,8 +41,8 @@ pub(crate) fn configured_binary_path(launch: &ResolvedProviderLaunch) -> Option<
 
 /// Returns the configured per-instance `home_path` mapped to `CLAUDE_CONFIG_DIR`, if any.
 pub(crate) fn configured_home_path(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
-    match &launch.spec.driver_config {
-        Some(ProviderDriverConfig::Claude(cfg)) => cfg
+    match &launch.spec.provider_config {
+        Some(ProviderConfig::Claude(cfg)) => cfg
             .home_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
@@ -83,8 +83,8 @@ pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
 
 /// Returns custom model IDs configured on this Claude instance, if any.
 pub(crate) fn custom_models(launch: &ResolvedProviderLaunch) -> &[String] {
-    match &launch.spec.driver_config {
-        Some(ProviderDriverConfig::Claude(cfg)) => &cfg.custom_models,
+    match &launch.spec.provider_config {
+        Some(ProviderConfig::Claude(cfg)) => &cfg.custom_models,
         _ => &[],
     }
 }

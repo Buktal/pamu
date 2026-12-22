@@ -85,26 +85,26 @@ fn resolved_provider_launch_never_exposes_runtime_secrets_in_debug_or_spec() {
 /// Verifies config fingerprint changes when driver config or secretRef changes.
 #[test]
 fn config_fingerprint_distinguishes_distinct_configs() {
-    let cfg1 = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    let cfg1 = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: None,
         home_path: Some("/home/personal/.claude".into()),
         custom_models: vec![],
     });
-    let cfg2 = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    let cfg2 = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: None,
         home_path: Some("/home/work/.claude".into()),
         custom_models: vec![],
     });
-    let fp1 = compute_config_fingerprint(ProviderDriverKind::Claude, &cfg1, &[]);
-    let fp2 = compute_config_fingerprint(ProviderDriverKind::Claude, &cfg2, &[]);
+    let fp1 = compute_config_fingerprint(ProviderKind::Claude, &cfg1, &[]);
+    let fp2 = compute_config_fingerprint(ProviderKind::Claude, &cfg2, &[]);
     assert_ne!(fp1, fp2);
 }
 
-/// Verifies every driver in `ALL_DRIVER_KINDS` has a deterministic accent color and baseline capabilities.
+/// Verifies every driver in `ALL_PROVIDER_KINDS` has a deterministic accent color and baseline capabilities.
 #[test]
 fn driver_baseline_capabilities_and_accents_cover_all_six_drivers() {
-    assert_eq!(ALL_DRIVER_KINDS.len(), 6);
-    for &driver in ALL_DRIVER_KINDS {
+    assert_eq!(ALL_PROVIDER_KINDS.len(), 6);
+    for &driver in ALL_PROVIDER_KINDS {
         let caps = driver.baseline_capabilities();
         assert!(caps.text_streaming, "{driver:?} must stream text");
         assert!(caps.interrupt, "{driver:?} must support interrupt");
@@ -113,23 +113,15 @@ fn driver_baseline_capabilities_and_accents_cover_all_six_drivers() {
     }
 
     assert_eq!(
-        ProviderDriverKind::Pi.default_accent_color(),
+        ProviderKind::Pi.default_accent_color(),
         ProviderAccentColor::Amber
     );
     assert!(
-        ProviderDriverKind::OpenCode
+        ProviderKind::OpenCode
             .baseline_capabilities()
             .subagent_cancel
     );
-    assert!(
-        ProviderDriverKind::Antigravity
-            .baseline_capabilities()
-            .question
-    );
-    assert!(ProviderDriverKind::Acp.baseline_capabilities().question);
-    assert!(
-        !ProviderDriverKind::Pi
-            .baseline_capabilities()
-            .subagent_cancel
-    );
+    assert!(ProviderKind::Antigravity.baseline_capabilities().question);
+    assert!(ProviderKind::Acp.baseline_capabilities().question);
+    assert!(!ProviderKind::Pi.baseline_capabilities().subagent_cancel);
 }

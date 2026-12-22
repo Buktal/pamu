@@ -499,9 +499,9 @@ pub(in crate::runtime) fn effective_config_fingerprint(
     launch.runtime.config_fingerprint.clone().or_else(|| {
         launch
             .spec
-            .driver_config
+            .provider_config
             .as_ref()
-            .map(|cfg| compute_config_fingerprint(cfg.driver(), cfg, &[]))
+            .map(|cfg| compute_config_fingerprint(cfg.provider_kind(), cfg, &[]))
     })
 }
 
@@ -542,9 +542,9 @@ fn provider_instance_key_from_spec(
         .map(|url| url.trim().trim_end_matches('/').to_ascii_lowercase())
         .unwrap_or_default();
     let computed = fingerprint_override.is_none().then(|| {
-        spec.driver_config
+        spec.provider_config
             .as_ref()
-            .map(|cfg| compute_config_fingerprint(cfg.driver(), cfg, &[]))
+            .map(|cfg| compute_config_fingerprint(cfg.provider_kind(), cfg, &[]))
             .unwrap_or_default()
     });
     let fingerprint = fingerprint_override.or(computed.as_deref()).unwrap_or("");

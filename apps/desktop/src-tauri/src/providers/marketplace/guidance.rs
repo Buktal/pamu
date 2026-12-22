@@ -2,8 +2,8 @@
 //! and validated official ACP Registry entries (ADR 0001). Never spawns background installers.
 
 use pamu_agent_runtime::host_contracts::{
-    AcpRegistryEntry, BuiltinDriver, CliCommandGuidance, CliGuidanceAction, CliGuidanceChannelKind,
-    CliGuidanceTemplateKind,
+    AcpRegistryEntry, BuiltinProvider, CliCommandGuidance, CliGuidanceAction,
+    CliGuidanceChannelKind, CliGuidanceTemplateKind,
 };
 use pamu_provider_api::AcpDistributionKind;
 
@@ -35,39 +35,39 @@ impl TargetPlatform {
 }
 
 /// Single source of truth for official provider documentation URLs shared by shell links and marketplace.
-pub(crate) const fn builtin_provider_docs_url(driver: BuiltinDriver) -> &'static str {
+pub(crate) const fn builtin_provider_docs_url(driver: BuiltinProvider) -> &'static str {
     match driver {
-        BuiltinDriver::Claude => "https://docs.anthropic.com/en/docs/claude-code/overview",
-        BuiltinDriver::Codex => "https://developers.openai.com/codex/cli",
-        BuiltinDriver::Antigravity => "https://antigravity.google/docs/cli/acp",
-        BuiltinDriver::OpenCode => "https://opencode.ai/docs",
-        BuiltinDriver::Pi => "https://github.com/badlogic/pi-mono",
+        BuiltinProvider::Claude => "https://docs.anthropic.com/en/docs/claude-code/overview",
+        BuiltinProvider::Codex => "https://developers.openai.com/codex/cli",
+        BuiltinProvider::Antigravity => "https://antigravity.google/docs/cli/acp",
+        BuiltinProvider::OpenCode => "https://opencode.ai/docs",
+        BuiltinProvider::Pi => "https://github.com/badlogic/pi-mono",
     }
 }
 
 /// Resolves the allowlisted official documentation URL for a provider identifier, or `None` if unknown.
 pub(crate) fn allowlisted_provider_docs_url(provider_id: &str) -> Option<&'static str> {
-    BuiltinDriver::parse(provider_id)
+    BuiltinProvider::parse(provider_id)
         .ok()
         .map(builtin_provider_docs_url)
 }
 
 /// Returns the static English metadata description and official documentation URL for each built-in provider.
-pub fn builtin_marketplace_metadata(driver: BuiltinDriver) -> (&'static str, &'static str) {
+pub fn builtin_marketplace_metadata(driver: BuiltinProvider) -> (&'static str, &'static str) {
     let description = match driver {
-        BuiltinDriver::Claude => {
+        BuiltinProvider::Claude => {
             "Anthropic official coding agent CLI with native SDK bridge and full session operations."
         }
-        BuiltinDriver::Codex => {
+        BuiltinProvider::Codex => {
             "OpenAI official coding agent CLI with app-server protocol, isolated profiles, and context injection."
         }
-        BuiltinDriver::Antigravity => {
+        BuiltinProvider::Antigravity => {
             "Google Antigravity dedicated ACP integration with isolated accounts and in-app authentication."
         }
-        BuiltinDriver::OpenCode => {
+        BuiltinProvider::OpenCode => {
             "OpenCode 2.x native HTTP/SSE integration supporting managed local and remote servers."
         }
-        BuiltinDriver::Pi => {
+        BuiltinProvider::Pi => {
             "Pi coding agent RPC integration with built-in permission approval and native session resume."
         }
     };
@@ -76,57 +76,57 @@ pub fn builtin_marketplace_metadata(driver: BuiltinDriver) -> (&'static str, &'s
 
 /// Builds read-only official-channel command guidance for one of the 5 built-in providers.
 pub fn build_builtin_guidance(
-    driver: BuiltinDriver,
+    driver: BuiltinProvider,
     action: CliGuidanceAction,
     platform: TargetPlatform,
 ) -> CliCommandGuidance {
     let (_, docs_url) = builtin_marketplace_metadata(driver);
     let (channel_kind, template_kind, prerequisite_tool, command) = match (driver, action, platform)
     {
-        (BuiltinDriver::Claude, CliGuidanceAction::Install, TargetPlatform::Windows) => (
+        (BuiltinProvider::Claude, CliGuidanceAction::Install, TargetPlatform::Windows) => (
             CliGuidanceChannelKind::OfficialPowerShell,
             CliGuidanceTemplateKind::ClaudeInstallPowerShell,
             None,
             Some("irm https://claude.ai/install.ps1 | iex".into()),
         ),
-        (BuiltinDriver::Claude, CliGuidanceAction::Install, _) => (
+        (BuiltinProvider::Claude, CliGuidanceAction::Install, _) => (
             CliGuidanceChannelKind::OfficialShell,
             CliGuidanceTemplateKind::ClaudeInstallShell,
             None,
             Some("curl -fsSL https://claude.ai/install.sh | bash".into()),
         ),
-        (BuiltinDriver::Claude, CliGuidanceAction::Upgrade, _) => (
+        (BuiltinProvider::Claude, CliGuidanceAction::Upgrade, _) => (
             CliGuidanceChannelKind::CliSelfUpdate,
             CliGuidanceTemplateKind::ClaudeUpgrade,
             None,
             Some("claude update".into()),
         ),
-        (BuiltinDriver::Claude, CliGuidanceAction::Uninstall, _) => (
+        (BuiltinProvider::Claude, CliGuidanceAction::Uninstall, _) => (
             CliGuidanceChannelKind::OfficialDocs,
             CliGuidanceTemplateKind::ClaudeUninstall,
             Some("npm".into()),
             Some("npm uninstall -g @anthropic-ai/claude-code".into()),
         ),
-        (BuiltinDriver::Codex, CliGuidanceAction::Install, _) => (
+        (BuiltinProvider::Codex, CliGuidanceAction::Install, _) => (
             CliGuidanceChannelKind::NpmGlobal,
             CliGuidanceTemplateKind::CodexInstall,
             Some("npm".into()),
             Some("npm install -g @openai/codex".into()),
         ),
-        (BuiltinDriver::Codex, CliGuidanceAction::Upgrade, _) => (
+        (BuiltinProvider::Codex, CliGuidanceAction::Upgrade, _) => (
             CliGuidanceChannelKind::NpmGlobal,
             CliGuidanceTemplateKind::CodexUpgrade,
             Some("npm".into()),
             Some("npm install -g @openai/codex@latest".into()),
         ),
-        (BuiltinDriver::Codex, CliGuidanceAction::Uninstall, _) => (
+        (BuiltinProvider::Codex, CliGuidanceAction::Uninstall, _) => (
             CliGuidanceChannelKind::NpmGlobal,
             CliGuidanceTemplateKind::CodexUninstall,
             Some("npm".into()),
             Some("npm uninstall -g @openai/codex".into()),
         ),
         (
-            BuiltinDriver::Antigravity,
+            BuiltinProvider::Antigravity,
             CliGuidanceAction::Install | CliGuidanceAction::Upgrade,
             TargetPlatform::Windows,
         ) => (
@@ -136,7 +136,7 @@ pub fn build_builtin_guidance(
             Some("irm https://antigravity.google/cli/install.ps1 | iex".into()),
         ),
         (
-            BuiltinDriver::Antigravity,
+            BuiltinProvider::Antigravity,
             CliGuidanceAction::Install | CliGuidanceAction::Upgrade,
             _,
         ) => (
@@ -145,13 +145,13 @@ pub fn build_builtin_guidance(
             None,
             Some("curl -fsSL https://antigravity.google/cli/install.sh | bash".into()),
         ),
-        (BuiltinDriver::Antigravity, CliGuidanceAction::Uninstall, _) => (
+        (BuiltinProvider::Antigravity, CliGuidanceAction::Uninstall, _) => (
             CliGuidanceChannelKind::OfficialDocs,
             CliGuidanceTemplateKind::AntigravityUninstall,
             None,
             None,
         ),
-        (BuiltinDriver::OpenCode | BuiltinDriver::Pi, _, _) => {
+        (BuiltinProvider::OpenCode | BuiltinProvider::Pi, _, _) => {
             return build_opencode_pi_guidance(driver, action, platform, docs_url);
         }
     };
@@ -170,50 +170,50 @@ pub fn build_builtin_guidance(
 
 /// Builds read-only official-channel command guidance for OpenCode 2.x and Pi drivers.
 fn build_opencode_pi_guidance(
-    driver: BuiltinDriver,
+    driver: BuiltinProvider,
     action: CliGuidanceAction,
     platform: TargetPlatform,
     docs_url: &str,
 ) -> CliCommandGuidance {
     let (channel_kind, template_kind, prerequisite_tool, command) = match (driver, action, platform)
     {
-        (BuiltinDriver::OpenCode, CliGuidanceAction::Install, TargetPlatform::Windows) => (
+        (BuiltinProvider::OpenCode, CliGuidanceAction::Install, TargetPlatform::Windows) => (
             CliGuidanceChannelKind::OfficialPowerShell,
             CliGuidanceTemplateKind::OpenCodeInstallPowerShell,
             None,
             Some("irm https://opencode.ai/install.ps1 | iex".into()),
         ),
-        (BuiltinDriver::OpenCode, CliGuidanceAction::Install, _) => (
+        (BuiltinProvider::OpenCode, CliGuidanceAction::Install, _) => (
             CliGuidanceChannelKind::OfficialShell,
             CliGuidanceTemplateKind::OpenCodeInstallShell,
             None,
             Some("curl -fsSL https://opencode.ai/install | bash".into()),
         ),
-        (BuiltinDriver::OpenCode, CliGuidanceAction::Upgrade, _) => (
+        (BuiltinProvider::OpenCode, CliGuidanceAction::Upgrade, _) => (
             CliGuidanceChannelKind::OpenCodeCli,
             CliGuidanceTemplateKind::OpenCodeUpgrade,
             None,
             Some("opencode upgrade".into()),
         ),
-        (BuiltinDriver::OpenCode, CliGuidanceAction::Uninstall, _) => (
+        (BuiltinProvider::OpenCode, CliGuidanceAction::Uninstall, _) => (
             CliGuidanceChannelKind::NpmGlobal,
             CliGuidanceTemplateKind::OpenCodeUninstall,
             Some("npm".into()),
             Some("npm uninstall -g opencode-ai".into()),
         ),
-        (BuiltinDriver::Pi, CliGuidanceAction::Install, _) => (
+        (BuiltinProvider::Pi, CliGuidanceAction::Install, _) => (
             CliGuidanceChannelKind::NpmGlobal,
             CliGuidanceTemplateKind::PiInstall,
             Some("npm".into()),
             Some("npm install -g @earendil-works/pi-coding-agent".into()),
         ),
-        (BuiltinDriver::Pi, CliGuidanceAction::Upgrade, _) => (
+        (BuiltinProvider::Pi, CliGuidanceAction::Upgrade, _) => (
             CliGuidanceChannelKind::NpmGlobal,
             CliGuidanceTemplateKind::PiUpgrade,
             Some("npm".into()),
             Some("npm install -g @earendil-works/pi-coding-agent@latest".into()),
         ),
-        (BuiltinDriver::Pi, CliGuidanceAction::Uninstall, _) => (
+        (BuiltinProvider::Pi, CliGuidanceAction::Uninstall, _) => (
             CliGuidanceChannelKind::NpmGlobal,
             CliGuidanceTemplateKind::PiUninstall,
             Some("npm".into()),

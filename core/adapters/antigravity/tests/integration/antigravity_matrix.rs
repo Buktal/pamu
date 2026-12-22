@@ -26,7 +26,7 @@ use pamu_provider_api::{
     ExternalMcpRemoteTransportConfig, ExternalMcpResolveError, ExternalMcpResolver,
     ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpRemoteTransport,
     HydratedExternalMcpTransport, Interaction, InteractionReply, InteractionRequest,
-    PermissionMode, ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec, QuestionAnswer,
+    PermissionMode, ProviderAdapter, ProviderConfig, ProviderLaunchSpec, QuestionAnswer,
     ResolvedExternalMcpServer, ResolvedProviderInstance, ResolvedProviderLaunch,
     ResolvedRuntimeContext, ToolCallStatus, TurnAttachmentDelivery, TurnAttachmentMeta,
     TurnAttachmentSource, TurnInput, TurnStatus,
@@ -57,13 +57,11 @@ fn make_antigravity_instance(
         spec: ProviderLaunchSpec {
             provider: "antigravity".into(),
             instance_id: Some(instance_id.into()),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    binary_path: Some(exe.to_string_lossy().into_owned()),
-                    auth_method: AntigravityAuthMethod::GeminiApiKey,
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::GeminiApiKey,
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         },
         runtime: ResolvedRuntimeContext {

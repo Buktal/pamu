@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use pamu_provider_api::{AcpDistributionKind, ProviderAuthStatus, ProviderDriverKind};
+use pamu_provider_api::{AcpDistributionKind, ProviderAuthStatus, ProviderKind};
 use serde::{Deserialize, Serialize};
 
 /// Official ACP Registry JSON endpoint consumed by the Agent Marketplace.
@@ -35,10 +35,10 @@ pub const MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS: u64 = 10_000;
 /// Maximum concurrent local/remote probes executed while refreshing marketplace state.
 pub const MARKETPLACE_PROBE_MAX_CONCURRENCY: usize = 6;
 
-/// Built-in first-class provider drivers with official-channel CLI discovery and command guidance.
+/// Built-in first-class providers with official-channel CLI discovery and command guidance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
-#[serde(rename = "BuiltinProviderDriver", rename_all = "lowercase")]
-pub enum BuiltinDriver {
+#[serde(rename_all = "lowercase")]
+pub enum BuiltinProvider {
     Claude,
     Codex,
     Antigravity,
@@ -47,8 +47,8 @@ pub enum BuiltinDriver {
     Pi,
 }
 
-impl BuiltinDriver {
-    /// Parses a driver identifier into one of the five supported built-in providers.
+impl BuiltinProvider {
+    /// Parses a provider identifier into one of the five supported built-in providers.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "claude" => Ok(Self::Claude),
@@ -56,12 +56,14 @@ impl BuiltinDriver {
             "antigravity" => Ok(Self::Antigravity),
             "opencode" => Ok(Self::OpenCode),
             "pi" => Ok(Self::Pi),
-            "acp" => Err("通用 ACP 实例请直接填写本地可执行命令".into()),
-            other => Err(format!("不支持的内置 Provider：{other}")),
+            "acp" => {
+                Err("Generic ACP instances require an explicit local executable command".into())
+            }
+            other => Err(format!("Unsupported built-in provider: {other}")),
         }
     }
 
-    /// Returns the canonical lowercase driver identifier string.
+    /// Returns the canonical lowercase provider identifier string.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -72,14 +74,14 @@ impl BuiltinDriver {
         }
     }
 
-    /// Returns the corresponding `ProviderDriverKind` enum value.
-    pub const fn driver_kind(self) -> ProviderDriverKind {
+    /// Returns the corresponding `ProviderKind` enum value.
+    pub const fn provider_kind(self) -> ProviderKind {
         match self {
-            Self::Claude => ProviderDriverKind::Claude,
-            Self::Codex => ProviderDriverKind::Codex,
-            Self::Antigravity => ProviderDriverKind::Antigravity,
-            Self::OpenCode => ProviderDriverKind::OpenCode,
-            Self::Pi => ProviderDriverKind::Pi,
+            Self::Claude => ProviderKind::Claude,
+            Self::Codex => ProviderKind::Codex,
+            Self::Antigravity => ProviderKind::Antigravity,
+            Self::OpenCode => ProviderKind::OpenCode,
+            Self::Pi => ProviderKind::Pi,
         }
     }
 
@@ -274,7 +276,7 @@ pub struct AcpRegistryEntry {
 pub struct MarketplaceAgentEntry {
     pub id: String,
     pub origin: MarketplaceOrigin,
-    pub driver: ProviderDriverKind,
+    pub provider_kind: ProviderKind,
     pub name: String,
     pub description: String,
     #[serde(default)]

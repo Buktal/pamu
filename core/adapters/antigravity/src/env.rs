@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use pamu_provider_api::{AntigravityAuthMethod, ProviderDriverConfig, ResolvedProviderLaunch};
+use pamu_provider_api::{AntigravityAuthMethod, ProviderConfig, ResolvedProviderLaunch};
 
 /// Host environment variables scrubbed before spawning `agy` so host auth, Electron, or browser
 /// settings never leak across isolated Antigravity instances.
@@ -62,8 +62,8 @@ pub fn build_antigravity_env(
     env_set.push(("TMPDIR".into(), temp_str));
 
     // 3. Auth-method specific environment bindings.
-    let (auth_method, gcp_project, gcp_location) = match &launch.spec.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => (
+    let (auth_method, gcp_project, gcp_location) = match &launch.spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => (
             cfg.auth_method,
             cfg.gcp_project
                 .as_deref()

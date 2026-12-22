@@ -880,9 +880,9 @@ fn mock_app_emits_and_receives_all_12_typed_events() {
         ProviderAuthChangedPushEvent,
         ProviderAuthChangedPushEvent(ProviderAuthChangedEvent {
             instance_id: "codex".into(),
-            driver: "codex".into(),
+            provider_kind: "codex".into(),
         }),
-        |ev: &ProviderAuthChangedPushEvent| assert_eq!(ev.0.driver, "codex")
+        |ev: &ProviderAuthChangedPushEvent| assert_eq!(ev.0.provider_kind, "codex")
     );
     verify_event!(
         RuntimeQuotaUpdatedPushEvent,

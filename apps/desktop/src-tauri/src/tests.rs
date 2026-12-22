@@ -5,8 +5,8 @@
 mod diagnostics_bundle_tests {
     use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
     use pamu_provider_api::{
-        OpenCodeInstanceConfig, PiInstanceConfig, ProviderDriverConfig, ProviderDriverKind,
-        ProviderEnvVarEntry, ProviderInstanceConfig,
+        OpenCodeInstanceConfig, PiInstanceConfig, ProviderConfig, ProviderEnvVarEntry,
+        ProviderInstanceConfig, ProviderKind,
     };
 
     use crate::{
@@ -19,7 +19,7 @@ mod diagnostics_bundle_tests {
     fn provider_snapshot_never_exposes_secret_refs_or_sensitive_env_values() {
         let instance = ProviderInstanceConfig {
             id: "opencode-custom".to_string(),
-            driver: ProviderDriverKind::OpenCode,
+            provider_kind: ProviderKind::OpenCode,
             display_name: "Remote".to_string(),
             accent_color: None,
             enabled: true,
@@ -38,7 +38,7 @@ mod diagnostics_bundle_tests {
                     secret_ref: None,
                 },
             ],
-            config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+            config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                 binary_path: None,
                 server_url: Some("https://opencode.local:4096".to_string()),
                 server_password_secret_ref: Some("sec_fedcba9876543210".to_string()),
@@ -60,13 +60,13 @@ mod diagnostics_bundle_tests {
 
         let pi_instance = ProviderInstanceConfig {
             id: "pi-custom".to_string(),
-            driver: ProviderDriverKind::Pi,
+            provider_kind: ProviderKind::Pi,
             display_name: "Pi".to_string(),
             accent_color: None,
             enabled: true,
             builtin_default: false,
             environment: vec![],
-            config: ProviderDriverConfig::Pi(pamu_provider_api::PiInstanceConfig {
+            config: ProviderConfig::Pi(pamu_provider_api::PiInstanceConfig {
                 binary_path: None,
                 launch_args: Some(
                     "--api-key custom-secret-val --model=m --token=t-val".to_string(),
@@ -171,13 +171,13 @@ mod diagnostics_bundle_tests {
     fn pi_launch_args_redacts_quoted_secret_values_via_shlex() {
         let pi_quoted = ProviderInstanceConfig {
             id: "pi-quoted".to_string(),
-            driver: ProviderDriverKind::Pi,
+            provider_kind: ProviderKind::Pi,
             display_name: "Pi Quoted".to_string(),
             accent_color: None,
             enabled: true,
             builtin_default: false,
             environment: Vec::new(),
-            config: ProviderDriverConfig::Pi(PiInstanceConfig {
+            config: ProviderConfig::Pi(PiInstanceConfig {
                 launch_args: Some(r#"--api-key "my secret value" --model sonnet"#.to_string()),
                 ..PiInstanceConfig::default()
             }),
@@ -195,7 +195,7 @@ mod diagnostics_bundle_tests {
         assert!(!serialized.contains("secret"));
 
         let pi_unbalanced = ProviderInstanceConfig {
-            config: ProviderDriverConfig::Pi(PiInstanceConfig {
+            config: ProviderConfig::Pi(PiInstanceConfig {
                 launch_args: Some(r#"--api-key "unterminated secret"#.to_string()),
                 ..PiInstanceConfig::default()
             }),

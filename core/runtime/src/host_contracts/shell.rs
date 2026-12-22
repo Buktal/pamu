@@ -123,7 +123,7 @@ impl MenuAction {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAuthChangedEvent {
     pub instance_id: String,
-    pub driver: String,
+    pub provider_kind: String,
 }
 
 /// Controlled failure categories accepted from the React root and browser error handlers.

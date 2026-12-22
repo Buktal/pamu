@@ -18,7 +18,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { getDefaultDriverCapabilities } from "@/features/providers";
+import { getDefaultProviderCapabilities } from "@/features/providers";
 import {
   evaluateSidebarThreadForkAvailability,
   evaluateTurnForkAvailability,
@@ -70,7 +70,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
       instanceId: "claude-default",
       executablePath: null,
       serverUrl: null,
-      driverConfig: null,
+      providerConfig: null,
     },
     instanceId: "claude-default",
     instanceDisplayName: "Claude",
@@ -193,7 +193,7 @@ describe("fork availability gating", () => {
         instanceId: "acp-1",
         executablePath: null,
         serverUrl: null,
-        driverConfig: null,
+        providerConfig: null,
       },
       instanceId: "acp-1",
     });
@@ -208,7 +208,7 @@ describe("fork availability gating", () => {
 
     // Once live ACP capabilities prove `forkSession: false`, the sidebar fork action is honestly disabled.
     const acpNoFork: ProviderCapabilities = {
-      ...getDefaultDriverCapabilities("acp"),
+      ...getDefaultProviderCapabilities("acp"),
       forkSession: false,
     };
     expect(
@@ -249,7 +249,7 @@ describe("fork availability gating", () => {
 
     const thread = makeThread();
     const acpWithFork: ProviderCapabilities = {
-      ...getDefaultDriverCapabilities("acp"),
+      ...getDefaultProviderCapabilities("acp"),
       forkSession: true,
       forkAtTurn: false,
     };
@@ -261,7 +261,7 @@ describe("fork availability gating", () => {
         instanceId: "acp-1",
         executablePath: null,
         serverUrl: null,
-        driverConfig: null,
+        providerConfig: null,
       },
       instanceId: "acp-1",
     });
@@ -301,7 +301,7 @@ describe("fork availability gating", () => {
         turn: turn2,
         turns,
         workspace,
-        liveCapabilities: getDefaultDriverCapabilities("claude"),
+        liveCapabilities: getDefaultProviderCapabilities("claude"),
         hasActiveWork: false,
         availableInstanceIds: new Set(["claude-default"]),
       }).disabledReasonKey,
@@ -314,7 +314,7 @@ describe("fork availability gating", () => {
         turn: turn3,
         turns,
         workspace,
-        liveCapabilities: getDefaultDriverCapabilities("claude"),
+        liveCapabilities: getDefaultProviderCapabilities("claude"),
         hasActiveWork: true,
         availableInstanceIds: new Set(["claude-default", "acp-1"]),
       }).disabledReasonKey,

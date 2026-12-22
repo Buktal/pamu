@@ -1091,7 +1091,7 @@ async fn claude_live_session_isolates_config_dir_and_env() {
     let mut settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "claude".into(),
         instance_id: Some("claude-work".into()),
-        driver_config: Some(pamu_provider_api::ProviderDriverConfig::Claude(
+        provider_config: Some(pamu_provider_api::ProviderConfig::Claude(
             pamu_provider_api::ClaudeInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: Some(home_dir.to_string_lossy().into_owned()),

@@ -63,7 +63,7 @@ function makeEntry(
 ): MarketplaceAgentEntry {
   return {
     origin: "acp_registry",
-    driver: "acp",
+    providerKind: "acp",
     description: `${overrides.name} coding agent.`,
     authors: ["Community"],
     license: "MIT",
@@ -102,7 +102,7 @@ function makeSampleCatalog(
       id: "claude",
       name: "Claude Code",
       origin: "builtin",
-      driver: "claude",
+      providerKind: "claude",
       versionState: "up_to_date",
       localVersion: "2.1.0",
       latestVersion: "2.1.0",
@@ -113,7 +113,7 @@ function makeSampleCatalog(
       id: "codex",
       name: "Codex",
       origin: "builtin",
-      driver: "codex",
+      providerKind: "codex",
       versionState: "update_available",
       localVersion: "0.40.0",
       latestVersion: "0.42.0",
@@ -124,7 +124,7 @@ function makeSampleCatalog(
       id: "antigravity",
       name: "Google Antigravity",
       origin: "builtin",
-      driver: "antigravity",
+      providerKind: "antigravity",
       versionState: "up_to_date",
       localVersion: "1.0.0",
       latestVersion: "1.0.0",
@@ -135,7 +135,7 @@ function makeSampleCatalog(
       id: "opencode",
       name: "OpenCode",
       origin: "builtin",
-      driver: "opencode",
+      providerKind: "opencode",
       versionState: "not_installed",
       localVersion: null,
       latestVersion: "2.0.0",
@@ -145,7 +145,7 @@ function makeSampleCatalog(
       id: "pi",
       name: "Pi",
       origin: "builtin",
-      driver: "pi",
+      providerKind: "pi",
       versionState: "installed_unknown_version",
       localVersion: null,
       latestVersion: "1.3.0",
@@ -156,7 +156,7 @@ function makeSampleCatalog(
       id: "goose",
       name: "Goose Agent",
       origin: "acp_registry",
-      driver: "acp",
+      providerKind: "acp",
       icon: `${ACP_REGISTRY_ICON_PREFIX}registry/v1/icons/goose.svg`,
       versionState: "up_to_date",
       localVersion: "1.4.0",
@@ -168,7 +168,7 @@ function makeSampleCatalog(
       id: "kimi-cli",
       name: "Kimi CLI",
       origin: "acp_registry",
-      driver: "acp",
+      providerKind: "acp",
       icon: "https://untrusted.example.com/kimi.svg",
       versionState: "installed_but_broken",
       localVersion: null,
@@ -181,7 +181,7 @@ function makeSampleCatalog(
       id: "binary-only-agent",
       name: "Binary Only Agent",
       origin: "acp_registry",
-      driver: "acp",
+      providerKind: "acp",
       preferredDistribution: "binary",
       distribution: {
         npx: null,
@@ -437,11 +437,11 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
 
     // Explicit "Add to Pamu" produces a clean ACP Registry instance config
     const input = buildMarketplaceInstanceInput(goose);
-    expect(input.driver).toBe("acp");
+    expect(input.providerKind).toBe("acp");
     expect(input.displayName).toBe("Goose Agent");
     expect(input.enabled).toBe(true);
-    expect(input.config.driver).toBe("acp");
-    if (input.config.driver === "acp") {
+    expect(input.config.providerKind).toBe("acp");
+    if (input.config.providerKind === "acp") {
       expect(input.config.source).toBe("registry");
       expect(input.config.agentId).toBe("goose");
       expect(input.config.commandPath).toBe("/usr/local/bin/goose");
@@ -451,7 +451,7 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
     // Once added to configured instances, action transitions cleanly to "manage"
     const addedInstance: ProviderInstanceConfig = {
       id: "acp-goose-1",
-      driver: "acp",
+      providerKind: "acp",
       displayName: "Goose Agent",
       accentColor: "slate",
       enabled: true,

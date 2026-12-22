@@ -45,7 +45,7 @@ mod catalog {
 mod home {
     use std::fs;
 
-    use pamu_provider_api::{CodexInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec};
+    use pamu_provider_api::{CodexInstanceConfig, ProviderConfig, ProviderLaunchSpec};
 
     use crate::home::*;
 
@@ -64,7 +64,7 @@ mod home {
 
         let settings = ProviderLaunchSpec {
             provider: "codex".into(),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 binary_path: None,
                 home_path: Some(base.to_string_lossy().into_owned()),
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
@@ -97,7 +97,7 @@ mod home {
 
         let with_shadow = ProviderLaunchSpec {
             provider: "codex".into(),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 binary_path: None,
                 home_path: Some(base.to_string_lossy().into_owned()),
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
@@ -150,7 +150,7 @@ mod home {
 
         let spec_explicit = ProviderLaunchSpec {
             provider: "codex".into(),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 home_path: Some(explicit_home.to_string_lossy().into_owned()),
                 ..CodexInstanceConfig::default()
             })),

@@ -35,8 +35,8 @@ use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
-    ProviderCommand, ProviderDescription, ProviderDriverKind, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderNotice, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
+    ProviderCommand, ProviderDescription, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderKind, ProviderNotice, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
     SessionContext,
 };
 
@@ -51,7 +51,7 @@ impl ProviderAdapter for CodexAdapter {
             id: "codex",
             name: "Codex",
             supports_server_url: false,
-            capabilities: ProviderDriverKind::Codex.baseline_capabilities(),
+            capabilities: ProviderKind::Codex.baseline_capabilities(),
         }
     }
 

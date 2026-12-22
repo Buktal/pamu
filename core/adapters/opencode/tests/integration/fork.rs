@@ -12,7 +12,7 @@ use std::{
 use pamu_adapter_opencode::OpenCodeAdapter;
 use pamu_provider_api::{
     ForkNativeSessionRequest, NativeSessionOpError, OpenCodeInstanceConfig, ProviderAdapter,
-    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -31,7 +31,7 @@ fn local_opencode_settings() -> ResolvedProviderLaunch {
         provider: "opencode".into(),
         instance_id: Some("opencode-fork-test".into()),
         executable_path: Some(fixture.clone()),
-        driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+        provider_config: Some(ProviderConfig::OpenCode(OpenCodeInstanceConfig {
             binary_path: Some(fixture.to_string_lossy().into_owned()),
             ..OpenCodeInstanceConfig::default()
         })),
@@ -200,7 +200,7 @@ async fn opencode_fork_rolls_back_remote_session_with_delete_when_move_fails() {
     let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "opencode".into(),
         server_url: Some(url.clone()),
-        driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+        provider_config: Some(ProviderConfig::OpenCode(OpenCodeInstanceConfig {
             server_url: Some(url),
             ..OpenCodeInstanceConfig::default()
         })),
@@ -252,7 +252,7 @@ async fn opencode_fork_resolves_up_to_native_ref_to_exclusive_successor_message(
     let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "opencode".into(),
         server_url: Some(url.clone()),
-        driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+        provider_config: Some(ProviderConfig::OpenCode(OpenCodeInstanceConfig {
             server_url: Some(url),
             ..OpenCodeInstanceConfig::default()
         })),

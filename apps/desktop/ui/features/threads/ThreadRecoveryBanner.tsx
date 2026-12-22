@@ -18,7 +18,7 @@ import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 
 interface ThreadRecoveryBannerProps {

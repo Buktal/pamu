@@ -332,7 +332,7 @@ fn config_length_bounds_enforce_exact_limits() {
     use crate::{
         ClaudeInstanceConfig, ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig,
         ExternalMcpServerConfig, ExternalMcpTransportConfig, MAX_CONFIG_PATH_LEN,
-        MAX_EXTERNAL_MCP_NAME_CHARS, MAX_EXTERNAL_MCP_URL_LEN, ProviderDriverConfig,
+        MAX_EXTERNAL_MCP_NAME_CHARS, MAX_EXTERNAL_MCP_URL_LEN, ProviderConfig,
         default_builtin_instances, validate_external_mcp_config, validate_provider_instance_config,
     };
 
@@ -361,15 +361,15 @@ fn config_length_bounds_enforce_exact_limits() {
 
     let mut instance = default_builtin_instances()
         .into_values()
-        .find(|i| matches!(i.config, ProviderDriverConfig::Claude(_)))
+        .find(|i| matches!(i.config, ProviderConfig::Claude(_)))
         .unwrap();
-    instance.config = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    instance.config = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: Some("p".repeat(MAX_CONFIG_PATH_LEN)),
         home_path: None,
         custom_models: Vec::new(),
     });
     assert!(validate_provider_instance_config(&instance).is_ok());
-    instance.config = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    instance.config = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: Some("p".repeat(MAX_CONFIG_PATH_LEN + 1)),
         home_path: None,
         custom_models: Vec::new(),

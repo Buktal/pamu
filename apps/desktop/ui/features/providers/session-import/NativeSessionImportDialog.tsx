@@ -134,7 +134,7 @@ function ProviderInstanceRail({
                   "size-2 shrink-0 rounded-full",
                   resolveAccentDotClass(
                     entry.instance.accentColor,
-                    entry.instance.driver,
+                    entry.instance.providerKind,
                   ),
                 )}
               />

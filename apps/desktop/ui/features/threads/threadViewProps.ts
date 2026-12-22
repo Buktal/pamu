@@ -14,7 +14,7 @@ import type {
   PendingProviderSwitchDraft,
   ThreadProviderSwitchBinding,
 } from "@/features/threads/provider-switch";
-import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
+import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 import { useNavigationStore } from "@/state";
 import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
 import type { findPendingThreadRecovery } from "./submission/recoveryModel";
@@ -71,7 +71,7 @@ export function resolveThreadComposerCapabilities(
     return (
       instanceCapabilities?.[pendingSwitchDraft.targetInstanceId] ??
       driverCapabilities?.[pendingSwitchDraft.targetProvider] ??
-      getDefaultDriverCapabilities(pendingSwitchDraft.targetProvider)
+      getDefaultProviderCapabilities(pendingSwitchDraft.targetProvider)
     );
   }
   const boundInstanceId = resolveThreadExecutionInstanceId(thread);
@@ -79,7 +79,7 @@ export function resolveThreadComposerCapabilities(
     snapshot?.capabilities ??
     instanceCapabilities?.[boundInstanceId] ??
     driverCapabilities?.[thread.provider.provider] ??
-    getDefaultDriverCapabilities(thread.provider.provider)
+    getDefaultProviderCapabilities(thread.provider.provider)
   );
 }
 

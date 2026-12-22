@@ -30,10 +30,9 @@ use pamu_agent_runtime::{
 use pamu_provider_api::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpDistributionKind, AcpInstanceConfig, AcpSourceKind,
     MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderDriverConfig,
-    ProviderEvent, ProviderFuture, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession,
-    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext, TurnInput,
-    TurnStatus,
+    ProviderCapabilities, ProviderCommand, ProviderConfig, ProviderDescription, ProviderEvent,
+    ProviderFuture, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext, TurnInput, TurnStatus,
 };
 use tempfile::tempdir;
 use tokio::sync::mpsc;
@@ -138,7 +137,7 @@ impl ProviderInstanceResolver for AcpSecretResolver {
         &self,
         instance_id: &str,
     ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
-        let driver_config = ProviderDriverConfig::Acp(AcpInstanceConfig {
+        let provider_config = ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Registry,
             agent_id: Some("goose".into()),
             command_path: Some("/usr/local/bin/goose".into()),
@@ -153,7 +152,7 @@ impl ProviderInstanceResolver for AcpSecretResolver {
             instance_id: Some(instance_id.to_string()),
             executable_path: Some("/usr/local/bin/goose".into()),
             server_url: None,
-            driver_config: Some(driver_config),
+            provider_config: Some(provider_config),
         };
         let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
             spec: sanitized_spec.clone(),
@@ -469,7 +468,7 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
             },
             providers: vec![DiagnosticProviderSnapshot {
                 id: "acp-goose".into(),
-                driver: "acp".into(),
+                provider_kind: "acp".into(),
                 display_name: "Goose Agent".into(),
                 enabled: true,
                 builtin_default: false,

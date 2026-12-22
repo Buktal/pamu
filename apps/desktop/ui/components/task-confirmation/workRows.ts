@@ -16,7 +16,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type { TranslationKey } from "@/i18n";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 
 export interface WorkRow {
   id: string;

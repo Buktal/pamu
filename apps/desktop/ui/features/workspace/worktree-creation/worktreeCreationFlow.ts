@@ -28,7 +28,7 @@ import { threadProjectionStore } from "@/agent/projection";
 import { getInstanceExecutablePath } from "@/agent/shell";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { buildInstanceProviderSettings } from "@/lib/providerDrivers";
+import { buildInstanceProviderSettings } from "@/lib/providerDescriptors";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
@@ -121,7 +121,7 @@ function buildProviderSettingsForInstance(
     instanceId,
     executablePath: getInstanceExecutablePath(providerInstance),
     serverUrl: null,
-    driverConfig: null,
+    providerConfig: null,
   };
 }
 

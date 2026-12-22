@@ -9,14 +9,14 @@ use pamu_adapter_claude::ClaudeAdapter;
 use pamu_platform::process::{self, ManagedChild};
 use pamu_provider_api::{
     ClaudeInstanceConfig, ExternalSessionLockStatus, NativeSessionListRequest, ProviderAdapter,
-    ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Builds Claude settings backed by an isolated temporary `CLAUDE_CONFIG_DIR` (`home_path`).
 fn claude_home_settings(home_path: &std::path::Path) -> ResolvedProviderLaunch {
     ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
         provider: "claude".into(),
-        driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
             home_path: Some(home_path.to_string_lossy().into_owned()),
             ..ClaudeInstanceConfig::default()
         })),

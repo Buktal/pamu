@@ -93,7 +93,7 @@ export function ComposerToolbar({
 }: ComposerToolbarProps) {
   const toolbarRef = useComposerToolbarFit();
   const hasCustomModels =
-    (providerSettings.driverConfig?.customModels.length ?? 0) > 0;
+    (providerSettings.providerConfig?.customModels.length ?? 0) > 0;
   const modelCatalogUnavailable =
     providerCapabilities !== null &&
     !providerCapabilities.modelCatalog &&

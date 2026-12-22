@@ -19,8 +19,8 @@ use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpSourceKind, PermissionMode, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderDriverConfig, ProviderDriverKind, ProviderError,
-    ProviderFuture, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
+    ProviderCapabilities, ProviderCatalog, ProviderConfig, ProviderError, ProviderFuture,
+    ProviderKind, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
     SlashCommandInfo,
 };
 
@@ -238,7 +238,7 @@ pub fn build_spawn_command(
 
 /// Conservative baseline capabilities for generic ACP local instances prior to `initialize` handshake.
 pub const GENERIC_ACP_BASELINE_CAPABILITIES: ProviderCapabilities =
-    ProviderDriverKind::Acp.baseline_capabilities();
+    ProviderKind::Acp.baseline_capabilities();
 
 /// Generic ACP flavor executing arbitrary user-configured `local` commands with literal argument arrays.
 /// Official registry entries (`AcpSourceKind::Registry`) are dispatched by the registry flavor.
@@ -265,11 +265,11 @@ impl AcpFlavor for GenericLocalFlavor {
         &self,
         launch: &ResolvedProviderLaunch,
     ) -> Result<ResolvedAcpCommand, CliProbeError> {
-        match &launch.spec.driver_config {
-            Some(ProviderDriverConfig::Acp(cfg)) if cfg.source == AcpSourceKind::Registry => {
+        match &launch.spec.provider_config {
+            Some(ProviderConfig::Acp(cfg)) if cfg.source == AcpSourceKind::Registry => {
                 resolve_registry_acp_command(cfg, launch)
             }
-            Some(ProviderDriverConfig::Acp(cfg)) => {
+            Some(ProviderConfig::Acp(cfg)) => {
                 let cmd = cfg
                     .command_path
                     .as_deref()

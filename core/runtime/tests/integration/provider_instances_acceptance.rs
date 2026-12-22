@@ -34,13 +34,13 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
-    BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES, ModelInfo,
+    BUILTIN_PROVIDER_KINDS, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES, ModelInfo,
     OpenCodeInstanceConfig, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderDescription,
-    ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
-    ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession,
-    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX,
-    SessionContext, TurnStatus, compute_config_fingerprint, default_builtin_instances,
+    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderConfig, ProviderDescription,
+    ProviderEvent, ProviderFuture, ProviderInstanceConfig, ProviderInstanceResolver, ProviderKind,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
+    ResolvedRuntimeContext, SECRET_REF_PREFIX, SessionContext, TurnStatus,
+    compute_config_fingerprint, default_builtin_instances,
 };
 use rusqlite::Connection;
 use tokio::sync::{mpsc, oneshot};
@@ -95,14 +95,17 @@ impl ProviderInstanceResolver for InstanceFixtureResolver {
                 "Provider instance '{instance_id}' not found"
             ))
         })?;
-        let fingerprint =
-            compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
+        let fingerprint = compute_config_fingerprint(
+            instance.provider_kind,
+            &instance.config,
+            &instance.environment,
+        );
         let sanitized_spec = ProviderLaunchSpec {
-            provider: instance.driver.as_str().to_string(),
+            provider: instance.provider_kind.as_str().to_string(),
             instance_id: Some(instance.id.clone()),
             executable_path: instance.config.binary_or_command_path().map(PathBuf::from),
             server_url: instance.config.server_url().map(ToOwned::to_owned),
-            driver_config: Some(instance.config.without_secret_refs()),
+            provider_config: Some(instance.config.without_secret_refs()),
         };
 
         let mut env = Vec::new();
@@ -390,20 +393,20 @@ fn db_files_contain_bytes(db_path: &Path, needle: &str) -> bool {
 fn verifies_provider_production_capacity_and_driver_constants() {
     assert_eq!(MAX_PROVIDER_INSTANCES, 64);
     assert_eq!(SECRET_REF_PREFIX, "sec_");
-    assert_eq!(BUILTIN_DRIVER_KINDS.len(), 5);
+    assert_eq!(BUILTIN_PROVIDER_KINDS.len(), 5);
     assert_eq!(
-        BUILTIN_DRIVER_KINDS
+        BUILTIN_PROVIDER_KINDS
             .iter()
             .map(|d| d.as_str())
             .collect::<Vec<_>>(),
         vec!["claude", "codex", "antigravity", "opencode", "pi"]
     );
-    for builtin in BUILTIN_DRIVER_KINDS {
+    for builtin in BUILTIN_PROVIDER_KINDS {
         assert!(builtin.is_builtin());
         assert_eq!(builtin.default_instance_id(), Some(builtin.as_str()));
     }
-    assert!(!ProviderDriverKind::Acp.is_builtin());
-    assert_eq!(ProviderDriverKind::Acp.default_instance_id(), None);
+    assert!(!ProviderKind::Acp.is_builtin());
+    assert_eq!(ProviderKind::Acp.default_instance_id(), None);
 
     let defaults = default_builtin_instances();
     assert_eq!(defaults.len(), 5);
@@ -435,13 +438,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     resolver.upsert(
         ProviderInstanceConfig {
             id: "opencode-secure".into(),
-            driver: ProviderDriverKind::OpenCode,
+            provider_kind: ProviderKind::OpenCode,
             display_name: "OpenCode Secure".into(),
             accent_color: Some(ProviderAccentColor::Violet),
             enabled: true,
             builtin_default: false,
             environment: Vec::new(),
-            config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+            config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                 binary_path: None,
                 server_url: Some("https://secure.internal:4096".into()),
                 server_password_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
@@ -464,13 +467,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
         resolver.upsert(
             ProviderInstanceConfig {
                 id: id.clone(),
-                driver: ProviderDriverKind::Acp,
+                provider_kind: ProviderKind::Acp,
                 display_name: format!("Local ACP #{idx:02}"),
                 accent_color: Some(ProviderAccentColor::Cyan),
                 enabled: true,
                 builtin_default: false,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                config: ProviderConfig::Acp(AcpInstanceConfig {
                     source: AcpSourceKind::Local,
                     command_path: Some("/usr/local/bin/local-acp".into()),
                     command_args: vec!["--acp".into(), format!("--slot={idx}")],
@@ -791,13 +794,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     // Confirm Antigravity / Claude instance configs validate cleanly through the shared contract.
     let agy_cfg = ProviderInstanceConfig {
         id: "agy-corp".into(),
-        driver: ProviderDriverKind::Antigravity,
+        provider_kind: ProviderKind::Antigravity,
         display_name: "Antigravity Corp".into(),
         accent_color: Some(ProviderAccentColor::Emerald),
         enabled: true,
         builtin_default: false,
         environment: Vec::new(),
-        config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+        config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
             auth_method: AntigravityAuthMethod::OauthBusiness,
             gcp_project: Some("corp-proj".into()),
             gcp_location: Some("us-central1".into()),
@@ -809,13 +812,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     };
     let claude_cfg = ProviderInstanceConfig {
         id: "claude-personal".into(),
-        driver: ProviderDriverKind::Claude,
+        provider_kind: ProviderKind::Claude,
         display_name: "Claude Personal".into(),
         accent_color: Some(ProviderAccentColor::Amber),
         enabled: true,
         builtin_default: false,
         environment: Vec::new(),
-        config: ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        config: ProviderConfig::Claude(ClaudeInstanceConfig {
             home_path: Some("/tmp/claude-personal".into()),
             ..ClaudeInstanceConfig::default()
         }),
@@ -823,6 +826,6 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
         last_model_id: None,
         last_reasoning_effort: None,
     };
-    assert_eq!(agy_cfg.driver, ProviderDriverKind::Antigravity);
-    assert_eq!(claude_cfg.driver, ProviderDriverKind::Claude);
+    assert_eq!(agy_cfg.provider_kind, ProviderKind::Antigravity);
+    assert_eq!(claude_cfg.provider_kind, ProviderKind::Claude);
 }

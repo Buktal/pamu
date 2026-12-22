@@ -7,7 +7,7 @@ import {
   type Thread,
   type Workspace,
 } from "@pamu/contracts";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 
 /** Number of unpinned threads shown by default per workspace before rendering the "Show more" control. */
 export const DEFAULT_VISIBLE_UNPINNED_THREADS = 10;

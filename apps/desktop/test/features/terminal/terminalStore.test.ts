@@ -549,7 +549,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
           instanceId: "claude",
           executablePath: null,
           serverUrl: null,
-          driverConfig: null,
+          providerConfig: null,
         },
         instanceId: "claude",
         instanceDisplayName: null,

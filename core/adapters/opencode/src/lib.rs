@@ -25,8 +25,8 @@ use pamu_adapter_support::session as support_session;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
-    ProviderDescription, ProviderDriverConfig, ProviderDriverKind, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
+    ProviderConfig, ProviderDescription, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderKind, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
     SessionContext, WorkspaceBinding,
 };
 pub(crate) use session::mcp::RemoteMcpRegistry;
@@ -50,18 +50,18 @@ impl ProviderAdapter for OpenCodeAdapter {
             id: "opencode",
             name: "OpenCode",
             supports_server_url: true,
-            capabilities: ProviderDriverKind::OpenCode.baseline_capabilities(),
+            capabilities: ProviderKind::OpenCode.baseline_capabilities(),
         }
     }
 
-    /// Normalizes and validates OpenCode server URLs across both `driver_config` and top-level `server_url`.
+    /// Normalizes and validates OpenCode server URLs across both `provider_config` and top-level `server_url`.
     fn normalize_settings(
         &self,
         mut spec: ProviderLaunchSpec,
     ) -> Result<ProviderLaunchSpec, ProviderError> {
         let Some(raw_url) = http::effective_server_url(&spec).map(ToOwned::to_owned) else {
             spec.server_url = None;
-            if let Some(ProviderDriverConfig::OpenCode(cfg)) = spec.driver_config.as_mut() {
+            if let Some(ProviderConfig::OpenCode(cfg)) = spec.provider_config.as_mut() {
                 cfg.server_url = None;
             }
             return Ok(spec);
@@ -70,7 +70,7 @@ impl ProviderAdapter for OpenCodeAdapter {
             .map_err(ProviderError::InvalidServerUrl)?
             .into();
         spec.server_url = Some(normalized.clone());
-        if let Some(ProviderDriverConfig::OpenCode(cfg)) = spec.driver_config.as_mut() {
+        if let Some(ProviderConfig::OpenCode(cfg)) = spec.provider_config.as_mut() {
             cfg.server_url = Some(normalized);
         }
         Ok(spec)

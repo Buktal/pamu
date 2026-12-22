@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pamu_agent_runtime::host_contracts::BuiltinDriver;
+use pamu_agent_runtime::host_contracts::BuiltinProvider;
 use pamu_platform::process;
 
 use super::guidance::TargetPlatform;
@@ -23,7 +23,7 @@ pub struct AgentDiscoveryResult {
 /// Target descriptor passed into PATH-first local CLI discovery.
 #[derive(Clone, Debug)]
 pub struct DiscoveryTarget {
-    pub builtin: Option<BuiltinDriver>,
+    pub builtin: Option<BuiltinProvider>,
     pub binary_names: Vec<String>,
 }
 
@@ -95,19 +95,19 @@ fn resolve_real_target(candidate: &Path) -> String {
 /// Returns standard user-level install directories probed after `PATH` so GUI launches still find
 /// CLIs installed into shell-profile-only user directories.
 fn standard_user_bin_dirs(
-    builtin: Option<BuiltinDriver>,
+    builtin: Option<BuiltinProvider>,
     platform: TargetPlatform,
 ) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = pamu_platform::paths::user_home_dir() {
         dirs.push(home.join(".local").join("bin"));
-        if builtin == Some(BuiltinDriver::Claude) {
+        if builtin == Some(BuiltinProvider::Claude) {
             dirs.push(home.join(".claude").join("local"));
         }
-        if builtin == Some(BuiltinDriver::OpenCode) {
+        if builtin == Some(BuiltinProvider::OpenCode) {
             dirs.push(home.join(".opencode").join("bin"));
         }
-        if builtin == Some(BuiltinDriver::Antigravity) {
+        if builtin == Some(BuiltinProvider::Antigravity) {
             dirs.push(home.join(".antigravity").join("antigravity").join("bin"));
         }
         dirs.push(home.join(".bun").join("bin"));

@@ -11,7 +11,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderError, ProviderLaunchSpec,
+    ModelInfo, ProviderCatalog, ProviderConfig, ProviderError, ProviderLaunchSpec,
     ResolvedProviderLaunch, SlashCommandInfo, SlashCommandSource,
 };
 
@@ -309,10 +309,10 @@ pub(crate) fn parse_slash_commands(payload: &Value) -> Vec<SlashCommandInfo> {
     commands
 }
 
-/// Extracts user-configured `custom_models` from `ProviderDriverConfig::OpenCode`.
+/// Extracts user-configured `custom_models` from `ProviderConfig::OpenCode`.
 fn custom_models_from(spec: &ProviderLaunchSpec) -> &[String] {
-    match spec.driver_config.as_ref() {
-        Some(ProviderDriverConfig::OpenCode(cfg)) => &cfg.custom_models,
+    match spec.provider_config.as_ref() {
+        Some(ProviderConfig::OpenCode(cfg)) => &cfg.custom_models,
         _ => &[],
     }
 }

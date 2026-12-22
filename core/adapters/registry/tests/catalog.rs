@@ -15,8 +15,8 @@ use std::{
 use pamu_adapter_acp::AcpAdapter;
 use pamu_adapters::{ALL_DRIVERS, BUILTIN_DRIVERS, builtin_adapters};
 use pamu_provider_api::{
-    ALL_DRIVER_KINDS, ProviderAccentColor, ProviderAdapter, ProviderCapabilities,
-    ProviderDriverKind, default_builtin_instances,
+    ALL_PROVIDER_KINDS, ProviderAccentColor, ProviderAdapter, ProviderCapabilities, ProviderKind,
+    default_builtin_instances,
 };
 use pamu_runtime_testing::protocol_round_trip;
 
@@ -82,7 +82,7 @@ fn catalog_converges_to_five_builtins_and_one_generic_acp_driver() {
         &["claude", "codex", "antigravity", "opencode", "pi"]
     );
     assert_eq!(
-        ALL_DRIVER_KINDS
+        ALL_PROVIDER_KINDS
             .iter()
             .map(|driver| driver.as_str())
             .collect::<Vec<_>>(),
@@ -100,8 +100,8 @@ fn catalog_converges_to_five_builtins_and_one_generic_acp_driver() {
     // Verify every compiled adapter reports the exact capability baseline defined in `pamu-provider-api`.
     for adapter in &adapters {
         let desc = adapter.description();
-        let driver = ProviderDriverKind::parse(desc.id)
-            .unwrap_or_else(|| panic!("unknown driver id {}", desc.id));
+        let driver =
+            ProviderKind::parse(desc.id).unwrap_or_else(|| panic!("unknown driver id {}", desc.id));
         assert_eq!(
             desc.capabilities,
             driver.baseline_capabilities(),
@@ -122,7 +122,7 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
 
     for adapter in &adapters {
         let desc = adapter.description();
-        let driver = ProviderDriverKind::parse(desc.id).expect("known driver");
+        let driver = ProviderKind::parse(desc.id).expect("known driver");
         let caps = desc.capabilities;
 
         assert!(!desc.name.trim().is_empty());
@@ -140,15 +140,12 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
         // Cross-driver structural capability invariants.
         assert_eq!(
             desc.supports_server_url,
-            driver == ProviderDriverKind::OpenCode,
+            driver == ProviderKind::OpenCode,
             "only OpenCode supports remote server URLs"
         );
         assert_eq!(
             caps.dynamic_capabilities,
-            matches!(
-                driver,
-                ProviderDriverKind::Antigravity | ProviderDriverKind::Acp
-            ),
+            matches!(driver, ProviderKind::Antigravity | ProviderKind::Acp),
             "only ACP-based drivers declare dynamic_capabilities"
         );
         assert!(caps.text_streaming);
@@ -186,11 +183,11 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
         let inst = defaults
             .get(*builtin_id)
             .unwrap_or_else(|| panic!("missing built-in instance {builtin_id}"));
-        let driver = ProviderDriverKind::parse(builtin_id).unwrap();
+        let driver = ProviderKind::parse(builtin_id).unwrap();
         assert!(inst.builtin_default);
         assert!(inst.enabled);
-        assert_eq!(inst.driver, driver);
-        assert_eq!(inst.config.driver(), driver);
+        assert_eq!(inst.provider_kind, driver);
+        assert_eq!(inst.config.provider_kind(), driver);
         assert_eq!(inst.accent_color, Some(driver.default_accent_color()));
     }
 
@@ -198,30 +195,30 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
     let repo_root = Path::new(env!("PAMU_WORKSPACE_ROOT"));
     let constants_ts =
         fs::read_to_string(repo_root.join("packages/contracts/constants.ts")).unwrap();
-    let ts_accents: BTreeMap<ProviderDriverKind, ProviderAccentColor> = serde_json::from_value(
-        parse_ts_object_constant(&constants_ts, "DEFAULT_DRIVER_ACCENT_COLOR"),
+    let ts_accents: BTreeMap<ProviderKind, ProviderAccentColor> = serde_json::from_value(
+        parse_ts_object_constant(&constants_ts, "DEFAULT_PROVIDER_ACCENT_COLOR"),
     )
     .unwrap();
-    let ts_caps: BTreeMap<ProviderDriverKind, ProviderCapabilities> = serde_json::from_value(
-        parse_ts_object_constant(&constants_ts, "DEFAULT_DRIVER_CAPABILITIES"),
+    let ts_caps: BTreeMap<ProviderKind, ProviderCapabilities> = serde_json::from_value(
+        parse_ts_object_constant(&constants_ts, "DEFAULT_PROVIDER_CAPABILITIES"),
     )
     .unwrap();
 
-    assert_eq!(ts_accents.len(), ALL_DRIVER_KINDS.len());
-    assert_eq!(ts_caps.len(), ALL_DRIVER_KINDS.len());
+    assert_eq!(ts_accents.len(), ALL_PROVIDER_KINDS.len());
+    assert_eq!(ts_caps.len(), ALL_PROVIDER_KINDS.len());
     for adapter in &adapters {
         let desc = adapter.description();
-        let driver = ProviderDriverKind::parse(desc.id).unwrap();
+        let driver = ProviderKind::parse(desc.id).unwrap();
         assert_eq!(
             ts_accents.get(&driver).copied(),
             Some(driver.default_accent_color()),
-            "TS DEFAULT_DRIVER_ACCENT_COLOR drifted for {}",
+            "TS DEFAULT_PROVIDER_ACCENT_COLOR drifted for {}",
             desc.id
         );
         assert_eq!(
             ts_caps.get(&driver).copied(),
             Some(desc.capabilities),
-            "TS DEFAULT_DRIVER_CAPABILITIES drifted for {}",
+            "TS DEFAULT_PROVIDER_CAPABILITIES drifted for {}",
             desc.id
         );
     }

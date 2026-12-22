@@ -23,7 +23,7 @@ mod env {
 
     use pamu_platform::process;
     use pamu_provider_api::{
-        ClaudeInstanceConfig, ModelInfo, ProviderDriverConfig, ProviderLaunchSpec,
+        ClaudeInstanceConfig, ModelInfo, ProviderConfig, ProviderLaunchSpec,
         ResolvedProviderLaunch, ResolvedRuntimeContext,
     };
 
@@ -37,7 +37,7 @@ mod env {
         let settings = ResolvedProviderLaunch {
             spec: ProviderLaunchSpec {
                 provider: "claude".into(),
-                driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                     binary_path: Some("  \"/opt/claude\"  ".into()),
                     home_path: Some(home.to_string_lossy().into_owned()),
                     custom_models: vec!["claude-custom-1".into(), "claude-sonnet-4-6".into()],
@@ -362,13 +362,13 @@ mod probe {
     #[test]
     fn read_cached_quota_windows_honors_configured_home_exclusively() {
         use pamu_provider_api::{
-            ClaudeInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+            ClaudeInstanceConfig, ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
         };
 
         let dir = tempfile::tempdir().unwrap();
         let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 home_path: Some(dir.path().to_string_lossy().into_owned()),
                 ..Default::default()
             })),
@@ -573,7 +573,7 @@ mod trust {
 
 mod sessions {
     use pamu_provider_api::{
-        ClaudeInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+        ClaudeInstanceConfig, ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
     };
 
     use crate::sessions::local_scan::resolve_local_session_file;
@@ -592,7 +592,7 @@ mod sessions {
 
         let settings = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 home_path: Some(dir.path().to_string_lossy().into_owned()),
                 ..Default::default()
             })),

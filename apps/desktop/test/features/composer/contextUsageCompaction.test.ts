@@ -21,7 +21,7 @@ import { mergeSlashCommandCandidates } from "@/features/threads/composer-editor/
 import { deriveThreadActivity } from "@/features/threads/submission";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import i18n from "@/i18n";
-import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/lib/providerDescriptors";
 
 const LOCAL_DESCRIPTIONS = {
   model: "Switch model",
@@ -527,7 +527,7 @@ describe("dynamic /compact slash command gating and parsing", () => {
         instanceId: "claude",
         executablePath: null,
         serverUrl: null,
-        driverConfig: null,
+        providerConfig: null,
       },
       instanceId: "claude",
       instanceDisplayName: "Claude",
@@ -575,7 +575,7 @@ describe("dynamic /compact slash command gating and parsing", () => {
         workspacePath: "/repo/app",
         providerLabel: "Claude",
         providerCapabilities: {
-          ...DEFAULT_DRIVER_CAPABILITIES.claude,
+          ...DEFAULT_PROVIDER_CAPABILITIES.claude,
           compact: true,
         },
         activity: idleActivity,

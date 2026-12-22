@@ -15,8 +15,8 @@ use pamu_agent_runtime::{
     model::{CreateThread, ThreadChange, UpsertComposerDraftInput},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderAuthStatus, ProviderCommand, ProviderDescription, ProviderDriverKind,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderAdapter, ProviderAuthStatus, ProviderCommand, ProviderDescription, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderKind, ProviderLaunchSpec, ProviderSession,
     ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
 };
 use rusqlite::Connection;
@@ -50,7 +50,7 @@ impl ProviderAdapter for SmokeSeedAdapter {
             id: "claude",
             name: "Smoke Seed Provider",
             supports_server_url: false,
-            capabilities: ProviderDriverKind::Claude.baseline_capabilities(),
+            capabilities: ProviderKind::Claude.baseline_capabilities(),
         }
     }
 

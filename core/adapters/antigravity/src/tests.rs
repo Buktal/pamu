@@ -146,7 +146,7 @@ mod env {
     use std::path::Path;
 
     use pamu_provider_api::{
-        AntigravityAuthMethod, AntigravityInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec,
+        AntigravityAuthMethod, AntigravityInstanceConfig, ProviderConfig, ProviderLaunchSpec,
         ResolvedProviderLaunch, ResolvedRuntimeContext,
     };
 
@@ -161,12 +161,10 @@ mod env {
         // 1. oauth-personal injects SSH_CONNECTION + AGY_ACP_FORCE_FILE_STORAGE.
         let personal = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "antigravity".into(),
-            driver_config: Some(ProviderDriverConfig::Antigravity(
-                AntigravityInstanceConfig {
-                    auth_method: AntigravityAuthMethod::OauthPersonal,
-                    ..AntigravityInstanceConfig::default()
-                },
-            )),
+            provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                auth_method: AntigravityAuthMethod::OauthPersonal,
+                ..AntigravityInstanceConfig::default()
+            })),
             ..ProviderLaunchSpec::default()
         });
         let (remove, set) = build_antigravity_env(&personal, profile, temp);
@@ -185,14 +183,12 @@ mod env {
         let platform = ResolvedProviderLaunch {
             spec: ProviderLaunchSpec {
                 provider: "antigravity".into(),
-                driver_config: Some(ProviderDriverConfig::Antigravity(
-                    AntigravityInstanceConfig {
-                        auth_method: AntigravityAuthMethod::AgentPlatform,
-                        gcp_project: Some("proj-x".into()),
-                        gcp_location: Some("us-east1".into()),
-                        ..AntigravityInstanceConfig::default()
-                    },
-                )),
+                provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::AgentPlatform,
+                    gcp_project: Some("proj-x".into()),
+                    gcp_location: Some("us-east1".into()),
+                    ..AntigravityInstanceConfig::default()
+                })),
                 ..ProviderLaunchSpec::default()
             },
             runtime: ResolvedRuntimeContext {
@@ -355,7 +351,7 @@ mod catalog_cache {
     use pamu_adapter_acp::flavor::AcpFlavor;
     use pamu_provider_api::{
         AntigravityAuthMethod, AntigravityInstanceConfig, ModelInfo, ProviderCatalog,
-        ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch, ResolvedRuntimeContext,
+        ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch, ResolvedRuntimeContext,
         SlashCommandInfo, SlashCommandSource,
     };
 
@@ -373,13 +369,11 @@ mod catalog_cache {
             spec: ProviderLaunchSpec {
                 provider: "antigravity".into(),
                 instance_id: Some("agy-cache-test".into()),
-                driver_config: Some(ProviderDriverConfig::Antigravity(
-                    AntigravityInstanceConfig {
-                        auth_method: AntigravityAuthMethod::OauthPersonal,
-                        custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
-                        ..AntigravityInstanceConfig::default()
-                    },
-                )),
+                provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::OauthPersonal,
+                    custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
+                    ..AntigravityInstanceConfig::default()
+                })),
                 ..ProviderLaunchSpec::default()
             },
             runtime: ResolvedRuntimeContext {
@@ -434,12 +428,11 @@ mod catalog_cache {
 
         // Switching auth method must not read stale cache from a different auth method.
         let mut business_settings = settings.clone();
-        business_settings.spec.driver_config = Some(ProviderDriverConfig::Antigravity(
-            AntigravityInstanceConfig {
+        business_settings.spec.provider_config =
+            Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
                 auth_method: AntigravityAuthMethod::OauthBusiness,
                 ..AntigravityInstanceConfig::default()
-            },
-        ));
+            }));
         assert!(flavor.load_cached_catalog(&business_settings).is_none());
 
         // Live session observation (even with uniform session effort levels) preserves prior

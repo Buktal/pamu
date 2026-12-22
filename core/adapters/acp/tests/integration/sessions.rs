@@ -9,7 +9,7 @@ use std::path::Path;
 use pamu_adapter_acp::AcpAdapter;
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, NativeSessionListRequest, NativeSessionOpError,
-    ProviderAdapter, ProviderDriverConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
+    ProviderAdapter, ProviderConfig, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 
 /// Builds generic local ACP settings pointing at `tests/fixtures/acp.js` with optional flags.
@@ -20,7 +20,7 @@ fn acp_fixture_settings(extra_args: Vec<&str>) -> ResolvedProviderLaunch {
         instance_id: Some("acp-sessions-test".into()),
         executable_path: Some(peer.clone()),
         server_url: None,
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Local,
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: extra_args.into_iter().map(str::to_string).collect(),

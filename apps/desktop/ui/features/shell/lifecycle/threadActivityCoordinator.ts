@@ -16,7 +16,7 @@ import {
   subscribeThreadActivity,
 } from "@/agent/shell";
 import i18n from "@/i18n";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import {
   type AppToastTone,
   appToast,

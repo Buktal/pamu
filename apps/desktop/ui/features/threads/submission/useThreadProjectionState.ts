@@ -20,7 +20,7 @@ import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { useLifecycleStore } from "@/state";
 import { findPendingThreadRecovery } from "./recoveryModel";
 

@@ -8,7 +8,7 @@ use tokio::process::Command;
 
 use pamu_adapter_support::auth::inspect_local_api_or_auth_json;
 use pamu_provider_api::{
-    PiInstanceConfig, ProviderAuthStatus, ProviderDriverConfig, ProviderLaunchSpec,
+    PiInstanceConfig, ProviderAuthStatus, ProviderConfig, ProviderLaunchSpec,
     ResolvedProviderLaunch,
 };
 
@@ -81,10 +81,10 @@ const BOOLEAN_FLAGS: &[&str] = &[
     "--verbose",
 ];
 
-/// Extracts the typed `PiInstanceConfig` block from `spec.driver_config`, if present.
+/// Extracts the typed `PiInstanceConfig` block from `spec.provider_config`, if present.
 pub(crate) fn pi_config(spec: &ProviderLaunchSpec) -> Option<&PiInstanceConfig> {
-    match spec.driver_config.as_ref() {
-        Some(ProviderDriverConfig::Pi(cfg)) => Some(cfg),
+    match spec.provider_config.as_ref() {
+        Some(ProviderConfig::Pi(cfg)) => Some(cfg),
         _ => None,
     }
 }

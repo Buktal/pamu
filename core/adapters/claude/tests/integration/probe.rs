@@ -5,8 +5,8 @@ use std::{fs, path::Path};
 
 use pamu_adapter_claude::ClaudeAdapter;
 use pamu_provider_api::{
-    ClaudeInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderDiagnosticSeverity,
-    ProviderDriverConfig, ProviderLaunchSpec, ProviderStatus, ProviderUnavailableKind,
+    ClaudeInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderConfig,
+    ProviderDiagnosticSeverity, ProviderLaunchSpec, ProviderStatus, ProviderUnavailableKind,
     ResolvedProviderLaunch, ResolvedRuntimeContext,
 };
 
@@ -130,7 +130,7 @@ async fn reports_independent_node_bridge_and_cli_diagnostics() {
     let bridge_missing_status = missing_bridge
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: None,
                 custom_models: vec![],
@@ -170,7 +170,7 @@ async fn reports_independent_node_bridge_and_cli_diagnostics() {
     let ready_status = ready_adapter
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: None,
                 custom_models: vec![],
@@ -231,7 +231,7 @@ async fn isolates_claude_config_dir_across_two_instances() {
             spec: ProviderLaunchSpec {
                 provider: "claude".into(),
                 instance_id: Some("claude-personal".into()),
-                driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                     binary_path: Some(fixture.to_string_lossy().into_owned()),
                     home_path: Some(home_personal.to_string_lossy().into_owned()),
                     custom_models: vec![],
@@ -261,7 +261,7 @@ async fn isolates_claude_config_dir_across_two_instances() {
         .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             instance_id: Some("claude-work".into()),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: Some(home_work.to_string_lossy().into_owned()),
                 custom_models: vec![],

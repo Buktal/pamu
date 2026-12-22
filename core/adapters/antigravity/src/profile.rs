@@ -11,7 +11,7 @@ use std::{
 
 use pamu_platform::fs_atomic;
 use pamu_provider_api::{
-    AntigravityAuthMethod, ProviderCatalog, ProviderDriverConfig, ProviderLaunchSpec,
+    AntigravityAuthMethod, ProviderCatalog, ProviderConfig, ProviderLaunchSpec,
     ResolvedProviderLaunch, util,
 };
 use serde_json::{Value, json};
@@ -155,8 +155,8 @@ pub fn auth_method_key(method: AntigravityAuthMethod) -> &'static str {
 
 /// Extracts the configured `AntigravityAuthMethod`, defaulting to `OauthPersonal`.
 pub fn configured_auth_method(spec: &ProviderLaunchSpec) -> AntigravityAuthMethod {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.auth_method,
+    match &spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => cfg.auth_method,
         _ => AntigravityAuthMethod::OauthPersonal,
     }
 }
@@ -184,7 +184,7 @@ pub fn prepare_profile_dir(launch: &ResolvedProviderLaunch) -> Result<PathBuf, S
         let _ = link_user_skills_into_profile(&user_skills, &profile_dir);
     }
 
-    if let Some(ProviderDriverConfig::Antigravity(cfg)) = &launch.spec.driver_config
+    if let Some(ProviderConfig::Antigravity(cfg)) = &launch.spec.provider_config
         && cfg.auth_method == AntigravityAuthMethod::OauthBusiness
     {
         write_business_profile_settings(

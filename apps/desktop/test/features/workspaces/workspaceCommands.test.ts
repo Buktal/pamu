@@ -65,7 +65,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
       instanceId: "claude",
       executablePath: null,
       serverUrl: null,
-      driverConfig: null,
+      providerConfig: null,
     },
     instanceId: "claude",
     instanceDisplayName: "Claude Code",

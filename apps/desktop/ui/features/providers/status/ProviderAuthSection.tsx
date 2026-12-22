@@ -154,7 +154,7 @@ export function ProviderAuthSection({
   const [copiedCmd, copyCmd] = useCopyFeedback();
   const [copiedUrl, copyUrl] = useCopyFeedback();
   const summary = summarizeAuth(active, t);
-  const isAntigravity = active.instance.driver === "antigravity";
+  const isAntigravity = active.instance.providerKind === "antigravity";
   const isOauthMethod =
     authMethod === "oauth-personal" || authMethod === "oauth-business";
   const needsApiKey =

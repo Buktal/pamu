@@ -22,7 +22,7 @@ describe("ComposerTray", () => {
           instanceId: "claude",
           executablePath: null,
           serverUrl: null,
-          driverConfig: null,
+          providerConfig: null,
         },
         providerLabel: "Claude Code",
         permissionMode: "read_only",

@@ -27,9 +27,8 @@ mod instances_tests {
     use pamu_provider_api::{
         AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
         CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, OpenCodeInstanceConfig,
-        ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarPatch,
-        ProviderInstanceConfig, ProviderInstanceResolver, SecretFieldPatch,
-        UpdateProviderInstanceInput,
+        ProviderAccentColor, ProviderConfig, ProviderEnvVarPatch, ProviderInstanceConfig,
+        ProviderInstanceResolver, ProviderKind, SecretFieldPatch, UpdateProviderInstanceInput,
     };
 
     use super::super::instances::*;
@@ -69,7 +68,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("opencode-remote".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "Remote OpenCode".into(),
                 accent_color: Some(ProviderAccentColor::Violet),
                 enabled: true,
@@ -89,7 +88,7 @@ mod instances_tests {
                         }),
                     },
                 ],
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                     binary_path: None,
                     server_url: Some("https://opencode.internal:4096".into()),
                     server_password_secret_ref: None,
@@ -168,12 +167,10 @@ mod instances_tests {
                 accent_color: None,
                 enabled: None,
                 environment: None,
-                config: Some(ProviderDriverConfig::Antigravity(
-                    AntigravityInstanceConfig {
-                        auth_method: AntigravityAuthMethod::GeminiApiKey,
-                        ..AntigravityInstanceConfig::default()
-                    },
-                )),
+                config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                })),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-first-key-1234567890".into(),
                 }),
@@ -250,7 +247,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-boundary".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Antigravity Boundary".into(),
                 accent_color: Some(ProviderAccentColor::Emerald),
                 enabled: true,
@@ -262,7 +259,7 @@ mod instances_tests {
                         value: env_secret.into(),
                     }),
                 }],
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
@@ -279,12 +276,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("oc-boundary".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "OpenCode Boundary".into(),
                 accent_color: Some(ProviderAccentColor::Violet),
                 enabled: true,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                     binary_path: None,
                     server_url: Some("https://remote.boundary.local:4096".into()),
                     server_password_secret_ref: None,
@@ -304,12 +301,12 @@ mod instances_tests {
                 &secrets,
                 CreateProviderInstanceInput {
                     id: Some(format!("acp-cap-{idx:02}")),
-                    driver: ProviderDriverKind::Acp,
+                    provider_kind: ProviderKind::Acp,
                     display_name: format!("ACP Cap {idx:02}"),
                     accent_color: Some(ProviderAccentColor::Slate),
                     enabled: true,
                     environment: Vec::new(),
-                    config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                    config: ProviderConfig::Acp(AcpInstanceConfig {
                         source: AcpSourceKind::Local,
                         command_path: Some("/usr/local/bin/my-acp".into()),
                         command_args: vec!["--acp".into()],
@@ -333,12 +330,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-overflow-65".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Overflow 65".into(),
                 accent_color: Some(ProviderAccentColor::Rose),
                 enabled: true,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig::default()),
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig::default()),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIzaOverflowShouldNeverPersist".into(),
                 }),
@@ -419,7 +416,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("oc-fail-closed".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "OpenCode Auth".into(),
                 accent_color: None,
                 enabled: true,
@@ -431,7 +428,7 @@ mod instances_tests {
                         value: "secret-env-val-111".into(),
                     }),
                 }],
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "secret-srv-pass-222".into(),
@@ -445,12 +442,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-fail-closed".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Antigravity Key".into(),
                 accent_color: None,
                 enabled: true,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
@@ -570,12 +567,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("oc-auth-e2e".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "OpenCode E2E".into(),
                 accent_color: None,
                 enabled: true,
                 environment: vec![],
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "pw-e2e-secret-999".into(),
@@ -704,12 +701,10 @@ mod instances_tests {
                 accent_color: None,
                 enabled: None,
                 environment: None,
-                config: Some(ProviderDriverConfig::Antigravity(
-                    AntigravityInstanceConfig {
-                        auth_method: AntigravityAuthMethod::GeminiApiKey,
-                        ..AntigravityInstanceConfig::default()
-                    },
-                )),
+                config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                })),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-new-key-after-loss".into(),
                 }),
@@ -741,7 +736,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-five-secrets".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Antigravity Five".into(),
                 accent_color: None,
                 enabled: true,
@@ -779,7 +774,7 @@ mod instances_tests {
                         }),
                     },
                 ],
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
@@ -868,7 +863,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-must-rollback".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Rollback".into(),
                 accent_color: None,
                 enabled: true,
@@ -882,7 +877,7 @@ mod instances_tests {
                         }),
                     })
                     .collect(),
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),

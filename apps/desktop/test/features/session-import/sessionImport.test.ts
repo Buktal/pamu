@@ -25,8 +25,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  DEFAULT_DRIVER_CAPABILITIES,
-  PROVIDER_DRIVER_CATALOG,
+  DEFAULT_PROVIDER_CAPABILITIES,
+  PROVIDER_UI_CATALOG,
   type ProviderInstanceState,
 } from "@/features/providers";
 import { MarketplaceManageView } from "@/features/providers/marketplace";
@@ -54,41 +54,46 @@ const HOUR_MS = 3_600_000;
 // Builds a synthetic ProviderInstanceState fixture with customizable capability overrides.
 function makeInstanceState(params: {
   id: string;
-  driver: ProviderInstanceConfig["driver"];
+  providerKind: ProviderInstanceConfig["providerKind"];
   displayName: string;
   enabled?: boolean;
   capabilitiesOverride?: Partial<ProviderCapabilities>;
 }): ProviderInstanceState {
-  const baseCaps = DEFAULT_DRIVER_CAPABILITIES[params.driver];
+  const baseCaps = DEFAULT_PROVIDER_CAPABILITIES[params.providerKind];
   const config: ProviderInstanceConfig["config"] =
-    params.driver === "claude"
-      ? { driver: "claude", binaryPath: null, homePath: null, customModels: [] }
-      : params.driver === "codex"
+    params.providerKind === "claude"
+      ? {
+          providerKind: "claude",
+          binaryPath: null,
+          homePath: null,
+          customModels: [],
+        }
+      : params.providerKind === "codex"
         ? {
-            driver: "codex",
+            providerKind: "codex",
             binaryPath: null,
             homePath: null,
             shadowHomePath: null,
             customModels: [],
           }
-        : params.driver === "opencode"
+        : params.providerKind === "opencode"
           ? {
-              driver: "opencode",
+              providerKind: "opencode",
               binaryPath: null,
               serverUrl: null,
               serverPasswordSecretRef: null,
               customModels: [],
             }
-          : params.driver === "pi"
+          : params.providerKind === "pi"
             ? {
-                driver: "pi",
+                providerKind: "pi",
                 binaryPath: null,
                 launchArgs: null,
                 customModels: [],
               }
-            : params.driver === "antigravity"
+            : params.providerKind === "antigravity"
               ? {
-                  driver: "antigravity",
+                  providerKind: "antigravity",
                   binaryPath: null,
                   authMethod: "oauth-personal",
                   apiKeySecretRef: null,
@@ -97,7 +102,7 @@ function makeInstanceState(params: {
                   customModels: [],
                 }
               : {
-                  driver: "acp",
+                  providerKind: "acp",
                   source: "local",
                   agentId: null,
                   commandPath: "/usr/local/bin/custom-acp",
@@ -108,7 +113,7 @@ function makeInstanceState(params: {
                 };
   const instance: ProviderInstanceConfig = {
     id: params.id,
-    driver: params.driver,
+    providerKind: params.providerKind,
     displayName: params.displayName,
     enabled: params.enabled ?? true,
     builtinDefault: params.id === "claude",
@@ -121,7 +126,7 @@ function makeInstanceState(params: {
   };
   return {
     instance,
-    meta: PROVIDER_DRIVER_CATALOG[params.driver],
+    meta: PROVIDER_UI_CATALOG[params.providerKind],
     configuredPath: null,
     readiness: {
       kind: "ready",
@@ -177,7 +182,7 @@ function makeImportedThread(overrides: Partial<Thread> = {}): Thread {
       provider: "claude",
       executablePath: null,
       serverUrl: null,
-      driverConfig: null,
+      providerConfig: null,
     },
     instanceId: "claude",
     instanceDisplayName: "Claude Code",
@@ -252,29 +257,29 @@ describe("Native Session Import domain model", () => {
     const instances = [
       makeInstanceState({
         id: "claude",
-        driver: "claude",
+        providerKind: "claude",
         displayName: "Claude Code",
       }),
       makeInstanceState({
         id: "codex-disabled",
-        driver: "codex",
+        providerKind: "codex",
         displayName: "Codex (Disabled)",
         enabled: false,
       }),
       makeInstanceState({
         id: "acp-no-list",
-        driver: "acp",
+        providerKind: "acp",
         displayName: "Generic ACP (No List)",
       }),
       makeInstanceState({
         id: "acp-with-list",
-        driver: "acp",
+        providerKind: "acp",
         displayName: "Custom ACP (Listable)",
         capabilitiesOverride: { listNativeSessions: true },
       }),
       makeInstanceState({
         id: "antigravity-default",
-        driver: "antigravity",
+        providerKind: "antigravity",
         displayName: "Antigravity",
       }),
     ];
@@ -674,12 +679,12 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
   test("renders candidate cards with already-imported jump badge, Claude external-lock warning + copy CTA, and truncation notice", async () => {
     const claude = makeInstanceState({
       id: "claude",
-      driver: "claude",
+      providerKind: "claude",
       displayName: "Claude Code",
     });
     const codex = makeInstanceState({
       id: "codex",
-      driver: "codex",
+      providerKind: "codex",
       displayName: "Codex CLI",
     });
 

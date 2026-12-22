@@ -1,9 +1,9 @@
-//! Typed per-driver configuration structs and discriminated `ProviderDriverConfig` union.
+//! Typed per-provider configuration structs and discriminated `ProviderConfig` union.
 //! Plaintext credentials never appear here; sensitive fields carry only opaque `sec_*` references.
 
 use serde::{Deserialize, Serialize};
 
-use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderDriverKind};
+use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderKind};
 use crate::ProviderAuthStatus;
 
 /// Typed persisted configuration for a Claude Code provider instance.
@@ -133,10 +133,10 @@ pub struct AcpInstanceConfig {
     pub custom_models: Vec<String>,
 }
 
-/// Discriminated union holding the strongly typed configuration block for one provider driver.
+/// Discriminated union holding the strongly typed configuration block for one provider kind.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(tag = "driver", rename_all = "lowercase")]
-pub enum ProviderDriverConfig {
+#[serde(tag = "providerKind", rename_all = "lowercase")]
+pub enum ProviderConfig {
     Claude(ClaudeInstanceConfig),
     Codex(CodexInstanceConfig),
     Antigravity(AntigravityInstanceConfig),
@@ -146,16 +146,16 @@ pub enum ProviderDriverConfig {
     Acp(AcpInstanceConfig),
 }
 
-impl ProviderDriverConfig {
-    /// Returns the driver kind corresponding to this typed config variant.
-    pub const fn driver(&self) -> ProviderDriverKind {
+impl ProviderConfig {
+    /// Returns the provider kind corresponding to this typed config variant.
+    pub const fn provider_kind(&self) -> ProviderKind {
         match self {
-            Self::Claude(_) => ProviderDriverKind::Claude,
-            Self::Codex(_) => ProviderDriverKind::Codex,
-            Self::Antigravity(_) => ProviderDriverKind::Antigravity,
-            Self::OpenCode(_) => ProviderDriverKind::OpenCode,
-            Self::Pi(_) => ProviderDriverKind::Pi,
-            Self::Acp(_) => ProviderDriverKind::Acp,
+            Self::Claude(_) => ProviderKind::Claude,
+            Self::Codex(_) => ProviderKind::Codex,
+            Self::Antigravity(_) => ProviderKind::Antigravity,
+            Self::OpenCode(_) => ProviderKind::OpenCode,
+            Self::Pi(_) => ProviderKind::Pi,
+            Self::Acp(_) => ProviderKind::Acp,
         }
     }
 

@@ -9,11 +9,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
-    CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES,
-    ProviderDriverConfig, ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec,
-    ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext,
-    UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_instance_id,
-    validate_provider_instance_config,
+    CreateProviderInstanceInput, InstanceResolveError, MAX_PROVIDER_INSTANCES, ProviderConfig,
+    ProviderInstanceConfig, ProviderInstanceResolver, ProviderLaunchSpec, ResolvedProviderInstance,
+    ResolvedProviderLaunch, ResolvedRuntimeContext, UpdateProviderInstanceInput,
+    compute_config_fingerprint, is_valid_instance_id, validate_provider_instance_config,
 };
 
 use super::instance_patches::{
@@ -74,13 +73,13 @@ impl DesktopInstanceResolver {
         }
 
         let api_key = match &instance.config {
-            ProviderDriverConfig::Antigravity(cfg) => {
+            ProviderConfig::Antigravity(cfg) => {
                 hydrator.lookup(cfg.api_key_secret_ref.as_deref(), "API Key")
             }
             _ => None,
         };
         let server_password = match &instance.config {
-            ProviderDriverConfig::OpenCode(cfg) => {
+            ProviderConfig::OpenCode(cfg) => {
                 hydrator.lookup(cfg.server_password_secret_ref.as_deref(), "服务器密码")
             }
             _ => None,
@@ -120,8 +119,11 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
         let hydrated = Self::hydrate_instance_secrets(instance, &secret_map)
             .map_err(InstanceResolveError::Invalid)?;
 
-        let fingerprint =
-            compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
+        let fingerprint = compute_config_fingerprint(
+            instance.provider_kind,
+            &instance.config,
+            &instance.environment,
+        );
         let executable_path = instance
             .config
             .binary_or_command_path()
@@ -136,11 +138,11 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             .map(str::to_string);
 
         let sanitized_spec = ProviderLaunchSpec {
-            provider: instance.driver.as_str().to_string(),
+            provider: instance.provider_kind.as_str().to_string(),
             instance_id: Some(instance.id.clone()),
             executable_path: executable_path.clone(),
             server_url: server_url.clone(),
-            driver_config: Some(instance.config.without_secret_refs()),
+            provider_config: Some(instance.config.without_secret_refs()),
         };
 
         let acp_registry_launch =
@@ -148,11 +150,11 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
 
         let runtime_launch = ResolvedProviderLaunch {
             spec: ProviderLaunchSpec {
-                provider: instance.driver.as_str().to_string(),
+                provider: instance.provider_kind.as_str().to_string(),
                 instance_id: Some(instance.id.clone()),
                 executable_path,
                 server_url,
-                driver_config: Some(instance.config.clone()),
+                provider_config: Some(instance.config.clone()),
             },
             runtime: ResolvedRuntimeContext {
                 environment: hydrated.environment,
@@ -192,7 +194,7 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             .map(|inst| pamu_provider_api::ProviderInstanceDescriptor {
                 instance_id: inst.id.clone(),
                 display_name: inst.display_name.clone(),
-                provider: inst.driver.as_str().to_string(),
+                provider: inst.provider_kind.as_str().to_string(),
                 enabled: inst.enabled,
             })
             .collect()
@@ -203,9 +205,9 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
 /// `config` targets `AcpSourceKind::Registry`. Never triggers network I/O on the resolver path.
 fn resolve_acp_registry_launch_hint(
     data_dir: &std::path::Path,
-    config: &ProviderDriverConfig,
+    config: &ProviderConfig,
 ) -> Option<pamu_provider_api::AcpRegistryLaunchHint> {
-    let ProviderDriverConfig::Acp(cfg) = config else {
+    let ProviderConfig::Acp(cfg) = config else {
         return None;
     };
     if cfg.source != pamu_provider_api::AcpSourceKind::Registry {
@@ -324,7 +326,7 @@ pub fn create_instance(
     if snapshot.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
         return Err(SettingsError::InstanceLimitReached.into());
     }
-    if input.config.driver() != input.driver {
+    if input.config.provider_kind() != input.provider_kind {
         return Err(ProviderInstanceStoreError::invalid(
             "Provider 实例配置与驱动类型不匹配",
         ));
@@ -349,7 +351,7 @@ pub fn create_instance(
             }
             explicit.to_string()
         }
-        None => generate_instance_id(input.driver.as_str(), &snapshot.provider_instances),
+        None => generate_instance_id(input.provider_kind.as_str(), &snapshot.provider_instances),
     };
 
     let mut batch = SecretBatchPatch::default();
@@ -364,11 +366,11 @@ pub fn create_instance(
     let environment = stage_env_patches(&[], input.environment, &mut batch, &mut Vec::new())?;
     let record = ProviderInstanceConfig {
         id: id.clone(),
-        driver: input.driver,
+        provider_kind: input.provider_kind,
         display_name,
         accent_color: input
             .accent_color
-            .or_else(|| Some(input.driver.default_accent_color())),
+            .or_else(|| Some(input.provider_kind.default_accent_color())),
         enabled: input.enabled,
         builtin_default: false,
         environment,
@@ -433,7 +435,7 @@ pub fn update_instance(
         updated.enabled = enabled;
     }
     if let Some(incoming_config) = input.config {
-        if incoming_config.driver() != existing.driver {
+        if incoming_config.provider_kind() != existing.provider_kind {
             return Err(ProviderInstanceStoreError::invalid(
                 "不能更改已有实例的驱动类型",
             ));

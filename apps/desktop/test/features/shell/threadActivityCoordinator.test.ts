@@ -45,7 +45,7 @@ function makeThread(
       instanceId: "claude",
       executablePath: null,
       serverUrl: null,
-      driverConfig: null,
+      providerConfig: null,
     },
     instanceId: "claude",
     instanceDisplayName: null,

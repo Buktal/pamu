@@ -11,7 +11,7 @@ use pamu_agent_runtime::{
         DesktopSettings, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
     },
 };
-use pamu_provider_api::{AcpAuthMethodKind, ProviderDriverKind, ProviderStatus};
+use pamu_provider_api::{AcpAuthMethodKind, ProviderKind, ProviderStatus};
 use tauri::{AppHandle, Manager, State};
 
 use crate::{
@@ -213,7 +213,7 @@ pub async fn shell_acp_prepare_terminal_auth(
             format!("找不到 Provider 实例：{trimmed_id}"),
         )
     })?;
-    if instance.driver != ProviderDriverKind::Acp {
+    if instance.provider_kind != ProviderKind::Acp {
         return Err(HostCommandError::host_with_message(
             CommandFailureCode::AcpAuthMethodUnsupported,
             stage::PROVIDER,

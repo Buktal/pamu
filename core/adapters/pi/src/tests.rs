@@ -202,7 +202,7 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
     use std::io::Write;
 
     use pamu_adapter_support::reasoning::normalize_reasoning_effort;
-    use pamu_provider_api::{PiInstanceConfig, ProviderDriverConfig, ProviderLaunchSpec};
+    use pamu_provider_api::{PiInstanceConfig, ProviderConfig, ProviderLaunchSpec};
 
     let dir = tempfile::tempdir().unwrap();
     let cfg_bin = dir.path().join("pi-configured.exe");
@@ -219,7 +219,7 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
     let settings = ProviderLaunchSpec {
         provider: "pi".into(),
         executable_path: Some(top_bin),
-        driver_config: Some(ProviderDriverConfig::Pi(PiInstanceConfig {
+        provider_config: Some(ProviderConfig::Pi(PiInstanceConfig {
             binary_path: Some(cfg_bin.to_string_lossy().into_owned()),
             ..PiInstanceConfig::default()
         })),

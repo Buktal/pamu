@@ -13,7 +13,7 @@ use pamu_agent_runtime::{
     DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot, diagnostics::stage,
     format_suggested_file_name, updater::DesktopUpdatePackagingKind,
 };
-use pamu_provider_api::{ProviderDriverConfig, ProviderInstanceConfig};
+use pamu_provider_api::{ProviderConfig, ProviderInstanceConfig};
 use tauri::{AppHandle, Manager};
 
 use crate::{
@@ -247,37 +247,37 @@ pub(crate) fn build_provider_snapshot(
     let custom_models;
 
     match &instance.config {
-        ProviderDriverConfig::Claude(cfg) => {
+        ProviderConfig::Claude(cfg) => {
             executable_path = cfg.binary_path.clone();
             home_path = cfg.home_path.clone();
             custom_models = cfg.custom_models.clone();
         }
-        ProviderDriverConfig::Codex(cfg) => {
+        ProviderConfig::Codex(cfg) => {
             executable_path = cfg.binary_path.clone();
             home_path = cfg.home_path.clone();
             shadow_home_path = cfg.shadow_home_path.clone();
             custom_models = cfg.custom_models.clone();
         }
-        ProviderDriverConfig::Antigravity(cfg) => {
+        ProviderConfig::Antigravity(cfg) => {
             executable_path = cfg.binary_path.clone();
             auth_method = Some(format!("{:?}", cfg.auth_method).to_ascii_lowercase());
             has_api_key = cfg.api_key_secret_ref.is_some();
             custom_models = cfg.custom_models.clone();
         }
-        ProviderDriverConfig::OpenCode(cfg) => {
+        ProviderConfig::OpenCode(cfg) => {
             executable_path = cfg.binary_path.clone();
             server_url = cfg.server_url.clone();
             has_server_password = cfg.server_password_secret_ref.is_some();
             custom_models = cfg.custom_models.clone();
         }
-        ProviderDriverConfig::Pi(cfg) => {
+        ProviderConfig::Pi(cfg) => {
             executable_path = cfg.binary_path.clone();
             if let Some(args) = &cfg.launch_args {
                 launch_args = redact_pi_launch_args(args);
             }
             custom_models = cfg.custom_models.clone();
         }
-        ProviderDriverConfig::Acp(cfg) => {
+        ProviderConfig::Acp(cfg) => {
             executable_path = cfg.command_path.clone();
             launch_args = redact_launch_arg_tokens(cfg.command_args.clone());
             auth_method = cfg.auth_method_id.clone();
@@ -307,7 +307,7 @@ pub(crate) fn build_provider_snapshot(
 
     DiagnosticProviderSnapshot {
         id: instance.id.clone(),
-        driver: instance.driver.as_str().to_string(),
+        provider_kind: instance.provider_kind.as_str().to_string(),
         display_name: instance.display_name.clone(),
         enabled: instance.enabled,
         builtin_default: instance.builtin_default,

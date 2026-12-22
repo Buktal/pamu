@@ -104,7 +104,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
         },
         providers: vec![DiagnosticProviderSnapshot {
             id: "opencode-remote".to_string(),
-            driver: "opencode".to_string(),
+            provider_kind: "opencode".to_string(),
             display_name: "Remote OpenCode".to_string(),
             enabled: true,
             builtin_default: false,

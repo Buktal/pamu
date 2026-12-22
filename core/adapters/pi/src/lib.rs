@@ -28,8 +28,8 @@ use pamu_platform::{fs_atomic, paths as platform_paths, process};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
-    ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverKind,
-    ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError,
+    ProviderFuture, ProviderKind, ProviderLaunchSpec, ProviderSession, ProviderStatus,
     ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext, util::sha256_hex,
 };
 
@@ -63,7 +63,7 @@ impl ProviderAdapter for PiAdapter {
             id: "pi",
             name: "Pi",
             supports_server_url: false,
-            capabilities: ProviderDriverKind::Pi.baseline_capabilities(),
+            capabilities: ProviderKind::Pi.baseline_capabilities(),
         }
     }
 

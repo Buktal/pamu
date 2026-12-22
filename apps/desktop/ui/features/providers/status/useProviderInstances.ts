@@ -21,9 +21,9 @@ import {
 import {
   groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
-  PROVIDER_DRIVER_CATALOG,
-  type ProviderDriverMeta,
-} from "@/features/providers/providerDrivers";
+  PROVIDER_UI_CATALOG,
+  type ProviderUiMeta,
+} from "@/features/providers/providerDescriptorUi";
 import { resolveWorkspaceMainExecutionRoot } from "@/lib/executionRoot";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
@@ -49,7 +49,7 @@ const PROBE_CACHE_STALE_MS = 60_000;
 
 export interface ProviderInstanceState {
   instance: ProviderInstanceConfig;
-  meta: ProviderDriverMeta;
+  meta: ProviderUiMeta;
   configuredPath: string | null;
   readiness: ProviderReadiness;
   capabilities: ProviderCapabilities;
@@ -69,7 +69,7 @@ function computeInstanceProbeFingerprint(
         `${entry.name}:${entry.sensitive ? (entry.secretRef ?? "") : (entry.value ?? "")}`,
     )
     .join(";");
-  switch (config.driver) {
+  switch (config.providerKind) {
     case "claude":
       return `claude|${config.binaryPath ?? ""}|${config.homePath ?? ""}|${envSig}`;
     case "codex":
@@ -120,13 +120,13 @@ function buildProviderInstanceState(params: {
         errorReason: null,
       };
   const resolvedCaps = resolveEffectiveCapabilities({
-    driver: instance.driver,
+    providerKind: instance.providerKind,
     negotiated: readiness.negotiatedCapabilities,
-    driverBaseline: driverBaselines[instance.driver] ?? null,
+    providerBaseline: driverBaselines[instance.providerKind] ?? null,
   });
   return {
     instance,
-    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
+    meta: PROVIDER_UI_CATALOG[instance.providerKind],
     configuredPath,
     readiness,
     capabilities: resolvedCaps.capabilities,
@@ -263,8 +263,8 @@ function deriveProviderCollectionView(
   }
   const enabledInstances = instances.filter((entry) => entry.instance.enabled);
   const grouped = {
-    builtin: instances.filter((entry) => entry.instance.driver !== "acp"),
-    acp: instances.filter((entry) => entry.instance.driver === "acp"),
+    builtin: instances.filter((entry) => entry.instance.providerKind !== "acp"),
+    acp: instances.filter((entry) => entry.instance.providerKind === "acp"),
   };
   const activeInstanceId = resolveActiveInstanceId(
     defaultProviderInstanceId,

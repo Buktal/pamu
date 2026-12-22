@@ -10,7 +10,7 @@ import type {
   ImportNativeSessionsResult,
   NativeSessionImportCandidate,
 } from "@pamu/contracts";
-import type { ProviderInstanceSummary } from "@/lib/providerDrivers";
+import type { ProviderInstanceSummary } from "@/lib/providerDescriptors";
 
 export type SessionImportScope = "current" | "all";
 export type SessionImportTimeRange = "all" | "24h" | "7d" | "30d";

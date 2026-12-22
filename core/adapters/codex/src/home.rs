@@ -10,8 +10,8 @@ use std::{
 
 use pamu_platform::{paths::user_home_dir, process};
 use pamu_provider_api::{
-    HydratedExternalMcpTransport, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
-    ProviderDriverConfig, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
+    HydratedExternalMcpTransport, ProviderConfig, ProviderDiagnosticItem,
+    ProviderDiagnosticSeverity, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
     ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
 };
 
@@ -102,8 +102,8 @@ pub(crate) struct ResolvedCodexHome {
 
 /// Returns the configured Codex CLI binary path override from typed config or fallback `executable_path`.
 pub(crate) fn configured_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Codex(cfg)) => cfg
+    match &spec.provider_config {
+        Some(ProviderConfig::Codex(cfg)) => cfg
             .binary_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
@@ -114,8 +114,8 @@ pub(crate) fn configured_binary_path(spec: &ProviderLaunchSpec) -> Option<PathBu
 
 /// Returns the configured Codex `home_path`, if any.
 pub(crate) fn configured_home_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Codex(cfg)) => cfg
+    match &spec.provider_config {
+        Some(ProviderConfig::Codex(cfg)) => cfg
             .home_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
@@ -125,8 +125,8 @@ pub(crate) fn configured_home_path(spec: &ProviderLaunchSpec) -> Option<PathBuf>
 
 /// Returns the configured Codex `shadow_home_path`, if any.
 pub(crate) fn configured_shadow_home_path(spec: &ProviderLaunchSpec) -> Option<PathBuf> {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Codex(cfg)) => cfg
+    match &spec.provider_config {
+        Some(ProviderConfig::Codex(cfg)) => cfg
             .shadow_home_path
             .as_deref()
             .and_then(|raw| process::sanitize_configured_path(Some(Path::new(raw)))),
@@ -136,8 +136,8 @@ pub(crate) fn configured_shadow_home_path(spec: &ProviderLaunchSpec) -> Option<P
 
 /// Returns user-configured custom model identifiers on this Codex instance.
 pub(crate) fn custom_models(spec: &ProviderLaunchSpec) -> &[String] {
-    match &spec.driver_config {
-        Some(ProviderDriverConfig::Codex(cfg)) => &cfg.custom_models,
+    match &spec.provider_config {
+        Some(ProviderConfig::Codex(cfg)) => &cfg.custom_models,
         _ => &[],
     }
 }

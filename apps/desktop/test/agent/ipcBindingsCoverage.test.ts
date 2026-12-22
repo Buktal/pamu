@@ -150,10 +150,10 @@ describe("generated IPC bindings dispatch coverage", () => {
     await pickWorkspaceDirectory();
     await pickAttachments();
     await createProviderInstance({
-      driver: "claude",
+      providerKind: "claude",
       displayName: "Claude Custom",
       config: {
-        driver: "claude",
+        providerKind: "claude",
         binaryPath: null,
         homePath: null,
         customModels: [],
@@ -386,7 +386,7 @@ describe("generated IPC bindings dispatch coverage", () => {
         instanceId: "claude",
         executablePath: null,
         serverUrl: null,
-        driverConfig: null,
+        providerConfig: null,
       },
       permissionMode: "ask",
     });
@@ -480,7 +480,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       },
       {
         name: PROVIDER_AUTH_CHANGED_EVENT,
-        payload: { instanceId: "codex", driver: "codex" },
+        payload: { instanceId: "codex", providerKind: "codex" },
       },
       {
         name: RUNTIME_QUOTA_UPDATED_EVENT,

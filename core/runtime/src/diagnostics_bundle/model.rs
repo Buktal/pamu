@@ -108,7 +108,7 @@ pub struct DiagnosticProviderEnvSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticProviderSnapshot {
     pub id: String,
-    pub driver: String,
+    pub provider_kind: String,
     pub display_name: String,
     pub enabled: bool,
     pub builtin_default: bool,

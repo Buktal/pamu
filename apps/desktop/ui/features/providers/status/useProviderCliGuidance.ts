@@ -5,19 +5,19 @@
 import type { CliCommandGuidance, CliGuidanceAction } from "@pamu/contracts";
 import { useEffect, useState } from "react";
 import { getMarketplaceCommandGuidance } from "@/agent/marketplace";
-import { isBuiltinDriverId } from "@/features/providers/providerDrivers";
+import { isBuiltinProviderId } from "@/features/providers/providerDescriptorUi";
 
 export interface UseProviderCliGuidanceParams {
-  driver: string;
+  providerKind: string;
   installed: boolean;
 }
 
 // Loads read-only official-channel install or upgrade command guidance for a built-in provider.
 export function useProviderCliGuidance({
-  driver,
+  providerKind,
   installed,
 }: UseProviderCliGuidanceParams) {
-  const supportsGuidance = isBuiltinDriverId(driver);
+  const supportsGuidance = isBuiltinProviderId(providerKind);
   const action: CliGuidanceAction = installed ? "upgrade" : "install";
   const [guidance, setGuidance] = useState<CliCommandGuidance | null>(null);
   const [loading, setLoading] = useState(false);
@@ -31,7 +31,7 @@ export function useProviderCliGuidance({
 
     let cancelled = false;
     setLoading(true);
-    void getMarketplaceCommandGuidance({ agentId: driver, action })
+    void getMarketplaceCommandGuidance({ agentId: providerKind, action })
       .then((next) => {
         if (!cancelled) {
           setGuidance(next);
@@ -51,7 +51,7 @@ export function useProviderCliGuidance({
     return () => {
       cancelled = true;
     };
-  }, [action, driver, supportsGuidance]);
+  }, [action, providerKind, supportsGuidance]);
 
   return {
     supportsGuidance,

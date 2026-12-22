@@ -11,7 +11,7 @@ import { FormFieldDescription, FormFieldLabel } from "@/components/FormField";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
-import type { EnvVarDraftRow } from "./driverFieldSchema";
+import type { EnvVarDraftRow } from "./providerFieldSchema";
 import { SecretField, type SecretFieldDraft } from "./SecretField";
 
 export interface ProviderEnvVarsEditorProps {

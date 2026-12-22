@@ -40,7 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import {
-  PROVIDER_DRIVER_CATALOG,
+  PROVIDER_UI_CATALOG,
   ProviderDetailSection,
   type ProviderInstanceState,
 } from "@/features/providers";
@@ -142,7 +142,7 @@ function MarketplaceDetailHeaderCard({
             name={entry.name}
             iconUrl={entry.icon}
             origin={entry.origin}
-            driver={entry.driver}
+            providerKind={entry.providerKind}
             size="lg"
           />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -162,7 +162,7 @@ function MarketplaceDetailHeaderCard({
             </div>
             <p className="text-sm text-muted-foreground">
               {entry.origin === "builtin"
-                ? t(PROVIDER_DRIVER_CATALOG[entry.driver].subtitleKey)
+                ? t(PROVIDER_UI_CATALOG[entry.providerKind].subtitleKey)
                 : entry.description}
             </p>
             {(safeWebsite || safeRepository) && (

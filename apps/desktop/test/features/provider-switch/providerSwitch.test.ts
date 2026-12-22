@@ -28,7 +28,7 @@ import {
 import { resolveThreadComposerCapabilities } from "@/features/threads/threadViewProps";
 import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel";
 import i18n from "@/i18n";
-import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/lib/providerDescriptors";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 
 function renderWithI18n(node: ReturnType<typeof createElement>): string {
@@ -286,7 +286,7 @@ describe("provider switch & transparent handoff UI", () => {
                 instanceId: req.targetInstanceId,
                 executablePath: null,
                 serverUrl: null,
-                driverConfig: null,
+                providerConfig: null,
               },
               instanceId: req.targetInstanceId,
               instanceDisplayName: "Codex Local",
@@ -457,7 +457,7 @@ describe("provider switch & transparent handoff UI", () => {
             instanceId: "codex-a",
             executablePath: null,
             serverUrl: null,
-            driverConfig: null,
+            providerConfig: null,
           },
           instanceId: "codex-a",
           instanceDisplayName: "Codex Local",
@@ -505,7 +505,7 @@ describe("provider switch & transparent handoff UI", () => {
         instanceId: "claude",
         executablePath: null,
         serverUrl: null,
-        driverConfig: null,
+        providerConfig: null,
       },
       instanceId: "claude",
       instanceDisplayName: "Claude",
@@ -532,21 +532,21 @@ describe("provider switch & transparent handoff UI", () => {
     };
 
     const frozenClaudeCaps: ProviderCapabilities = {
-      ...DEFAULT_DRIVER_CAPABILITIES.claude,
+      ...DEFAULT_PROVIDER_CAPABILITIES.claude,
       imageInline: true,
       pdfInline: true,
       maxInlineAttachmentBytes: 50 * 1024 * 1024,
       maxInlineTotalBytes: 50 * 1024 * 1024,
     };
     const strictAcpCaps: ProviderCapabilities = {
-      ...DEFAULT_DRIVER_CAPABILITIES.acp,
+      ...DEFAULT_PROVIDER_CAPABILITIES.acp,
       imageInline: false,
       pdfInline: false,
       maxInlineAttachmentBytes: 2 * 1024 * 1024,
       maxInlineTotalBytes: 2 * 1024 * 1024,
     };
     const tightInlineCaps: ProviderCapabilities = {
-      ...DEFAULT_DRIVER_CAPABILITIES.codex,
+      ...DEFAULT_PROVIDER_CAPABILITIES.codex,
       imageInline: true,
       pdfInline: true,
       maxInlineAttachmentBytes: 2 * 1024 * 1024,

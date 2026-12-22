@@ -28,12 +28,12 @@ use pamu_platform::process;
 use pamu_provider_api::{
     CompactionTrigger, ContextUsage, FailureCategory, HydratedExternalMcpTransport,
     InstanceResolveError, Interaction, InteractionReply, OpenCodeInstanceConfig, PermissionMode,
-    PlanStepStatus, ProviderAccentColor, ProviderAdapter, ProviderCommand,
-    ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderEvent, ProviderInstanceResolver,
-    ProviderLaunchSpec, ProviderNotice, ProviderStatus, ResolvedExternalMcpServer,
-    ResolvedProviderInstance, ResolvedProviderLaunch, ResolvedRuntimeContext, SessionContext,
-    SlashCommandSource, ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta,
-    TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
+    PlanStepStatus, ProviderAccentColor, ProviderAdapter, ProviderCommand, ProviderConfig,
+    ProviderDiagnosticSeverity, ProviderEvent, ProviderInstanceResolver, ProviderLaunchSpec,
+    ProviderNotice, ProviderStatus, ResolvedExternalMcpServer, ResolvedProviderInstance,
+    ResolvedProviderLaunch, ResolvedRuntimeContext, SessionContext, SlashCommandSource,
+    ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
+    TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{crash_scenarios, next_change, protocol_round_trip, send_complete};
 use tokio::{
@@ -78,7 +78,7 @@ impl TestResolver {
             instance_id: Some(instance_id.into()),
             executable_path: config.binary_path.as_deref().map(PathBuf::from),
             server_url: config.server_url.clone(),
-            driver_config: Some(ProviderDriverConfig::OpenCode(config)),
+            provider_config: Some(ProviderConfig::OpenCode(config)),
         };
         let runtime_launch = ResolvedProviderLaunch {
             spec: sanitized.clone(),

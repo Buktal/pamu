@@ -27,8 +27,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   AcpAuthMethodsPanel,
   buildEnvVarSecretUpdateInput,
-  DEFAULT_DRIVER_CAPABILITIES,
-  PROVIDER_DRIVER_CATALOG,
+  DEFAULT_PROVIDER_CAPABILITIES,
+  PROVIDER_UI_CATALOG,
   type ProviderInstanceState,
   runAgentAuthFlow,
   runTerminalAuthHandoff,
@@ -64,7 +64,7 @@ function makeEntry(
   return {
     id: "goose",
     origin: "acp_registry",
-    driver: "acp",
+    providerKind: "acp",
     name: "Goose Agent",
     description: "Open-source ACP coding agent.",
     authors: ["Block"],
@@ -100,7 +100,7 @@ function makeAcpInstanceState(params?: {
   const cliAvailable = params?.cliAvailable ?? true;
   const instance: ProviderInstanceConfig = {
     id: "acp-goose",
-    driver: "acp",
+    providerKind: "acp",
     displayName: "Goose Agent",
     accentColor: "slate",
     enabled: true,
@@ -115,7 +115,7 @@ function makeAcpInstanceState(params?: {
       },
     ],
     config: {
-      driver: "acp",
+      providerKind: "acp",
       source: "registry",
       agentId: "goose",
       commandPath: "/usr/local/bin/goose",
@@ -131,7 +131,7 @@ function makeAcpInstanceState(params?: {
 
   return {
     instance,
-    meta: PROVIDER_DRIVER_CATALOG.acp,
+    meta: PROVIDER_UI_CATALOG.acp,
     configuredPath: "/usr/local/bin/goose",
     readiness: {
       kind: !cliAvailable
@@ -153,7 +153,7 @@ function makeAcpInstanceState(params?: {
       negotiatedCapabilities: null,
       authMethods: params?.authMethods ?? [],
     },
-    capabilities: DEFAULT_DRIVER_CAPABILITIES.acp,
+    capabilities: DEFAULT_PROVIDER_CAPABILITIES.acp,
     capabilitiesNegotiated: false,
     isProbing: false,
     isDefault: false,

@@ -1031,12 +1031,12 @@ export type CreateExternalMcpServerInput = {
 /**  Request payload for creating a new custom or multi-account provider instance via host IPC. */
 export type CreateProviderInstanceInput = {
 	id?: string | null,
-	driver: ProviderDriverKind,
+	providerKind: ProviderKind,
 	displayName: string,
 	accentColor?: ProviderAccentColor | null,
 	enabled?: boolean,
 	environment?: ProviderEnvVarPatch[],
-	config: ProviderDriverConfig,
+	config: ProviderConfig,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
@@ -1775,7 +1775,7 @@ export type ManagedWorktreeThreadRef = {
 export type MarketplaceAgentEntry = {
 	id: string,
 	origin: MarketplaceOrigin,
-	driver: ProviderDriverKind,
+	providerKind: ProviderKind,
 	name: string,
 	description: string,
 	authors: string[],
@@ -2101,7 +2101,7 @@ export type ProviderAccentColor = "blue" | "emerald" | "amber" | "rose" | "viole
  */
 export type ProviderAuthChangedEvent = {
 	instanceId: string,
-	driver: string,
+	providerKind: string,
 };
 
 /**  Typed backend push event for `pamu://provider-auth-changed`. */
@@ -2156,6 +2156,21 @@ export type ProviderCatalogSnapshot = {
 
 export type ProviderCommand = { type: "start"; turnId: string; input: TurnInput } | { type: "interrupt"; turnId: string } | { type: "respond"; requestId: string; reply: InteractionReply } | { type: "compact"; turnId: string; customInstructions: string | null } | { type: "cancelSubagent"; nativeSubagentId: string } | { type: "shutdown" };
 
+/**  Discriminated union holding the strongly typed configuration block for one provider kind. */
+export type ProviderConfig = {
+	providerKind: "claude",
+} & ClaudeInstanceConfig | {
+	providerKind: "codex",
+} & CodexInstanceConfig | {
+	providerKind: "antigravity",
+} & AntigravityInstanceConfig | {
+	providerKind: "opencode",
+} & OpenCodeInstanceConfig | {
+	providerKind: "pi",
+} & PiInstanceConfig | {
+	providerKind: "acp",
+} & AcpInstanceConfig;
+
 /**
  *  Per-instance last successful turn defaults updated only after a turn submits cleanly.
  *  Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
@@ -2187,24 +2202,6 @@ export type ProviderDiagnosticItem = {
 
 /**  Severity classification for one structured provider readiness diagnostic item. */
 export type ProviderDiagnosticSeverity = "info" | "warning" | "error";
-
-/**  Discriminated union holding the strongly typed configuration block for one provider driver. */
-export type ProviderDriverConfig = {
-	driver: "claude",
-} & ClaudeInstanceConfig | {
-	driver: "codex",
-} & CodexInstanceConfig | {
-	driver: "antigravity",
-} & AntigravityInstanceConfig | {
-	driver: "opencode",
-} & OpenCodeInstanceConfig | {
-	driver: "pi",
-} & PiInstanceConfig | {
-	driver: "acp",
-} & AcpInstanceConfig;
-
-/**  Supported provider driver kinds converged to 5 built-in first-class drivers + 1 generic ACP driver. */
-export type ProviderDriverKind = "claude" | "codex" | "antigravity" | "opencode" | "pi" | "acp";
 
 /**
  *  One persisted environment variable binding on a provider instance.
@@ -2241,17 +2238,20 @@ export type ProviderFailure = {
 /**  Persisted, secret-free configuration of one named Provider Instance in `settings.json` and IPC responses. */
 export type ProviderInstanceConfig = {
 	id: string,
-	driver: ProviderDriverKind,
+	providerKind: ProviderKind,
 	displayName: string,
 	accentColor: ProviderAccentColor | null,
 	enabled: boolean,
 	builtinDefault: boolean,
 	environment: ProviderEnvVarEntry[],
-	config: ProviderDriverConfig,
+	config: ProviderConfig,
 	lastPermissionMode: PermissionMode | null,
 	lastModelId: string | null,
 	lastReasoningEffort: string | null,
 };
+
+/**  Supported provider kinds converged to 5 built-in first-class providers + 1 generic ACP provider. */
+export type ProviderKind = "claude" | "codex" | "antigravity" | "opencode" | "pi" | "acp";
 
 /**
  *  Secret-free provider launch specification serialized across IPC and SQLite.
@@ -2262,7 +2262,7 @@ export type ProviderLaunchSpec = {
 	instanceId?: string | null,
 	executablePath: string | null,
 	serverUrl: string | null,
-	driverConfig?: ProviderDriverConfig | null,
+	providerConfig?: ProviderConfig | null,
 };
 
 /**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
@@ -3126,7 +3126,7 @@ export type UpdateProviderInstanceInput = {
 	accentColor?: ProviderAccentColor | null,
 	enabled?: boolean | null,
 	environment?: ProviderEnvVarPatch[] | null,
-	config?: ProviderDriverConfig | null,
+	config?: ProviderConfig | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
