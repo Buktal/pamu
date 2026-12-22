@@ -38,38 +38,6 @@ const isConcreteAdapter = (name) => /^pamu-adapter-(?!support$)/.test(name);
 const runCommand = (cmd, args, cwd) =>
   execFileSync(cmd, args, { cwd, encoding: "utf8" });
 
-// Strips // and /* */ JSONC comments while preserving string literals untouched.
-function parseJsonc(raw) {
-  let out = "";
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-    const next = raw[i + 1];
-    if (inString) {
-      out += ch;
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-    } else if (ch === "/" && next === "/") {
-      while (i < raw.length && raw[i] !== "\n") i += 1;
-      if (i < raw.length) out += "\n";
-    } else if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i += 1;
-      i += 1;
-    } else {
-      out += ch;
-    }
-  }
-  return JSON.parse(out);
-}
-
 // Collects all transitive workspace dependencies reachable via non-dev edges from `start`.
 function collectReachable(start, adjacency) {
   const visited = new Set();
@@ -184,7 +152,7 @@ function checkChildCargoToml(relPath, text, violations) {
 
 // Inspects a tsconfig JSONC file for parent-directory traversal outside package/workspace anchors.
 function checkTsconfigAnchoring(relPath, text, violations) {
-  const config = parseJsonc(text);
+  const config = Bun.JSONC.parse(text);
   const options = config.compilerOptions ?? {};
   const extendsList = Array.isArray(config.extends)
     ? config.extends
@@ -234,11 +202,17 @@ function scanTextFile(relPath, text, violations, skipPrivateStrings) {
   });
 }
 
-// Runs all repository meta-invariants on tracked files and Cargo metadata.
+// Runs all repository meta-invariants on tracked + untracked non-ignored files and Cargo metadata.
 export function runRepoInvariantsCheck(rootDir, opts = {}) {
   const files =
     opts.files ??
-    runCommand("git", ["ls-files", "-z"], rootDir).split("\0").filter(Boolean);
+    runCommand(
+      "git",
+      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+      rootDir,
+    )
+      .split("\0")
+      .filter(Boolean);
   const violations = [];
   const dirFileCounts = new Map();
 

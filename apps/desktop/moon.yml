@@ -33,6 +33,7 @@ tasks:
       - "/packages/contracts/*.ts"
     options:
       runFromWorkspaceRoot: true
+      runInCI: false
       inferInputs: false
 
   build:
@@ -56,6 +57,7 @@ tasks:
       - "dist"
     options:
       runFromWorkspaceRoot: true
+      runInCI: false
       inferInputs: false
 
   test:

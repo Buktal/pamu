@@ -8,6 +8,7 @@ import { useQuestionDraftStore } from "./interactions/questionDraftStore";
 import { TurnSubmitGuard, threadSubmitRegistry } from "./submission";
 import { threadViewMemory } from "./threadViewMemory";
 
+export { ThreadExportMenu, useThreadExport } from "./export";
 export {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
@@ -18,11 +19,9 @@ export {
   readComposerSubmissionSnapshot,
   submitComposerTurn,
 } from "./submission";
-export { ThreadExportMenu } from "./ThreadExportMenu";
 export { ThreadView } from "./ThreadView";
 export { SubagentDetailPane } from "./turn/SubagentDetailPane";
 export { SubagentStatusAvatar } from "./turn/SubagentSummaryRow";
-export { useThreadExport } from "./useThreadExport";
 export { TurnSubmitGuard, threadSubmitRegistry };
 
 // Purges all renderer-local UI state owned by features/threads (scroll/disclosure memory, question drafts, submit guard).

@@ -201,6 +201,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       workflowLint: false,
       docs: true,
       frontend: false,
+      desktopBuild: false,
       rustLint: false,
       rustTest: false,
     });
@@ -213,6 +214,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "deadbeef",
     );
     expect(unmappedPlan.frontend).toBe(true);
+    expect(unmappedPlan.desktopBuild).toBe(false);
     expect(unmappedPlan.baseSha).toBe("");
 
     // 3. Desktop test edits affect `desktop:test`, `workspace:repo-invariants`, `workspace:typecheck` and route to `frontend`.
@@ -232,6 +234,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       workflowLint: false,
       docs: false,
       frontend: true,
+      desktopBuild: false,
       rustLint: false,
       rustTest: false,
     });
@@ -255,7 +258,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(knipAffected.tasks).not.toContain("workspace:workflow-lint");
     expect(knipAffected.tasks).not.toContain("workspace:actionlint");
 
-    // 5. Public asset edit triggers `desktop:build` (which is in FRONTEND_CI_TARGETS) and keeps baseSha.
+    // 5. Public asset edit triggers on-demand `desktopBuild=true` while keeping `desktop:build` out of pre-push `moon ci`.
     const publicAssetAffected = queryMoonAffected([
       "apps/desktop/public/icon.png",
     ]);
@@ -266,6 +269,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "deadbeef",
     );
     expect(publicPlan.frontend).toBe(true);
+    expect(publicPlan.desktopBuild).toBe(true);
     expect(publicPlan.baseSha).toBe("deadbeef");
 
     // 6. AST rule edits invalidate both `ast-grep-test` and `ast-grep-scan`.

@@ -36,10 +36,10 @@ import {
   type ThreadProviderSwitchBinding,
 } from "@/features/threads/provider-switch";
 import type { ThreadDraftError } from "@/state";
+import { ThreadExportMenu } from "./export";
 import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
 import type { ThreadActivityState } from "./submission/threadActivityModel";
 import { useComposerBannerDismissals } from "./submission/useComposerBannerDismissals";
-import { ThreadExportMenu } from "./ThreadExportMenu";
 import {
   findLatestRecoverableTurnFailure,
   TurnFailureRecoveryBanner,

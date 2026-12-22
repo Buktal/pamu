@@ -13,8 +13,6 @@ export const FRONTEND_CI_TARGETS = [
   "workspace:repo-invariants",
   "workspace:check-contracts",
   "claude-bridge:build",
-  "desktop:typecheck",
-  "desktop:build",
   "workspace:typecheck",
   "claude-bridge:test",
   "desktop:test",
@@ -73,6 +71,7 @@ export function planCiJobs(affectedTaskIds, changedFiles, resolvedBaseSha) {
   const docs = hasAny(DOCS_TASKS);
   const rustLint = hasAny(RUST_LINT_TASKS);
   const rustTest = hasAny(RUST_TEST_TASKS);
+  const desktopBuild = tasks.has("desktop:build");
   let frontend =
     hasAny(CORE_FRONTEND_TASKS) ||
     ((tasks.has("workspace:lint") ||
@@ -92,18 +91,21 @@ export function planCiJobs(affectedTaskIds, changedFiles, resolvedBaseSha) {
     frontend = true;
   }
 
-  // Clear base_sha when frontend runs without any directly affected target so moon runs the full set.
+  // Clear base_sha when frontend runs without any directly affected target (and not via desktopBuild).
   const hasAffectedFrontendTarget = FRONTEND_CI_TARGETS.some((t) =>
     tasks.has(t),
   );
   const baseSha =
-    frontend && !hasAffectedFrontendTarget ? "" : (resolvedBaseSha ?? "");
+    frontend && !hasAffectedFrontendTarget && !desktopBuild
+      ? ""
+      : (resolvedBaseSha ?? "");
 
   return {
     baseSha,
     workflowLint,
     docs,
     frontend,
+    desktopBuild,
     rustLint,
     rustTest,
   };
@@ -124,6 +126,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
     `workflow_lint=${plan.workflowLint}`,
     `docs=${plan.docs}`,
     `frontend=${plan.frontend}`,
+    `desktop_build=${plan.desktopBuild}`,
     `rust_lint=${plan.rustLint}`,
     `rust_test=${plan.rustTest}`,
   ];

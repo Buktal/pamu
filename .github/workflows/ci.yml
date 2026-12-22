@@ -25,6 +25,7 @@ jobs:
       workflow_lint: ${{ steps.affected.outputs.workflow_lint }}
       docs: ${{ steps.affected.outputs.docs }}
       frontend: ${{ steps.affected.outputs.frontend }}
+      desktop_build: ${{ steps.affected.outputs.desktop_build }}
       rust_lint: ${{ steps.affected.outputs.rust_lint }}
       rust_test: ${{ steps.affected.outputs.rust_test }}
     steps:
@@ -60,6 +61,7 @@ jobs:
               echo "workflow_lint=true"
               echo "docs=true"
               echo "frontend=true"
+              echo "desktop_build=true"
               echo "rust_lint=true"
               echo "rust_test=true"
             } >> "$GITHUB_OUTPUT"
@@ -197,8 +199,6 @@ jobs:
             workspace:repo-invariants
             workspace:check-contracts
             claude-bridge:build
-            desktop:typecheck
-            desktop:build
             workspace:typecheck
             claude-bridge:test
             desktop:test
@@ -209,6 +209,9 @@ jobs:
           else
             moon run "${targets[@]}"
           fi
+      - name: Build desktop Vite bundle when desktop inputs changed
+        if: needs.plan.outputs.desktop_build == 'true'
+        run: moon run desktop:build
 
   rust-lint:
     name: Rust Format & Clippy

@@ -151,7 +151,7 @@ tasks:
 
   repo-invariants:
     description: "Run repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
-    command: "node scripts/check-repo-invariants.mjs"
+    command: "bun scripts/check-repo-invariants.mjs"
     inputs:
       - "scripts/check-repo-invariants.mjs"
       - "@group(repoConfigs)"
@@ -170,7 +170,7 @@ tasks:
 
   repo-invariants-docs:
     description: "Run repository meta-invariant checks without Cargo for docs-only CI fast path."
-    command: "node scripts/check-repo-invariants.mjs --no-cargo"
+    command: "bun scripts/check-repo-invariants.mjs --no-cargo"
     inputs:
       - "scripts/check-repo-invariants.mjs"
       - "@group(docs)"
