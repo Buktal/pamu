@@ -1,6 +1,5 @@
 /**
- * CLI smoke and failure-mode tests for `scripts/ci-plan.ts`, `scripts/lint-shell.ts`,
- * and `scripts/lint-powershell.ps1` (including PowerShell 5.1 syntax compatibility).
+ * CLI smoke and failure-mode tests for `scripts/ci-plan.ts` executed natively under Node.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
@@ -70,42 +69,4 @@ describe("CLI automation scripts", () => {
     expect(written).toContain("rust_lint=false\n");
     expect(written).toContain("rust_test=false\n");
   });
-
-  test("scripts/lint-shell.ts passes against repository shell scripts", () => {
-    const proc = Bun.spawnSync(["bun", "scripts/lint-shell.ts"], {
-      cwd: REPO_ROOT,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(proc.exitCode).toBe(0);
-  });
-
-  test("scripts/lint-powershell.ps1 rejects PowerShell 7-only syntax under PSUseCompatibleSyntax", () => {
-    const tmp = makeTempDir("pamu-pwsh-lint-");
-    fs.writeFileSync(
-      path.join(tmp, "bad.ps1"),
-      "$value = $env:MISSING ?? 'fallback'\nWrite-Output $value\n",
-      "utf8",
-    );
-    const proc = Bun.spawnSync(
-      [
-        "pwsh",
-        "-NoProfile",
-        "-File",
-        "scripts/lint-powershell.ps1",
-        "-TargetPath",
-        tmp,
-      ],
-      {
-        cwd: REPO_ROOT,
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const combined =
-      new TextDecoder().decode(proc.stdout) +
-      new TextDecoder().decode(proc.stderr);
-    expect(proc.exitCode).not.toBe(0);
-    expect(combined).toContain("PSUseCompatibleSyntax");
-  }, 15_000);
 });

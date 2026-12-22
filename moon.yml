@@ -297,6 +297,16 @@ tasks:
       - "apps/desktop/ui/lib/feedbackLinks.ts"
       - "core/runtime/src/host_contracts/settings.rs"
       - "core/runtime/src/diagnostics.rs"
+      - "core/provider-api/src/usage.rs"
+      - "core/runtime/src/git/cli.rs"
+      - "core/runtime/src/pull_requests/github_cli.rs"
+      - "core/runtime/src/terminal/model.rs"
+      - "apps/desktop/src-tauri/src/updater/service.rs"
+      - "packages/claude-bridge/src/policy.ts"
+      - ".cargo/config.toml"
+      - "xtask/src/release_signing.rs"
+      - "scripts/release/build-windows-release.ps1"
+      - "scripts/release/build-macos-release.sh"
       - "scripts/packaging/smoke-ubuntu-package.sh"
       - "scripts/packaging/smoke-macos-package.sh"
       - "scripts/packaging/smoke-windows-package.ps1"
@@ -358,14 +368,30 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
+  automation-lint-test:
+    description: "Verify shell and PowerShell linter runners (including PS5.1 syntax compatibility)."
+    command: "bun test scripts/test/automation-linters.test.ts"
+    inputs:
+      - "scripts/test/automation-linters.test.ts"
+      - "scripts/lint-shell.ts"
+      - "scripts/lint-powershell.ps1"
+      - "scripts/**/*.sh"
+      - "scripts/**/*.ps1"
+      - "mise.toml"
+      - "moon.yml"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   automation-lint:
-    description: "Run actionlint, offline zizmor, shellcheck, and PSScriptAnalyzer across workflows and scripts."
+    description: "Run actionlint, offline zizmor, shellcheck, PSScriptAnalyzer, and linter tests across workflows and scripts."
     command: "noop"
     deps:
       - "actionlint"
       - "zizmor"
       - "shellcheck"
       - "pwsh-lint"
+      - "automation-lint-test"
     inputs: []
     options:
       cache: false
@@ -487,7 +513,7 @@ tasks:
 
   scripts-test:
     description: "Run repository automation, release, structure, and path-anchoring tests."
-    command: "bun test scripts/test"
+    command: 'bun test --path-ignore-patterns "**/automation-linters.test.ts" scripts/test'
     deps:
       - "claude-bridge:build"
     inputs:

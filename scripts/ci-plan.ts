@@ -20,6 +20,7 @@ export const FRONTEND_CI_TARGETS: readonly string[] = [
   "workspace:depcruise",
   "workspace:knip",
   "workspace:docs-links",
+  "workspace:js-audit",
   "workspace:repo-invariants",
   "workspace:check-ipc-coverage",
   "claude-bridge:build",
@@ -35,6 +36,7 @@ const CORE_FRONTEND_TASKS: readonly string[] = [
   "workspace:ast-grep",
   "workspace:depcruise",
   "workspace:knip",
+  "workspace:js-audit",
   "workspace:check-ipc-coverage",
   "workspace:typecheck",
   "claude-bridge:build",
@@ -62,6 +64,7 @@ const AUTOMATION_LINT_TASKS: readonly string[] = [
   "workspace:zizmor",
   "workspace:shellcheck",
   "workspace:pwsh-lint",
+  "workspace:automation-lint-test",
   "workspace:automation-lint",
 ];
 const DOCS_TASKS: readonly string[] = [

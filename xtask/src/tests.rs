@@ -25,6 +25,7 @@ use crate::{
     },
 };
 use crate::{
+    cli::ReleaseSigningMode,
     collect_package::{CollectPackageOptions, collect_desktop_package, parse_bundle_formats},
     release_notes::generate_release_notes,
     release_signing::{
@@ -460,6 +461,7 @@ fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
     assert!(validate_tauri_pubkey(&valid_pubkey).is_ok());
     assert!(validate_tauri_pubkey("").is_err());
     assert!(validate_tauri_pubkey("not-base64!!!").is_err());
+    assert!(validate_tauri_pubkey(TEST_PUBKEY_RAW).is_err());
     assert!(validate_tauri_pubkey(&to_tauri_base64("plain text without header")).is_err());
 
     let make_key = |len: usize| {
@@ -478,21 +480,25 @@ fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
     let config = serde_json::json!({ "plugins": { "updater": { "pubkey": valid_pubkey } } });
     let empty_env = HashMap::new();
     let (preview_errors, preview_summary) =
-        validate_release_signing("preview", &empty_env, &config);
+        validate_release_signing(ReleaseSigningMode::Preview, &empty_env, &config);
     assert!(preview_errors.is_empty());
     assert!(!preview_summary.updater.enabled);
 
-    let (mode_errors, _) = validate_release_signing("nightly", &empty_env, &config);
-    assert!(
-        mode_errors
-            .iter()
-            .any(|e| e.contains("Invalid signing check mode"))
-    );
+    let mode_err = run_cli([
+        "xtask",
+        "check-release-signing",
+        "--mode",
+        "nightly",
+        "--tauri-config",
+        "apps/desktop/src-tauri/tauri.conf.json",
+    ])
+    .unwrap_err();
+    assert!(mode_err.contains("invalid value 'nightly'"));
 
     let mut base_env = HashMap::new();
     base_env.insert("TAURI_SIGNING_PRIVATE_KEY".to_string(), "key".to_string());
     let (unsigned_errors, unsigned_summary) =
-        validate_release_signing("release", &base_env, &config);
+        validate_release_signing(ReleaseSigningMode::Release, &base_env, &config);
     assert!(unsigned_errors.is_empty());
     assert_eq!(unsigned_summary.windows.mode, "unsigned-preview");
     assert_eq!(unsigned_summary.macos.mode, "unsigned-preview");
@@ -506,13 +512,14 @@ fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
     let mut pfx_env = base_env.clone();
     pfx_env.insert("PAMU_ENABLE_WINDOWS_SIGN".to_string(), "1".to_string());
     assert!(
-        !validate_release_signing("release", &pfx_env, &config)
+        !validate_release_signing(ReleaseSigningMode::Release, &pfx_env, &config)
             .0
             .is_empty()
     );
     pfx_env.insert("WINDOWS_CERTIFICATE".to_string(), "pfx".to_string());
     pfx_env.insert("WINDOWS_CERTIFICATE_PASSWORD".to_string(), "pw".to_string());
-    let (pfx_errors, pfx_summary) = validate_release_signing("release", &pfx_env, &config);
+    let (pfx_errors, pfx_summary) =
+        validate_release_signing(ReleaseSigningMode::Release, &pfx_env, &config);
     assert!(pfx_errors.is_empty());
     assert_eq!(pfx_summary.windows.provider, Some("pfx"));
 
@@ -525,7 +532,7 @@ fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
         "Developer ID".to_string(),
     );
     assert!(
-        validate_release_signing("release", &mac_env, &config)
+        validate_release_signing(ReleaseSigningMode::Release, &mac_env, &config)
             .0
             .iter()
             .any(|e| e.contains("notarization"))
@@ -533,12 +540,53 @@ fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
     mac_env.insert("APPLE_API_KEY".to_string(), "pem".to_string());
     mac_env.insert("APPLE_API_KEY_ID".to_string(), "kid".to_string());
     mac_env.insert("APPLE_API_ISSUER".to_string(), "iss".to_string());
-    let (mac_errors, mac_summary) = validate_release_signing("release", &mac_env, &config);
+    let (mac_errors, mac_summary) =
+        validate_release_signing(ReleaseSigningMode::Release, &mac_env, &config);
     assert!(mac_errors.is_empty());
     assert_eq!(
         mac_summary.macos.notarization_provider,
         Some("app-store-connect-api")
     );
+
+    let fake_repo = tempdir().unwrap();
+    let tauri_dir = fake_repo.path().join("apps/desktop/src-tauri");
+    fs::create_dir_all(&tauri_dir).unwrap();
+    fs::write(
+        fake_repo.path().join("package.json"),
+        r#"{"version":"0.9.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        fake_repo.path().join("apps/desktop/package.json"),
+        r#"{"version":"0.9.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        tauri_dir.join("Cargo.toml"),
+        "[package]\nname = \"pamu\"\nversion = \"0.9.0\"\n",
+    )
+    .unwrap();
+    let tauri_conf_path = tauri_dir.join("tauri.conf.json");
+    fs::write(
+        &tauri_conf_path,
+        serde_json::json!({
+            "version": "0.9.0",
+            "plugins": { "updater": { "pubkey": valid_pubkey } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    run_cli([
+        "xtask".to_string(),
+        "check-release-signing".to_string(),
+        "--mode".to_string(),
+        "preview".to_string(),
+        "--tauri-config".to_string(),
+        tauri_conf_path.display().to_string(),
+        "--expected-version".to_string(),
+        "0.9.0".to_string(),
+    ])
+    .unwrap();
 
     assert!(is_valid_semver("0.1.0"));
     assert!(is_valid_semver("0.2.0-preview.1"));

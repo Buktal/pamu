@@ -30,6 +30,7 @@ jiff = { workspace = true }
 minisign-verify = { workspace = true }
 pamu-agent-runtime = { workspace = true, optional = true }
 pamu-provider-api = { workspace = true, optional = true }
+regex = { workspace = true }
 rusqlite = { workspace = true, optional = true }
 semver = { workspace = true }
 serde = { workspace = true }

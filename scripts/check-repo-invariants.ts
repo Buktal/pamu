@@ -47,26 +47,43 @@ const LOCAL_REF_RE =
 const isConcreteAdapter = (name: string): boolean =>
   /^pamu-adapter-(?!support$)/.test(name);
 
-// Validates `cargo metadata` package entries at the external JSON boundary.
-function parseCargoPackages(raw: unknown): CargoPackage[] {
-  if (!isRecord(raw) || !Array.isArray(raw.packages)) {
-    throw new Error("Invalid cargo metadata JSON: missing packages array");
-  }
-  return raw.packages.flatMap((pkg) => {
-    if (!isRecord(pkg) || typeof pkg.name !== "string") return [];
-    const deps = Array.isArray(pkg.dependencies)
-      ? pkg.dependencies.flatMap((d) =>
-          isRecord(d) && typeof d.name === "string"
-            ? [
-                {
-                  name: d.name,
-                  kind: typeof d.kind === "string" ? d.kind : null,
-                },
-              ]
-            : [],
-        )
-      : [];
-    return [{ name: pkg.name, dependencies: deps }];
+const asObj = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {});
+const DEP_KINDS = [
+  ["dependencies", null],
+  ["dev-dependencies", "dev"],
+  ["build-dependencies", "build"],
+] as const;
+
+// Parses workspace member Cargo.toml manifests via smol-toml without spawning Cargo.
+export function loadWorkspaceCargoPackages(rootDir: string): CargoPackage[] {
+  const root = asObj(
+    parseToml(fs.readFileSync(path.join(rootDir, "Cargo.toml"), "utf8")),
+  );
+  const members = asObj(root.workspace).members;
+  const patterns = Array.isArray(members)
+    ? members.filter((m): m is string => typeof m === "string")
+    : [];
+  const dirs = patterns.flatMap((p) =>
+    p.includes("*")
+      ? [...new Bun.Glob(p).scanSync({ cwd: rootDir, onlyFiles: false })]
+      : [p],
+  );
+  return dirs.flatMap((member) => {
+    const manifestPath = path.join(rootDir, member, "Cargo.toml");
+    if (!fs.existsSync(manifestPath)) return [];
+    const rec = asObj(parseToml(fs.readFileSync(manifestPath, "utf8")));
+    const name = asObj(rec.package).name;
+    if (typeof name !== "string") return [];
+    const deps: Array<{ name: string; kind: string | null }> = [];
+    for (const tbl of [rec, ...Object.values(asObj(rec.target))]) {
+      for (const [sec, kind] of DEP_KINDS) {
+        for (const [k, s] of Object.entries(asObj(asObj(tbl)[sec]))) {
+          const dep = asObj(s).package;
+          deps.push({ name: typeof dep === "string" ? dep : k, kind });
+        }
+      }
+    }
+    return [{ name, dependencies: deps }];
   });
 }
 
@@ -295,20 +312,8 @@ export function runRepoInvariantsCheck(
       violations.push(`${dir}:1 [dir-size] ${count} > ${MAX_DIR_FILES}`);
   }
   if (!opts.skipCargo) {
-    const rawMeta: unknown = opts.cargoPackages
-      ? null
-      : JSON.parse(
-          execFileSync(
-            "cargo",
-            ["metadata", "--no-deps", "--format-version", "1"],
-            {
-              cwd: rootDir,
-              encoding: "utf8",
-            },
-          ),
-        );
     checkCargoGraph(
-      opts.cargoPackages ?? parseCargoPackages(rawMeta),
+      opts.cargoPackages ?? loadWorkspaceCargoPackages(rootDir),
       violations,
     );
   }

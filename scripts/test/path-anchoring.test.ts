@@ -1,7 +1,7 @@
 /**
  * Regression invariants for Biome `noRestrictedImports` single-source path anchoring rules.
  * Cargo.toml, tsconfig*.json, and Rust `super::super::` anchoring are enforced directly by
- * `scripts/check-repo-invariants.ts` and `.config/ast-grep/rules/rust/no-super-super.yml`.
+ * `scripts/check-repo-invariants.ts` and `.config/ast-grep/rules/rust/rust-no-super-super.yml`.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";

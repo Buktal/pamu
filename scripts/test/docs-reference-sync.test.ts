@@ -5,6 +5,7 @@
  * the legacy `typescript` JS compiler API.
  */
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -90,6 +91,75 @@ function resolveArchitecturePath(candidate: string): string | null {
     return join(REPO_ROOT, "core/runtime/src", trimmed);
   }
   return null;
+}
+
+// Scans tracked and untracked non-ignored production/automation files for PAMU_* env vars.
+function collectWorkspacePamuEnvVars(): string[] {
+  const internalVars = new Set([
+    "PAMU_CLAUDE_SETTING_SOURCES",
+    "PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE",
+    "PAMU_CLAUDE_MCP_SERVERS_JSON",
+    "PAMU_PI_WORKSPACE",
+    "PAMU_PI_PERMISSION_MODE",
+    "PAMU_IMPORT_ARG_SECRET",
+  ]);
+  const rootPrefixes = [
+    "core/",
+    "apps/",
+    "packages/",
+    "scripts/",
+    ".github/workflows/",
+    "xtask/",
+    ".cargo/config.toml",
+  ];
+  const files = execFileSync(
+    "git",
+    ["ls-files", "-co", "--exclude-standard", "-z"],
+    { cwd: REPO_ROOT, encoding: "utf8" },
+  )
+    .split("\0")
+    .filter(Boolean);
+  const found = new Set<string>();
+  const addMatches = (text: string, re: RegExp) => {
+    for (const match of text.matchAll(re)) {
+      const name = match[1];
+      if (name && !internalVars.has(name)) found.add(name);
+    }
+  };
+  for (const raw of files) {
+    const rel = raw.replaceAll("\\", "/");
+    if (
+      !rootPrefixes.some((prefix) => rel === prefix || rel.startsWith(prefix))
+    ) {
+      continue;
+    }
+    if (
+      /(?:^|\/)(?:test|tests|fixtures)\//.test(rel) ||
+      /tests\.rs$/.test(rel) ||
+      /\.(?:test|spec)\./.test(rel)
+    ) {
+      continue;
+    }
+    if (
+      rel !== ".cargo/config.toml" &&
+      !/\.(?:rs|ts|tsx|js|sh|ps1|yml|yaml)$/.test(rel)
+    ) {
+      continue;
+    }
+    const content = readRepoUtf8(...rel.split("/"));
+    if (rel === ".cargo/config.toml") {
+      addMatches(content, /^(PAMU_[A-Z0-9_]+)\s*=/gm);
+    } else if (/\.(?:rs|ts|tsx|js)$/.test(rel)) {
+      addMatches(content, /"(PAMU_[A-Z0-9_]+)"/g);
+      addMatches(content, /process\.env\.(PAMU_[A-Z0-9_]+)/g);
+    } else {
+      addMatches(content, /\$env:(PAMU_[A-Z0-9_]+)/g);
+      addMatches(content, /\$\{(PAMU_[A-Z0-9_]+)/g);
+      addMatches(content, /\bvars\.(PAMU_[A-Z0-9_]+)/g);
+      addMatches(content, /\b(PAMU_[A-Z0-9_]+)=/g);
+    }
+  }
+  return [...found].sort();
 }
 
 describe("docs/reference and docs/architecture single-source sync", () => {
@@ -280,20 +350,9 @@ describe("docs/reference and docs/architecture single-source sync", () => {
       readRepoUtf8("docs", "reference", "configuration-and-env.md"),
     );
     const spans = new Set(collectInlineCodeSpans([tree]));
-    const expectedVars = [
-      "PAMU_TERMINAL_SHELL",
-      "PAMU_GIT_BINARY",
-      "PAMU_GH_BINARY",
-      "PAMU_PRICING_CATALOG_URL",
-      "PAMU_UPDATE_ENDPOINT",
-      "PAMU_DISABLE_AUTO_UPDATE",
-      "PAMU_ENABLE_WINDOWS_SIGN",
-      "PAMU_WINDOWS_PUBLISHER_CN",
-      "PAMU_ENABLE_MAC_SIGN",
-      "PAMU_XTASK_BIN",
-      "PAMU_WORKSPACE_ROOT",
-    ];
-    const missing = expectedVars.filter((name) => !spans.has(name));
+    const discoveredVars = collectWorkspacePamuEnvVars();
+    expect(discoveredVars.length).toBeGreaterThanOrEqual(13);
+    const missing = discoveredVars.filter((name) => !spans.has(name));
     expect(missing).toEqual([]);
   });
 });

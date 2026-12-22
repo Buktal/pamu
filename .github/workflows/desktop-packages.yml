@@ -26,7 +26,9 @@ on:
       - "scripts/build-claude-bridge.ts"
       - "scripts/packaging/**"
       - "xtask/**"
+      - ".github/actions/build-frontend-assets/**"
       - ".github/actions/package-desktop-app/**"
+      - ".github/actions/setup-toolchain/**"
       - ".github/workflows/desktop-packages.yml"
   pull_request:
     paths:
@@ -52,7 +54,9 @@ on:
       - "scripts/build-claude-bridge.ts"
       - "scripts/packaging/**"
       - "xtask/**"
+      - ".github/actions/build-frontend-assets/**"
       - ".github/actions/package-desktop-app/**"
+      - ".github/actions/setup-toolchain/**"
       - ".github/workflows/desktop-packages.yml"
   schedule:
     # Nightly full four-platform packaging smoke build at 20:00 UTC (04:00 UTC+8).

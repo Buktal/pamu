@@ -5,6 +5,7 @@ message: "Production JS/MJS files must not declare or expose test-only hooks (__
 files:
   - "scripts/**/*.js"
   - "scripts/**/*.mjs"
+  - "core/adapters/pi/src/**/*.js"
 ignores:
   - "scripts/test/**"
 rule:

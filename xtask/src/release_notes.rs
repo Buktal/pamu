@@ -5,26 +5,11 @@
 use std::{
     ffi::OsStr,
     fs,
-    path::Path,
+    path::{self, Path},
     process::{Command, Output},
 };
 
 use crate::cli::GenerateReleaseNotesCliArgs;
-
-/// Escapes regex metacharacters for `git-cliff --tag-pattern`.
-fn escape_regex(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
-        if matches!(
-            ch,
-            '[' | ']' | '(' | ')' | '{' | '}' | '.' | '+' | '*' | '?' | '^' | '$' | '|' | '\\'
-        ) {
-            escaped.push('\\');
-        }
-        escaped.push(ch);
-    }
-    escaped
-}
 
 /// Runs a short-lived CLI tool inside `repo_dir` without pulling tokio/reqwest into `xtask`.
 #[allow(clippy::disallowed_methods)]
@@ -100,31 +85,21 @@ pub fn generate_release_notes(
         .status
         .success();
 
-    let abs_config = if config_path.is_absolute() {
-        config_path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|err| format!("Failed to resolve cwd: {err}"))?
-            .join(config_path)
-    };
-    let abs_repo = if repo_dir.is_absolute() {
-        repo_dir.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|err| format!("Failed to resolve cwd: {err}"))?
-            .join(repo_dir)
-    };
+    let abs_config = path::absolute(config_path)
+        .map_err(|err| format!("Failed to resolve {}: {err}", config_path.display()))?;
+    let abs_repo = path::absolute(repo_dir)
+        .map_err(|err| format!("Failed to resolve {}: {err}", repo_dir.display()))?;
 
     let tag_pattern = if tag_exists {
         if prev_tag.is_empty() {
-            format!("^{}$", escape_regex(tag))
+            format!("^{}$", regex::escape(tag))
         } else {
-            format!("^({}|{})$", escape_regex(&prev_tag), escape_regex(tag))
+            format!("^({}|{})$", regex::escape(&prev_tag), regex::escape(tag))
         }
     } else if prev_tag.is_empty() {
         "^$".to_string()
     } else {
-        format!("^{}$", escape_regex(&prev_tag))
+        format!("^{}$", regex::escape(&prev_tag))
     };
 
     let mut cliff_args = vec![

@@ -1,4 +1,4 @@
-name: CI image
+name: Container images
 
 on:
   push:
@@ -33,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-image-${{ github.ref }}
+  group: container-images-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

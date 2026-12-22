@@ -17,6 +17,23 @@ pub enum SmokeDbKind {
     Corrupt,
 }
 
+/// Supported release signing preflight modes selectable on the CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ReleaseSigningMode {
+    Release,
+    Preview,
+}
+
+impl ReleaseSigningMode {
+    /// Returns the lowercase CLI label for this signing preflight mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Preview => "preview",
+        }
+    }
+}
+
 /// Top-level `cargo xtask` CLI specification.
 #[derive(Debug, Parser)]
 #[command(
@@ -73,8 +90,8 @@ pub struct VerifySigCliArgs {
 #[derive(Debug, Args)]
 pub struct CheckReleaseSigningCliArgs {
     /// Preflight check mode (`release` or `preview`).
-    #[arg(long, default_value = "release", value_name = "MODE")]
-    pub mode: String,
+    #[arg(long, value_enum, default_value_t = ReleaseSigningMode::Release)]
+    pub mode: ReleaseSigningMode,
     /// Path to `tauri.conf.json`.
     #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
     pub tauri_config: PathBuf,

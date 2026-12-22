@@ -48,3 +48,7 @@ invalid:
     .badge {
       background: oklab(0.6 0.1 0.1);
     }
+  - |
+    .badge {
+      color: OKLCH(0.6 0.1 240);
+    }

@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   checkCargoGraph,
+  loadWorkspaceCargoPackages,
   MAX_DIR_FILES,
   MAX_PROD_LINES,
   runRepoInvariantsCheck,
@@ -126,6 +127,8 @@ describe("check-repo-invariants.ts", () => {
     const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
     expect(lineCount).toBeLessThanOrEqual(350);
     expect(source).not.toMatch(/from\s+["']typescript["']/);
+    expect(source).not.toMatch(/execFileSync\(\s*["']cargo["']/);
+    expect(source).not.toContain("cargo metadata");
 
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);
     expect(violations).toEqual([]);
@@ -470,6 +473,41 @@ describe("check-repo-invariants.ts", () => {
           v.includes("core/adapters/pi/src/extension.test.ts") &&
           v.includes("[test-isolation]"),
       ),
+    ).toBe(true);
+  });
+
+  test("loadWorkspaceCargoPackages parses workspace members, renamed deps, and target dev-dependencies without cargo", () => {
+    const root = makeTempRoot();
+    writeFixture(
+      root,
+      "Cargo.toml",
+      '[workspace]\nmembers = ["core/platform", "core/provider-api", "core/app"]\n',
+    );
+    writeFixture(
+      root,
+      "core/platform/Cargo.toml",
+      '[package]\nname = "pamu-platform"\n[target.\'cfg(windows)\'.dev-dependencies]\nrenamed_api = { package = "pamu-provider-api", workspace = true }\n',
+    );
+    writeFixture(
+      root,
+      "core/provider-api/Cargo.toml",
+      '[package]\nname = "pamu-provider-api"\n',
+    );
+    writeFixture(
+      root,
+      "core/app/Cargo.toml",
+      '[package]\nname = "pamu"\n[dependencies]\nplat = { package = "pamu-platform", workspace = true }\n',
+    );
+    const pkgs = loadWorkspaceCargoPackages(root);
+    expect(pkgs.map((p) => p.name).sort()).toEqual([
+      "pamu",
+      "pamu-platform",
+      "pamu-provider-api",
+    ]);
+    const violations: string[] = [];
+    checkCargoGraph(pkgs, violations);
+    expect(
+      violations.some((v) => v.includes("pamu-platform -> pamu-provider-api")),
     ).toBe(true);
   });
 

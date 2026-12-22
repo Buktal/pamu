@@ -319,6 +319,17 @@ pub fn build_update_manifest(
     })
 }
 
+/// Writes UTF-8 content to `path`, creating missing parent directories first.
+fn write_file_creating_parents(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("Failed to create {}: {err}", parent.display()))?;
+    }
+    fs::write(path, content).map_err(|err| format!("Failed to write {}: {err}", path.display()))
+}
+
 /// Builds and writes `latest.json` plus an optional combined `SHA256SUMS` file.
 pub fn write_update_manifest(
     opts: &BuildManifestOptions<'_>,
@@ -326,29 +337,15 @@ pub fn write_update_manifest(
     checksums_output_path: Option<&Path>,
 ) -> Result<UpdateManifestResult, String> {
     let result = build_update_manifest(opts)?;
-    if let Some(parent) = output_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("Failed to create {}: {err}", parent.display()))?;
-    }
-    fs::write(output_path, &result.json)
-        .map_err(|err| format!("Failed to write {}: {err}", output_path.display()))?;
+    write_file_creating_parents(output_path, &result.json)?;
     if let Some(sums_path) = checksums_output_path {
-        if let Some(parent) = sums_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("Failed to create {}: {err}", parent.display()))?;
-        }
         let lines = result
             .checksums
             .iter()
             .map(|item| format!("{}  {}", item.sha256, item.artifact))
             .collect::<Vec<_>>()
             .join("\n");
-        fs::write(sums_path, format!("{lines}\n"))
-            .map_err(|err| format!("Failed to write {}: {err}", sums_path.display()))?;
+        write_file_creating_parents(sums_path, &format!("{lines}\n"))?;
     }
     Ok(result)
 }

@@ -17,6 +17,48 @@ use crate::cli::CollectDesktopPackageCliArgs;
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 const SUPPORTED_FORMATS: [&str; 4] = ["appimage", "deb", "dmg", "nsis"];
 
+/// Supported native desktop bundle formats collected from Cargo's bundle output directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BundleFormat {
+    AppImage,
+    Deb,
+    Dmg,
+    Nsis,
+}
+
+impl BundleFormat {
+    /// Parses a lowercase bundle format name.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "appimage" => Some(Self::AppImage),
+            "deb" => Some(Self::Deb),
+            "dmg" => Some(Self::Dmg),
+            "nsis" => Some(Self::Nsis),
+            _ => None,
+        }
+    }
+
+    /// Returns the directory and manifest name for this bundle format.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AppImage => "appimage",
+            Self::Deb => "deb",
+            Self::Dmg => "dmg",
+            Self::Nsis => "nsis",
+        }
+    }
+
+    /// Returns the expected installer filename extension for this bundle format.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::AppImage => ".AppImage",
+            Self::Deb => ".deb",
+            Self::Dmg => ".dmg",
+            Self::Nsis => ".exe",
+        }
+    }
+}
+
 /// Metadata recorded for a single collected installer artifact.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CollectedArtifact {
@@ -44,22 +86,11 @@ pub struct PackageMetadata {
 #[derive(Clone, Debug)]
 pub struct CollectPackageOptions<'a> {
     pub target: &'a str,
-    pub formats: &'a [String],
+    pub formats: &'a [BundleFormat],
     pub revision: &'a str,
     pub cargo_target_dir: &'a Path,
     pub tauri_config_path: &'a Path,
     pub destination: &'a Path,
-}
-
-/// Maps a supported bundle format identifier to its installer filename extension.
-fn bundle_extension(format: &str) -> Option<&'static str> {
-    match format {
-        "appimage" => Some(".AppImage"),
-        "deb" => Some(".deb"),
-        "dmg" => Some(".dmg"),
-        "nsis" => Some(".exe"),
-        _ => None,
-    }
 }
 
 /// Computes the lowercase hex SHA-256 digest for `file_path` via fixed-buffer streaming.
@@ -81,27 +112,27 @@ pub(crate) fn compute_file_sha256(file_path: &Path) -> Result<String, String> {
 }
 
 /// Parses and validates a comma-separated bundle format list (for example `deb,appimage`).
-pub fn parse_bundle_formats(raw_formats: &str) -> Result<Vec<String>, String> {
+pub fn parse_bundle_formats(raw_formats: &str) -> Result<Vec<BundleFormat>, String> {
     if raw_formats.trim().is_empty() {
         return Err("Expected at least one bundle format".to_string());
     }
     let mut parsed = Vec::new();
     let mut seen = HashSet::new();
     for token in raw_formats.split(',') {
-        let format = token.trim();
-        if format.is_empty() {
+        let name = token.trim();
+        if name.is_empty() {
             return Err(format!("Empty bundle format entry in \"{raw_formats}\""));
         }
-        if bundle_extension(format).is_none() {
-            return Err(format!(
-                "Unsupported bundle format \"{format}\". Supported formats: {}",
+        let format = BundleFormat::parse(name).ok_or_else(|| {
+            format!(
+                "Unsupported bundle format \"{name}\". Supported formats: {}",
                 SUPPORTED_FORMATS.join(", ")
-            ));
+            )
+        })?;
+        if !seen.insert(format) {
+            return Err(format!("Duplicate bundle format \"{name}\""));
         }
-        if !seen.insert(format.to_string()) {
-            return Err(format!("Duplicate bundle format \"{format}\""));
-        }
-        parsed.push(format.to_string());
+        parsed.push(format);
     }
     Ok(parsed)
 }
@@ -119,15 +150,14 @@ fn required_json_string(config: &JsonValue, key: &str) -> Result<String, String>
 fn collect_format_artifact(
     cargo_target_dir: &Path,
     target: &str,
-    format: &str,
+    format: BundleFormat,
 ) -> Result<(CollectedArtifact, PathBuf), String> {
-    let extension = bundle_extension(format)
-        .ok_or_else(|| format!("Unsupported bundle format \"{format}\""))?;
+    let extension = format.extension();
     let bundles_dir = cargo_target_dir
         .join(target)
         .join("release")
         .join("bundle")
-        .join(format);
+        .join(format.as_str());
     let entries = fs::read_dir(&bundles_dir).map_err(|err| {
         format!(
             "Failed to read bundle directory {}: {err}",
@@ -159,7 +189,7 @@ fn collect_format_artifact(
         .len();
     Ok((
         CollectedArtifact {
-            format: format.to_string(),
+            format: format.as_str().to_string(),
             artifact,
             bytes,
             sha256,
@@ -189,7 +219,7 @@ pub fn collect_desktop_package(
     })?;
 
     let mut collected = Vec::with_capacity(opts.formats.len());
-    for format in opts.formats {
+    for &format in opts.formats {
         collected.push(collect_format_artifact(
             opts.cargo_target_dir,
             opts.target,
@@ -256,7 +286,11 @@ pub fn run_collect_desktop_package(flags: &CollectDesktopPackageCliArgs) -> Resu
     let cargo_target_dir = flags
         .cargo_target_dir
         .clone()
-        .or_else(|| std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from))
+        .or_else(|| {
+            std::env::var_os("CARGO_TARGET_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
         .unwrap_or_else(|| PathBuf::from("target"));
     let formats = parse_bundle_formats(&flags.formats)?;
     collect_desktop_package(&CollectPackageOptions {

@@ -149,6 +149,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(ciWorkflow).toContain("node scripts/ci-plan.ts");
     expect(ciWorkflow).toContain("needs.plan.outputs.frontend_targets");
     expect(FRONTEND_CI_TARGETS.length).toBeGreaterThan(0);
+    expect(FRONTEND_CI_TARGETS).toContain("workspace:js-audit");
 
     const tauriConf = JSON.parse(
       readFileSync(
@@ -199,6 +200,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       publicAssetAffected,
       docsCiAffected,
       astRuleAffected,
+      bunLockAffected,
     ] = await Promise.all([
       Promise.all(adapterFiles.map((file) => queryMoonAffected([file]))),
       queryMoonAffected(["packages/claude-bridge/src/index.ts"]),
@@ -216,6 +218,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       queryMoonAffected([
         ".config/ast-grep/rules/design/design-no-raw-palette-color.yml",
       ]),
+      queryMoonAffected(["bun.lock"]),
     ]);
 
     for (const affected of adapterResults) {
@@ -316,6 +319,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
 
     expect(pwshAffected.tasks).toContain("workspace:pwsh-lint");
     expect(pwshAffected.tasks).toContain("workspace:automation-lint");
+    expect(pwshAffected.tasks).toContain("workspace:automation-lint-test");
     const pwshPlan = planCiJobs(
       pwshAffected.tasks,
       ["scripts/release/build-windows-release.ps1"],
@@ -341,5 +345,14 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(astRuleAffected.tasks).toContain("workspace:ast-grep-test");
     expect(astRuleAffected.tasks).toContain("workspace:ast-grep-scan");
     expect(astRuleAffected.tasks).toContain("workspace:ast-grep");
+
+    // 7. Lockfile edits trigger `workspace:js-audit` and route to the `frontend` CI job.
+    expect(bunLockAffected.tasks).toContain("workspace:js-audit");
+    const bunLockPlan = planCiJobs(
+      bunLockAffected.tasks,
+      ["bun.lock"],
+      "deadbeef",
+    );
+    expect(bunLockPlan.frontend).toBe(true);
   }, 30_000);
 });
