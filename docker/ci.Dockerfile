@@ -39,9 +39,10 @@ RUN apt-get update \
     && install -m 0755 /tmp/bun-extract/bun-linux-x64/bun /usr/local/bin/bun \
     && ln -sf /usr/local/bin/bun /usr/local/bin/bunx \
     # Moon task runner pinned by mise.toml
+    && mkdir -p /tmp/moon-extract \
     && curl -fsSL "https://github.com/moonrepo/moon/releases/download/v${MOON_VERSION}/moon_cli-x86_64-unknown-linux-gnu.tar.xz" \
-      | tar -xJf - -C /tmp \
-    && install -m 0755 /tmp/moon /usr/local/bin/moon \
+      | tar -xJf - --strip-components=1 -C /tmp/moon-extract \
+    && install -m 0755 /tmp/moon-extract/moon /usr/local/bin/moon \
     # Pinned Rust toolchain from rust-toolchain.toml
     && curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST_CHANNEL}" --component rustfmt,clippy \
     # Pinned prebuilt cargo-nextest in /usr/local/bin (outside CARGO_HOME cache)
@@ -54,6 +55,6 @@ RUN apt-get update \
     && cargo --version && cargo nextest --version \
     && bun --version && node --version && moon --version && mold --version \
     && node -e "process.exit(Number(process.versions.node.split('.')[0]) === ${NODE_MAJOR} ? 0 : 1)" \
-    && rm -rf /tmp/bun.zip /tmp/bun-extract /tmp/moon /tmp/install-ubuntu-build-dependencies.sh /tmp/rust-toolchain.toml /tmp/mise.toml /var/lib/apt/lists/*
+    && rm -rf /tmp/bun.zip /tmp/bun-extract /tmp/moon-extract /tmp/install-ubuntu-build-dependencies.sh /tmp/rust-toolchain.toml /tmp/mise.toml /var/lib/apt/lists/*
 
 USER runner

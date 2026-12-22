@@ -175,7 +175,6 @@ tasks:
       - "scripts/check-repo-invariants.mjs"
       - "@group(docs)"
     options:
-      runInCI: false
       runFromWorkspaceRoot: true
       inferInputs: false
 

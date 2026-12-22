@@ -9,7 +9,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use uuid::Uuid;
@@ -21,7 +21,9 @@ use super::{
         compute_restore_preview_diff, compute_turn_changes, compute_turn_diff,
         delete_checkpoint_refs, list_checkpoint_refs, resolve_checkpoint_ref,
     },
-    git_capture::{CaptureOutcome, CaptureSnapshotRequest, capture_checkpoint_snapshot},
+    git_capture::{
+        CaptureOutcome, CaptureSnapshotRequest, capture_checkpoint_snapshot, preheat_temp_index,
+    },
     types::{
         CHECKPOINT_AUTHOR_EMAIL, CHECKPOINT_AUTHOR_NAME, CHECKPOINT_DIFF_TRUNCATED_MARKER,
         CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind, after_ref_name, before_ref_name,
@@ -434,6 +436,32 @@ fn batch_delete_checkpoint_refs_leaves_zero_residuals() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn preheat_temp_index_preserves_source_mtime_for_racy_git_safety() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_index = dir.path().join("index");
+    let temp_index = dir.path().join("temp-index");
+    let backdated = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    fs::write(&user_index, b"index-bytes").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&user_index)
+        .unwrap()
+        .set_modified(backdated)
+        .unwrap();
+
+    assert!(preheat_temp_index(&user_index, &temp_index));
+    assert_eq!(fs::read(&temp_index).unwrap(), b"index-bytes");
+    assert_eq!(
+        fs::metadata(&temp_index).unwrap().modified().unwrap(),
+        backdated
+    );
+    assert!(!preheat_temp_index(
+        &dir.path().join("missing-index"),
+        &dir.path().join("never-written")
+    ));
 }
 
 mod service_tests {

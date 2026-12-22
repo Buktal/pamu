@@ -1402,6 +1402,8 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(preflightScript).toContain("CI Gate");
     expect(preflightScript).toContain("success");
     expect(ubuntuSmokeRunner).toContain("smoke-ubuntu-package.sh");
+    expect(ubuntuSmokeRunner).toContain("@sha256:");
+    expect(ubuntuSmokeRunner).not.toContain("docker build");
 
     const parsedRelease = Bun.YAML.parse(releaseWorkflow) as {
       jobs: Record<
@@ -1580,7 +1582,7 @@ describe("workflows, packaging config, and release docs invariants", () => {
     ]);
     for (const entry of smokeUbuntuMatrix) {
       expect(entry.image).toMatch(
-        /^ghcr\.io\/buktal\/pamu-smoke:ubuntu-(?:24\.04|26\.04)(?:@sha256:[0-9a-f]{64})?$/,
+        /^ghcr\.io\/buktal\/pamu-smoke:ubuntu-(?:24\.04|26\.04)@sha256:[0-9a-f]{64}$/,
       );
     }
 

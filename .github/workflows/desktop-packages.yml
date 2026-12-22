@@ -238,9 +238,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          key: bun-v1-container-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            bun-v1-${{ runner.os }}-
+            bun-v1-container-${{ runner.os }}-
       - name: Install JavaScript dependencies
         timeout-minutes: 5
         run: bun install --frozen-lockfile
@@ -308,9 +308,9 @@ jobs:
       matrix:
         include:
           - ubuntu: "24.04"
-            image: ghcr.io/buktal/pamu-smoke:ubuntu-24.04
+            image: ghcr.io/buktal/pamu-smoke:ubuntu-24.04@sha256:55a1116237caa903656ad50adad8be35c0a8afb7fc3daef67aec8930dccbb7aa
           - ubuntu: "26.04"
-            image: ghcr.io/buktal/pamu-smoke:ubuntu-26.04
+            image: ghcr.io/buktal/pamu-smoke:ubuntu-26.04@sha256:619cd7d34362284f3dfc9258419b3b27f760e718ccd620ad660772e255d68447
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -336,7 +336,6 @@ jobs:
         timeout-minutes: 10
         run: >
           bash scripts/release/ci/run-ubuntu-smoke-container.sh
-          "${{ matrix.ubuntu }}"
           "${{ matrix.image }}"
           "${PWD}/desktop-package"
           "${PWD}/startup-fixtures"

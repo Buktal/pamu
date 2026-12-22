@@ -12,7 +12,10 @@ import { FRONTEND_CI_TARGETS, planCiJobs } from "#scripts/ci-plan.mjs";
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
 // Queries `moon query affected --downstream deep` with a synthetic list of changed POSIX paths.
-function queryMoonAffected(changedFiles: string[]): {
+function queryMoonAffected(
+  changedFiles: string[],
+  extraEnv?: Record<string, string>,
+): {
   projects: string[];
   tasks: string[];
 } {
@@ -21,6 +24,7 @@ function queryMoonAffected(changedFiles: string[]): {
     ["query", "affected", "--downstream", "deep"],
     {
       cwd: REPO_ROOT,
+      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
       input: `${changedFiles.join("\n")}\n`,
       encoding: "utf8",
     },
@@ -133,6 +137,9 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(ciWorkflow).not.toContain("dorny/paths-filter");
     expect(ciWorkflow).toContain("jdx/mise-action@");
     expect(ciWorkflow).toContain("moon query affected --downstream deep");
+    expect(ciWorkflow).toContain(
+      'moon ci --downstream none --base "$BASE_SHA"',
+    );
     expect(ciWorkflow).toContain("node scripts/ci-plan.mjs");
     expect(ciWorkflow).toContain("needs.plan.outputs.frontend_targets");
     expect(FRONTEND_CI_TARGETS.length).toBeGreaterThan(0);
@@ -290,11 +297,16 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(pwshPlan.rustLint).toBe(false);
     expect(pwshPlan.rustTest).toBe(false);
 
-    // 5. Public asset edit triggers on-demand `desktopBuild=true` while keeping `desktop:build` out of pre-push `moon ci`.
-    const publicAssetAffected = queryMoonAffected([
-      "apps/desktop/public/icon.png",
-    ]);
+    // 5. Public asset edit triggers `desktop:build` even when `CI=true`, and docs edits keep `repo-invariants-docs` enabled in CI.
+    const publicAssetAffected = queryMoonAffected(
+      ["apps/desktop/public/icon.png"],
+      { CI: "true" },
+    );
     expect(publicAssetAffected.tasks).toContain("desktop:build");
+    const docsCiAffected = queryMoonAffected(["docs/README.md"], {
+      CI: "true",
+    });
+    expect(docsCiAffected.tasks).toContain("workspace:repo-invariants-docs");
     const publicPlan = planCiJobs(
       publicAssetAffected.tasks,
       ["apps/desktop/public/icon.png"],

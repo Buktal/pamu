@@ -71,22 +71,25 @@ pub fn rename_with_retry_fn(
 
 /// Classifies transient OS errors (`EPERM`/`EACCES`/`EBUSY` and Windows sharing/lock errors) eligible for retry.
 pub fn is_retryable_rename_error(error: &io::Error) -> bool {
-    if matches!(
+    let common = matches!(
         error.kind(),
         ErrorKind::PermissionDenied | ErrorKind::ResourceBusy
-    ) {
-        return true;
-    }
+    );
     #[cfg(windows)]
     {
-        matches!(
-            error.raw_os_error(),
-            Some(WIN_ERROR_ACCESS_DENIED | WIN_ERROR_SHARING_VIOLATION | WIN_ERROR_LOCK_VIOLATION)
-        )
+        common
+            || matches!(
+                error.raw_os_error(),
+                Some(
+                    WIN_ERROR_ACCESS_DENIED
+                        | WIN_ERROR_SHARING_VIOLATION
+                        | WIN_ERROR_LOCK_VIOLATION
+                )
+            )
     }
     #[cfg(not(windows))]
     {
-        false
+        common
     }
 }
 

@@ -4,15 +4,29 @@
  * and `@tauri-apps/api/*` outside `apps/desktop/ui/agent/bridge.ts`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { cruise } from "dependency-cruiser";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
+const DEPCRUISE_PKG_PATH = path.join(
+  REPO_ROOT,
+  "node_modules",
+  "dependency-cruiser",
+  "package.json",
+);
+const DEPCRUISE_PKG = JSON.parse(
+  fs.readFileSync(DEPCRUISE_PKG_PATH, "utf8"),
+) as { bin: { depcruise: string } };
+const DEPCRUISE_BIN = path.resolve(
+  path.dirname(DEPCRUISE_PKG_PATH),
+  DEPCRUISE_PKG.bin.depcruise,
+);
+const DEPCRUISE_CONFIG = path.join(REPO_ROOT, ".dependency-cruiser.cjs");
 const tempDirs: string[] = [];
 
-// Creates an isolated workspace root mirroring apps/desktop paths and tsconfig aliases.
+// Creates an isolated workspace root mirroring apps/desktop package imports and tsconfig aliases.
 function makeSyntheticWorkspace(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pamu-depcruise-"));
   tempDirs.push(root);
@@ -22,13 +36,19 @@ function makeSyntheticWorkspace(): string {
     fs.writeFileSync(full, content);
   };
   write(
+    "apps/desktop/package.json",
+    JSON.stringify({
+      name: "@pamu/desktop",
+      type: "module",
+      imports: { "#test/*": "./test/*.ts" },
+    }),
+  );
+  write(
     "apps/desktop/tsconfig.json",
     JSON.stringify({
       compilerOptions: {
-        baseUrl: ".",
         paths: {
           "@/*": ["./ui/*"],
-          "#test/*": ["./test/*"],
         },
       },
     }),
@@ -53,7 +73,7 @@ afterEach(() => {
 });
 
 describe(".dependency-cruiser.cjs", () => {
-  test("blocks ui/lib imports from #test/*, @/components/ui/*, and @tauri-apps/api/* while allowing agent/bridge.ts", async () => {
+  test("blocks ui/lib imports from #test/*, @/components/ui/*, and @tauri-apps/api/* while allowing agent/bridge.ts", () => {
     const root = makeSyntheticWorkspace();
     const probePath = path.join(root, "apps/desktop/ui/lib/probe.ts");
     fs.mkdirSync(path.dirname(probePath), { recursive: true });
@@ -67,23 +87,37 @@ describe(".dependency-cruiser.cjs", () => {
       ].join("\n"),
     );
 
-    const config = require(path.join(REPO_ROOT, ".dependency-cruiser.cjs"));
-    const result = await cruise(["apps/desktop/ui"], {
-      baseDir: root,
-      doNotFollow: config.options.doNotFollow,
-      exclude: config.options.exclude,
-      tsPreCompilationDeps: config.options.tsPreCompilationDeps,
-      tsConfig: { fileName: path.join(root, "apps/desktop/tsconfig.json") },
-      enhancedResolveOptions: config.options.enhancedResolveOptions,
-      ruleSet: { forbidden: config.forbidden },
-      validate: true,
-    });
+    const res = spawnSync(
+      "node",
+      [
+        DEPCRUISE_BIN,
+        "--config",
+        DEPCRUISE_CONFIG,
+        "--no-cache",
+        "--output-type",
+        "json",
+        "apps/desktop/ui",
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+      },
+    );
+    expect(
+      res.status,
+      `depcruise CLI failed (exit ${res.status}): ${res.stderr}`,
+    ).toBe(0);
 
-    expect(typeof result.output).toBe("object");
-    if (typeof result.output === "string") return;
-    const violations = result.output.summary.violations;
+    const parsed = JSON.parse(res.stdout) as {
+      summary: {
+        error: number;
+        violations: Array<{ from: string; rule: { name: string } }>;
+      };
+    };
+    const violations = parsed.summary.violations;
     const ruleNames = new Set(violations.map((v) => v.rule.name));
 
+    expect(parsed.summary.error).toBe(3);
     expect(ruleNames.has("ui-no-test-imports")).toBe(true);
     expect(ruleNames.has("ui-lib-state-no-business-layer")).toBe(true);
     expect(ruleNames.has("tauri-api-only-in-agent-bridge")).toBe(true);

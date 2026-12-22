@@ -189,7 +189,7 @@ jobs:
           read -r -a targets <<< "$FRONTEND_TARGETS"
           test "${#targets[@]}" -gt 0
           if [[ -n "$BASE_SHA" ]]; then
-            moon ci --base "$BASE_SHA" "${targets[@]}"
+            moon ci --downstream none --base "$BASE_SHA" "${targets[@]}"
           else
             moon run "${targets[@]}"
           fi
@@ -261,9 +261,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          key: bun-v1-container-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            bun-v1-${{ runner.os }}-
+            bun-v1-container-${{ runner.os }}-
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

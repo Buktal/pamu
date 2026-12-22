@@ -199,10 +199,10 @@ pub(crate) fn capture_checkpoint_snapshot(
         remaining_budget(deadline)?,
     )?;
 
-    // Preheat scratch index by copying user's live `.git/index` for stat-match speed,
-    // falling back cleanly to `git read-tree HEAD` when absent.
+    // Preheat scratch index by copying user's live `.git/index` while preserving its mtime
+    // so Git's native racy-git detection remains intact, falling back to `git read-tree HEAD`.
     let user_index = repo.git_dir.join("index");
-    let preheated = user_index.is_file() && fs::copy(&user_index, &temp_index).is_ok();
+    let preheated = preheat_temp_index(&user_index, &temp_index);
     if !preheated {
         seed_index_from_head(
             cli,
@@ -309,6 +309,33 @@ fn is_sparse_checkout(
         256,
     )?;
     Ok(out.succeeded() && out.stdout_lossy().trim().eq_ignore_ascii_case("true"))
+}
+
+/// Copies `user_index` to `temp_index` while preserving its mtime for racy-git safety.
+pub(super) fn preheat_temp_index(user_index: &Path, temp_index: &Path) -> bool {
+    let Ok(meta) = fs::metadata(user_index) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(user_mtime) = meta.modified() else {
+        return false;
+    };
+    if fs::copy(user_index, temp_index).is_err() {
+        let _ = fs::remove_file(temp_index);
+        return false;
+    }
+    let mtime_ok = fs::OpenOptions::new()
+        .write(true)
+        .open(temp_index)
+        .and_then(|file| file.set_modified(user_mtime))
+        .is_ok();
+    if !mtime_ok {
+        let _ = fs::remove_file(temp_index);
+        return false;
+    }
+    true
 }
 
 /// Seeds `temp_index` from `HEAD` via `git read-tree` when no live `.git/index` could be copied.
