@@ -20,6 +20,7 @@ import {
   restoreCheckpoint,
 } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
+import { upsertLruRecord } from "@/lib/utils";
 import { useWorkbenchSyncStore } from "@/state";
 import {
   canSubmitCheckpointRestore,
@@ -64,6 +65,7 @@ export interface CheckpointRestoreDialogDataState {
   expandedDiffPath: string | null;
   inlineDiffMode: CheckpointDiffMode;
   inlineDiffCache: Record<string, CheckpointDiffResult>;
+  inlineDiffOrder: string[];
   inlineDiffLoading: boolean;
   inlineDiffError: string | null;
 }
@@ -91,6 +93,9 @@ export interface CheckpointRestoreDialogState
   reset: () => void;
 }
 
+/** Maximum number of inline file diffs retained in memory per restore dialog session. */
+const MAX_INLINE_DIFF_CACHE_ENTRIES = 24;
+
 const EMPTY_SELECTED_PATHS: ReadonlySet<string> = new Set();
 
 const INITIAL_DIALOG_SESSION_STATE = {
@@ -105,6 +110,7 @@ const INITIAL_DIALOG_SESSION_STATE = {
   expandedDiffPath: null as string | null,
   inlineDiffMode: "restore_preview" as CheckpointDiffMode,
   inlineDiffCache: {} as Record<string, CheckpointDiffResult>,
+  inlineDiffOrder: [] as string[],
   inlineDiffLoading: false,
   inlineDiffError: null as string | null,
 };
@@ -187,11 +193,22 @@ async function runLoadInlineDiff(
       truncated: false,
       totalBytes: 0,
     };
-    rt.set((prev) => ({
-      inlineDiffLoading: false,
-      inlineDiffError: null,
-      inlineDiffCache: { ...prev.inlineDiffCache, [cacheKey]: binaryResult },
-    }));
+    rt.set((prev) => {
+      const next = upsertLruRecord(
+        prev.inlineDiffCache,
+        prev.inlineDiffOrder,
+        cacheKey,
+        binaryResult,
+        cacheKey,
+        MAX_INLINE_DIFF_CACHE_ENTRIES,
+      );
+      return {
+        inlineDiffLoading: false,
+        inlineDiffError: null,
+        inlineDiffCache: next.record,
+        inlineDiffOrder: next.order,
+      };
+    });
     return;
   }
 
@@ -216,11 +233,22 @@ async function runLoadInlineDiff(
     ) {
       return;
     }
-    rt.set((prev) => ({
-      inlineDiffLoading: false,
-      inlineDiffError: null,
-      inlineDiffCache: { ...prev.inlineDiffCache, [cacheKey]: result },
-    }));
+    rt.set((prev) => {
+      const next = upsertLruRecord(
+        prev.inlineDiffCache,
+        prev.inlineDiffOrder,
+        cacheKey,
+        result,
+        cacheKey,
+        MAX_INLINE_DIFF_CACHE_ENTRIES,
+      );
+      return {
+        inlineDiffLoading: false,
+        inlineDiffError: null,
+        inlineDiffCache: next.record,
+        inlineDiffOrder: next.order,
+      };
+    });
   } catch (error) {
     if (rt.diffGen !== activeDiffGen || !rt.get().open) return;
     rt.set({
@@ -267,6 +295,7 @@ async function runLoadPreview(
       selectedPaths,
       confirmOverwriteConflicts: false,
       inlineDiffCache: {},
+      inlineDiffOrder: [],
       inlineDiffLoading: false,
       inlineDiffError: null,
       expandedDiffPath: keepExpanded ? previousExpanded : null,

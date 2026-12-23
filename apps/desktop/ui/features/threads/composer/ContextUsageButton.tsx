@@ -6,6 +6,7 @@
  */
 
 import type { ContextUsage, ThreadUsageSummary } from "@pamu/contracts";
+import { clamp } from "es-toolkit";
 import { BarChart3, Minimize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -91,7 +92,7 @@ export function deriveContextUsageRingModel(
   }
   const hasMax = usage.maxTokens !== null && usage.maxTokens > 0;
   const ratio = hasMax
-    ? Math.min(1, Math.max(0, usage.usedTokens / (usage.maxTokens as number)))
+    ? clamp(usage.usedTokens / (usage.maxTokens as number), 0, 1)
     : null;
   const percent = ratio !== null ? Math.round(ratio * 100) : null;
   if (pending) {

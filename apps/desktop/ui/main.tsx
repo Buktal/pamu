@@ -2,7 +2,8 @@ import "./App.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { DesktopHostRequiredNotice } from "@/features/shell";
+import { ErrorBoundary } from "react-error-boundary";
+import { AppErrorFallback, DesktopHostRequiredNotice } from "@/features/shell";
 import App from "./App";
 import { isDesktopHost } from "./agent/bridge";
 import { reportUiFailure, watchUiFailures } from "./agent/startup";
@@ -30,9 +31,14 @@ if (!root) {
     onUncaughtError: () => reportUiFailure("render"),
   }).render(
     <React.StrictMode>
-      <QueryClientProvider client={appQueryClient}>
-        <App />
-      </QueryClientProvider>
+      <ErrorBoundary
+        FallbackComponent={AppErrorFallback}
+        onError={() => reportUiFailure("render")}
+      >
+        <QueryClientProvider client={appQueryClient}>
+          <App />
+        </QueryClientProvider>
+      </ErrorBoundary>
     </React.StrictMode>,
   );
 }

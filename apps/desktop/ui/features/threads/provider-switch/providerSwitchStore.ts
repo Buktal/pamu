@@ -38,6 +38,7 @@ export interface PendingProviderSwitchDraft {
 
 interface ProviderSwitchStoreState {
   draftsByThread: Record<string, PendingProviderSwitchDraft>;
+  draftOrder: string[];
   startSwitch: (
     threadId: string,
     target: SwitchTargetOption,
@@ -132,9 +133,74 @@ async function refreshDraftPreview(
   }
 }
 
+// Atomically commits one staged provider switch via IPC and clears its draft on success.
+async function runCommitSwitch(
+  threadId: string,
+  set: (
+    updater: (
+      state: ProviderSwitchStoreState,
+    ) => Partial<ProviderSwitchStoreState>,
+  ) => void,
+  get: () => ProviderSwitchStoreState,
+): Promise<CommitProviderSwitchResult | null> {
+  const draft = get().draftsByThread[threadId];
+  if (!draft || draft.committing) return null;
+  set((state) => {
+    const current = state.draftsByThread[threadId];
+    if (!current) return state;
+    return {
+      draftsByThread: {
+        ...state.draftsByThread,
+        [threadId]: {
+          ...current,
+          committing: true,
+          commitError: null,
+        },
+      },
+    };
+  });
+  try {
+    const result = await commitProviderSwitch({
+      threadId,
+      targetInstanceId: draft.targetInstanceId,
+      targetModelId: draft.targetModelId,
+      targetReasoningEffort: draft.targetReasoningEffort,
+      carryContext: draft.carryContext,
+    });
+    previewSeqByThread.delete(threadId);
+    set((state) => {
+      const next = { ...state.draftsByThread };
+      delete next[threadId];
+      return {
+        draftsByThread: next,
+        draftOrder: state.draftOrder.filter((id) => id !== threadId),
+      };
+    });
+    return result;
+  } catch (error) {
+    const message = extractErrorMessage(error);
+    set((state) => {
+      const current = state.draftsByThread[threadId];
+      if (!current) return state;
+      return {
+        draftsByThread: {
+          ...state.draftsByThread,
+          [threadId]: {
+            ...current,
+            committing: false,
+            commitError: message,
+          },
+        },
+      };
+    });
+    throw error;
+  }
+}
+
 export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
   (set, get) => ({
     draftsByThread: {},
+    draftOrder: [],
 
     // Stages a non-destructive provider switch draft for `threadId` and computes its handoff preview.
     async startSwitch(threadId, target, options) {
@@ -143,7 +209,7 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
       set((state) => {
         const next = upsertLruRecord(
           state.draftsByThread,
-          Object.keys(state.draftsByThread),
+          state.draftOrder,
           threadId,
           {
             targetInstanceId: target.instanceId,
@@ -162,7 +228,7 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
           threadId,
           MAX_CACHED_THREADS,
         );
-        return { draftsByThread: next.record };
+        return { draftsByThread: next.record, draftOrder: next.order };
       });
       await refreshDraftPreview(threadId, set, get);
     },
@@ -212,67 +278,22 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
         if (!(threadId in state.draftsByThread)) return state;
         const next = { ...state.draftsByThread };
         delete next[threadId];
-        return { draftsByThread: next };
+        return {
+          draftsByThread: next,
+          draftOrder: state.draftOrder.filter((id) => id !== threadId),
+        };
       });
     },
 
     // Atomically commits the staged provider switch via IPC and clears the draft on success.
     async commitSwitch(threadId) {
-      const draft = get().draftsByThread[threadId];
-      if (!draft || draft.committing) return null;
-      set((state) => {
-        const current = state.draftsByThread[threadId];
-        if (!current) return state;
-        return {
-          draftsByThread: {
-            ...state.draftsByThread,
-            [threadId]: {
-              ...current,
-              committing: true,
-              commitError: null,
-            },
-          },
-        };
-      });
-      try {
-        const result = await commitProviderSwitch({
-          threadId,
-          targetInstanceId: draft.targetInstanceId,
-          targetModelId: draft.targetModelId,
-          targetReasoningEffort: draft.targetReasoningEffort,
-          carryContext: draft.carryContext,
-        });
-        previewSeqByThread.delete(threadId);
-        set((state) => {
-          const next = { ...state.draftsByThread };
-          delete next[threadId];
-          return { draftsByThread: next };
-        });
-        return result;
-      } catch (error) {
-        const message = extractErrorMessage(error);
-        set((state) => {
-          const current = state.draftsByThread[threadId];
-          if (!current) return state;
-          return {
-            draftsByThread: {
-              ...state.draftsByThread,
-              [threadId]: {
-                ...current,
-                committing: false,
-                commitError: message,
-              },
-            },
-          };
-        });
-        throw error;
-      }
+      return runCommitSwitch(threadId, set, get);
     },
 
     // Clears all pending switch drafts (used in tests and full runtime resets).
     reset() {
       previewSeqByThread.clear();
-      set({ draftsByThread: {} });
+      set({ draftsByThread: {}, draftOrder: [] });
     },
   }),
 );

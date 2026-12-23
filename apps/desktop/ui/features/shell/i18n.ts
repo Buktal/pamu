@@ -17,6 +17,14 @@ export const shellLocale = defineLocaleBundle({
         "Pamu 需要本地桌面宿主访问文件系统、Git 仓库、集成终端与本机 Agent CLI，不支持在普通浏览器标签页中运行。",
       devHint: "本地开发请使用桌面宿主命令启动：",
     },
+    renderError: {
+      eyebrow: "界面异常",
+      title: "工作台界面遇到意外错误",
+      description:
+        "本地线程数据与正在运行的后台任务未受影响。你可以尝试恢复当前视图或重新加载窗口。",
+      retry: "尝试恢复",
+      reloadWindow: "重新加载窗口",
+    },
     titlebar: {
       toggleSidebar: "展开或收起侧栏",
       toggleSidePane: "展开或收起右侧面板",
@@ -347,6 +355,14 @@ export const shellLocale = defineLocaleBundle({
       description:
         "Pamu relies on the native desktop host to access local workspaces, Git repositories, integrated terminals, and local Agent CLIs. Plain browser tabs are not supported.",
       devHint: "For local development, launch the desktop host with:",
+    },
+    renderError: {
+      eyebrow: "Render Error",
+      title: "The workbench hit an unexpected UI error",
+      description:
+        "Your local thread data and active background tasks are safe. Try recovering the view or reload the window.",
+      retry: "Try again",
+      reloadWindow: "Reload window",
     },
     titlebar: {
       toggleSidebar: "Toggle sidebar",

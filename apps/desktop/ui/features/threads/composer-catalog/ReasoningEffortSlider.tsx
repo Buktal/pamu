@@ -5,6 +5,7 @@
  */
 
 import { cn } from "cn";
+import { clamp } from "es-toolkit";
 import { useReducedMotion } from "motion/react";
 import { type CSSProperties, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -61,7 +62,7 @@ export function ReasoningEffortSlider({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   const maxIndex = Math.max(1, effortLevels.length - 1);
-  const clampedIndex = Math.min(Math.max(0, activeEffortIndex), maxIndex);
+  const clampedIndex = clamp(activeEffortIndex, 0, maxIndex);
   const fillPercent = (clampedIndex / maxIndex) * 100;
   const isMaxTier = clampedIndex === maxIndex;
   const showParticles = isMaxTier && !disabled && !reducedMotion;
@@ -76,10 +77,7 @@ export function ReasoningEffortSlider({
     }
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const ratio = Math.min(
-      1,
-      Math.max(0, (event.clientX - rect.left) / rect.width),
-    );
+    const ratio = clamp((event.clientX - rect.left) / rect.width, 0, 1);
     setHoveredIndex(Math.round(ratio * maxIndex));
   };
 

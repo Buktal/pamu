@@ -143,8 +143,11 @@ export function resetAppStateForTests(): void {
   resetStoreState(useNavigationStore);
   useLayoutStore.setState({
     sidebarOpen: true,
+    sidebarWidth: useLayoutStore.getInitialState().sidebarWidth,
     sidePaneOpen: false,
     sidePaneTab: "files",
+    activeSidePaneTabId: "files",
+    subagentTabs: [],
     sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
   });
   unmountToastHost();

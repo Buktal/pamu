@@ -3,6 +3,7 @@
  * Lives in `ui/lib/` so both `features/threads` and `features/usage` consume one pure source without cross-feature imports.
  */
 import type { CostConfidence } from "@pamu/contracts";
+import { clamp } from "es-toolkit";
 
 const NANODOLLARS_PER_USD = 1_000_000_000;
 
@@ -48,7 +49,7 @@ export function formatPercent(ratio: number | null | undefined): string {
   if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
     return "—";
   }
-  return `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`;
+  return `${Math.round(clamp(ratio, 0, 1) * 100)}%`;
 }
 
 // Formats a remaining countdown duration in milliseconds into a compact string (e.g. "2m 15s", "1h 10m").

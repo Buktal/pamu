@@ -9,6 +9,7 @@ import type {
   UsageThreadBreakdown,
 } from "@pamu/contracts";
 import { USAGE_THREAD_RANKING_LIMIT } from "@pamu/contracts";
+import { clamp } from "es-toolkit";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
@@ -173,9 +174,7 @@ export function ModelBreakdownTable({
             </thead>
             <tbody className="divide-y divide-border-subtle">
               {models.map((row) => {
-                const sharePct = Math.round(
-                  Math.max(0, Math.min(1, row.tokenShare)) * 100,
-                );
+                const sharePct = Math.round(clamp(row.tokenShare, 0, 1) * 100);
                 return (
                   <tr key={`${row.provider}:${row.modelId}`}>
                     <td className="py-2.5 pr-3 font-mono text-sm text-foreground">

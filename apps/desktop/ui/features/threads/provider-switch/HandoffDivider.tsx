@@ -11,7 +11,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { ArrowRightLeft, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadContextHandoff } from "@/agent/client";
 import { Pressable } from "@/components/Button";
@@ -205,27 +205,40 @@ export function HandoffDivider({
   const [record, setRecord] = useState<ThreadContextHandoffRecord | null>(
     initialRecord,
   );
-
-  // Expands the audit drawer and lazily fetches verbatim `carriedText` once per divider.
-  const handleToggleExpand = () => {
-    const nextExpanded = !expanded;
-    setExpanded(nextExpanded);
-    if (!nextExpanded || record || loading) return;
-    setLoading(true);
+  // Loads verbatim handoff text whenever expanded without an existing record, cancelling on unmount or prop switch.
+  useEffect(() => {
+    setRecord(initialRecord);
     setError(null);
+    if (!expanded || initialRecord) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
     void getThreadContextHandoff({
       threadId,
       handoffId: item.handoffId,
     })
       .then((loaded) => {
+        if (cancelled) return;
         setRecord(loaded);
       })
       .catch((err) => {
+        if (cancelled) return;
         setError(extractErrorMessage(err));
       })
       .finally(() => {
+        if (cancelled) return;
         setLoading(false);
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [expanded, threadId, item.handoffId, initialRecord]);
+
+  // Toggles the verbatim handoff audit drawer.
+  const handleToggleExpand = () => {
+    setExpanded((prev) => !prev);
   };
 
   return (
