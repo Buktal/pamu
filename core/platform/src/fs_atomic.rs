@@ -61,16 +61,35 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Atomically writes `bytes` to `path` via `tempfile::NamedTempFile`, `sync_all`, and retry-hardened rename.
 pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_bytes_atomic_inner(path, bytes, false)
+    write_file_atomic_inner(path, false, |file| file.write_all(bytes))
 }
 
 /// Atomically writes `bytes` to `path` with owner-only `0600` permissions on Unix before rename.
 pub fn write_bytes_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_bytes_atomic_inner(path, bytes, true)
+    write_file_atomic_inner(path, true, |file| file.write_all(bytes))
 }
 
-/// Shared atomic-write implementation backing `write_bytes_atomic` and `write_bytes_atomic_private`.
-fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], private_mode: bool) -> io::Result<()> {
+/// Streams output produced by `writer` into a sibling temporary file, syncs it to disk, and
+/// atomically replaces `path` with bounded transient rename retries.
+pub fn write_file_atomic<T, E>(
+    path: &Path,
+    writer: impl FnOnce(&mut File) -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<io::Error>,
+{
+    write_file_atomic_inner(path, false, writer)
+}
+
+/// Shared atomic-write implementation backing byte and streaming atomic writes.
+fn write_file_atomic_inner<T, E>(
+    path: &Path,
+    private_mode: bool,
+    writer: impl FnOnce(&mut File) -> Result<T, E>,
+) -> Result<T, E>
+where
+    E: From<io::Error>,
+{
     let parent = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -85,12 +104,12 @@ fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], private_mode: bool) -> io
     }
     #[cfg(not(unix))]
     let _ = private_mode;
-    tmp.write_all(bytes)?;
+    let output = writer(tmp.as_file_mut())?;
     tmp.as_file().sync_all()?;
     let temp_path = tmp.into_temp_path();
     rename_with_retry(&temp_path, path)?;
     let _ = temp_path.keep();
-    Ok(())
+    Ok(output)
 }
 
 /// Retries an injectable atomic rename operation over caller-provided backoff delays.

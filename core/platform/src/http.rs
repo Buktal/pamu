@@ -256,3 +256,57 @@ fn reject_control_chars(field: &str, value: &str) -> Result<(), String> {
 fn user_agent() -> &'static str {
     concat!("Pamu/", env!("CARGO_PKG_VERSION"))
 }
+
+/// Typed failure returned by [`get_bounded_bytes`].
+#[derive(Debug)]
+pub enum BoundedHttpError {
+    Timeout,
+    Request(reqwest::Error),
+    HttpStatus(u16),
+    Stream(reqwest::Error),
+    TooLarge {
+        declared: Option<u64>,
+        max_bytes: usize,
+    },
+}
+
+/// Performs an HTTP GET against `url` under a total `timeout` and strict `max_bytes` body cap.
+pub async fn get_bounded_bytes(
+    client: &Client,
+    url: &str,
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, BoundedHttpError> {
+    tokio::time::timeout(timeout, async {
+        let mut response = client
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(BoundedHttpError::Request)?;
+        if !response.status().is_success() {
+            return Err(BoundedHttpError::HttpStatus(response.status().as_u16()));
+        }
+        if let Some(len) = response.content_length()
+            && len > max_bytes as u64
+        {
+            return Err(BoundedHttpError::TooLarge {
+                declared: Some(len),
+                max_bytes,
+            });
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(BoundedHttpError::Stream)? {
+            if body.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(BoundedHttpError::TooLarge {
+                    declared: None,
+                    max_bytes,
+                });
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
+    })
+    .await
+    .map_err(|_| BoundedHttpError::Timeout)?
+}

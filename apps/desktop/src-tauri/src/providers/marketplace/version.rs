@@ -18,10 +18,10 @@ use pamu_agent_runtime::{
         MarketplaceVersionState,
     },
 };
-use pamu_platform::process;
+use pamu_platform::{http::get_bounded_bytes, process};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
-use tokio::{sync::Semaphore, time::timeout};
+use tokio::sync::Semaphore;
 
 /// Path-safe encoding set leaving npm package characters intact while encoding `/`.
 const NPM_PACKAGE_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -187,31 +187,14 @@ pub async fn fetch_builtin_latest_version(
     let pkg = driver.npm_package()?;
     let encoded = utf8_percent_encode(pkg, NPM_PACKAGE_ENCODE_SET);
     let url = format!("https://registry.npmjs.org/{encoded}/latest");
-    let body = timeout(
+    let body = get_bounded_bytes(
+        client,
+        &url,
+        MAX_NPM_METADATA_BYTES,
         Duration::from_millis(MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS),
-        async {
-            let mut response = client.get(&url).send().await.ok()?;
-            if !response.status().is_success() {
-                return None;
-            }
-            if response
-                .content_length()
-                .is_some_and(|len| len > MAX_NPM_METADATA_BYTES as u64)
-            {
-                return None;
-            }
-            let mut buf = Vec::new();
-            while let Some(chunk) = response.chunk().await.ok()? {
-                if buf.len().saturating_add(chunk.len()) > MAX_NPM_METADATA_BYTES {
-                    return None;
-                }
-                buf.extend_from_slice(&chunk);
-            }
-            Some(buf)
-        },
     )
     .await
-    .ok()??;
+    .ok()?;
     let meta: NpmLatestVersion = serde_json::from_slice(&body).ok()?;
     let ver = meta.version?.trim().to_string();
     parse_comparable_semver(&ver).map(|_| ver)

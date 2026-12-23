@@ -33,7 +33,7 @@ notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 nucleo-matcher = { workspace = true }
 percent-encoding = { workspace = true }
-portable-pty = "0.9"
+portable-pty = { workspace = true }
 r2d2 = { workspace = true }
 r2d2_sqlite = { workspace = true }
 reqwest = { workspace = true }
@@ -52,9 +52,9 @@ toml = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 vte = { workspace = true }
-yaml-rust2 = "0.10"
+yaml-rust2 = { workspace = true }
 zeroize = { workspace = true }
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

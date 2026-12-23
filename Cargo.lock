@@ -3888,6 +3888,7 @@ dependencies = [
  "serde",
  "tempfile",
  "tokio",
+ "tokio-util",
  "which",
  "windows-sys 0.61.2",
 ]

@@ -9,14 +9,16 @@ use std::{
     time::Duration,
 };
 
-use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_platform::process::{
+    ManagedChild, command as build_tokio_process_command, drain_pipe_task, read_bounded_utf8_lossy,
+};
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
     sync::Notify,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 use crate::RuntimeError;
 
@@ -456,44 +458,44 @@ impl GitCli {
         let stdin_bytes = opts.stdin.map(<[u8]>::to_vec);
         let stdin_task = stdin_pipe.map(|mut pipe| {
             let bytes = stdin_bytes.unwrap_or_default();
-            tokio::spawn(async move {
+            AbortOnDropHandle::new(tokio::spawn(async move {
                 let _ = pipe.write_all(&bytes).await;
                 let _ = pipe.shutdown().await;
-            })
+            }))
         });
-        let stdout_task = tokio::spawn(async move {
+        let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
             read_bounded_stdout_async(stdout_pipe, max_bytes, truncate_prefix, overflow_signal)
                 .await
-        });
-        let stderr_task = tokio::spawn(async move { read_bounded_stderr_async(stderr_pipe).await });
+        }));
+        let stderr_task = AbortOnDropHandle::new(tokio::spawn(async move {
+            read_bounded_utf8_lossy(Some(stderr_pipe), MAX_STDERR_BYTES).await
+        }));
 
         let wait_outcome =
             wait_managed_child(&mut child, opts.timeout, &overflow_notify, cancel).await?;
         if let Some(task) = stdin_task {
-            let _ = task.await;
+            let _ = drain_pipe_task(task).await;
         }
         let timed_out = matches!(wait_outcome, ManagedWaitOutcome::TimedOut);
         let cancelled = matches!(wait_outcome, ManagedWaitOutcome::Cancelled);
         let overflowed = matches!(wait_outcome, ManagedWaitOutcome::Overflowed);
         let aborted = timed_out || cancelled;
         let (stdout, truncated, total_stdout_bytes) = if aborted {
-            stdout_task.abort();
+            drop(stdout_task);
             (Vec::new(), false, 0)
         } else {
-            stdout_task
-                .await
-                .map_err(|_| {
-                    RuntimeError::Git(crate::error::GitError::CommandFailed(
-                        "git stdout capture task failed".into(),
-                    ))
-                })?
-                .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
+            match drain_pipe_task(stdout_task).await {
+                Some(res) => {
+                    res.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
+                }
+                None => (Vec::new(), false, 0),
+            }
         };
         let stderr = if aborted {
-            stderr_task.abort();
+            drop(stderr_task);
             String::new()
         } else {
-            stderr_task.await.unwrap_or_default()
+            drain_pipe_task(stderr_task).await.unwrap_or_default()
         };
         let exit_code = match wait_outcome {
             ManagedWaitOutcome::Exited(code) if !truncated => code,
@@ -689,26 +691,6 @@ fn build_async_git_command(
     }
 
     command
-}
-
-/// Reads up to `MAX_STDERR_BYTES` asynchronously from a child stderr pipe and drains any excess.
-async fn read_bounded_stderr_async<R: AsyncRead + Unpin>(mut pipe: R) -> String {
-    let mut collected = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        match pipe.read(&mut chunk).await {
-            Ok(0) => break,
-            Ok(n) => {
-                if collected.len() < MAX_STDERR_BYTES {
-                    let take = (MAX_STDERR_BYTES - collected.len()).min(n);
-                    collected.extend_from_slice(&chunk[..take]);
-                }
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        }
-    }
-    String::from_utf8_lossy(&collected).into_owned()
 }
 
 /// Bounded stdout capture tuple `(bytes, truncated, total_bytes)`.

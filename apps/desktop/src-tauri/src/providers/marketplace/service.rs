@@ -49,39 +49,33 @@ pub struct MarketplaceManager {
 impl MarketplaceManager {
     /// Fetches the official ACP Registry bytes with a 15-second timeout and strict 1 MiB streaming cap.
     pub async fn fetch_registry_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
-        let mut response = pamu_platform::http::shared_http_client()
-            .get(url)
-            .timeout(Duration::from_millis(ACP_REGISTRY_FETCH_TIMEOUT_MS))
-            .send()
-            .await
-            .map_err(|err| format!("拉取官方 ACP Registry 失败：{err}"))?;
-
-        if !response.status().is_success() {
-            return Err(format!(
-                "官方 ACP Registry 返回异常状态码：HTTP {}",
-                response.status().as_u16()
-            ));
-        }
-        if let Some(len) = response.content_length()
-            && len > ACP_REGISTRY_MAX_BYTES as u64
-        {
-            return Err(format!(
-                "官方 ACP Registry 响应体超过 1 MiB 上限（声明 {len} 字节）"
-            ));
-        }
-
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|err| format!("读取官方 ACP Registry 响应失败：{err}"))?
-        {
-            if body.len().saturating_add(chunk.len()) > ACP_REGISTRY_MAX_BYTES {
-                return Err("官方 ACP Registry 响应体超过 1 MiB 上限".into());
+        let client = pamu_platform::http::shared_http_client();
+        pamu_platform::http::get_bounded_bytes(
+            &client,
+            url,
+            ACP_REGISTRY_MAX_BYTES,
+            Duration::from_millis(ACP_REGISTRY_FETCH_TIMEOUT_MS),
+        )
+        .await
+        .map_err(|err| match err {
+            pamu_platform::http::BoundedHttpError::Timeout => "拉取官方 ACP Registry 超时".into(),
+            pamu_platform::http::BoundedHttpError::Request(err) => {
+                format!("拉取官方 ACP Registry 失败：{err}")
             }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
+            pamu_platform::http::BoundedHttpError::HttpStatus(status) => {
+                format!("官方 ACP Registry 返回异常状态码：HTTP {status}")
+            }
+            pamu_platform::http::BoundedHttpError::Stream(err) => {
+                format!("读取官方 ACP Registry 响应失败：{err}")
+            }
+            pamu_platform::http::BoundedHttpError::TooLarge {
+                declared: Some(len),
+                ..
+            } => format!("官方 ACP Registry 响应体超过 1 MiB 上限（声明 {len} 字节）"),
+            pamu_platform::http::BoundedHttpError::TooLarge { declared: None, .. } => {
+                "官方 ACP Registry 响应体超过 1 MiB 上限".into()
+            }
+        })
     }
 
     /// Loads the complete marketplace catalog, running bounded 6-way concurrent discovery & version probes.

@@ -775,6 +775,28 @@ mod fs_atomic {
             &std::fs::symlink_metadata(&exact_file).unwrap()
         ));
     }
+
+    /// Verifies `write_file_atomic` streams into a sibling temp file, atomically replaces the target, and leaves no partial file on error.
+    #[test]
+    fn write_file_atomic_commits_or_rolls_back_cleanly() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("streamed.bin");
+        let written = write_file_atomic(&target, |file| -> std::io::Result<usize> {
+            file.write_all(b"hello-atomic")?;
+            Ok(12)
+        })
+        .unwrap();
+        assert_eq!(written, 12);
+        assert_eq!(std::fs::read(&target).unwrap(), b"hello-atomic");
+
+        let err: Result<(), std::io::Error> = write_file_atomic(&target, |file| {
+            file.write_all(b"corrupt")?;
+            Err(std::io::Error::other("abort"))
+        });
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"hello-atomic");
+    }
 }
 
 mod paths {
@@ -852,6 +874,52 @@ mod paths {
             Path::new("/../../escape.sqlite3")
         };
         assert!(canonicalize_future_path(root_escape).is_err());
+    }
+
+    /// Verifies `identity_keys_overlap` handles POSIX `/`, Windows `c:/`, sibling prefixes, and `remote:` keys.
+    #[test]
+    fn identity_keys_overlap_handles_roots_siblings_and_remotes() {
+        assert!(identity_keys_overlap("/", "/repo"));
+        assert!(identity_keys_overlap("/repo", "/"));
+        assert!(identity_keys_overlap("c:/", "c:/work/repo"));
+        assert!(identity_keys_overlap("c:/work/repo", "c:/"));
+        assert!(!identity_keys_overlap("/repo", "/repo-2"));
+        assert!(!identity_keys_overlap("c:/work/repo", "c:/work/repo2"));
+        assert!(!identity_keys_overlap("remote:https://a:/repo", "/repo"));
+        assert!(identity_keys_overlap(
+            "remote:https://a:/repo",
+            "remote:https://a:/repo"
+        ));
+    }
+
+    /// Verifies `ensure_dir_link` creates links, is idempotent, replaces stale links, and preserves real directories.
+    #[test]
+    fn ensure_dir_link_manages_links_without_touching_real_dirs() {
+        let temp = tempfile::tempdir().unwrap();
+        let target_a = temp.path().join("target_a");
+        let target_b = temp.path().join("target_b");
+        let real_dir = temp.path().join("real_dir");
+        std::fs::create_dir_all(&target_a).unwrap();
+        std::fs::create_dir_all(&target_b).unwrap();
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::write(real_dir.join("keep.txt"), b"keep").unwrap();
+
+        let link = temp.path().join("link_dir");
+        ensure_dir_link(&link, &target_a).unwrap();
+        ensure_dir_link(&link, &target_a).unwrap();
+        assert!(same_physical_path(
+            &std::fs::read_link(&link).unwrap(),
+            &target_a
+        ));
+
+        ensure_dir_link(&link, &target_b).unwrap();
+        assert!(same_physical_path(
+            &std::fs::read_link(&link).unwrap(),
+            &target_b
+        ));
+
+        ensure_dir_link(&real_dir, &target_a).unwrap();
+        assert_eq!(std::fs::read(real_dir.join("keep.txt")).unwrap(), b"keep");
     }
 }
 

@@ -326,7 +326,7 @@ fn spawn_stdio_transport(
         ManagedChild,
         (ChildStdout, ChildStdin),
         Arc<Mutex<StderrRingBuffer>>,
-        Option<tokio::task::JoinHandle<()>>,
+        Option<tokio_util::task::AbortOnDropHandle<()>>,
     ),
     McpFailureDiagnostic,
 > {
@@ -398,7 +398,7 @@ fn spawn_stdio_transport(
     let stderr_ring = Arc::new(Mutex::new(StderrRingBuffer::default()));
     let stderr_task = stderr_opt.map(|mut stderr| {
         let ring = Arc::clone(&stderr_ring);
-        tokio::spawn(async move {
+        tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
             let mut buf = [0u8; 2048];
             while let Ok(n) = stderr.read(&mut buf).await {
                 if n == 0 {
@@ -406,7 +406,7 @@ fn spawn_stdio_transport(
                 }
                 ring.lock().await.push_bytes(&buf[..n]);
             }
-        })
+        }))
     });
     Ok((child, (stdout, stdin), stderr_ring, stderr_task))
 }
@@ -595,7 +595,7 @@ fn classify_remote_error(
 
 /// Waits briefly for the stderr drain task and returns the redacted 4 KiB stderr tail if non-empty.
 async fn drain_stderr(
-    stderr_task: Option<tokio::task::JoinHandle<()>>,
+    stderr_task: Option<tokio_util::task::AbortOnDropHandle<()>>,
     ring: &Arc<Mutex<StderrRingBuffer>>,
     ctx: ErrCtx<'_>,
 ) -> Option<String> {

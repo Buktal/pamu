@@ -186,7 +186,7 @@ fn resolve_existing_segment(
     missing_depth: &mut usize,
 ) -> io::Result<()> {
     match fs::symlink_metadata(&*resolved) {
-        Ok(_meta) => {
+        Ok(meta) => {
             if let Ok(target) = fs::read_link(&*resolved) {
                 if *symlink_hops >= MAX_SYMLINK_HOPS {
                     return Err(io::Error::new(
@@ -205,6 +205,11 @@ fn resolve_existing_segment(
                 for next in next_steps.into_iter().rev() {
                     queue.push_front(next);
                 }
+            } else if is_symlink_or_reparse_point(&meta) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "unreadable symlink or reparse point while canonicalizing path",
+                ));
             } else {
                 *resolved = dunce::canonicalize(&*resolved)?;
             }
@@ -215,5 +220,96 @@ fn resolve_existing_segment(
             Ok(())
         }
         Err(err) => Err(err),
+    }
+}
+
+/// Returns whether two canonical local workspace/repository identity keys refer to the same
+/// directory or an ancestor/descendant pair without false positives on sibling prefixes
+/// (e.g. `/repo` vs `/repo-2`), correctly handling POSIX `/` and Windows drive roots (`c:/`).
+pub fn identity_keys_overlap(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    if left.starts_with("remote:") || right.starts_with("remote:") {
+        return false;
+    }
+    let a = left.replace('\\', "/");
+    let b = right.replace('\\', "/");
+    let a_trimmed = trim_slash_except_root(&a);
+    let b_trimmed = trim_slash_except_root(&b);
+    a_trimmed == b_trimmed
+        || is_key_path_ancestor(a_trimmed, b_trimmed)
+        || is_key_path_ancestor(b_trimmed, a_trimmed)
+}
+
+/// Trims trailing forward slashes while preserving POSIX `/` and Windows drive roots (`c:/`).
+fn trim_slash_except_root(path: &str) -> &str {
+    if path == "/" || (path.len() == 3 && path.as_bytes()[1] == b':' && path.ends_with('/')) {
+        return path;
+    }
+    let stripped = path.trim_end_matches('/');
+    if stripped.is_empty() { path } else { stripped }
+}
+
+/// Returns whether `parent` is a strict directory ancestor of `child` at a `/` path boundary.
+fn is_key_path_ancestor(parent: &str, child: &str) -> bool {
+    if parent == "/" {
+        return child.starts_with('/') && child.len() > 1;
+    }
+    if parent.len() == 3 && parent.as_bytes()[1] == b':' && parent.ends_with('/') {
+        return child.starts_with(parent) && child.len() > parent.len();
+    }
+    child.starts_with(parent) && child.as_bytes().get(parent.len()) == Some(&b'/')
+}
+
+/// Returns whether two paths resolve to the same physical location via `dunce::canonicalize`.
+pub fn same_physical_path(a: &Path, b: &Path) -> bool {
+    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => a == b,
+    }
+}
+
+/// Ensures `link` is a directory symlink (Unix) or NTFS junction (Windows) pointing to `target`.
+/// Preserves any existing real non-link directory untouched and replaces stale links safely.
+pub fn ensure_dir_link(link: &Path, target: &Path) -> Result<(), String> {
+    if let Ok(existing_target) = fs::read_link(link) {
+        if same_physical_path(&existing_target, target) {
+            return Ok(());
+        }
+        remove_existing_dir_link(link)?;
+    } else if fs::symlink_metadata(link).is_ok() {
+        // Real directory or file already exists at `link`; preserve user data untouched.
+        return Ok(());
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).map_err(|err| {
+            format!(
+                "Failed to create directory symlink {} -> {}: {err}",
+                link.display(),
+                target.display()
+            )
+        })
+    }
+    #[cfg(windows)]
+    {
+        crate::process::create_windows_junction(link, target)
+    }
+}
+
+/// Removes an existing directory symlink or Windows NTFS junction without touching its target.
+fn remove_existing_dir_link(link: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        fs::remove_dir(link)
+            .or_else(|_| fs::remove_file(link))
+            .map_err(|err| format!("Failed to replace existing link {}: {err}", link.display()))
+    }
+    #[cfg(unix)]
+    {
+        fs::remove_file(link)
+            .map_err(|err| format!("Failed to replace existing link {}: {err}", link.display()))
     }
 }
