@@ -67,32 +67,6 @@ impl AntigravityAuthManager {
         }
     }
 
-    /// Registers a bounded abortable post-login refresh task handle keyed by `instance_id`.
-    fn register_post_login_refresh(
-        &self,
-        instance_id: &str,
-        seq: u64,
-        handle: tauri::async_runtime::JoinHandle<()>,
-    ) {
-        let mut refreshes = self
-            .post_login_refreshes
-            .lock()
-            .expect("post-login refreshes lock poisoned");
-        if let Some((_, previous)) = refreshes.remove(instance_id) {
-            previous.abort();
-        }
-        if refreshes.len() >= MAX_PROVIDER_INSTANCES
-            && let Some(oldest_key) = refreshes
-                .iter()
-                .min_by_key(|(_, (entry_seq, _))| *entry_seq)
-                .map(|(k, _)| k.clone())
-            && let Some((_, oldest_handle)) = refreshes.remove(&oldest_key)
-        {
-            oldest_handle.abort();
-        }
-        refreshes.insert(instance_id.to_string(), (seq, handle));
-    }
-
     /// Removes the tracked post-login refresh entry only if its sequence matches `seq`.
     fn clear_post_login_refresh(&self, instance_id: &str, seq: u64) {
         let mut refreshes = self
@@ -257,12 +231,29 @@ impl AntigravityAuthManager {
             }
             cleanup_manager.clear_post_login_refresh(&refresh_instance, seq);
         };
-        let join_handle = if let Some(desktop) = app.try_state::<DesktopHost>() {
+        let mut refreshes = self
+            .post_login_refreshes
+            .lock()
+            .expect("post-login refreshes lock poisoned");
+        if let Some((_, previous)) = refreshes.remove(&instance_id) {
+            previous.abort();
+        }
+        if refreshes.len() >= MAX_PROVIDER_INSTANCES
+            && let Some(oldest_key) = refreshes
+                .iter()
+                .min_by_key(|(_, (entry_seq, _))| *entry_seq)
+                .map(|(k, _)| k.clone())
+            && let Some((_, oldest_handle)) = refreshes.remove(&oldest_key)
+        {
+            oldest_handle.abort();
+        }
+        // Spawn while holding the map lock so `clear_post_login_refresh` cannot race ahead of insertion.
+        let handle = if let Some(desktop) = app.try_state::<DesktopHost>() {
             desktop.exit.track_background_task(guarded)
         } else {
             tauri::async_runtime::spawn(guarded)
         };
-        self.register_post_login_refresh(&instance_id, seq, join_handle);
+        refreshes.insert(instance_id, (seq, handle));
     }
 
     /// Cancels an active Antigravity login flow for `instance_id` and terminates its subprocess tree.

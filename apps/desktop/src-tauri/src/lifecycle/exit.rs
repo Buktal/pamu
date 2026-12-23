@@ -466,10 +466,12 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
     }
     diagnostics::info(stage::EXIT, "系统会话结束，开始限时结算");
     tauri::async_runtime::block_on(async {
-        // Wait briefly for any in-flight cold restore/reset commit so we never tear down mid-rename.
+        let session_deadline = tokio::time::Instant::now() + SESSION_END_BUDGET;
+        // Wait briefly for any in-flight cold restore/reset commit within the shared SESSION_END_BUDGET.
         let _data_guard =
             tokio::time::timeout(SESSION_END_DATA_ACTION_WAIT, host.exit.data_action.lock()).await;
-        settle_host_resources_bounded_inner(app, SESSION_END_BUDGET, false).await;
+        let remaining = session_deadline.saturating_duration_since(tokio::time::Instant::now());
+        settle_host_resources_bounded_inner(app, remaining, false).await;
     });
     super::tray::remove_system_tray(app);
     host.exit.mark_ready_to_exit();

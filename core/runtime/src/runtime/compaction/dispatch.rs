@@ -97,10 +97,7 @@ impl State {
                 input: rx,
                 _close_signal: close_signal,
             });
-            let task_abort = match weak_inner.upgrade() {
-                Some(inner) => inner.task_tracker.spawn(connection_future).abort_handle(),
-                None => tokio::spawn(connection_future).abort_handle(),
-            };
+            let task_abort = spawn_tracked_task(&weak_inner, connection_future);
             Connection {
                 generation,
                 commands,
@@ -182,14 +179,7 @@ impl State {
             });
         if should_restart && let Some(stale) = self.connections.remove(&thread_id) {
             let teardown = teardown_provider_connection(None, stale.commands, stale.closed);
-            match self.weak_inner.upgrade() {
-                Some(inner) => {
-                    inner.task_tracker.spawn(teardown);
-                }
-                None => {
-                    tokio::spawn(teardown);
-                }
-            }
+            let _ = spawn_tracked_task(&self.weak_inner, teardown);
         }
         self.ensure_provider_connection(
             thread_id,
@@ -247,10 +237,7 @@ impl State {
             turn_id,
             timeout_duration,
         );
-        let timeout_handle = match self.weak_inner.upgrade() {
-            Some(inner) => inner.task_tracker.spawn(watchdog).abort_handle(),
-            None => tokio::spawn(watchdog).abort_handle(),
-        };
+        let timeout_handle = spawn_tracked_task(&self.weak_inner, watchdog);
         self.compactions.active.insert(
             thread_id,
             ActiveCompaction {
@@ -280,6 +267,17 @@ impl State {
             return false;
         }
         true
+    }
+}
+
+/// Spawns `future` onto `weak_inner`'s `TaskTracker` when live, falling back to `tokio::spawn`.
+fn spawn_tracked_task<F>(weak_inner: &Weak<RuntimeInner>, future: F) -> tokio::task::AbortHandle
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    match weak_inner.upgrade() {
+        Some(inner) => inner.task_tracker.spawn(future).abort_handle(),
+        None => tokio::spawn(future).abort_handle(),
     }
 }
 

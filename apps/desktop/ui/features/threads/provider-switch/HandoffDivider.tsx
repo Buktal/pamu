@@ -199,39 +199,35 @@ export function HandoffDivider({
   item,
   initialRecord = null,
 }: HandoffDividerProps) {
+  const targetKey = `${threadId}:${item.handoffId}`;
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [record, setRecord] = useState<ThreadContextHandoffRecord | null>(
-    initialRecord,
-  );
-  const targetKey = `${threadId}:${item.handoffId}`;
-  const [loadedKey, setLoadedKey] = useState<string | null>(
-    initialRecord ? targetKey : null,
-  );
+  const [fetched, setFetched] = useState<{
+    key: string;
+    record: ThreadContextHandoffRecord | null;
+  } | null>(null);
 
-  // Resets cached verbatim record only when the divider identity or initialRecord prop changes.
+  const record =
+    initialRecord ?? (fetched?.key === targetKey ? fetched.record : null);
+  const hasRecordForKey = initialRecord !== null || fetched?.key === targetKey;
+
+  // Loads verbatim handoff text once when expanded for the current targetKey, cancelling cleanly on collapse/unmount/prop change.
   useEffect(() => {
-    setRecord(initialRecord);
-    setLoadedKey(initialRecord ? targetKey : null);
     setError(null);
-    setLoading(false);
-  }, [targetKey, initialRecord]);
-
-  // Loads verbatim handoff text once when expanded for the current targetKey, cancelling on unmount or prop change.
-  useEffect(() => {
-    if (!expanded || loadedKey === targetKey) return;
+    if (!expanded || hasRecordForKey) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
-    setError(null);
     void getThreadContextHandoff({
       threadId,
       handoffId: item.handoffId,
     })
       .then((loaded) => {
         if (cancelled) return;
-        setRecord(loaded);
-        setLoadedKey(targetKey);
+        setFetched({ key: targetKey, record: loaded });
       })
       .catch((err) => {
         if (cancelled) return;
@@ -243,8 +239,9 @@ export function HandoffDivider({
       });
     return () => {
       cancelled = true;
+      setLoading(false);
     };
-  }, [expanded, loadedKey, targetKey, threadId, item.handoffId]);
+  }, [expanded, hasRecordForKey, targetKey, threadId, item.handoffId]);
 
   // Toggles the verbatim handoff audit drawer without discarding already-fetched text.
   const handleToggleExpand = () => {

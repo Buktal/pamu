@@ -641,11 +641,13 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
-            enqueue_window_state_save(&handle);
             let app = handle.app_handle();
             let host = app.state::<DesktopHost>();
             if host.exit.is_ready_to_exit() {
                 return;
+            }
+            if !host.exit.is_shutting_down() {
+                enqueue_window_state_save(&handle);
             }
             api.prevent_close();
             let is_fullscreen = handle.is_fullscreen().unwrap_or(false);

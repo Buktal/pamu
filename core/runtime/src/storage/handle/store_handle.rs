@@ -149,6 +149,21 @@ impl StoreWriterInner {
             .map_err(|_| StorageError::Io(std::io::Error::other("sqlite writer thread closed")))
     }
 
+    /// Synchronously enqueues a writer job from a blocking thread (`spawn_blocking`), preserving backpressure.
+    fn blocking_send_job(&self, job: WriterJob) -> Result<(), StorageError> {
+        let tx = {
+            let guard = self.tx.lock().expect("lock poisoned");
+            guard.clone()
+        };
+        let Some(tx) = tx else {
+            return Err(StorageError::Io(std::io::Error::other(
+                "sqlite writer thread closed",
+            )));
+        };
+        tx.blocking_send(job)
+            .map_err(|_| StorageError::Io(std::io::Error::other("sqlite writer thread closed")))
+    }
+
     /// Closes the channel and takes the writer thread handle for off-worker joining.
     fn take_thread_for_join(&self) -> Option<std::thread::JoinHandle<()>> {
         if let Ok(mut guard) = self.tx.lock() {
@@ -228,7 +243,7 @@ impl StoreHandle {
         self.ensure_open()?;
         let has_pool = self.readers.read().expect("lock poisoned").is_some();
         if !has_pool {
-            return self.enqueue_write(move |store| f(store)).await;
+            return self.write(move |store| f(store)).await;
         }
         let this = self.clone();
         let handle = tokio::task::spawn_blocking(move || this.with_reader_sync(f));
@@ -335,20 +350,9 @@ impl StoreHandle {
         let job = WriterJob::Run(Box::new(move |store| {
             let _ = reply_tx.send(f(store));
         }));
-        let tx = {
-            let guard = self.writer.tx.lock().expect("lock poisoned");
-            guard.clone()
-        };
-        let Some(tx) = tx else {
-            return Err(RuntimeError::Storage(StorageError::Io(
-                std::io::Error::other("sqlite writer thread closed"),
-            )));
-        };
-        if tx.blocking_send(job).is_err() {
-            return Err(RuntimeError::Storage(StorageError::Io(
-                std::io::Error::other("sqlite writer thread closed"),
-            )));
-        }
+        self.writer
+            .blocking_send_job(job)
+            .map_err(RuntimeError::Storage)?;
         reply_rx.recv().map_err(|_| {
             RuntimeError::Storage(StorageError::Io(std::io::Error::other(
                 "sqlite writer thread terminated",

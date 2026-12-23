@@ -656,7 +656,8 @@ mod http {
         assert!(overrides.contains(&("no_proxy", None)));
     }
 
-    /// Verifies `get_bounded_bytes` accepts payloads up to `max_bytes` and rejects payloads over the cap.
+    /// Verifies `get_bounded_bytes` enforces exact and over-limit caps for both declared
+    /// `Content-Length` responses and chunked streaming responses without `Content-Length`.
     #[tokio::test]
     async fn get_bounded_bytes_enforces_exact_and_over_limit_bounds() {
         use crate::http::{BoundedHttpError, get_bounded_bytes};
@@ -666,15 +667,24 @@ mod http {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
-            for body_len in [16usize, 17usize] {
+            for response in [
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{}",
+                    "a".repeat(16)
+                ),
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{}",
+                    "a".repeat(17)
+                ),
+                format!(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n11\r\n{}\r\n0\r\n\r\n",
+                    "b".repeat(17)
+                ),
+            ] {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 let mut req_buf = [0u8; 512];
                 let _ = sock.read(&mut req_buf).await;
-                let body = "a".repeat(body_len);
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n{body}"
-                );
-                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.write_all(response.as_bytes()).await;
             }
         });
 
@@ -686,13 +696,24 @@ mod http {
             .expect("payload at exact cap should succeed");
         assert_eq!(exact.len(), 16);
 
-        let over = get_bounded_bytes(&client, &url, 16, std::time::Duration::from_secs(2))
+        let over_declared = get_bounded_bytes(&client, &url, 16, std::time::Duration::from_secs(2))
             .await
-            .expect_err("payload over cap should fail");
+            .expect_err("declared Content-Length over cap should fail");
         assert!(matches!(
-            over,
+            over_declared,
             BoundedHttpError::TooLarge {
                 declared: Some(17),
+                max_bytes: 16
+            }
+        ));
+
+        let over_chunked = get_bounded_bytes(&client, &url, 16, std::time::Duration::from_secs(2))
+            .await
+            .expect_err("chunked streaming payload over cap should fail");
+        assert!(matches!(
+            over_chunked,
+            BoundedHttpError::TooLarge {
+                declared: None,
                 max_bytes: 16
             }
         ));

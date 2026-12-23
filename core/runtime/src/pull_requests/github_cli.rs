@@ -150,15 +150,21 @@ impl GhCliRunner {
 
         let wait_result = tokio::time::timeout(self.timeout, child.wait()).await;
         match wait_result {
-            Ok(Ok(status)) => Ok(GhCommandOutput {
-                exit_code: status.code(),
-                stdout: process::drain_pipe_task(stdout_task)
+            Ok(Ok(status)) => {
+                let stdout = process::drain_pipe_task(stdout_task).await.ok_or_else(|| {
+                    RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                        "gh stdout pipe did not close cleanly after process exit".into(),
+                    ))
+                })?;
+                let stderr = process::drain_pipe_task(stderr_task)
                     .await
-                    .unwrap_or_default(),
-                stderr: process::drain_pipe_task(stderr_task)
-                    .await
-                    .unwrap_or_default(),
-            }),
+                    .unwrap_or_default();
+                Ok(GhCommandOutput {
+                    exit_code: status.code(),
+                    stdout,
+                    stderr,
+                })
+            }
             Ok(Err(error)) => {
                 let _ = child.kill_tree().await;
                 Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
