@@ -9,11 +9,11 @@ import { useEffect, useId } from "react";
 import { create } from "zustand";
 
 export interface DialogStoreState {
-  searchDialogOpen: boolean;
+  commandPaletteOpen: boolean;
   aboutOpen: boolean;
   diagnosticBundleOpen: boolean;
   activeModalScopes: ReadonlySet<string>;
-  setSearchDialogOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
   setDiagnosticBundleOpen: (open: boolean) => void;
   enterModalScope: (scopeId: string) => void;
@@ -26,7 +26,7 @@ export interface DialogStoreState {
 export function isBlockingModalOpen(): boolean {
   const state = useDialogStore.getState();
   return (
-    state.searchDialogOpen ||
+    state.commandPaletteOpen ||
     state.aboutOpen ||
     state.diagnosticBundleOpen ||
     state.activeModalScopes.size > 0
@@ -35,13 +35,13 @@ export function isBlockingModalOpen(): boolean {
 
 // Zustand store tracking shell modal visibility and active modal scopes across all features.
 export const useDialogStore = create<DialogStoreState>((set) => ({
-  searchDialogOpen: false,
+  commandPaletteOpen: false,
   aboutOpen: false,
   diagnosticBundleOpen: false,
   activeModalScopes: new Set<string>(),
 
-  // Opens or closes the global workspace/thread full-text search dialog.
-  setSearchDialogOpen: (searchDialogOpen) => set({ searchDialogOpen }),
+  // Opens or closes the global Mod+K command palette and thread/file search dialog.
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
   // Opens or closes the About & Diagnostics modal dialog.
   setAboutOpen: (aboutOpen) => set({ aboutOpen }),
@@ -85,7 +85,7 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
   // Resets shell dialog flags and transient modal scopes cleanly (primarily for tests).
   reset: () =>
     set({
-      searchDialogOpen: false,
+      commandPaletteOpen: false,
       aboutOpen: false,
       diagnosticBundleOpen: false,
       activeModalScopes: new Set<string>(),

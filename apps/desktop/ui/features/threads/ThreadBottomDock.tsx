@@ -28,7 +28,10 @@ import {
   type PendingProviderSwitchDraft,
 } from "@/features/threads/provider-switch";
 import { InteractionDock } from "./interactions/InteractionDock";
-import { useQuestionDraftStore } from "./interactions/questionDraftStore";
+import {
+  usePruneClosedQuestionDrafts,
+  useTransientExpiredNotice,
+} from "./interactions/useInteractionLifecycle";
 import { appendDismissedFailureTurnId } from "./submission/useComposerBannerDismissals";
 import {
   ThreadComposerArea,
@@ -80,10 +83,8 @@ export function ThreadBottomDock({
   const wasShowingInteractionRef = useRef(showingInteraction);
   const pendingFocusRestoreRef = useRef(false);
   const focusFrameRef = useRef<number | null>(null);
-  const pruneThreadClosedDrafts = useQuestionDraftStore(
-    (state) => state.pruneThreadClosedDrafts,
-  );
-  const [expiredNoticeVisible, setExpiredNoticeVisible] = useState(false);
+  const [expiredNoticeVisible, setExpiredNoticeVisible] =
+    useTransientExpiredNotice();
   const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
     string[]
   >([]);
@@ -123,27 +124,11 @@ export function ThreadBottomDock({
   // Cancels any queued focus frame on unmount.
   useEffect(() => cancelPendingFocusFrame, [cancelPendingFocusFrame]);
 
-  // Prunes stale question drafts whenever the authoritative thread snapshot confirms requests closed.
-  useEffect(() => {
-    if (!activity.showInteractionDock || !snapshotHydrated) return;
-    pruneThreadClosedDrafts(
-      threadId,
-      pendingRequests.map((request) => request.id),
-    );
-  }, [
-    activity.showInteractionDock,
-    pendingRequests,
-    pruneThreadClosedDrafts,
-    snapshotHydrated,
+  usePruneClosedQuestionDrafts(
     threadId,
-  ]);
-
-  // Auto-clears the transient 5s expired-interaction notice even after InteractionDock unmounts.
-  useEffect(() => {
-    if (!expiredNoticeVisible) return;
-    const timer = window.setTimeout(() => setExpiredNoticeVisible(false), 5000);
-    return () => window.clearTimeout(timer);
-  }, [expiredNoticeVisible]);
+    pendingRequests,
+    activity.showInteractionDock && snapshotHydrated,
+  );
 
   // Arms composer focus restoration when leaving interaction mode and disarms it on re-entry or disable.
   useEffect(() => {

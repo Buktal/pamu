@@ -12,7 +12,7 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import { resetUpdaterStoreForTesting } from "#test/features/settings/updater/resetUpdaterStore";
 import { createExitSummary } from "#test/support/runtimeFixtures";
 import {
   installTestTransports,

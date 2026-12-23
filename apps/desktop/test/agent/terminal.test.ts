@@ -30,12 +30,14 @@ import {
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
   getDesktopSettings,
   getTerminalShellInfo,
   updateDesktopSettings,
 } from "@/agent/shell";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

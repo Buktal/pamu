@@ -14,7 +14,6 @@ import {
   createCommandFailure,
   installTestTransports,
 } from "#test/support/transportHarness";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
 import {
   filterRulesAndSkills,
@@ -35,6 +34,7 @@ import {
   useLayoutStore,
   useNavigationStore,
 } from "@/state";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetAppStateForTests();

@@ -11,7 +11,6 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { listProviders, probeProviderInstance } from "@/agent/client";
 import {
-  getInstanceExecutablePath,
   isDesktopHost,
   openProviderDocs,
   pickProviderExecutable,
@@ -25,6 +24,7 @@ import {
 } from "@/features/providers/providerDescriptorUi";
 import { extractErrorMessage } from "@/i18n";
 import { resolveWorkspaceMainExecutionRoot } from "@/lib/executionRoot";
+import { getInstanceExecutablePath } from "@/lib/providerDescriptors";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   appToast,

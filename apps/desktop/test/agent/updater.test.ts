@@ -19,9 +19,7 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import {
-  applySettingsPatch,
   checkForUpdates,
-  DEFAULT_DESKTOP_SETTINGS,
   downloadUpdate,
   getDesktopSettings,
   getUpdateState,
@@ -29,6 +27,10 @@ import {
   subscribeUpdateState,
 } from "@/agent/shell";
 import { appToast, useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

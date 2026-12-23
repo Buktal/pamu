@@ -5,7 +5,7 @@
 
 import type { InteractionReply, InteractionRequest } from "@pamu/contracts";
 import { Info, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { respondInteraction } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
@@ -20,6 +20,10 @@ import {
 } from "./interactionModel";
 import { QuestionInteractionCard } from "./QuestionInteractionCard";
 import { useQuestionDraftStore } from "./questionDraftStore";
+import {
+  usePruneClosedQuestionDrafts,
+  useTransientExpiredNotice,
+} from "./useInteractionLifecycle";
 
 interface InteractionDockProps {
   threadId: string;
@@ -53,9 +57,6 @@ export function InteractionDock({
   const clearQuestionDraft = useQuestionDraftStore(
     (state) => state.clearQuestionDraft,
   );
-  const pruneThreadClosedDrafts = useQuestionDraftStore(
-    (state) => state.pruneThreadClosedDrafts,
-  );
 
   const guardRef = useRef(new InteractionResponseGuard());
   const [submittingRequestId, setSubmittingRequestId] = useState<string | null>(
@@ -65,23 +66,10 @@ export function InteractionDock({
     requestId: string;
     message: string;
   } | null>(null);
-  const [expiredNoticeVisible, setExpiredNoticeVisible] = useState(false);
+  const [expiredNoticeVisible, setExpiredNoticeVisible] =
+    useTransientExpiredNotice();
 
-  // Prunes cached question drafts for this thread once its authoritative snapshot confirms those requests closed.
-  useEffect(() => {
-    if (!snapshotHydrated) return;
-    pruneThreadClosedDrafts(
-      threadId,
-      requests.map((request) => request.id),
-    );
-  }, [pruneThreadClosedDrafts, requests, snapshotHydrated, threadId]);
-
-  // Auto-clears the transient expired-request notice after a short calm interval.
-  useEffect(() => {
-    if (!expiredNoticeVisible) return;
-    const timer = window.setTimeout(() => setExpiredNoticeVisible(false), 5000);
-    return () => window.clearTimeout(timer);
-  }, [expiredNoticeVisible]);
+  usePruneClosedQuestionDrafts(threadId, requests, snapshotHydrated);
 
   // Submits one interaction reply guarded against rapid duplicate clicks and stale-request errors.
   const handleRespond = async (requestId: string, reply: InteractionReply) => {

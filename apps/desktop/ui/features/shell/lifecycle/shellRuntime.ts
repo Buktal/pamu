@@ -59,7 +59,7 @@ export function registerGlobalShellShortcuts(
     }),
     registry.register("search-threads", () => {
       const dialogs = useDialogStore.getState();
-      dialogs.setSearchDialogOpen(!dialogs.searchDialogOpen);
+      dialogs.setCommandPaletteOpen(!dialogs.commandPaletteOpen);
     }),
     registry.register("toggle-sidebar", () => {
       useLayoutStore.getState().toggleSidebar();

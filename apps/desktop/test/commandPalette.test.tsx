@@ -14,7 +14,7 @@ import { I18nextProvider } from "react-i18next";
 import {
   CommandPaletteEntryRow,
   CommandPaletteResultsList,
-} from "@/features/shell/sidebar/CommandPaletteRows";
+} from "@/features/shell/command-palette/CommandPaletteRows";
 import {
   buildCommandPaletteEntries,
   buildUnifiedPaletteRows,
@@ -23,7 +23,7 @@ import {
   filterCommandPaletteEntries,
   groupCommandPaletteEntries,
   parsePaletteQuery,
-} from "@/features/shell/sidebar/commandPaletteModel";
+} from "@/features/shell/command-palette/commandPaletteModel";
 import i18n from "@/i18n";
 import { useNavigationStore } from "@/state";
 

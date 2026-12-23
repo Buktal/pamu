@@ -6,6 +6,7 @@ export {
   buildCurrentBugReportUrl,
   openBugReport,
 } from "./bugReport";
+export { normalizePathInput } from "./desktopSettingsModel";
 export {
   isBlockingModalOpen,
   useDialogStore,

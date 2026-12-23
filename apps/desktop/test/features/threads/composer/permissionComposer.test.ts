@@ -22,7 +22,6 @@ import {
   isTurnStatusActive,
   isTurnStatusTerminal,
 } from "@/agent/projection/reducer";
-import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import { FullAccessConfirmDialog } from "@/features/threads/composer/FullAccessConfirmDialog";
 import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
 import {
@@ -32,6 +31,10 @@ import {
   resolveProviderSeedPermissionMode,
 } from "@/features/threads/composer/permissionModes";
 import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

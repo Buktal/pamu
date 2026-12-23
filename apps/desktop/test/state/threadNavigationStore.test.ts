@@ -29,7 +29,7 @@ describe("SessionStage on useNavigationStore", () => {
 
     try {
       useNavigationStore.getState().setActiveView("settings");
-      useDialogStore.getState().setSearchDialogOpen(true);
+      useDialogStore.getState().setCommandPaletteOpen(true);
 
       useNavigationStore.getState().openSearchHit({
         threadId: "thread-9",
@@ -40,7 +40,7 @@ describe("SessionStage on useNavigationStore", () => {
       });
 
       const navState = useNavigationStore.getState();
-      expect(useDialogStore.getState().searchDialogOpen).toBe(false);
+      expect(useDialogStore.getState().commandPaletteOpen).toBe(false);
       expect(navState.activeView).toBe("home");
       expect(navState.activeWorkspaceId).toBe("ws-2");
       expect(navState.activeThreadId).toBe("thread-9");

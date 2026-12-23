@@ -221,12 +221,12 @@ function ThreadSearchResultsBody({
 }
 
 // Unified command palette & full-text search dialog bound to Mod+K and sidebar trigger.
-export function ThreadSearchDialog() {
+export function CommandPaletteDialog() {
   const listboxId = useId();
   const {
     t,
     open,
-    setSearchDialogOpen,
+    setCommandPaletteOpen,
     activeWorkspace,
     activeWorkspaceId,
     query,
@@ -259,7 +259,7 @@ export function ThreadSearchDialog() {
   const hasAnyQueryText = query.trim().length > 0;
 
   return (
-    <Dialog open={open} onOpenChange={setSearchDialogOpen}>
+    <Dialog open={open} onOpenChange={setCommandPaletteOpen}>
       <AppDialogContent
         showCloseButton={false}
         data-testid="thread-search-dialog"

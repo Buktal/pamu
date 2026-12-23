@@ -9,10 +9,9 @@ import {
 } from "@pamu/contracts";
 import {
   getWorktreesDirectoryInfo,
-  normalizePathInput,
   pickWorkspaceDirectory,
 } from "@/agent/shell";
-import { useSettingsStore } from "@/state";
+import { normalizePathInput, useSettingsStore } from "@/state";
 
 export type WorktreesDirectoryValidationErrorReason =
   | "controlChars"

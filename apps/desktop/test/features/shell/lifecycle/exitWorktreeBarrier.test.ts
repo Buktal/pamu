@@ -1,18 +1,18 @@
 /**
- * Tests verifying that in-flight Git remote deliveries (`RuntimeExitSummary.activeGitDeliveries`)
- * are classified as active work and rendered clearly in both `ExitConfirmDialogBody` and
- * `UpdateStatusDialogBody` across `zh-CN` and `en-US` locales.
+ * Tests verifying that in-flight managed worktree creations are classified as active work
+ * and surfaced clearly in both `ExitConfirmDialogBody` and `UpdateStatusDialogBody`
+ * across zh-CN and en-US locales.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type {
-  ActiveGitDeliverySummary,
+  ActiveWorktreeCreationSummary,
   DesktopUpdateState,
   RuntimeExitSummary,
 } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import { resetUpdaterStoreForTesting } from "#test/features/settings/updater/resetUpdaterStore";
 import { createExitSummary } from "#test/support/runtimeFixtures";
 import {
   installTestTransports,
@@ -28,23 +28,21 @@ import {
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
 import i18n from "@/i18n";
 
-// Builds one deterministic in-flight Git delivery summary for exit/update barrier tests.
-function makeGitDeliverySummary(
-  overrides: Partial<ActiveGitDeliverySummary> = {},
-): ActiveGitDeliverySummary {
+// Builds one deterministic in-flight managed worktree creation summary for exit/update barrier tests.
+function makeCreationSummary(
+  overrides: Partial<ActiveWorktreeCreationSummary> = {},
+): ActiveWorktreeCreationSummary {
   return {
-    operationId: "git-delivery-1",
-    kind: "push",
+    operationId: "wt-op-1",
     workspaceId: "ws-1",
     workspaceName: "Pamu",
-    executionRoot: "/repo/pamu",
-    branchName: "feat/remote-push",
-    remoteName: "origin",
+    branchName: "pamu/a1b2c3d4",
+    worktreePath: "/data/worktrees/a1b2c3d4/pamu",
     ...overrides,
   };
 }
 
-// Renders a React dialog body inside I18nextProvider and Dialog root in the target locale.
+// Renders a React dialog body under I18nextProvider and Dialog root in the target locale.
 async function renderInLocale(
   locale: "zh-CN" | "en-US",
   node: ReturnType<typeof createElement>,
@@ -59,22 +57,21 @@ async function renderInLocale(
   );
 }
 
-afterEach(async () => {
+afterEach(() => {
   resetTestTransports();
   resetUpdaterStoreForTesting();
-  await i18n.changeLanguage("zh-CN");
 });
 
-describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
-  test("classifyExitContinuationMode treats activeGitDeliveries as active work alone and combined with unsaved files", () => {
-    const delivery = makeGitDeliverySummary();
+describe("safe-exit and updater barrier for in-flight worktree creations", () => {
+  test("classifyExitContinuationMode treats activeWorktreeCreations as active work alone and combined with unsaved files", () => {
+    const creation = makeCreationSummary();
 
     expect(
       countPendingExitBarrierItems(
         createExitSummary({
           activeTurns: [],
           pendingInteractions: [],
-          activeGitDeliveries: [delivery],
+          activeWorktreeCreations: [creation],
         }),
       ),
     ).toBeGreaterThan(0);
@@ -85,11 +82,11 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
           shuttingDown: false,
           activeTurns: [],
           pendingInteractions: [],
-          activeWorktreeCreations: [],
-          activeCheckpointRestores: [],
-          activeGitDeliveries: [delivery],
+          activeWorktreeCreations: [creation],
+          activeGitDeliveries: [],
           activeCompactions: [],
 
+          activeCheckpointRestores: [],
           activeTerminals: [],
           activeLocalGitWrites: [],
         }),
@@ -97,24 +94,16 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
     ).toBeGreaterThan(0);
   });
 
-  test("ExitConfirmDialogBody renders activeGitDeliveries for push and PR creation in zh-CN and en-US", async () => {
+  test("ExitConfirmDialogBody renders active worktree creations in zh-CN and en-US", async () => {
     const summary: RuntimeExitSummary = {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      activeWorktreeCreations: [],
-      activeCheckpointRestores: [],
-      activeGitDeliveries: [
-        makeGitDeliverySummary(),
-        makeGitDeliverySummary({
-          operationId: "git-delivery-2",
-          kind: "create_pull_request",
-          branchName: "feat/pr-review",
-          remoteName: null,
-        }),
-      ],
+      activeWorktreeCreations: [makeCreationSummary()],
+      activeGitDeliveries: [],
       activeCompactions: [],
 
+      activeCheckpointRestores: [],
       activeTerminals: [],
       activeLocalGitWrites: [],
     };
@@ -128,13 +117,11 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
         onConfirmExit: () => {},
       }),
     );
-    expect(zhHtml).toContain('data-testid="exit-git-deliveries-section"');
-    expect(zhHtml).toContain('data-testid="exit-git-delivery-git-delivery-1"');
-    expect(zhHtml).toContain('data-testid="exit-git-delivery-git-delivery-2"');
-    expect(zhHtml).toContain("feat/remote-push");
-    expect(zhHtml).toContain("origin");
-    expect(zhHtml).toContain("推送中");
-    expect(zhHtml).toContain("创建 PR 中");
+    expect(zhHtml).toContain('data-testid="exit-worktree-creations-section"');
+    expect(zhHtml).toContain('data-testid="exit-worktree-creation-wt-op-1"');
+    expect(zhHtml).toContain("pamu/a1b2c3d4");
+    expect(zhHtml).toContain("Pamu");
+    expect(zhHtml).toContain("创建中");
 
     const enHtml = await renderInLocale(
       "en-US",
@@ -145,28 +132,25 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
         onConfirmExit: () => {},
       }),
     );
-    expect(enHtml).toContain("Remote Git deliveries in progress (2)");
-    expect(enHtml).toContain("feat/remote-push");
-    expect(enHtml).toContain("Pushing");
-    expect(enHtml).toContain("Creating PR");
+    expect(enHtml).toContain("Worktree creations in progress (1)");
+    expect(enHtml).toContain("pamu/a1b2c3d4");
+    expect(enHtml).toContain("Creating");
   });
 
-  test("UpdateStatusDialogBody and useUpdaterStore surface activeGitDeliveries on needs_confirmation", async () => {
-    const delivery = makeGitDeliverySummary({
-      operationId: "git-delivery-update-1",
-      branchName: "feat/release",
-      remoteName: "upstream",
-      workspaceName: "Core Repo",
+  test("UpdateStatusDialogBody and useUpdaterStore surface activeWorktreeCreations on needs_confirmation", async () => {
+    const creation = makeCreationSummary({
+      operationId: "wt-op-update",
+      branchName: "feat/isolated",
     });
     const summary: RuntimeExitSummary = {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      activeWorktreeCreations: [],
-      activeCheckpointRestores: [],
-      activeGitDeliveries: [delivery],
+      activeWorktreeCreations: [creation],
+      activeGitDeliveries: [],
       activeCompactions: [],
 
+      activeCheckpointRestores: [],
       activeTerminals: [],
       activeLocalGitWrites: [],
     };
@@ -187,7 +171,7 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       .installUpdateAndRestart(false);
     expect(outcome.kind).toBe("needs_confirmation");
     const pending = useUpdaterStore.getState().pendingInstallConfirmation;
-    expect(pending?.summary.activeGitDeliveries).toHaveLength(1);
+    expect(pending?.summary.activeWorktreeCreations).toHaveLength(1);
 
     const downloadedState: DesktopUpdateState = {
       ...createInitialUpdateState(),
@@ -214,10 +198,8 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       }),
     );
     expect(html).toContain('data-testid="task-work-summary"');
-    expect(html).toContain('data-testid="exit-git-deliveries-section"');
-    expect(html).toContain("feat/release");
-    expect(html).toContain("upstream");
-    expect(html).toContain("Core Repo");
-    expect(html).toContain("Remote Git deliveries in progress (1)");
+    expect(html).toContain('data-testid="exit-worktree-creations-section"');
+    expect(html).toContain("feat/isolated");
+    expect(html).toContain("Worktree creations in progress (1)");
   });
 });

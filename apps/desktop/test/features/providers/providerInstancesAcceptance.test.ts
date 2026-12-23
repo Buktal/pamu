@@ -27,7 +27,6 @@ import {
   createCommandFailure,
   installTestTransports,
 } from "#test/support/transportHarness";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
   compileCreateInstanceInput,
@@ -47,6 +46,7 @@ import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/provi
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { useSettingsStore } from "@/state";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 // Installs a per-test ShellTransport createProviderInstance stub enforcing the 64-instance ceiling and secret redaction.
 function installScopedCreateInstanceTransport(): void {

@@ -40,11 +40,7 @@ import {
   startAntigravityLogin,
   subscribeAntigravityAuthEvents,
 } from "@/agent/antigravityAuth";
-import {
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-  subscribeProviderAuthChanged,
-} from "@/agent/shell";
+import { subscribeProviderAuthChanged } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shouldShowAcpAuthPanel } from "@/features/providers";
@@ -83,6 +79,10 @@ import type { ProviderInstanceState } from "@/features/providers/status/useProvi
 import i18n from "@/i18n";
 import { DEFAULT_PROVIDER_ACCENT_COLOR } from "@/lib/providerDescriptors";
 import { useSettingsStore } from "@/state";
+import {
+  createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Applies a 3-state secret patch (keep/set/clear) to an opaque secret reference without echoing plaintext.
 function applySecretRefPatch(

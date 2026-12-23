@@ -20,11 +20,8 @@ import {
   BUILTIN_PROVIDER_IDS,
   createDefaultProviderConfig,
   DEFAULT_PROVIDER_ACCENT_COLOR,
-  getInstanceExecutablePath,
   PROVIDER_DISPLAY_NAMES,
 } from "@/lib/providerDescriptors";
-
-export { getInstanceExecutablePath };
 
 // Builds the 5 default built-in provider instances from `providerDescriptors.ts` mirroring core/provider-api::default_builtin_instances.
 export function createDefaultBuiltinInstances(): Record<

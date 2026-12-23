@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ProviderInstanceConfig } from "@pamu/contracts";
+import { compileSecretFieldPatch } from "@/components/secret-field";
 import {
   isInstanceDraftDirty,
   reconcileInstanceFormDraft,
@@ -18,7 +19,6 @@ import {
   compileEnvVarPatches,
   compileUpdateInstanceInput,
 } from "@/features/providers/config/providerFormModel";
-import { compileSecretFieldPatch } from "@/features/providers/config/SecretField";
 import { MAX_PROVIDER_INSTANCES } from "@/features/providers/providerDescriptorUi";
 
 describe("SecretFieldPatch zero-plaintext-echo invariant", () => {

@@ -33,10 +33,10 @@ import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { EMPTY_EXTENSIONS_SNAPSHOT } from "@/features/extensions/useWorkspaceExtensions";
 import { useNavigationStore } from "@/state";
+import { useExtensionUnreadStore } from "./extensionUnreadStore";
 import {
   computeComposerExtensionIndicator,
   runMcpBusyMutation,
-  useExtensionUnreadStore,
 } from "./mcpHelpers";
 
 export interface ComposerExtensionsPopoverBodyProps {

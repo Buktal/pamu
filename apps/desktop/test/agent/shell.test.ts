@@ -9,11 +9,11 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { openExternalUrl } from "@/agent/shell";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-  openExternalUrl,
-} from "@/agent/shell";
+} from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

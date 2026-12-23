@@ -15,6 +15,7 @@ import {
   FormFieldDescription,
   FormFieldLabel,
 } from "@/components/FormField";
+import { SecretField } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
 import type { EnvVarDraftRow } from "./providerFieldSchema";
 import {
@@ -27,7 +28,6 @@ import {
   upsertPlainEnvVar,
   upsertSecretEnvVar,
 } from "./providerPresets";
-import { SecretField } from "./SecretField";
 
 export interface ProviderApiCredentialsPanelProps {
   providerKind: ProviderKind;

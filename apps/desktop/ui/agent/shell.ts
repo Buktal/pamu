@@ -1,6 +1,5 @@
 /**
- * Desktop shell command entry bound directly to the generated `tauri-specta` IPC bindings.
- * Pure desktop settings helpers live in `desktopSettingsModel.ts` and are re-exported here
+ * Desktop shell command entry bound directly to the generated `tauri-specta` IPC bindings
  * alongside client-side external URL protocol validation.
  */
 import {
@@ -30,13 +29,6 @@ import {
   type WindowDragDropEvent,
 } from "./transport";
 
-export {
-  applySettingsPatch,
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-  getInstanceExecutablePath,
-  normalizePathInput,
-} from "./desktopSettingsModel";
 export type { UnfocusedAttentionNotification, WindowDragDropEvent };
 export { isDesktopHost };
 

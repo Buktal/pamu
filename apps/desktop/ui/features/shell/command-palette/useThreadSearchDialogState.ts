@@ -542,9 +542,9 @@ function useActiveSearchWorkspaceContext() {
 // Wires dialog lifecycle, search results, recent threads, command palette filtering, and keyboard controls.
 export function useThreadSearchDialogState(listboxId: string) {
   const { t } = useTranslation();
-  const open = useDialogStore((state) => state.searchDialogOpen);
-  const setSearchDialogOpen = useDialogStore(
-    (state) => state.setSearchDialogOpen,
+  const open = useDialogStore((state) => state.commandPaletteOpen);
+  const setCommandPaletteOpen = useDialogStore(
+    (state) => state.setCommandPaletteOpen,
   );
   const context = useActiveSearchWorkspaceContext();
 
@@ -599,7 +599,7 @@ export function useThreadSearchDialogState(listboxId: string) {
     shouldSearchThreads,
     response: search.response,
     fileHits: search.fileHits,
-    setSearchDialogOpen,
+    setSearchDialogOpen: setCommandPaletteOpen,
     t,
   });
 
@@ -614,13 +614,13 @@ export function useThreadSearchDialogState(listboxId: string) {
     trimmedQuery,
     activeWorkspaceId: context.activeWorkspaceId,
     activeWorktreePath: context.activeWorktreePath,
-    setSearchDialogOpen,
+    setSearchDialogOpen: setCommandPaletteOpen,
   });
 
   return {
     t,
     open,
-    setSearchDialogOpen,
+    setCommandPaletteOpen,
     activeWorkspace: context.activeWorkspace,
     activeWorkspaceId: context.activeWorkspaceId,
     query,

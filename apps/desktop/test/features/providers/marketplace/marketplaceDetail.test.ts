@@ -12,7 +12,7 @@
  * - ACP 3-way standard authentication (`agent`, `terminal` integrated terminal handoff, `env_var`
  *   zero-echo secret persistence preserving existing env vars).
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type {
   AcpAuthMethodInfo,
   CliCommandGuidance,
@@ -159,6 +159,10 @@ function makeAcpInstanceState(params?: {
     isDefault: false,
   };
 }
+
+beforeEach(async () => {
+  await i18n.changeLanguage("zh-CN");
+});
 
 afterEach(async () => {
   await i18n.changeLanguage("zh-CN");

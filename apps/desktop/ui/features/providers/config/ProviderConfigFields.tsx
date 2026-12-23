@@ -17,6 +17,7 @@ import {
   FormFieldGroup,
   FormFieldLabel,
 } from "@/components/FormField";
+import { SecretField } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
 import { AcpCommandArgsEditor } from "./AcpCommandArgsEditor";
 import {
@@ -24,7 +25,6 @@ import {
   type ProviderFieldDescriptor,
   type ProviderInstanceFormDraft,
 } from "./providerFieldSchema";
-import { SecretField } from "./SecretField";
 
 export interface ProviderConfigFieldsProps {
   providerKind: ProviderKind;

@@ -14,11 +14,6 @@ import type {
 } from "@pamu/contracts";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
-import {
-  applySettingsPatch,
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-} from "@/agent/shell";
 import { compileCreateInstanceInput } from "@/features/providers/config/providerFieldSchema";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
@@ -27,6 +22,11 @@ import {
   resolveThreadExecutionInstanceId,
 } from "@/features/threads/threadViewProps";
 import { useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 function makeThread(overrides: Partial<Thread>): Thread {
   return {

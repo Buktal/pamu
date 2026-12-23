@@ -1,10 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Thread, Workspace } from "@pamu/contracts";
 import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-} from "@/agent/desktopSettingsModel";
-import {
   buildExecutionRootKey,
   createExecutionRootTarget,
   deriveExecutionRootContext,
@@ -16,6 +12,10 @@ import {
   deriveCommandTargetExecutionRoot,
   resolveWorkspaceMainExecutionRoot,
 } from "@/lib/executionRoot";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {

@@ -279,9 +279,9 @@ function createSessionStageActions(
       }
     },
 
-    // Atomically selects a search-hit thread, anchors its projection turn, closes the search dialog, and primes Mod+F.
+    // Atomically selects a search-hit thread, anchors its projection turn, closes the command palette, and primes Mod+F.
     openSearchHit: ({ threadId, workspaceId, turnId, query, matchKind }) => {
-      useDialogStore.getState().setSearchDialogOpen(false);
+      useDialogStore.getState().setCommandPaletteOpen(false);
       const trimmedQuery = query.trim();
       const shouldPrime = Boolean(turnId && trimmedQuery.length > 0);
       let nonce = 0;

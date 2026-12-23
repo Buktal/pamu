@@ -1,5 +1,5 @@
 /**
- * Pure helpers and ephemeral per-digest unread store for External MCP management UI
+ * Pure form, grouping, and mutation helpers for External MCP management UI
  * and the non-blocking Composer Extensions compact status popover.
  */
 import type {
@@ -12,20 +12,18 @@ import type {
   McpFailureKind,
   McpServerState,
   ProviderEnvVarPatch,
-  SecretFieldPatch,
   UpdateExternalMcpServerInput,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
-import { create } from "zustand";
+import {
+  compileSecretFieldPatch,
+  type SecretEditMode,
+} from "@/components/secret-field";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
-import { upsertLruRecord } from "@/lib/utils";
 import { appToast } from "@/state";
 
-/** Maximum distinct workspace/root scopes retaining dismissed untrusted extension digests in memory. */
-export const MAX_DISMISSED_EXTENSION_DIGESTS = 64;
-
 /** Three-state secret field editing mode for sensitive env vars, headers, and Bearer tokens. */
-export type SecretEditAction = "keep" | "set" | "clear";
+export type SecretEditAction = SecretEditMode;
 
 /** Editable key-value row backing both Stdio environment variables and HTTP/SSE headers. */
 export interface EditableKeyValueRow {
@@ -71,44 +69,6 @@ export interface ComposerExtensionIndicator {
   activeRulesCount: number;
   activeSkillsCount: number;
 }
-
-export interface ExtensionUnreadStoreState {
-  dismissedDigestByScope: Record<string, string>;
-  dismissedDigestOrder: string[];
-  dismissUntrustedDigest: (scopeKey: string, digest: string) => void;
-  isUntrustedDigestDismissed: (scopeKey: string, digest: string) => boolean;
-  reset: () => void;
-}
-
-// Ephemeral bounded Zustand store tracking per-workspace dismissed `untrustedDigest` values so new `.mcp.json` edits re-surface the dot.
-export const useExtensionUnreadStore = create<ExtensionUnreadStoreState>(
-  (set, get) => ({
-    dismissedDigestByScope: {},
-    dismissedDigestOrder: [],
-    dismissUntrustedDigest: (scopeKey, digest) => {
-      if (!scopeKey || !digest) return;
-      set((state) => {
-        const next = upsertLruRecord(
-          state.dismissedDigestByScope,
-          state.dismissedDigestOrder,
-          scopeKey,
-          digest,
-          null,
-          MAX_DISMISSED_EXTENSION_DIGESTS,
-        );
-        return {
-          dismissedDigestByScope: next.record,
-          dismissedDigestOrder: next.order,
-        };
-      });
-    },
-    isUntrustedDigestDismissed: (scopeKey, digest) => {
-      if (!scopeKey || !digest) return false;
-      return get().dismissedDigestByScope[scopeKey] === digest;
-    },
-    reset: () => set({ dismissedDigestByScope: {}, dismissedDigestOrder: [] }),
-  }),
-);
 
 // Creates a blank user external MCP form draft defaulting to local stdio transport.
 export function createEmptyExternalMcpDraft(): ExternalMcpFormDraft {
@@ -192,20 +152,6 @@ export function draftFromExternalMcpConfig(
   };
 }
 
-// Converts a row's three-state secret editing mode into the wire `SecretFieldPatch` payload.
-function toSecretPatch(
-  action: SecretEditAction,
-  rawValue: string,
-  hasStoredSecret: boolean,
-): SecretFieldPatch {
-  if (action === "clear") return { action: "clear" };
-  if (action === "keep" && hasStoredSecret) return { action: "keep" };
-  const trimmed = rawValue.trim();
-  if (!trimmed && hasStoredSecret) return { action: "keep" };
-  if (!trimmed) return { action: "clear" };
-  return { action: "set", value: rawValue };
-}
-
 // Validates form draft fields and returns the translation key suffix on error, or null when valid.
 export function validateExternalMcpDraft(
   draft: ExternalMcpFormDraft,
@@ -241,11 +187,11 @@ function buildTransportInput(
               name: row.name.trim(),
               sensitive: true,
               value: null,
-              secret: toSecretPatch(
-                row.secretAction,
-                row.value,
-                row.hasStoredSecret,
-              ),
+              secret: compileSecretFieldPatch({
+                hasStoredSecret: row.hasStoredSecret,
+                mode: row.secretAction,
+                inputValue: row.value,
+              }),
             }
           : {
               name: row.name.trim(),
@@ -271,11 +217,11 @@ function buildTransportInput(
             name: row.name.trim(),
             sensitive: true,
             value: null,
-            secret: toSecretPatch(
-              row.secretAction,
-              row.value,
-              row.hasStoredSecret,
-            ),
+            secret: compileSecretFieldPatch({
+              hasStoredSecret: row.hasStoredSecret,
+              mode: row.secretAction,
+              inputValue: row.value,
+            }),
           }
         : {
             name: row.name.trim(),
@@ -289,11 +235,11 @@ function buildTransportInput(
     draft.authKind === "bearer"
       ? {
           kind: "bearer",
-          token: toSecretPatch(
-            draft.bearerAction,
-            draft.bearerToken,
-            draft.hasStoredBearerToken,
-          ),
+          token: compileSecretFieldPatch({
+            hasStoredSecret: draft.hasStoredBearerToken,
+            mode: draft.bearerAction,
+            inputValue: draft.bearerToken,
+          }),
         }
       : draft.authKind === "custom_headers"
         ? { kind: "custom_headers" }

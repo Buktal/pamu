@@ -8,7 +8,6 @@ import type {
   ProviderCapabilities,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
 import {
   BUILTIN_PROVIDER_IDS,
   createDefaultProviderConfig,
@@ -31,6 +30,7 @@ import {
   resolveActiveInstanceId,
   shouldShowFirstLaunchOnboarding,
 } from "@/features/providers/status/providerReadiness";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 const DEFAULT_INSTANCES = Object.values(createDefaultBuiltinInstances());
 

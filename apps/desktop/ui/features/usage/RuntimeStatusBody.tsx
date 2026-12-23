@@ -19,7 +19,10 @@ import { SettingsCard } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
-import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
+import {
+  formatCountdownMs,
+  resolveRemainingRateLimitMs,
+} from "@/lib/usageFormat";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 
 export interface RuntimeStatusBodyProps {

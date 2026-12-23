@@ -23,12 +23,9 @@ import { Button, Pressable } from "@/components/Button";
 import { FormField, FormFieldLabel } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
+import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  SecretField,
-  type SecretFieldDraft,
-} from "@/features/providers/config/SecretField";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { appToast } from "@/state";

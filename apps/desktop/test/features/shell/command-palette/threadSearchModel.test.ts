@@ -25,7 +25,7 @@ import {
   resolveDefaultSearchScope,
   searchHitKey,
   stepSearchSelectionIndex,
-} from "@/features/shell/sidebar/threadSearchModel";
+} from "@/features/shell/command-palette/threadSearchModel";
 import { useDialogStore, useNavigationStore } from "@/state";
 
 // Creates a minimal thread fixture for search and projection tests.
@@ -102,7 +102,7 @@ function makeTurn(
 afterEach(() => {
   resetTestTransports();
   useNavigationStore.getState().reset();
-  useDialogStore.setState({ searchDialogOpen: false });
+  useDialogStore.setState({ commandPaletteOpen: false });
 });
 
 describe("threadSearchModel helpers", () => {
@@ -274,7 +274,7 @@ describe("searchThreads transport seam and response grouping", () => {
 describe("cross-page search jump coordination", () => {
   test("openSearchHit exits Settings, selects the hit thread, and primes thread search directly without relay", () => {
     useNavigationStore.getState().setActiveView("settings");
-    useDialogStore.getState().setSearchDialogOpen(true);
+    useDialogStore.getState().setCommandPaletteOpen(true);
 
     useNavigationStore.getState().openSearchHit({
       threadId: "t-target",
@@ -288,7 +288,7 @@ describe("cross-page search jump coordination", () => {
     expect(nav.activeView).toBe("home");
     expect(nav.activeThreadId).toBe("t-target");
     expect(nav.activeWorkspaceId).toBe("ws-2");
-    expect(dialogs.searchDialogOpen).toBe(false);
+    expect(dialogs.commandPaletteOpen).toBe(false);
     expect(nav.searchOpen).toBe(true);
     expect(nav.primedSearch).toMatchObject({
       turnId: "turn-5",

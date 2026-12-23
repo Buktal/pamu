@@ -13,14 +13,17 @@ import type {
   ProviderInstanceConfig,
   ProviderKind,
 } from "@pamu/contracts";
-import { normalizePathInput } from "@/agent/shell";
+import {
+  createSecretFieldDraft,
+  type SecretFieldDraft,
+} from "@/components/secret-field";
 import {
   createDefaultProviderConfig,
   MAX_PROVIDER_INSTANCES,
   PROVIDER_UI_CATALOG,
 } from "@/features/providers/providerDescriptorUi";
 import type { TranslationKey } from "@/i18n";
-import { createSecretFieldDraft, type SecretFieldDraft } from "./SecretField";
+import { normalizePathInput } from "@/state";
 
 export interface EnvVarDraftRow {
   rowId: string;

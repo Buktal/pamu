@@ -13,7 +13,6 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
 import {
   resolveMaterialIconKey,
   resolveMaterialIconSvgFile,
@@ -38,6 +37,7 @@ import {
   useResolvedThemeMode,
 } from "@/lib/theme";
 import { appToast } from "@/state";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 function ThemeProbe() {
   return createElement("span", null, useResolvedThemeMode());

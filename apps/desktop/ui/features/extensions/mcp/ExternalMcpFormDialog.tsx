@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
@@ -93,10 +94,11 @@ function KeyValueRowsEditor({
   return (
     <div className="flex flex-col gap-2">
       {rows.map((row) => {
-        const isKeepingStored =
-          row.sensitive && row.hasStoredSecret && row.secretAction === "keep";
-        const isClearingStored =
-          row.sensitive && row.hasStoredSecret && row.secretAction === "clear";
+        const secretDraft: SecretFieldDraft = {
+          hasStoredSecret: row.hasStoredSecret,
+          mode: row.secretAction,
+          inputValue: row.value,
+        };
         return (
           <div
             key={row.rowId}
@@ -111,51 +113,24 @@ function KeyValueRowsEditor({
               }
               className="h-8 min-w-32 flex-1 font-mono text-xs"
             />
-            {isKeepingStored ? (
-              <div className="flex min-w-44 flex-1 items-center justify-between gap-2 rounded-md border border-border-subtle bg-panel px-2.5 py-1.5 text-xs text-muted-foreground">
-                <span data-testid={`${testIdPrefix}-stored-placeholder`}>
-                  {t("extensions.mcp.form.secretStoredPlaceholder")}
-                </span>
-                <div className="flex items-center gap-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() =>
-                      updateRow(row.rowId, { secretAction: "set", value: "" })
-                    }
-                  >
-                    {t("extensions.mcp.form.secretReplaceAction")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() =>
-                      updateRow(row.rowId, { secretAction: "clear", value: "" })
-                    }
-                  >
-                    {t("extensions.mcp.form.secretClearAction")}
-                  </Button>
-                </div>
-              </div>
-            ) : isClearingStored ? (
-              <div className="flex min-w-44 flex-1 items-center justify-between gap-2 rounded-md border border-border-subtle bg-warning-surface px-2.5 py-1.5 text-xs text-warning-surface-foreground">
-                <span>{t("extensions.mcp.form.secretClearedHint")}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() =>
-                    updateRow(row.rowId, { secretAction: "keep", value: "" })
-                  }
-                >
-                  {t("extensions.mcp.form.secretKeepAction")}
-                </Button>
-              </div>
+            {row.sensitive ? (
+              <SecretField
+                compact
+                draft={secretDraft}
+                placeholder={valuePlaceholder}
+                maskedBadgeTestId={`${testIdPrefix}-stored-placeholder`}
+                onChange={(next) =>
+                  updateRow(row.rowId, {
+                    hasStoredSecret: next.hasStoredSecret,
+                    secretAction: next.mode,
+                    value: next.inputValue,
+                  })
+                }
+                className="min-w-44"
+              />
             ) : (
               <Input
-                type={row.sensitive ? "password" : "text"}
+                type="text"
                 value={row.value}
                 placeholder={valuePlaceholder}
                 onChange={(event) =>
@@ -245,15 +220,6 @@ export function ExternalMcpFormDialogBody({
       onSubmitCreate(buildCreateExternalMcpInput(draft));
     }
   };
-
-  const isKeepingBearer =
-    draft.authKind === "bearer" &&
-    draft.hasStoredBearerToken &&
-    draft.bearerAction === "keep";
-  const isClearingBearer =
-    draft.authKind === "bearer" &&
-    draft.hasStoredBearerToken &&
-    draft.bearerAction === "clear";
 
   return (
     <form
@@ -451,84 +417,25 @@ export function ExternalMcpFormDialogBody({
             </div>
 
             {draft.authKind === "bearer" && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-sm font-medium text-foreground">
-                  {t("extensions.mcp.form.bearerTokenLabel")}
-                </span>
-                {isKeepingBearer ? (
-                  <div
-                    data-testid="mcp-bearer-stored-placeholder"
-                    className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs text-muted-foreground"
-                  >
-                    <span>
-                      {t("extensions.mcp.form.secretStoredPlaceholder")}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            bearerAction: "set",
-                            bearerToken: "",
-                          }))
-                        }
-                      >
-                        {t("extensions.mcp.form.secretReplaceAction")}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            bearerAction: "clear",
-                            bearerToken: "",
-                          }))
-                        }
-                      >
-                        {t("extensions.mcp.form.secretClearAction")}
-                      </Button>
-                    </div>
-                  </div>
-                ) : isClearingBearer ? (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-warning-surface px-3 py-2 text-xs text-warning-surface-foreground">
-                    <span>{t("extensions.mcp.form.secretClearedHint")}</span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          bearerAction: "keep",
-                          bearerToken: "",
-                        }))
-                      }
-                    >
-                      {t("extensions.mcp.form.secretKeepAction")}
-                    </Button>
-                  </div>
-                ) : (
-                  <Input
-                    type="password"
-                    data-testid="mcp-form-bearer-token"
-                    value={draft.bearerToken}
-                    placeholder={t("extensions.mcp.form.bearerPlaceholderNew")}
-                    className="font-mono text-xs"
-                    onChange={(event) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        bearerToken: event.target.value,
-                        bearerAction: "set",
-                      }))
-                    }
-                  />
-                )}
-              </div>
+              <SecretField
+                label={t("extensions.mcp.form.bearerTokenLabel")}
+                draft={{
+                  hasStoredSecret: draft.hasStoredBearerToken,
+                  mode: draft.bearerAction,
+                  inputValue: draft.bearerToken,
+                }}
+                placeholder={t("extensions.mcp.form.bearerPlaceholderNew")}
+                maskedBadgeTestId="mcp-bearer-stored-placeholder"
+                inputTestId="mcp-form-bearer-token"
+                onChange={(next) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    hasStoredBearerToken: next.hasStoredSecret,
+                    bearerAction: next.mode,
+                    bearerToken: next.inputValue,
+                  }))
+                }
+              />
             )}
 
             <div className="flex flex-col gap-1.5">

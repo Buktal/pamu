@@ -3,10 +3,7 @@
  * `useNavigationStore`, `appToast`, `useDialogStore`, `useDraftStore`, `useWorkbenchSyncStore`).
  * Imported exclusively by `*.test.ts` suites and never by production code.
  */
-import {
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-} from "@/agent/desktopSettingsModel";
+
 import { threadProjectionStore } from "@/agent/projection";
 import { useExtensionUnreadStore } from "@/features/extensions";
 import { bootShellLifecycle } from "@/features/shell/lifecycle";
@@ -29,6 +26,10 @@ import {
   useSettingsStore,
   useWorkbenchSyncStore,
 } from "@/state";
+import {
+  createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 import { resetTestTransports } from "./transportHarness";
 
 let stopTestShellLifecycle: (() => void) | null = null;

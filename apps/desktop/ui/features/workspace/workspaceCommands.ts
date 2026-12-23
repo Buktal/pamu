@@ -31,14 +31,14 @@ import {
   setThreadPinned,
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
-import {
-  getInstanceExecutablePath,
-  pickWorkspaceDirectory,
-} from "@/agent/shell";
+import { pickWorkspaceDirectory } from "@/agent/shell";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import i18n, { resolveCommandFailureMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { buildInstanceProviderSettings } from "@/lib/providerDescriptors";
+import {
+  buildInstanceProviderSettings,
+  getInstanceExecutablePath,
+} from "@/lib/providerDescriptors";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,

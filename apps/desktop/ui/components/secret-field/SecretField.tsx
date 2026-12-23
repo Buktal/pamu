@@ -1,10 +1,8 @@
 /**
- * Deep module owning zero-echo secret field state, 3-state patch compilation (`keep | set | clear`),
- * pure draft transitions, and the unified masked-secret editor UI reused across OpenCode password,
- * Antigravity API key, and sensitive environment variable rows.
+ * Unified masked-secret editor UI backed by `secretFieldModel` (`keep | set | clear`),
+ * reused across Provider Instance credentials, sensitive env vars, and External MCP forms.
  */
 
-import type { SecretFieldPatch } from "@pamu/contracts";
 import { cn } from "cn";
 import { Eye, EyeOff, Lock, RotateCcw } from "lucide-react";
 import { useState } from "react";
@@ -20,79 +18,13 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
-
-export interface SecretFieldDraft {
-  hasStoredSecret: boolean;
-  mode: "keep" | "set" | "clear";
-  inputValue: string;
-}
-
-// Initializes a zero-echo SecretFieldDraft from a secret-free opaque reference.
-export function createSecretFieldDraft(
-  secretRef: string | null | undefined,
-): SecretFieldDraft {
-  return {
-    hasStoredSecret: Boolean(secretRef && secretRef.trim().length > 0),
-    mode: "keep",
-    inputValue: "",
-  };
-}
-
-// Compiles a SecretFieldDraft into a 3-state SecretFieldPatch (`keep | set | clear`) without echoing stored values.
-export function compileSecretFieldPatch(
-  draft: SecretFieldDraft,
-): SecretFieldPatch {
-  if (draft.mode === "clear") {
-    return { action: "clear" };
-  }
-  if (draft.mode === "set") {
-    const value = draft.inputValue.trim();
-    if (value.length > 0) {
-      return { action: "set", value };
-    }
-    return draft.hasStoredSecret ? { action: "keep" } : { action: "clear" };
-  }
-  return { action: "keep" };
-}
-
-// Transitions a stored secret draft into explicit overwrite mode with a blank input buffer.
-export function beginReplaceSecret(draft: SecretFieldDraft): SecretFieldDraft {
-  return {
-    ...draft,
-    mode: "set",
-    inputValue: "",
-  };
-}
-
-// Marks a stored secret draft for explicit removal on save while wiping any typed input.
-export function markClearSecret(draft: SecretFieldDraft): SecretFieldDraft {
-  return {
-    ...draft,
-    mode: "clear",
-    inputValue: "",
-  };
-}
-
-// Cancels a pending replacement or clear operation and restores untouched `keep` mode.
-export function cancelSecretEdit(draft: SecretFieldDraft): SecretFieldDraft {
-  return {
-    ...draft,
-    mode: "keep",
-    inputValue: "",
-  };
-}
-
-// Records new secret text entered by the user and switches the draft into `set` mode.
-export function updateSecretInputValue(
-  draft: SecretFieldDraft,
-  value: string,
-): SecretFieldDraft {
-  return {
-    ...draft,
-    mode: "set",
-    inputValue: value,
-  };
-}
+import {
+  beginReplaceSecret,
+  cancelSecretEdit,
+  markClearSecret,
+  type SecretFieldDraft,
+  updateSecretInputValue,
+} from "./secretFieldModel";
 
 export interface SecretFieldProps {
   draft: SecretFieldDraft;
@@ -144,19 +76,16 @@ export function SecretField({
   const resolvedPlaceholder =
     placeholder ?? t("provider.secretEnterNewPlaceholder");
 
-  // Switches stored secret into overwrite mode with visibility reset to masked.
   const handleReplace = () => {
     setRevealed(false);
     onChange(beginReplaceSecret(draft));
   };
 
-  // Marks stored secret for removal on save and hides any transient reveal state.
   const handleClear = () => {
     setRevealed(false);
     onChange(markClearSecret(draft));
   };
 
-  // Cancels a pending replacement or clear edit and returns to `keep` mode.
   const handleKeep = () => {
     setRevealed(false);
     onChange(cancelSecretEdit(draft));

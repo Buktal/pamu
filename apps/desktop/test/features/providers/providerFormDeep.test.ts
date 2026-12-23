@@ -11,7 +11,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type { ProviderInstanceConfig, ProviderKind } from "@pamu/contracts";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
+import {
+  beginReplaceSecret,
+  cancelSecretEdit,
+  compileSecretFieldPatch,
+  createSecretFieldDraft,
+  markClearSecret,
+  SecretField,
+  updateSecretInputValue,
+} from "@/components/secret-field";
 import {
   AcpCommandArgsEditor,
   appendLiteralArg,
@@ -34,15 +42,6 @@ import {
   validateAddInstanceDraft,
   validateEditInstanceDraft,
 } from "@/features/providers/config/providerFieldSchema";
-import {
-  beginReplaceSecret,
-  cancelSecretEdit,
-  compileSecretFieldPatch,
-  createSecretFieldDraft,
-  markClearSecret,
-  SecretField,
-  updateSecretInputValue,
-} from "@/features/providers/config/SecretField";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import {
   ALL_PROVIDER_IDS,
@@ -52,6 +51,7 @@ import {
 import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 // Builds a minimal ProviderInstanceState fixture for deterministic form SSR tests.
 function makeInstanceState(

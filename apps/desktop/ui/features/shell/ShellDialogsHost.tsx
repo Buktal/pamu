@@ -14,9 +14,10 @@ import {
 } from "@/features/workspace";
 import { ExecutionRootDeliveryHost } from "@/features/workspace/delivery";
 import { ManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
+import { CommandPaletteDialog } from "./command-palette";
 import { DiagnosticBundleDialog } from "./diagnostics";
 import { ExitConfirmDialog } from "./lifecycle";
-import { ThreadDeleteDialog, ThreadSearchDialog } from "./sidebar";
+import { ThreadDeleteDialog } from "./sidebar";
 import { AboutDialog } from "./titlebar";
 
 export interface ShellDialogsHostProps {
@@ -44,7 +45,7 @@ export function ShellDialogsHost({
       <DiagnosticBundleDialog />
       <ExitConfirmDialog />
       <WorkspaceTrustDialog />
-      <ThreadSearchDialog />
+      <CommandPaletteDialog />
       <ExecutionRootDeliveryHost />
       <ManagedWorktreesDialog />
       <NativeSessionImportDialog />

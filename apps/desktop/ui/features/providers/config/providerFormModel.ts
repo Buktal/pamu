@@ -10,13 +10,13 @@ import type {
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { isEqual } from "es-toolkit";
+import { compileSecretFieldPatch } from "@/components/secret-field";
 import { PROVIDER_UI_CATALOG } from "@/features/providers/providerDescriptorUi";
 import {
   buildProviderConfigFromDraft,
   type EnvVarDraftRow,
   type ProviderInstanceFormDraft,
 } from "./providerFieldSchema";
-import { compileSecretFieldPatch } from "./SecretField";
 
 // Compiles UI env-var draft rows into ProviderEnvVarPatch[] with strict redaction for sensitive entries.
 export function compileEnvVarPatches(

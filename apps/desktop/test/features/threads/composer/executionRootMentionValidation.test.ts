@@ -8,11 +8,14 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import { routeComposerDrop } from "@/features/threads/composer/composerDropRouter";
 import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import { submitComposerTurn } from "@/features/threads/submission/turnSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

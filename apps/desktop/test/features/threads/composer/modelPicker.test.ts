@@ -23,7 +23,6 @@ import {
   listProviderCatalog,
   setThreadExecutionSettings,
 } from "@/agent/client";
-import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import {
   cycleReasoningEffortOnDemand,
   ModelPickerContent,
@@ -40,6 +39,10 @@ import {
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import i18n from "@/i18n";
 import { clearAppQueryClient } from "@/lib/queryClient";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 const SAMPLE_MODELS: readonly ModelInfo[] = [
   {

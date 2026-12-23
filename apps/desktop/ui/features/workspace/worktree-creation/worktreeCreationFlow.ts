@@ -25,10 +25,12 @@ import {
 } from "@/agent/client";
 import { grantWorkspaceExtensionTrust } from "@/agent/extensions";
 import { threadProjectionStore } from "@/agent/projection";
-import { getInstanceExecutablePath } from "@/agent/shell";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { buildInstanceProviderSettings } from "@/lib/providerDescriptors";
+import {
+  buildInstanceProviderSettings,
+  getInstanceExecutablePath,
+} from "@/lib/providerDescriptors";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,

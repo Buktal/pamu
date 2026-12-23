@@ -28,7 +28,10 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
-import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
+import {
+  formatCountdownMs,
+  resolveRemainingRateLimitMs,
+} from "@/lib/usageFormat";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { openBugReport } from "@/state";
 import { formatFailureDiagnosticsText } from "./turnFailureModel";

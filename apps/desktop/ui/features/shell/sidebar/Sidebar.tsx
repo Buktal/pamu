@@ -309,9 +309,11 @@ export function Sidebar() {
   const setActiveView = useNavigationStore((state) => state.setActiveView);
   const selectThread = useNavigationStore((state) => state.selectThread);
   const startNewThread = useNavigationStore((state) => state.startNewThread);
-  const searchDialogOpen = useDialogStore((state) => state.searchDialogOpen);
-  const setSearchDialogOpen = useDialogStore(
-    (state) => state.setSearchDialogOpen,
+  const commandPaletteOpen = useDialogStore(
+    (state) => state.commandPaletteOpen,
+  );
+  const setCommandPaletteOpen = useDialogStore(
+    (state) => state.setCommandPaletteOpen,
   );
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
@@ -473,10 +475,10 @@ export function Sidebar() {
       <div className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3">
         <SidebarThreadListHeader
           hostActionsAvailable={hostActionsAvailable}
-          searchDialogOpen={searchDialogOpen}
+          searchDialogOpen={commandPaletteOpen}
           searchShortcut={searchShortcut}
           onOpenWorkspace={() => void openWorkspaceWithPicker()}
-          onOpenSearch={() => setSearchDialogOpen(true)}
+          onOpenSearch={() => setCommandPaletteOpen(true)}
         />
 
         <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col">

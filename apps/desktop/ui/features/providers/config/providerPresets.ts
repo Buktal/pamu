@@ -4,8 +4,8 @@
  */
 
 import type { ProviderKind } from "@pamu/contracts";
+import type { SecretFieldDraft } from "@/components/secret-field";
 import type { EnvVarDraftRow } from "./providerFieldSchema";
-import type { SecretFieldDraft } from "./SecretField";
 
 export interface ProviderApiEndpointPreset {
   id: string;

@@ -22,9 +22,7 @@ import {
 import { clamp, Mutex } from "es-toolkit";
 import { create, type StoreApi } from "zustand";
 import {
-  applySettingsPatch,
   createProviderInstance as createHostProviderInstance,
-  DEFAULT_DESKTOP_SETTINGS,
   deleteProviderInstance as deleteHostProviderInstance,
   getDesktopSettings,
   getHostInfo,
@@ -40,6 +38,10 @@ import {
   normalizeUiFontSize,
   watchSystemTheme,
 } from "@/lib/theme";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "./desktopSettingsModel";
 import { useNavigationStore } from "./navigationStore";
 import { appToast } from "./toast";
 

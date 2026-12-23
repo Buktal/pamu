@@ -6,12 +6,8 @@ import {
   MAX_TERMINAL_SHELL_CHARS,
   type TerminalShellInfo,
 } from "@pamu/contracts";
-import {
-  getTerminalShellInfo,
-  normalizePathInput,
-  pickTerminalShell,
-} from "@/agent/shell";
-import { useSettingsStore } from "@/state";
+import { getTerminalShellInfo, pickTerminalShell } from "@/agent/shell";
+import { normalizePathInput, useSettingsStore } from "@/state";
 
 export type TerminalShellValidationErrorReason = "controlChars" | "tooLong";
 

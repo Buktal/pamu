@@ -16,15 +16,11 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-  getDesktopSettings,
-} from "@/agent/shell";
+import { getDesktopSettings } from "@/agent/shell";
 import {
   MAX_DISMISSED_EXTENSION_DIGESTS,
   useExtensionUnreadStore,
-} from "@/features/extensions/mcp/mcpHelpers";
+} from "@/features/extensions/mcp/extensionUnreadStore";
 import { clearThreadUiState } from "@/features/threads";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
 import {
@@ -50,6 +46,10 @@ import {
   useSettingsStore,
   utf8ByteLength,
 } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Resets ephemeral thread state on the singleton draftStore and navigationStore between tests.
 function resetEphemeralStores(): void {

@@ -19,7 +19,6 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { GeneralSettingsSection } from "@/features/settings/SettingsView";
 import { WorktreesDirectorySettingRowView } from "@/features/settings/WorktreesDirectorySettingRow";
@@ -30,6 +29,10 @@ import {
 } from "@/features/settings/worktreesDirectorySetting";
 import i18n from "@/i18n";
 import { appToast, useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Installs a per-test ShellTransport harness backed by local settings and worktree directory info state.
 function installWorktreesDirectoryTestHarness(options?: {

@@ -19,7 +19,7 @@ import {
   UsageTrendChartSlot,
 } from "@/features/usage";
 import { AppUsageBody } from "@/features/usage/AppUsageBody";
-import { buildHeatmapGrid } from "@/features/usage/format";
+import { buildHeatmapGrid } from "@/features/usage/heatmapModel";
 import i18n from "@/i18n";
 import {
   formatCompactTokens,
@@ -27,7 +27,7 @@ import {
   formatPercent,
   formatUsageUsd,
   resolveRemainingRateLimitMs,
-} from "@/lib/format";
+} from "@/lib/usageFormat";
 import { resolveExistingWorkspaceId, useNavigationStore } from "@/state";
 
 function makeCost(overrides: Partial<UsageCostSummary> = {}): UsageCostSummary {

@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SettingsSidebar } from "@/features/settings";
-import { CommandPaletteEntryRow } from "@/features/shell/sidebar/CommandPaletteRows";
+import { CommandPaletteEntryRow } from "@/features/shell/command-palette/CommandPaletteRows";
 import { TitleBar } from "@/features/shell/titlebar/TitleBar";
 import { WorkspaceSidePane } from "@/features/workspace/pane";
 import i18n from "@/i18n";

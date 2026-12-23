@@ -20,11 +20,7 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-  getDesktopSettings,
-} from "@/agent/shell";
+import { getDesktopSettings } from "@/agent/shell";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AboutSettingsSectionView } from "@/features/settings/AboutSettingsSection";
@@ -39,6 +35,10 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Builds a baseline DesktopUpdateState for deterministic AboutSettingsSection tests.
 function makeUpdateState(

@@ -10,7 +10,7 @@ import type {
   Thread,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
-import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import { resetUpdaterStoreForTesting } from "#test/features/settings/updater/resetUpdaterStore";
 import {
   resetTerminalStoreForTests,
   startShellLifecycleForTests,
@@ -146,7 +146,7 @@ describe("registerGlobalShellShortcuts", () => {
           modalOpen: false,
         }),
       ).toBe("search-threads");
-      expect(useDialogStore.getState().searchDialogOpen).toBe(true);
+      expect(useDialogStore.getState().commandPaletteOpen).toBe(true);
 
       // Mod+B toggles sidebar; Mod+Shift+E toggles side pane.
       registry.dispatch(keyEvent({ key: "b", ctrlKey: true }), {

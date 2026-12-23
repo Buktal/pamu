@@ -18,7 +18,6 @@ import type {
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { createThread } from "@/agent/client";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
 import { OnboardingView } from "@/features/providers/OnboardingView";
 import {
   buildInstanceProviderSettings,
@@ -31,6 +30,7 @@ import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPic
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetAppStateForTests();

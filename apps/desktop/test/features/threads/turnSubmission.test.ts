@@ -16,7 +16,6 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { threadProjectionStore } from "@/agent/projection";
-import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
@@ -33,6 +32,10 @@ import {
   threadSubmitRegistry,
 } from "@/features/threads/submission/turnSubmitGuard";
 import { useDraftStore, useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 const DEFAULT_EXECUTION: TurnExecutionSettings = {
   instanceId: "claude",
