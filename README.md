@@ -63,9 +63,12 @@ See the Install, Provider Setup & Troubleshooting Guide via [Documentation](#doc
 
 ## Development
 
-Requires **Rust** (stable), **Bun**, and **Node.js 18.14+** (for the Claude SDK bridge).
+Requires **Rust** (`rust-toolchain.toml`) and **[mise](https://mise.jdx.dev/)** (`.config/mise.toml`, pinning `bun`, `node`, `moon`, `tauri-cli`, `ast-grep`, `gitleaks`, and other CI CLIs).
 
 ```sh
+# Install locked tools once (ensure mise shims are on PATH or enable `mise activate` in your shell)
+mise install
+
 # Install dependencies and start the desktop app in dev mode
 bun install
 bun run tauri dev

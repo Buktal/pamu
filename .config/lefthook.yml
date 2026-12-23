@@ -15,7 +15,7 @@ pre-commit:
       glob: "*.rs"
       run: rustfmt --edition 2024 --check {staged_files}
     gitleaks:
-      run: mise x gitleaks -- gitleaks git --staged --no-banner --no-color
+      run: gitleaks git --staged --no-banner --no-color
     repo-invariants:
       run: bun scripts/check-repo-invariants.ts --no-cargo --files {staged_files}
 

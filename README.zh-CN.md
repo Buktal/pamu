@@ -63,9 +63,12 @@ Pamu 基于 Tauri 与 Rust 构建，通过统一的本地桌面界面编排与�
 
 ## 本地开发
 
-需要本机已安装 **Rust**（stable）、**Bun** 与 **Node.js 18.14+**（Claude SDK 桥接所需）。
+需要本机已安装 **Rust**（`rust-toolchain.toml`）与 **[mise](https://mise.jdx.dev/)**（`.config/mise.toml`，统一锁定 `bun`、`node`、`moon`、`tauri-cli`、`ast-grep`、`gitleaks` 等工具链）。
 
 ```sh
+# 首次安装锁定工具（需将 mise shims 目录加入 PATH 或在 Shell 中启用 `mise activate`）
+mise install
+
 # 安装依赖并启动桌面端开发模式
 bun install
 bun run tauri dev

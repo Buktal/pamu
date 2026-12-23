@@ -312,18 +312,9 @@ describe("check-repo-invariants.ts", () => {
     writeFixture(root, ".gitignore", `/.${"local"}/\n`);
 
     const configPath = path.join(REPO_ROOT, ".gitleaks.toml");
-    const gitleaksBin = new TextDecoder()
-      .decode(
-        Bun.spawnSync(["mise", "which", "gitleaks"], {
-          cwd: REPO_ROOT,
-          stdout: "pipe",
-          stderr: "pipe",
-        }).stdout,
-      )
-      .trim();
     const cleanProc = Bun.spawnSync(
       [
-        gitleaksBin,
+        "gitleaks",
         "dir",
         "--no-banner",
         "--no-color",
@@ -343,7 +334,7 @@ describe("check-repo-invariants.ts", () => {
     const reportPath = path.join(root, "report.json");
     const leakProc = Bun.spawnSync(
       [
-        gitleaksBin,
+        "gitleaks",
         "dir",
         "--no-banner",
         "--no-color",

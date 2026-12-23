@@ -207,7 +207,7 @@ tasks:
       - "ci-frontend"
       - "ci-docs"
       - "ci-docs-shared"
-    command: "mise x gitleaks -- gitleaks dir --no-banner --no-color ."
+    command: "gitleaks dir --no-banner --no-color ."
     inputs:
       - ".gitleaks.toml"
       - "@group(repoConfigs)"
