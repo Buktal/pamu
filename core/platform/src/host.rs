@@ -117,10 +117,10 @@ mod unix_host {
     use std::io;
 
     /// Target soft file-descriptor ceiling raised during desktop host startup.
-    const TARGET_SOFT_NOFILE: u64 = 10_240;
+    const TARGET_SOFT_NOFILE: libc::rlim_t = 10_240;
 
     /// Chooses the descriptor target within the hard ceiling while preserving an already higher soft limit.
-    pub fn file_descriptor_target(current: u64, hard: u64) -> u64 {
+    pub fn file_descriptor_target(current: libc::rlim_t, hard: libc::rlim_t) -> libc::rlim_t {
         current.max(hard.min(TARGET_SOFT_NOFILE))
     }
 
@@ -137,16 +137,11 @@ mod unix_host {
         }
         // SAFETY: `getrlimit` initialized both integer fields on success.
         let mut limit = unsafe { limit.assume_init() };
-        let current = u64::from(limit.rlim_cur);
-        let hard = u64::from(limit.rlim_max);
-        let target = file_descriptor_target(current, hard);
-        if target == current {
+        let target = file_descriptor_target(limit.rlim_cur, limit.rlim_max);
+        if target == limit.rlim_cur {
             return Ok(());
         }
-        let Ok(target_rlim) = libc::rlim_t::try_from(target) else {
-            return Ok(());
-        };
-        limit.rlim_cur = target_rlim;
+        limit.rlim_cur = target;
         // SAFETY: `limit` holds a valid `rlimit` structure with `rlim_cur <= rlim_max`.
         if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
             return Err(io::Error::last_os_error());

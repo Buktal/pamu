@@ -990,10 +990,8 @@ mod file_limit_tests {
         assert_eq!(read, 0);
         let observed = unsafe { observed.assume_init() };
         assert_eq!(
-            u64::from(observed.rlim_cur),
-            u64::from(original.rlim_max)
-                .min(10_240)
-                .max(u64::from(lowered.rlim_cur))
+            observed.rlim_cur,
+            original.rlim_max.min(10_240).max(lowered.rlim_cur)
         );
         assert_eq!(observed.rlim_max, original.rlim_max);
     }
