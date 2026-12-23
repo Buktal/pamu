@@ -1,5 +1,2 @@
 *
 !scripts/packaging/install-ubuntu-build-dependencies.sh
-!rust-toolchain.toml
-!mise.toml
-!mise.lock

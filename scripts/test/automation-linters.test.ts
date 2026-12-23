@@ -1,6 +1,6 @@
 /**
- * Failure-mode and smoke tests for automation linters (`scripts/lint-shell.ts` and
- * `scripts/lint-powershell.ps1`, including PowerShell 5.1 syntax compatibility).
+ * Negative-fixture tests for automation linters (`shellcheck` and `scripts/lint-powershell.ps1`,
+ * including PowerShell 5.1 syntax compatibility).
  * Runs in `workspace:automation-lint-test` where `shellcheck` and `PSScriptAnalyzer` are installed.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -26,13 +26,24 @@ afterEach(() => {
 });
 
 describe("automation linters", () => {
-  test("scripts/lint-shell.ts passes against repository shell scripts", () => {
-    const proc = Bun.spawnSync(["bun", "scripts/lint-shell.ts"], {
+  test("shellcheck rejects unquoted variable expansion in bash scripts", () => {
+    const tmp = makeTempDir("pamu-shellcheck-");
+    const badScript = path.join(tmp, "bad.sh");
+    fs.writeFileSync(
+      badScript,
+      "#!/usr/bin/env bash\nset -euo pipefail\necho $1\n",
+      "utf8",
+    );
+    const proc = Bun.spawnSync(["shellcheck", badScript], {
       cwd: REPO_ROOT,
       stdout: "pipe",
       stderr: "pipe",
     });
-    expect(proc.exitCode).toBe(0);
+    const combined =
+      new TextDecoder().decode(proc.stdout) +
+      new TextDecoder().decode(proc.stderr);
+    expect(proc.exitCode).not.toBe(0);
+    expect(combined).toContain("SC2086");
   });
 
   test("scripts/lint-powershell.ps1 rejects PowerShell 7-only syntax under PSUseCompatibleSyntax", () => {

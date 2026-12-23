@@ -41,6 +41,8 @@ fileGroups:
     - "docs/**/*.md"
     - "*.md"
     - ".config/cliff.toml"
+  shellScripts:
+    - "scripts/**/*.sh"
   docsSyncSources:
     - "core/**/*.rs"
     - "!core/**/tests/**"
@@ -335,7 +337,7 @@ tasks:
     description: "Verify documentation links, reference sync, and release note templates."
     tags:
       - "ci-docs"
-    command: "bun run test:docs"
+    command: "bun test scripts/test/docs-invariants.test.ts scripts/test/docs-reference-sync.test.ts scripts/test/release-notes-and-templates.test.ts"
     inputs:
       - "@group(docs)"
       - "@group(docsSyncSources)"
@@ -380,10 +382,9 @@ tasks:
     description: "Lint shell scripts under scripts/ via shellcheck."
     tags:
       - "ci-automation"
-    command: "bun scripts/lint-shell.ts"
+    command: "shellcheck @files(shellScripts)"
     inputs:
-      - "scripts/**/*.sh"
-      - "scripts/lint-shell.ts"
+      - "@group(shellScripts)"
       - "mise.toml"
       - "moon.yml"
     options:
@@ -409,9 +410,8 @@ tasks:
     command: "bun test scripts/test/automation-linters.test.ts"
     inputs:
       - "scripts/test/automation-linters.test.ts"
-      - "scripts/lint-shell.ts"
       - "scripts/lint-powershell.ps1"
-      - "scripts/**/*.sh"
+      - "@group(shellScripts)"
       - "scripts/**/*.ps1"
       - "mise.toml"
       - "moon.yml"

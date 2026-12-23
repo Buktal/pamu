@@ -231,6 +231,8 @@ jobs:
     container:
       image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
       options: --init
+      env:
+        MISE_DATA_DIR: /home/runner/.local/share/mise
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -243,6 +245,7 @@ jobs:
         with:
           mise-tools: "tauri-cli"
           mise-cache: "false"
+          rust: "true"
       - name: Download shared frontend and bridge assets
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         timeout-minutes: 5

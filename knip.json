@@ -3,7 +3,7 @@
   "ignoreExportsUsedInFile": true,
   "ignore": ["apps/desktop/ui/components/ui/**"],
   "ignoreDependencies": ["remark-cli"],
-  "ignoreBinaries": ["moon", "shellcheck"],
+  "ignoreBinaries": ["moon"],
   "workspaces": {
     ".": {
       "entry": ["scripts/*.ts", "scripts/test/**/*.ts"],

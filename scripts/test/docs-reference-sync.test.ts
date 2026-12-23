@@ -146,7 +146,9 @@ function collectWorkspacePamuEnvVars(): string[] {
     ) {
       continue;
     }
-    const content = readRepoUtf8(...rel.split("/"));
+    const fullPath = join(REPO_ROOT, ...rel.split("/"));
+    if (!existsSync(fullPath)) continue;
+    const content = readFileSync(fullPath, "utf8");
     if (rel === ".cargo/config.toml") {
       addMatches(content, /^(PAMU_[A-Z0-9_]+)\s*=/gm);
     } else if (/\.(?:rs|ts|tsx|js)$/.test(rel)) {

@@ -1,10 +1,12 @@
 # Single source of truth for Pamu cross-language developer and CI toolchains.
-# Keep the Rust channel aligned with `rust-toolchain.toml` and `docker/ci.Dockerfile`.
+# Rust toolchain version is owned solely by `rust-toolchain.toml` and read natively via idiomatic version files.
+
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
 
 [tools]
 bun = "1.4.5"
 node = "24.24.0"
-rust = { version = "1.100.1", components = "rustfmt,clippy" }
 moon = "2.6.10"
 ast-grep = "0.51.4"
 cargo-nextest = "0.9.154"

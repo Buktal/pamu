@@ -8,9 +8,6 @@ on:
       - "docker/ci.Dockerfile.dockerignore"
       - "docker/smoke.Dockerfile"
       - "docker/smoke.Dockerfile.dockerignore"
-      - "mise.toml"
-      - "mise.lock"
-      - "rust-toolchain.toml"
       - "scripts/packaging/install-ubuntu-build-dependencies.sh"
       - ".github/workflows/container-images.yml"
   pull_request:
@@ -19,9 +16,6 @@ on:
       - "docker/ci.Dockerfile.dockerignore"
       - "docker/smoke.Dockerfile"
       - "docker/smoke.Dockerfile.dockerignore"
-      - "mise.toml"
-      - "mise.lock"
-      - "rust-toolchain.toml"
       - "scripts/packaging/install-ubuntu-build-dependencies.sh"
       - ".github/workflows/container-images.yml"
   schedule:
@@ -83,7 +77,7 @@ jobs:
           build_smoke="false"
           while IFS= read -r file; do
             case "$file" in
-              docker/ci.Dockerfile|docker/ci.Dockerfile.dockerignore|mise.toml|mise.lock|rust-toolchain.toml|scripts/packaging/install-ubuntu-build-dependencies.sh)
+              docker/ci.Dockerfile|docker/ci.Dockerfile.dockerignore|scripts/packaging/install-ubuntu-build-dependencies.sh)
                 build_ci="true"
                 ;;
               docker/smoke.Dockerfile|docker/smoke.Dockerfile.dockerignore)

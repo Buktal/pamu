@@ -213,6 +213,8 @@ jobs:
     container:
       image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
       options: --init
+      env:
+        MISE_DATA_DIR: /home/runner/.local/share/mise
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -223,7 +225,9 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
-          mise-tools: "cargo-deny github:Boshen/cargo-shear"
+          mise-tools: "node moon cargo-deny github:Boshen/cargo-shear"
+          rust: "true"
+          rust-components: "rustfmt,clippy"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-rust-lint-v3
@@ -252,6 +256,8 @@ jobs:
     container:
       image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
       options: --init
+      env:
+        MISE_DATA_DIR: /home/runner/.local/share/mise
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -262,7 +268,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
-          mise-tools: "git-cliff"
+          mise-tools: "bun node moon cargo-nextest git-cliff"
+          rust: "true"
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

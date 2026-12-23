@@ -508,15 +508,14 @@ describe("workflows, packaging config, and release docs invariants", () => {
     const rustLintToolchain = ciWorkflow.jobs["rust-lint"]?.steps?.find(
       (step) => step.uses === "./.github/actions/setup-toolchain",
     );
-    expect(String(rustLintToolchain?.with?.["mise-tools"] ?? "")).not.toContain(
+    expect(rustLintToolchain?.with?.rust).toBe("true");
+    expect(String(rustLintToolchain?.with?.["mise-tools"] ?? "")).toContain(
       "moon",
     );
     const rustTestToolchain = ciWorkflow.jobs["rust-test"]?.steps?.find(
       (step) => step.uses === "./.github/actions/setup-toolchain",
     );
-    expect(String(rustTestToolchain?.with?.["mise-tools"] ?? "")).not.toContain(
-      "moon",
-    );
+    expect(rustTestToolchain?.with?.rust).toBe("true");
     expect(String(rustTestToolchain?.with?.["mise-tools"] ?? "")).toContain(
       "git-cliff",
     );

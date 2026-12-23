@@ -78,16 +78,18 @@ async function queryMoonAffected(
 }
 
 describe("mise + moon toolchain lock and task orchestration invariants", () => {
-  test("mise.toml and mise.lock pin all required tools and align with rust-toolchain.toml and ci.Dockerfile", () => {
+  test("mise.toml and mise.lock pin all required tools and keep Rust solely in rust-toolchain.toml", () => {
     const miseToml = parseToml(
       readFileSync(join(REPO_ROOT, "mise.toml"), "utf8"),
-    ) as { tools?: Record<string, unknown> };
+    ) as {
+      settings?: { idiomatic_version_file_enable_tools?: string[] };
+      tools?: Record<string, unknown>;
+    };
     const tools = miseToml.tools ?? {};
 
     for (const requiredTool of [
       "bun",
       "node",
-      "rust",
       "moon",
       "ast-grep",
       "cargo-nextest",
@@ -104,32 +106,34 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
         `Missing tool in mise.toml: ${requiredTool}`,
       ).toBeDefined();
     }
+    expect(tools.rust).toBeUndefined();
+    expect(miseToml.settings?.idiomatic_version_file_enable_tools).toContain(
+      "rust",
+    );
     expect(String(tools.node)).toMatch(/^\d+\.\d+\.\d+$/);
     expect(existsSync(join(REPO_ROOT, "mise.lock"))).toBe(true);
 
     const rustToolchain = parseToml(
       readFileSync(join(REPO_ROOT, "rust-toolchain.toml"), "utf8"),
-    ) as { toolchain?: { channel?: string } };
-    const miseRust = tools.rust as string | { version?: string };
-    const miseRustVersion =
-      typeof miseRust === "string" ? miseRust : miseRust.version;
-    expect(miseRustVersion).toBe(rustToolchain.toolchain?.channel);
+    ) as { toolchain?: { channel?: string; components?: string[] } };
+    expect(rustToolchain.toolchain?.channel).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(rustToolchain.toolchain?.components).toContain("rustfmt");
+    expect(rustToolchain.toolchain?.components).toContain("clippy");
 
     expect(
       existsSync(join(REPO_ROOT, ".github", "actions", "install-git-cliff")),
     ).toBe(false);
+    expect(existsSync(join(REPO_ROOT, "scripts", "lint-shell.ts"))).toBe(false);
 
     const dockerfile = readFileSync(
       join(REPO_ROOT, "docker", "ci.Dockerfile"),
       "utf8",
     );
     expect(dockerfile).toContain("FROM ubuntu:24.04@sha256:");
-    expect(dockerfile).toContain(
-      "COPY mise.toml mise.lock rust-toolchain.toml",
-    );
-    expect(dockerfile).toContain("MISE_LOCKED=1");
+    expect(dockerfile).toContain("COPY --from=jdxcode/mise:");
     expect(dockerfile).toContain("sha256sum -c -");
     expect(dockerfile).not.toMatch(/curl\s+[^|\r\n]+\|\s*(?:sh|bash)\b/);
+    expect(dockerfile).not.toContain("COPY mise.toml");
     expect(dockerfile).not.toContain("ARG BUN_VERSION=");
     expect(dockerfile).not.toContain("ARG NEXTEST_VERSION=");
   });
