@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { openInExternalEditor, revealWorkspacePath } from "@/agent/shell";
 import { sanitizePreviewErrorMessage } from "@/features/workspace/file-preview/filePreviewModel";
 import { joinWorkspaceAbsolutePath } from "@/features/workspace/file-tree/fileTreeModel";
+import { writeClipboardText } from "@/lib/clipboard";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 
 export interface UseWorkspacePathActionsOptions {
@@ -37,10 +38,13 @@ export function useWorkspacePathActions({
   // Copies a POSIX relative path to the system clipboard with localized status feedback.
   const copyRelativePath = useCallback(
     (relativePath: string) => {
-      void navigator.clipboard
-        .writeText(relativePath)
-        .then(() => onNotice?.(t("files.copiedRelativePath")))
-        .catch(() => onError?.(t("files.copyFailed")));
+      void writeClipboardText(relativePath).then((ok) => {
+        if (ok) {
+          onNotice?.(t("files.copiedRelativePath"));
+        } else {
+          onError?.(t("files.copyFailed"));
+        }
+      });
     },
     [onError, onNotice, t],
   );
@@ -51,10 +55,13 @@ export function useWorkspacePathActions({
       const baseRoot = baseRootOverride ?? executionRoot?.executionPath;
       if (!baseRoot) return;
       const absolutePath = joinWorkspaceAbsolutePath(baseRoot, relativePath);
-      void navigator.clipboard
-        .writeText(absolutePath)
-        .then(() => onNotice?.(t("files.copiedAbsolutePath")))
-        .catch(() => onError?.(t("files.copyFailed")));
+      void writeClipboardText(absolutePath).then((ok) => {
+        if (ok) {
+          onNotice?.(t("files.copiedAbsolutePath"));
+        } else {
+          onError?.(t("files.copyFailed"));
+        }
+      });
     },
     [executionRoot?.executionPath, onError, onNotice, t],
   );

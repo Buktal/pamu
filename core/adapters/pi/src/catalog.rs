@@ -10,13 +10,13 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    process,
     session::{CorrelationAction, NdjsonChannel},
     stdio::JsonProcess,
 };
+use pamu_platform::process;
 use pamu_provider_api::{
-    ModelInfo, PermissionMode, ProviderCatalog, ProviderSettings, SlashCommandInfo,
-    SlashCommandSource,
+    ModelInfo, PermissionMode, ProviderCatalog, ProviderError, ResolvedProviderLaunch,
+    SlashCommandInfo, SlashCommandSource,
 };
 
 use crate::{
@@ -64,13 +64,14 @@ pub(crate) fn resolve_thinking_reset_target(
 /// Runs an on-demand ephemeral Pi RPC probe to discover available models and native slash commands.
 pub(crate) async fn run_list_catalog(
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
-    let launch_args = resolve_settings_launch_args(&settings)?;
-    let path = locate(&settings)?;
-    let extension = materialize_extension()?;
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let launch_args =
+        resolve_settings_launch_args(&launch.spec).map_err(ProviderError::InvalidConfig)?;
+    let path = locate(&launch.spec)?;
+    let extension = materialize_extension().map_err(ProviderError::ConnectionFailed)?;
 
-    let mut command = process::cli_command(&path)?;
+    let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
     command.args(["--mode", "rpc", "--no-session"]);
     command.args(&launch_args);
     if !launch_args.iter().any(|arg| arg == "--offline") {
@@ -81,14 +82,17 @@ pub(crate) async fn run_list_catalog(
         .arg("--extension")
         .arg(extension)
         .current_dir(&workspace);
-    apply_instance_environment(&mut command, &settings);
+    apply_instance_environment(&mut command, &launch);
     let canonical_workspace = dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
     command
         .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
         .env(WORKSPACE_ROOT_ENV, canonical_workspace);
 
-    let mut channel = NdjsonChannel::new(JsonProcess::spawn(command)?);
-    let custom_models: Vec<String> = pi_config(&settings)
+    let mut channel = NdjsonChannel::new(
+        JsonProcess::spawn_with_secrets(command, launch.runtime.secret_values.clone())
+            .map_err(ProviderError::ConnectionFailed)?,
+    );
+    let custom_models: Vec<String> = pi_config(&launch.spec)
         .map(|cfg| cfg.custom_models.clone())
         .unwrap_or_default();
 
@@ -107,7 +111,8 @@ pub(crate) async fn run_list_catalog(
             CATALOG_PROBE_TIMEOUT,
             "Pi 模型与命令目录查询超时",
         )
-        .await?;
+        .await
+        .map_err(ProviderError::Protocol)?;
         let commands_data = rpc_request(
             &mut channel,
             json!({ "type": "get_commands" }),
@@ -118,7 +123,7 @@ pub(crate) async fn run_list_catalog(
         .ok();
         let (models, _) = parse_available_models(&models_data, state.as_ref(), &custom_models);
         let slash_commands = parse_commands(commands_data.as_ref());
-        Ok::<ProviderCatalog, String>(ProviderCatalog {
+        Ok::<ProviderCatalog, ProviderError>(ProviderCatalog {
             models,
             slash_commands,
         })
@@ -129,7 +134,9 @@ pub(crate) async fn run_list_catalog(
 
     match result {
         Ok(inner) => inner,
-        Err(_) => Err("Pi 模型与命令目录查询超时".into()),
+        Err(_) => Err(ProviderError::ConnectionFailed(
+            "Pi 模型与命令目录查询超时".into(),
+        )),
     }
 }
 
@@ -246,32 +253,6 @@ fn parse_model_entry(
     Some((info, reported))
 }
 
-/// Appends deduplicated custom model identifiers configured on the Pi instance.
-fn append_custom_models(
-    custom_models: &[String],
-    seen: &mut HashSet<String>,
-    models: &mut Vec<ModelInfo>,
-) {
-    for raw_custom in custom_models {
-        let trimmed = raw_custom.trim();
-        if trimmed.is_empty()
-            || trimmed.eq_ignore_ascii_case("default")
-            || !seen.insert(trimmed.to_ascii_lowercase())
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: trimmed.to_string(),
-            display_name: trimmed.to_string(),
-            description: None,
-            supports_vision: false,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
-    }
-}
-
 /// Parses `get_available_models` and optional `get_state` payloads into Pamu `ModelInfo` items
 /// plus raw `(provider, model_id)` pairs, appending deduplicated instance `custom_models`.
 pub(crate) fn parse_available_models(
@@ -308,7 +289,7 @@ pub(crate) fn parse_available_models(
             }
         }
     }
-    append_custom_models(custom_models, &mut seen, &mut models);
+    pamu_adapter_support::models::merge_custom_models(&mut models, custom_models);
 
     (models, reported)
 }

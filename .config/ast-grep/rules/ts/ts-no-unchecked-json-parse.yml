@@ -1,0 +1,30 @@
+id: ts-no-unchecked-json-parse
+language: tsx
+severity: error
+message: "Unvalidated `JSON.parse(...)` narrowing (`as T` or typed binding `const x: T = JSON.parse(...)`) is forbidden in production TS/TSX; parse as `unknown` and validate at the boundary."
+files:
+  - "apps/desktop/ui/**/*.{ts,tsx}"
+  - "packages/*/src/**/*.{ts,tsx}"
+  - "scripts/**/*.ts"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+  - "scripts/test/**"
+rule:
+  any:
+    - all:
+        - kind: as_expression
+        - has:
+            stopBy: end
+            pattern: "JSON.parse($$$)"
+        - not:
+            pattern: "$EXPR as unknown"
+    - all:
+        - kind: variable_declarator
+        - has:
+            field: type
+            kind: type_annotation
+            not:
+              regex: "^:\\s*unknown$"
+        - has:
+            field: value
+            pattern: "JSON.parse($$$)"

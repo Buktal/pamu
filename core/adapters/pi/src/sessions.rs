@@ -20,7 +20,7 @@ use pamu_adapter_support::sessions::{
 };
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ProviderSettings,
+    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 /// Per-file timeout ceiling when pre-reading Pi `.jsonl` metadata headers.
@@ -45,8 +45,8 @@ pub(crate) const MAX_PI_FIELD_BYTES: usize = 64 * 1024;
 const PI_HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Resolves the root directory where Pi stores `.jsonl` session files for this instance.
-pub(crate) fn resolve_pi_sessions_dir(settings: &ProviderSettings) -> Option<PathBuf> {
-    if let Some((_, raw)) = settings
+pub(crate) fn resolve_pi_sessions_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+    if let Some((_, raw)) = launch
         .runtime
         .environment
         .iter()
@@ -57,7 +57,7 @@ pub(crate) fn resolve_pi_sessions_dir(settings: &ProviderSettings) -> Option<Pat
             return Some(PathBuf::from(trimmed));
         }
     }
-    if let Some((_, raw)) = settings
+    if let Some((_, raw)) = launch
         .runtime
         .environment
         .iter()
@@ -78,25 +78,16 @@ pub(crate) fn resolve_pi_sessions_dir(settings: &ProviderSettings) -> Option<Pat
     {
         return Some(PathBuf::from(raw).join("sessions"));
     }
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(
-        PathBuf::from(home)
-            .join(".pi")
-            .join("agent")
-            .join("sessions"),
-    )
+    let home = pamu_platform::paths::user_home_dir()?;
+    Some(home.join(".pi").join("agent").join("sessions"))
 }
 
 /// Scans local Pi `.jsonl` session files using bounded 16-line / 64 KiB per-file pre-reads.
 pub(crate) async fn run_list_native_sessions(
     request: NativeSessionListRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
-    let Some(root) = resolve_pi_sessions_dir(&settings) else {
+    let Some(root) = resolve_pi_sessions_dir(&launch) else {
         return Ok(NativeSessionListPage::default());
     };
     if !root.is_dir() {
@@ -163,7 +154,7 @@ pub(crate) async fn run_list_native_sessions(
 pub(crate) async fn run_read_native_session_history(
     native_session: String,
     _workspace: Option<PathBuf>,
-    _settings: ProviderSettings,
+    _launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let trimmed = native_session.trim().to_string();
     if trimmed.is_empty() {
@@ -334,10 +325,7 @@ fn truncate_to_utf8_byte_budget(text: &str, max_bytes: usize) -> (String, bool) 
     if text.len() <= max_bytes {
         return (text.to_string(), false);
     }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(max_bytes);
     (text[..end].to_string(), true)
 }
 

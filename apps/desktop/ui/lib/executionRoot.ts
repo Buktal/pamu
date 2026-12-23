@@ -48,7 +48,7 @@ export function normalizeWorktreePath(
 export function normalizeExecutionRootPathKey(rawPath: string): string {
   const trimmed = rawPath.trim().replace(/\\/g, "/");
   if (!trimmed) return "";
-  if (trimmed === "/") return "/";
+  if (/^\/+$/.test(trimmed)) return "/";
   if (/^[A-Za-z]:\/?$/.test(trimmed)) {
     return `${trimmed.slice(0, 1).toLowerCase()}:/`;
   }

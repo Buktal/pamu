@@ -9,7 +9,9 @@ import {
   type DesktopUpdatePackagingKind,
   type DesktopUpdateState,
   type DesktopUpdateStatus,
+  type UpdaterMessageCode,
 } from "@pamu/contracts";
+import { clamp } from "es-toolkit";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { formatByteSize } from "@/lib/format";
@@ -84,9 +86,7 @@ export function formatDownloadProgressSummary(
         ? Math.round((progress.downloadedBytes / progress.totalBytes) * 100)
         : null;
   const clampedPercent =
-    derivedPercent !== null
-      ? Math.min(100, Math.max(0, Math.round(derivedPercent)))
-      : 0;
+    derivedPercent !== null ? clamp(Math.round(derivedPercent), 0, 100) : 0;
 
   if (progress.totalBytes && progress.totalBytes > 0) {
     const totalLabel = formatDownloadBytes(progress.totalBytes);
@@ -163,6 +163,59 @@ export function getUpdateErrorContextKey(
     default:
       return "updater.errorContextGeneric";
   }
+}
+
+// Maps a structured updater message code exhaustively into its localized i18n key.
+export function getUpdaterMessageCodeKey(
+  code: UpdaterMessageCode,
+): TranslationKey {
+  switch (code) {
+    case "disabled_by_env":
+      return "updater.messageDisabledByEnv";
+    case "endpoint_invalid_url":
+      return "updater.messageEndpointInvalidUrl";
+    case "endpoint_https_required":
+      return "updater.messageEndpointHttpsRequired";
+    case "endpoint_embedded_credentials":
+      return "updater.messageEndpointEmbeddedCredentials";
+    case "check_failed":
+      return "updater.messageCheckFailed";
+    case "download_failed":
+      return "updater.messageDownloadFailed";
+    case "download_size_exceeded":
+      return "updater.messageDownloadSizeExceeded";
+    case "download_timeout":
+      return "updater.messageDownloadTimeout";
+    case "signature_verification_failed":
+      return "updater.messageSignatureVerificationFailed";
+    case "data_action_in_progress":
+      return "updater.messageDataActionInProgress";
+    case "version_withdrawn":
+      return "updater.messageVersionWithdrawn";
+    case "version_superseded":
+      return "updater.messageVersionSuperseded";
+    case "host_exiting":
+      return "updater.messageHostExiting";
+    case "install_failed":
+      return "updater.messageInstallFailed";
+    case "install_failed_post_settlement":
+      return "updater.messageInstallFailedPostSettlement";
+  }
+}
+
+// Resolves the localized body text for an updater error or status banner from structured messageCode first.
+export function resolveUpdaterBannerMessage(
+  state: DesktopUpdateState,
+  translate: SimpleTranslateFn,
+): string {
+  if (state.messageCode) {
+    return translate(getUpdaterMessageCodeKey(state.messageCode));
+  }
+  const trimmed = state.message?.trim();
+  if (trimmed && trimmed.length > 0) {
+    return trimmed;
+  }
+  return translate("updater.errorFallbackMessage");
 }
 
 // Truncates Markdown release notes before the first folded `<details>` section for compact in-app display.

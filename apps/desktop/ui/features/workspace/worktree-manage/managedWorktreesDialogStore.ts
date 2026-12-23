@@ -1,15 +1,13 @@
 /**
  * Dedicated Zustand store coordinating the Managed Worktrees management dialog, live backend listing
  * with stale-response sequence protection, safe removal confirmation state, force escalation,
- * structured blocker reporting, stale-record pruning, post-removal editor-tab cleanup, and
+ * structured blocker reporting, stale-record pruning, and
  * immediate active-thread projection refresh so ThreadView transitions to read-only in place.
  */
 
 import type {
   ManagedWorktreeInfo,
   ManagedWorktreeListResult,
-  PruneManagedWorktreesResult,
-  RemoveManagedWorktreeRequest,
   RemoveManagedWorktreeResult,
   WorktreeDirtySummary,
   WorktreeRemovalBlocker,
@@ -31,7 +29,7 @@ import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview"
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
-import { useDialogStore, useWorkbenchSyncStore } from "@/state";
+import { useWorkbenchSyncStore } from "@/state";
 import { requiresWorktreeForceConfirmation } from "./worktreeManageModel";
 
 export interface WorktreeRowError {
@@ -50,28 +48,6 @@ export interface RemoveWorktreeConfirmState {
   deleteMergedBranch: boolean;
   blockers: WorktreeRemovalBlocker[];
   errorMessage: string | null;
-}
-
-export interface ManagedWorktreesDialogDeps {
-  listManagedWorktrees: (
-    workspaceId: string,
-  ) => Promise<ManagedWorktreeListResult>;
-  removeManagedWorktree: (
-    request: RemoveManagedWorktreeRequest,
-  ) => Promise<RemoveManagedWorktreeResult>;
-  pruneManagedWorktrees: (
-    workspaceId: string,
-  ) => Promise<PruneManagedWorktreesResult>;
-  closeExecutionRootTabs: (rootKey: string) => void;
-  notifyExecutionRootRemoved?: (input: {
-    workspaceId: string;
-    worktreePath: string | null;
-  }) => void;
-  invalidateWorkspaceQueries: () => Promise<void>;
-  syncRemovedWorktreeActiveThread?: (
-    workspaceId: string,
-    worktreePath: string,
-  ) => Promise<void>;
 }
 
 export interface ManagedWorktreesDialogState {
@@ -117,28 +93,16 @@ async function syncActiveThreadIfMatchingWorktree(
   }
 }
 
-// Default production dependencies delegating to desktop transport, editor store, projection store, and query cache.
-const defaultDeps: ManagedWorktreesDialogDeps = {
-  listManagedWorktrees,
-  removeManagedWorktree,
-  pruneManagedWorktrees,
-  closeExecutionRootTabs: (rootKey) => {
-    useWorkspaceFilePreviewStore.getState().closeExecutionRootTabs(rootKey);
-  },
-  notifyExecutionRootRemoved: (input) => {
-    useWorkbenchSyncStore.getState().notifyExecutionRootRemoved(input);
-  },
-  invalidateWorkspaceQueries: async () => {
-    await Promise.all([
-      appQueryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
-      appQueryClient.invalidateQueries({
-        queryKey: ARCHIVED_THREADS_QUERY_KEY,
-      }),
-      appQueryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
-    ]);
-  },
-  syncRemovedWorktreeActiveThread: syncActiveThreadIfMatchingWorktree,
-};
+// Invalidates workspace, active-thread, and archived-thread query caches after worktree changes.
+async function invalidateWorkspaceQueries(): Promise<void> {
+  await Promise.all([
+    appQueryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
+    appQueryClient.invalidateQueries({
+      queryKey: ARCHIVED_THREADS_QUERY_KEY,
+    }),
+    appQueryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
+  ]);
+}
 
 // Removes one row error entry immutably when present.
 function clearRowError(
@@ -197,9 +161,9 @@ function createConfirmTarget(
 
 // Executes one safe worktree removal attempt, handling removed/requires_force/blocked/error outcomes.
 async function executeConfirmRemove(
-  deps: ManagedWorktreesDialogDeps,
   get: () => ManagedWorktreesDialogState,
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
+  getSessionGen: () => number,
 ): Promise<boolean> {
   const state = get();
   const target = state.confirmTarget;
@@ -215,6 +179,7 @@ async function executeConfirmRemove(
   });
   if (needsForce && !target.forceConfirmed) return false;
 
+  const expectedSessionGen = getSessionGen();
   set({
     removing: true,
     rowErrors: clearRowError(state.rowErrors, target.worktree.path),
@@ -222,21 +187,23 @@ async function executeConfirmRemove(
   });
 
   try {
-    const result = await deps.removeManagedWorktree({
+    const result = await removeManagedWorktree({
       workspaceId,
       worktreePath: target.worktree.path,
       force: needsForce ? target.forceConfirmed : false,
       deleteMergedBranch: target.deleteMergedBranch,
     });
     return await settleRemoveResult(
-      deps,
       get,
       set,
       workspaceId,
       target,
       result,
+      expectedSessionGen,
+      getSessionGen,
     );
   } catch (error) {
+    if (getSessionGen() !== expectedSessionGen) return false;
     const message =
       extractErrorMessage(error) ?? i18n.t("worktreeManage.removeFailed");
     return applyRemovalFailureState(set, target.worktree.path, message);
@@ -264,15 +231,13 @@ function applyRemovalFailureState(
 
 // Clears local preview tabs & terminal slices and notifies active projections after a worktree disappears.
 function notifyRemovedWorktreeEffects(
-  deps: ManagedWorktreesDialogDeps,
   workspaceId: string,
   worktreePath: string,
 ): void {
-  deps.closeExecutionRootTabs(buildExecutionRootKey(workspaceId, worktreePath));
-  (
-    deps.notifyExecutionRootRemoved ??
-    useWorkbenchSyncStore.getState().notifyExecutionRootRemoved
-  )({
+  useWorkspaceFilePreviewStore
+    .getState()
+    .closeExecutionRootTabs(buildExecutionRootKey(workspaceId, worktreePath));
+  useWorkbenchSyncStore.getState().notifyExecutionRootRemoved({
     workspaceId,
     worktreePath,
   });
@@ -280,23 +245,22 @@ function notifyRemovedWorktreeEffects(
 
 // Reconciles backend `RemoveManagedWorktreeResult` status into dialog state, editor cleanup, and active thread refresh.
 async function settleRemoveResult(
-  deps: ManagedWorktreesDialogDeps,
   get: () => ManagedWorktreesDialogState,
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
   workspaceId: string,
   target: RemoveWorktreeConfirmState,
   result: RemoveManagedWorktreeResult,
+  expectedSessionGen: number,
+  getSessionGen: () => number,
 ): Promise<boolean> {
   switch (result.status) {
     case "removed": {
-      notifyRemovedWorktreeEffects(deps, workspaceId, target.worktree.path);
-      const syncActive =
-        deps.syncRemovedWorktreeActiveThread ??
-        syncActiveThreadIfMatchingWorktree;
+      notifyRemovedWorktreeEffects(workspaceId, target.worktree.path);
       await Promise.all([
-        deps.invalidateWorkspaceQueries(),
-        syncActive(workspaceId, target.worktree.path),
+        invalidateWorkspaceQueries(),
+        syncActiveThreadIfMatchingWorktree(workspaceId, target.worktree.path),
       ]);
+      if (getSessionGen() !== expectedSessionGen) return true;
       set((prev) => ({
         removing: false,
         confirmTarget: null,
@@ -306,6 +270,7 @@ async function settleRemoveResult(
       return true;
     }
     case "requires_force": {
+      if (getSessionGen() !== expectedSessionGen) return false;
       set((prev) => ({
         removing: false,
         confirmTarget: prev.confirmTarget
@@ -325,6 +290,7 @@ async function settleRemoveResult(
       return false;
     }
     case "failed": {
+      if (getSessionGen() !== expectedSessionGen) return false;
       return applyRemovalFailureState(
         set,
         target.worktree.path,
@@ -332,6 +298,7 @@ async function settleRemoveResult(
       );
     }
     case "blocked": {
+      if (getSessionGen() !== expectedSessionGen) return false;
       const blockedMessage = i18n.t("worktreeManage.blockedSummary");
       set((prev) => ({
         removing: false,
@@ -357,34 +324,34 @@ async function settleRemoveResult(
 
 // Prunes stale missing/prunable worktree metadata for the active dialog workspace and reloads the list.
 async function executePruneWorktree(
-  deps: ManagedWorktreesDialogDeps,
   get: () => ManagedWorktreesDialogState,
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
   worktree: ManagedWorktreeInfo,
+  getSessionGen: () => number,
 ): Promise<boolean> {
   const state = get();
   const workspaceId = state.workspaceId;
   if (!workspaceId || state.removing || state.pruningPath !== null) {
     return false;
   }
+  const expectedSessionGen = getSessionGen();
   set({
     pruningPath: worktree.path,
     rowErrors: clearRowError(state.rowErrors, worktree.path),
   });
   try {
-    await deps.pruneManagedWorktrees(workspaceId);
-    notifyRemovedWorktreeEffects(deps, workspaceId, worktree.path);
-    const syncActive =
-      deps.syncRemovedWorktreeActiveThread ??
-      syncActiveThreadIfMatchingWorktree;
+    await pruneManagedWorktrees(workspaceId);
+    notifyRemovedWorktreeEffects(workspaceId, worktree.path);
     await Promise.all([
-      deps.invalidateWorkspaceQueries(),
-      syncActive(workspaceId, worktree.path),
+      invalidateWorkspaceQueries(),
+      syncActiveThreadIfMatchingWorktree(workspaceId, worktree.path),
     ]);
+    if (getSessionGen() !== expectedSessionGen) return true;
     set({ pruningPath: null });
     await get().reload();
     return true;
   } catch (error) {
+    if (getSessionGen() !== expectedSessionGen) return false;
     const message =
       extractErrorMessage(error) ?? i18n.t("worktreeManage.pruneFailed");
     set((prev) => ({
@@ -398,17 +365,21 @@ async function executePruneWorktree(
   }
 }
 
-// Creates an isolated Managed Worktrees dialog store with injectable transport and cache seams.
-export function createManagedWorktreesDialogStore(
-  deps: ManagedWorktreesDialogDeps = defaultDeps,
-): UseBoundStore<StoreApi<ManagedWorktreesDialogState>> {
+// Creates an isolated Managed Worktrees dialog store backed by the shared desktop transport facade.
+export function createManagedWorktreesDialogStore(): UseBoundStore<
+  StoreApi<ManagedWorktreesDialogState>
+> {
   let listSeq = 0;
+  let sessionGen = 0;
+  const getSessionGen = () => sessionGen;
 
   return create<ManagedWorktreesDialogState>((set, get) => ({
     ...createIdleDialogSlice(),
 
     // Opens the dialog for one workspace and triggers a live backend worktree reconciliation.
     openDialog: async (workspaceId) => {
+      sessionGen += 1;
+      listSeq += 1;
       set({
         ...createIdleDialogSlice(),
         open: true,
@@ -422,6 +393,7 @@ export function createManagedWorktreesDialogStore(
     closeDialog: () => {
       const state = get();
       if (state.removing || state.pruningPath !== null) return;
+      sessionGen += 1;
       listSeq += 1;
       set(createIdleDialogSlice());
     },
@@ -433,7 +405,7 @@ export function createManagedWorktreesDialogStore(
       const seq = ++listSeq;
       set({ loading: true, loadError: null });
       try {
-        const result = await deps.listManagedWorktrees(workspaceId);
+        const result = await listManagedWorktrees(workspaceId);
         if (seq !== listSeq) return;
         set({ list: result, loading: false, loadError: null });
       } catch (error) {
@@ -487,13 +459,15 @@ export function createManagedWorktreesDialogStore(
     },
 
     // Executes safe worktree removal through the backend removal gate with force and blocker handling.
-    confirmRemove: () => executeConfirmRemove(deps, get, set),
+    confirmRemove: () => executeConfirmRemove(get, set, getSessionGen),
 
     // Prunes stale missing/prunable worktree metadata for the workspace and reloads the live list.
-    pruneWorktree: (worktree) => executePruneWorktree(deps, get, set, worktree),
+    pruneWorktree: (worktree) =>
+      executePruneWorktree(get, set, worktree, getSessionGen),
 
     // Resets dialog state completely for clean isolation between unit tests.
     reset: () => {
+      sessionGen += 1;
       listSeq += 1;
       set(createIdleDialogSlice());
     },
@@ -503,12 +477,6 @@ export function createManagedWorktreesDialogStore(
 /** Application singleton store backing `<ManagedWorktreesDialog />`. */
 export const useManagedWorktreesDialogStore =
   createManagedWorktreesDialogStore();
-
-useManagedWorktreesDialogStore.subscribe((state) => {
-  useDialogStore
-    .getState()
-    .setModalScope("managed-worktrees-dialog", state.open);
-});
 
 // Imperative helper opening the Managed Worktrees dialog for a local Git workspace.
 export function openManagedWorktreesDialog(workspaceId: string): void {

@@ -99,9 +99,12 @@ describe("createDiagnosticBundleController", () => {
       omittedEvents: 0,
     });
 
-    const controller = createDiagnosticBundleController({
-      exportBundle: () => exportImpl(),
+    installTestTransports({
+      shell: {
+        exportDiagnosticBundle: () => exportImpl(),
+      },
     });
+    const controller = createDiagnosticBundleController();
 
     expect(controller.getState().exportPhase).toEqual({ kind: "idle" });
 

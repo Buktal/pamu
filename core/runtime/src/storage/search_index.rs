@@ -89,7 +89,6 @@ pub(crate) fn extract_assistant_text_for_turn(
     conn: &Connection,
     thread_id: Uuid,
     turn_id: Uuid,
-    fallback_response: &str,
 ) -> Result<String, rusqlite::Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT payload_json FROM turn_items
@@ -110,9 +109,5 @@ pub(crate) fn extract_assistant_text_for_turn(
             parts.push(text);
         }
     }
-    if parts.is_empty() {
-        Ok(fallback_response.to_string())
-    } else {
-        Ok(parts.join("\n"))
-    }
+    Ok(parts.join("\n"))
 }

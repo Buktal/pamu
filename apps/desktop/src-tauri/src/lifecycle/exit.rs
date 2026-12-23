@@ -9,23 +9,19 @@ use std::{
     time::Duration,
 };
 
-use pamu_agent_runtime::{
-    AgentRuntime, diagnostics, diagnostics::stage, model::RuntimeExitSummary,
-};
+use pamu_agent_runtime::{diagnostics, diagnostics::stage, model::RuntimeExitSummary};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
-    run_marker::RunMarker,
-    startup::{Startup, focus_main_window},
+    startup::focus_main_window,
     window::{MAIN_WINDOW, persist_current_window_state},
 };
 use crate::{
-    commands::{runtime::IpcSubscriptions, terminal::TerminalSubscriptions},
+    host::DesktopHost,
     ipc::events::{ExitPromptEvent, ExitSettlingEvent},
-    providers::{antigravity_auth::AntigravityAuthManager, codex_auth_watcher::CodexAuthWatcher},
 };
 
 /// Total wall-clock budget for explicit desktop exit settlement.
@@ -239,33 +235,42 @@ impl ExitCoordinator {
 
 /// Marks the coordinator ready for immediate exit before fatal startup/UI termination.
 pub fn allow_immediate_exit(app: &AppHandle) {
-    app.state::<ExitCoordinator>().mark_ready_to_exit();
+    app.state::<DesktopHost>().exit.mark_ready_to_exit();
 }
 
 /// Evaluates whether active work exists and either starts bounded shutdown immediately or prompts the user.
 pub fn request_exit(app: &AppHandle) {
-    let coordinator = app.state::<ExitCoordinator>();
-    if coordinator.is_shutting_down() {
+    let host_state = app.state::<DesktopHost>();
+    if host_state.exit.is_shutting_down() {
         return;
     }
 
     let host = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Some(runtime) = host.try_state::<AgentRuntime>() else {
+        let runtime = {
+            let desktop = host.state::<DesktopHost>();
+            desktop.services().map(|services| services.runtime.clone())
+        };
+        let Some(runtime) = runtime else {
             execute_shutdown(host);
             return;
         };
 
-        let ui_ready = host.state::<Startup>().is_ready();
+        let ui_ready = host.state::<DesktopHost>().startup.is_ready();
         let runtime_summary = runtime.exit_summary().await;
-        let coordinator = host.state::<ExitCoordinator>();
-        let summary = match coordinator.evaluate_exit_request(runtime_summary, ui_ready) {
-            ExitRequestDecision::AlreadyShuttingDown => return,
-            ExitRequestDecision::ShutdownImmediately => {
-                execute_shutdown(host);
-                return;
+        let summary = {
+            let desktop = host.state::<DesktopHost>();
+            match desktop
+                .exit
+                .evaluate_exit_request(runtime_summary, ui_ready)
+            {
+                ExitRequestDecision::AlreadyShuttingDown => return,
+                ExitRequestDecision::ShutdownImmediately => {
+                    execute_shutdown(host);
+                    return;
+                }
+                ExitRequestDecision::Prompt(summary) => summary,
             }
-            ExitRequestDecision::Prompt(summary) => summary,
         };
 
         let show_host = host.clone();
@@ -284,7 +289,7 @@ pub fn request_exit(app: &AppHandle) {
 /// Runs the bounded 15-second shutdown sequence once: stop accepting new work, wait up to 9s for
 /// graceful runtime settlement, forcefully reclaim verified child process trees, clear run marker, and exit.
 pub fn execute_shutdown(app: AppHandle) {
-    if !app.state::<ExitCoordinator>().begin_shutdown() {
+    if !app.state::<DesktopHost>().exit.begin_shutdown() {
         return;
     }
 
@@ -308,6 +313,8 @@ pub fn execute_shutdown(app: AppHandle) {
                         "退出总预算到期，强制结束宿主进程"
                     },
                 );
+                clear_run_marker(&watchdog_app);
+                super::tray::remove_system_tray(&watchdog_app);
                 tauri_plugin_single_instance::destroy(&watchdog_app);
                 log::logger().flush();
                 std::process::exit(0);
@@ -319,31 +326,55 @@ pub fn execute_shutdown(app: AppHandle) {
         settle_host_resources_bounded(&app, EXIT_TOTAL_BUDGET).await;
         settled.cancel();
 
-        app.state::<ExitCoordinator>().mark_ready_to_exit();
+        super::tray::remove_system_tray(&app);
+        app.state::<DesktopHost>().exit.mark_ready_to_exit();
         diagnostics::info(stage::EXIT, "安全退出结算完成");
         log::logger().flush();
         app.exit(0);
     });
 }
 
-/// Persists main window geometry and settles all host resources once under `budget`,
-/// falling back to forced child reclamation and RunMarker cleanup if the budget expires.
+/// Clears the active run marker idempotently, logging a diagnostic failure if removal errors.
+fn clear_run_marker(app: &AppHandle) {
+    let host = app.state::<DesktopHost>();
+    if let Some(marker) = host
+        .services()
+        .and_then(|services| services.run_marker.as_ref())
+        && marker.finish().is_err()
+    {
+        diagnostics::failure(stage::EXIT, "无法清除本次运行标记");
+    }
+}
+
+/// Persists main window geometry on the main thread and settles all host resources once under `budget`.
 pub(crate) async fn settle_host_resources_bounded(app: &AppHandle, budget: Duration) {
-    let coordinator = app.state::<ExitCoordinator>();
-    if coordinator.is_host_settled() {
+    settle_host_resources_bounded_inner(app, budget, true).await;
+}
+
+/// Settles all host resources once under `budget`, optionally scheduling window persistence on the
+/// main thread (disabled when the caller already persists synchronously on the main thread).
+async fn settle_host_resources_bounded_inner(
+    app: &AppHandle,
+    budget: Duration,
+    schedule_window_save: bool,
+) {
+    let host = app.state::<DesktopHost>();
+    if host.exit.is_host_settled() {
         return;
     }
 
     let settlement = async {
-        let flush_host = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(window) = flush_host.get_webview_window(MAIN_WINDOW) {
-                persist_current_window_state(&window);
-            }
-        });
+        if schedule_window_save {
+            let flush_host = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = flush_host.get_webview_window(MAIN_WINDOW) {
+                    persist_current_window_state(&window);
+                }
+            });
+        }
         settle_and_reclaim_host_resources(app).await;
     };
-    if tokio::time::timeout(budget, coordinator.settle_host_once(settlement))
+    if tokio::time::timeout(budget, host.exit.settle_host_once(settlement))
         .await
         .is_err()
     {
@@ -356,38 +387,27 @@ pub(crate) async fn settle_host_resources_bounded(app: &AppHandle, budget: Durat
                 "退出结算总预算到期，已跳过剩余等待"
             },
         );
-        if let Some(marker) = app.try_state::<RunMarker>()
-            && marker.finish().is_err()
-        {
-            diagnostics::failure(stage::EXIT, "无法清除本次运行标记");
-        }
+        clear_run_marker(app);
         log::logger().flush();
-        coordinator.mark_host_settled();
+        host.exit.mark_host_settled();
     }
 }
 
 // Stops live IPC streams, cancels active auth flows, settles runtime sessions within the 9s window, reclaims verified children, and clears RunMarker.
 pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
-    if let Some(subscriptions) = app.try_state::<IpcSubscriptions>() {
-        subscriptions.cancel_all();
+    let host = app.state::<DesktopHost>();
+    if let Some(services) = host.services() {
+        services.thread_subscriptions.cancel_all();
+        services.terminal_subscriptions.cancel_all();
+        services.codex_auth_watcher.stop();
     }
-    if let Some(terminal_subscriptions) = app.try_state::<TerminalSubscriptions>() {
-        terminal_subscriptions.cancel_all();
-    }
-    if let Some(auth_manager) = app.try_state::<AntigravityAuthManager>() {
-        auth_manager.cancel_all();
-    }
-    if let Some(watcher) = app.try_state::<CodexAuthWatcher>() {
-        watcher.stop();
-    }
-    if let Some(coordinator) = app.try_state::<ExitCoordinator>() {
-        coordinator
-            .cancel_and_drain_background_tasks(Duration::from_secs(2))
-            .await;
-    }
+    host.antigravity_auth.cancel_all();
+    host.exit
+        .cancel_and_drain_background_tasks(Duration::from_secs(2))
+        .await;
 
-    if let Some(runtime) = app.try_state::<AgentRuntime>() {
-        let outcome = runtime.shutdown().await;
+    if let Some(services) = host.services() {
+        let outcome = services.runtime.shutdown().await;
         if !outcome.graceful || outcome.forced_turns > 0 {
             diagnostics::info(stage::EXIT, "运行时关闭超时，已强制结算在途轮次");
         }
@@ -398,20 +418,25 @@ pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
         diagnostics::info(stage::EXIT, "已回收残留的受管子进程树");
     }
 
-    if let Some(marker) = app.try_state::<RunMarker>()
-        && marker.finish().is_err()
-    {
-        diagnostics::failure(stage::EXIT, "无法清除本次运行标记");
-    }
+    clear_run_marker(app);
 }
 
 /// Performs synchronous safety-net cleanup if `RunEvent::Exit` fires without going through `execute_shutdown`.
 pub fn finalize_on_host_exit(app: &AppHandle) {
-    let coordinator = app.state::<ExitCoordinator>();
-    if !coordinator.is_ready_to_exit() && !coordinator.is_host_settled() {
-        coordinator.begin_shutdown();
-        tauri::async_runtime::block_on(settle_host_resources_bounded(app, EXIT_TOTAL_BUDGET));
+    let host = app.state::<DesktopHost>();
+    if !host.exit.is_ready_to_exit() && !host.exit.is_host_settled() {
+        host.exit.begin_shutdown();
+        // Persist window geometry synchronously on the main thread before `block_on` blocks the event loop.
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            persist_current_window_state(&window);
+        }
+        tauri::async_runtime::block_on(settle_host_resources_bounded_inner(
+            app,
+            EXIT_TOTAL_BUDGET,
+            false,
+        ));
     }
+    super::tray::remove_system_tray(app);
     diagnostics::info(stage::EXIT, "Pamu 进程已退出");
     log::logger().flush();
 }
@@ -419,11 +444,11 @@ pub fn finalize_on_host_exit(app: &AppHandle) {
 /// Settles a confirmed OS logout or shutdown without prompting or blocking beyond the session-end budget.
 #[cfg(windows)]
 pub(super) fn settle_system_session_end(app: &AppHandle) {
-    let coordinator = app.state::<ExitCoordinator>();
-    if coordinator.is_ready_to_exit() {
+    let host = app.state::<DesktopHost>();
+    if host.exit.is_ready_to_exit() {
         return;
     }
-    coordinator.begin_shutdown();
+    host.exit.begin_shutdown();
     // Save window geometry synchronously here because `block_on` holds the Win32 UI thread until exit.
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         persist_current_window_state(&window);
@@ -432,11 +457,11 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
     tauri::async_runtime::block_on(async {
         // Wait briefly for any in-flight cold restore/reset commit so we never tear down mid-rename.
         let _data_guard =
-            tokio::time::timeout(SESSION_END_DATA_ACTION_WAIT, coordinator.data_action.lock())
-                .await;
-        settle_host_resources_bounded(app, SESSION_END_BUDGET).await;
+            tokio::time::timeout(SESSION_END_DATA_ACTION_WAIT, host.exit.data_action.lock()).await;
+        settle_host_resources_bounded_inner(app, SESSION_END_BUDGET, false).await;
     });
-    coordinator.mark_ready_to_exit();
+    super::tray::remove_system_tray(app);
+    host.exit.mark_ready_to_exit();
     tauri_plugin_single_instance::destroy(app);
     log::logger().flush();
     app.exit(0);
@@ -444,12 +469,13 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
 
 const RESTART_DELAY: Duration = Duration::from_millis(120);
 
-/// Flushes logs, releases the single-instance lock, marks ready to exit, and either exits or restarts.
+/// Flushes logs, removes tray icon, releases the single-instance lock, marks ready to exit, and exits or restarts.
 pub(crate) fn schedule_host_transition(app: &AppHandle, exit_only: bool) {
     let host = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(RESTART_DELAY).await;
         log::logger().flush();
+        super::tray::remove_system_tray(&host);
         tauri_plugin_single_instance::destroy(&host);
         allow_immediate_exit(&host);
         if exit_only {

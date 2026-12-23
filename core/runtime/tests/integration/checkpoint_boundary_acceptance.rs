@@ -17,14 +17,12 @@
 //!    & symlink safe deletion without ever following targets.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 
 use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicUsize, Ordering},
@@ -42,15 +40,13 @@ use pamu_agent_runtime::{
         PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, TurnCheckpointSummary,
         after_ref_name, before_ref_name, thread_ref_prefix,
     },
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
-    },
+    model::CreateThread,
     worktrees::ThreadWorktreeStrategy,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
@@ -134,7 +130,10 @@ impl ProviderAdapter for ScriptedCheckpointAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -147,7 +146,10 @@ impl ProviderAdapter for ScriptedCheckpointAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let actions = Arc::clone(&self.actions);
         let gated_prompts = Arc::clone(&self.gated_prompts);
         let gates = Arc::clone(&self.gates);
@@ -225,28 +227,6 @@ impl ProviderAdapter for ScriptedCheckpointAdapter {
     }
 }
 
-/// Runs a local `git` command in `cwd` and asserts exit status `0`, returning trimmed stdout.
-fn run_git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "User Dev")
-        .env("GIT_AUTHOR_EMAIL", "dev@example.com")
-        .env("GIT_COMMITTER_NAME", "User Dev")
-        .env("GIT_COMMITTER_EMAIL", "dev@example.com")
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {}:\nstdout={}\nstderr={}",
-        args,
-        cwd.display(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
 /// Initializes a fresh Git repository on `main` with deterministic LF line endings and one base commit.
 fn init_git_repo(repo: &Path) {
     common::clone_template_git_repo(repo);
@@ -262,7 +242,7 @@ fn make_auto_edit_thread(
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: strategy,
-        provider: ProviderSettings::new("checkpoint-acceptance-provider"),
+        provider: ProviderLaunchSpec::new("checkpoint-acceptance-provider"),
         instance_id: None,
         permission_mode: Some(PermissionMode::AutoEdit),
         model_id: None,
@@ -276,14 +256,15 @@ fn open_services(
     adapter: &Arc<ScriptedCheckpointAdapter>,
     checkpoint_policy: CheckpointPolicy,
 ) -> RuntimeServices {
-    RuntimeServices::open_with_options(
+    pamu_agent_runtime::RuntimeBuilder::new(
         db_path,
         [Arc::clone(adapter) as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions {
-            checkpoint: checkpoint_policy,
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        checkpoint: checkpoint_policy,
+        ..RuntimeServicesOptions::default()
+    })
+    .build_services()
     .expect("open RuntimeServices")
 }
 
@@ -380,24 +361,7 @@ fn list_hidden_refs(repo: &Path, prefix: &str) -> Vec<String> {
 
 /// Creates a directory symlink (Unix) or NTFS directory junction (Windows) at `link` pointing to `target`.
 fn create_dir_link_or_junction(link: &Path, target: &Path) {
-    #[cfg(windows)]
-    {
-        let status = Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                link.to_str().unwrap(),
-                target.to_str().unwrap(),
-            ])
-            .status()
-            .expect("spawn cmd mklink /J");
-        assert!(status.success(), "mklink /J failed");
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).expect("create symlink");
-    }
+    common::create_dir_link(link, target).expect("create directory link");
 }
 
 /// Verifies the core three-way coexistence scenario: existing staged + unstaged user edits,
@@ -1297,16 +1261,19 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
     let managed_root = dir.path().join("managed_worktrees");
 
     let (adapter, mut started_rx) = ScriptedCheckpointAdapter::new();
-    let services = open_services(
-        &dir.path().join("agent.sqlite3"),
-        &adapter,
-        CheckpointPolicy::default(),
-    );
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .services_options(RuntimeServicesOptions {
+        checkpoint: CheckpointPolicy::default(),
+        ..RuntimeServicesOptions::default()
+    })
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
+    .unwrap();
 
     // 1. Non-Git directory honestly records `non_git` and never initializes `.git`.
     let non_git_thread = services

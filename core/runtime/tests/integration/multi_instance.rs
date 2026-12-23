@@ -19,15 +19,14 @@ use common::{next_change, wait_turn_terminal};
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeError,
     export::ThreadExportFormat,
-    model::{CreateThread, ThreadChange, TurnStatus},
+    model::{CreateThread, ThreadChange},
 };
 use pamu_provider_api::{
     ClaudeInstanceConfig, ModelInfo, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderDescription,
-    ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
-    ProviderInstanceConfig, ProviderInstanceResolver, ProviderSession, ProviderSettings,
-    ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext,
-    compute_config_fingerprint,
+    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderConfig, ProviderDescription,
+    ProviderEvent, ProviderFuture, ProviderInstanceConfig, ProviderInstanceResolver, ProviderKind,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
+    ResolvedRuntimeContext, SessionContext, TurnStatus, compute_config_fingerprint,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -63,38 +62,47 @@ impl MemoryInstanceResolver {
 
 impl ProviderInstanceResolver for MemoryInstanceResolver {
     /// Resolves `instance_id` into secret-free and hydrated runtime settings with `data_dir`.
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
         let guard = self.instances.lock().unwrap();
-        let (instance, api_key) = guard
-            .get(instance_id)
-            .ok_or_else(|| format!("Provider instance '{instance_id}' not found"))?;
-        let fingerprint =
-            compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
-        let sanitized_settings = ProviderSettings {
-            provider: instance.driver.as_str().to_string(),
+        let (instance, api_key) = guard.get(instance_id).ok_or_else(|| {
+            pamu_provider_api::InstanceResolveError::NotFound(format!(
+                "Provider instance '{instance_id}' not found"
+            ))
+        })?;
+        let fingerprint = compute_config_fingerprint(
+            instance.provider_kind,
+            &instance.config,
+            &instance.environment,
+        );
+        let sanitized_spec = ProviderLaunchSpec {
+            provider: instance.provider_kind.as_str().to_string(),
             instance_id: Some(instance.id.clone()),
             executable_path: instance.config.binary_or_command_path().map(PathBuf::from),
             server_url: instance.config.server_url().map(ToOwned::to_owned),
-            driver_config: Some(instance.config.clone()),
-            runtime: ResolvedRuntimeContext::default(),
+            provider_config: Some(instance.config.clone()),
         };
-        let mut runtime_settings = sanitized_settings.clone();
-        runtime_settings.runtime = ResolvedRuntimeContext {
-            environment: Vec::new(),
-            server_password: None,
-            api_key: api_key.clone(),
-            data_dir: Some(self.data_dir.clone()),
-            config_fingerprint: Some(fingerprint),
-            secret_values: api_key.clone().into_iter().collect(),
-            acp_registry_launch: None,
+        let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
+            spec: sanitized_spec.clone(),
+            runtime: ResolvedRuntimeContext {
+                environment: Vec::new(),
+                server_password: None,
+                api_key: api_key.clone(),
+                data_dir: Some(self.data_dir.clone()),
+                config_fingerprint: Some(fingerprint),
+                secret_values: api_key.clone().into_iter().collect(),
+                acp_registry_launch: None,
+            },
         };
         Ok(ResolvedProviderInstance {
             instance_id: instance.id.clone(),
             display_name: instance.display_name.clone(),
             accent_color: instance.accent_color,
             enabled: instance.enabled,
-            sanitized_settings,
-            runtime_settings,
+            sanitized_spec,
+            runtime_launch,
         })
     }
 
@@ -141,7 +149,10 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
         }
     }
 
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         self.seen_data_dirs
             .lock()
             .unwrap()
@@ -149,7 +160,7 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
         Box::pin(async move {
             ProviderStatus::available(
                 "1.0.0",
-                settings.executable_path,
+                settings.spec.executable_path,
                 ProviderAuthStatus::Authenticated {
                     label: Some("Fixture".into()),
                     account: None,
@@ -161,8 +172,8 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
     fn list_catalog(
         &self,
         _workspace: PathBuf,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, pamu_provider_api::ProviderError>> {
         let count = self.catalog_probes.fetch_add(1, Ordering::SeqCst) + 1;
         let instance_id = settings.effective_instance_id().to_string();
         Box::pin(async move {
@@ -181,12 +192,15 @@ impl ProviderAdapter for MultiInstanceFixtureAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
-        let secret = context.settings.runtime.api_key.clone();
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
+        let secret = context.launch.runtime.api_key.clone();
         self.seen_data_dirs
             .lock()
             .unwrap()
-            .push(context.settings.runtime.data_dir.clone());
+            .push(context.launch.runtime.data_dir.clone());
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(16);
             let (output, events) = mpsc::channel(32);
@@ -266,13 +280,13 @@ fn claude_instance(
 ) -> ProviderInstanceConfig {
     ProviderInstanceConfig {
         id: id.into(),
-        driver: ProviderDriverKind::Claude,
+        provider_kind: ProviderKind::Claude,
         display_name: display_name.into(),
         accent_color: Some(accent),
         enabled,
         builtin_default: false,
         environment: Vec::new(),
-        config: ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        config: ProviderConfig::Claude(ClaudeInstanceConfig {
             home_path: home_path.map(ToOwned::to_owned),
             ..ClaudeInstanceConfig::default()
         }),
@@ -306,12 +320,11 @@ async fn deleted_instance_threads_stay_readable_secrets_are_scrubbed_and_capabil
     );
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open_with_resolver(
-        &db,
-        [adapter.clone() as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
 
     // 1. Create thread bound to `claude-work` and verify snapshot fields & zero leaked secrets.
     let thread = runtime
@@ -320,7 +333,7 @@ async fn deleted_instance_threads_stay_readable_secrets_are_scrubbed_and_capabil
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-work".into()),
             permission_mode: None,
             model_id: None,
@@ -335,7 +348,7 @@ async fn deleted_instance_threads_stay_readable_secrets_are_scrubbed_and_capabil
         Some(ProviderAccentColor::Emerald)
     );
     assert!(!thread.instance_deleted);
-    assert!(thread.provider.runtime.api_key.is_none());
+    assert_eq!(thread.provider.provider, "claude");
 
     let mut sub = runtime.subscribe(thread.id).await.unwrap();
 
@@ -429,7 +442,7 @@ async fn deleted_instance_threads_stay_readable_secrets_are_scrubbed_and_capabil
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: Some("claude-work".into()),
                 permission_mode: None,
                 model_id: None,
@@ -509,12 +522,11 @@ async fn catalog_cache_isolates_instances_and_invalidates_on_config_fingerprint_
     );
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open_with_resolver(
-        &db,
-        [adapter.clone() as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
 
     // First query for instance A and instance B must each trigger a separate probe.
     let cat_a = runtime
@@ -568,7 +580,10 @@ async fn default_runtime_resolves_registered_providers_via_default_instance_reso
     let db = dir.path().join("runtime.sqlite3");
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open(&db, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
 
     assert!(matches!(
         runtime.probe_instance("claude").await.unwrap(),
@@ -632,7 +647,10 @@ async fn resolver_calls_in_send_turn_and_snapshot_do_not_hold_runtime_state_lock
 
     impl ProviderInstanceResolver for NonBlockingAssertionResolver {
         /// Checks lock-freedom and delegates `resolve` to the in-memory resolver.
-        fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        fn resolve(
+            &self,
+            instance_id: &str,
+        ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
             self.assert_runtime_mutex_unlocked();
             self.inner.resolve(instance_id)
         }
@@ -667,12 +685,11 @@ async fn resolver_calls_in_send_turn_and_snapshot_do_not_hold_runtime_state_lock
     });
 
     let adapter = Arc::new(MultiInstanceFixtureAdapter::new());
-    let runtime = AgentRuntime::open_with_resolver(
-        &db,
-        [adapter as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
     let _ = resolver.runtime_slot.set(runtime.clone());
 
     let thread = runtime
@@ -681,7 +698,7 @@ async fn resolver_calls_in_send_turn_and_snapshot_do_not_hold_runtime_state_lock
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("claude-lockfree".into()),
             permission_mode: None,
             model_id: None,

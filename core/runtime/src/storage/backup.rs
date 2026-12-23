@@ -258,7 +258,7 @@ fn build_backup_filename(created_at_ms: i64) -> String {
 
 /// Atomically moves `temp_path` to `target_path` using Pamu's shared Windows-safe retried rename.
 pub(crate) fn atomic_publish_file(temp_path: &Path, target_path: &Path) -> std::io::Result<()> {
-    crate::fs_atomic::rename_with_retry(temp_path, target_path)
+    pamu_platform::fs_atomic::rename_with_retry(temp_path, target_path)
 }
 
 /// Builds the sidecar path by appending `suffix` (e.g. `"-wal"`) directly to `base`.
@@ -296,6 +296,32 @@ fn is_backup_temp_name(name: &str) -> bool {
             || SQLITE_SIDECAR_SUFFIXES
                 .iter()
                 .any(|suffix| name.ends_with(&format!(".tmp{suffix}"))))
+}
+
+/// Sums byte sizes of published managed backup files in `backups_dir` matching `protected_paths`.
+pub(super) fn protected_backup_bytes(backups_dir: &Path, protected_paths: &[&Path]) -> u64 {
+    let Ok(entries) = fs::read_dir(backups_dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !is_published_backup_file(&path) {
+            continue;
+        }
+        if !protected_paths
+            .iter()
+            .any(|protected| same_path(&path, protected))
+        {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(&path)
+            && meta.is_file()
+        {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
 }
 
 /// Compares two paths canonically when possible, falling back to lexical equality.

@@ -12,6 +12,9 @@ use pamu_provider_api::{ProviderEvent, ProviderFailure, ToolCallStatus, ToolKind
 /// Upper bound in bytes retained per reasoning item prefix for delta/snapshot deduplication (32 KiB).
 pub const MAX_REASONING_BYTES: usize = 32 * 1024;
 
+/// Upper bound in bytes retained per assistant text block prefix for delta/snapshot deduplication (64 KiB).
+pub const MAX_TEXT_BLOCK_TRACK_BYTES: usize = 64 * 1024;
+
 /// Upper bound in bytes retained per tool call output prefix for cumulative snapshot diffing (64 KiB).
 pub const MAX_TOOL_OUTPUT_TRACK_BYTES: usize = 64 * 1024;
 
@@ -35,35 +38,17 @@ pub fn terminal_status(stopping: bool, outcome: NativeOutcome) -> (TurnStatus, O
     }
 }
 
-/// Bounded per-item reasoning deduplication state retaining at most `MAX_REASONING_BYTES` of the
-/// leading UTF-8 prefix alongside the total emitted byte count and completion flag.
+/// Shared bounded leading-prefix tracker supporting both incremental deltas and cumulative snapshots.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ReasoningTrack {
+struct BoundedPrefixTrack {
     prefix: String,
     emitted_bytes: usize,
-    completed: bool,
 }
 
-impl ReasoningTrack {
-    /// Creates an empty reasoning tracker with zero emitted bytes.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Returns the bounded leading UTF-8 prefix retained for snapshot reconciliation.
-    pub fn prefix(&self) -> &str {
-        &self.prefix
-    }
-
-    /// Returns the total UTF-8 byte count emitted so far for this reasoning item.
-    pub fn emitted_bytes(&self) -> usize {
-        self.emitted_bytes
-    }
-
-    /// Reconciles an incremental (`delta = true`) or cumulative snapshot (`delta = false`) chunk
-    /// against the bounded 32 KiB prefix and total emitted byte count, returning only newly
-    /// unseen bytes without re-emitting content past the prefix cap.
-    pub fn reconcile<'a>(&mut self, text: &'a str, delta: bool) -> &'a str {
+impl BoundedPrefixTrack {
+    /// Reconciles an incremental (`delta = true`) or cumulative (`delta = false`) chunk against
+    /// the bounded prefix and total emitted byte count, returning only newly unseen bytes.
+    fn reconcile<'a>(&mut self, text: &'a str, delta: bool, max_bytes: usize) -> &'a str {
         let next = if delta || self.emitted_bytes == 0 {
             text
         } else if self.emitted_bytes == self.prefix.len() {
@@ -83,15 +68,78 @@ impl ReasoningTrack {
         // `emitted_bytes > prefix.len()`, freeze `prefix` at the char boundary so future
         // cumulative snapshots continue to match `text.starts_with(&self.prefix)`.
         if self.emitted_bytes == self.prefix.len() {
-            append_bounded_utf8(&mut self.prefix, next, MAX_REASONING_BYTES);
+            append_bounded_utf8(&mut self.prefix, next, max_bytes);
         }
         self.emitted_bytes = self.emitted_bytes.saturating_add(next.len());
         next
     }
+}
+
+/// Bounded per-block assistant text deduplication state retaining at most `MAX_TEXT_BLOCK_TRACK_BYTES`
+/// of the leading UTF-8 prefix alongside the total emitted byte count.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextTrack {
+    inner: BoundedPrefixTrack,
+}
+
+impl TextTrack {
+    /// Creates an empty text block tracker with zero emitted bytes.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the bounded leading UTF-8 prefix retained for snapshot reconciliation.
+    pub fn prefix(&self) -> &str {
+        &self.inner.prefix
+    }
+
+    /// Returns the total UTF-8 byte count emitted so far for this text block.
+    pub fn emitted_bytes(&self) -> usize {
+        self.inner.emitted_bytes
+    }
+
+    /// Reconciles an incremental (`delta = true`) or cumulative snapshot (`delta = false`) chunk
+    /// against the bounded 64 KiB prefix and total emitted byte count.
+    pub fn reconcile<'a>(&mut self, text: &'a str, delta: bool) -> &'a str {
+        self.inner
+            .reconcile(text, delta, MAX_TEXT_BLOCK_TRACK_BYTES)
+    }
+}
+
+/// Bounded per-item reasoning deduplication state retaining at most `MAX_REASONING_BYTES` of the
+/// leading UTF-8 prefix alongside the total emitted byte count and completion flag.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReasoningTrack {
+    inner: BoundedPrefixTrack,
+    completed: bool,
+}
+
+impl ReasoningTrack {
+    /// Creates an empty reasoning tracker with zero emitted bytes.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns the bounded leading UTF-8 prefix retained for snapshot reconciliation.
+    pub fn prefix(&self) -> &str {
+        &self.inner.prefix
+    }
+
+    /// Returns the total UTF-8 byte count emitted so far for this reasoning item.
+    pub fn emitted_bytes(&self) -> usize {
+        self.inner.emitted_bytes
+    }
+
+    /// Reconciles an incremental (`delta = true`) or cumulative snapshot (`delta = false`) chunk
+    /// against the bounded 32 KiB prefix and total emitted byte count, returning only newly
+    /// unseen bytes without re-emitting content past the prefix cap.
+    pub fn reconcile<'a>(&mut self, text: &'a str, delta: bool) -> &'a str {
+        self.inner.reconcile(text, delta, MAX_REASONING_BYTES)
+    }
 
     /// Marks this reasoning item completed, returning `true` only once and only if text was emitted.
     pub fn mark_completed(&mut self) -> bool {
-        if self.emitted_bytes == 0 || self.completed {
+        if self.inner.emitted_bytes == 0 || self.completed {
             return false;
         }
         self.completed = true;
@@ -379,7 +427,7 @@ pub struct TurnDriver<P> {
     id: Uuid,
     stopping: bool,
     started: bool,
-    blocks: HashMap<String, String>,
+    blocks: HashMap<String, TextTrack>,
     reasoning: HashMap<String, ReasoningTrack>,
     tools: ToolCallTrack,
     requests: HashMap<Uuid, P>,
@@ -425,22 +473,20 @@ impl<P> TurnDriver<P> {
         Some(ProviderEvent::TurnStarted { turn_id: self.id })
     }
 
-    /// Reconciles assistant text for `key`: `delta = true` appends an increment, while
-    /// `delta = false` forwards only the unseen tail past accumulated text and ignores rewrites.
+    /// Reconciles assistant text for `key` under a 64 KiB bounded prefix tracker: `delta = true`
+    /// appends an increment, while `delta = false` forwards only the unseen tail and ignores rewrites.
     pub fn push_text(&mut self, key: &str, text: &str, delta: bool) -> Option<ProviderEvent> {
-        let seen = self.blocks.entry(key.to_string()).or_default();
-        let text = if delta {
-            text
-        } else {
-            text.strip_prefix(seen.as_str()).unwrap_or("")
-        };
         if text.is_empty() {
             return None;
         }
-        seen.push_str(text);
+        let track = self.blocks.entry(key.to_string()).or_default();
+        let addition = track.reconcile(text, delta);
+        if addition.is_empty() {
+            return None;
+        }
         Some(ProviderEvent::TextDelta {
             turn_id: self.id,
-            text: text.to_string(),
+            text: addition.to_string(),
         })
     }
 
@@ -574,15 +620,12 @@ impl<P> TurnDriver<P> {
 
 /// Appends as many leading bytes of `addition` onto `prefix` as fit within `max_bytes`
 /// without splitting a multi-byte UTF-8 codepoint.
-fn append_bounded_utf8(prefix: &mut String, addition: &str, max_bytes: usize) {
+pub fn append_bounded_utf8(prefix: &mut String, addition: &str, max_bytes: usize) {
     if prefix.len() >= max_bytes {
         return;
     }
     let remaining = max_bytes - prefix.len();
-    let mut take = remaining.min(addition.len());
-    while take > 0 && !addition.is_char_boundary(take) {
-        take -= 1;
-    }
+    let take = addition.floor_char_boundary(remaining.min(addition.len()));
     if take > 0 {
         prefix.push_str(&addition[..take]);
     }

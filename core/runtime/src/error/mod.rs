@@ -5,23 +5,27 @@
 mod storage;
 
 pub use self::storage::StorageError;
+use pamu_provider_api::ProviderError;
+
 use crate::host_contracts::CommandFailureCode;
 pub use crate::session_ops::SessionOpsError;
 
 /// Failure variants owned by workspace file browsing, reference validation, preview, and editing.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceFileError {
-    #[error("包含无效的工作区引用，请移除或恢复目标文件后重试")]
+    #[error("Workspace reference is invalid; remove or restore the target file and retry")]
     InvalidReference,
-    #[error("工作区路径越界或包含不允许访问的路径")]
+    #[error("Workspace path is outside the workspace boundary or not permitted")]
     InvalidPath,
-    #[error("找不到指定的工作区文件或目录")]
+    #[error("Search query is invalid or exceeds the maximum length")]
+    InvalidQuery,
+    #[error("Workspace file or directory was not found")]
     EntryNotFound,
-    #[error("目标路径不是目录")]
+    #[error("Target path is not a directory")]
     PathNotDirectory,
-    #[error("目标路径不是文件")]
+    #[error("Target path is not a file")]
     PathNotFile,
-    #[error("无法读取指定的工作区文件或目录")]
+    #[error("Workspace file or directory could not be read")]
     EntryUnreadable,
 }
 
@@ -31,6 +35,7 @@ impl WorkspaceFileError {
         match self {
             Self::InvalidReference => CommandFailureCode::InvalidWorkspaceReference,
             Self::InvalidPath => CommandFailureCode::InvalidWorkspacePath,
+            Self::InvalidQuery => CommandFailureCode::HostCommandFailed,
             Self::EntryNotFound => CommandFailureCode::WorkspaceEntryNotFound,
             Self::PathNotDirectory => CommandFailureCode::WorkspacePathNotDirectory,
             Self::PathNotFile => CommandFailureCode::WorkspacePathNotFile,
@@ -38,15 +43,16 @@ impl WorkspaceFileError {
         }
     }
 
-    /// Returns a controlled static summary safe for diagnostics and IPC fallback display.
+    /// Returns a controlled static English summary safe for diagnostics and IPC fallback display.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::InvalidReference => "工作区引用无效",
-            Self::InvalidPath => "工作区路径无效或越界",
-            Self::EntryNotFound => "工作区文件或目录不存在",
-            Self::PathNotDirectory => "目标路径不是目录",
-            Self::PathNotFile => "目标路径不是文件",
-            Self::EntryUnreadable => "无法读取工作区文件或目录",
+            Self::InvalidReference => "Workspace reference is invalid",
+            Self::InvalidPath => "Workspace path is invalid or out of bounds",
+            Self::InvalidQuery => "Search query is invalid or exceeds the maximum length",
+            Self::EntryNotFound => "Workspace file or directory does not exist",
+            Self::PathNotDirectory => "Target path is not a directory",
+            Self::PathNotFile => "Target path is not a file",
+            Self::EntryUnreadable => "Unable to read workspace file or directory",
         }
     }
 }
@@ -54,19 +60,21 @@ impl WorkspaceFileError {
 /// Failure variants owned by local Git inspection, staging, commit, and branch mutations.
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
-    #[error("当前工作区有正在执行的 Agent 写入轮次，请等待完成或停止后再执行 Git 写操作")]
+    #[error(
+        "An active agent write turn holds the workspace write lease; wait or stop it before running Git write operations"
+    )]
     WriteLeaseBusy,
-    #[error("当前环境未检测到可用的本机 git CLI")]
+    #[error("Local git CLI is not available in the current environment")]
     Unavailable,
-    #[error("当前工作区不在 Git 仓库内")]
+    #[error("Current workspace is not inside a Git repository")]
     NotRepository,
-    #[error("包含无效或越界的 Git 文件路径：{0}")]
+    #[error("Invalid or out-of-bounds Git file path: {0}")]
     InvalidPath(String),
-    #[error("提交说明不能为空")]
+    #[error("Commit message cannot be empty")]
     EmptyCommitMessage,
-    #[error("Git 索引正被其他进程占用（index.lock），请稍后重试")]
+    #[error("Git index is locked by another process (index.lock); retry shortly")]
     IndexLocked,
-    #[error("Git 操作失败：{0}")]
+    #[error("Git operation failed: {0}")]
     CommandFailed(String),
     #[error("No Git remote is configured for this repository")]
     NoRemote,
@@ -116,16 +124,16 @@ impl GitError {
         }
     }
 
-    /// Returns a controlled static summary dropping dynamic paths and subprocess output.
+    /// Returns a controlled static English summary dropping dynamic paths and subprocess output.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::WriteLeaseBusy => "当前工作区有正在执行的 Agent 写入轮次，暂不可执行 Git 写操作",
-            Self::Unavailable => "本机 git CLI 不可用",
-            Self::NotRepository => "当前工作区不在 Git 仓库内",
-            Self::InvalidPath(_) => "包含无效或越界的 Git 文件路径",
-            Self::EmptyCommitMessage => "提交说明不能为空",
-            Self::IndexLocked => "Git 索引被占用（index.lock）",
-            Self::CommandFailed(_) => "Git 操作失败",
+            Self::WriteLeaseBusy => "Workspace write lease is held by an active agent turn",
+            Self::Unavailable => "Local git CLI is unavailable",
+            Self::NotRepository => "Workspace is not inside a Git repository",
+            Self::InvalidPath(_) => "Invalid or out-of-bounds Git file path",
+            Self::EmptyCommitMessage => "Commit message cannot be empty",
+            Self::IndexLocked => "Git index is locked (index.lock)",
+            Self::CommandFailed(_) => "Git operation failed",
             Self::NoRemote => "No Git remote is configured for this repository",
             Self::DetachedHead => "Cannot push from a detached HEAD state",
             Self::PushDefaultBranchConfirmationRequired => {
@@ -145,27 +153,27 @@ impl GitError {
 /// Failure variants owned by the integrated PTY terminal manager and session lifecycle.
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
-    #[error("终端会话不存在")]
+    #[error("Terminal session not found")]
     NotFound,
-    #[error("终端会话当前未在运行")]
+    #[error("Terminal session is not currently running")]
     NotRunning,
     #[error(
-        "当前执行根目录活跃终端数量已达上限（最多 {} 个）",
+        "Active terminal limit reached for this execution root (max {})",
         crate::MAX_TERMINALS_PER_EXECUTION_ROOT
     )]
     ExecutionRootLimitReached,
     #[error(
-        "全局活跃终端数量已达上限（最多 {} 个）",
+        "Global active terminal limit reached (max {})",
         crate::MAX_ACTIVE_TERMINALS_GLOBAL
     )]
     GlobalLimitReached,
-    #[error("单次终端输入不能超过 64 KiB")]
+    #[error("Single terminal write exceeds the 64 KiB limit")]
     WriteTooLarge,
-    #[error("终端行列尺寸无效")]
+    #[error("Terminal grid dimensions are invalid")]
     InvalidSize,
-    #[error("终端 Shell 配置无效：{0}")]
+    #[error("Terminal shell configuration is invalid: {0}")]
     InvalidShell(String),
-    #[error("无法启动终端进程：{0}")]
+    #[error("Failed to spawn terminal process: {0}")]
     SpawnFailed(String),
 }
 
@@ -186,17 +194,19 @@ impl TerminalError {
         }
     }
 
-    /// Returns a controlled static summary dropping shell paths and OS spawn diagnostics.
+    /// Returns a controlled static English summary dropping shell paths and OS spawn diagnostics.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::NotFound => "终端会话不存在",
-            Self::NotRunning => "终端会话当前未在运行",
-            Self::ExecutionRootLimitReached => "当前执行根目录活跃终端数量已达上限",
-            Self::GlobalLimitReached => "全局活跃终端数量已达上限",
-            Self::WriteTooLarge => "单次终端输入超过 64 KiB 上限",
-            Self::InvalidSize => "终端行列尺寸无效",
-            Self::InvalidShell(_) => "终端 Shell 配置无效",
-            Self::SpawnFailed(_) => "无法启动终端进程",
+            Self::NotFound => "Terminal session not found",
+            Self::NotRunning => "Terminal session is not running",
+            Self::ExecutionRootLimitReached => {
+                "Active terminal limit reached for this execution root"
+            }
+            Self::GlobalLimitReached => "Global active terminal limit reached",
+            Self::WriteTooLarge => "Terminal input exceeds the 64 KiB limit",
+            Self::InvalidSize => "Terminal dimensions are invalid",
+            Self::InvalidShell(_) => "Terminal shell configuration is invalid",
+            Self::SpawnFailed(_) => "Failed to start terminal process",
         }
     }
 }
@@ -204,15 +214,15 @@ impl TerminalError {
 /// Failure variants owned by turn attachment staging, claiming, and preview lookup.
 #[derive(Debug, thiserror::Error)]
 pub enum AttachmentError {
-    #[error("单次提交最多可附带 8 个附件")]
+    #[error("A single submission can include at most 8 attachments")]
     CountLimitExceeded,
-    #[error("单次提交附件合计体积不能超过 50 MiB")]
+    #[error("Total attachment size for a single submission cannot exceed 50 MiB")]
     SizeLimitExceeded,
-    #[error("待发送附件不存在或已过期，请重新添加")]
+    #[error("Pending attachment does not exist or has expired")]
     NotFound,
-    #[error("已取消附件接入")]
+    #[error("Attachment staging was cancelled")]
     Cancelled,
-    #[error("附件无效：{0}")]
+    #[error("Invalid attachment: {0}")]
     Invalid(String),
 }
 
@@ -228,14 +238,14 @@ impl AttachmentError {
         }
     }
 
-    /// Returns a controlled static summary dropping local filenames and OS error text.
+    /// Returns a controlled static English summary dropping local filenames and OS error text.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::CountLimitExceeded => "单次提交最多可附带 8 个附件",
-            Self::SizeLimitExceeded => "单次提交附件合计体积超过 50 MiB 上限",
-            Self::NotFound => "待发送附件不存在或已过期",
-            Self::Cancelled => "已取消附件接入",
-            Self::Invalid(_) => "附件无效或无法读取",
+            Self::CountLimitExceeded => "Attachment count limit exceeded (max 8)",
+            Self::SizeLimitExceeded => "Total attachment size exceeds the 50 MiB limit",
+            Self::NotFound => "Pending attachment does not exist or has expired",
+            Self::Cancelled => "Attachment staging was cancelled",
+            Self::Invalid(_) => "Attachment is invalid or unreadable",
         }
     }
 }
@@ -243,67 +253,71 @@ impl AttachmentError {
 /// Failure variants owned by runtime core orchestration: providers, workspaces, threads, turns, and interactions.
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeCoreError {
-    #[error("Provider 未接入：{0}")]
+    #[error("Provider is not registered: {0}")]
     UnknownProvider(String),
-    #[error("找不到指定的 Provider 实例：{0}")]
+    #[error("Provider instance not found: {0}")]
     ProviderInstanceNotFound(String),
-    #[error("该会话绑定的 Provider 实例（{0}）已被删除，历史记录仍可只读查看，但无法继续发送消息")]
+    #[error(
+        "Provider instance ({0}) bound to this thread has been deleted; history remains read-only"
+    )]
     ProviderInstanceDeleted(String),
-    #[error("Provider 实例（{0}）当前已禁用，请先在设置中启用后再发送消息")]
+    #[error("Provider instance ({0}) is disabled; enable it in settings before sending messages")]
     ProviderInstanceDisabled(String),
-    #[error("Provider 认证失败：{0}")]
+    #[error("Provider instance configuration is invalid: {0}")]
+    ProviderInstanceInvalid(String),
+    #[error("Provider authentication failed: {0}")]
     ProviderAuthFailed(String),
-    #[error("会话不存在")]
+    #[error("Thread not found")]
     ThreadNotFound,
-    #[error("会话已有正在执行的轮次")]
+    #[error("Thread already has an active turn in progress")]
     TurnInProgress,
-    #[error("轮次已经结束或不存在")]
+    #[error("Turn has already finished or does not exist")]
     TurnNotActive,
-    #[error("该子 Agent 已结束或不存在")]
+    #[error("Subagent has already finished or does not exist")]
     SubagentNotActive,
-    #[error("当前 Provider 或该子 Agent 暂不支持单独停止")]
+    #[error("This provider or subagent does not support individual cancellation")]
     SubagentCancelUnsupported,
-    #[error("轮次不存在")]
+    #[error("Turn not found")]
     TurnNotFound,
-    #[error("轮次项不存在或不包含按需详情")]
+    #[error("Turn item not found or has no on-demand detail")]
     TurnItemNotFound,
-    #[error("交互请求已经关闭或不存在")]
+    #[error("Interaction request is already closed or does not exist")]
     RequestClosed,
-    #[error("回复与交互请求不匹配")]
+    #[error("Reply does not match the pending interaction request")]
     InvalidReply,
-    #[error("请输入消息")]
+    #[error("Message cannot be empty")]
     EmptyMessage,
-    #[error("会话标题不能为空")]
+    #[error("Thread title cannot be empty")]
     EmptyThreadTitle,
-    #[error("会话标题不能超过 120 个字符")]
+    #[error("Thread title cannot exceed 120 characters")]
     ThreadTitleTooLong,
-    #[error("已归档会话无法置顶")]
+    #[error("Archived threads cannot be pinned")]
     ArchivedThreadCannotPin,
-    #[error("会话有正在执行的轮次或待处理交互，请先停止后再归档")]
+    #[error("Cannot archive a thread with an active turn or pending interaction")]
     ActiveTurnCannotArchive,
-    #[error("已归档会话为只读状态，请先恢复后再发送消息")]
+    #[error("Archived threads are read-only; restore the thread before sending messages")]
     ArchivedThreadReadOnly,
-    #[error("命令 ID 已用于其他消息")]
+    #[error("Command ID was already used for a different message")]
     CommandConflict,
-    #[error("请选择有效的工作目录")]
+    #[error("Workspace directory not found or invalid")]
     WorkspaceNotFound,
-    #[error("该工作区仍有会话，无法直接移除")]
+    #[error("Workspace still has threads and cannot be removed directly")]
     WorkspaceHasThreads,
-    #[error("已登记的工作区数量达到上限")]
+    #[error("Registered workspace limit has been reached")]
     WorkspaceLimitReached,
-    #[error("执行根目录无效或不属于当前工作区")]
+    #[error("Execution root is invalid or does not belong to the workspace")]
     InvalidExecutionRoot,
-    #[error("该 Worktree 执行根目录在磁盘上已不可用")]
+    #[error("Worktree execution root is no longer available on disk")]
     WorktreeRootUnavailable,
-    #[error("请填写此 Provider 支持的 HTTP 或 HTTPS 服务地址")]
+    #[error("Server URL must be a valid HTTP or HTTPS endpoint supported by this provider")]
     InvalidServerUrl,
-    #[error("路径无法用 UTF-8 表示")]
+    #[error("Path cannot be represented as UTF-8")]
     InvalidPath,
-    #[error("收到的原生会话与当前会话绑定不一致")]
+    #[error("Received native session does not match the current thread binding")]
     UnexpectedSession,
-    #[error("Provider 连接当前无法接收命令")]
+    #[error("Provider connection cannot accept commands right now")]
     ConnectionUnavailable,
-    #[error("Pamu 正在退出")]
+    #[error("Pamu is shutting down")]
     ShuttingDown,
 }
 
@@ -315,6 +329,7 @@ impl RuntimeCoreError {
             Self::ProviderInstanceNotFound(_) => CommandFailureCode::ProviderInstanceNotFound,
             Self::ProviderInstanceDeleted(_) => CommandFailureCode::ProviderInstanceDeleted,
             Self::ProviderInstanceDisabled(_) => CommandFailureCode::ProviderInstanceDisabled,
+            Self::ProviderInstanceInvalid(_) => CommandFailureCode::ProviderInstanceInvalid,
             Self::ProviderAuthFailed(_) => CommandFailureCode::ProviderAuthFailed,
             Self::ThreadNotFound => CommandFailureCode::ThreadNotFound,
             Self::TurnInProgress => CommandFailureCode::TurnInProgress,
@@ -345,42 +360,65 @@ impl RuntimeCoreError {
         }
     }
 
-    /// Returns a controlled static summary dropping dynamic identifiers and paths.
+    /// Returns a controlled static English summary dropping dynamic identifiers and paths.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::UnknownProvider(_) => "Provider 未接入",
-            Self::ProviderInstanceNotFound(_) => "找不到指定的 Provider 实例",
+            Self::UnknownProvider(_) => "Provider is not registered",
+            Self::ProviderInstanceNotFound(_) => "Provider instance not found",
             Self::ProviderInstanceDeleted(_) => {
-                "该会话绑定的 Provider 实例已被删除，当前仅支持只读回看"
+                "Provider instance bound to this thread was deleted; thread is read-only"
             }
-            Self::ProviderInstanceDisabled(_) => "该会话绑定的 Provider 实例已禁用",
-            Self::ProviderAuthFailed(_) => "Provider 认证失败",
-            Self::ThreadNotFound => "会话不存在",
-            Self::TurnInProgress => "会话已有正在执行的轮次",
-            Self::TurnNotActive => "轮次已经结束或不存在",
-            Self::SubagentNotActive => "该子 Agent 已结束或不存在",
-            Self::SubagentCancelUnsupported => "当前 Provider 或该子 Agent 暂不支持单独停止",
-            Self::TurnNotFound => "轮次不存在",
-            Self::TurnItemNotFound => "轮次项不存在或不包含按需详情",
-            Self::RequestClosed => "交互请求已经关闭或不存在",
-            Self::InvalidReply => "回复与交互请求不匹配",
-            Self::EmptyMessage => "请输入消息",
-            Self::EmptyThreadTitle => "会话标题不能为空",
-            Self::ThreadTitleTooLong => "会话标题不能超过 120 个字符",
-            Self::ArchivedThreadCannotPin => "已归档会话无法置顶",
-            Self::ActiveTurnCannotArchive => "会话有正在执行的轮次或待处理交互，请先停止后再归档",
-            Self::ArchivedThreadReadOnly => "已归档会话为只读状态，请先恢复后再发送消息",
-            Self::CommandConflict => "命令 ID 已用于其他消息",
-            Self::WorkspaceNotFound => "请选择有效的工作目录",
-            Self::WorkspaceHasThreads => "该工作区仍有会话，无法直接移除",
-            Self::WorkspaceLimitReached => "已登记的工作区数量达到上限",
-            Self::InvalidExecutionRoot => "执行根目录无效或不属于当前工作区",
-            Self::WorktreeRootUnavailable => "该 Worktree 执行根目录在磁盘上已不可用",
-            Self::InvalidServerUrl => "请填写此 Provider 支持的 HTTP 或 HTTPS 服务地址",
-            Self::InvalidPath => "路径无法用 UTF-8 表示",
-            Self::UnexpectedSession => "收到的原生会话与当前会话绑定不一致",
-            Self::ConnectionUnavailable => "Provider 连接当前无法接收命令",
-            Self::ShuttingDown => "Pamu 正在退出",
+            Self::ProviderInstanceDisabled(_) => {
+                "Provider instance bound to this thread is disabled"
+            }
+            Self::ProviderInstanceInvalid(_) => "Provider instance configuration is invalid",
+            Self::ProviderAuthFailed(_) => "Provider authentication failed",
+            Self::ThreadNotFound => "Thread not found",
+            Self::TurnInProgress => "Thread already has an active turn",
+            Self::TurnNotActive => "Turn has already finished or does not exist",
+            Self::SubagentNotActive => "Subagent has already finished or does not exist",
+            Self::SubagentCancelUnsupported => {
+                "This provider or subagent does not support individual cancellation"
+            }
+            Self::TurnNotFound => "Turn not found",
+            Self::TurnItemNotFound => "Turn item not found or has no detail",
+            Self::RequestClosed => "Interaction request is closed or does not exist",
+            Self::InvalidReply => "Reply does not match the interaction request",
+            Self::EmptyMessage => "Message cannot be empty",
+            Self::EmptyThreadTitle => "Thread title cannot be empty",
+            Self::ThreadTitleTooLong => "Thread title cannot exceed 120 characters",
+            Self::ArchivedThreadCannotPin => "Archived threads cannot be pinned",
+            Self::ActiveTurnCannotArchive => {
+                "Cannot archive a thread with an active turn or pending interaction"
+            }
+            Self::ArchivedThreadReadOnly => "Archived threads are read-only",
+            Self::CommandConflict => "Command ID was already used for another message",
+            Self::WorkspaceNotFound => "Workspace directory not found or invalid",
+            Self::WorkspaceHasThreads => "Workspace still contains threads",
+            Self::WorkspaceLimitReached => "Registered workspace limit reached",
+            Self::InvalidExecutionRoot => "Execution root is invalid for this workspace",
+            Self::WorktreeRootUnavailable => "Worktree execution root is unavailable on disk",
+            Self::InvalidServerUrl => "Invalid provider server URL",
+            Self::InvalidPath => "Path is not valid UTF-8",
+            Self::UnexpectedSession => "Native session does not match thread binding",
+            Self::ConnectionUnavailable => "Provider connection is unavailable",
+            Self::ShuttingDown => "Pamu is shutting down",
+        }
+    }
+
+    /// Maps a typed `ProviderError` exhaustively into its corresponding `RuntimeCoreError`.
+    pub fn from_provider_error(error: ProviderError) -> Self {
+        match error {
+            ProviderError::UnsupportedServerUrl | ProviderError::InvalidServerUrl(_) => {
+                Self::InvalidServerUrl
+            }
+            ProviderError::InvalidConfig(msg)
+            | ProviderError::ExecutableNotFound(msg)
+            | ProviderError::ConnectionFailed(msg)
+            | ProviderError::Protocol(msg) => Self::ProviderInstanceInvalid(msg),
+            ProviderError::AuthFailed(msg) | ProviderError::UnsupportedAuthMethod(msg) => {
+                Self::ProviderAuthFailed(msg)
+            }
         }
     }
 }
@@ -388,38 +426,38 @@ impl RuntimeCoreError {
 /// Failure variants owned by managed Git worktree lifecycle, removal gates, and recovery.
 #[derive(Debug, thiserror::Error)]
 pub enum WorktreeError {
-    #[error("目标路径不是当前工作区的受管 Worktree")]
+    #[error("Target path is not a managed worktree of this workspace")]
     NotManaged,
-    #[error("所选起点分支或提交无效，无法创建 Worktree")]
+    #[error("Selected start branch or commit is invalid for worktree creation")]
     InvalidStartRef,
-    #[error("所选起点提交中不存在当前工作区对应的子目录")]
+    #[error("Selected start commit does not contain the workspace subdirectory")]
     StartRefMissingSubdir,
-    #[error("自定义分支名不符合 Git 命名规则")]
+    #[error("Custom branch name does not satisfy Git branch naming rules")]
     InvalidBranchName,
-    #[error("目标分支名已存在或与现有分支命名空间冲突")]
+    #[error("Target branch already exists or conflicts with an existing branch namespace")]
     BranchAlreadyExists,
-    #[error("该线程记录的本地分支已不存在，无法重建 Worktree")]
+    #[error("Local branch recorded for this thread no longer exists")]
     BranchNotFound,
-    #[error("该本地分支已在其他 Worktree 中检出，无法重复检出")]
+    #[error("Local branch is already checked out in another worktree")]
     BranchInUse,
     #[error(
-        "创建受管 Worktree 超时（超过 {} 秒），已终止并回滚",
+        "Managed worktree creation timed out after {} seconds and was rolled back",
         crate::WORKTREE_CREATE_TIMEOUT_SECS
     )]
     CreateTimeout,
-    #[error("已取消创建受管 Worktree")]
+    #[error("Managed worktree creation was cancelled")]
     CreateCancelled,
-    #[error("该受管 Worktree 正在移除中，暂不可发起新操作")]
+    #[error("Managed worktree is currently being removed")]
     Removing,
-    #[error("该受管 Worktree 正被活跃轮次或终端占用，无法移除")]
+    #[error("Managed worktree is busy with an active turn or terminal")]
     Busy,
-    #[error("该受管 Worktree 存在未提交或未跟踪改动，需要强制确认后移除")]
+    #[error("Managed worktree has uncommitted or untracked changes; force confirmation required")]
     Dirty,
-    #[error("该受管 Worktree 处于锁定状态，需要强制确认后移除")]
+    #[error("Managed worktree is locked; force confirmation required")]
     Locked,
-    #[error("该受管 Worktree 包含已初始化子模块，需要强制确认后移除")]
+    #[error("Managed worktree contains initialized submodules; force confirmation required")]
     HasSubmodules,
-    #[error("移除受管 Worktree 失败：{0}")]
+    #[error("Failed to remove managed worktree: {0}")]
     RemovalFailed(String),
 }
 
@@ -445,24 +483,26 @@ impl WorktreeError {
         }
     }
 
-    /// Returns a controlled static summary dropping dynamic paths and OS error strings.
+    /// Returns a controlled static English summary dropping dynamic paths and OS error strings.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::NotManaged => "目标路径不是当前工作区的受管 Worktree",
-            Self::InvalidStartRef => "所选起点分支或提交无效",
-            Self::StartRefMissingSubdir => "所选起点提交中不存在当前工作区对应的子目录",
-            Self::InvalidBranchName => "自定义分支名不符合 Git 命名规则",
-            Self::BranchAlreadyExists => "目标分支名已存在或与现有分支命名空间冲突",
-            Self::BranchNotFound => "该线程记录的本地分支已不存在，无法重建 Worktree",
-            Self::BranchInUse => "该本地分支已在其他 Worktree 中检出",
-            Self::CreateTimeout => "创建受管 Worktree 超时，已终止并回滚",
-            Self::CreateCancelled => "已取消创建受管 Worktree",
-            Self::Removing => "该受管 Worktree 正在移除中",
-            Self::Busy => "该受管 Worktree 正被占用，无法移除",
-            Self::Dirty => "该受管 Worktree 存在未提交改动",
-            Self::Locked => "该受管 Worktree 处于锁定状态",
-            Self::HasSubmodules => "该受管 Worktree 包含已初始化子模块",
-            Self::RemovalFailed(_) => "移除受管 Worktree 失败，请关闭占用后重试",
+            Self::NotManaged => "Target path is not a managed worktree of this workspace",
+            Self::InvalidStartRef => "Selected start branch or commit is invalid",
+            Self::StartRefMissingSubdir => {
+                "Start commit does not contain the workspace subdirectory"
+            }
+            Self::InvalidBranchName => "Custom branch name is invalid",
+            Self::BranchAlreadyExists => "Target branch already exists or conflicts",
+            Self::BranchNotFound => "Recorded local branch no longer exists",
+            Self::BranchInUse => "Local branch is already checked out in another worktree",
+            Self::CreateTimeout => "Managed worktree creation timed out and was rolled back",
+            Self::CreateCancelled => "Managed worktree creation was cancelled",
+            Self::Removing => "Managed worktree is being removed",
+            Self::Busy => "Managed worktree is busy and cannot be removed",
+            Self::Dirty => "Managed worktree has uncommitted changes",
+            Self::Locked => "Managed worktree is locked",
+            Self::HasSubmodules => "Managed worktree contains initialized submodules",
+            Self::RemovalFailed(_) => "Failed to remove managed worktree",
         }
     }
 }
@@ -470,19 +510,19 @@ impl WorktreeError {
 /// Failure variants owned by workspace checkpoint inspection, restore preview, and transactional restore.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckpointError {
-    #[error("找不到对应的工作区检查点记录")]
+    #[error("Workspace checkpoint record not found")]
     NotFound,
-    #[error("该轮次的工作区检查点当前不可用或已被清理")]
+    #[error("Workspace checkpoint for this turn is unavailable or has been pruned")]
     Unavailable,
-    #[error("请至少选择一个文件后再执行恢复")]
+    #[error("Select at least one file before restoring a checkpoint")]
     SelectionEmpty,
-    #[error("所选文件包含外部修改，需要显式确认覆盖")]
+    #[error("Selected files have external modifications; explicit overwrite confirmation required")]
     ConflictConfirmationRequired,
-    #[error("当前线程或执行根目录存在互斥活动，暂不可执行检查点恢复")]
+    #[error("Checkpoint restore is blocked by active work in the thread or execution root")]
     RestoreBlocked,
-    #[error("工作区检查点恢复失败：{0}")]
+    #[error("Workspace checkpoint restore failed: {0}")]
     RestoreFailed(String),
-    #[error("工作区检查点操作超时：{0}")]
+    #[error("Workspace checkpoint operation timed out: {0}")]
     Timeout(String),
 }
 
@@ -503,16 +543,18 @@ impl CheckpointError {
         }
     }
 
-    /// Returns a controlled static summary dropping dynamic paths and subprocess diagnostics.
+    /// Returns a controlled static English summary dropping dynamic paths and subprocess diagnostics.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::NotFound => "找不到对应的工作区检查点记录",
-            Self::Unavailable => "该轮次的工作区检查点不可用",
-            Self::SelectionEmpty => "未选择任何需要恢复的文件",
-            Self::ConflictConfirmationRequired => "所选文件包含外部修改，需要显式确认覆盖",
-            Self::RestoreBlocked => "当前执行根目录忙碌或受阻，暂不可恢复检查点",
-            Self::RestoreFailed(_) => "工作区检查点恢复失败",
-            Self::Timeout(_) => "工作区检查点操作超时",
+            Self::NotFound => "Workspace checkpoint record not found",
+            Self::Unavailable => "Workspace checkpoint for this turn is unavailable",
+            Self::SelectionEmpty => "No files were selected for checkpoint restore",
+            Self::ConflictConfirmationRequired => {
+                "Selected files have external modifications and require overwrite confirmation"
+            }
+            Self::RestoreBlocked => "Checkpoint restore is blocked by active work",
+            Self::RestoreFailed(_) => "Workspace checkpoint restore failed",
+            Self::Timeout(_) => "Workspace checkpoint operation timed out",
         }
     }
 }
@@ -575,25 +617,25 @@ impl PullRequestError {
 /// Failure variants owned by workspace extension discovery, trust grants, and external MCP control plane.
 #[derive(Debug, thiserror::Error)]
 pub enum ExtensionsError {
-    #[error("用户级外部 MCP 配置数量已达上限（最多 64 个）")]
+    #[error("User external MCP configuration limit reached (max 64)")]
     ExternalMcpLimitReached,
-    #[error("找不到指定的外部 MCP 服务：{0}")]
+    #[error("External MCP server not found: {0}")]
     NotFound(String),
-    #[error("外部 MCP 或扩展配置无效：{0}")]
+    #[error("External MCP or extension configuration is invalid: {0}")]
     InvalidConfig(String),
-    #[error("该工作区扩展尚未授权，无法连接或探活")]
+    #[error("Workspace extension is not trusted and cannot connect or probe")]
     Untrusted,
-    #[error("该外部 MCP 服务当前已禁用，请先启用后再试")]
+    #[error("External MCP server is disabled; enable it before retrying")]
     Disabled,
-    #[error("外部 MCP 探活失败：{0}")]
+    #[error("External MCP probe failed: {0}")]
     ProbeFailed(String),
-    #[error("外部 MCP 探活超时")]
+    #[error("External MCP probe timed out")]
     ProbeTimeout,
-    #[error("当前工作区扩展授权记录已达上限（最多 256 条）")]
+    #[error("Workspace extension trust grant limit reached (max 256)")]
     TrustLimitReached,
-    #[error("工作区扩展授权存储校验失败，已按 Fail-Closed 拒绝放行")]
+    #[error("Workspace extension trust store verification failed (fail-closed)")]
     TrustStoreCorrupt,
-    #[error("外部 MCP 控制面尚未就绪")]
+    #[error("External MCP control plane is not ready")]
     NotReady,
 }
 
@@ -614,19 +656,19 @@ impl ExtensionsError {
         }
     }
 
-    /// Returns a controlled static summary dropping dynamic identifiers, paths, and raw stderr.
+    /// Returns a controlled static English summary dropping dynamic identifiers, paths, and raw stderr.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::ExternalMcpLimitReached => "用户级外部 MCP 配置数量已达上限",
-            Self::NotFound(_) => "找不到指定的外部 MCP 服务",
-            Self::InvalidConfig(_) => "外部 MCP 或扩展配置无效",
-            Self::Untrusted => "该工作区扩展尚未授权",
-            Self::Disabled => "该外部 MCP 服务当前已禁用",
-            Self::ProbeFailed(_) => "外部 MCP 探活失败",
-            Self::ProbeTimeout => "外部 MCP 探活超时",
-            Self::TrustLimitReached => "当前工作区扩展授权记录已达上限",
-            Self::TrustStoreCorrupt => "工作区扩展授权存储校验失败，已拒绝放行",
-            Self::NotReady => "外部 MCP 控制面尚未就绪",
+            Self::ExternalMcpLimitReached => "External MCP configuration limit reached",
+            Self::NotFound(_) => "External MCP server not found",
+            Self::InvalidConfig(_) => "External MCP or extension configuration is invalid",
+            Self::Untrusted => "Workspace extension is not trusted",
+            Self::Disabled => "External MCP server is disabled",
+            Self::ProbeFailed(_) => "External MCP probe failed",
+            Self::ProbeTimeout => "External MCP probe timed out",
+            Self::TrustLimitReached => "Workspace extension trust grant limit reached",
+            Self::TrustStoreCorrupt => "Workspace extension trust store verification failed",
+            Self::NotReady => "External MCP control plane is not ready",
         }
     }
 }

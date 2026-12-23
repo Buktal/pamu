@@ -86,10 +86,7 @@ struct BoundedTrace {
 impl fmt::Write for BoundedTrace {
     /// Stops display formatting when the remaining byte budget cannot hold the next text fragment.
     fn write_str(&mut self, value: &str) -> fmt::Result {
-        let mut end = value.len().min(MAX_TRACE_BYTES - self.text.len());
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = value.floor_char_boundary(value.len().min(MAX_TRACE_BYTES - self.text.len()));
         self.text.push_str(&value[..end]);
         if end < value.len() {
             self.truncated = true;

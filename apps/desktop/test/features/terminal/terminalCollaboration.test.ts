@@ -18,6 +18,7 @@ import type { IBufferCell, IBufferLine } from "@xterm/xterm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { installTestTransports } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -28,7 +29,6 @@ import {
   openTerminalWebLink,
   readTerminalSearchDecorations,
   TerminalDrawer,
-  type TerminalStoreTransport,
 } from "@/features/terminal";
 import {
   activateTerminalWorkspacePathLink,
@@ -385,29 +385,47 @@ describe("terminal collaboration enhancements", () => {
   test("createTerminalPathValidator caches physical Rust checks with bounded LRU cap and routes clicks to preview or external IDE", async () => {
     const root = makeRoot();
     let ipcCalls = 0;
-    const validator = createTerminalPathValidator(
-      async ({ relativePaths }) => {
-        ipcCalls += 1;
-        return relativePaths.map(
-          (relativePath): WorkspaceReferenceValidation => ({
-            relativePath,
-            valid:
-              relativePath.startsWith("src/") || relativePath === "dir/sub",
-            kind:
-              relativePath === "dir/sub"
-                ? "directory"
-                : relativePath.startsWith("src/")
-                  ? "file"
-                  : null,
-            issue:
-              relativePath.startsWith("src/") || relativePath === "dir/sub"
-                ? null
-                : "missing",
-          }),
-        );
+    const openedExternalCalls: Array<{ relativePath: string; line?: number }> =
+      [];
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async ({ references }) => {
+          ipcCalls += 1;
+          return references.map(
+            ({ relativePath }): WorkspaceReferenceValidation => ({
+              relativePath,
+              valid:
+                relativePath.startsWith("src/") || relativePath === "dir/sub",
+              kind:
+                relativePath === "dir/sub"
+                  ? "directory"
+                  : relativePath.startsWith("src/")
+                    ? "file"
+                    : null,
+              issue:
+                relativePath.startsWith("src/") || relativePath === "dir/sub"
+                  ? null
+                  : "missing",
+            }),
+          );
+        },
       },
-      { maxEntries: 4, ttlMs: 15_000 },
-    );
+      shell: {
+        openInExternalEditor: async (params) => {
+          if ("relativePath" in params && params.relativePath) {
+            openedExternalCalls.push({
+              relativePath: params.relativePath,
+              line: params.line ?? undefined,
+            });
+          }
+          throw new Error("editor not configured");
+        },
+      },
+    });
+    const validator = createTerminalPathValidator({
+      maxEntries: 4,
+      ttlMs: 15_000,
+    });
 
     const first = await validator.verifyBatch(root, [
       "src/a.rs",
@@ -455,8 +473,6 @@ describe("terminal collaboration enhancements", () => {
     });
 
     // Alt+Click routes to preferred external editor and propagates errors to toast handler.
-    const openedExternalCalls: Array<{ relativePath: string; line?: number }> =
-      [];
     let capturedErr: unknown = null;
     activateTerminalWorkspacePathLink(
       {
@@ -464,17 +480,8 @@ describe("terminal collaboration enhancements", () => {
         link: { relativePath: "src/a.rs", line: 99 },
         preferExternalEditor: true,
       },
-      {
-        openExternal: async (params) => {
-          openedExternalCalls.push({
-            relativePath: params.relativePath,
-            line: params.line,
-          });
-          throw new Error("editor not configured");
-        },
-        onExternalError: (err) => {
-          capturedErr = err;
-        },
+      (err) => {
+        capturedErr = err;
       },
     );
     await Promise.resolve();
@@ -514,20 +521,20 @@ describe("terminal collaboration enhancements", () => {
     expect(
       quoteTerminalSelectionToComposer("cargo test failed", "pamu"),
     ).toEqual({ status: "no_composer" });
-    expect(
-      useWorkbenchSyncStore.getState().pendingComposerTextInsert,
-    ).toBeNull();
+    expect(useDraftStore.getState().pendingComposerInserts).toHaveLength(0);
 
-    // Publishes normalized quote onto `useWorkbenchSyncStore` when an editable composer is mounted.
+    // Publishes normalized quote onto the unified `useDraftStore` insert queue when an editable composer is mounted.
     const detach = useDraftStore.getState().attachComposerReferenceTarget();
     try {
       const res = quoteTerminalSelectionToComposer("cargo test failed", "pamu");
       expect(res).toEqual({ status: "inserted", truncated: false });
-      const pending =
-        useWorkbenchSyncStore.getState().pendingComposerTextInsert;
-      expect(pending?.source).toBe("terminal");
-      expect(pending?.text).toContain("```terminal (pamu)");
-      expect(pending?.text).toContain("cargo test failed");
+      const pending = useDraftStore.getState().pendingComposerInserts[0];
+      expect(pending?.kind).toBe("text");
+      if (pending?.kind === "text") {
+        expect(pending.source).toBe("terminal");
+        expect(pending.text).toContain("```terminal (pamu)");
+        expect(pending.text).toContain("cargo test failed");
+      }
     } finally {
       detach();
     }
@@ -537,50 +544,52 @@ describe("terminal collaboration enhancements", () => {
     const root = makeRoot();
     let seq = 0;
     const sessions = new Map<string, TerminalSessionInfo>();
-    const transport: TerminalStoreTransport = {
-      createTerminal: async (input) => {
-        const activeInRoot = [...sessions.values()].filter(
-          (s) => s.status === "running" || s.status === "starting",
-        ).length;
-        if (activeInRoot >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
-          throw new CommandFailure({
-            code: "terminal_execution_root_limit_reached",
-            message: "Execution root terminal cap reached",
-          });
-        }
-        seq += 1;
-        const created = makeSession(
-          `t-${seq}`,
-          input.label ?? `pamu ${seq}`,
-          root,
-        );
-        sessions.set(created.terminalId, created);
-        return created;
+    installTestTransports({
+      agent: {
+        createTerminal: async (input) => {
+          const activeInRoot = [...sessions.values()].filter(
+            (s) => s.status === "running" || s.status === "starting",
+          ).length;
+          if (activeInRoot >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
+            throw new CommandFailure({
+              code: "terminal_execution_root_limit_reached",
+              message: "Execution root terminal cap reached",
+            });
+          }
+          seq += 1;
+          const created = makeSession(
+            `t-${seq}`,
+            input.label ?? `pamu ${seq}`,
+            root,
+          );
+          sessions.set(created.terminalId, created);
+          return created;
+        },
+        listTerminals: async () => [...sessions.values()],
+        stopTerminal: async (id) => {
+          const cur = sessions.get(id);
+          if (!cur) throw new Error(`missing session ${id}`);
+          const next: TerminalSessionInfo = {
+            ...cur,
+            status: "exited",
+            exitCode: 0,
+          };
+          sessions.set(id, next);
+          return next;
+        },
+        restartTerminal: async (id) => {
+          const cur = sessions.get(id);
+          if (!cur) throw new Error(`missing session ${id}`);
+          return cur;
+        },
+        clearTerminal: async () => {},
+        closeTerminal: async (id) => {
+          sessions.delete(id);
+        },
       },
-      listTerminals: async () => [...sessions.values()],
-      stopTerminal: async (id) => {
-        const cur = sessions.get(id);
-        if (!cur) throw new Error(`missing session ${id}`);
-        const next: TerminalSessionInfo = {
-          ...cur,
-          status: "exited",
-          exitCode: 0,
-        };
-        sessions.set(id, next);
-        return next;
-      },
-      restartTerminal: async (id) => {
-        const cur = sessions.get(id);
-        if (!cur) throw new Error(`missing session ${id}`);
-        return cur;
-      },
-      clearTerminal: async () => {},
-      closeTerminal: async (id) => {
-        sessions.delete(id);
-      },
-    };
+    });
 
-    const store = createTerminalStore(transport);
+    const store = createTerminalStore();
     const t1 = await store.getState().createTab(root);
     expect(t1?.terminalId).toBe("t-1");
 
@@ -617,7 +626,7 @@ describe("terminal collaboration enhancements", () => {
 
     // Renders split drawer in zh-CN verifying split panes, headers, toolbar controls, and execution-root limit copy.
     await i18n.changeLanguage("zh-CN");
-    const renderStore = createTerminalStore(undefined, {
+    const renderStore = createTerminalStore({
       drawerOpen: true,
       byRoot: store.getState().byRoot,
     });

@@ -14,9 +14,9 @@ use crate::{
     CompactionTrigger, ContextUsage, ExternalSessionLockStatus, ForkNativeSessionRequest,
     Interaction, InteractionOption, InteractionRequest, NativeSessionListRequest,
     NativeSessionOpError, ProviderAdapter, ProviderCapabilities, ProviderCommand,
-    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-    ProviderStatus, SessionContext, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate,
-    SubagentOrigin, SubagentStatus,
+    ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+    ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, SubagentItemDelta,
+    SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus, TurnUsageReport,
 };
 
 /// Minimal adapter exercising all default inactive session operation trait methods.
@@ -34,13 +34,16 @@ impl ProviderAdapter for MinimalAdapter {
     }
 
     /// Returns an unavailable status without touching external processes.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async { ProviderStatus::unavailable("stub") })
     }
 
     /// Rejects live session connections in this minimal test double.
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
-        Box::pin(async { Err("stub".into()) })
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+        Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
     }
 }
 
@@ -99,9 +102,20 @@ fn subagent_status_round_trips_and_classifies_lifecycle() {
 #[test]
 fn provider_adapter_inactive_session_ports_have_honest_defaults() {
     let adapter = MinimalAdapter;
-    let settings = ProviderSettings::new("minimal");
+    let launch = ResolvedProviderLaunch::new("minimal");
 
-    assert_eq!(adapter.continuation_identity(&settings), None);
+    assert_eq!(adapter.continuation_identity(&launch), None);
+    let mut bad_url = ProviderLaunchSpec::new("minimal");
+    bad_url.server_url = Some("https://example.com".into());
+    assert_eq!(
+        adapter.normalize_settings(bad_url),
+        Err(ProviderError::UnsupportedServerUrl)
+    );
+    let auth_res = poll_ready(adapter.authenticate("oauth".into(), launch.clone()));
+    assert!(matches!(
+        auth_res,
+        Err(ProviderError::UnsupportedAuthMethod(_))
+    ));
 
     let list_res = poll_ready(adapter.list_native_sessions(
         NativeSessionListRequest {
@@ -109,12 +123,12 @@ fn provider_adapter_inactive_session_ports_have_honest_defaults() {
             limit: 100,
             cursor: None,
         },
-        settings.clone(),
+        launch.clone(),
     ));
     assert!(matches!(list_res, Err(NativeSessionOpError::Unsupported)));
 
     let history_res =
-        poll_ready(adapter.read_native_session_history("sess-1".into(), None, settings.clone()));
+        poll_ready(adapter.read_native_session_history("sess-1".into(), None, launch.clone()));
     assert!(matches!(
         history_res,
         Err(NativeSessionOpError::Unsupported)
@@ -129,13 +143,48 @@ fn provider_adapter_inactive_session_ports_have_honest_defaults() {
             up_to_native_ref: None,
             title: None,
         },
-        settings.clone(),
+        launch.clone(),
     ));
     assert!(matches!(fork_res, Err(NativeSessionOpError::Unsupported)));
 
     let lock_res =
-        poll_ready(adapter.check_native_session_external_lock("sess-1".into(), None, settings));
+        poll_ready(adapter.check_native_session_external_lock("sess-1".into(), None, launch));
     assert_eq!(lock_res.unwrap(), ExternalSessionLockStatus::Free);
+}
+
+/// Verifies `TurnUsageReport::accumulate` saturates token counters, preserves latest model ID,
+/// adds reported costs, and saturates duration across multi-step reports.
+#[test]
+fn turn_usage_report_accumulate_merges_steps_cleanly() {
+    let mut total = TurnUsageReport::default();
+    total.accumulate(TurnUsageReport {
+        input_tokens: 100,
+        output_tokens: 40,
+        cache_read_tokens: 20,
+        cache_write_tokens: 10,
+        reasoning_tokens: 5,
+        model_id: Some("model-a".into()),
+        provider_reported_cost_usd: Some(0.01),
+        duration_ms: Some(120),
+    });
+    total.accumulate(TurnUsageReport {
+        input_tokens: 50,
+        output_tokens: 60,
+        cache_read_tokens: 0,
+        cache_write_tokens: 15,
+        reasoning_tokens: 10,
+        model_id: None,
+        provider_reported_cost_usd: Some(0.02),
+        duration_ms: Some(80),
+    });
+    assert_eq!(total.input_tokens, 150);
+    assert_eq!(total.output_tokens, 100);
+    assert_eq!(total.cache_read_tokens, 20);
+    assert_eq!(total.cache_write_tokens, 25);
+    assert_eq!(total.reasoning_tokens, 15);
+    assert_eq!(total.model_id.as_deref(), Some("model-a"));
+    assert!((total.provider_reported_cost_usd.unwrap() - 0.03).abs() < 1e-9);
+    assert_eq!(total.duration_ms, Some(200));
 }
 
 /// Verifies `ProviderCommand`, `ProviderEvent`, and `InteractionRequest.subagent_origin` shapes.
@@ -275,101 +324,168 @@ fn question_validation_and_canonical_root_containment_hold() {
     assert!(!text_only_q.accepts_answer(Some(&QuestionAnswer::Choices {
         option_ids: Vec::new(),
     })));
-
-    #[cfg(windows)]
-    {
-        use crate::util::is_within_canonical_root;
-        use std::path::Path;
-        assert!(is_within_canonical_root(
-            Path::new(r"\\?\C:\Data"),
-            Path::new(r"C:/data/sub/file.db"),
-        ));
-        assert!(!is_within_canonical_root(
-            Path::new(r"C:\Data"),
-            Path::new(r"C:\Data2\file.db"),
-        ));
-    }
 }
 
-/// Verifies `read_bounded_regular_file`, `is_symlink_or_reparse_point`, and config length bounds.
+/// Verifies config length bounds enforce exact limits across external MCP and provider instances.
 #[test]
-fn shared_file_helpers_and_config_length_bounds_enforce_exact_limits() {
+fn config_length_bounds_enforce_exact_limits() {
     use crate::{
-        ClaudeInstanceConfig, ExternalMcpAuthConfig, ExternalMcpServerConfig,
-        ExternalMcpTransportConfig, MAX_CONFIG_PATH_LEN, MAX_EXTERNAL_MCP_NAME_CHARS,
-        MAX_EXTERNAL_MCP_URL_LEN, ProviderDriverConfig, default_builtin_instances,
-        util::{BoundedFileReadError, is_symlink_or_reparse_point, read_bounded_regular_file},
-        validate_external_mcp_config, validate_provider_instance_config,
+        ClaudeInstanceConfig, ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig,
+        ExternalMcpServerConfig, ExternalMcpTransportConfig, MAX_CONFIG_PATH_LEN,
+        MAX_EXTERNAL_MCP_NAME_CHARS, MAX_EXTERNAL_MCP_URL_LEN, ProviderConfig,
+        default_builtin_instances, validate_external_mcp_config, validate_provider_instance_config,
     };
-
-    let dir = std::env::temp_dir().join(format!("pamu-provider-api-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let exact_file = dir.join("exact.bin");
-    let over_file = dir.join("over.bin");
-    std::fs::write(&exact_file, vec![b'a'; 32]).unwrap();
-    std::fs::write(&over_file, vec![b'b'; 33]).unwrap();
-
-    assert_eq!(
-        read_bounded_regular_file(&exact_file, 32).unwrap().len(),
-        32
-    );
-    assert!(matches!(
-        read_bounded_regular_file(&over_file, 32),
-        Err(BoundedFileReadError::TooLarge)
-    ));
-    // Windows rejects `File::open` on directories with `PermissionDenied`; Unix opens and fails `is_file()`.
-    #[cfg(windows)]
-    assert!(matches!(
-        read_bounded_regular_file(&dir, 32),
-        Err(BoundedFileReadError::NotRegularFile | BoundedFileReadError::Io(_))
-    ));
-    #[cfg(not(windows))]
-    assert!(matches!(
-        read_bounded_regular_file(&dir, 32),
-        Err(BoundedFileReadError::NotRegularFile)
-    ));
-    assert!(!is_symlink_or_reparse_point(
-        &std::fs::symlink_metadata(&exact_file).unwrap()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
 
     let mcp_ok = ExternalMcpServerConfig {
         id: "srv-1".into(),
         name: "x".repeat(MAX_EXTERNAL_MCP_NAME_CHARS),
         enabled: true,
-        transport: ExternalMcpTransportConfig::StreamableHttp {
+        transport: ExternalMcpTransportConfig::StreamableHttp(ExternalMcpRemoteTransportConfig {
             url: format!(
                 "https://example.com/{}",
                 "a".repeat(MAX_EXTERNAL_MCP_URL_LEN - "https://example.com/".len())
             ),
             headers: Vec::new(),
             auth: ExternalMcpAuthConfig::None,
-        },
+        }),
     };
     assert!(validate_external_mcp_config(&mcp_ok).is_ok());
     let mut mcp_bad_name = mcp_ok.clone();
     mcp_bad_name.name.push('y');
     assert!(validate_external_mcp_config(&mcp_bad_name).is_err());
     let mut mcp_bad_url = mcp_ok;
-    if let ExternalMcpTransportConfig::StreamableHttp { ref mut url, .. } = mcp_bad_url.transport {
-        url.push('z');
+    if let ExternalMcpTransportConfig::StreamableHttp(ref mut remote) = mcp_bad_url.transport {
+        remote.url.push('z');
     }
     assert!(validate_external_mcp_config(&mcp_bad_url).is_err());
 
     let mut instance = default_builtin_instances()
         .into_values()
-        .find(|i| matches!(i.config, ProviderDriverConfig::Claude(_)))
+        .find(|i| matches!(i.config, ProviderConfig::Claude(_)))
         .unwrap();
-    instance.config = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    instance.config = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: Some("p".repeat(MAX_CONFIG_PATH_LEN)),
         home_path: None,
         custom_models: Vec::new(),
     });
     assert!(validate_provider_instance_config(&instance).is_ok());
-    instance.config = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    instance.config = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: Some("p".repeat(MAX_CONFIG_PATH_LEN + 1)),
         home_path: None,
         custom_models: Vec::new(),
     });
     assert!(validate_provider_instance_config(&instance).is_err());
+}
+
+/// Verifies representative native tools map consistently into the seven `ToolKind` categories.
+#[test]
+fn classifies_all_seven_tool_kinds_consistently() {
+    use crate::{ToolKind, classify_tool_kind, classify_tool_kind_with_hint};
+
+    for name in [
+        "Bash",
+        "shell",
+        "execute_command",
+        "commandExecution",
+        "terminal",
+        "run_command",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::Command,
+            "failed on {name}"
+        );
+    }
+    for name in ["Read", "View", "NotebookRead", "file_read", "read_file"] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::FileRead,
+            "failed on {name}"
+        );
+    }
+    for name in [
+        "Edit",
+        "Write",
+        "MultiEdit",
+        "NotebookEdit",
+        "fileChange",
+        "apply_patch",
+        "write_file",
+        "edit_file",
+        "delete",
+        "move",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::FileChange,
+            "failed on {name}"
+        );
+    }
+    for name in [
+        "Grep",
+        "Glob",
+        "LS",
+        "Find",
+        "Ripgrep",
+        "search",
+        "find_files",
+        "list_dir",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::Search,
+            "failed on {name}"
+        );
+    }
+    for name in [
+        "WebSearch",
+        "WebFetch",
+        "webSearch",
+        "fetch",
+        "fetch_url",
+        "search_web",
+    ] {
+        assert_eq!(classify_tool_kind(name), ToolKind::Web, "failed on {name}");
+    }
+    for name in [
+        "mcp__github__search_code",
+        "mcp_t3_read",
+        "mcpToolCall",
+        "call_mcp_tool",
+    ] {
+        assert_eq!(classify_tool_kind(name), ToolKind::Mcp, "failed on {name}");
+    }
+    for name in [
+        "Agent",
+        "Task",
+        "TodoWrite",
+        "Skill",
+        "think",
+        "switch_mode",
+        "unknown_tool",
+        "",
+    ] {
+        assert_eq!(
+            classify_tool_kind(name),
+            ToolKind::Other,
+            "failed on {name}"
+        );
+    }
+
+    assert_eq!(
+        classify_tool_kind_with_hint(Some("mcp__linear__list_issues"), Some("execute")),
+        ToolKind::Mcp
+    );
+    assert_eq!(
+        classify_tool_kind_with_hint(Some("custom_tool"), Some("execute")),
+        ToolKind::Command
+    );
+    assert_eq!(
+        classify_tool_kind_with_hint(Some("read_file"), Some("other")),
+        ToolKind::FileRead
+    );
+    assert_eq!(
+        classify_tool_kind_with_hint(None, Some("fetch")),
+        ToolKind::Web
+    );
 }

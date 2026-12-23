@@ -16,15 +16,13 @@ import {
 } from "@/agent/marketplace";
 import { isDesktopHost } from "@/agent/shell";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { useSettingsStore } from "@/state";
+import { MARKETPLACE_CATALOG_QUERY_KEY, useSettingsStore } from "@/state";
 import {
   buildMarketplaceInstanceInput,
   resolveConfiguredInstanceIds,
 } from "./marketplaceModel";
 
-export const MARKETPLACE_CATALOG_QUERY_KEY = [
-  "agent-marketplace-catalog",
-] as const;
+export { MARKETPLACE_CATALOG_QUERY_KEY };
 
 // Keeps catalog data warm across tab switches; explicit Check Updates forces a fresh host refresh.
 const MARKETPLACE_STALE_MS = 60_000;

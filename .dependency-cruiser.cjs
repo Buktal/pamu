@@ -1,6 +1,6 @@
 /**
- * Frontend module architecture and dependency boundary rules enforced via dependency-cruiser.
- * Runs in `moon ci` and `pre-push` with content caching enabled (never in `pre-commit`).
+ * Frontend module architecture and dependency seam rules enforced via dependency-cruiser.
+ * Runs via `mise run depcruise` in CI and `pre-push` with content caching enabled (never in `pre-commit`).
  */
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -21,12 +21,25 @@ module.exports = {
       name: "ui-lib-state-no-business-layer",
       severity: "error",
       comment:
-        "Shared ui/lib and ui/state layers must not reverse-import features, components, i18n, or App.tsx.",
+        "Shared ui/lib and ui/state modules must not reverse-import features, components, i18n, or App.tsx.",
       from: {
         path: "^apps/desktop/ui/(?:lib|state)/",
       },
       to: {
         path: "^apps/desktop/ui/(?:features|components|i18n)/|^apps/desktop/ui/App\\.tsx$",
+      },
+    },
+    {
+      name: "ui-components-agent-no-features-or-app",
+      severity: "error",
+      comment:
+        "Shared ui/components and ui/agent modules must not reverse-import ui/features or App.tsx.",
+      from: {
+        path: "^apps/desktop/ui/(?:components|agent)/",
+        pathNot: "^apps/desktop/ui/components/ui/",
+      },
+      to: {
+        path: "^apps/desktop/ui/features/|^apps/desktop/ui/App\\.tsx$",
       },
     },
     {

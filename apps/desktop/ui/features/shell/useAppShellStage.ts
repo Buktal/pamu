@@ -22,14 +22,15 @@ import {
 } from "@/features/workspace";
 import { useWorkspaceGitSync } from "@/features/workspace/git";
 import { useWorkspaceFileExternalSync } from "@/features/workspace/pane";
-import { deriveExecutionRootContext } from "@/lib/executionRoot";
+import {
+  deriveExecutionRootContext,
+  normalizeExecutionRootPathKey,
+} from "@/lib/executionRoot";
 import {
   computeShellPaneVisibility,
-  type ShellView,
   useLayoutStore,
   useNavigationStore,
   useSettingsStore,
-  useThreadNavigationStore,
 } from "@/state";
 import { useShellRuntime } from "./lifecycle";
 import { useNarrowViewportAutoCollapse } from "./useNarrowViewportAutoCollapse";
@@ -58,7 +59,8 @@ function resolveStageWorkspaces(
     ? (workspaces.find(
         (ws) =>
           ws.id === activeThread.workspaceId ||
-          ws.path === activeThread.workspace,
+          normalizeExecutionRootPathKey(ws.path) ===
+            normalizeExecutionRootPathKey(activeThread.workspace),
       ) ?? null)
     : null;
   const activeSidePaneWorkspace: Workspace | null =
@@ -127,39 +129,7 @@ function useShellOnboardingState(
   };
 }
 
-// Synchronizes the single active runtime thread projection with the currently visible stage.
-function useProjectedStageThread(
-  activeView: ShellView,
-  showOnboarding: boolean,
-  activeThread: Thread | null,
-) {
-  const stageForceClear = activeView !== "home" || showOnboarding;
-  const activeThreadId = activeThread ? activeThread.id : null;
-  const subscribedThreadId = !stageForceClear ? activeThreadId : null;
-
-  useEffect(() => {
-    useThreadNavigationStore
-      .getState()
-      .syncStageThread(subscribedThreadId, { forceClear: stageForceClear });
-  }, [stageForceClear, subscribedThreadId]);
-
-  // Prunes stale subagent tabs only when the active thread itself changes, preserving tabs across Settings visits.
-  useEffect(() => {
-    useLayoutStore.getState().pruneSubagentTabsForThread(activeThreadId);
-  }, [activeThreadId]);
-
-  const activeThreadProjection = useThreadProjection(subscribedThreadId);
-  const projectedActiveThread =
-    activeThreadProjection?.snapshot?.thread ?? activeThread;
-
-  return {
-    subscribedThreadId,
-    activeThreadProjection,
-    projectedActiveThread,
-  };
-}
-
-// Resolves active workspace, pane visibility, runtime subscriptions, and thread projection for `App`.
+// Resolves active workspace, pane visibility, runtime subscriptions, and SessionStage projection for `App`.
 export function useAppShellStage() {
   const hydrated = useSettingsStore((state) => state.hydrated);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
@@ -170,15 +140,12 @@ export function useAppShellStage() {
   const activeWorkspaceId = useNavigationStore(
     (state) => state.activeWorkspaceId,
   );
+  const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
   const terminalDrawerOpen = useTerminalStore((state) => state.drawerOpen);
-  const threadSearchOpen = useThreadNavigationStore(
-    (state) => state.searchOpen,
-  );
-  const toggleThreadSearch = useThreadNavigationStore(
-    (state) => state.toggleSearch,
-  );
+  const threadSearchOpen = useNavigationStore((state) => state.searchOpen);
+  const toggleThreadSearch = useNavigationStore((state) => state.toggleSearch);
 
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
@@ -209,21 +176,30 @@ export function useAppShellStage() {
       terminalDrawerOpen,
     });
 
-  const projection = useProjectedStageThread(
-    activeView,
-    showOnboarding,
-    activeThread,
-  );
+  // Prunes stale subagent tabs only when the active thread itself changes, preserving tabs across Settings visits.
+  useEffect(() => {
+    useLayoutStore.getState().pruneSubagentTabsForThread(activeThreadId);
+  }, [activeThreadId]);
+
+  const stageThreadId =
+    activeView === "home" && !showOnboarding ? activeThreadId : null;
+  const activeThreadProjection = useThreadProjection(stageThreadId);
+  const projectedActiveThread =
+    activeThreadProjection?.snapshot?.thread ?? activeThread;
   const { activeThreadWorkspace, activeSidePaneWorkspace } =
-    resolveStageWorkspaces(workspaces, activeThread, activeWorkspaceId);
+    resolveStageWorkspaces(
+      workspaces,
+      projectedActiveThread,
+      activeWorkspaceId,
+    );
 
   const activeExecutionRoot = useMemo(
     () =>
       deriveExecutionRootContext({
         workspace: activeSidePaneWorkspace,
-        thread: projection.projectedActiveThread,
+        thread: projectedActiveThread,
       }),
-    [activeSidePaneWorkspace, projection.projectedActiveThread],
+    [activeSidePaneWorkspace, projectedActiveThread],
   );
   const handleToggleTerminal = useStageTerminalToggle(
     activeExecutionRoot,
@@ -249,7 +225,10 @@ export function useAppShellStage() {
     canShowSidePane,
     showRightSidePane,
     showTerminalDrawer,
+    stageThreadId,
     activeThread,
+    activeThreadProjection,
+    projectedActiveThread,
     activeThreadWorkspace,
     activeSidePaneWorkspace,
     activeExecutionRoot,
@@ -257,6 +236,5 @@ export function useAppShellStage() {
     threadSearchOpen,
     toggleThreadSearch,
     handleToggleTerminal,
-    ...projection,
   };
 }

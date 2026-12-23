@@ -1,0 +1,43 @@
+id: rust-no-inline-cfg-test-in-module-entry
+language: rust
+severity: error
+message: "In mod.rs/lib.rs, only exact #[cfg(test)] guarding an out-of-line `mod <name>;` declaration is allowed (never inline `mod tests { ... }`, cfg_attr, cfg!, inner attrs, or test helpers)."
+files:
+  - "core/*/src/**/mod.rs"
+  - "core/*/src/lib.rs"
+  - "core/*/*/src/**/mod.rs"
+  - "core/*/*/src/lib.rs"
+  - "apps/desktop/src-tauri/src/**/mod.rs"
+  - "apps/desktop/src-tauri/src/lib.rs"
+  - "xtask/src/**/mod.rs"
+  - "xtask/src/lib.rs"
+rule:
+  any:
+    - kind: inner_attribute_item
+      regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+    - kind: macro_invocation
+      all:
+        - has:
+            field: macro
+            regex: "^cfg$"
+        - has:
+            kind: token_tree
+            regex: "\\btest\\b"
+    - all:
+        - kind: attribute_item
+        - regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
+        - not:
+            all:
+              - regex: "^#\\s*\\[\\s*cfg\\s*\\(\\s*test\\s*\\)\\s*\\]$"
+              - precedes:
+                  stopBy:
+                    not:
+                      any:
+                        - kind: attribute_item
+                        - kind: line_comment
+                        - kind: block_comment
+                  kind: mod_item
+                  not:
+                    has:
+                      field: body
+                      kind: declaration_list

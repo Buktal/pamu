@@ -39,6 +39,7 @@ import {
   ForkDestinationMenu,
   type ThreadForkContext,
 } from "@/features/threads/fork";
+import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import { extractAssistantTurnMarkdown } from "@/features/threads/submission/followupQueueStore";
 import { interruptedReasonKey } from "@/features/threads/submission/recoveryModel";
 import {
@@ -111,16 +112,57 @@ function formatLiveElapsed(startedAt: number | string): string {
   return `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
+// Runs a 1-second elapsed-time ticker that pauses while the document is hidden and resyncs immediately on return.
+export function startLiveElapsedTicker(
+  startedAt: number | string,
+  onLabel: (label: string) => void,
+): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const sync = () => onLabel(formatLiveElapsed(startedAt));
+
+  const stopTimer = () => {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  const startTimer = () => {
+    if (timer !== null) return;
+    timer = setInterval(sync, 1_000);
+  };
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.hidden) {
+      stopTimer();
+      return;
+    }
+    sync();
+    startTimer();
+  };
+
+  sync();
+  if (typeof document === "undefined" || !document.hidden) {
+    startTimer();
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+
+  return () => {
+    stopTimer();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
+  };
+}
+
 // Live 1-second ticking elapsed counter shown alongside the active turn shimmer indicator.
 function LiveElapsedCounter({ startedAt }: { startedAt: number | string }) {
   const [label, setLabel] = useState(() => formatLiveElapsed(startedAt));
 
   useEffect(() => {
-    setLabel(formatLiveElapsed(startedAt));
-    const timer = window.setInterval(() => {
-      setLabel(formatLiveElapsed(startedAt));
-    }, 1_000);
-    return () => window.clearInterval(timer);
+    return startLiveElapsedTicker(startedAt, setLabel);
   }, [startedAt]);
 
   return (
@@ -187,7 +229,7 @@ interface UserMessageRowProps {
   searchQuery?: string;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
-  onEditAndResend?: (prompt: string) => void;
+  onEditAndResend?: (source: EditAndResendSource) => void;
 }
 
 // Finds inline case-insensitive highlight ranges inside a workspace reference label for Mod+F parity.
@@ -363,15 +405,19 @@ export function UserMessageRow({
           )}
         </div>
       </div>
-      {text.trim().length > 0 && (
+      {(text.trim().length > 0 ||
+        (references?.length ?? 0) > 0 ||
+        (Boolean(onEditAndResend) && attachments.length > 0)) && (
         <div
           data-testid="user-turn-hover-actions"
           className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
         >
-          <CopyMarkdownActionButton
-            text={text}
-            testId="copy-user-markdown-button"
-          />
+          {text.trim().length > 0 && (
+            <CopyMarkdownActionButton
+              text={text}
+              testId="copy-user-markdown-button"
+            />
+          )}
           {onEditAndResend && (
             <Tooltip>
               <TooltipTrigger
@@ -382,7 +428,13 @@ export function UserMessageRow({
                     size="icon-sm"
                     data-testid="edit-resend-user-turn-button"
                     aria-label={t("thread.editAndResendAction")}
-                    onClick={() => onEditAndResend(text)}
+                    onClick={() =>
+                      onEditAndResend({
+                        prompt: text,
+                        references: references ?? [],
+                        attachments,
+                      })
+                    }
                     className="text-muted-foreground hover:text-foreground"
                   />
                 }

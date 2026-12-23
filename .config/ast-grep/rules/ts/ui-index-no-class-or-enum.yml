@@ -1,23 +1,9 @@
-id: ui-index-no-class-or-enum-ts
-language: typescript
-severity: error
-message: "UI index.ts facades are assembly/export-only; class and enum declarations belong in sibling modules."
-files:
-  - "apps/desktop/ui/**/index.ts"
-ignores:
-  - "apps/desktop/ui/components/ui/**"
-rule:
-  any:
-    - kind: class_declaration
-    - kind: abstract_class_declaration
-    - kind: enum_declaration
----
-id: ui-index-no-class-or-enum-tsx
+id: ui-index-no-class-or-enum
 language: tsx
 severity: error
-message: "UI index.tsx facades are assembly/export-only; class and enum declarations belong in sibling modules."
+message: "UI index.ts(x) facades are assembly/export-only; class and enum declarations belong in sibling modules."
 files:
-  - "apps/desktop/ui/**/index.tsx"
+  - "apps/desktop/ui/**/index.{ts,tsx}"
 ignores:
   - "apps/desktop/ui/components/ui/**"
 rule:

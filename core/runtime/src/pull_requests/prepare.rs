@@ -4,7 +4,9 @@
 
 use uuid::Uuid;
 
-use crate::{PullRequestError, RuntimeError, workspace::ExecutionRoot};
+use crate::{
+    PullRequestError, RuntimeError, git_delivery::PullRequestForgeKind, workspace::ExecutionRoot,
+};
 
 use super::{
     cache::PullRequestCacheKey,
@@ -17,8 +19,8 @@ use super::{
         resolve_prepare_remote, unavailable_prepare,
     },
     types::{
-        PreparePullRequestRequest, PreparePullRequestResult, PullRequestForgeKind,
-        PullRequestLinkSource, PullRequestUnavailableReason,
+        PreparePullRequestRequest, PreparePullRequestResult, PullRequestLinkSource,
+        PullRequestUnavailableReason,
     },
 };
 

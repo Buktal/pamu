@@ -1,0 +1,17 @@
+id: design-no-press-shift
+valid:
+  - |
+    const View = () => <div className="hover:bg-accent active:bg-accent/80 translate-y-1" />;
+  - |
+    const doc = "Never use active:translate-y-0.5";
+invalid:
+  - |
+    const View = () => <div className="active:translate-y-0.5" />;
+  - |
+    const View = () => <div className={cn("dark:active:-translate-y-px")} />;
+  - |
+    const View = () => <div className="active:!-translate-y-0.5" />;
+  - |
+    const View = () => <div className="active:translate-y-0.5!" />;
+  - |
+    const View = ({ extra }: { extra: string }) => <div innerClassName={`active:translate-y-1 ${extra}`} />;

@@ -12,8 +12,8 @@ import type {
   ProviderStatus,
   ProviderUnavailableKind,
 } from "@pamu/contracts";
-import { normalizePathInput } from "@/agent/shell";
 import type { TranslationKey } from "@/i18n";
+import { normalizePathInput } from "@/state";
 
 export { normalizePathInput };
 

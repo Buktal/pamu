@@ -11,6 +11,7 @@ import {
   type DesktopUpdateState,
   UPDATER_STATE_EVENT,
 } from "@pamu/contracts";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   createEventChannel,
@@ -18,16 +19,18 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import {
-  applySettingsPatch,
   checkForUpdates,
-  DEFAULT_DESKTOP_SETTINGS,
   downloadUpdate,
   getDesktopSettings,
   getUpdateState,
   installUpdateAndRestart,
   subscribeUpdateState,
 } from "@/agent/shell";
-import { appToast, getToastSnapshot, useSettingsStore } from "@/state";
+import { appToast, useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();
@@ -56,6 +59,7 @@ describe("updater transport seam", () => {
       packagingKind: "appimage",
       checkedAt: null,
       downloadProgress: null,
+      messageCode: null,
       message: null,
       errorContext: null,
       errorId: null,
@@ -101,8 +105,6 @@ describe("updater transport seam", () => {
                 activeCheckpointRestores: [],
                 activeTerminals: [],
                 activeLocalGitWrites: [],
-                activeMcpToolCalls: [],
-                activeMcpServers: 0,
               },
             };
           }
@@ -179,10 +181,17 @@ describe("autoCheckUpdates setting persistence and rollback", () => {
     expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
     expect((await getDesktopSettings()).autoCheckUpdates).toBe(false);
 
-    shouldFailSave = true;
-    const failed = await useSettingsStore.getState().setAutoCheckUpdates(true);
-    expect(failed).toBe(false);
-    expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
-    expect(getToastSnapshot().latestError).toContain("disk full");
+    const toast = createToastCapture();
+    try {
+      shouldFailSave = true;
+      const failed = await useSettingsStore
+        .getState()
+        .setAutoCheckUpdates(true);
+      expect(failed).toBe(false);
+      expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
+      expect(toast.latestError()).toContain("disk full");
+    } finally {
+      toast.dispose();
+    }
   });
 });

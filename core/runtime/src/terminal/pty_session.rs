@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pamu_adapter_support::process::ManagedProcessGuard;
+use pamu_platform::process::ManagedProcessGuard;
 use portable_pty::Child;
 use uuid::Uuid;
 

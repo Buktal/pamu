@@ -13,8 +13,7 @@ use crate::{
     diagnostics::stage,
     host_contracts::{
         ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_MAX_BYTES,
-        AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryNpxDist,
-        AcpRegistryUvxDist,
+        AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist,
     },
 };
 
@@ -284,28 +283,29 @@ fn pick_preferred_distribution(
 }
 
 /// Parses and validates an `npx` distribution object into a package name, optional version, args, and env.
-fn parse_npx_distribution(raw: &Value) -> Option<AcpRegistryNpxDist> {
-    let obj = raw.as_object()?;
-    let spec = obj.get("package")?.as_str()?.trim();
-    let (package, version) = parse_npm_package_spec(spec)?;
-    let args = parse_literal_args(obj.get("args"))?;
-    let env = parse_env_map(obj.get("env"))?;
-    Some(AcpRegistryNpxDist {
-        package,
-        version,
-        args,
-        env,
-    })
+fn parse_npx_distribution(raw: &Value) -> Option<AcpRegistryPackageDist> {
+    parse_package_distribution(raw, parse_npm_package_spec)
 }
 
 /// Parses and validates a `uvx` distribution object into a PyPI package name, optional version, args, and env.
-fn parse_uvx_distribution(raw: &Value) -> Option<AcpRegistryUvxDist> {
+fn parse_uvx_distribution(raw: &Value) -> Option<AcpRegistryPackageDist> {
+    parse_package_distribution(raw, parse_pypi_package_spec)
+}
+
+/// Function pointer parsing a package specifier into `(package_name, optional_version)`.
+type PackageSpecParser = fn(&str) -> Option<(String, Option<String>)>;
+
+/// Shared parser for package-runner (`npx` / `uvx`) distributions given an ecosystem package-spec parser.
+fn parse_package_distribution(
+    raw: &Value,
+    parse_spec: PackageSpecParser,
+) -> Option<AcpRegistryPackageDist> {
     let obj = raw.as_object()?;
     let spec = obj.get("package")?.as_str()?.trim();
-    let (package, version) = parse_pypi_package_spec(spec)?;
+    let (package, version) = parse_spec(spec)?;
     let args = parse_literal_args(obj.get("args"))?;
     let env = parse_env_map(obj.get("env"))?;
-    Some(AcpRegistryUvxDist {
+    Some(AcpRegistryPackageDist {
         package,
         version,
         args,

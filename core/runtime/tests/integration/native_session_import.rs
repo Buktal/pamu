@@ -18,22 +18,20 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, ImportPolicy, NATIVE_SESSION_IMPORT_MAX_BYTES,
-    NATIVE_SESSION_IMPORT_MAX_TURNS, RuntimeOptions,
-    model::{
-        PermissionMode, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderSettings, ProviderStatus, TurnStatus,
-    },
+    CommandFailureCode, ImportPolicy, RuntimeOptions,
     session_ops::{
         ImportNativeSessionItem, ImportNativeSessionOutcomeKind, ImportNativeSessionsRequest,
-        ListNativeSessionsRequest, TurnKind,
+        ListNativeSessionsRequest, NATIVE_SESSION_IMPORT_MAX_BYTES,
+        NATIVE_SESSION_IMPORT_MAX_TURNS, TurnKind,
     },
 };
 use pamu_provider_api::{
     ExternalSessionLockStatus, ForkNativeSessionRequest, ForkNativeSessionResult,
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ProviderAdapter,
-    ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession, SessionContext, TurnInput,
+    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, PermissionMode,
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderStatus,
+    SessionContext, TurnInput, TurnStatus,
 };
 use rusqlite::params;
 use tokio::sync::mpsc;
@@ -88,7 +86,10 @@ impl ProviderAdapter for MockImportAdapter {
     }
 
     /// Always reports available for tests.
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -102,7 +103,10 @@ impl ProviderAdapter for MockImportAdapter {
     }
 
     /// Connects a stub session recording incoming `SessionContext.native_session` and `TurnInput.prompt`.
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let captured = self.captured.clone();
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
@@ -154,7 +158,7 @@ impl ProviderAdapter for MockImportAdapter {
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
         let sessions = self.sessions.lock().unwrap().clone();
         let delay = self.list_delay;
@@ -185,7 +189,7 @@ impl ProviderAdapter for MockImportAdapter {
         &self,
         native_session: String,
         _workspace: Option<PathBuf>,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let history = self.histories.lock().unwrap().get(&native_session).cloned();
         Box::pin(async move { history.ok_or(NativeSessionOpError::NotFound(native_session)) })
@@ -196,7 +200,7 @@ impl ProviderAdapter for MockImportAdapter {
         &self,
         native_session: String,
         _workspace: Option<PathBuf>,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
         let status = self
             .locks
@@ -212,7 +216,7 @@ impl ProviderAdapter for MockImportAdapter {
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         Box::pin(async move {
             Ok(ForkNativeSessionResult {
@@ -250,10 +254,11 @@ async fn list_native_sessions_enforces_500_vs_501_pagination_cap_and_scan_timeou
     // 1. Exact 500 sessions across 5 pages of 100 → NOT truncated.
     let adapter_500 = Arc::new(MockImportAdapter::new("mock-import"));
     *adapter_500.sessions.lock().unwrap() = build_summaries(500, &workspace);
-    let runtime_500 = AgentRuntime::open(
-        &temp.path().join("db-500.sqlite3"),
+    let runtime_500 = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("db-500.sqlite3"),
         [adapter_500.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let mut cursor = None;
@@ -310,17 +315,18 @@ async fn list_native_sessions_enforces_500_vs_501_pagination_cap_and_scan_timeou
     // 3. Exceeding `scan_timeout` returns typed `NativeSessionScanTimeout`.
     let mut slow_adapter = MockImportAdapter::new("mock-slow");
     slow_adapter.list_delay = Duration::from_millis(250);
-    let slow_runtime = AgentRuntime::open_with_options(
-        &temp.path().join("db-slow.sqlite3"),
+    let slow_runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("db-slow.sqlite3"),
         [Arc::new(slow_adapter) as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            import: ImportPolicy {
-                scan_timeout: Duration::from_millis(40),
-                ..ImportPolicy::default()
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        import: ImportPolicy {
+            scan_timeout: Duration::from_millis(40),
+            ..ImportPolicy::default()
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let timeout_err = slow_runtime
         .list_native_sessions(ListNativeSessionsRequest {
@@ -378,8 +384,12 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         },
     );
 
-    let runtime =
-        AgentRuntime::open(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [adapter.clone() as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .unwrap();
 
     // First import succeeds and marks the thread as imported with an `Imported` session binding.
     let first = runtime
@@ -398,7 +408,6 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
     assert_eq!(first.skipped_count, 0);
     assert_eq!(first.failed_count, 0);
     let imported_thread = first.outcomes[0].thread.clone().expect("imported thread");
-    assert!(imported_thread.imported_from_native);
     assert!(imported_thread.imported_at.is_some());
     assert_eq!(
         imported_thread.native_session.as_deref(),
@@ -519,10 +528,11 @@ async fn import_blocks_external_lock_and_clones_independent_copy_on_import_as_co
         },
     );
 
-    let runtime = AgentRuntime::open(
-        &temp.path().join("lock.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("lock.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let listed = runtime
@@ -681,10 +691,11 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
         },
     );
 
-    let runtime = AgentRuntime::open(
-        &temp.path().join("bounds.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        temp.path().join("bounds.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let batch = runtime

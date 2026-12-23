@@ -2,14 +2,17 @@
 //! Delegates host snapshot assembly and atomic file streaming to `crate::diagnostics_bundle`.
 
 use pamu_agent_runtime::{
-    AgentRuntime, DiagnosticBundleExportResult,
+    DiagnosticBundleExportResult,
     diagnostics::{self, stage},
 };
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
 
 use super::{HostResult, MainWindow, dialogs::pick_save_file_path};
-use crate::diagnostics_bundle::{export_host_diagnostic_bundle, suggested_bundle_file_name};
+use crate::{
+    diagnostics_bundle::{export_host_diagnostic_bundle, suggested_bundle_file_name},
+    host::DesktopHost,
+};
 
 /// Prompts for a native Save path, streams a redacted diagnostic `.zip` offline, and reveals it in the file manager.
 #[tauri::command]
@@ -38,9 +41,13 @@ pub async fn shell_export_diagnostic_bundle(
         });
     };
 
-    let runtime = main.app_handle().try_state::<AgentRuntime>();
+    let runtime = main
+        .app_handle()
+        .state::<DesktopHost>()
+        .services()
+        .map(|services| services.runtime.clone());
     let summary =
-        export_host_diagnostic_bundle(main.app_handle(), runtime.as_deref(), target_path.clone())
+        export_host_diagnostic_bundle(main.app_handle(), runtime.as_ref(), target_path.clone())
             .await?;
 
     let _ = main.app_handle().opener().reveal_item_in_dir(&target_path);

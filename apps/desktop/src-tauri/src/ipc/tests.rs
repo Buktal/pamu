@@ -1,7 +1,8 @@
 //! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
-//! Exports `packages/contracts/bindings.ts` and `packages/contracts/constants.ts`, verifies
-//! byte-for-byte determinism, complete 157-command registration, zero `MainWindow` leakage,
-//! real `tauri::test::mock_builder` command/extractor/channel/error dispatch, and all 12 typed events.
+//! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
+//! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
+//! 155-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
+//! and all 12 typed events.
 
 #![allow(clippy::too_many_lines)]
 
@@ -26,14 +27,15 @@ use pamu_agent_runtime::{
         WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
     },
     model::{
-        ComposerDraftRecord, CreateThread, InteractionReply, ProviderSettings, RuntimeExitSummary,
-        StreamMessage, Thread, ThreadExecutionSettingsPatch, UpsertComposerDraftInput,
+        ComposerDraftRecord, CreateThread, RuntimeExitSummary, StreamMessage, Thread,
+        ThreadExecutionSettingsPatch, UpsertComposerDraftInput,
     },
     updater::{DesktopUpdatePackagingKind, DesktopUpdateState, DesktopUpdateStatus},
     usage::{RuntimeQuotaUpdatedEvent, UsageDashboardQuery, UsageDashboardSnapshot},
     workspace_files::WorkspaceDirectoriesChangedEvent,
     worktrees::{WorktreeCreationPhase, WorktreeCreationProgressEvent, WorktreeCreationRecord},
 };
+use pamu_provider_api::{InteractionReply, ProviderLaunchSpec};
 use specta::{
     Types,
     datatype::{DataType, Fields, NamedReferenceType, Reference},
@@ -46,7 +48,6 @@ use tauri::{
     webview::InvokeRequest,
 };
 use tauri_specta::{Builder, BuilderConfiguration, Event, LanguageExt, collect_commands};
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::{
@@ -59,11 +60,8 @@ use super::{
     ipc_builder,
 };
 use crate::{
-    commands::{
-        HostCommandError, HostResult, MainWindow, entry::InjectedMainWindowMarker,
-        runtime::IpcSubscriptions,
-    },
-    lifecycle::MAIN_WINDOW,
+    commands::{HostCommandError, HostResult, MainWindow, entry::InjectedMainWindowMarker},
+    lifecycle::{MAIN_WINDOW, exit::ExitCoordinator, subscriptions::ThreadSubscriptions},
 };
 
 /// TypeScript exporter wrapper that strips Tauri-injected `MainWindow` extractors from generated
@@ -419,7 +417,8 @@ mod mock_commands {
     pub(super) async fn mock_agent_subscribe(
         _main: MainWindow<MockRuntime>,
         runtime: State<'_, AgentRuntime>,
-        subscriptions: State<'_, IpcSubscriptions>,
+        exit: State<'_, ExitCoordinator>,
+        subscriptions: State<'_, ThreadSubscriptions>,
         thread_id: Uuid,
         subscription_id: Uuid,
         events: Channel<StreamMessage>,
@@ -428,8 +427,7 @@ mod mock_commands {
             .subscribe(thread_id)
             .await
             .map_err(HostCommandError::from)?;
-        let (cancel, _rx) = oneshot::channel();
-        subscriptions.try_register(subscription_id, cancel, || {
+        let _cancelled = subscriptions.try_register(&exit, subscription_id, (), || {
             events
                 .send(StreamMessage::Snapshot {
                     snapshot: subscription.snapshot,
@@ -438,20 +436,22 @@ mod mock_commands {
                     HostCommandError::host_with_message(
                         CommandFailureCode::HostCommandFailed,
                         stage::HOST,
-                        "无法发送会话初始快照",
+                        "无法发送线程初始快照",
                         error.to_string(),
                     )
                 })
-        })
+        })?;
+        Ok(())
     }
 
     #[tauri::command]
     pub(super) fn mock_agent_unsubscribe(
         _main: MainWindow<MockRuntime>,
-        subscriptions: State<'_, IpcSubscriptions>,
+        subscriptions: State<'_, ThreadSubscriptions>,
         subscription_id: Uuid,
     ) -> HostResult<()> {
-        subscriptions.cancel(subscription_id)
+        subscriptions.cancel(subscription_id)?;
+        Ok(())
     }
 }
 
@@ -532,40 +532,70 @@ fn collect_tauri_command_names(dir: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Exports `packages/contracts/bindings.ts` and `packages/contracts/constants.ts` deterministically
-/// and verifies command completeness, event parity, error envelopes, and zero `MainWindow` leakage.
+/// Verifies `packages/contracts/bindings.ts` and `packages/contracts/constants.ts` deterministically
+/// without mutating the working tree by default. Set `PAMU_UPDATE_CONTRACTS=1` (via
+/// `bun run build:contracts`) to regenerate both files in place.
 #[test]
 fn export_contracts() {
     let builder = ipc_builder().dangerously_cast_bigints_to_number();
-    let dir = contracts_dir();
-    let bindings_path = dir.join("bindings.ts");
-    let constants_path = dir.join("constants.ts");
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let first_path = temp.path().join("bindings-first.ts");
+    let second_path = temp.path().join("bindings-second.ts");
 
     builder
-        .export(PamuTypescript::default(), &bindings_path)
+        .export(PamuTypescript::default(), &first_path)
         .expect("export tauri-specta TypeScript bindings");
-    write_if_changed(&constants_path, &render_constants_ts())
-        .expect("write generated constants.ts");
-
-    let bindings = fs::read_to_string(&bindings_path).expect("read exported bindings.ts");
-
-    // Re-export to a temporary path to prove byte-for-byte determinism across runs.
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let second_path = temp.path().join("bindings.ts");
     builder
         .export(PamuTypescript::default(), &second_path)
         .expect("re-export bindings.ts");
+
+    let bindings = fs::read_to_string(&first_path).expect("read first bindings.ts");
     let second = fs::read_to_string(&second_path).expect("read second bindings.ts");
     assert_eq!(
         bindings, second,
         "tauri-specta bindings export must be byte-for-byte deterministic"
     );
+    let expected_constants = render_constants_ts();
 
-    // Verify every `#[tauri::command]` under `src/{commands,providers}` is registered in `ipc_builder()`.
+    let dir = contracts_dir();
+    let bindings_path = dir.join("bindings.ts");
+    let constants_path = dir.join("constants.ts");
+    let update_contracts = std::env::var_os("PAMU_UPDATE_CONTRACTS").is_some_and(|v| v == "1");
+    if update_contracts {
+        write_if_changed(&bindings_path, &bindings).expect("write generated bindings.ts");
+        write_if_changed(&constants_path, &expected_constants)
+            .expect("write generated constants.ts");
+    } else {
+        let committed_bindings = fs::read_to_string(&bindings_path)
+            .expect("read committed packages/contracts/bindings.ts");
+        assert!(
+            committed_bindings == bindings,
+            "packages/contracts/bindings.ts is out of sync with Rust IPC contracts; run `bun run build:contracts` to regenerate"
+        );
+        let committed_constants = fs::read_to_string(&constants_path)
+            .expect("read committed packages/contracts/constants.ts");
+        assert!(
+            committed_constants == expected_constants,
+            "packages/contracts/constants.ts is out of sync with Rust single-source constants; run `bun run build:contracts` to regenerate"
+        );
+    }
+
+    // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
+    // matches the exact 155 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
-    collect_tauri_command_names(&src_root.join("providers"), &mut source_commands);
+    let mut all_src_commands = BTreeSet::new();
+    collect_tauri_command_names(&src_root, &mut all_src_commands);
+    assert_eq!(
+        all_src_commands, source_commands,
+        "every #[tauri::command] must live under src/commands/ with zero commands elsewhere"
+    );
+    assert_eq!(
+        source_commands.len(),
+        155,
+        "expected exact 155 Tauri IPC commands under src/commands/"
+    );
 
     let mut exported_commands = BTreeSet::new();
     for line in bindings.lines() {
@@ -579,6 +609,12 @@ fn export_contracts() {
         exported_commands, source_commands,
         "exported bindings commands must match every #[tauri::command] in src-tauri"
     );
+    for cmd in &exported_commands {
+        assert!(
+            cmd.starts_with("shell_") || cmd.starts_with("agent_"),
+            "IPC command `{cmd}` must start with `shell_` or `agent_`"
+        );
+    }
 
     // Verify both Channel<T> streaming commands emit typed `Channel<...>` parameters.
     assert!(bindings.contains("Channel<StreamMessage>"));
@@ -586,7 +622,8 @@ fn export_contracts() {
     assert!(bindings.contains("CommandFailureEnvelope"));
 
     // Verify injected `MainWindow` extractors never leak into frontend parameters or exported types.
-    assert!(!bindings.contains("MainWindow"));
+    assert!(!bindings.contains(": MainWindow"));
+    assert!(!bindings.contains("type MainWindow"));
     assert!(!bindings.contains("_main:") && !bindings.contains("main:"));
 }
 
@@ -600,17 +637,18 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     fs::create_dir_all(&workspace).expect("create workspace dir");
     let db_path = temp.path().join("agent.sqlite3");
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         pamu_adapters::builtin_adapters(temp.path().join("claude-bridge.mjs")),
     )
+    .build()
     .expect("open runtime");
     let seeded_thread = tauri::async_runtime::block_on(runtime.create_thread(CreateThread {
         workspace: workspace.clone(),
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: None,
-        provider: ProviderSettings::new("claude"),
+        provider: ProviderLaunchSpec::new("claude"),
         instance_id: None,
         permission_mode: None,
         model_id: Some("claude-sonnet".into()),
@@ -633,7 +671,8 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
 
     let app = mock_builder()
         .manage(runtime)
-        .manage(IpcSubscriptions::default())
+        .manage(ExitCoordinator::default())
+        .manage(ThreadSubscriptions::for_threads())
         .invoke_handler(specta.invoke_handler())
         .build(mock_context(noop_assets()))
         .expect("build mock tauri app");
@@ -651,7 +690,10 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
         .expect_err("secondary window must be rejected");
     assert_eq!(denied.code, CommandFailureCode::MainWindowRequired);
     assert!(Uuid::parse_str(&denied.error_id).is_ok());
-    assert_eq!(denied.message, "仅主窗口允许调用该宿主能力");
+    assert_eq!(
+        denied.message,
+        "Host command is restricted to the main window"
+    );
 
     // 2. Main window lists persisted threads through the real invoke pipeline.
     let threads = invoke_value(&main_win, "mock_agent_threads", serde_json::json!({}))
@@ -861,9 +903,9 @@ fn mock_app_emits_and_receives_all_12_typed_events() {
         ProviderAuthChangedPushEvent,
         ProviderAuthChangedPushEvent(ProviderAuthChangedEvent {
             instance_id: "codex".into(),
-            driver: "codex".into(),
+            provider_kind: "codex".into(),
         }),
-        |ev: &ProviderAuthChangedPushEvent| assert_eq!(ev.0.driver, "codex")
+        |ev: &ProviderAuthChangedPushEvent| assert_eq!(ev.0.provider_kind, "codex")
     );
     verify_event!(
         RuntimeQuotaUpdatedPushEvent,
@@ -902,6 +944,7 @@ fn mock_app_emits_and_receives_all_12_typed_events() {
             packaging_kind: DesktopUpdatePackagingKind::Nsis,
             checked_at: None,
             download_progress: None,
+            message_code: None,
             message: None,
             error_context: None,
             error_id: None,

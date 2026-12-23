@@ -11,13 +11,12 @@ import {
   GitBranch,
   type LucideIcon,
   Minimize2,
-  Plug,
   ShieldAlert,
   Terminal,
   Undo2,
 } from "lucide-react";
 import type { TranslationKey } from "@/i18n";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 
 export interface WorkRow {
   id: string;
@@ -242,24 +241,6 @@ function serviceSections(
           status: t("exit.localGitWriteStatus"),
           tone: "warning",
           testId: `exit-local-git-write-${item.operationId}`,
-        }),
-      ),
-    },
-    {
-      id: "mcp-calls",
-      heading: "exit.activeMcpToolCallsHeading",
-      icon: Plug,
-      tone: "info",
-      testId: "exit-mcp-tool-calls-section",
-      rows: summary.activeMcpToolCalls.map(
-        (item): WorkRow => ({
-          id: item.callId,
-          title: item.toolName,
-          detail: item.serverName,
-          status: t("exit.mcpToolCallStatus"),
-          tone: "info",
-          mono: true,
-          testId: `exit-mcp-tool-call-${item.callId}`,
         }),
       ),
     },

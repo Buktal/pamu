@@ -91,19 +91,27 @@ function positiveFinite(value: unknown): number | null {
     : null;
 }
 
+type CompactionEvent = Extract<
+  ProviderEvent,
+  | { type: "compactionStarted" }
+  | { type: "compactionCompleted" }
+  | { type: "compactionFailed" }
+  | { type: "contextUsageUpdated" }
+>;
+
 /**
  * Per-session compaction and context usage tracker shared across turns in one Claude bridge process.
  * Deduplicates out-of-order `compact_boundary` and `compact_result` frames so each compaction cycle
  * emits at most one terminal `compactionCompleted` or `compactionFailed` event.
  */
 export class ClaudeCompactionTracker {
-  private readonly emitEvent: (event: ProviderEvent) => void;
+  private readonly emitEvent: (event: CompactionEvent) => void;
   private contextWindow: number | null = null;
   private turnId: string | null = null;
   private isManualCompactionTurn = false;
   private cycle: ActiveCompactionCycle | null = null;
 
-  constructor(emitEvent: (event: ProviderEvent) => void) {
+  constructor(emitEvent: (event: CompactionEvent) => void) {
     this.emitEvent = emitEvent;
   }
 

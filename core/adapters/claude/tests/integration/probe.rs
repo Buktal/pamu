@@ -5,9 +5,9 @@ use std::{fs, path::Path};
 
 use pamu_adapter_claude::ClaudeAdapter;
 use pamu_provider_api::{
-    ClaudeInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderDiagnosticSeverity,
-    ProviderDriverConfig, ProviderSettings, ProviderStatus, ProviderUnavailableKind,
-    ResolvedRuntimeContext,
+    ClaudeInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderConfig,
+    ProviderDiagnosticSeverity, ProviderLaunchSpec, ProviderStatus, ProviderUnavailableKind,
+    ResolvedProviderLaunch, ResolvedRuntimeContext,
 };
 
 /// Creates a lightweight JS fixture wrapper pinning PAMU_CLAUDE_AUTH_MODE per test case.
@@ -42,11 +42,11 @@ async fn reports_invalid_custom_path_as_unavailable() {
     let adapter = ClaudeAdapter::new(bridge);
 
     let status = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             executable_path: Some(dir.path().join("missing-claude.exe")),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
 
     match status {
@@ -68,11 +68,11 @@ async fn distinguishes_claude_cli_availability_from_auth_states() {
 
     let ready_path = write_mode_wrapper(dir.path(), "claude-ready", "authenticated");
     let ready = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             executable_path: Some(ready_path),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match ready {
         ProviderStatus::Available { version, auth, .. } => {
@@ -90,11 +90,11 @@ async fn distinguishes_claude_cli_availability_from_auth_states() {
 
     let unauth_path = write_mode_wrapper(dir.path(), "claude-unauth", "unauthenticated");
     let unauth = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             executable_path: Some(unauth_path),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match unauth {
         ProviderStatus::Available { auth, .. } => {
@@ -105,11 +105,11 @@ async fn distinguishes_claude_cli_availability_from_auth_states() {
 
     let unknown_path = write_mode_wrapper(dir.path(), "claude-unknown", "unknown");
     let unknown = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             executable_path: Some(unknown_path),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match unknown {
         ProviderStatus::Available { auth, .. } => {
@@ -128,15 +128,15 @@ async fn reports_independent_node_bridge_and_cli_diagnostics() {
     // 1. Missing bridge with valid CLI: Unavailable, yet diagnostics still show Node=Info, Bridge=Error, CLI=Info.
     let missing_bridge = ClaudeAdapter::new(dir.path().join("missing-bridge.mjs"));
     let bridge_missing_status = missing_bridge
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: None,
                 custom_models: vec![],
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match bridge_missing_status {
         ProviderStatus::Unavailable {
@@ -168,15 +168,15 @@ async fn reports_independent_node_bridge_and_cli_diagnostics() {
     fs::write(&bridge, "// stub").unwrap();
     let ready_adapter = ClaudeAdapter::new(bridge);
     let ready_status = ready_adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: None,
                 custom_models: vec![],
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match ready_status {
         ProviderStatus::Available {
@@ -227,19 +227,21 @@ async fn isolates_claude_config_dir_across_two_instances() {
 
     let adapter = ClaudeAdapter::new(bridge);
     let personal_status = adapter
-        .probe(ProviderSettings {
-            provider: "claude".into(),
-            instance_id: Some("claude-personal".into()),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
-                binary_path: Some(fixture.to_string_lossy().into_owned()),
-                home_path: Some(home_personal.to_string_lossy().into_owned()),
-                custom_models: vec![],
-            })),
+        .probe(ResolvedProviderLaunch {
+            spec: ProviderLaunchSpec {
+                provider: "claude".into(),
+                instance_id: Some("claude-personal".into()),
+                provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
+                    binary_path: Some(fixture.to_string_lossy().into_owned()),
+                    home_path: Some(home_personal.to_string_lossy().into_owned()),
+                    custom_models: vec![],
+                })),
+                ..ProviderLaunchSpec::default()
+            },
             runtime: ResolvedRuntimeContext {
                 environment: vec![("PAMU_CLAUDE_CUSTOM_TAG".into(), "personal".into())],
                 ..ResolvedRuntimeContext::default()
             },
-            ..ProviderSettings::default()
         })
         .await;
     match personal_status {
@@ -256,16 +258,16 @@ async fn isolates_claude_config_dir_across_two_instances() {
     }
 
     let work_status = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "claude".into(),
             instance_id: Some("claude-work".into()),
-            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: Some(home_work.to_string_lossy().into_owned()),
                 custom_models: vec![],
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match work_status {
         ProviderStatus::Available { auth, .. } => {

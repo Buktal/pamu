@@ -7,12 +7,9 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
-  cancelGitPush,
   commitGitChanges,
   createGitBranch,
   listGitBranches,
-  previewGitPush,
-  pushGitBranch,
   switchGitBranch,
 } from "@/agent/client";
 import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
@@ -25,7 +22,6 @@ import {
   buildExecutionRootKey,
   normalizeWorktreePath,
 } from "@/lib/executionRoot";
-import { useDialogStore } from "@/state";
 import {
   buildSwitchAssistContext,
   evaluateCommitSubmitGuard,
@@ -38,34 +34,22 @@ import {
   commitBlockReasonToErrorKey,
   EMPTY_PUSH_STATE,
   EMPTY_SWITCH_ASSIST_STATE,
-  type GitWorkflowCallbacks,
   type GitWorkflowStoreState,
-  type GitWorkflowTransport,
   INITIAL_GIT_WORKFLOW_STATE,
+  invalidateGitWorkflowQueries,
+  notifyGitWorkflowError,
+  notifyGitWorkflowSuccess,
 } from "./gitWorkflowState";
 import { createSwitchAssistActions } from "./gitWorkflowSwitchAssist";
 
 export type {
-  GitWorkflowCallbacks,
   GitWorkflowStoreState,
-  GitWorkflowTransport,
   SwitchAssistStep,
 } from "./gitWorkflowState";
-
-const defaultTransport: GitWorkflowTransport = {
-  listGitBranches,
-  switchGitBranch,
-  createGitBranch,
-  commitGitChanges,
-  previewGitPush,
-  pushGitBranch,
-  cancelGitPush,
-};
 
 interface WorkflowRuntimeContext {
   set: StoreApi<GitWorkflowStoreState>["setState"];
   get: StoreApi<GitWorkflowStoreState>["getState"];
-  transport: GitWorkflowTransport;
   gitStore: StoreApi<WorkspaceGitStoreState>;
   activeExecutionRoot: () => {
     workspaceId: string;
@@ -75,7 +59,6 @@ interface WorkflowRuntimeContext {
     workspace: number;
     branchRequest: number;
   };
-  getCallbacks: () => GitWorkflowCallbacks;
 }
 
 // Syncs execution-root binding and invalidates stale cached branch snapshots whenever external Git state changes.
@@ -111,12 +94,11 @@ function executeSyncWorkspaceGitSnapshot(
   const branchOrRevisionChanged =
     current.syncedRevision !== revision || branchChanged;
   if (branchOrRevisionChanged) {
-    // Drop stale local branch list snapshots (and stale branch PR badge on branch switch) after external Git updates.
+    // Drop stale local branch list snapshots after external Git updates.
     ctx.set({
       syncedRevision: revision,
       syncedBranch: currentBranch,
       branchesResult: null,
-      ...(branchChanged ? { activeBranchPullRequest: null } : {}),
     });
   }
 }
@@ -145,10 +127,7 @@ async function executeLoadBranches(
   ctx.set({ loadingBranches: true, branchesError: null });
 
   try {
-    const result = await ctx.transport.listGitBranches(
-      root.workspaceId,
-      root.worktreePath,
-    );
+    const result = await listGitBranches(root.workspaceId, root.worktreePath);
     if (
       ctx.gens.workspace !== expectedWsGen ||
       ctx.gens.branchRequest !== expectedBranchGen
@@ -191,7 +170,7 @@ async function executeRequestSwitchBranch(
   }
 
   if (ctx.gitStore.getState().isWriteLeaseBusy()) {
-    ctx.getCallbacks().onErrorFeedback?.("git.errorWriteLeaseBusy", null);
+    notifyGitWorkflowError("git.errorWriteLeaseBusy", null);
     return false;
   }
 
@@ -199,7 +178,7 @@ async function executeRequestSwitchBranch(
   ctx.set({ mutationPending: true });
 
   try {
-    const result = await ctx.transport.switchGitBranch({
+    const result = await switchGitBranch({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       branchName: trimmedTarget,
@@ -236,11 +215,9 @@ async function executeRequestSwitchBranch(
         }
       }
       const errorKey = resolveBranchMutationErrorKey(result.kind);
-      ctx
-        .getCallbacks()
-        .onErrorFeedback?.(errorKey, result.detail ?? result.message, {
-          branch: result.branchName ?? trimmedTarget,
-        });
+      notifyGitWorkflowError(errorKey, result.detail ?? result.message, {
+        branch: result.branchName ?? trimmedTarget,
+      });
       return false;
     }
 
@@ -254,9 +231,8 @@ async function executeRequestSwitchBranch(
       await ctx.gitStore
         .getState()
         .refreshStatus({ silent: true, invalidateDiffs: true });
-      const callbacks = ctx.getCallbacks();
-      callbacks.onMutationSettled?.();
-      callbacks.onSuccessNotice?.("git.switchBranchSuccess", {
+      invalidateGitWorkflowQueries();
+      notifyGitWorkflowSuccess("git.switchBranchSuccess", {
         branch: result.branchName ?? trimmedTarget,
       });
     }
@@ -269,7 +245,7 @@ async function executeRequestSwitchBranch(
     }
     ctx.set({ mutationPending: false });
     const errorKey = writeLeaseBlocked ? "git.errorWriteLeaseBusy" : null;
-    ctx.getCallbacks().onErrorFeedback?.(errorKey, extractErrorMessage(error), {
+    notifyGitWorkflowError(errorKey, extractErrorMessage(error), {
       branch: trimmedTarget,
     });
     return false;
@@ -307,7 +283,7 @@ async function executeSubmitCreateBranch(
   });
 
   try {
-    const result = await ctx.transport.createGitBranch({
+    const result = await createGitBranch({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       branchName: trimmedName,
@@ -337,9 +313,8 @@ async function executeSubmitCreateBranch(
     await ctx.gitStore
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: true });
-    const callbacks = ctx.getCallbacks();
-    callbacks.onMutationSettled?.();
-    callbacks.onSuccessNotice?.("git.createBranchSuccess", {
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.createBranchSuccess", {
       branch: result.branchName ?? trimmedName,
     });
     return true;
@@ -392,7 +367,7 @@ async function executeSubmitCommit(
   });
 
   try {
-    const result = await ctx.transport.commitGitChanges({
+    const result = await commitGitChanges({
       workspaceId: root.workspaceId,
       worktreePath: root.worktreePath,
       message: state.commitMessageDraft,
@@ -413,9 +388,8 @@ async function executeSubmitCommit(
     await ctx.gitStore
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: true });
-    const callbacks = ctx.getCallbacks();
-    callbacks.onMutationSettled?.();
-    callbacks.onSuccessNotice?.("git.commitSuccess", {
+    invalidateGitWorkflowQueries();
+    notifyGitWorkflowSuccess("git.commitSuccess", {
       shortOid: result.commitOid.slice(0, 7),
     });
     return true;
@@ -513,11 +487,8 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
 
 // Creates an isolated Git workflow store coordinating branch operations, switch-assist recovery, and local commits.
 export function createGitWorkflowStore(
-  transport: GitWorkflowTransport = defaultTransport,
   gitStore: StoreApi<WorkspaceGitStoreState> = workspaceGitStore,
-  initialCallbacks: GitWorkflowCallbacks = {},
 ) {
-  let callbacks: GitWorkflowCallbacks = { ...initialCallbacks };
   const gens = { workspace: 0, branchRequest: 0 };
 
   return createStore<GitWorkflowStoreState>((set, get) => {
@@ -538,38 +509,24 @@ export function createGitWorkflowStore(
     const ctx: WorkflowRuntimeContext = {
       set,
       get,
-      transport,
       gitStore,
       activeExecutionRoot,
       gens,
-      getCallbacks: () => callbacks,
     };
 
-    const sharedSliceDeps = {
+    const sharedSliceContext = {
       set,
       get,
-      transport,
       gitStore,
       activeExecutionRoot,
       getWorkspaceGen: () => gens.workspace,
-      getCallbacks: () => callbacks,
     };
 
     return {
       ...INITIAL_GIT_WORKFLOW_STATE,
-      ...createSwitchAssistActions(sharedSliceDeps),
-      ...createPushWorkflowActions(sharedSliceDeps),
+      ...createSwitchAssistActions(sharedSliceContext),
+      ...createPushWorkflowActions(sharedSliceContext),
       ...createWorkflowDialogControlActions(ctx),
-
-      // Attaches host-level feedback and query-invalidation callbacks without recreating the store.
-      setCallbacks: (nextCallbacks) => {
-        callbacks = { ...nextCallbacks };
-      },
-
-      // Syncs the active branch's pull-request snapshot so composer pill and push dialog reflect PR state.
-      setActiveBranchPullRequest: (activeBranchPullRequest) => {
-        set({ activeBranchPullRequest });
-      },
 
       syncWorkspaceGitSnapshot: (params) =>
         executeSyncWorkspaceGitSnapshot(ctx, params),
@@ -583,24 +540,14 @@ export function createGitWorkflowStore(
       reset: () => {
         gens.workspace += 1;
         gens.branchRequest += 1;
-        callbacks = {};
         set({ ...INITIAL_GIT_WORKFLOW_STATE });
       },
     };
   });
 }
 
-/** Singleton Git workflow store shared across TitleBar, Composer Changes Pill, Changes Pane, and GitWorkflowHost. */
+/** Singleton Git workflow store shared across TitleBar, Composer Changes Pill, Changes Pane, and ExecutionRootDeliveryHost. */
 export const gitWorkflowStore = createGitWorkflowStore();
-
-gitWorkflowStore.subscribe((git) => {
-  const open =
-    git.createBranchOpen ||
-    git.commitDialogOpen ||
-    git.pushDialogOpen ||
-    (git.switchAssistStep !== null && git.switchAssistContext !== null);
-  useDialogStore.getState().setModalScope("git-workflow-dialogs", open);
-});
 
 // React selector hook bound to the shared singleton `gitWorkflowStore`.
 export function useGitWorkflowStore<T>(

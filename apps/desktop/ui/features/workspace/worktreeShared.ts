@@ -74,7 +74,7 @@ function handleWindowStartThreadInWorktree(event: Event): void {
     worktreePath,
   };
   pendingStartInWorktree = normalized;
-  useNavigationStore.getState().startNewTask(workspaceId);
+  useNavigationStore.getState().startNewThread(workspaceId);
   for (const listener of [...startListeners]) {
     listener(normalized);
   }

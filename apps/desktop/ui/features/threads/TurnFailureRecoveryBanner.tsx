@@ -19,7 +19,10 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
 import { Button, Pressable } from "@/components/Button";
-import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
+import {
+  formatCountdownMs,
+  resolveRemainingRateLimitMs,
+} from "@/lib/usageFormat";
 
 const RECOVERABLE_FAILURE_CATEGORIES = new Set<FailureCategory>([
   "rate_limit",

@@ -1,16 +1,12 @@
 /**
- * Shared state types, transport interfaces, and initial snapshots for `pullRequestStore`.
+ * Shared state types, store options, and initial snapshots for `pullRequestStore`.
  */
 import type {
   BranchPullRequestStatus,
-  BranchPullRequestStatusRequest,
   CommandFailureCode,
-  CreatePullRequestRequest,
   CreatePullRequestResult,
-  PreparePullRequestRequest,
   PreparePullRequestResult,
   PullRequestLinkedThread,
-  PullRequestLinkedThreadsRequest,
   PullRequestSnapshot,
   ThreadPullRequestLink,
 } from "@pamu/contracts";
@@ -21,28 +17,8 @@ export const MAX_CACHED_PR_ROOTS = 32;
 /** Maximum cached per-thread linked PR lists kept in memory (LRU eviction). */
 export const MAX_CACHED_PR_THREADS = 64;
 
-export interface PullRequestStoreTransport {
-  getBranchPullRequestStatus: (
-    request: BranchPullRequestStatusRequest,
-  ) => Promise<BranchPullRequestStatus>;
-  preparePullRequest: (
-    request: PreparePullRequestRequest,
-  ) => Promise<PreparePullRequestResult>;
-  createPullRequest: (
-    request: CreatePullRequestRequest,
-  ) => Promise<CreatePullRequestResult>;
-  listThreadPullRequests: (
-    threadId: string,
-  ) => Promise<ThreadPullRequestLink[]>;
-  listPullRequestLinkedThreads: (
-    request: PullRequestLinkedThreadsRequest,
-  ) => Promise<PullRequestLinkedThread[]>;
-}
-
-export interface PullRequestStoreDeps {
+export interface PullRequestStoreOptions {
   now?: () => number;
-  onActiveBranchPullRequestChange?: (pr: PullRequestSnapshot | null) => void;
-  onPullRequestCreated?: (result: CreatePullRequestResult) => void;
 }
 
 export interface ExecutionRootPullRequestSlice {
@@ -106,9 +82,6 @@ export interface PullRequestStoreState {
   createErrorCode: CommandFailureCode | null;
   createErrorId: string | null;
 
-  setCallbacks: (callbacks: {
-    onPullRequestCreated?: (result: CreatePullRequestResult) => void;
-  }) => void;
   syncExecutionRoot: (params: SyncExecutionRootParams) => void;
   refreshBranchStatus: (options?: {
     forceRefresh?: boolean;
@@ -193,6 +166,23 @@ export function getExecutionRootPullRequestSlice(
 ): ExecutionRootPullRequestSlice {
   if (!rootKey) return EMPTY_ROOT_SLICE;
   return byRoot[rootKey] ?? EMPTY_ROOT_SLICE;
+}
+
+// Selects the cached pull request matching the currently active execution root and branch.
+export function selectActiveBranchPullRequest(
+  state: Pick<
+    PullRequestStoreState,
+    "byRoot" | "activeRootKey" | "activeBranch"
+  >,
+): PullRequestSnapshot | null {
+  const slice = getExecutionRootPullRequestSlice(
+    state.byRoot,
+    state.activeRootKey,
+  );
+  if (slice.branchName !== state.activeBranch) {
+    return null;
+  }
+  return slice.status?.pullRequest ?? null;
 }
 
 // Returns the forward-linked PR slice for `threadId`, falling back to an immutable empty slice.

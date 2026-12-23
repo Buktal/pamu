@@ -10,7 +10,6 @@ import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useModalScope } from "@/state";
 
 export interface FullAccessConfirmDialogProps {
   open: boolean;
@@ -25,7 +24,6 @@ export function FullAccessConfirmDialog({
   onConfirm,
 }: FullAccessConfirmDialogProps) {
   const { t } = useTranslation();
-  useModalScope("permission-full-access", open);
   const checkboxId = useId();
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);

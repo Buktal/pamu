@@ -14,7 +14,7 @@ import { I18nextProvider } from "react-i18next";
 import {
   CommandPaletteEntryRow,
   CommandPaletteResultsList,
-} from "@/features/shell/sidebar/CommandPaletteRows";
+} from "@/features/shell/command-palette/CommandPaletteRows";
 import {
   buildCommandPaletteEntries,
   buildUnifiedPaletteRows,
@@ -23,13 +23,12 @@ import {
   filterCommandPaletteEntries,
   groupCommandPaletteEntries,
   parsePaletteQuery,
-  selectCommandPaletteWorkspace,
-} from "@/features/shell/sidebar/commandPaletteModel";
+} from "@/features/shell/command-palette/commandPaletteModel";
 import i18n from "@/i18n";
 import { useNavigationStore } from "@/state";
 
 const SAMPLE_LABELS: CommandPaletteActionLabels = {
-  newTask: "New task",
+  newThread: "New thread",
   toggleSidebar: "Toggle sidebar",
   toggleSidePane: "Toggle right side pane",
   openFilesPane: "Open Files pane",
@@ -105,9 +104,9 @@ describe("unified Mod+K Command Palette", () => {
       labels: SAMPLE_LABELS,
       workspaces: SAMPLE_WORKSPACES,
       activeWorkspaceId: "ws-alpha",
-      shortcuts: { newTask: "Ctrl+N" },
+      shortcuts: { newThread: "Ctrl+N" },
       handlers: {
-        onNewTask: () => invoked.push("new-task"),
+        onNewThread: () => invoked.push("new-thread"),
         onToggleSidebar: () => invoked.push("sidebar"),
         onToggleSidePane: () => invoked.push("side-pane"),
         onOpenFilesPane: () => invoked.push("files"),
@@ -149,7 +148,7 @@ describe("unified Mod+K Command Palette", () => {
       workspaces: SAMPLE_WORKSPACES,
       activeWorkspaceId: "ws-alpha",
       handlers: {
-        onNewTask: noop,
+        onNewThread: noop,
         onToggleSidebar: noop,
         onToggleSidePane: noop,
         onOpenFilesPane: noop,
@@ -193,8 +192,8 @@ describe("unified Mod+K Command Palette", () => {
         <CommandPaletteEntryRow
           entry={{
             kind: "action",
-            id: "action:new-task",
-            label: "New task",
+            id: "action:new-thread",
+            label: "New thread",
             keywords: ["new"],
             shortcutHint: "Ctrl+N",
             execute: () => {},
@@ -264,17 +263,17 @@ describe("unified Mod+K Command Palette", () => {
     expect(html).toContain("src/app/");
   });
 
-  test("selectCommandPaletteWorkspace switches to Home via startNewTask and clears activeThreadId", () => {
+  test("startNewThread switches to Home for a chosen workspace and clears activeThreadId", () => {
     const nav = useNavigationStore.getState();
-    nav.reset();
+    useNavigationStore.setState(useNavigationStore.getInitialState(), true);
     nav.selectThread("thread-old", "ws-alpha");
     nav.setActiveView("settings");
 
-    selectCommandPaletteWorkspace("ws-beta");
+    useNavigationStore.getState().startNewThread("ws-beta");
     const updated = useNavigationStore.getState();
     expect(updated.activeView).toBe("home");
     expect(updated.activeWorkspaceId).toBe("ws-beta");
     expect(updated.activeThreadId).toBeNull();
-    nav.reset();
+    useNavigationStore.setState(useNavigationStore.getInitialState(), true);
   });
 });

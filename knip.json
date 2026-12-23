@@ -3,23 +3,19 @@
   "ignoreExportsUsedInFile": true,
   "ignore": ["apps/desktop/ui/components/ui/**"],
   "ignoreDependencies": ["remark-cli"],
-  "ignoreBinaries": ["moon", "git-cliff", "shellcheck"],
+  "ignoreBinaries": ["mise"],
   "workspaces": {
     ".": {
-      "entry": [
-        "scripts/*.mjs",
-        "scripts/release/*.mjs",
-        "scripts/test/**/*.ts"
-      ],
-      "project": ["scripts/**/*.{ts,mjs,js}"]
+      "entry": ["scripts/*.ts", "scripts/test/**/*.ts"],
+      "project": ["scripts/**/*.ts"]
     },
     "apps/desktop": {
-      "entry": ["ui/main.tsx", "test/**/*.{ts,tsx}"],
-      "project": ["ui/**/*.{ts,tsx,css}", "test/**/*.{ts,tsx}"]
+      "entry": ["ui/main.tsx!", "test/**/*.{ts,tsx}"],
+      "project": ["ui/**/*.{ts,tsx,css}!", "test/**/*.{ts,tsx}"]
     },
     "packages/claude-bridge": {
-      "entry": ["src/index.ts", "test/**/*.ts"],
-      "project": ["src/**/*.ts", "test/**/*.ts"]
+      "entry": ["src/index.ts!", "test/**/*.ts"],
+      "project": ["src/**/*.ts!", "test/**/*.ts"]
     },
     "packages/tsconfig": {
       "entry": ["*.json"]

@@ -6,7 +6,8 @@
 use std::{cmp::Ordering, collections::BinaryHeap, fs, path::Path};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use pamu_provider_api::{WorkspaceReferenceKind, util::is_within_canonical_root};
+use pamu_platform::paths::is_within_canonical_root;
+use pamu_provider_api::WorkspaceReferenceKind;
 
 use crate::RuntimeError;
 

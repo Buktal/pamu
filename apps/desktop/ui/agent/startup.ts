@@ -7,13 +7,14 @@ import { isDesktopHost, unwrapCommand, unwrapVoidCommand } from "./bridge";
 import { bindCommand } from "./transport";
 
 const reported = new Set<UiFailure>();
+let disposeUiFailureWatch: (() => void) | null = null;
 
 const invokeReportUiFailure = bindCommand("reportUiFailure", (kind) =>
-  unwrapCommand(() => ipcCommands.reportUiFailure(kind)),
+  unwrapCommand(() => ipcCommands.shellReportUiFailure(kind)),
 );
 
 const invokeNotifyMainWindowReady = bindCommand("notifyMainWindowReady", () =>
-  unwrapVoidCommand(() => ipcCommands.mainWindowReady()),
+  unwrapVoidCommand(() => ipcCommands.shellMainWindowReady()),
 );
 
 // Runs `action` only inside the desktop WebView: the one host-environment decision for startup reports.
@@ -28,19 +29,34 @@ export function reportUiFailure(kind: UiFailure): void {
     if (reported.has(kind)) return;
     reported.add(kind);
     void invokeReportUiFailure(kind)
-      .then((id) => console.error(`Pamu 界面错误编号：${id}`))
-      .catch(() => console.error("Pamu 无法向桌面宿主报告界面异常"));
+      .then((id) => console.error(`Pamu UI error ID: ${id}`))
+      .catch(() =>
+        console.error("Pamu failed to report UI failure to desktop host"),
+      );
   });
 }
 
-// Captures script and promise failures without forwarding their contents.
-export function watchUiFailures(): void {
-  onDesktopHost(() => {
-    window.addEventListener("error", () => reportUiFailure("script"));
-    window.addEventListener("unhandledrejection", () =>
-      reportUiFailure("unhandled_rejection"),
-    );
-  });
+// Captures script and promise failures idempotently and returns a cleanup handle.
+export function watchUiFailures(): () => void {
+  if (!isDesktopHost() || typeof window === "undefined") {
+    return () => {};
+  }
+  if (disposeUiFailureWatch) {
+    return disposeUiFailureWatch;
+  }
+  const onError = () => reportUiFailure("script");
+  const onUnhandledRejection = () => reportUiFailure("unhandled_rejection");
+  window.addEventListener("error", onError);
+  window.addEventListener("unhandledrejection", onUnhandledRejection);
+  const dispose = () => {
+    window.removeEventListener("error", onError);
+    window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    if (disposeUiFailureWatch === dispose) {
+      disposeUiFailureWatch = null;
+    }
+  };
+  disposeUiFailureWatch = dispose;
+  return dispose;
 }
 
 // Notifies the host after React commits the first screen.

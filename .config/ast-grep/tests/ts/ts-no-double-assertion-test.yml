@@ -1,0 +1,15 @@
+id: ts-no-double-assertion
+valid:
+  - |
+    const el = ref.current;
+  - |
+    const createChannel = <T>() => new Channel<T>();
+invalid:
+  - |
+    const node = ref.current as unknown as HTMLInputElement;
+  - |
+    const props = raw as any as ButtonProps;
+  - |
+    const parenthesized = (value as unknown) as TargetType;
+  - |
+    const parenthesizedAny = (value as any) as TargetType;

@@ -11,6 +11,7 @@ import type {
   TurnStatus,
 } from "@pamu/contracts";
 import { create } from "zustand";
+import { upsertLruRecord } from "@/lib/utils";
 
 export type ThreadLiveStatus =
   | "pending-approval"
@@ -108,7 +109,7 @@ function removeUnread(
   };
 }
 
-// Appends an unread thread outcome while enforcing the 128-entry FIFO cap.
+// Appends an unread thread outcome while enforcing the 128-entry LRU cap.
 function addBoundedUnread(
   outcomeMap: Record<string, ThreadUnreadOutcome>,
   unreadOrder: string[],
@@ -118,19 +119,15 @@ function addBoundedUnread(
   unreadOutcomeByThreadId: Record<string, ThreadUnreadOutcome>;
   unreadOrder: string[];
 } {
-  const nextOrder = unreadOrder.filter((id) => id !== threadId);
-  nextOrder.push(threadId);
-  const nextOutcomes: Record<string, ThreadUnreadOutcome> = {
-    ...outcomeMap,
-    [threadId]: outcome,
-  };
-  while (nextOrder.length > MAX_UNREAD_THREADS) {
-    const evicted = nextOrder.shift();
-    if (evicted) {
-      delete nextOutcomes[evicted];
-    }
-  }
-  return { unreadOutcomeByThreadId: nextOutcomes, unreadOrder: nextOrder };
+  const next = upsertLruRecord(
+    outcomeMap,
+    unreadOrder,
+    threadId,
+    outcome,
+    threadId,
+    MAX_UNREAD_THREADS,
+  );
+  return { unreadOutcomeByThreadId: next.record, unreadOrder: next.order };
 }
 
 // Applies one normalized activity edge transition consistently across broadcast and projection feeds.

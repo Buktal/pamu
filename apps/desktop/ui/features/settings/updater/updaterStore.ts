@@ -12,13 +12,8 @@ import {
   installUpdateAndRestart as installHostUpdateAndRestart,
   subscribeUpdateState,
 } from "@/agent/shell";
-import { extractErrorMessage } from "@/i18n";
-import {
-  useDialogStore,
-  useDraftStore,
-  useLifecycleStore,
-  useWorkbenchSyncStore,
-} from "@/state";
+import { formatCommandFailureParts } from "@/i18n";
+import { useDraftStore, useLifecycleStore } from "@/state";
 import { isUpdateDialogLocked } from "./updaterFormat";
 
 export interface PendingUpdateInstallConfirmation {
@@ -59,6 +54,7 @@ export function createInitialUpdateState(): DesktopUpdateState {
     packagingKind: "unknown",
     checkedAt: null,
     downloadProgress: null,
+    messageCode: null,
     message: null,
     errorContext: null,
     errorId: null,
@@ -83,11 +79,14 @@ async function runCheckForUpdates(
     set({ actionPending: false });
     return next;
   } catch (error) {
+    const failure = formatCommandFailureParts(error);
     const state: DesktopUpdateState = {
       ...get().state,
       status: "error",
-      message: extractErrorMessage(error),
+      messageCode: null,
+      message: failure.message,
       errorContext: "check",
+      errorId: failure.errorId,
       canRetry: true,
     };
     set({ state, actionPending: false, pendingInstallConfirmation: null });
@@ -113,12 +112,15 @@ async function runDownloadUpdate(
     return state;
   } catch (error) {
     const previous = get().state;
+    const failure = formatCommandFailureParts(error);
     const state: DesktopUpdateState = {
       ...previous,
       status: previous.availableVersion ? "available" : "error",
       downloadProgress: null,
-      message: extractErrorMessage(error),
+      messageCode: null,
+      message: failure.message,
       errorContext: "download",
+      errorId: failure.errorId,
       canRetry: true,
     };
     set({ state, actionPending: false });
@@ -160,10 +162,14 @@ async function runInstallUpdateAndRestart(
     return outcome;
   } catch (error) {
     useLifecycleStore.getState().clearExitSettling();
+    const failure = formatCommandFailureParts(error);
     const state: DesktopUpdateState = {
       ...get().state,
-      message: extractErrorMessage(error),
+      status: "error",
+      messageCode: null,
+      message: failure.message,
       errorContext: "install",
+      errorId: failure.errorId,
       canRetry: true,
     };
     set({ state, actionPending: false, pendingInstallConfirmation: null });
@@ -224,11 +230,3 @@ export const useUpdaterStore = create<UpdaterStoreState>((set, get) => ({
   clearPendingInstallConfirmation: () =>
     set({ pendingInstallConfirmation: null }),
 }));
-
-useUpdaterStore.subscribe((store) => {
-  useDialogStore.getState().setModalScope("updater-dialog", store.dialogOpen);
-  useWorkbenchSyncStore.getState().setHostUpdateMetadata({
-    currentVersion: store.state.currentVersion || null,
-    packagingKind: store.state.packagingKind,
-  });
-});

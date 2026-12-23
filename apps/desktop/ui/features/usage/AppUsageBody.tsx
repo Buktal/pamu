@@ -17,7 +17,7 @@ import {
   formatPercent,
   formatSavingsUsd,
   formatUsageUsd,
-} from "@/lib/format";
+} from "@/lib/usageFormat";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import {
   CostConfidenceBadge,

@@ -4,14 +4,13 @@
 
 use std::collections::HashMap;
 
+use pamu_provider_api::InteractionRequest;
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{
-        HistoryPageDirection, InteractionRequest, ThreadHistoryPage, ThreadSnapshot, Turn, TurnItem,
-    },
+    model::{HistoryPageDirection, ThreadHistoryPage, ThreadSnapshot, Turn, TurnItem},
     turn::{hydrate_turn_items, project_item_for_snapshot},
 };
 

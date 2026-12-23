@@ -14,7 +14,6 @@ use std::{fs, io::Read, path::Path, sync::Arc};
 
 use common::wait_turn_terminal;
 use pamu_agent_runtime::{
-    AgentRuntime,
     diagnostics_bundle::{
         DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
         DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
@@ -25,17 +24,15 @@ use pamu_agent_runtime::{
         MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY,
     },
     marketplace::{parse_and_validate_registry_for_targets, registry_executable_candidates},
-    model::{
-        AcpDistributionKind, AcpInstanceConfig, AcpSourceKind, CreateThread,
-        MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderDriverConfig, ProviderInstanceResolver, ProviderSettings,
-        ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, TurnInput, TurnStatus,
-    },
+    model::CreateThread,
     redaction::REDACTED_MARKER,
 };
 use pamu_provider_api::{
-    AcpAuthMethodInfo, AcpAuthMethodKind, ProviderAdapter, ProviderCommand, ProviderEvent,
-    ProviderFuture, ProviderSession, SessionContext,
+    AcpAuthMethodInfo, AcpAuthMethodKind, AcpDistributionKind, AcpInstanceConfig, AcpSourceKind,
+    MAX_PROVIDER_INSTANCES, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCommand, ProviderConfig, ProviderDescription, ProviderEvent,
+    ProviderFuture, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ResolvedProviderInstance, ResolvedRuntimeContext, SessionContext, TurnInput, TurnStatus,
 };
 use tempfile::tempdir;
 use tokio::sync::mpsc;
@@ -57,7 +54,10 @@ impl ProviderAdapter for LeakingAcpMockAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::Available {
                 version: "1.5.0".into(),
@@ -84,16 +84,19 @@ impl ProviderAdapter for LeakingAcpMockAdapter {
     fn authenticate(
         &self,
         _method_id: String,
-        _settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderAuthStatus, String>> {
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderAuthStatus, pamu_provider_api::ProviderError>> {
         Box::pin(async {
-            Err(format!(
+            Err(pamu_provider_api::ProviderError::AuthFailed(format!(
                 "upstream rejected token {ENV_VAR_SECRET} with HTTP 401"
-            ))
+            )))
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel(8);
             let (ev_tx, ev_rx) = mpsc::channel(8);
@@ -130,8 +133,11 @@ struct AcpSecretResolver {
 }
 
 impl ProviderInstanceResolver for AcpSecretResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
-        let driver_config = ProviderDriverConfig::Acp(AcpInstanceConfig {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
+        let provider_config = ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Registry,
             agent_id: Some("goose".into()),
             command_path: Some("/usr/local/bin/goose".into()),
@@ -141,23 +147,24 @@ impl ProviderInstanceResolver for AcpSecretResolver {
             custom_models: vec![],
         });
 
-        let sanitized_settings = ProviderSettings {
+        let sanitized_spec = ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some(instance_id.to_string()),
             executable_path: Some("/usr/local/bin/goose".into()),
             server_url: None,
-            driver_config: Some(driver_config),
-            runtime: ResolvedRuntimeContext::default(),
+            provider_config: Some(provider_config),
         };
-        let mut runtime_settings = sanitized_settings.clone();
-        runtime_settings.runtime = ResolvedRuntimeContext {
-            data_dir: Some(self.data_dir.clone()),
-            environment: vec![("GOOSE_API_KEY".to_string(), ENV_VAR_SECRET.to_string())],
-            secret_values: vec![ENV_VAR_SECRET.to_string()],
-            api_key: None,
-            server_password: None,
-            config_fingerprint: Some("marketplace-goose-v1".into()),
-            acp_registry_launch: None,
+        let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
+            spec: sanitized_spec.clone(),
+            runtime: ResolvedRuntimeContext {
+                data_dir: Some(self.data_dir.clone()),
+                environment: vec![("GOOSE_API_KEY".to_string(), ENV_VAR_SECRET.to_string())],
+                secret_values: vec![ENV_VAR_SECRET.to_string()],
+                api_key: None,
+                server_password: None,
+                config_fingerprint: Some("marketplace-goose-v1".into()),
+                acp_registry_launch: None,
+            },
         };
 
         Ok(ResolvedProviderInstance {
@@ -165,8 +172,8 @@ impl ProviderInstanceResolver for AcpSecretResolver {
             display_name: "Goose Agent".to_string(),
             accent_color: None,
             enabled: true,
-            sanitized_settings,
-            runtime_settings,
+            sanitized_spec,
+            runtime_launch,
         })
     }
 }
@@ -347,11 +354,12 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
     let resolver = Arc::new(AcpSecretResolver {
         data_dir: dir.path().to_path_buf(),
     });
-    let runtime = AgentRuntime::open_with_resolver(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         vec![Arc::new(LeakingAcpMockAdapter) as Arc<dyn ProviderAdapter>],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build()
     .expect("open runtime");
 
     // 1. Auth error from ACP adapter must scrub the env_var secret cleanly.
@@ -371,7 +379,7 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws.path.clone(),
-            provider: ProviderSettings::new("acp"),
+            provider: ProviderLaunchSpec::new("acp"),
             instance_id: Some("acp-goose".into()),
             worktree_path: None,
             worktree_branch: None,
@@ -460,7 +468,7 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
             },
             providers: vec![DiagnosticProviderSnapshot {
                 id: "acp-goose".into(),
-                driver: "acp".into(),
+                provider_kind: "acp".into(),
                 display_name: "Goose Agent".into(),
                 enabled: true,
                 builtin_default: false,

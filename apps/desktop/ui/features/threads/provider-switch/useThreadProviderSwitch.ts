@@ -7,7 +7,7 @@
 
 import type {
   ProviderInstanceConfig,
-  ProviderSettings,
+  ProviderLaunchSpec,
   Thread,
 } from "@pamu/contracts";
 import { useCallback, useMemo } from "react";
@@ -19,7 +19,7 @@ import type {
 import {
   buildInstanceProviderSettings,
   resolveAccentDotClass,
-} from "@/lib/providerDrivers";
+} from "@/lib/providerDescriptors";
 import { useSettingsStore } from "@/state";
 import {
   type PendingProviderSwitchDraft,
@@ -36,7 +36,7 @@ export interface UseThreadProviderSwitchParams {
 export interface ThreadProviderSwitchBinding {
   draft: PendingProviderSwitchDraft | null;
   effectiveInstanceId: string;
-  effectiveProviderSettings: ProviderSettings;
+  effectiveProviderSettings: ProviderLaunchSpec;
   effectiveProviderLabel: string;
   effectiveModelId: string | null;
   effectiveReasoningEffort: string | null;
@@ -61,7 +61,7 @@ function buildProviderSwitchOptions(
     .map((instance) => ({
       instanceId: instance.id,
       displayName: instance.displayName,
-      provider: instance.driver,
+      provider: instance.providerKind,
       dotClass: resolveAccentDotClass(instance.accentColor),
       defaultModelId: instance.lastModelId,
     }));
@@ -71,8 +71,8 @@ function buildProviderSwitchOptions(
 function resolveEffectiveProviderSettings(
   draft: PendingProviderSwitchDraft | null,
   targetConfig: ProviderInstanceConfig | null,
-  threadProvider: ProviderSettings,
-): ProviderSettings {
+  threadProvider: ProviderLaunchSpec,
+): ProviderLaunchSpec {
   if (!draft) return threadProvider;
   if (targetConfig) {
     return buildInstanceProviderSettings(targetConfig);
@@ -82,7 +82,7 @@ function resolveEffectiveProviderSettings(
     instanceId: draft.targetInstanceId,
     executablePath: null,
     serverUrl: null,
-    driverConfig: null,
+    providerConfig: null,
   };
 }
 

@@ -8,7 +8,8 @@ use std::{
 };
 
 use pamu_provider_api::{
-    CompactionTrigger, ProviderAdapter, ProviderSettings, ResolvedExternalMcpServer, TurnInput,
+    CompactionTrigger, ProviderAdapter, ResolvedProviderLaunch, TurnInput,
+    WorkspaceSessionTrustPolicy,
 };
 use tokio::task::AbortHandle;
 use uuid::Uuid;
@@ -42,10 +43,9 @@ pub const MAX_POST_COMPACTION_TURNS_PER_THREAD: usize = 16;
 pub(in crate::runtime) struct CompactionDispatchContext {
     pub thread_id: Uuid,
     pub record: Thread,
-    pub runtime_settings: ProviderSettings,
+    pub runtime_launch: ResolvedProviderLaunch,
     pub provider: Arc<dyn ProviderAdapter>,
-    pub external_mcp_servers: Vec<ResolvedExternalMcpServer>,
-    pub external_mcp_fingerprint: String,
+    pub workspace_trust: WorkspaceSessionTrustPolicy,
     pub trigger: CompactionTrigger,
     pub custom_instructions: Option<String>,
     pub timeout: Duration,
@@ -93,9 +93,15 @@ pub(in crate::runtime) struct CompactionRegistry {
     pub queued: HashMap<Uuid, QueuedCompaction>,
     pub post_compaction_turns: HashMap<Uuid, VecDeque<QueuedPostCompactionTurn>>,
     pub promoting: HashSet<Uuid>,
+    pub starting: HashSet<Uuid>,
 }
 
 impl CompactionRegistry {
+    /// Returns whether `thread_id` has an in-flight `compact_thread` startup reservation.
+    pub(in crate::runtime) fn is_starting(&self, thread_id: Uuid) -> bool {
+        self.starting.contains(&thread_id)
+    }
+
     /// Returns whether `thread_id` is currently inside an off-lock compaction or post-compaction promotion task.
     pub(in crate::runtime) fn is_promoting(&self, thread_id: Uuid) -> bool {
         self.promoting.contains(&thread_id)

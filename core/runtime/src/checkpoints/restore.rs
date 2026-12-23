@@ -197,6 +197,7 @@ impl CheckpointService {
             cwd: execution_root.to_path_buf(),
             checkpoint_ref: pre_restore_ref.to_string(),
             timeout: self.inner.policy.git_op_timeout,
+            cancel: None,
         };
         let cli = Arc::clone(&self.inner.cli);
         let outcome = self

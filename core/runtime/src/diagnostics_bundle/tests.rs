@@ -78,7 +78,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             "opencode-remote-pass-7766".to_string(),
         ],
         settings: DiagnosticSettingsSnapshot {
-            version: 5,
+            version: 1,
             theme: "dark".to_string(),
             language: "zh-cn".to_string(),
             window_maximized: Some(false),
@@ -90,6 +90,8 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             previous_worktrees_directories: vec![r"C:\Users\Alice\OldWorktrees".to_string()],
             close_to_tray: true,
             ui_zoom_percent: 110,
+            ui_font_size: 14,
+            code_font_size: 13,
             preferred_external_editor: Some(r"C:\Users\Alice\Editors\code.cmd".to_string()),
             outbound_proxy_mode: crate::host_contracts::OutboundProxyMode::Custom,
             outbound_proxy_custom_url: Some(
@@ -102,7 +104,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
         },
         providers: vec![DiagnosticProviderSnapshot {
             id: "opencode-remote".to_string(),
-            driver: "opencode".to_string(),
+            provider_kind: "opencode".to_string(),
             display_name: "Remote OpenCode".to_string(),
             enabled: true,
             builtin_default: false,

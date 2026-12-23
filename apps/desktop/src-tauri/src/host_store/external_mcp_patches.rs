@@ -1,26 +1,28 @@
 //! Secret-safe patch and clone helpers reconciling write-time external MCP transport inputs
-//! against `InstanceSecretStore` while enforcing strict 1:1 `sec_*` ownership.
+//! into a single [`SecretBatchPatch`] while enforcing strict 1:1 `sec_*` ownership.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashSet};
 
 use pamu_agent_runtime::CommandFailureCode;
 use pamu_provider_api::{
-    ExternalMcpAuthConfig, ExternalMcpAuthPatch, ExternalMcpHeaderEntry, ExternalMcpHeaderPatch,
-    ExternalMcpServerConfig, ExternalMcpTransportConfig, ExternalMcpTransportInput,
-    ProviderEnvVarEntry, ProviderEnvVarPatch, SecretFieldPatch, is_valid_env_var_name,
-    is_valid_external_mcp_id, is_valid_header_name,
+    ExternalMcpAuthConfig, ExternalMcpAuthPatch, ExternalMcpHeaderEntry,
+    ExternalMcpRemoteTransportConfig, ExternalMcpServerConfig, ExternalMcpTransportConfig,
+    ExternalMcpTransportInput, ProviderEnvVarEntry, is_valid_external_mcp_id,
 };
 use uuid::Uuid;
 
-use super::{external_mcp::ExternalMcpStoreError, secrets::InstanceSecretStore};
+use super::{
+    external_mcp::ExternalMcpStoreError,
+    secret_patches::{stage_env_patches, stage_header_patches, stage_secret_slot},
+    secrets::SecretBatchPatch,
+};
 
-/// Applies a transport create/update patch while maintaining 1:1 `sec_*` ownership and tracking
-/// newly written vs obsolete secret refs for atomic commit/rollback.
-pub(super) fn apply_transport_patch(
+/// Stages a transport create/update patch into `batch` while maintaining 1:1 `sec_*` ownership
+/// and collecting obsolete refs for post-commit cleanup.
+pub(super) fn stage_transport_patch(
     existing: Option<&ExternalMcpTransportConfig>,
     input: ExternalMcpTransportInput,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
+    batch: &mut SecretBatchPatch,
     obsolete: &mut Vec<String>,
 ) -> Result<ExternalMcpTransportConfig, ExternalMcpStoreError> {
     let prev_env = match existing {
@@ -29,22 +31,19 @@ pub(super) fn apply_transport_patch(
     };
     let prev_headers = match existing {
         Some(
-            ExternalMcpTransportConfig::StreamableHttp { headers, .. }
-            | ExternalMcpTransportConfig::Sse { headers, .. },
-        ) => headers.as_slice(),
+            ExternalMcpTransportConfig::StreamableHttp(remote)
+            | ExternalMcpTransportConfig::Sse(remote),
+        ) => remote.headers.as_slice(),
         _ => &[],
     };
     let prev_bearer_ref = match existing {
         Some(
-            ExternalMcpTransportConfig::StreamableHttp {
-                auth: ExternalMcpAuthConfig::Bearer { token_secret_ref },
-                ..
-            }
-            | ExternalMcpTransportConfig::Sse {
-                auth: ExternalMcpAuthConfig::Bearer { token_secret_ref },
-                ..
-            },
-        ) => token_secret_ref.clone(),
+            ExternalMcpTransportConfig::StreamableHttp(remote)
+            | ExternalMcpTransportConfig::Sse(remote),
+        ) => match &remote.auth {
+            ExternalMcpAuthConfig::Bearer { token_secret_ref } => token_secret_ref.clone(),
+            _ => None,
+        },
         _ => None,
     };
 
@@ -63,7 +62,7 @@ pub(super) fn apply_transport_patch(
             if let Some(secret_ref) = prev_bearer_ref {
                 obsolete.push(secret_ref);
             }
-            let next_env = apply_env_patches(prev_env, env, secrets, newly_written, obsolete)?;
+            let next_env = stage_env_patches(prev_env, env, batch, obsolete)?;
             Ok(ExternalMcpTransportConfig::Stdio {
                 command: command.trim().to_string(),
                 args,
@@ -75,38 +74,37 @@ pub(super) fn apply_transport_patch(
                 env: next_env,
             })
         }
-        ExternalMcpTransportInput::StreamableHttp { url, headers, auth } => {
+        ExternalMcpTransportInput::StreamableHttp(remote) => {
             retire_env_refs(prev_env, obsolete);
-            let next_headers =
-                apply_header_patches(prev_headers, headers, secrets, newly_written, obsolete)?;
-            let next_auth =
-                apply_auth_patch(prev_bearer_ref, auth, secrets, newly_written, obsolete)?;
-            Ok(ExternalMcpTransportConfig::StreamableHttp {
-                url: url.trim().to_string(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+            let next_headers = stage_header_patches(prev_headers, remote.headers, batch, obsolete)?;
+            let next_auth = stage_auth_patch(prev_bearer_ref, remote.auth, batch, obsolete)?;
+            Ok(ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.trim().to_string(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
         }
-        ExternalMcpTransportInput::Sse { url, headers, auth } => {
+        ExternalMcpTransportInput::Sse(remote) => {
             retire_env_refs(prev_env, obsolete);
-            let next_headers =
-                apply_header_patches(prev_headers, headers, secrets, newly_written, obsolete)?;
-            let next_auth =
-                apply_auth_patch(prev_bearer_ref, auth, secrets, newly_written, obsolete)?;
-            Ok(ExternalMcpTransportConfig::Sse {
-                url: url.trim().to_string(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+            let next_headers = stage_header_patches(prev_headers, remote.headers, batch, obsolete)?;
+            let next_auth = stage_auth_patch(prev_bearer_ref, remote.auth, batch, obsolete)?;
+            Ok(ExternalMcpTransportConfig::Sse(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.trim().to_string(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
         }
     }
 }
 
-/// Duplicates every `sec_*` secret owned by `transport` into fresh unique `sec_*` handles.
-pub(super) fn clone_transport_secrets(
+/// Stages in-vault copies for every `sec_*` secret owned by `transport` into `batch`.
+pub(super) fn stage_clone_transport_secrets(
     transport: &ExternalMcpTransportConfig,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
+    batch: &mut SecretBatchPatch,
 ) -> Result<ExternalMcpTransportConfig, ExternalMcpStoreError> {
     match transport {
         ExternalMcpTransportConfig::Stdio {
@@ -117,8 +115,7 @@ pub(super) fn clone_transport_secrets(
         } => {
             let mut next_env = Vec::with_capacity(env.len());
             for entry in env {
-                let fresh_ref =
-                    clone_secret_ref(entry.secret_ref.as_deref(), secrets, newly_written)?;
+                let fresh_ref = stage_clone_ref(entry.secret_ref.as_deref(), batch)?;
                 next_env.push(ProviderEnvVarEntry {
                     name: entry.name.clone(),
                     sensitive: entry.sensitive,
@@ -133,23 +130,69 @@ pub(super) fn clone_transport_secrets(
                 env: next_env,
             })
         }
-        ExternalMcpTransportConfig::StreamableHttp { url, headers, auth } => {
-            let next_headers = clone_headers(headers, secrets, newly_written)?;
-            let next_auth = clone_auth(auth, secrets, newly_written)?;
-            Ok(ExternalMcpTransportConfig::StreamableHttp {
-                url: url.clone(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+        ExternalMcpTransportConfig::StreamableHttp(remote) => {
+            let next_headers = stage_clone_headers(&remote.headers, batch)?;
+            let next_auth = stage_clone_auth(&remote.auth, batch)?;
+            Ok(ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.clone(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
         }
-        ExternalMcpTransportConfig::Sse { url, headers, auth } => {
-            let next_headers = clone_headers(headers, secrets, newly_written)?;
-            let next_auth = clone_auth(auth, secrets, newly_written)?;
-            Ok(ExternalMcpTransportConfig::Sse {
-                url: url.clone(),
-                headers: next_headers,
-                auth: next_auth,
-            })
+        ExternalMcpTransportConfig::Sse(remote) => {
+            let next_headers = stage_clone_headers(&remote.headers, batch)?;
+            let next_auth = stage_clone_auth(&remote.auth, batch)?;
+            Ok(ExternalMcpTransportConfig::Sse(
+                ExternalMcpRemoteTransportConfig {
+                    url: remote.url.clone(),
+                    headers: next_headers,
+                    auth: next_auth,
+                },
+            ))
+        }
+    }
+}
+
+/// Clears any staged clone destination `sec_*` ref whose source entry was absent from the vault.
+pub(super) fn prune_missing_cloned_refs(
+    transport: &mut ExternalMcpTransportConfig,
+    missing_dests: &HashSet<String>,
+) {
+    if missing_dests.is_empty() {
+        return;
+    }
+    match transport {
+        ExternalMcpTransportConfig::Stdio { env, .. } => {
+            for entry in env {
+                if entry
+                    .secret_ref
+                    .as_deref()
+                    .is_some_and(|r| missing_dests.contains(r))
+                {
+                    entry.secret_ref = None;
+                }
+            }
+        }
+        ExternalMcpTransportConfig::StreamableHttp(remote)
+        | ExternalMcpTransportConfig::Sse(remote) => {
+            for entry in &mut remote.headers {
+                if entry
+                    .secret_ref
+                    .as_deref()
+                    .is_some_and(|r| missing_dests.contains(r))
+                {
+                    entry.secret_ref = None;
+                }
+            }
+            if let ExternalMcpAuthConfig::Bearer { token_secret_ref } = &mut remote.auth
+                && token_secret_ref
+                    .as_deref()
+                    .is_some_and(|r| missing_dests.contains(r))
+            {
+                *token_secret_ref = None;
+            }
         }
     }
 }
@@ -221,126 +264,17 @@ fn retire_env_refs(prev_env: &[ProviderEnvVarEntry], obsolete: &mut Vec<String>)
     }
 }
 
-/// Reconciles 3-state env var patches against `InstanceSecretStore`.
-fn apply_env_patches(
-    existing: &[ProviderEnvVarEntry],
-    patches: Vec<ProviderEnvVarPatch>,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
-    obsolete: &mut Vec<String>,
-) -> Result<Vec<ProviderEnvVarEntry>, ExternalMcpStoreError> {
-    let mut existing_refs: HashMap<String, String> = existing
-        .iter()
-        .filter_map(|e| Some((e.name.to_ascii_uppercase(), e.secret_ref.clone()?)))
-        .collect();
-    let mut out = Vec::with_capacity(patches.len());
-    for patch in patches {
-        let name = patch.name.trim().to_string();
-        if !is_valid_env_var_name(&name) {
-            return Err(ExternalMcpStoreError::new(
-                CommandFailureCode::ExternalMcpInvalidConfig,
-                format!("环境变量名无效：{name}"),
-            ));
-        }
-        let prev_ref = existing_refs.remove(&name.to_ascii_uppercase());
-        if patch.sensitive {
-            let mut slot = prev_ref;
-            let secret_patch = match patch.secret {
-                Some(explicit) => explicit,
-                None => match patch.value {
-                    Some(raw) if !raw.is_empty() => SecretFieldPatch::Set { value: raw },
-                    _ => SecretFieldPatch::Keep,
-                },
-            };
-            apply_secret_slot(&mut slot, secret_patch, secrets, newly_written, obsolete)?;
-            out.push(ProviderEnvVarEntry {
-                name,
-                sensitive: true,
-                value: None,
-                secret_ref: slot,
-            });
-        } else {
-            if let Some(old_ref) = prev_ref {
-                obsolete.push(old_ref);
-            }
-            out.push(ProviderEnvVarEntry {
-                name,
-                sensitive: false,
-                value: Some(patch.value.unwrap_or_default()),
-                secret_ref: None,
-            });
-        }
-    }
-    obsolete.extend(existing_refs.into_values());
-    Ok(out)
-}
-
-/// Reconciles 3-state HTTP header patches against `InstanceSecretStore`.
-fn apply_header_patches(
-    existing: &[ExternalMcpHeaderEntry],
-    patches: Vec<ExternalMcpHeaderPatch>,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
-    obsolete: &mut Vec<String>,
-) -> Result<Vec<ExternalMcpHeaderEntry>, ExternalMcpStoreError> {
-    let mut existing_refs: HashMap<String, String> = existing
-        .iter()
-        .filter_map(|h| Some((h.name.to_ascii_lowercase(), h.secret_ref.clone()?)))
-        .collect();
-    let mut out = Vec::with_capacity(patches.len());
-    for patch in patches {
-        let name = patch.name.trim().to_string();
-        if !is_valid_header_name(&name) {
-            return Err(ExternalMcpStoreError::new(
-                CommandFailureCode::ExternalMcpInvalidConfig,
-                format!("HTTP 请求头名称无效：{name}"),
-            ));
-        }
-        let prev_ref = existing_refs.remove(&name.to_ascii_lowercase());
-        if patch.sensitive {
-            let mut slot = prev_ref;
-            let secret_patch = match patch.secret {
-                SecretFieldPatch::Keep => match patch.value {
-                    Some(raw) if !raw.is_empty() => SecretFieldPatch::Set { value: raw },
-                    _ => SecretFieldPatch::Keep,
-                },
-                other => other,
-            };
-            apply_secret_slot(&mut slot, secret_patch, secrets, newly_written, obsolete)?;
-            out.push(ExternalMcpHeaderEntry {
-                name,
-                sensitive: true,
-                value: None,
-                secret_ref: slot,
-            });
-        } else {
-            if let Some(old_ref) = prev_ref {
-                obsolete.push(old_ref);
-            }
-            out.push(ExternalMcpHeaderEntry {
-                name,
-                sensitive: false,
-                value: Some(patch.value.unwrap_or_default()),
-                secret_ref: None,
-            });
-        }
-    }
-    obsolete.extend(existing_refs.into_values());
-    Ok(out)
-}
-
-/// Reconciles remote auth config patches while maintaining 1:1 Bearer token `sec_*` ownership.
-fn apply_auth_patch(
+/// Stages remote auth config patches into `batch` while maintaining 1:1 Bearer token ownership.
+fn stage_auth_patch(
     prev_bearer_ref: Option<String>,
     patch: ExternalMcpAuthPatch,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
+    batch: &mut SecretBatchPatch,
     obsolete: &mut Vec<String>,
 ) -> Result<ExternalMcpAuthConfig, ExternalMcpStoreError> {
     match patch {
         ExternalMcpAuthPatch::Bearer { token } => {
             let mut slot = prev_bearer_ref;
-            apply_secret_slot(&mut slot, token, secrets, newly_written, obsolete)?;
+            stage_secret_slot(&mut slot, token, batch, obsolete)?;
             Ok(ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: slot,
             })
@@ -357,72 +291,28 @@ fn apply_auth_patch(
             }
             Ok(ExternalMcpAuthConfig::CustomHeaders)
         }
-        ExternalMcpAuthPatch::OAuth2 { .. } => Err(ExternalMcpStoreError::new(
-            CommandFailureCode::ExternalMcpInvalidConfig,
-            "当前版本暂不支持外部 MCP OAuth2 认证，请改用 Bearer Token 或自定义请求头",
-        )),
     }
 }
 
-/// Applies one 3-state `SecretFieldPatch` onto a `sec_*` reference slot.
-fn apply_secret_slot(
-    slot: &mut Option<String>,
-    patch: SecretFieldPatch,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
-    obsolete: &mut Vec<String>,
-) -> Result<(), ExternalMcpStoreError> {
-    match patch {
-        SecretFieldPatch::Keep => {}
-        SecretFieldPatch::Set { value } => {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                if let Some(old_ref) = slot.take() {
-                    obsolete.push(old_ref);
-                }
-            } else {
-                let new_ref = secrets.put_new(trimmed)?;
-                newly_written.push(new_ref.clone());
-                if let Some(old_ref) = slot.replace(new_ref) {
-                    obsolete.push(old_ref);
-                }
-            }
-        }
-        SecretFieldPatch::Clear => {
-            if let Some(old_ref) = slot.take() {
-                obsolete.push(old_ref);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Copies a single `sec_*` reference into a brand-new unique `sec_*` file.
-fn clone_secret_ref(
+/// Stages an in-vault copy of a single `sec_*` reference inside `batch`.
+fn stage_clone_ref(
     old_ref: Option<&str>,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
+    batch: &mut SecretBatchPatch,
 ) -> Result<Option<String>, ExternalMcpStoreError> {
     let Some(ref_id) = old_ref else {
         return Ok(None);
     };
-    let Some(plaintext) = secrets.get(ref_id)? else {
-        return Ok(None);
-    };
-    let fresh = secrets.put_new(&plaintext)?;
-    newly_written.push(fresh.clone());
-    Ok(Some(fresh))
+    Ok(Some(batch.stage_clone(ref_id)?))
 }
 
-/// Duplicates secret refs on remote headers into fresh unique `sec_*` handles.
-fn clone_headers(
+/// Stages in-vault copies for remote header `sec_*` references inside `batch`.
+fn stage_clone_headers(
     headers: &[ExternalMcpHeaderEntry],
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
+    batch: &mut SecretBatchPatch,
 ) -> Result<Vec<ExternalMcpHeaderEntry>, ExternalMcpStoreError> {
     let mut out = Vec::with_capacity(headers.len());
     for entry in headers {
-        let fresh_ref = clone_secret_ref(entry.secret_ref.as_deref(), secrets, newly_written)?;
+        let fresh_ref = stage_clone_ref(entry.secret_ref.as_deref(), batch)?;
         out.push(ExternalMcpHeaderEntry {
             name: entry.name.clone(),
             sensitive: entry.sensitive,
@@ -433,17 +323,16 @@ fn clone_headers(
     Ok(out)
 }
 
-/// Duplicates Bearer token secret ref on remote auth into a fresh unique `sec_*` handle.
-fn clone_auth(
+/// Stages an in-vault copy for a remote Bearer token `sec_*` reference inside `batch`.
+fn stage_clone_auth(
     auth: &ExternalMcpAuthConfig,
-    secrets: &InstanceSecretStore,
-    newly_written: &mut Vec<String>,
+    batch: &mut SecretBatchPatch,
 ) -> Result<ExternalMcpAuthConfig, ExternalMcpStoreError> {
     match auth {
         ExternalMcpAuthConfig::Bearer {
             token_secret_ref: Some(ref_id),
         } => {
-            let fresh_ref = clone_secret_ref(Some(ref_id.as_str()), secrets, newly_written)?;
+            let fresh_ref = stage_clone_ref(Some(ref_id.as_str()), batch)?;
             Ok(ExternalMcpAuthConfig::Bearer {
                 token_secret_ref: fresh_ref,
             })

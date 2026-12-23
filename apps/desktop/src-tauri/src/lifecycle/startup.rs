@@ -5,7 +5,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
@@ -16,17 +16,18 @@ use pamu_agent_runtime::diagnostics::stage;
 use pamu_agent_runtime::host_contracts::NotificationClickedEvent;
 pub use pamu_agent_runtime::host_contracts::UiFailure;
 use pamu_agent_runtime::{
-    CommandFailureCode, GitService, ManagedWorktreeRootsProvider, ManagedWorktreeService,
-    RuntimeServices, WorkspaceFilesService, default_worktrees_directory, diagnostics,
+    CommandFailureCode, ManagedWorktreeRootsProvider, RuntimeBuilder, RuntimeServices, diagnostics,
 };
 use tauri::{AppHandle, Manager, RunEvent, path::BaseDirectory};
 use tauri_specta::Event;
 use uuid::Uuid;
 
+use super::subscriptions::{
+    TerminalSubscriptions, ThreadSubscriptions, spawn_runtime_event_forwarders,
+};
 use super::window::{available_monitor_work_areas, resolve_monitor_work_area_placement};
 use super::{
-    exit::{self, ExitCoordinator},
-    local_logs::{self, LocalLogs},
+    exit, local_logs,
     native_failure::{
         FailureNotice, IssueSeverity, LocalizedText, StartupStorageFailure, TITLE_LOGS_UNAVAILABLE,
         TITLE_STARTUP_FAILURE, TITLE_UI_ERROR, classify_host_io_open_failure,
@@ -37,19 +38,14 @@ use super::{
     window::{MAIN_WINDOW, attach_window_state_listener, build_main_window, resolve_is_english},
 };
 use crate::{
-    commands::{
-        HostCommandError, HostResult, runtime::IpcSubscriptions, terminal::TerminalSubscriptions,
-    },
+    commands::{HostCommandError, HostResult},
+    host::{DesktopHost, OpenedHostServices},
     host_store::{
         external_mcp::DesktopExternalMcpResolver,
         secrets::InstanceSecretStore,
         settings::{PendingSettings, SettingsStore},
     },
-    ipc::events::{
-        GitChangedPushEvent, NotificationClickedPushEvent, RuntimeQuotaUpdatedPushEvent,
-        RuntimeThreadActivityPushEvent, WorkspaceDirsChangedPushEvent,
-        WorktreeCreationProgressPushEvent,
-    },
+    ipc::events::NotificationClickedPushEvent,
     providers::{
         antigravity_auth, codex_auth_watcher::CodexAuthWatcher, instances::DesktopInstanceResolver,
     },
@@ -77,7 +73,7 @@ impl Startup {
         {
             Ok(_) => Ok(true),
             Err(READY) => Ok(false),
-            Err(_) => Err("Pamu 启动失败"),
+            Err(_) => Err("Pamu failed to start"),
         }
     }
 
@@ -115,12 +111,13 @@ pub fn initialize(app: &AppHandle) {
         app.package_info().version.to_string(),
         run_id,
     );
-    app.manage(logs);
+    let host = app.state::<DesktopHost>();
+    host.set_local_logs(logs);
     #[cfg(unix)]
     if raise_file_descriptor_limit().is_err() {
         diagnostics::failure(stage::HOST, "无法提高可用文件描述符上限");
     }
-    app.manage(crate::updater::UpdateManager::new(app.clone()));
+    host.set_updater(crate::updater::UpdateManager::new(app.clone()));
     diagnostics::info(stage::STARTUP, "开始启动 Pamu");
 
     let app = app.clone();
@@ -128,8 +125,8 @@ pub fn initialize(app: &AppHandle) {
         let result = open_storage(&app, run_id);
         let host = app.clone();
         let _ = app.run_on_main_thread(move || match result {
-            Ok((settings, secrets, resolver, services)) => {
-                create_main_window(&host, settings, secrets, resolver, services)
+            Ok((settings, secrets, resolver, services, run_marker)) => {
+                create_main_window(&host, settings, secrets, resolver, services, run_marker)
             }
             Err(StartupStorageError::Storage { data_dir, failure }) => {
                 handle_storage_open_failure(&host, data_dir.join(DATABASE_FILE_NAME), *failure);
@@ -153,6 +150,14 @@ type OpenedStorage = (
     Arc<InstanceSecretStore>,
     Arc<DesktopInstanceResolver>,
     RuntimeServices,
+);
+
+type OpenedStorageWithMarker = (
+    Arc<SettingsStore>,
+    Arc<InstanceSecretStore>,
+    Arc<DesktopInstanceResolver>,
+    RuntimeServices,
+    Option<RunMarker>,
 );
 
 /// Raises the Unix soft descriptor limit without changing the OS hard limit or lowering an existing limit.
@@ -192,7 +197,10 @@ enum StartupStorageError {
 }
 
 /// Opens desktop settings, restricted secret store, and session database, then writes the run marker while locked.
-fn open_storage(app: &AppHandle, run_id: Uuid) -> Result<OpenedStorage, StartupStorageError> {
+fn open_storage(
+    app: &AppHandle,
+    run_id: Uuid,
+) -> Result<OpenedStorageWithMarker, StartupStorageError> {
     let data = app.path().app_data_dir().map_err(|_| {
         StartupStorageError::Fatal(LocalizedText::new(
             "无法确定 Pamu 用户数据目录",
@@ -215,47 +223,40 @@ fn open_storage(app: &AppHandle, run_id: Uuid) -> Result<OpenedStorage, StartupS
         })?;
     antigravity_auth::sweep_startup_temp_dirs(&data);
 
-    match RunMarker::start(&data, run_id) {
-        Ok(marker) => {
-            app.manage(marker);
-        }
+    let run_marker = match RunMarker::start(&data, run_id) {
+        Ok(marker) => Some(marker),
         Err(_) => {
             diagnostics::failure(stage::STARTUP, "无法记录本次运行状态");
+            None
         }
-    }
-    diagnostics::info(stage::STORAGE, "已打开用户设置与会话数据库");
-    Ok((settings, secrets, resolver, services))
+    };
+    diagnostics::info(stage::STORAGE, "已打开用户设置与线程数据库");
+    Ok((settings, secrets, resolver, services, run_marker))
 }
 
-/// Dynamic `ManagedWorktreeRootsProvider` backed by the desktop host's live `SettingsStore`.
-/// Falls back to `<data_dir>/worktrees` until settings commit completes during startup.
+/// Dynamic `ManagedWorktreeRootsProvider` backed directly by the desktop host's live `SettingsStore`.
 struct DesktopManagedWorktreeRootsProvider {
-    data_dir: std::path::PathBuf,
-    settings: Arc<OnceLock<Arc<SettingsStore>>>,
+    settings: Arc<SettingsStore>,
 }
 
 impl ManagedWorktreeRootsProvider for DesktopManagedWorktreeRootsProvider {
     /// Returns the live deduplicated managed worktree roots (`[default, active?, ...previous]`).
     fn managed_worktree_roots(&self) -> Vec<std::path::PathBuf> {
-        if let Some(store) = self.settings.get() {
-            return store.managed_worktree_roots();
-        }
-        vec![default_worktrees_directory(&self.data_dir)]
+        self.settings.managed_worktree_roots()
     }
 
     /// Returns the active root directory where newly created managed worktrees are placed.
     fn active_worktree_root(&self) -> Option<std::path::PathBuf> {
-        if let Some(store) = self.settings.get() {
-            return Some(std::path::PathBuf::from(
-                store.managed_worktree_roots_info().effective_directory,
-            ));
-        }
-        Some(default_worktrees_directory(&self.data_dir))
+        Some(std::path::PathBuf::from(
+            self.settings
+                .managed_worktree_roots_info()
+                .effective_directory,
+        ))
     }
 }
 
-/// Inspects settings read-only, opens SQLite with a deferred instance resolver, and commits settings
-/// only after both version gates pass so higher-version files are never modified on disk.
+/// Inspects settings read-only, wires live in-memory `SettingsStore` directly into all resolvers,
+/// opens SQLite, and commits any pending settings quarantine only after both version gates pass.
 pub(super) fn open_storage_at(
     data: &std::path::Path,
     bridge: std::path::PathBuf,
@@ -271,120 +272,92 @@ pub(super) fn open_storage_at(
     })?;
     let pending_settings =
         PendingSettings::inspect(data).map_err(|error| classify_settings_open_failure(&error))?;
-    let settings_slot = Arc::new(OnceLock::new());
+    let (settings, pending_commit) = pending_settings.into_uncommitted_store();
+    let settings = Arc::new(settings);
     let secrets = Arc::new(InstanceSecretStore::new(data));
-    let resolver = Arc::new(DesktopInstanceResolver::new_deferred(
+    let resolver = Arc::new(DesktopInstanceResolver::new(
         data.to_path_buf(),
-        settings_slot.clone(),
+        settings.clone(),
         secrets.clone(),
     ));
-    let external_mcp_resolver = Arc::new(DesktopExternalMcpResolver::new_deferred(
-        settings_slot.clone(),
+    let external_mcp_resolver = Arc::new(DesktopExternalMcpResolver::new(
+        settings.clone(),
         secrets.clone(),
     ));
-    let services = RuntimeServices::open_with_resolver(
-        &data.join(DATABASE_FILE_NAME),
-        builtin_adapters(bridge),
-        resolver.clone(),
-    )
-    .map_err(classify_runtime_open_failure)?;
-    services
-        .runtime
-        .set_external_mcp_resolver(external_mcp_resolver);
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(DesktopManagedWorktreeRootsProvider {
-            data_dir: data.to_path_buf(),
-            settings: settings_slot.clone(),
-        }));
-    let settings = Arc::new(
-        pending_settings
-            .commit()
-            .map_err(|error| classify_settings_open_failure(&error))?,
-    );
-    if pamu_adapter_support::http::configure_outbound_proxy(
-        settings.current().outbound_proxy.into(),
-    )
-    .is_err()
+    let services = RuntimeBuilder::new(data.join(DATABASE_FILE_NAME), builtin_adapters(bridge))
+        .instance_resolver(resolver.clone())
+        .external_mcp_resolver(external_mcp_resolver)
+        .worktree_roots_provider(Arc::new(DesktopManagedWorktreeRootsProvider {
+            settings: settings.clone(),
+        }))
+        .build_services()
+        .map_err(classify_runtime_open_failure)?;
+    pending_commit
+        .commit()
+        .map_err(|error| classify_settings_open_failure(&error))?;
+    if pamu_platform::http::configure_outbound_proxy(settings.current().outbound_proxy.into())
+        .is_err()
     {
         diagnostics::failure(stage::HOST, "应用全局出站代理配置失败");
     }
-    let _ = settings_slot.set(settings.clone());
     Ok((settings, secrets, resolver, services))
 }
 
-/// Registers runtime services and constructs the primary desktop window with restored bounds and event forwarders.
+/// Registers runtime services atomically in `DesktopHost` and constructs the primary desktop window.
 fn create_main_window(
     app: &AppHandle,
     settings: Arc<SettingsStore>,
     secrets: Arc<InstanceSecretStore>,
     resolver: Arc<DesktopInstanceResolver>,
     services: RuntimeServices,
+    run_marker: Option<RunMarker>,
 ) {
     let initial = settings.current();
     let monitors = available_monitor_work_areas(app);
     let placement = resolve_monitor_work_area_placement(initial.window, &monitors);
-    spawn_workspace_dirs_forwarder(app.clone(), services.workspace_files.clone());
-    spawn_git_changed_forwarder(app.clone(), services.git.clone());
-    spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());
-    spawn_broadcast_forwarder(
-        app,
-        services.runtime.subscribe_quota_updates(),
-        RuntimeQuotaUpdatedPushEvent,
-    );
-    spawn_broadcast_forwarder(
-        app,
-        services.runtime.subscribe_thread_activity(),
-        RuntimeThreadActivityPushEvent,
-    );
+    let host = app.state::<DesktopHost>();
+
+    spawn_runtime_event_forwarders(app, &host.exit, &services);
+    let codex_auth_watcher =
+        CodexAuthWatcher::start(app.clone(), settings.clone(), services.runtime.clone());
     let update_settings = settings.clone();
-    app.manage(CodexAuthWatcher::start(
-        app.clone(),
-        settings.clone(),
-        services.runtime.clone(),
-    ));
-    app.manage(settings);
-    app.state::<crate::updater::UpdateManager>()
-        .start_background_checks(update_settings);
-    app.manage(secrets);
-    app.manage(resolver);
-    super::keep_awake::spawn_keep_awake_monitor(app, services.runtime.clone());
-    {
-        let coordinator = app.state::<ExitCoordinator>();
-        let runtime_for_hydration = services.runtime.clone();
-        coordinator.track_background_task(async move {
-            runtime_for_hydration
-                .hydrate_cached_provider_catalogs()
-                .await;
-        });
+    let runtime_for_keep_awake = services.runtime.clone();
+    let runtime_for_hydration = services.runtime.clone();
+
+    if !host.install_services(OpenedHostServices {
+        settings,
+        secrets,
+        resolver,
+        runtime: services.runtime,
+        terminals: services.terminals,
+        git: services.git,
+        pull_requests: services.pull_requests,
+        workspace_files: services.workspace_files,
+        attachments: services.attachments,
+        worktrees: services.worktrees,
+        checkpoints: services.checkpoints,
+        thread_subscriptions: ThreadSubscriptions::for_threads(),
+        terminal_subscriptions: TerminalSubscriptions::for_terminals(),
+        codex_auth_watcher,
+        run_marker,
+    }) {
+        diagnostics::failure(stage::STARTUP, "桌面宿主服务重复初始化");
     }
-    app.manage(services.runtime);
-    app.manage(services.terminals);
-    app.manage(services.git);
-    app.manage(services.pull_requests);
-    app.manage(services.workspace_files);
-    app.manage(services.attachments);
-    app.manage(services.worktrees);
-    app.manage(services.checkpoints);
-    app.manage(IpcSubscriptions::default());
-    app.manage(TerminalSubscriptions::default());
+
+    if let Some(updater) = host.updater() {
+        updater.start_background_checks(update_settings);
+    }
+    super::keep_awake::spawn_keep_awake_monitor(app, runtime_for_keep_awake);
+    host.exit.track_background_task(async move {
+        runtime_for_hydration
+            .hydrate_cached_provider_catalogs()
+            .await;
+    });
+
     #[cfg(target_os = "macos")]
     super::window::install_macos_menu(app);
     super::tray::install_system_tray(app);
-    {
-        use tauri_plugin_notification::NotificationExt;
-        let host = app.clone();
-        let _ = app.notification().on_action(move |performed| {
-            let target = extract_notification_click_target(performed);
-            let focus_host = host.clone();
-            let _ = host.run_on_main_thread(move || {
-                focus_main_window(&focus_host);
-                if let Some(payload) = target {
-                    let _ = NotificationClickedPushEvent(payload).emit_to(&focus_host, MAIN_WINDOW);
-                }
-            });
-        });
-    }
+    install_notification_action_listener(app);
 
     let config = app
         .config()
@@ -416,12 +389,28 @@ fn create_main_window(
     arm_ui_ready_timeout(app);
 }
 
+/// Attaches the OS notification activation listener forwarding click targets to `MAIN_WINDOW`.
+fn install_notification_action_listener(app: &AppHandle) {
+    use tauri_plugin_notification::NotificationExt;
+    let host = app.clone();
+    let _ = app.notification().on_action(move |performed| {
+        let target = extract_notification_click_target(performed);
+        let focus_host = host.clone();
+        let _ = host.run_on_main_thread(move || {
+            focus_main_window(&focus_host);
+            if let Some(payload) = target {
+                let _ = NotificationClickedPushEvent(payload).emit_to(&focus_host, MAIN_WINDOW);
+            }
+        });
+    });
+}
+
 /// Arms the 20-second first-render timeout that falls back to a native error dialog if the WebView stalls.
 pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
-    let coordinator = app.state::<ExitCoordinator>();
-    let shutdown = coordinator.shutdown_token();
+    let host = app.state::<DesktopHost>();
+    let shutdown = host.exit.shutdown_token();
     let app_handle = app.clone();
-    coordinator.track_background_task(async move {
+    host.exit.track_background_task(async move {
         tokio::select! {
             _ = shutdown.cancelled() => return,
             _ = tokio::time::sleep(UI_TIMEOUT) => {}
@@ -441,43 +430,6 @@ pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
             );
         });
     });
-}
-
-/// Spawns a cancellable forwarder relaying typed `tauri-specta` broadcast events to `MAIN_WINDOW`.
-fn spawn_broadcast_forwarder<T, E>(
-    app: &AppHandle,
-    mut receiver: tokio::sync::broadcast::Receiver<T>,
-    wrap: fn(T) -> E,
-) where
-    T: Clone + Send + 'static,
-    E: Event + serde::Serialize + Send + 'static,
-{
-    let coordinator = app.state::<ExitCoordinator>();
-    let shutdown = coordinator.shutdown_token();
-    let host = app.clone();
-    coordinator.track_background_task(async move {
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => break,
-                next = receiver.recv() => match next {
-                    Ok(event) => {
-                        let _ = wrap(event).emit_to(&host, MAIN_WINDOW);
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }
-    });
-}
-
-/// Forwards debounced expanded-directory filesystem change events to the primary WebView.
-fn spawn_workspace_dirs_forwarder(app: AppHandle, workspace_files: WorkspaceFilesService) {
-    spawn_broadcast_forwarder(
-        &app,
-        workspace_files.subscribe_directories_changed(),
-        WorkspaceDirsChangedPushEvent,
-    );
 }
 
 /// Notification `extra` payload key identifying the clicked thread UUID.
@@ -502,20 +454,6 @@ pub(super) fn extract_notification_click_target(
         thread_id,
         workspace_id,
     })
-}
-
-/// Forwards debounced Git metadata change notifications to the primary WebView.
-fn spawn_git_changed_forwarder(app: AppHandle, git: GitService) {
-    spawn_broadcast_forwarder(&app, git.subscribe_changed(), GitChangedPushEvent);
-}
-
-/// Forwards live managed worktree creation progress and terminal outcomes to the primary WebView.
-fn spawn_worktree_creation_progress_forwarder(app: AppHandle, worktrees: ManagedWorktreeService) {
-    spawn_broadcast_forwarder(
-        &app,
-        worktrees.subscribe_creation_progress(),
-        WorktreeCreationProgressPushEvent,
-    );
 }
 
 /// Presents a last-resort native failure summary when an `AppHandle` could not be constructed.
@@ -557,9 +495,12 @@ pub fn show_host_initialization_failure() -> ! {
 pub fn activate(app: &AppHandle) {
     let host = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let startup = host.state::<Startup>();
-        match startup.phase.load(Ordering::Acquire) {
-            WAITING => startup.pending_activation.store(true, Ordering::Release),
+        let desktop = host.state::<DesktopHost>();
+        match desktop.startup.phase.load(Ordering::Acquire) {
+            WAITING => desktop
+                .startup
+                .pending_activation
+                .store(true, Ordering::Release),
             READY => focus_main_window(&host),
             _ => {}
         }
@@ -584,8 +525,8 @@ pub(crate) fn focus_main_window(app: &AppHandle) {
 
 /// Completes the first-render readiness handshake, flushes pending activation, and warns if file logs degraded.
 pub(crate) fn handle_main_window_ready(app: &AppHandle) -> HostResult<()> {
-    let startup = app.state::<Startup>();
-    if startup.mark_ready().map_err(|summary| {
+    let host = app.state::<DesktopHost>();
+    if host.startup.mark_ready().map_err(|summary| {
         HostCommandError::host(
             CommandFailureCode::HostCommandFailed,
             stage::STARTUP,
@@ -593,10 +534,14 @@ pub(crate) fn handle_main_window_ready(app: &AppHandle) -> HostResult<()> {
         )
     })? {
         diagnostics::info(stage::READY, "首屏已就绪");
-        if startup.pending_activation.swap(false, Ordering::AcqRel) {
+        if host
+            .startup
+            .pending_activation
+            .swap(false, Ordering::AcqRel)
+        {
             focus_main_window(app);
         }
-        if let Some(id) = app.state::<LocalLogs>().log_failure_id {
+        if let Some(id) = host.local_logs().and_then(|logs| logs.log_failure_id) {
             show_issue(
                 app,
                 TITLE_LOGS_UNAVAILABLE,
@@ -653,7 +598,10 @@ fn fail_after_ready(app: &AppHandle, notice: FailureNotice) -> Option<Uuid> {
 
 /// Makes the first fatal failure visible even when no WebView or log file is available.
 fn fail_once(app: &AppHandle, notice: FailureNotice, startup_only: bool) -> Option<Uuid> {
-    let previous = app.state::<Startup>().mark_failed(startup_only)?;
+    let previous = app
+        .state::<DesktopHost>()
+        .startup
+        .mark_failed(startup_only)?;
     let id = diagnostics::failure(notice.stage, notice.summary.zh);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.hide();
@@ -673,7 +621,7 @@ pub fn on_event(app: &AppHandle, event: RunEvent) {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => activate(app),
         RunEvent::ExitRequested { api, .. } => {
-            if !app.state::<exit::ExitCoordinator>().is_ready_to_exit() {
+            if !app.state::<DesktopHost>().exit.is_ready_to_exit() {
                 api.prevent_exit();
                 exit::request_exit(app);
             }

@@ -11,7 +11,7 @@ import {
   routeComposerDrop,
 } from "@/features/threads/composer/composerDropRouter";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
-import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
+import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 import {
   extractClipboardFiles,
   readFileAsBase64,
@@ -275,7 +275,7 @@ export function useComposerAttachments({
     () =>
       explicitCapabilities ??
       capabilitiesMap[providerId] ??
-      getDefaultDriverCapabilities(providerId),
+      getDefaultProviderCapabilities(providerId),
     [capabilitiesMap, explicitCapabilities, providerId],
   );
   const providerWarnings = useMemo(

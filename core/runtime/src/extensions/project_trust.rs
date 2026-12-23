@@ -7,10 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{
-    extensions::{WorkspaceNativeConfigNotice, compute_declaration_digest},
-    support::fs_atomic::is_symlink_or_reparse_point,
-};
+use pamu_platform::paths::{is_symlink_or_reparse_point, is_within_canonical_root};
+
+use crate::extensions::{WorkspaceNativeConfigNotice, compute_declaration_digest};
 
 /// Maximum raw project config file size read from disk (1 MiB).
 const MAX_PROJECT_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
@@ -45,7 +44,7 @@ pub(super) fn is_within_workspace_boundary(
     let Ok(canonical_target) = dunce::canonicalize(candidate) else {
         return false;
     };
-    pamu_provider_api::util::is_within_canonical_root(&canonical_root, &canonical_target)
+    is_within_canonical_root(&canonical_root, &canonical_target)
 }
 
 /// Computes a deterministic SHA-256 digest over native project config, hook, and extension files inside `execution_root`.

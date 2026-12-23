@@ -8,10 +8,6 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-} from "@/agent/desktopSettingsModel";
-import {
   buildOutboundProxySavePayload,
   isValidCustomProxyUrl,
 } from "@/features/settings/OutboundProxySettingRow";
@@ -21,6 +17,10 @@ import {
 } from "@/features/settings/SettingsView";
 import i18n from "@/i18n";
 import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 function makeKeyEvent(init: {
   key: string;

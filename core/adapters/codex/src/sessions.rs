@@ -5,122 +5,131 @@
 use std::{path::PathBuf, time::Duration};
 
 use serde_json::{Map, Value, json};
-use tokio::time::timeout;
 
-use pamu_adapter_support::{
-    process,
-    sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE},
-    stdio::JsonProcess,
-};
+use pamu_adapter_support::sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE};
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, PermissionMode,
-    ProviderSettings,
+    ResolvedProviderLaunch,
 };
 
-use crate::{Peer, fork::classify_codex_rpc_error, home, locate};
+use crate::{
+    fork::classify_codex_rpc_error,
+    rpc_client::{CodexRpcClient, CodexRpcError},
+};
 
 /// Bounded timeout for standalone Codex `thread/list` and `thread/read` JSON-RPC flows.
 const CODEX_SESSIONS_TIMEOUT: Duration = Duration::from_secs(25);
 
+/// Maps a [`CodexRpcError`] from native session discovery or history reads onto [`NativeSessionOpError`].
+fn map_session_rpc_error(
+    error: CodexRpcError<NativeSessionOpError>,
+    timeout_message: &str,
+) -> NativeSessionOpError {
+    match error {
+        CodexRpcError::Locate(err) => NativeSessionOpError::Io(err.message),
+        CodexRpcError::Spawn(msg) => NativeSessionOpError::Io(msg),
+        CodexRpcError::Handshake(msg) => classify_codex_rpc_error(msg),
+        CodexRpcError::Inner(err) => err,
+        CodexRpcError::TimedOut => NativeSessionOpError::Timeout(timeout_message.to_string()),
+    }
+}
+
 /// Lists discoverable top-level Codex native threads via `codex app-server` `thread/list`.
 pub(crate) async fn run_list_native_sessions(
     request: NativeSessionListRequest,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
-    let mut peer = spawn_codex_peer(request.workspace.as_deref(), &settings)?;
-
-    let outcome = timeout(CODEX_SESSIONS_TIMEOUT, async {
-        initialize_peer(&mut peer).await?;
-
-        let limit = if request.limit == 0 {
-            DEFAULT_SCAN_PAGE_SIZE
-        } else {
-            request.limit.min(DEFAULT_SCAN_PAGE_SIZE)
-        };
-        let mut params = Map::new();
-        params.insert("limit".into(), json!(limit));
-        if let Some(cursor) = request
-            .cursor
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            params.insert("cursor".into(), Value::String(cursor.to_string()));
-        }
-        if let Some(workspace) = request.workspace.as_deref() {
-            params.insert(
-                "cwd".into(),
-                Value::String(workspace.to_string_lossy().into_owned()),
-            );
-        }
-
-        let response = peer
-            .call_within("thread/list", Value::Object(params), CODEX_SESSIONS_TIMEOUT)
-            .await
-            .map_err(classify_codex_rpc_error)?;
-
-        let raw_threads = response
-            .get("data")
-            .or_else(|| response.get("threads"))
-            .or_else(|| response.get("items"))
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-
-        let mut sessions = Vec::with_capacity(raw_threads.len());
-        for entry in raw_threads {
-            if is_excluded_codex_thread(entry) {
-                continue;
-            }
-            let Some(summary) = parse_codex_summary(entry) else {
-                continue;
+    let workspace_dir = request.workspace.clone();
+    let outcome = CodexRpcClient::run(
+        &launch,
+        None,
+        None,
+        workspace_dir.as_deref(),
+        CODEX_SESSIONS_TIMEOUT,
+        async |peer| {
+            let limit = if request.limit == 0 {
+                DEFAULT_SCAN_PAGE_SIZE
+            } else {
+                request.limit.min(DEFAULT_SCAN_PAGE_SIZE)
             };
-            if !sessions::workspace_matches(
-                summary.workspace_path.as_deref(),
-                request.workspace.as_deref(),
-            ) {
-                continue;
+            let mut params = Map::new();
+            params.insert("limit".into(), json!(limit));
+            if let Some(cursor) = request
+                .cursor
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                params.insert("cursor".into(), Value::String(cursor.to_string()));
             }
-            sessions.push(summary);
-        }
+            if let Some(workspace) = request.workspace.as_deref() {
+                params.insert(
+                    "cwd".into(),
+                    Value::String(workspace.to_string_lossy().into_owned()),
+                );
+            }
 
-        let next_cursor = response
-            .get("nextCursor")
-            .or_else(|| response.get("next_cursor"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            let response = peer
+                .call_within("thread/list", Value::Object(params), CODEX_SESSIONS_TIMEOUT)
+                .await
+                .map_err(classify_codex_rpc_error)?;
 
-        let truncated = sessions.len() > DEFAULT_SCAN_MAX_TOTAL;
-        if truncated {
-            sessions.truncate(DEFAULT_SCAN_MAX_TOTAL);
-        }
+            let raw_threads = response
+                .get("data")
+                .or_else(|| response.get("threads"))
+                .or_else(|| response.get("items"))
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
 
-        Ok(NativeSessionListPage {
-            sessions,
-            next_cursor,
-            truncated,
-        })
-    })
+            let mut sessions = Vec::with_capacity(raw_threads.len());
+            for entry in raw_threads {
+                if is_excluded_codex_thread(entry) {
+                    continue;
+                }
+                let Some(summary) = parse_codex_summary(entry) else {
+                    continue;
+                };
+                if !sessions::workspace_matches(
+                    summary.workspace_path.as_deref(),
+                    request.workspace.as_deref(),
+                ) {
+                    continue;
+                }
+                sessions.push(summary);
+            }
+
+            let next_cursor = response
+                .get("nextCursor")
+                .or_else(|| response.get("next_cursor"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+
+            let truncated = sessions.len() > DEFAULT_SCAN_MAX_TOTAL;
+            if truncated {
+                sessions.truncate(DEFAULT_SCAN_MAX_TOTAL);
+            }
+
+            Ok(NativeSessionListPage {
+                sessions,
+                next_cursor,
+                truncated,
+            })
+        },
+    )
     .await;
 
-    peer.close().await;
-
-    match outcome {
-        Ok(inner) => inner,
-        Err(_) => Err(NativeSessionOpError::Timeout(
-            "Codex 原生会话列表扫描超时".into(),
-        )),
-    }
+    outcome.map_err(|err| map_session_rpc_error(err, "Codex 原生会话列表扫描超时"))
 }
 
 /// Reads bounded read-only conversation history for one Codex native thread via `thread/read`.
 pub(crate) async fn run_read_native_session_history(
     native_session: String,
     workspace: Option<PathBuf>,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let thread_id = native_session.trim().to_string();
     if thread_id.is_empty() {
@@ -129,114 +138,65 @@ pub(crate) async fn run_read_native_session_history(
         ));
     }
 
-    let mut peer = spawn_codex_peer(workspace.as_deref(), &settings)?;
+    let workspace_dir = workspace.clone();
+    let outcome = CodexRpcClient::run(
+        &launch,
+        None,
+        None,
+        workspace_dir.as_deref(),
+        CODEX_SESSIONS_TIMEOUT,
+        async |peer| {
+            let response = peer
+                .call_within(
+                    "thread/read",
+                    json!({ "threadId": thread_id, "includeTurns": true }),
+                    CODEX_SESSIONS_TIMEOUT,
+                )
+                .await
+                .map_err(classify_codex_rpc_error)?;
 
-    let outcome = timeout(CODEX_SESSIONS_TIMEOUT, async {
-        initialize_peer(&mut peer).await?;
+            let thread_doc = response.get("thread").unwrap_or(&response);
+            let title = thread_doc
+                .get("title")
+                .or_else(|| thread_doc.get("name"))
+                .and_then(Value::as_str)
+                .and_then(|s| sessions::compact_preview(s, 96));
+            let workspace_path = thread_doc
+                .get("cwd")
+                .or_else(|| thread_doc.get("workspace"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .or(workspace);
 
-        let response = peer
-            .call_within(
-                "thread/read",
-                json!({ "threadId": thread_id, "includeTurns": true }),
-                CODEX_SESSIONS_TIMEOUT,
-            )
-            .await
-            .map_err(classify_codex_rpc_error)?;
+            let raw_turns = thread_doc
+                .get("turns")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let turns: Vec<ImportedTurnRecord> =
+                raw_turns.iter().filter_map(parse_codex_turn).collect();
+            let source_permission_mode = parse_codex_permission_mode(thread_doc);
 
-        let thread_doc = response.get("thread").unwrap_or(&response);
-        let title = thread_doc
-            .get("title")
-            .or_else(|| thread_doc.get("name"))
-            .and_then(Value::as_str)
-            .and_then(|s| sessions::compact_preview(s, 96));
-        let workspace_path = thread_doc
-            .get("cwd")
-            .or_else(|| thread_doc.get("workspace"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .or(workspace);
-
-        let raw_turns = thread_doc
-            .get("turns")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let turns: Vec<ImportedTurnRecord> =
-            raw_turns.iter().filter_map(parse_codex_turn).collect();
-        let source_permission_mode = parse_codex_permission_mode(thread_doc);
-
-        Ok(NativeSessionHistory {
-            native_session: thread_id,
-            title: title.or_else(|| {
-                turns
-                    .first()
-                    .and_then(|turn| sessions::compact_preview(&turn.prompt, 96))
-            }),
-            workspace_path,
-            turns,
-            truncated: false,
-            omitted_turns: 0,
-            source_permission_mode,
-        })
-    })
+            Ok(NativeSessionHistory {
+                native_session: thread_id,
+                title: title.or_else(|| {
+                    turns
+                        .first()
+                        .and_then(|turn| sessions::compact_preview(&turn.prompt, 96))
+                }),
+                workspace_path,
+                turns,
+                truncated: false,
+                omitted_turns: 0,
+                source_permission_mode,
+            })
+        },
+    )
     .await;
 
-    peer.close().await;
-
-    match outcome {
-        Ok(inner) => inner,
-        Err(_) => Err(NativeSessionOpError::Timeout(
-            "Codex 原生会话历史读取超时".into(),
-        )),
-    }
-}
-
-/// Spawns one short-lived `codex app-server` JSON-RPC peer.
-fn spawn_codex_peer(
-    workspace: Option<&std::path::Path>,
-    settings: &ProviderSettings,
-) -> Result<Peer, NativeSessionOpError> {
-    let path = locate(settings).map_err(|err| NativeSessionOpError::Io(err.message))?;
-    let resolved_home = home::prepare_codex_home(settings);
-    let mut command = process::cli_command(&path).map_err(NativeSessionOpError::Io)?;
-    command.args(&resolved_home.extra_args);
-    if let Some(dir) = workspace.filter(|p| p.is_dir()) {
-        let trust_launch = home::build_codex_trust_launch(
-            dir,
-            &pamu_provider_api::WorkspaceSessionTrustPolicy::default(),
-        );
-        command.args(&trust_launch.args);
-        command.arg("app-server");
-        command.current_dir(dir);
-    } else {
-        command.arg("app-server");
-    }
-    home::apply_codex_env(&mut command, settings, &resolved_home);
-    let proc = JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?;
-    Ok(Peer::new(proc))
-}
-
-/// Completes the Codex `initialize` + `initialized` JSON-RPC handshake on `peer`.
-async fn initialize_peer(peer: &mut Peer) -> Result<(), NativeSessionOpError> {
-    peer.call_within(
-        "initialize",
-        json!({
-            "clientInfo": {
-                "name": "pamu",
-                "title": "Pamu",
-                "version": env!("CARGO_PKG_VERSION"),
-            },
-            "capabilities": { "experimentalApi": true },
-        }),
-        CODEX_SESSIONS_TIMEOUT,
-    )
-    .await
-    .map_err(classify_codex_rpc_error)?;
-    peer.send_frame(&json!({ "method": "initialized" }))
-        .await
-        .map_err(NativeSessionOpError::Protocol)
+    outcome.map_err(|err| map_session_rpc_error(err, "Codex 原生会话历史读取超时"))
 }
 
 /// Reports whether a Codex `thread/list` record is a subagent or ephemeral/temporary thread.

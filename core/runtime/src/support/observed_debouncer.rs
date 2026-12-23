@@ -1,59 +1,89 @@
-//! Constructs a file-ID-aware debouncer with a raw-event observation point.
-//! A scoped constructor slot transfers per-instance context through the native
-//! watcher constructor, which accepts only its event handler and configuration.
+//! File-ID-aware `notify-debouncer-full` wrapper enforcing both a quiet-window debounce
+//! and a bounded maximum-wait ceiling so continuous filesystem bursts never starve refreshes.
+//! Observes raw paths through `BoundedFileIds` without any `thread_local!` or wrapper `Watcher`.
 
 use std::{
     cell::RefCell,
+    future::Future,
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
+    pin::Pin,
+    sync::{
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use file_id::FileId;
 use lru::LruCache;
-
-use notify::{
-    Config, Event, EventHandler, RecommendedWatcher, RecursiveMode, WatchedPath, Watcher,
-    WatcherKind,
-};
+use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{
-    Config as DebounceConfig, DebounceEventHandler, Debouncer, FileIdCache, WatchRoot,
-    new_debouncer_opt,
+    Config as DebounceConfig, DebounceEventResult, DebouncedEvent, Debouncer, FileIdCache,
+    WatchRoot, new_debouncer_opt,
 };
+use tokio::sync::Notify;
+use tokio_util::task::AbortOnDropHandle;
 
-pub(crate) type RawObserver = Arc<dyn Fn(&notify::Result<Event>) + Send + Sync>;
-pub(crate) type ObservedDebouncer = Debouncer<ObservedWatcher, BoundedFileIds>;
+use crate::diagnostics;
 
 /// Maximum retained native identities; older identities are evicted on insertion.
 const MAX_CACHED_FILE_IDS: usize = 25_000;
 
-/// Bounded native-identity cache shared by debounced filesystem observers.
+/// Callback notified with every raw path touched by native filesystem events inside `BoundedFileIds`.
+type PathSignal = Arc<dyn Fn(&Path) + Send + Sync>;
+
+/// Async flush callback executed by `BatchingDebouncer` whenever quiet-window or max-wait expires.
+pub(crate) type FlushCallback =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// Bounded native-identity cache shared by debounced filesystem observers, optionally reporting
+/// live raw filesystem event paths (suppressed while watch roots are being added or removed).
 pub(crate) struct BoundedFileIds {
     ids: RefCell<LruCache<PathBuf, FileId>>,
+    raw_observer: Option<PathSignal>,
+    suppress_raw: Arc<AtomicBool>,
 }
 
 impl BoundedFileIds {
-    /// Creates a native-identity cache with an explicit nonzero entry limit.
-    pub(super) fn new(capacity: NonZeroUsize) -> Self {
+    /// Creates a native-identity cache with an explicit nonzero entry limit and optional raw path observer.
+    pub(super) fn with_observer(
+        capacity: NonZeroUsize,
+        raw_observer: Option<PathSignal>,
+        suppress_raw: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             ids: RefCell::new(LruCache::new(capacity)),
+            raw_observer,
+            suppress_raw,
+        }
+    }
+
+    /// Notifies `raw_observer` for `path` unless suppressed during watch registration or teardown.
+    fn notify_path(&self, path: &Path) {
+        if !self.suppress_raw.load(Ordering::Relaxed)
+            && let Some(observer) = self.raw_observer.as_ref()
+        {
+            observer(path);
         }
     }
 }
 
 impl FileIdCache for BoundedFileIds {
     fn cached_file_id(&self, path: &Path) -> Option<impl AsRef<FileId>> {
+        self.notify_path(path);
         self.ids.borrow_mut().get(path).cloned()
     }
 
     fn add_single_path(&mut self, path: &Path) {
+        self.notify_path(path);
         if let Ok(id) = file_id::get_file_id(path) {
             self.ids.get_mut().put(path.to_path_buf(), id);
         }
     }
 
     fn remove_path(&mut self, path: &Path) {
+        self.notify_path(path);
         let ids = self.ids.get_mut();
         let removed: Vec<_> = ids
             .iter()
@@ -68,76 +98,215 @@ impl FileIdCache for BoundedFileIds {
     fn rescan(&mut self, roots: &[WatchRoot]) {
         self.ids.get_mut().clear();
         for root in roots {
+            self.notify_path(&root.path);
             self.add_path(&root.path, root.recursive_mode);
         }
     }
 }
 
-thread_local! {
-    static CONSTRUCTION_OBSERVER: RefCell<Option<RawObserver>> = const { RefCell::new(None) };
-}
+/// RAII guard restoring raw-observer suppression after synchronous `watch` / `unwatch` mutations.
+struct SuppressRawGuard<'a>(&'a AtomicBool);
 
-/// Releases constructor context on success, error, and unwinding.
-struct ConstructionScope;
-
-impl Drop for ConstructionScope {
+impl Drop for SuppressRawGuard<'_> {
     fn drop(&mut self) {
-        CONSTRUCTION_OBSERVER.with(|slot| slot.borrow_mut().take());
+        self.0.store(false, Ordering::Release);
     }
 }
 
-/// Forwards native events through a per-instance observer before debouncing.
-pub(crate) struct ObservedWatcher(RecommendedWatcher);
+/// Shared pending deadline state synchronizing raw-path observation and debounced batch delivery.
+#[derive(Default)]
+struct PendingBatch {
+    first_seen: Option<Instant>,
+    debounced_ready: bool,
+}
 
-impl Watcher for ObservedWatcher {
-    fn new<F: EventHandler>(mut handler: F, config: Config) -> notify::Result<Self> {
-        let observer = CONSTRUCTION_OBSERVER
-            .with(|slot| slot.borrow_mut().take())
-            .expect("observed watcher requires scoped construction");
-        RecommendedWatcher::new(
-            move |event| {
-                observer(&event);
-                handler.handle_event(event);
+impl PendingBatch {
+    /// Marks a relevant raw path event and returns whether a new max-wait window started.
+    fn mark_raw(&mut self) -> bool {
+        if self.first_seen.is_none() {
+            self.first_seen = Some(Instant::now());
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Marks the debouncer quiet window complete if a relevant change was observed.
+    fn mark_debounced_ready(&mut self, saw_relevant: bool) -> bool {
+        if saw_relevant && self.first_seen.is_none() {
+            self.first_seen = Some(Instant::now());
+        }
+        if self.first_seen.is_some() {
+            self.debounced_ready = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Consumes pending work when either the quiet window settled or `max_wait` elapsed.
+    fn take_if_due(&mut self, now: Instant, max_wait: Duration) -> bool {
+        let due_by_max_wait = self
+            .first_seen
+            .is_some_and(|started| now.saturating_duration_since(started) >= max_wait);
+        if self.debounced_ready || due_by_max_wait {
+            self.first_seen = None;
+            self.debounced_ready = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns the active max-wait deadline, if any pending change exists.
+    fn next_deadline(&self, max_wait: Duration) -> Option<Instant> {
+        self.first_seen.map(|started| started + max_wait)
+    }
+
+    /// Clears pending state when watched roots change and no dirty entries remain.
+    fn clear(&mut self) {
+        self.first_seen = None;
+        self.debounced_ready = false;
+    }
+}
+
+/// Configuration for `BatchingDebouncer`.
+pub(crate) struct BatchingDebouncerConfig {
+    pub debounce: Duration,
+    pub max_wait: Duration,
+    pub failure_label: &'static str,
+}
+
+/// Owns a `notify-debouncer-full` native watcher and its single shared quiet-window + max-wait flush task.
+pub(crate) struct BatchingDebouncer {
+    // Abort the async flush task before dropping native watcher resources.
+    _worker: AbortOnDropHandle<()>,
+    debouncer: Debouncer<RecommendedWatcher, BoundedFileIds>,
+    suppress_raw: Arc<AtomicBool>,
+    pending: Arc<StdMutex<PendingBatch>>,
+    wake: Arc<Notify>,
+}
+
+impl BatchingDebouncer {
+    /// Starts a debounced native watcher backed by `BoundedFileIds` and a single Tokio flush loop.
+    /// `observe_path` returns `true` when `path` is relevant to the caller; `observe_batch` handles
+    /// stitched `DebouncedEvent` slices and returns `true` when any event in the batch is relevant.
+    pub(crate) fn start<FPath, FBatch>(
+        config: BatchingDebouncerConfig,
+        observe_path: FPath,
+        observe_batch: FBatch,
+        on_flush: FlushCallback,
+    ) -> notify::Result<Self>
+    where
+        FPath: Fn(&Path) -> bool + Send + Sync + 'static,
+        FBatch: Fn(&[DebouncedEvent]) -> bool + Send + 'static,
+    {
+        let pending = Arc::new(StdMutex::new(PendingBatch::default()));
+        let wake = Arc::new(Notify::new());
+        let suppress_raw = Arc::new(AtomicBool::new(false));
+
+        let raw_pending = Arc::clone(&pending);
+        let raw_wake = Arc::clone(&wake);
+        let raw_observer: PathSignal = Arc::new(move |path: &Path| {
+            if observe_path(path) && raw_pending.lock().expect("lock poisoned").mark_raw() {
+                raw_wake.notify_one();
+            }
+        });
+
+        let batch_pending = Arc::clone(&pending);
+        let batch_wake = Arc::clone(&wake);
+        let failure_label = config.failure_label;
+        let debouncer = new_debouncer_opt::<_, RecommendedWatcher, BoundedFileIds>(
+            DebounceConfig::default().with_timeout(config.debounce),
+            move |result: DebounceEventResult| match result {
+                Ok(events) => {
+                    let relevant = observe_batch(&events);
+                    if batch_pending
+                        .lock()
+                        .expect("lock poisoned")
+                        .mark_debounced_ready(relevant)
+                    {
+                        batch_wake.notify_one();
+                    }
+                }
+                Err(_) => {
+                    diagnostics::failure(diagnostics::stage::RUNTIME, failure_label);
+                }
             },
-            config,
-        )
-        .map(Self)
+            BoundedFileIds::with_observer(
+                NonZeroUsize::new(MAX_CACHED_FILE_IDS).expect("positive identity capacity"),
+                Some(raw_observer),
+                Arc::clone(&suppress_raw),
+            ),
+        )?;
+
+        let worker = tokio::spawn(run_coalescing_loop(
+            config.max_wait,
+            Arc::clone(&pending),
+            Arc::clone(&wake),
+            on_flush,
+        ));
+
+        Ok(Self {
+            _worker: AbortOnDropHandle::new(worker),
+            debouncer,
+            suppress_raw,
+            pending,
+            wake,
+        })
     }
 
-    fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
-        self.0.watch(path, mode)
+    /// Installs a native watch on `path` while suppressing spurious cache-seeding notifications.
+    pub(crate) fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
+        self.suppress_raw.store(true, Ordering::Release);
+        let _guard = SuppressRawGuard(&self.suppress_raw);
+        self.debouncer.watch(path, mode)
     }
 
-    fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
-        self.0.unwatch(path)
+    /// Removes a native watch from `path` while suppressing cache-eviction notifications.
+    pub(crate) fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+        self.suppress_raw.store(true, Ordering::Release);
+        let _guard = SuppressRawGuard(&self.suppress_raw);
+        self.debouncer.unwatch(path)
     }
 
-    fn configure(&mut self, config: Config) -> notify::Result<bool> {
-        self.0.configure(config)
-    }
-
-    fn watched_paths(&self) -> notify::Result<Vec<WatchedPath>> {
-        self.0.watched_paths()
-    }
-
-    fn kind() -> WatcherKind {
-        RecommendedWatcher::kind()
+    /// Clears pending flush timers when the caller discards all pending dirty paths.
+    pub(crate) fn reset_pending(&self) {
+        self.pending.lock().expect("lock poisoned").clear();
+        self.wake.notify_one();
     }
 }
 
-/// Constructs one native watcher with debounced delivery and raw-event observation.
-pub(crate) fn new_observed_debouncer<F: DebounceEventHandler>(
-    timeout: Duration,
-    observer: RawObserver,
-    handler: F,
-) -> notify::Result<ObservedDebouncer> {
-    CONSTRUCTION_OBSERVER.with(|slot| slot.replace(Some(observer)));
-    let _scope = ConstructionScope;
-    new_debouncer_opt::<F, ObservedWatcher, BoundedFileIds>(
-        DebounceConfig::default().with_timeout(timeout),
-        handler,
-        BoundedFileIds::new(
-            NonZeroUsize::new(MAX_CACHED_FILE_IDS).expect("positive identity capacity"),
-        ),
-    )
+/// Shared Tokio loop flushing debounced refreshes on quiet-window completion or `max_wait` expiry.
+async fn run_coalescing_loop(
+    max_wait: Duration,
+    pending: Arc<StdMutex<PendingBatch>>,
+    wake: Arc<Notify>,
+    on_flush: FlushCallback,
+) {
+    loop {
+        let (should_flush, deadline) = {
+            let mut state = pending.lock().expect("lock poisoned");
+            if state.take_if_due(Instant::now(), max_wait) {
+                (true, None)
+            } else {
+                (false, state.next_deadline(max_wait))
+            }
+        };
+
+        if should_flush {
+            on_flush().await;
+            continue;
+        }
+
+        match deadline {
+            Some(deadline) => {
+                tokio::select! {
+                    _ = wake.notified() => {}
+                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {}
+                }
+            }
+            None => wake.notified().await,
+        }
+    }
 }

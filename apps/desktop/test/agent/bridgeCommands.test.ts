@@ -383,7 +383,7 @@ describe("In-memory desktop bridge command wrappers", () => {
         agent_read_workspace_file_preview: () => previewResp,
         agent_git_watch_workspace: () => undefined,
         agent_list_worktree_start_refs: () => startRefs,
-        pr_list_thread_links: () => prLinks,
+        agent_pr_list_thread_links: () => prLinks,
       },
     });
 
@@ -497,7 +497,7 @@ describe("In-memory desktop bridge command wrappers", () => {
         command: "agent_list_worktree_start_refs",
         args: { workspaceId: "ws-1" },
       },
-      { command: "pr_list_thread_links", args: { threadId: "t-1" } },
+      { command: "agent_pr_list_thread_links", args: { threadId: "t-1" } },
     ]);
   });
 
@@ -542,7 +542,10 @@ describe("In-memory desktop bridge command wrappers", () => {
         shell_request_exit: () => undefined,
         shell_cancel_exit: () => undefined,
         shell_confirm_exit: () => undefined,
-        shell_startup_recovery: () => reconciled,
+        shell_startup_recovery: () => ({
+          reconciledTurns: reconciled,
+          uncleanExit: null,
+        }),
         shell_open_log_dir: () => undefined,
         shell_open_provider_docs: () => undefined,
         shell_pick_provider_executable: () => "C:/Tools/agy.exe",
@@ -566,7 +569,10 @@ describe("In-memory desktop bridge command wrappers", () => {
     await requestAppExit();
     await cancelAppExit();
     await confirmAppExit();
-    expect(await getStartupRecovery()).toEqual(reconciled);
+    expect(await getStartupRecovery()).toEqual({
+      reconciledTurns: reconciled,
+      uncleanExit: null,
+    });
     await openLocalLogDir();
     await openProviderDocs("antigravity");
     expect(await pickProviderExecutable()).toBe("C:/Tools/agy.exe");

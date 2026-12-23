@@ -21,10 +21,10 @@ pub use data_recovery::{
 pub use errors::{CommandFailureCode, CommandFailureEnvelope};
 pub use marketplace::{
     ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
-    ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpAuthenticateRequest, AcpAuthenticateResult,
-    AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryNpxDist,
-    AcpRegistryUvxDist, AcpTerminalAuthCommand, BuiltinDriver, CliCommandGuidance,
-    CliGuidanceAction, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
+    ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpAuthenticateResult, AcpRegistryBinaryDist,
+    AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist, AcpTerminalAuthCommand,
+    BuiltinProvider, CliCommandGuidance, CliGuidanceAction, CliGuidanceChannelKind,
+    CliGuidanceTemplateKind, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
     MARKETPLACE_PROBE_MAX_CONCURRENCY, MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
     MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin, MarketplaceVersionState,
 };
@@ -34,17 +34,17 @@ pub use settings::{
     MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE,
     MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT,
     ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings, ProviderDefaultsPatch,
-    ProviderPathPatch, ThemePreference, WindowState,
+    ThemePreference, WindowState,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, ProviderAuthChangedEvent,
-    ThreadActivityEvent, ThreadActivityStatus, UiFailure,
+    StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus, UiFailure, UncleanExitInfo,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
     DEFAULT_UPDATE_ENDPOINT, DesktopUpdateDownloadProgress, DesktopUpdateErrorContext,
     DesktopUpdateInstallOutcome, DesktopUpdatePackagingKind, DesktopUpdateState,
-    DesktopUpdateStatus, UPDATER_STATE_EVENT,
+    DesktopUpdateStatus, UPDATER_STATE_EVENT, UpdaterMessageCode,
 };
 
 /// Tauri event channel pushing Antigravity in-app OAuth login progress and validated URLs.

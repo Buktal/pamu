@@ -1,15 +1,21 @@
 //! OpenCode 2.x interactive approval (`permission.asked`) and structured form (`form.created`)
 //! translation and reply delivery.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::http::Endpoint;
-use pamu_adapter_support::session;
+use pamu_adapter_support::{
+    policy::{PermissionDecision, PermissionGate, ToolAccessKind, WorkspaceScope},
+    session,
+};
 use pamu_provider_api::{
-    Interaction, InteractionOption, InteractionReply, Question, QuestionAnswer,
+    Interaction, InteractionOption, InteractionReply, PermissionMode, Question, QuestionAnswer,
 };
 
 /// Pending native OpenCode 2.x permission or form request awaiting a user reply.
@@ -222,4 +228,66 @@ fn selected_values(answer: Option<QuestionAnswer>) -> Vec<String> {
         Some(QuestionAnswer::Text { text }) => vec![text],
         None => Vec::new(),
     }
+}
+
+/// Builds OpenCode 2.x session `permissions` rule entries corresponding to `mode`.
+pub(crate) fn session_permission_rules(mode: PermissionMode) -> Value {
+    match mode {
+        PermissionMode::ReadOnly => json!([
+            { "action": "edit", "resource": "*", "effect": "deny" },
+            { "action": "write", "resource": "*", "effect": "deny" },
+            { "action": "patch", "resource": "*", "effect": "deny" },
+            { "action": "shell", "resource": "*", "effect": "deny" },
+            { "action": "bash", "resource": "*", "effect": "deny" },
+            { "action": "external_directory", "resource": "*", "effect": "deny" }
+        ]),
+        PermissionMode::Ask => json!([
+            { "action": "shell", "resource": "*", "effect": "ask" },
+            { "action": "edit", "resource": "*", "effect": "ask" },
+            { "action": "external_directory", "resource": "*", "effect": "ask" }
+        ]),
+        PermissionMode::AutoEdit => json!([
+            { "action": "shell", "resource": "*", "effect": "ask" },
+            { "action": "edit", "resource": "*", "effect": "allow" },
+            { "action": "external_directory", "resource": "*", "effect": "ask" }
+        ]),
+        PermissionMode::FullAccess => json!([
+            { "action": "*", "resource": "*", "effect": "allow" }
+        ]),
+    }
+}
+
+/// Evaluates an incoming `permission.asked` event against the active `PermissionMode` and workspace
+/// via the shared `PermissionGate`.
+pub(crate) fn evaluate_permission_asked(
+    mode: PermissionMode,
+    workspace: &Path,
+    is_remote: bool,
+    action: &str,
+    resources: &[String],
+) -> PermissionDecision {
+    let lower = action.trim().to_ascii_lowercase();
+    let access_kind = if matches!(
+        lower.as_str(),
+        "read" | "view" | "read_file" | "glob" | "grep" | "search" | "list" | "ls" | "find"
+    ) {
+        ToolAccessKind::ReadOnly
+    } else if matches!(
+        lower.as_str(),
+        "edit" | "write" | "patch" | "apply_patch" | "edit_file" | "write_file" | "file_change"
+    ) {
+        ToolAccessKind::FileMutation
+    } else {
+        ToolAccessKind::Other
+    };
+    let scope = if is_remote {
+        WorkspaceScope::Remote(workspace)
+    } else {
+        WorkspaceScope::Local(workspace)
+    };
+    let paths: Vec<PathBuf> = resources
+        .iter()
+        .map(|raw| PathBuf::from(raw.trim()))
+        .collect();
+    PermissionGate::new(mode, scope).evaluate(access_kind, &paths)
 }

@@ -35,7 +35,7 @@ export const marketplaceLocale = defineLocaleBundle({
       dismissBanner: "关闭提示",
       sectionBuiltinTitle: "原生集成",
       sectionBuiltinDescription:
-        "内置深度协议适配，支持流式输出、审批控制、会话续接与多账号隔离。",
+        "内置深度协议适配，支持流式输出、审批控制、原生会话续接与多账号隔离。",
       sectionExternalTitle: "外部生态",
       sectionExternalDescription:
         "来自官方 ACP 目录的通用协议智能体，按需添加到 Pamu 后即可在对话中选择。",

@@ -60,11 +60,11 @@ describe("agent marketplace transport and contracts", () => {
   test("maps all marketplace and ACP auth commands onto their exact Tauri IPC names", async () => {
     const fake = installFakeTauriBridge({
       handlers: {
-        marketplace_list_catalog: () => ({}),
-        marketplace_refresh_agent: () => ({}),
-        marketplace_get_command_guidance: () => ({}),
-        acp_authenticate_instance: () => ({}),
-        acp_prepare_terminal_auth: () => ({}),
+        shell_marketplace_list_catalog: () => ({}),
+        shell_marketplace_refresh_agent: () => ({}),
+        shell_marketplace_get_command_guidance: () => ({}),
+        shell_acp_authenticate_instance: () => ({}),
+        shell_acp_prepare_terminal_auth: () => ({}),
       },
     });
 
@@ -84,18 +84,24 @@ describe("agent marketplace transport and contracts", () => {
     });
 
     expect(fake.invokes).toEqual([
-      { command: "marketplace_list_catalog", args: { forceRefresh: true } },
-      { command: "marketplace_refresh_agent", args: { agentId: "gemini" } },
       {
-        command: "marketplace_get_command_guidance",
+        command: "shell_marketplace_list_catalog",
+        args: { forceRefresh: true },
+      },
+      {
+        command: "shell_marketplace_refresh_agent",
+        args: { agentId: "gemini" },
+      },
+      {
+        command: "shell_marketplace_get_command_guidance",
         args: { agentId: "gemini", action: "install" },
       },
       {
-        command: "acp_authenticate_instance",
+        command: "shell_acp_authenticate_instance",
         args: { instanceId: "acp_gemini", methodId: "oauth" },
       },
       {
-        command: "acp_prepare_terminal_auth",
+        command: "shell_acp_prepare_terminal_auth",
         args: { instanceId: "acp_gemini", methodId: "cli-login" },
       },
     ]);
@@ -116,7 +122,7 @@ describe("agent marketplace transport and contracts", () => {
         refreshMarketplaceAgent: async (agentId) => ({
           id: agentId,
           origin: "acp_registry",
-          driver: "acp",
+          providerKind: "acp",
           name: "Gemini CLI",
           description: "Test",
           authors: [],
@@ -139,10 +145,11 @@ describe("agent marketplace transport and contracts", () => {
           targetId: agentId,
           displayName: "Gemini CLI",
           action,
-          channelLabel: "npm / npx",
+          channelKind: "npm_npx",
+          templateKind: "registry_npx_install",
+          prerequisiteTool: "npm",
           command: "npm install -g @google/gemini-cli",
           docsUrl: "https://github.com/google-gemini/gemini-cli",
-          note: "Install via npm",
         }),
         authenticateAcpInstance: async ({ instanceId }) => ({
           instanceId,

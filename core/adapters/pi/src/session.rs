@@ -115,7 +115,7 @@ async fn initialize_session(
     let baseline_thinking =
         normalize_reasoning_effort(state.get("thinkingLevel").and_then(Value::as_str));
 
-    let custom_models: Vec<String> = pi_config(&context.settings)
+    let custom_models: Vec<String> = pi_config(&context.launch.spec)
         .map(|cfg| cfg.custom_models.clone())
         .unwrap_or_default();
 
@@ -158,11 +158,10 @@ impl Session {
                     Some(ProviderCommand::CancelSubagent { .. }) => {}
                     Some(ProviderCommand::Shutdown) | None => return Ok(()),
                 },
-                event = self.channel.next_frame() => {
-                    let Some(event) = event? else {
-                        return Err(self.channel.format_error("Pi 进程已退出").await);
-                    };
-                    self.receive(event).await?;
+                event = self.channel.next_frame() => match event {
+                    Ok(Some(event)) => self.receive(event).await?,
+                    Ok(None) => return Err(self.channel.format_error("Pi 进程已退出").await),
+                    Err(error) => return Err(self.channel.format_error(&error).await),
                 },
             }
         }

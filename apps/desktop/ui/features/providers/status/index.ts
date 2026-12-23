@@ -10,8 +10,8 @@ export {
 } from "./AcpAuthMethodsPanel";
 
 export {
-  DEFAULT_DRIVER_CAPABILITIES,
-  getDefaultDriverCapabilities,
+  DEFAULT_PROVIDER_CAPABILITIES,
+  getDefaultProviderCapabilities,
 } from "./providerCapabilitiesModel";
 export {
   isInitialOnboardingProbing,

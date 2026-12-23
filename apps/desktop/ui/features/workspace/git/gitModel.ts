@@ -13,7 +13,11 @@ import type {
 } from "@pamu/contracts";
 import { type FileDiffMetadata, parseDiffFromFile } from "@pierre/diffs";
 import { hasCommandFailureCode } from "@/agent/errors";
-import { hasActiveTurn, type ThreadProjection } from "@/agent/projection";
+import {
+  deriveAllActiveMutatingExecutionRoots,
+  matchesActiveMutatingExecutionRoot,
+  type ThreadProjection,
+} from "@/agent/projection";
 import {
   countDiffLines,
   countTextLines,
@@ -23,14 +27,9 @@ import {
   resolveCodeViewTokenizeMaxLength,
 } from "@/components/code-view/codeViewModel";
 import {
+  type ExecutionRootTarget,
   type GitFileStatusKind,
   normalizeRelativePath,
-} from "@/features/workspace/workspacePath";
-import {
-  type ExecutionRootTarget,
-  normalizeExecutionRootPathKey,
-  normalizeWorktreePath,
-  resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
 
 /** Bounded LRU capacity for cached single-file Git diffs inside renderer memory. */
@@ -378,48 +377,10 @@ export function hasActiveMutatingTurnForExecutionRoot(
     "workspaceId" | "worktreePath" | "executionRootKey"
   > | null,
 ): boolean {
-  if (!executionRoot) return false;
-  const targetWorktree = normalizeWorktreePath(executionRoot.worktreePath);
-  const targetExecKey = executionRoot.executionRootKey.trim()
-    ? normalizeExecutionRootPathKey(executionRoot.executionRootKey)
-    : targetWorktree
-      ? normalizeExecutionRootPathKey(targetWorktree)
-      : "";
-
-  for (const projection of Object.values(projections)) {
-    const snapshot = projection.snapshot;
-    if (!snapshot) continue;
-    if (snapshot.thread.permissionMode === "read_only") continue;
-
-    const threadWorktree = normalizeWorktreePath(snapshot.thread.worktreePath);
-    const threadExecKey = normalizeExecutionRootPathKey(
-      resolveThreadExecutionPath(snapshot.thread),
-    );
-
-    let sameExecutionRoot = false;
-    if (targetWorktree === null && threadWorktree === null) {
-      // Main-root turns match either by workspace ID or by physical main directory path.
-      sameExecutionRoot =
-        snapshot.thread.workspaceId === executionRoot.workspaceId ||
-        (Boolean(targetExecKey) && threadExecKey === targetExecKey);
-    } else if (targetWorktree !== null && threadWorktree !== null) {
-      // Worktree turns match strictly by normalized physical execution root path.
-      sameExecutionRoot =
-        (Boolean(targetExecKey) && threadExecKey === targetExecKey) ||
-        normalizeExecutionRootPathKey(threadWorktree) ===
-          normalizeExecutionRootPathKey(targetWorktree);
-    } else {
-      // Main-root vs worktree turns only collide if both resolve to the exact same physical path.
-      sameExecutionRoot =
-        Boolean(targetExecKey) && threadExecKey === targetExecKey;
-    }
-
-    if (!sameExecutionRoot) continue;
-    if (hasActiveTurn(snapshot)) {
-      return true;
-    }
-  }
-  return false;
+  return matchesActiveMutatingExecutionRoot(
+    deriveAllActiveMutatingExecutionRoots(projections),
+    executionRoot,
+  );
 }
 
 // Detects whether an error returned by the host carries the structured workspace write-lease busy code.

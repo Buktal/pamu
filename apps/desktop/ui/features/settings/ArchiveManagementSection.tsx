@@ -52,7 +52,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import {
-  ARCHIVED_THREADS_QUERY_KEY,
+  archivedThreadsFilteredQueryKey,
   useArchivedThreadsQuery,
   useNavigationStore,
   useWorkspacesQuery,
@@ -66,7 +66,7 @@ import {
 } from "./archiveUtils";
 
 export interface ArchiveManagementSectionProps {
-  /** Optional slot rendered above the archived sessions header. */
+  /** Optional slot rendered above the archived threads header. */
   headerSlot?: ReactNode;
   onRestoreThread?: (threadId: string) => Promise<unknown>;
   onDeleteThread?: (
@@ -301,28 +301,31 @@ export function ArchiveManagementSection({
 
   const selectedWorkspaceId =
     effectiveWorkspaceFilter === "all" ? null : effectiveWorkspaceFilter;
+  const isFiltered = normalizedQuery.length > 0 || selectedWorkspaceId !== null;
 
   const filteredQuery = useQuery({
-    queryKey: [
-      ...ARCHIVED_THREADS_QUERY_KEY,
-      { workspaceId: selectedWorkspaceId, query: normalizedQuery, sort },
-    ],
+    queryKey: archivedThreadsFilteredQueryKey({
+      workspaceId: selectedWorkspaceId,
+      query: normalizedQuery,
+      sort,
+    }),
     queryFn: () =>
       listArchivedThreads({
         workspaceId: selectedWorkspaceId,
         query: normalizedQuery.length > 0 ? normalizedQuery : null,
         sort,
       }),
+    enabled: isFiltered,
     staleTime: 10_000,
   });
 
-  const filteredThreads = filteredQuery.data ?? [];
+  const filteredThreads = isFiltered
+    ? (filteredQuery.data ?? [])
+    : allArchivedThreads;
   const groups = useMemo(
     () => groupArchivedThreadsByWorkspace(workspaces, filteredThreads, sort),
     [filteredThreads, sort, workspaces],
   );
-
-  const isFiltered = normalizedQuery.length > 0 || selectedWorkspaceId !== null;
 
   // Opens the selected archived thread in its workspace canvas.
   const handleOpenThread = useCallback(

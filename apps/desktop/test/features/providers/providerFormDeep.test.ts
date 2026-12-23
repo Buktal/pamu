@@ -2,41 +2,15 @@
  * Unit and SSR rendering tests for the C19 Provider Forms deep modules:
  * - `SecretField` pure transitions, 3-state patch compilation, and zero-echo SSR across default & compact modes.
  * - `AcpCommandArgsEditor` pure argv mutations and verbatim rendering in Edit (framed) & Add (compact) modes.
- * - `driverFieldSchema` completeness and Add/Edit validation & compilation parity across all 6 drivers.
- * - `ProviderDriverFields`, `ProviderEnvVarsEditor`, `ProviderConfigForm` dirty/reset state, and `AddProviderInstanceDialogBody`.
+ * - `providerFieldSchema` completeness and Add/Edit validation & compilation parity across all 6 providers.
+ * - `ProviderConfigFields`, `ProviderEnvVarsEditor`, `ProviderConfigForm` dirty/reset state, and `AddProviderInstanceDialogBody`.
  */
 
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
-import type {
-  ProviderDriverKind,
-  ProviderInstanceConfig,
-} from "@pamu/contracts";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
-import {
-  AcpCommandArgsEditor,
-  appendLiteralArg,
-  moveLiteralArg,
-  removeLiteralArg,
-  updateLiteralArg,
-} from "@/features/providers/config/AcpCommandArgsEditor";
-import {
-  buildDriverConfigFromDraft,
-  compileCreateInstanceInput,
-  createInitialAddDraft,
-  createInstanceFormDraft,
-  DRIVER_FIELD_SCHEMA,
-  getDriverAddFields,
-  getDriverEditConfigFields,
-  getDriverExecutableField,
-  validateAddInstanceDraft,
-  validateEditInstanceDraft,
-} from "@/features/providers/config/driverFieldSchema";
-import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
-import { ProviderDriverFields } from "@/features/providers/config/ProviderDriverFields";
-import { ProviderEnvVarsEditor } from "@/features/providers/config/ProviderEnvVarsEditor";
+import type { ProviderInstanceConfig, ProviderKind } from "@pamu/contracts";
 import {
   beginReplaceSecret,
   cancelSecretEdit,
@@ -45,16 +19,39 @@ import {
   markClearSecret,
   SecretField,
   updateSecretInputValue,
-} from "@/features/providers/config/SecretField";
+} from "@/components/secret-field";
+import {
+  AcpCommandArgsEditor,
+  appendLiteralArg,
+  moveLiteralArg,
+  removeLiteralArg,
+  updateLiteralArg,
+} from "@/features/providers/config/AcpCommandArgsEditor";
+import { ProviderConfigFields } from "@/features/providers/config/ProviderConfigFields";
+import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
+import { ProviderEnvVarsEditor } from "@/features/providers/config/ProviderEnvVarsEditor";
+import {
+  buildProviderConfigFromDraft,
+  compileCreateInstanceInput,
+  createInitialAddDraft,
+  createInstanceFormDraft,
+  getProviderAddFields,
+  getProviderEditConfigFields,
+  getProviderExecutableField,
+  PROVIDER_FIELD_SCHEMA,
+  validateAddInstanceDraft,
+  validateEditInstanceDraft,
+} from "@/features/providers/config/providerFieldSchema";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import {
-  ALL_DRIVER_IDS,
-  createDefaultDriverConfig,
-  PROVIDER_DRIVER_CATALOG,
-} from "@/features/providers/providerDrivers";
-import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
+  ALL_PROVIDER_IDS,
+  createDefaultProviderConfig,
+  PROVIDER_UI_CATALOG,
+} from "@/features/providers/providerDescriptorUi";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 // Builds a minimal ProviderInstanceState fixture for deterministic form SSR tests.
 function makeInstanceState(
@@ -62,7 +59,7 @@ function makeInstanceState(
 ): ProviderInstanceState {
   return {
     instance,
-    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
+    meta: PROVIDER_UI_CATALOG[instance.providerKind],
     configuredPath: null,
     readiness: deriveProviderReadiness({
       status: {
@@ -75,7 +72,7 @@ function makeInstanceState(
       configuredPath: null,
       probeError: null,
     }),
-    capabilities: DEFAULT_DRIVER_CAPABILITIES[instance.driver],
+    capabilities: DEFAULT_PROVIDER_CAPABILITIES[instance.providerKind],
     capabilitiesNegotiated: false,
     isProbing: false,
     isDefault: instance.builtinDefault,
@@ -243,15 +240,15 @@ describe("AcpCommandArgsEditor — literal argv operations and shared SSR modes"
   });
 });
 
-describe("driverFieldSchema — 6-driver completeness and Add/Edit parity", () => {
+describe("providerFieldSchema — 6-provider completeness and Add/Edit parity", () => {
   test("declares schemas for all 6 drivers with matching Add/Edit validation rules", () => {
-    expect(Object.keys(DRIVER_FIELD_SCHEMA).sort()).toEqual(
-      [...ALL_DRIVER_IDS].sort(),
+    expect(Object.keys(PROVIDER_FIELD_SCHEMA).sort()).toEqual(
+      [...ALL_PROVIDER_IDS].sort(),
     );
 
     // Executable field differs only for Generic ACP (`commandPath`, required).
-    for (const driver of ALL_DRIVER_IDS) {
-      const exec = getDriverExecutableField(driver);
+    for (const driver of ALL_PROVIDER_IDS) {
+      const exec = getProviderExecutableField(driver);
       if (driver === "acp") {
         expect(exec.id).toBe("commandPath");
         expect(exec.required).toBe(true);
@@ -264,32 +261,36 @@ describe("driverFieldSchema — 6-driver completeness and Add/Edit parity", () =
     }
 
     // Add dialog shortcut fields match each driver's schema declaration.
-    expect(getDriverAddFields("claude").map((f) => f.id)).toEqual(["homePath"]);
-    expect(getDriverAddFields("codex").map((f) => f.id)).toEqual(["homePath"]);
-    expect(getDriverAddFields("opencode").map((f) => f.id)).toEqual([
+    expect(getProviderAddFields("claude").map((f) => f.id)).toEqual([
+      "homePath",
+    ]);
+    expect(getProviderAddFields("codex").map((f) => f.id)).toEqual([
+      "homePath",
+    ]);
+    expect(getProviderAddFields("opencode").map((f) => f.id)).toEqual([
       "serverUrl",
     ]);
-    expect(getDriverAddFields("acp").map((f) => f.id)).toEqual([
+    expect(getProviderAddFields("acp").map((f) => f.id)).toEqual([
       "commandPath",
       "commandArgs",
     ]);
-    expect(getDriverAddFields("antigravity")).toEqual([]);
-    expect(getDriverAddFields("pi")).toEqual([]);
+    expect(getProviderAddFields("antigravity")).toEqual([]);
+    expect(getProviderAddFields("pi")).toEqual([]);
 
     // Edit config fields cover driver-specific config without leaking Antigravity auth fields.
-    expect(getDriverEditConfigFields("antigravity")).toEqual([]);
-    expect(getDriverEditConfigFields("codex").map((f) => f.id)).toEqual([
+    expect(getProviderEditConfigFields("antigravity")).toEqual([]);
+    expect(getProviderEditConfigFields("codex").map((f) => f.id)).toEqual([
       "homePath",
       "shadowHomePath",
     ]);
-    expect(getDriverEditConfigFields("opencode").map((f) => f.id)).toEqual([
+    expect(getProviderEditConfigFields("opencode").map((f) => f.id)).toEqual([
       "serverUrl",
       "serverPassword",
     ]);
-    expect(getDriverEditConfigFields("pi").map((f) => f.id)).toEqual([
+    expect(getProviderEditConfigFields("pi").map((f) => f.id)).toEqual([
       "launchArgs",
     ]);
-    expect(getDriverEditConfigFields("acp").map((f) => f.id)).toEqual([
+    expect(getProviderEditConfigFields("acp").map((f) => f.id)).toEqual([
       "commandArgs",
       "authMethodId",
     ]);
@@ -328,13 +329,13 @@ describe("driverFieldSchema — 6-driver completeness and Add/Edit parity", () =
 
     const acpBase: ProviderInstanceConfig = {
       id: "acp-1",
-      driver: "acp",
+      providerKind: "acp",
       displayName: "Custom ACP",
       accentColor: "cyan",
       enabled: true,
       builtinDefault: false,
       environment: [],
-      config: createDefaultDriverConfig("acp"),
+      config: createDefaultProviderConfig("acp"),
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
@@ -351,7 +352,7 @@ describe("driverFieldSchema — 6-driver completeness and Add/Edit parity", () =
     };
     expect(validateAddInstanceDraft(goodAcpAdd, 5)).toBeNull();
     const compiledAdd = compileCreateInstanceInput(goodAcpAdd);
-    const compiledEdit = buildDriverConfigFromDraft(acpBase, {
+    const compiledEdit = buildProviderConfigFromDraft(acpBase, {
       ...badAcpEdit,
       commandPath: ' "/opt/bin/my-acp" ',
       commandArgs: ["--stdio", "hello world", ""],
@@ -361,16 +362,16 @@ describe("driverFieldSchema — 6-driver completeness and Add/Edit parity", () =
 });
 
 describe("Provider form components — SSR rendering across all 6 drivers & dirty state", () => {
-  test("renders ProviderDriverFields cleanly for every driver", () => {
+  test("renders ProviderConfigFields cleanly for every driver", () => {
     const builtins = createDefaultBuiltinInstances();
-    const instances: Record<ProviderDriverKind, ProviderInstanceConfig> = {
+    const instances: Record<ProviderKind, ProviderInstanceConfig> = {
       claude: builtins.claude as ProviderInstanceConfig,
       codex: builtins.codex as ProviderInstanceConfig,
       antigravity: builtins.antigravity as ProviderInstanceConfig,
       opencode: {
         ...(builtins.opencode as ProviderInstanceConfig),
         config: {
-          driver: "opencode",
+          providerKind: "opencode",
           binaryPath: null,
           serverUrl: "https://oc.internal:4096",
           serverPasswordSecretRef: "sec_oc_pw",
@@ -380,14 +381,14 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
       pi: builtins.pi as ProviderInstanceConfig,
       acp: {
         id: "acp-custom",
-        driver: "acp",
+        providerKind: "acp",
         displayName: "Local ACP",
         accentColor: "slate",
         enabled: true,
         builtinDefault: false,
         environment: [],
         config: {
-          driver: "acp",
+          providerKind: "acp",
           source: "local",
           agentId: null,
           commandPath: "/usr/local/bin/my-acp",
@@ -402,7 +403,7 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
       },
     };
 
-    const expectations: Record<ProviderDriverKind, string[]> = {
+    const expectations: Record<ProviderKind, string[]> = {
       claude: ["provider-home-path-input"],
       codex: ["provider-home-path-input", "codex-shadow-home-input"],
       antigravity: [],
@@ -421,11 +422,11 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
       ],
     };
 
-    for (const driver of ALL_DRIVER_IDS) {
-      const draft = createInstanceFormDraft(instances[driver]);
+    for (const providerKind of ALL_PROVIDER_IDS) {
+      const draft = createInstanceFormDraft(instances[providerKind]);
       const html = renderToStaticMarkup(
-        createElement(ProviderDriverFields, {
-          driver,
+        createElement(ProviderConfigFields, {
+          providerKind,
           draft,
           hostActionsAvailable: true,
           saving: false,
@@ -434,10 +435,10 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
           onBrowseDirectory: async () => null,
         }),
       );
-      if (driver === "antigravity") {
+      if (providerKind === "antigravity") {
         expect(html).toBe("");
       } else {
-        for (const testId of expectations[driver]) {
+        for (const testId of expectations[providerKind]) {
           expect(html).toContain(testId);
         }
       }
@@ -546,7 +547,7 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
         },
         submitting: false,
         visibleError: null,
-        onSelectDriver: () => {},
+        onSelectProvider: () => {},
         onDraftChange: () => {},
         onClose: () => {},
         onSubmit: () => {},

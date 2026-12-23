@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "schedule": ["before 06:00 on monday"],
+  "minimumReleaseAge": "3 days",
   "customManagers": [
     {
       "customType": "regex",
@@ -11,6 +12,49 @@
         "image:\\s*(?<depName>ghcr\\.io/buktal/pamu-smoke):(?<currentValue>ubuntu-[0-9.]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Track pinned rustup-init version in docker/ci.Dockerfile.",
+      "managerFilePatterns": ["/^docker/ci\\.Dockerfile$/"],
+      "matchStrings": ["ARG RUSTUP_VERSION=(?<currentValue>[0-9.]+)"],
+      "depNameTemplate": "rust-lang/rustup",
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "Track pinned mise CLI version in setup-toolchain composite action.",
+      "managerFilePatterns": [
+        "/^\\.github/actions/setup-toolchain/action\\.yml$/"
+      ],
+      "matchStrings": ["version:\\s*\"(?<currentValue>[0-9.]+)\""],
+      "depNameTemplate": "jdx/mise",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Track pinned PSScriptAnalyzer version in install-psscriptanalyzer action.",
+      "managerFilePatterns": [
+        "/^\\.github/actions/install-psscriptanalyzer/action\\.yml$/"
+      ],
+      "matchStrings": ["PSSA_VERSION=\"(?<currentValue>[0-9.]+)\""],
+      "depNameTemplate": "PowerShell/PSScriptAnalyzer",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v?(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Track pinned artifact-signing-cli version in Windows release script.",
+      "managerFilePatterns": [
+        "/^scripts/release/build-windows-release\\.ps1$/"
+      ],
+      "matchStrings": [
+        "\\$signingCliVersion\\s*=\\s*'(?<currentValue>[0-9.]+)'"
+      ],
+      "depNameTemplate": "Levminer/artifact-signing-cli",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v?(?<version>.*)$"
     }
   ],
   "packageRules": [
@@ -21,12 +65,22 @@
       "pinDigests": true
     },
     {
-      "description": "Automatically refresh the pinned GHCR CI and Ubuntu smoke container digests.",
+      "description": "Group pinned mise and rust-toolchain updates together.",
+      "matchManagers": ["mise", "rust-toolchain"],
+      "groupName": "Toolchain (mise + rust)"
+    },
+    {
+      "description": "Refresh self-built GHCR base and smoke image digests immediately without cooldown delay.",
       "matchDatasources": ["docker"],
-      "matchPackageNames": [
-        "ghcr.io/buktal/pamu-ci",
-        "ghcr.io/buktal/pamu-smoke"
-      ],
+      "matchPackageNames": ["/^ghcr\\.io/buktal/pamu-/"],
+      "pinDigests": true,
+      "minimumReleaseAge": "0 days",
+      "schedule": ["at any time"],
+      "automerge": false
+    },
+    {
+      "description": "Automatically refresh pinned container base and official tool image digests.",
+      "matchDatasources": ["docker"],
       "pinDigests": true,
       "automerge": false
     }

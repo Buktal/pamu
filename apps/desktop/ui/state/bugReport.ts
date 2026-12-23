@@ -22,11 +22,6 @@ export interface BugReportHostSnapshot {
   packagingKind?: DesktopUpdatePackagingKind | null;
 }
 
-export interface OpenBugReportDeps {
-  openUrl?: (url: string) => unknown;
-  snapshot?: BugReportHostSnapshot;
-}
-
 // Builds a pre-filled GitHub Bug Report URL from live host/updater metadata or an explicit snapshot override.
 export function buildCurrentBugReportUrl(
   options: BugReportActionOptions = {},
@@ -63,11 +58,10 @@ export function buildCurrentBugReportUrl(
 // Opens the pre-filled GitHub Bug Report form in the host external browser using live or overridden metadata.
 export function openBugReport(
   options: BugReportActionOptions = {},
-  deps?: OpenBugReportDeps,
+  snapshot?: BugReportHostSnapshot,
 ): void {
-  const href = buildCurrentBugReportUrl(options, deps?.snapshot);
-  const openUrl = deps?.openUrl ?? openExternalUrl;
-  void Promise.resolve(openUrl(href)).catch((error) => {
+  const href = buildCurrentBugReportUrl(options, snapshot);
+  void openExternalUrl(href).catch((error) => {
     appToast.errorFromUnknown(error, "errors.openDocsFailed");
   });
 }

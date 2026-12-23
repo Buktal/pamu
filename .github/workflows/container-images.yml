@@ -1,0 +1,196 @@
+name: Container images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker/ci.Dockerfile"
+      - "docker/ci.Dockerfile.dockerignore"
+      - "docker/smoke.Dockerfile"
+      - "docker/smoke.Dockerfile.dockerignore"
+      - "scripts/packaging/install-ubuntu-build-dependencies.sh"
+      - ".github/workflows/container-images.yml"
+  pull_request:
+    paths:
+      - "docker/ci.Dockerfile"
+      - "docker/ci.Dockerfile.dockerignore"
+      - "docker/smoke.Dockerfile"
+      - "docker/smoke.Dockerfile.dockerignore"
+      - "scripts/packaging/install-ubuntu-build-dependencies.sh"
+      - ".github/workflows/container-images.yml"
+  schedule:
+    # Weekly refresh every Sunday at 03:00 UTC to pick up OS security updates.
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  detect:
+    name: Detect affected container images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build_ci: ${{ steps.scope.outputs.build_ci }}
+      build_smoke: ${{ steps.scope.outputs.build_smoke }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine which image targets need rebuilding
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "build_ci=true" >> "$GITHUB_OUTPUT"
+            echo "build_smoke=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base_sha=""
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]]; then
+            base_sha="$PR_BASE_SHA"
+          elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            echo "build_ci=true" >> "$GITHUB_OUTPUT"
+            echo "build_smoke=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          diff_range="${base_sha}...${HEAD_SHA}"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            diff_range="${base_sha}..${HEAD_SHA}"
+          fi
+          changed="$(git diff --name-only "$diff_range")"
+          build_ci="false"
+          build_smoke="false"
+          while IFS= read -r file; do
+            case "$file" in
+              docker/ci.Dockerfile|docker/ci.Dockerfile.dockerignore|scripts/packaging/install-ubuntu-build-dependencies.sh)
+                build_ci="true"
+                ;;
+              docker/smoke.Dockerfile|docker/smoke.Dockerfile.dockerignore)
+                build_smoke="true"
+                ;;
+              .github/workflows/container-images.yml)
+                build_ci="true"
+                build_smoke="true"
+                ;;
+            esac
+          done <<< "$changed"
+          echo "build_ci=$build_ci" >> "$GITHUB_OUTPUT"
+          echo "build_smoke=$build_smoke" >> "$GITHUB_OUTPUT"
+
+  build-and-push:
+    name: Build & publish GHCR CI image
+    needs: detect
+    if: needs.detect.outputs.build_ci == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute image repository name
+        id: meta
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          repo_lower=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${repo_lower}-ci" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        timeout-minutes: 20
+        with:
+          context: .
+          file: docker/ci.Dockerfile
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:latest
+            ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          cache-from: type=gha,scope=pamu-ci
+          cache-to: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=pamu-ci' || '' }}
+
+  build-and-push-smoke:
+    name: Build & publish GHCR Ubuntu ${{ matrix.ubuntu }} smoke image
+    needs: detect
+    if: needs.detect.outputs.build_smoke == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["24.04", "26.04"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compute smoke image repository name
+        id: meta
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          repo_lower=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${repo_lower}-smoke" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        timeout-minutes: 15
+        with:
+          context: .
+          file: docker/smoke.Dockerfile
+          build-args: |
+            UBUNTU_RELEASE=${{ matrix.ubuntu }}
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          load: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ${{ steps.meta.outputs.image }}:ubuntu-${{ matrix.ubuntu }}
+            ${{ steps.meta.outputs.image }}:ubuntu-${{ matrix.ubuntu }}-${{ github.sha }}
+          cache-from: type=gha,scope=pamu-smoke-${{ matrix.ubuntu }}
+          cache-to: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope=pamu-smoke-{0}', matrix.ubuntu) || '' }}
+      - name: Verify smoke image runtime tools
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        timeout-minutes: 3
+        env:
+          SMOKE_IMAGE: ${{ steps.meta.outputs.image }}:ubuntu-${{ matrix.ubuntu }}
+        run: |
+          docker run --rm "$SMOKE_IMAGE" bash -euo pipefail -c '
+            command -v xvfb-run dbus-run-session gtk-launch xdotool >/dev/null
+            ! command -v node >/dev/null
+          '

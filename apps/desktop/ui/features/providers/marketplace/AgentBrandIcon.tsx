@@ -2,7 +2,7 @@
  * Renders an agent brand icon from the allowlisted official ACP Registry CDN (`https://cdn.agentclientprotocol.com/`)
  * with automatic fallback to a clean semantic monogram tile when the URL is absent, disallowed, or fails to load.
  */
-import type { MarketplaceOrigin, ProviderDriverKind } from "@pamu/contracts";
+import type { MarketplaceOrigin, ProviderKind } from "@pamu/contracts";
 import { cn } from "cn";
 import { useState } from "react";
 import { resolveAccentDotClass } from "@/features/providers";
@@ -15,7 +15,7 @@ export interface AgentBrandIconProps {
   name: string;
   iconUrl: string | null | undefined;
   origin: MarketplaceOrigin;
-  driver: ProviderDriverKind;
+  providerKind: ProviderKind;
   size?: "md" | "lg";
   className?: string;
 }
@@ -25,7 +25,7 @@ export function AgentBrandIcon({
   name,
   iconUrl,
   origin,
-  driver,
+  providerKind,
   size = "md",
   className,
 }: AgentBrandIconProps) {
@@ -75,7 +75,7 @@ export function AgentBrandIcon({
         <span
           className={cn(
             "absolute right-1 bottom-1 size-2 rounded-full ring-2 ring-panel",
-            resolveAccentDotClass(null, driver),
+            resolveAccentDotClass(null, providerKind),
           )}
         />
       )}

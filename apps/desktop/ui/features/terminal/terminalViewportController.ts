@@ -10,7 +10,9 @@ import {
   type TerminalSnapshot,
   type TerminalStreamEvent,
 } from "@pamu/contracts";
+import { attachTerminal, resizeTerminal, writeTerminal } from "@/agent/client";
 import type { TerminalAttachmentHandle } from "@/agent/transport";
+import { extractErrorMessage } from "@/i18n";
 import {
   evaluateTerminalKeyEvent,
   openTerminalWebLink,
@@ -43,19 +45,6 @@ export interface XtermLike {
   onData(listener: (data: string) => void): { dispose(): void };
 }
 
-export interface TerminalViewportTransport {
-  attachTerminal(
-    terminalId: string,
-    onEvent: (event: TerminalStreamEvent) => void,
-  ): Promise<TerminalAttachmentHandle>;
-  writeTerminal(params: { terminalId: string; data: string }): Promise<void>;
-  resizeTerminal(params: {
-    terminalId: string;
-    cols: number;
-    rows: number;
-  }): Promise<TerminalSessionInfo>;
-}
-
 export interface TerminalTimerDriver {
   setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>;
   clearTimeout(handle: ReturnType<typeof setTimeout>): void;
@@ -63,7 +52,6 @@ export interface TerminalTimerDriver {
 
 export interface TerminalViewportControllerOptions {
   term: XtermLike;
-  transport: TerminalViewportTransport;
   fit?: () => TerminalDimensions | null;
   onSessionChange?: (session: TerminalSessionInfo) => void;
   onConnectionStateChange?: (
@@ -88,7 +76,6 @@ const defaultTimers: TerminalTimerDriver = {
  */
 export class TerminalViewportController {
   private readonly term: XtermLike;
-  private readonly transport: TerminalViewportTransport;
   private readonly fit?: () => TerminalDimensions | null;
   private readonly onSessionChange?: (session: TerminalSessionInfo) => void;
   private readonly onConnectionStateChange?: (
@@ -120,7 +107,6 @@ export class TerminalViewportController {
   // Initializes viewport bindings and registers the single xterm `onData` forwarder.
   constructor(options: TerminalViewportControllerOptions) {
     this.term = options.term;
-    this.transport = options.transport;
     this.fit = options.fit;
     this.onSessionChange = options.onSessionChange;
     this.onConnectionStateChange = options.onConnectionStateChange;
@@ -174,12 +160,9 @@ export class TerminalViewportController {
     );
 
     try {
-      const handle = await this.transport.attachTerminal(
-        terminalId,
-        (event) => {
-          this.handleStreamEvent(generation, event);
-        },
-      );
+      const handle = await attachTerminal(terminalId, (event) => {
+        this.handleStreamEvent(generation, event);
+      });
 
       if (this.disposed || generation !== this.attachGeneration) {
         await handle.detach().catch(() => {});
@@ -197,9 +180,10 @@ export class TerminalViewportController {
         return;
       }
       const message =
-        error instanceof Error
+        extractErrorMessage(error) ??
+        (error instanceof Error
           ? error.message
-          : String(error ?? "Attach failed");
+          : String(error ?? "Attach failed"));
       this.onConnectionStateChange?.("error", { errorMessage: message });
     }
   }
@@ -225,7 +209,7 @@ export class TerminalViewportController {
     const terminalId = this.activeTerminalId;
     if (!terminalId) return;
     try {
-      await this.transport.writeTerminal({ terminalId, data });
+      await writeTerminal({ terminalId, data });
     } catch (error) {
       this.onWriteError?.(error);
     }
@@ -348,7 +332,7 @@ export class TerminalViewportController {
     if (!terminalId || !data) {
       return;
     }
-    void this.transport.writeTerminal({ terminalId, data }).catch((error) => {
+    void writeTerminal({ terminalId, data }).catch((error) => {
       this.onWriteError?.(error);
     });
   }
@@ -472,12 +456,11 @@ export class TerminalViewportController {
     this.resizeInFlight = true;
     this.lastSentDims = next;
 
-    void this.transport
-      .resizeTerminal({
-        terminalId,
-        cols: next.cols,
-        rows: next.rows,
-      })
+    void resizeTerminal({
+      terminalId,
+      cols: next.cols,
+      rows: next.rows,
+    })
       .then((updated) => {
         if (!this.disposed && generation === this.attachGeneration) {
           this.currentSession = updated;

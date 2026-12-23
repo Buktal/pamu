@@ -11,15 +11,13 @@ use uuid::Uuid;
 
 use pamu_adapter_support::{
     failure::build_provider_failure_with_hint,
-    tools::{
-        classify_tool_kind_with_hint, compact_title, extract_command_from_input,
-        format_json_payload,
-    },
+    tools::{compact_title, extract_command_from_input, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart, ToolCallUpdate as DriverToolCallUpdate, TurnDriver},
 };
 use pamu_provider_api::{
     ContextUsage, PlanStep, PlanStepStatus, ProviderEvent, ProviderFailure,
     SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus, ToolKind, TurnUsageReport,
+    classify_tool_kind_with_hint,
 };
 
 /// Active turn state carried by the ACP session loop for structured event ordering,
@@ -200,7 +198,9 @@ pub(super) fn normalize_acp_prompt_usage(
 }
 
 /// Converts an ACP JSON-RPC error into a structured `ProviderFailure`.
-pub(super) fn classify_acp_error(error: &agent_client_protocol::Error) -> ProviderFailure {
+pub(super) fn classify_acp_provider_failure(
+    error: &agent_client_protocol::Error,
+) -> ProviderFailure {
     let numeric_code = i32::from(error.code);
     let mut code = Some(numeric_code.to_string());
     let mut http_status: Option<u16> = None;

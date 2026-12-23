@@ -19,15 +19,15 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-} from "@/agent/desktopSettingsModel";
-import {
   applyTypographyPreferences,
   normalizeCodeFontSize,
   normalizeUiFontSize,
 } from "@/lib/theme";
 import { appToast, useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

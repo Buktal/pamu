@@ -3,12 +3,10 @@
 #![allow(clippy::too_many_lines)]
 
 mod diagnostics_bundle_tests {
-    use pamu_agent_runtime::{
-        host_contracts::{OutboundProxyMode, OutboundProxySettings},
-        model::{
-            OpenCodeInstanceConfig, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
-            ProviderInstanceConfig,
-        },
+    use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
+    use pamu_provider_api::{
+        OpenCodeInstanceConfig, PiInstanceConfig, ProviderConfig, ProviderEnvVarEntry,
+        ProviderInstanceConfig, ProviderKind,
     };
 
     use crate::{
@@ -21,7 +19,7 @@ mod diagnostics_bundle_tests {
     fn provider_snapshot_never_exposes_secret_refs_or_sensitive_env_values() {
         let instance = ProviderInstanceConfig {
             id: "opencode-custom".to_string(),
-            driver: ProviderDriverKind::OpenCode,
+            provider_kind: ProviderKind::OpenCode,
             display_name: "Remote".to_string(),
             accent_color: None,
             enabled: true,
@@ -40,7 +38,7 @@ mod diagnostics_bundle_tests {
                     secret_ref: None,
                 },
             ],
-            config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+            config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                 binary_path: None,
                 server_url: Some("https://opencode.local:4096".to_string()),
                 server_password_secret_ref: Some("sec_fedcba9876543210".to_string()),
@@ -62,13 +60,13 @@ mod diagnostics_bundle_tests {
 
         let pi_instance = ProviderInstanceConfig {
             id: "pi-custom".to_string(),
-            driver: ProviderDriverKind::Pi,
+            provider_kind: ProviderKind::Pi,
             display_name: "Pi".to_string(),
             accent_color: None,
             enabled: true,
             builtin_default: false,
             environment: vec![],
-            config: ProviderDriverConfig::Pi(pamu_provider_api::PiInstanceConfig {
+            config: ProviderConfig::Pi(pamu_provider_api::PiInstanceConfig {
                 binary_path: None,
                 launch_args: Some(
                     "--api-key custom-secret-val --model=m --token=t-val".to_string(),
@@ -85,13 +83,15 @@ mod diagnostics_bundle_tests {
         assert!(pi_snap.contains("[REDACTED]"));
     }
 
-    /// Verifies `build_settings_snapshot` captures every non-sensitive `settings.json` v5 field
+    /// Verifies `build_settings_snapshot` captures every non-sensitive `settings.json` v1 field
     /// without exposing any `sec_*` references or provider secrets.
     #[test]
-    fn settings_snapshot_includes_all_v5_fields_without_secret_refs() {
+    fn settings_snapshot_includes_all_v1_fields_without_secret_refs() {
         let settings = DesktopSettings {
             close_to_tray: true,
             ui_zoom_percent: 120,
+            ui_font_size: 16,
+            code_font_size: 15,
             preferred_external_editor: Some("code".to_string()),
             worktrees_directory: Some(r"D:\PamuWorktrees".to_string()),
             previous_worktrees_directories: vec![r"D:\OldWorktrees".to_string()],
@@ -105,9 +105,11 @@ mod diagnostics_bundle_tests {
         };
 
         let snap = build_settings_snapshot(&settings);
-        assert_eq!(snap.version, 5);
+        assert_eq!(snap.version, 1);
         assert!(snap.close_to_tray);
         assert_eq!(snap.ui_zoom_percent, 120);
+        assert_eq!(snap.ui_font_size, 16);
+        assert_eq!(snap.code_font_size, 15);
         assert_eq!(snap.preferred_external_editor.as_deref(), Some("code"));
         assert_eq!(
             snap.worktrees_directory.as_deref(),
@@ -129,6 +131,78 @@ mod diagnostics_bundle_tests {
             settings.provider_instances.len()
         );
         assert_eq!(snap.external_mcp_server_count, 0);
+    }
+
+    /// Verifies `collect_known_secrets_for_diagnostics` fails closed when `secrets.enc` exists on
+    /// disk but cannot be decrypted, preventing silent unredacted diagnostic bundle export.
+    #[test]
+    fn diagnostics_bundle_fails_closed_when_secrets_vault_is_unreadable() {
+        use pamu_agent_runtime::CommandFailureCode;
+
+        use crate::{
+            diagnostics_bundle::collect_known_secrets_for_diagnostics,
+            host_store::{secrets::InstanceSecretStore, tests::InMemoryMasterKeyProvider},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let writer = InstanceSecretStore::with_key_provider(dir.path(), keyring.clone());
+        let _ = writer.put_new("top-secret-must-never-leak").unwrap();
+
+        // Readable vault yields stored secrets for redaction.
+        let ok_secrets = collect_known_secrets_for_diagnostics(Some(&writer)).unwrap();
+        assert_eq!(ok_secrets, vec!["top-secret-must-never-leak".to_string()]);
+
+        // Missing master key on an existing vault must fail closed rather than returning `Vec::new()`.
+        keyring.clear_key();
+        let unreadable = InstanceSecretStore::with_key_provider(dir.path(), keyring);
+        let err = collect_known_secrets_for_diagnostics(Some(&unreadable))
+            .expect_err("unreadable vault must reject diagnostic export");
+        assert_eq!(
+            err.envelope().code,
+            CommandFailureCode::CredentialVaultUnreadable
+        );
+    }
+
+    /// Verifies Pi `launch_args` are tokenized via `shlex::split` so quoted multi-word secrets
+    /// (such as `--api-key "my secret value"`) are redacted cleanly without leaking any fragment,
+    /// and malformed unbalanced quotes fail closed.
+    #[test]
+    fn pi_launch_args_redacts_quoted_secret_values_via_shlex() {
+        let pi_quoted = ProviderInstanceConfig {
+            id: "pi-quoted".to_string(),
+            provider_kind: ProviderKind::Pi,
+            display_name: "Pi Quoted".to_string(),
+            accent_color: None,
+            enabled: true,
+            builtin_default: false,
+            environment: Vec::new(),
+            config: ProviderConfig::Pi(PiInstanceConfig {
+                launch_args: Some(r#"--api-key "my secret value" --model sonnet"#.to_string()),
+                ..PiInstanceConfig::default()
+            }),
+            last_permission_mode: None,
+            last_model_id: None,
+            last_reasoning_effort: None,
+        };
+        let snap = build_provider_snapshot(&pi_quoted);
+        assert_eq!(
+            snap.launch_args,
+            vec!["--api-key", "[REDACTED]", "--model", "sonnet"]
+        );
+        let serialized = serde_json::to_string(&snap).unwrap();
+        assert!(!serialized.contains("my secret value"));
+        assert!(!serialized.contains("secret"));
+
+        let pi_unbalanced = ProviderInstanceConfig {
+            config: ProviderConfig::Pi(PiInstanceConfig {
+                launch_args: Some(r#"--api-key "unterminated secret"#.to_string()),
+                ..PiInstanceConfig::default()
+            }),
+            ..pi_quoted
+        };
+        let unbalanced_snap = build_provider_snapshot(&pi_unbalanced);
+        assert_eq!(unbalanced_snap.launch_args, vec!["[REDACTED]"]);
     }
 }
 
@@ -254,7 +328,6 @@ mod security_and_ipc_permissions_tests {
             "core:window:allow-minimize",
             "core:window:allow-toggle-maximize",
             "core:window:allow-start-dragging",
-            "core:window:allow-is-maximized",
         ]);
         assert_eq!(
             permissions, expected,
@@ -312,6 +385,229 @@ mod security_and_ipc_permissions_tests {
             assert!(
                 validate_external_url(rejected).is_err(),
                 "external URL must be rejected: {rejected:?}"
+            );
+        }
+    }
+}
+
+mod desktop_host_container_invariants_tests {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+
+    use pamu_agent_runtime::CommandFailureCode;
+    use uuid::Uuid;
+
+    use crate::{host::DesktopHost, lifecycle::local_logs::LocalLogs};
+
+    /// Recursively collects all production `.rs` files under `dir`, skipping `tests.rs` modules.
+    fn collect_production_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect_production_rs_files(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                && path.file_name().and_then(|n| n.to_str()) != Some("tests.rs")
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Verifies the single `DesktopHost` container invariants across all production `src-tauri/src/`
+    /// files: strictly 1 `.manage(` call, 0 `OnceLock<Arc<SettingsStore>>`, and every `State<'_, T>`
+    /// / `state::<T>()` / `try_state::<T>()` extracts strictly `DesktopHost`.
+    #[test]
+    fn every_command_state_extractor_is_managed_by_host() {
+        let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_production_rs_files(&src_dir, &mut files);
+        files.sort();
+
+        let mut manage_calls = Vec::new();
+        for path in &files {
+            let content = fs::read_to_string(path).unwrap();
+            let rel = path.strip_prefix(&src_dir).unwrap().display().to_string();
+
+            assert!(
+                !content.contains("OnceLock<Arc<SettingsStore>>"),
+                "{rel} must not use deferred OnceLock<Arc<SettingsStore>> adapters"
+            );
+
+            for (idx, line) in content.lines().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if trimmed.contains(".manage(") {
+                    manage_calls.push(format!("{rel}:{}: {trimmed}", idx + 1));
+                }
+                for marker in ["State<'_, ", "state::<", "try_state::<"] {
+                    let mut rest = trimmed;
+                    while let Some(pos) = rest.find(marker) {
+                        let after = &rest[pos + marker.len()..];
+                        let extracted = after.split(['>', ',', ')']).next().unwrap_or("").trim();
+                        assert_eq!(
+                            extracted,
+                            "DesktopHost",
+                            "{rel}:{} extracts unmanaged Tauri state `{extracted}` instead of `DesktopHost`",
+                            idx + 1
+                        );
+                        rest = after;
+                    }
+                }
+            }
+        }
+
+        assert_eq!(
+            manage_calls.len(),
+            1,
+            "production src-tauri/src/ must have strictly 1 .manage() call, found: {manage_calls:?}"
+        );
+        assert!(
+            manage_calls[0].contains("lib.rs")
+                && manage_calls[0].contains("DesktopHost::default()"),
+            "the sole .manage() call must register DesktopHost::default() in lib.rs, got: {}",
+            manage_calls[0]
+        );
+    }
+
+    /// Verifies two-phase `DesktopHost` returns controlled `HostCommandFailed` errors prior to
+    /// async setup completion and exposes `LocalLogs` cleanly once registered.
+    #[test]
+    fn desktop_host_fails_gracefully_before_async_services_are_installed() {
+        let host = DesktopHost::default();
+        assert!(host.services().is_none());
+        assert!(host.local_logs().is_none());
+        assert!(host.updater().is_none());
+
+        let services_err = host
+            .require_services()
+            .err()
+            .expect("services must not be ready before install_services");
+        assert_eq!(
+            services_err.envelope().code,
+            CommandFailureCode::HostCommandFailed
+        );
+
+        let logs_err = host
+            .require_local_logs()
+            .err()
+            .expect("local logs must not be ready before set_local_logs");
+        assert_eq!(
+            logs_err.envelope().code,
+            CommandFailureCode::HostCommandFailed
+        );
+
+        let run_id = Uuid::new_v4();
+        host.set_local_logs(LocalLogs {
+            run_id,
+            directory: None,
+            log_failure_id: None,
+        });
+        assert_eq!(host.require_local_logs().unwrap().run_id, run_id);
+    }
+
+    /// Verifies every production `#[tauri::command]` across `src-tauri/src/` resides strictly
+    /// under `src/commands/`, has exact count 155, uses strictly `shell_*` or `agent_*` prefixes,
+    /// requires the `MainWindow` extractor, and never reintroduces retired command names.
+    #[test]
+    fn all_tauri_commands_live_in_commands_with_dual_prefix_and_main_window() {
+        let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        collect_production_rs_files(&src_dir, &mut files);
+        files.sort();
+
+        let mut command_names = Vec::new();
+        for path in &files {
+            let content = fs::read_to_string(path).unwrap();
+            let rel = path
+                .strip_prefix(&src_dir)
+                .unwrap()
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            let lines: Vec<&str> = content.lines().collect();
+
+            for (idx, line) in lines.iter().enumerate() {
+                if line.trim() != "#[tauri::command]" {
+                    continue;
+                }
+                assert!(
+                    rel.starts_with("commands/"),
+                    "#[tauri::command] found outside src/commands/: {rel}:{}",
+                    idx + 1
+                );
+                let signature: String = lines
+                    .iter()
+                    .skip(idx + 1)
+                    .take(12)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert!(
+                    signature.contains(": MainWindow"),
+                    "#[tauri::command] at {rel}:{} must require `MainWindow` extractor",
+                    idx + 1
+                );
+                let name = lines
+                    .iter()
+                    .skip(idx + 1)
+                    .take(6)
+                    .find_map(|candidate| {
+                        let trimmed = candidate.trim();
+                        trimmed
+                            .strip_prefix("pub async fn ")
+                            .or_else(|| trimmed.strip_prefix("pub fn "))
+                            .or_else(|| trimmed.strip_prefix("pub(crate) async fn "))
+                            .or_else(|| trimmed.strip_prefix("pub(crate) fn "))
+                            .and_then(|rest| rest.split(['(', '<']).next())
+                            .map(str::trim)
+                    })
+                    .unwrap_or_else(|| panic!("could not parse command name at {rel}:{}", idx + 1));
+                assert!(
+                    name.starts_with("shell_") || name.starts_with("agent_"),
+                    "command `{name}` at {rel}:{} must start with `shell_` or `agent_`",
+                    idx + 1
+                );
+                command_names.push(name.to_string());
+            }
+        }
+
+        assert_eq!(
+            command_names.len(),
+            155,
+            "expected exact 155 production #[tauri::command] handlers under src/commands/"
+        );
+
+        for retired in [
+            "agent_list_instance_catalog",
+            "agent_set_thread_permission_mode",
+            "shell_pick_worktrees_directory",
+            "main_window_ready",
+            "report_ui_failure",
+            "git_preview_push",
+            "git_push_branch",
+            "git_cancel_push",
+            "pr_get_branch_status",
+            "pr_prepare_create",
+            "pr_create",
+            "pr_list_thread_links",
+            "pr_list_linked_threads",
+            "antigravity_start_login",
+            "antigravity_cancel_login",
+            "antigravity_logout",
+            "antigravity_refresh_models",
+            "marketplace_list_catalog",
+            "marketplace_refresh_agent",
+            "marketplace_get_command_guidance",
+            "acp_authenticate_instance",
+            "acp_prepare_terminal_auth",
+        ] {
+            assert!(
+                !command_names.iter().any(|name| name == retired),
+                "retired command name must not exist: {retired}"
             );
         }
     }

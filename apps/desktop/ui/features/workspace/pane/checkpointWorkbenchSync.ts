@@ -1,5 +1,4 @@
 /** Refreshes affected read-only previews, Git state, and the mounted tree after checkpoint mutations. */
-import type { StoreApi } from "zustand";
 import {
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
@@ -16,20 +15,8 @@ import {
   getParentRelativeDir,
   normalizeExecutionRootPathKey,
 } from "@/lib/executionRoot";
-import { useWorkbenchSyncStore } from "@/state";
 
-export interface CheckpointWorkbenchSyncDeps {
-  previewStore?: StoreApi<WorkspaceFilePreviewStoreState>;
-  gitStore?: StoreApi<WorkspaceGitStoreState>;
-  notifyFileTreeDirsFn?: (params: {
-    executionRoot: string;
-    rootKey: string | null;
-    relativeDirs: readonly string[];
-  }) => void;
-}
-
-export interface SyncWorkbenchAfterCheckpointParams
-  extends CheckpointWorkbenchSyncDeps {
+export interface SyncWorkbenchAfterCheckpointParams {
   executionRoot: string;
   affectedPaths: readonly string[];
   refreshFileTree?: boolean;
@@ -78,23 +65,21 @@ function doesGitStoreMatchExecutionRoot(
 export async function syncWorkbenchAfterCheckpointMutation(
   params: SyncWorkbenchAfterCheckpointParams,
 ): Promise<void> {
-  const previewStore = params.previewStore ?? useWorkspaceFilePreviewStore;
-  const gitStore = params.gitStore ?? workspaceGitStore;
   const rootKey = resolvePreviewRootKeyForExecutionRoot(
-    previewStore.getState().byRoot,
+    useWorkspaceFilePreviewStore.getState().byRoot,
     params.executionRoot,
   );
   if (rootKey)
-    await previewStore
+    await useWorkspaceFilePreviewStore
       .getState()
       .refreshExecutionRoot(rootKey, params.affectedPaths);
-  const gitState = gitStore.getState();
+  const gitState = workspaceGitStore.getState();
   const gitMatches = doesGitStoreMatchExecutionRoot(
     gitState,
     params.executionRoot,
   );
   if (gitMatches)
-    await gitStore
+    await workspaceGitStore
       .getState()
       .refreshStatus({ silent: true, invalidateDiffs: true });
   if (params.refreshFileTree === false || params.affectedPaths.length === 0)
@@ -107,23 +92,5 @@ export async function syncWorkbenchAfterCheckpointMutation(
     rootKey ??
     (gitMatches ? gitState.rootKey : treeMatches ? tree.rootKey : null);
   const relativeDirs = collectAffectedParentDirs(params.affectedPaths);
-  if (params.notifyFileTreeDirsFn)
-    params.notifyFileTreeDirsFn({
-      executionRoot: params.executionRoot,
-      rootKey: targetRootKey,
-      relativeDirs,
-    });
-  else if (targetRootKey)
-    refreshWorkspaceFiles(targetRootKey, relativeDirs, false);
+  if (targetRootKey) refreshWorkspaceFiles(targetRootKey, relativeDirs, false);
 }
-
-useWorkbenchSyncStore.subscribe((state, prev) => {
-  const signal = state.lastCheckpointMutation;
-  if (signal && signal !== prev.lastCheckpointMutation) {
-    void syncWorkbenchAfterCheckpointMutation({
-      executionRoot: signal.executionRoot,
-      affectedPaths: signal.affectedPaths,
-      refreshFileTree: signal.refreshFileTree,
-    });
-  }
-});

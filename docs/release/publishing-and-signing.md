@@ -18,7 +18,7 @@ Pamu 使用 `tauri-plugin-updater` 强制验签。公钥提交至 [tauri.conf.js
 
 ## 2. Secrets、签名开关与产物映射
 
-[.github/workflows/release.yml](../../.github/workflows/release.yml) 在构建前运行 [scripts/release/check-release-signing.mjs](../../scripts/release/check-release-signing.mjs) 执行 fail-closed 预检。
+[.github/workflows/release.yml](../../.github/workflows/release.yml) 在构建前运行 `xtask check-release-signing` 执行 fail-closed 预检。
 
 ### 2.1 必填项
 
@@ -32,10 +32,10 @@ Pamu 使用 `tauri-plugin-updater` 强制验签。公钥提交至 [tauri.conf.js
 
 仅接受未设置、`""`、`"0"`（关闭，仅产 Ed25519 更新签名包）或 `"1"`（开启并强制校验）；`"true"` / `"yes"` 等值直接 fail-closed 报错。
 
-| 开关                       | 开启所需凭据（任一完整方案）                                                                                                                                                                                                                                                                                                                                  | 构建后校验                                                                                                                                                            |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PAMU_ENABLE_WINDOWS_SIGN` | **A（PFX）**：`WINDOWS_CERTIFICATE`（base64 `.pfx`）+ `WINDOWS_CERTIFICATE_PASSWORD`<br>**B（本机指纹）**：`WINDOWS_CERT_THUMBPRINT`<br>**C（Azure Trusted Signing）**：`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`、`AZURE_TRUSTED_SIGNING_ENDPOINT`、`AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`、`AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME` | `Get-AuthenticodeSignature` 验证 `pamu.exe` 与 `*-setup.exe` 为 `Valid`                                                                                               |
-| `PAMU_ENABLE_MAC_SIGN`     | **证书**：`APPLE_CERTIFICATE`（base64 `.p12`）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`<br>**公证（二选一）**：ASC API（`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`）或 Apple ID（`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`）                                                                                                  | [doctor-macos-release.sh](../../scripts/release/doctor-macos-release.sh) 验证 `codesign --verify --deep --strict`、`spctl -a -vv -t exec` 与 `xcrun stapler validate` |
+| 开关                       | 开启所需凭据（任一完整方案）                                                                                                                                                                                                                                                                                                                                  | 构建后校验                                                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PAMU_ENABLE_WINDOWS_SIGN` | **A（PFX）**：`WINDOWS_CERTIFICATE`（base64 `.pfx`）+ `WINDOWS_CERTIFICATE_PASSWORD`<br>**B（本机指纹）**：`WINDOWS_CERT_THUMBPRINT`<br>**C（Azure Trusted Signing）**：`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`、`AZURE_TRUSTED_SIGNING_ENDPOINT`、`AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`、`AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME` | `Get-AuthenticodeSignature` 验证 `pamu.exe` 与 `*-setup.exe` 为 `Valid`                                                                                                 |
+| `PAMU_ENABLE_MAC_SIGN`     | **证书**：`APPLE_CERTIFICATE`（base64 `.p12`）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`<br>**公证（二选一）**：ASC API（`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`）或 Apple ID（`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`）                                                                                                  | [doctor-macos-release.sh](../../scripts/packaging/doctor-macos-release.sh) 验证 `codesign --verify --deep --strict`、`spctl -a -vv -t exec` 与 `xcrun stapler validate` |
 
 ### 2.3 平台产物与 `latest.json` 映射
 
@@ -52,10 +52,10 @@ Ubuntu `.deb` 不支持应用内覆写更新，客户端检测到新版时在「
 
 ```bash
 # 校验版本号对齐、公钥格式与签名开关
-node scripts/release/check-release-signing.mjs --mode release --expected-version 0.1.0
+cargo xtask check-release-signing --mode release --expected-version 0.1.0
 
 # macOS 维护机验收已签名与公证产物
-PAMU_ENABLE_MAC_SIGN=1 bash scripts/release/doctor-macos-release.sh /path/to/Pamu.app /path/to/Pamu_0.1.0_aarch64.dmg
+PAMU_ENABLE_MAC_SIGN=1 bash scripts/packaging/doctor-macos-release.sh /path/to/Pamu.app /path/to/Pamu_0.1.0_aarch64.dmg
 
 # 指向自定义 HTTPS 镜像验证更新链路（拒绝明文 HTTP）
 PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
@@ -86,7 +86,7 @@ PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
    - [apps/desktop/package.json](../../apps/desktop/package.json)
    - [apps/desktop/src-tauri/tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json)
    - [apps/desktop/src-tauri/Cargo.toml](../../apps/desktop/src-tauri/Cargo.toml)
-2. 确认 `bun run check:ci` 全绿且 [desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 四平台打包冒烟通过。
+2. 确认 `bun run check:all` 全绿且 [desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 四平台打包冒烟通过。
 3. 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)：
    - 推荐先通过 `workflow_dispatch` 传入 `tag: vX.Y.Z` 与 `draft: true` 生成草稿 Release 核验；
    - 或直接推送 annotated tag：
@@ -96,7 +96,7 @@ PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
      git push origin vX.Y.Z
      ```
 
-4. 流水线三阶段：`preflight`（tag、四处版本号、`CI Gate`、Secrets 与签名开关预检）→ `build`（四平台编译、OS 签名/公证验证、Ed25519 签名与分平台 `SHA256SUMS`）→ `publish`（核对 `SHA256SUMS`，运行 `git-cliff`（[.config/cliff.toml](../../.config/cliff.toml)）与 [build-update-manifest.mjs](../../scripts/release/build-update-manifest.mjs) 生成 `release-notes.md`、`latest.json` 与汇总 `SHA256SUMS`，以 `Pamu vX.Y.Z` 发布）。
+4. 流水线三阶段：`preflight`（tag、四处版本号、`CI Gate`、Secrets 与签名开关预检）→ `build`（四平台编译、OS 签名/公证验证、Ed25519 签名与分平台 `SHA256SUMS`）→ `publish`（核对 `SHA256SUMS`，运行 `xtask generate-release-notes`（`git-cliff` + [.config/cliff.toml](../../.config/cliff.toml)）与 `xtask build-update-manifest` 生成 `release-notes.md`、`latest.json` 与汇总 `SHA256SUMS`，以 `Pamu vX.Y.Z` 发布）。
 5. 发布后匿名抽检，核对 `version`、`pub_date`、`notes` 与四组 `platforms.*.url` / `platforms.*.signature` 均有效可下载：
 
    ```bash

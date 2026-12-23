@@ -22,23 +22,13 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
   createCommandFailure,
   createEventChannel,
   installTestTransports,
-  resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  attachTerminal,
-  fetchThreadSnapshot,
-  getThreadHistoryAroundTurn,
-  getThreadHistoryPage,
-  getTurnItemDetail,
-  listTerminals,
-  resizeTerminal,
-  subscribeThread,
-  writeTerminal,
-} from "@/agent/client";
+import { listTerminals, writeTerminal } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { createThreadProjectionStore } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -131,7 +121,7 @@ const SAMPLE_THREAD: Thread = {
     instanceId: "claude-default",
     executablePath: null,
     serverUrl: null,
-    driverConfig: null,
+    providerConfig: null,
   },
   instanceId: "claude-default",
   instanceDisplayName: "Claude Code",
@@ -141,7 +131,6 @@ const SAMPLE_THREAD: Thread = {
   forkedFromThreadId: null,
   forkedFromTurnId: null,
   forkedFromTurnOrdinal: null,
-  importedFromNative: false,
   importSourceProvider: null,
   importHistoryTruncated: false,
   importedAt: null,
@@ -233,8 +222,7 @@ async function renderInLocale(
 }
 
 afterEach(async () => {
-  useTerminalStore.getState().resetForTests();
-  resetTestTransports();
+  resetAppStateForTests();
   await i18n.changeLanguage("zh-CN");
 });
 
@@ -528,13 +516,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
     });
 
     // Activate Agent conversation projection stream on the same scoped agent transport.
-    const projectionStore = createThreadProjectionStore({
-      fetchThreadSnapshot,
-      getThreadHistoryPage,
-      getThreadHistoryAroundTurn,
-      getTurnItemDetail,
-      subscribeThread,
-    });
+    const projectionStore = createThreadProjectionStore();
     await projectionStore.getState().activateThread(SAMPLE_THREAD.id);
     expect(
       projectionStore.getState().projections[SAMPLE_THREAD.id]?.status,
@@ -551,7 +533,6 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
     const connectionStates: TerminalConnectionState[] = [];
     const controller = new TerminalViewportController({
       term: fakeXterm.term,
-      transport: { attachTerminal, writeTerminal, resizeTerminal },
       onSessionChange: (session) =>
         useTerminalStore.getState().applySessionUpdate(session),
       onConnectionStateChange: (state) => connectionStates.push(state),
@@ -703,7 +684,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
 
     // Verify key states render cleanly in BOTH zh-CN and en-US (exitCode 0, exitCode 42, signal, error, globalLimit).
     for (const locale of ["zh-CN", "en-US"] as const) {
-      const exitedZeroStore = createTerminalStore(undefined, {
+      const exitedZeroStore = createTerminalStore({
         drawerOpen: true,
         byRoot: {
           [buildExecutionRootKey(WS_ALPHA.id, null)]: {
@@ -734,7 +715,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
       expect(exitZeroHtml).toContain("0");
       expect(exitZeroHtml).toContain(String(MAX_ACTIVE_TERMINALS_GLOBAL));
 
-      const errorSessionStore = createTerminalStore(undefined, {
+      const errorSessionStore = createTerminalStore({
         drawerOpen: true,
         byRoot: {
           [buildExecutionRootKey(WS_ALPHA.id, null)]: {

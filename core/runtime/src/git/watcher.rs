@@ -5,89 +5,39 @@
 use std::{
     path::{Component, Path, PathBuf},
     sync::{
-        Arc, Mutex as StdMutex, RwLock as StdRwLock,
+        Arc, RwLock as StdRwLock,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use notify::{Event, EventKind, RecursiveMode};
-use notify_debouncer_full::DebounceEventResult;
-use tokio::sync::{Mutex, Notify, broadcast};
-use tokio_util::task::AbortOnDropHandle;
+use tokio::sync::{Mutex, broadcast};
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError, diagnostics,
-    support::observed_debouncer::{ObservedDebouncer, new_observed_debouncer},
+    RuntimeError,
+    support::observed_debouncer::{BatchingDebouncer, BatchingDebouncerConfig, FlushCallback},
+    workspace::normalize_identity_key,
 };
 
 use super::{
     WorktreeBranchSyncHook,
-    cli::{GIT_WATCH_DEBOUNCE, GitCli, read_head_orientation},
+    cli::{GIT_WATCH_DEBOUNCE, GitCli, read_head_orientation, run_git_blocking},
     types::GitChangedEvent,
 };
 
 /// Maximum time from the first relevant Git metadata event to a published refresh under continuous writes.
 pub(crate) const GIT_WATCH_MAX_WAIT: Duration = Duration::from_millis(2_000);
 
-/// Pending state bridging raw and debounced watcher callbacks into the async refresh task.
-#[derive(Default)]
-struct PendingGitChange {
-    first_seen: Option<Instant>,
-    debounced_ready: bool,
-}
-
-impl PendingGitChange {
-    /// Marks a relevant raw metadata event and returns whether this started a new max-wait window.
-    fn mark_raw(&mut self) -> bool {
-        if self.first_seen.is_none() {
-            self.first_seen = Some(Instant::now());
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Marks the debouncer quiet window complete when pending relevant changes exist.
-    fn mark_debounced_ready(&mut self) -> bool {
-        if self.first_seen.is_some() {
-            self.debounced_ready = true;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Consumes a pending refresh if the debouncer settled or the 2-second max-wait elapsed.
-    fn take_if_due(&mut self, now: Instant) -> bool {
-        let due_by_max_wait = self
-            .first_seen
-            .is_some_and(|started| now.saturating_duration_since(started) >= GIT_WATCH_MAX_WAIT);
-        if self.debounced_ready || due_by_max_wait {
-            self.first_seen = None;
-            self.debounced_ready = false;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Returns the remaining deadline for an active max-wait window, if any.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.first_seen.map(|started| started + GIT_WATCH_MAX_WAIT)
-    }
-}
-
-/// Active OS debounced watcher and refresh task bound to one workspace's Git metadata directories.
+/// Active OS debounced watcher bound to one execution root's Git metadata directories.
 struct ActiveGitWatch {
     workspace_id: Uuid,
-    // Abort the async refresh task before dropping native watcher resources.
-    _refresh_task: AbortOnDropHandle<()>,
-    _debouncer: ObservedDebouncer,
+    execution_root_key: String,
+    _debouncer: BatchingDebouncer,
 }
 
-/// Context needed by the async refresh loop to publish `GitChangedEvent` and sync worktree branches.
+/// Context needed by the flush callback to publish `GitChangedEvent` and sync worktree branches.
 struct GitRefreshTarget {
     workspace_id: Uuid,
     worktree_path: Option<String>,
@@ -121,6 +71,11 @@ impl GitMetadataWatcher {
         }
     }
 
+    /// Allocates the next strictly increasing revision number for emitted `GitChangedEvent`s.
+    pub(crate) fn next_revision(&self) -> u64 {
+        self.revision.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
     /// Switches active watching to `target` execution root, tearing down any previous watcher first.
     /// Leaves the watcher idle without error when `target` is `None` or is not a Git repository.
     pub(crate) async fn watch(
@@ -136,18 +91,11 @@ impl GitMetadataWatcher {
         };
         let workspace_id = resolved_root.workspace_id;
         let worktree_path = resolved_root.worktree_path;
-        let execution_root_key = resolved_root.execution_root_key;
-        let execution_path = resolved_root.execution_path;
-
-        let resolved = tokio::task::spawn_blocking(move || cli.resolve_repository(&execution_path))
+        let execution_root_key = normalize_identity_key(&resolved_root.execution_root_key);
+        let Ok(repo) = cli
+            .resolve_repository_async(&resolved_root.execution_path)
             .await
-            .map_err(|_| {
-                RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
-                    "git watcher resolve task failed",
-                )))
-            })?;
-
-        let Ok(repo) = resolved else {
+        else {
             return Ok(());
         };
 
@@ -156,26 +104,21 @@ impl GitMetadataWatcher {
             return Ok(());
         }
 
-        let pending = Arc::new(StdMutex::new(PendingGitChange::default()));
-        let wake = Arc::new(Notify::new());
-        let debouncer =
-            build_git_watch_debouncer(watch_roots, Arc::clone(&pending), Arc::clone(&wake)).await?;
-
-        let refresh_target = GitRefreshTarget {
+        let refresh_target = Arc::new(GitRefreshTarget {
             workspace_id,
             worktree_path,
-            execution_root_key,
+            execution_root_key: resolved_root.execution_root_key,
             git_dir: repo.git_dir,
             repo_root: repo.repo_root_str,
             revision: Arc::clone(&self.revision),
             events_tx: self.events_tx.clone(),
             branch_sync_hook: Arc::clone(&self.branch_sync_hook),
-        };
-        let refresh_task = tokio::spawn(run_git_refresh_loop(refresh_target, pending, wake));
+        });
+        let debouncer = build_git_watch_debouncer(watch_roots, refresh_target).await?;
 
         *guard = Some(ActiveGitWatch {
             workspace_id,
-            _refresh_task: AbortOnDropHandle::new(refresh_task),
+            execution_root_key,
             _debouncer: debouncer,
         });
         Ok(())
@@ -197,52 +140,48 @@ impl GitMetadataWatcher {
             *guard = None;
         }
     }
+
+    /// Stops the active watcher if it currently observes `execution_root_key`.
+    pub(crate) async fn stop_if_watching_execution_root(&self, execution_root_key: &str) {
+        let wanted = normalize_identity_key(execution_root_key);
+        let mut guard = self.active.lock().await;
+        if guard
+            .as_ref()
+            .is_some_and(|active| active.execution_root_key == wanted)
+        {
+            *guard = None;
+        }
+    }
 }
 
-/// Spawns and configures the blocking Git metadata filesystem debouncer for `watch_roots`.
+/// Spawns and configures the Git metadata `BatchingDebouncer` for `watch_roots`.
 async fn build_git_watch_debouncer(
     watch_roots: Vec<PathBuf>,
-    pending: Arc<StdMutex<PendingGitChange>>,
-    wake: Arc<Notify>,
-) -> Result<ObservedDebouncer, RuntimeError> {
+    refresh_target: Arc<GitRefreshTarget>,
+) -> Result<BatchingDebouncer, RuntimeError> {
     let raw_roots = watch_roots.clone();
-    let raw_pending = Arc::clone(&pending);
-    let raw_wake = Arc::clone(&wake);
-    let raw_observer = Arc::new(move |result: &notify::Result<Event>| {
-        if let Ok(event) = result
-            && should_trigger_git_refresh(&raw_roots, event)
-            && raw_pending.lock().expect("lock poisoned").mark_raw()
-        {
-            raw_wake.notify_one();
-        }
+    let batch_roots = watch_roots.clone();
+    let on_flush: FlushCallback = Arc::new(move || {
+        let target = Arc::clone(&refresh_target);
+        Box::pin(async move {
+            publish_git_refresh(&target).await;
+        })
     });
 
-    tokio::task::spawn_blocking(move || -> Result<ObservedDebouncer, RuntimeError> {
-        let batch_roots = watch_roots.clone();
-        let mut debouncer = new_observed_debouncer(
-            GIT_WATCH_DEBOUNCE,
-            raw_observer,
-            move |result: DebounceEventResult| match result {
-                Ok(events) => {
-                    let relevant = events.iter().any(|debounced| {
-                        should_trigger_git_refresh(&batch_roots, &debounced.event)
-                    });
-                    if relevant
-                        && pending
-                            .lock()
-                            .expect("lock poisoned")
-                            .mark_debounced_ready()
-                    {
-                        wake.notify_one();
-                    }
-                }
-                Err(_) => {
-                    diagnostics::failure(
-                        diagnostics::stage::RUNTIME,
-                        "Git metadata watcher failed",
-                    );
-                }
+    run_git_blocking("git watcher setup task failed", move || {
+        let mut debouncer = BatchingDebouncer::start(
+            BatchingDebouncerConfig {
+                debounce: GIT_WATCH_DEBOUNCE,
+                max_wait: GIT_WATCH_MAX_WAIT,
+                failure_label: "Git metadata watcher failed",
             },
+            move |path: &Path| !is_ignored_git_metadata_path(&raw_roots, path),
+            move |events| {
+                events
+                    .iter()
+                    .any(|debounced| should_trigger_git_refresh(&batch_roots, &debounced.event))
+            },
+            on_flush,
         )
         .map_err(watch_error)?;
 
@@ -264,44 +203,6 @@ async fn build_git_watch_debouncer(
         Ok(debouncer)
     })
     .await
-    .map_err(|_| {
-        RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
-            "git watcher setup task failed",
-        )))
-    })?
-}
-
-/// Emits `GitChangedEvent` on debounced quiet windows and enforces the 2,000ms max-wait ceiling.
-async fn run_git_refresh_loop(
-    target: GitRefreshTarget,
-    pending: Arc<StdMutex<PendingGitChange>>,
-    wake: Arc<Notify>,
-) {
-    loop {
-        let (should_publish, deadline) = {
-            let mut state = pending.lock().expect("lock poisoned");
-            if state.take_if_due(Instant::now()) {
-                (true, None)
-            } else {
-                (false, state.next_deadline())
-            }
-        };
-
-        if should_publish {
-            publish_git_refresh(&target).await;
-            continue;
-        }
-
-        match deadline {
-            Some(deadline) => {
-                tokio::select! {
-                    _ = wake.notified() => {}
-                    _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {}
-                }
-            }
-            None => wake.notified().await,
-        }
-    }
 }
 
 /// Reads current `HEAD` orientation, runs any worktree branch sync hook, and broadcasts `GitChangedEvent`.
@@ -401,26 +302,28 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        let root_lower = clean_root
-            .to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase();
+        let root_str = clean_root.to_string_lossy().replace('/', "\\");
         let path_str = clean_path.to_string_lossy().replace('/', "\\");
-        let path_lower = path_str.to_lowercase();
-        if let Some(tail) = path_lower.strip_prefix(&root_lower)
-            && (tail.is_empty() || tail.starts_with('\\'))
-        {
-            let trimmed = tail.trim_start_matches('\\');
-            return Some(PathBuf::from(trimmed));
+        let root_lower = root_str.to_ascii_lowercase();
+        let path_lower = path_str.to_ascii_lowercase();
+        let rest = path_lower.strip_prefix(&root_lower)?;
+        if rest.is_empty() {
+            return Some(PathBuf::new());
         }
+        if rest.starts_with('\\') {
+            return Some(PathBuf::from(&path_str[root_str.len() + 1..]));
+        }
+        None
     }
-    None
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
-/// Maps native watcher failures into the common runtime storage error channel.
-fn watch_error(error: notify::Error) -> RuntimeError {
+/// Converts a `notify` error into a `RuntimeError::Storage`.
+fn watch_error(err: notify::Error) -> RuntimeError {
     RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
-        error.to_string(),
+        err.to_string(),
     )))
 }

@@ -119,12 +119,26 @@ function isShellEnvVarSequence(
   return SHELL_ENV_VAR_START_PATTERN.test(text.slice(closingIndex + 1));
 }
 
-// Escapes non-math single '$' occurrences in a plain-text segment outside code spans.
-function normalizeSingleDollarSegment(text: string): string {
+// Escapes non-math single '$' occurrences in a plain-text segment outside code spans and records math presence.
+function normalizeSingleDollarSegment(
+  text: string,
+  state: { hasMath: boolean },
+): string {
   if (!text.includes("$")) return text;
 
   let output = "";
   for (let index = 0; index < text.length; index += 1) {
+    if (
+      text[index] === "$" &&
+      text[index + 1] === "$" &&
+      !isEscapedCharacter(text, index)
+    ) {
+      state.hasMath = true;
+      output += "$$";
+      index += 1;
+      continue;
+    }
+
     if (!isSingleDollarDelimiter(text, index)) {
       output += text[index];
       continue;
@@ -147,6 +161,7 @@ function normalizeSingleDollarSegment(text: string): string {
     }
 
     if (isLikelySingleDollarMath(content)) {
+      state.hasMath = true;
       output += text.slice(index, closingIndex + 1);
       index = closingIndex;
       continue;
@@ -182,18 +197,24 @@ function findExactBacktickRun(
 }
 
 // Applies single-dollar normalization to one line while preserving inline backtick code spans.
-function normalizeLineOutsideInlineCode(line: string): string {
+function normalizeLineOutsideInlineCode(
+  line: string,
+  state: { hasMath: boolean },
+): string {
   let output = "";
   let cursor = 0;
 
   while (cursor < line.length) {
     const codeStart = line.indexOf("`", cursor);
     if (codeStart === -1) {
-      output += normalizeSingleDollarSegment(line.slice(cursor));
+      output += normalizeSingleDollarSegment(line.slice(cursor), state);
       break;
     }
 
-    output += normalizeSingleDollarSegment(line.slice(cursor, codeStart));
+    output += normalizeSingleDollarSegment(
+      line.slice(cursor, codeStart),
+      state,
+    );
 
     let runEnd = codeStart + 1;
     while (line[runEnd] === "`") {
@@ -214,10 +235,18 @@ function normalizeLineOutsideInlineCode(line: string): string {
   return output;
 }
 
-// Protects prose currency ranges and environment variables from single-dollar math while skipping code blocks.
-export function normalizeSingleDollarMath(markdown: string): string {
-  if (!markdown.includes("$")) return markdown;
+export interface NormalizedMarkdownMath {
+  markdown: string;
+  hasMath: boolean;
+}
 
+// Protects prose currency ranges and environment variables from single-dollar math while detecting math spans.
+export function normalizeMarkdownMath(
+  markdown: string,
+): NormalizedMarkdownMath {
+  if (!markdown.includes("$")) return { markdown, hasMath: false };
+
+  const state = { hasMath: false };
   let output = "";
   let cursor = 0;
   let activeFence: { marker: "`" | "~"; length: number } | null = null;
@@ -239,12 +268,33 @@ export function normalizeSingleDollarMath(markdown: string): string {
         output += line + newline;
         activeFence = openingFence;
       } else {
-        output += normalizeLineOutsideInlineCode(line) + newline;
+        output += normalizeLineOutsideInlineCode(line, state) + newline;
       }
     }
 
     cursor = lineEnd + newline.length;
   }
 
-  return output;
+  return { markdown: output, hasMath: state.hasMath };
+}
+
+// Protects prose currency ranges and environment variables from single-dollar math while skipping code blocks.
+export function normalizeSingleDollarMath(markdown: string): string {
+  return normalizeMarkdownMath(markdown).markdown;
+}
+
+let katexStylesheetPromise: Promise<unknown> | null = null;
+
+// Lazily loads the KaTeX stylesheet and Pamu layout overrides once on demand when math expressions render.
+export function ensureKatexStylesheetLoaded(): Promise<unknown> {
+  if (!katexStylesheetPromise) {
+    katexStylesheetPromise = Promise.all([
+      import("katex/dist/katex.min.css"),
+      import("./katex/katexOverrides.css"),
+    ]).catch((error) => {
+      katexStylesheetPromise = null;
+      throw error;
+    });
+  }
+  return katexStylesheetPromise;
 }

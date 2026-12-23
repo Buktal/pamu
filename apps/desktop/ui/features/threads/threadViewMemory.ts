@@ -5,6 +5,8 @@
 import { LRUCache } from "lru-cache";
 import { useCallback, useSyncExternalStore } from "react";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
+import { useQuestionDraftStore } from "./interactions/questionDraftStore";
+import { threadSubmitRegistry } from "./submission";
 import type { ScrollAnchorState } from "./timeline/scrollAnchor";
 
 /** Maximum expanded disclosure keys retained per thread so long histories cannot grow renderer memory unboundedly. */
@@ -165,4 +167,11 @@ export function useThreadDisclosure(
     threadViewMemory.toggleDisclosure(threadId, disclosureKey);
   }, [disclosureKey, threadId]);
   return [expanded, toggle] as const;
+}
+
+// Purges all renderer-local UI state owned by features/threads (scroll/disclosure memory, question drafts, submit guard).
+export function clearThreadUiState(threadId: string): void {
+  threadViewMemory.clearThread(threadId);
+  useQuestionDraftStore.getState().clearThreadDrafts(threadId);
+  threadSubmitRegistry.clear(threadId);
 }

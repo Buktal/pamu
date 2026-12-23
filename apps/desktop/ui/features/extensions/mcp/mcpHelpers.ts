@@ -1,5 +1,5 @@
 /**
- * Pure helpers and ephemeral per-digest unread store for External MCP management UI
+ * Pure form, grouping, and mutation helpers for External MCP management UI
  * and the non-blocking Composer Extensions compact status popover.
  */
 import type {
@@ -12,15 +12,18 @@ import type {
   McpFailureKind,
   McpServerState,
   ProviderEnvVarPatch,
-  SecretFieldPatch,
   UpdateExternalMcpServerInput,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
-import { create } from "zustand";
+import {
+  compileSecretFieldPatch,
+  type SecretEditMode,
+} from "@/components/secret-field";
+import { fuzzyFilter } from "@/lib/fuzzyFilter";
 import { appToast } from "@/state";
 
 /** Three-state secret field editing mode for sensitive env vars, headers, and Bearer tokens. */
-export type SecretEditAction = "keep" | "set" | "clear";
+export type SecretEditAction = SecretEditMode;
 
 /** Editable key-value row backing both Stdio environment variables and HTTP/SSE headers. */
 export interface EditableKeyValueRow {
@@ -66,34 +69,6 @@ export interface ComposerExtensionIndicator {
   activeRulesCount: number;
   activeSkillsCount: number;
 }
-
-export interface ExtensionUnreadStoreState {
-  dismissedDigestByScope: Record<string, string>;
-  dismissUntrustedDigest: (scopeKey: string, digest: string) => void;
-  isUntrustedDigestDismissed: (scopeKey: string, digest: string) => boolean;
-  reset: () => void;
-}
-
-// Ephemeral Zustand store tracking per-workspace dismissed `untrustedDigest` values so new `.mcp.json` edits re-surface the dot.
-export const useExtensionUnreadStore = create<ExtensionUnreadStoreState>(
-  (set, get) => ({
-    dismissedDigestByScope: {},
-    dismissUntrustedDigest: (scopeKey, digest) => {
-      if (!scopeKey || !digest) return;
-      set((state) => ({
-        dismissedDigestByScope: {
-          ...state.dismissedDigestByScope,
-          [scopeKey]: digest,
-        },
-      }));
-    },
-    isUntrustedDigestDismissed: (scopeKey, digest) => {
-      if (!scopeKey || !digest) return false;
-      return get().dismissedDigestByScope[scopeKey] === digest;
-    },
-    reset: () => set({ dismissedDigestByScope: {} }),
-  }),
-);
 
 // Creates a blank user external MCP form draft defaulting to local stdio transport.
 export function createEmptyExternalMcpDraft(): ExternalMcpFormDraft {
@@ -177,20 +152,6 @@ export function draftFromExternalMcpConfig(
   };
 }
 
-// Converts a row's three-state secret editing mode into the wire `SecretFieldPatch` payload.
-function toSecretPatch(
-  action: SecretEditAction,
-  rawValue: string,
-  hasStoredSecret: boolean,
-): SecretFieldPatch {
-  if (action === "clear") return { action: "clear" };
-  if (action === "keep" && hasStoredSecret) return { action: "keep" };
-  const trimmed = rawValue.trim();
-  if (!trimmed && hasStoredSecret) return { action: "keep" };
-  if (!trimmed) return { action: "clear" };
-  return { action: "set", value: rawValue };
-}
-
 // Validates form draft fields and returns the translation key suffix on error, or null when valid.
 export function validateExternalMcpDraft(
   draft: ExternalMcpFormDraft,
@@ -226,11 +187,11 @@ function buildTransportInput(
               name: row.name.trim(),
               sensitive: true,
               value: null,
-              secret: toSecretPatch(
-                row.secretAction,
-                row.value,
-                row.hasStoredSecret,
-              ),
+              secret: compileSecretFieldPatch({
+                hasStoredSecret: row.hasStoredSecret,
+                mode: row.secretAction,
+                inputValue: row.value,
+              }),
             }
           : {
               name: row.name.trim(),
@@ -256,11 +217,11 @@ function buildTransportInput(
             name: row.name.trim(),
             sensitive: true,
             value: null,
-            secret: toSecretPatch(
-              row.secretAction,
-              row.value,
-              row.hasStoredSecret,
-            ),
+            secret: compileSecretFieldPatch({
+              hasStoredSecret: row.hasStoredSecret,
+              mode: row.secretAction,
+              inputValue: row.value,
+            }),
           }
         : {
             name: row.name.trim(),
@@ -274,11 +235,11 @@ function buildTransportInput(
     draft.authKind === "bearer"
       ? {
           kind: "bearer",
-          token: toSecretPatch(
-            draft.bearerAction,
-            draft.bearerToken,
-            draft.hasStoredBearerToken,
-          ),
+          token: compileSecretFieldPatch({
+            hasStoredSecret: draft.hasStoredBearerToken,
+            mode: draft.bearerAction,
+            inputValue: draft.bearerToken,
+          }),
         }
       : draft.authKind === "custom_headers"
         ? { kind: "custom_headers" }
@@ -316,27 +277,22 @@ export function buildUpdateExternalMcpInput(
   };
 }
 
-// Groups and filters external MCP servers across Pamu User, Workspace `.mcp.json`, and Provider Native sections.
+// Groups and fuzzy-filters external MCP servers across Pamu User, Workspace `.mcp.json`, and Provider Native sections.
 export function groupMcpServers(
   servers: readonly McpServerState[],
   searchQuery: string,
 ): GroupedExternalMcpServers {
-  const needle = searchQuery.trim().toLowerCase();
-  const matches = (srv: McpServerState) => {
-    if (!needle) return true;
-    return (
-      srv.name.toLowerCase().includes(needle) ||
-      srv.sourceLabel.toLowerCase().includes(needle) ||
-      (srv.sourcePath?.toLowerCase().includes(needle) ?? false)
-    );
-  };
+  const filtered = fuzzyFilter(
+    servers,
+    searchQuery,
+    (srv) => `${srv.name} ${srv.sourceLabel} ${srv.sourcePath ?? ""}`,
+  );
 
   const userPamu: McpServerState[] = [];
   const workspaceDeclaration: McpServerState[] = [];
   const providerNative: McpServerState[] = [];
 
-  for (const srv of servers) {
-    if (!matches(srv)) continue;
+  for (const srv of filtered) {
     if (srv.source === "user_pamu") {
       userPamu.push(srv);
     } else if (srv.source === "workspace_declaration") {

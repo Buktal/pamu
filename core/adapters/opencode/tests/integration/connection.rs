@@ -2,21 +2,20 @@
 
 use pamu_adapter_opencode::OpenCodeAdapter;
 use pamu_provider_api::{
-    OpenCodeInstanceConfig, ProviderAdapter, ProviderDriverConfig, ProviderSettings,
-    WorkspaceBinding,
+    OpenCodeInstanceConfig, ProviderAdapter, ProviderConfig, ProviderLaunchSpec, WorkspaceBinding,
 };
 
-/// Builds minimal OpenCode `ProviderSettings` with an optional top-level `server_url`.
-fn settings(url: Option<&str>) -> ProviderSettings {
-    ProviderSettings {
+/// Builds minimal OpenCode `ProviderLaunchSpec` with an optional top-level `server_url`.
+fn settings(url: Option<&str>) -> ProviderLaunchSpec {
+    ProviderLaunchSpec {
         provider: "opencode".into(),
         executable_path: None,
         server_url: url.map(Into::into),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     }
 }
 
-/// Verifies URL normalization, invalid URL rejection, `driver_config` precedence, and workspace binding.
+/// Verifies URL normalization, invalid URL rejection, `provider_config` precedence, and workspace binding.
 #[test]
 fn normalizes_and_rejects_server_urls() {
     let adapter = OpenCodeAdapter::default();
@@ -31,15 +30,15 @@ fn normalizes_and_rejects_server_urls() {
     );
 
     let from_driver = adapter
-        .normalize_settings(ProviderSettings {
+        .normalize_settings(ProviderLaunchSpec {
             provider: "opencode".into(),
-            driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+            provider_config: Some(ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                 binary_path: None,
                 server_url: Some(" https://opencode.example.com:8443/prefix ".into()),
                 server_password_secret_ref: None,
                 custom_models: Vec::new(),
             })),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         })
         .unwrap();
     assert_eq!(

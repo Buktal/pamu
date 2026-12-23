@@ -12,12 +12,12 @@ import {
   type AcpAuthMethodInfo,
   type AntigravityAuthEvent,
   type CliCommandGuidance,
-  DEFAULT_DRIVER_ACCENT_COLOR as CONTRACT_DEFAULT_ACCENT_COLOR,
-  DEFAULT_DRIVER_CAPABILITIES as CONTRACT_DEFAULT_CAPABILITIES,
+  DEFAULT_PROVIDER_ACCENT_COLOR as CONTRACT_DEFAULT_ACCENT_COLOR,
+  DEFAULT_PROVIDER_CAPABILITIES as CONTRACT_DEFAULT_CAPABILITIES,
   type CreateProviderInstanceInput,
   type ProviderAuthChangedEvent,
   type ProviderCapabilities,
-  type ProviderDriverConfig,
+  type ProviderConfig,
   type ProviderEnvVarEntry,
   type ProviderEnvVarPatch,
   type ProviderInstanceConfig,
@@ -28,6 +28,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   createEventChannel,
@@ -39,22 +40,20 @@ import {
   startAntigravityLogin,
   subscribeAntigravityAuthEvents,
 } from "@/agent/antigravityAuth";
-import {
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-  subscribeProviderAuthChanged,
-} from "@/agent/shell";
+import { subscribeProviderAuthChanged } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shouldShowAcpAuthPanel } from "@/features/providers";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
   compileCreateInstanceInput,
-  compileUpdateInstanceInput,
   createInstanceFormDraft,
+  validateAddInstanceDraft,
+} from "@/features/providers/config/providerFieldSchema";
+import {
+  compileUpdateInstanceInput,
   isInstanceDraftDirty,
   persistDraftBeforeAction,
-  validateAddInstanceDraft,
 } from "@/features/providers/config/providerFormModel";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialogBody } from "@/features/providers/dialogs/DeleteProviderInstanceDialog";
@@ -62,24 +61,28 @@ import { buildMarketplaceInstanceInput } from "@/features/providers/marketplace"
 import { ProviderDetailSection } from "@/features/providers/ProviderDetailSection";
 import { ProviderSetupPanelView } from "@/features/providers/ProviderSetupPanel";
 import {
-  ALL_DRIVER_IDS,
-  BUILTIN_DRIVER_IDS,
+  ALL_PROVIDER_IDS,
+  BUILTIN_PROVIDER_IDS,
   groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
-  PROVIDER_DRIVER_CATALOG,
-} from "@/features/providers/providerDrivers";
+  PROVIDER_UI_CATALOG,
+} from "@/features/providers/providerDescriptorUi";
 import { ProviderAuthSection } from "@/features/providers/status/ProviderAuthSection";
 import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCapabilityMatrix";
 import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
 import {
   buildCapabilityMatrix,
-  DEFAULT_DRIVER_CAPABILITIES,
+  DEFAULT_PROVIDER_CAPABILITIES,
 } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import i18n from "@/i18n";
-import { DEFAULT_DRIVER_ACCENT_COLOR } from "@/lib/providerDrivers";
-import { getToastSnapshot, useSettingsStore } from "@/state";
+import { DEFAULT_PROVIDER_ACCENT_COLOR } from "@/lib/providerDescriptors";
+import { useSettingsStore } from "@/state";
+import {
+  createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Applies a 3-state secret patch (keep/set/clear) to an opaque secret reference without echoing plaintext.
 function applySecretRefPatch(
@@ -121,14 +124,14 @@ function normalizeEnvRows(
   });
 }
 
-// Applies apiKey and serverPassword secret patches onto a ProviderDriverConfig without retaining plaintext.
+// Applies apiKey and serverPassword secret patches onto a ProviderConfig without retaining plaintext.
 function applyDriverSecrets(
   instanceId: string,
-  config: ProviderDriverConfig,
+  config: ProviderConfig,
   apiKey: SecretFieldPatch | null | undefined,
   serverPassword: SecretFieldPatch | null | undefined,
-): ProviderDriverConfig {
-  if (config.driver === "antigravity") {
+): ProviderConfig {
+  if (config.providerKind === "antigravity") {
     return {
       ...config,
       apiKeySecretRef: applySecretRefPatch(
@@ -138,7 +141,7 @@ function applyDriverSecrets(
       ),
     };
   }
-  if (config.driver === "opencode") {
+  if (config.providerKind === "opencode") {
     return {
       ...config,
       serverPasswordSecretRef: applySecretRefPatch(
@@ -168,10 +171,10 @@ function createScopedInstanceCrudStub(): Partial<ShellTransport> {
           `Provider instance ceiling of ${MAX_PROVIDER_INSTANCES} reached`,
         );
       }
-      const id = input.id?.trim() || `${input.driver}-custom-${seq++}`;
+      const id = input.id?.trim() || `${input.providerKind}-custom-${seq++}`;
       const created: ProviderInstanceConfig = {
         id,
-        driver: input.driver,
+        providerKind: input.providerKind,
         displayName: input.displayName,
         accentColor: input.accentColor ?? null,
         enabled: input.enabled ?? true,
@@ -252,7 +255,7 @@ function makeInstanceState(
 ): ProviderInstanceState {
   return {
     instance,
-    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
+    meta: PROVIDER_UI_CATALOG[instance.providerKind],
     configuredPath: null,
     readiness: deriveProviderReadiness({
       status: {
@@ -269,7 +272,7 @@ function makeInstanceState(
       configuredPath: null,
       probeError: null,
     }),
-    capabilities: DEFAULT_DRIVER_CAPABILITIES[instance.driver],
+    capabilities: DEFAULT_PROVIDER_CAPABILITIES[instance.providerKind],
     capabilitiesNegotiated: false,
     isProbing: false,
     isDefault: false,
@@ -290,7 +293,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     // 1. Create a second Claude work account with isolated homePath
     const workClaude = await store.createProviderInstance(
       compileCreateInstanceInput({
-        driver: "claude",
+        providerKind: "claude",
         displayName: "Claude Work",
         accentColor: "blue",
         homePath: "/home/dev/.claude-work",
@@ -300,17 +303,17 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
       }),
     );
     expect(workClaude).not.toBeNull();
-    expect(workClaude?.driver).toBe("claude");
+    expect(workClaude?.providerKind).toBe("claude");
     expect(workClaude?.builtinDefault).toBe(false);
-    expect(workClaude?.config.driver).toBe("claude");
-    if (workClaude?.config.driver === "claude") {
+    expect(workClaude?.config.providerKind).toBe("claude");
+    if (workClaude?.config.providerKind === "claude") {
       expect(workClaude.config.homePath).toBe("/home/dev/.claude-work");
     }
 
     // 2. Create a remote OpenCode 2.x instance
     const remoteOc = await store.createProviderInstance(
       compileCreateInstanceInput({
-        driver: "opencode",
+        providerKind: "opencode",
         displayName: "OpenCode Staging",
         accentColor: "violet",
         homePath: "",
@@ -320,7 +323,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
       }),
     );
     expect(remoteOc).not.toBeNull();
-    if (remoteOc?.config.driver === "opencode") {
+    if (remoteOc?.config.providerKind === "opencode") {
       expect(remoteOc.config.serverUrl).toBe(
         "https://opencode.staging.internal:4096",
       );
@@ -329,7 +332,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     // 3. Create a generic ACP local-command instance with literal args preserving spaces
     const customAcp = await store.createProviderInstance(
       compileCreateInstanceInput({
-        driver: "acp",
+        providerKind: "acp",
         displayName: "DeepSeek Harness",
         accentColor: "rose",
         homePath: "",
@@ -339,7 +342,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
       }),
     );
     expect(customAcp).not.toBeNull();
-    if (customAcp?.config.driver === "acp") {
+    if (customAcp?.config.providerKind === "acp") {
       expect(customAcp.config.commandPath).toBe("/opt/agents/deepseek-acp");
       expect(customAcp.config.commandArgs).toEqual([
         "--profile",
@@ -429,7 +432,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     for (let i = 6; i <= MAX_PROVIDER_INSTANCES; i += 1) {
       const created = await store.createProviderInstance(
         compileCreateInstanceInput({
-          driver: "claude",
+          providerKind: "claude",
           displayName: `Claude #${i}`,
           accentColor: "slate",
           homePath: "",
@@ -445,29 +448,34 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     ).toHaveLength(MAX_PROVIDER_INSTANCES);
 
     // Attempting 65th instance is rejected cleanly without mutating the 64 stored instances
-    const rejected = await store.createProviderInstance(
-      compileCreateInstanceInput({
-        driver: "claude",
-        displayName: "Claude #65",
-        accentColor: "rose",
-        homePath: "",
-        serverUrl: "",
-        commandPath: "",
-        commandArgs: [],
-      }),
-    );
-    expect(rejected).toBeNull();
-    expect(
-      Object.keys(useSettingsStore.getState().settings.providerInstances),
-    ).toHaveLength(MAX_PROVIDER_INSTANCES);
-    expect(getToastSnapshot().latestError).toContain("64");
+    const toast = createToastCapture();
+    try {
+      const rejected = await store.createProviderInstance(
+        compileCreateInstanceInput({
+          providerKind: "claude",
+          displayName: "Claude #65",
+          accentColor: "rose",
+          homePath: "",
+          serverUrl: "",
+          commandPath: "",
+          commandArgs: [],
+        }),
+      );
+      expect(rejected).toBeNull();
+      expect(
+        Object.keys(useSettingsStore.getState().settings.providerInstances),
+      ).toHaveLength(MAX_PROVIDER_INSTANCES);
+      expect(toast.latestError()).toContain("64");
+    } finally {
+      toast.dispose();
+    }
 
     // Dialog body renders explicit limit warning and disables submit button at 64 instances
     const dialogHtml = renderToStaticMarkup(
       createElement(AddProviderInstanceDialogBody, {
         existingInstanceCount: MAX_PROVIDER_INSTANCES,
         draft: {
-          driver: "claude",
+          providerKind: "claude",
           displayName: "Overflow",
           accentColor: "blue",
           homePath: "",
@@ -478,7 +486,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
         argRowIds: [],
         submitting: false,
         visibleError: "provider.limitReachedError",
-        onSelectDriver: () => {},
+        onSelectProvider: () => {},
         onDraftChange: () => {},
         onAddArg: () => {},
         onRemoveArg: () => {},
@@ -494,7 +502,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     expect(
       validateAddInstanceDraft(
         {
-          driver: "claude",
+          providerKind: "claude",
           displayName: "Overflow",
           accentColor: "blue",
           homePath: "",
@@ -541,10 +549,10 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
       targetId: "claude",
       displayName: "Claude Code",
       action: "install",
-      channelLabel: "Official Shell Installer",
+      channelKind: "official_shell",
+      templateKind: "claude_install_shell",
       command: "curl -fsSL https://claude.ai/install.sh | bash",
       docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
-      note: "Run in your terminal.",
     };
 
     const claudeHtml = renderToStaticMarkup(
@@ -591,10 +599,10 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
       targetId: "opencode",
       displayName: "OpenCode",
       action: "upgrade",
-      channelLabel: "OpenCode CLI",
+      channelKind: "open_code_cli",
+      templateKind: "open_code_upgrade",
       command: "opencode upgrade",
       docsUrl: "https://opencode.ai",
-      note: "Upgrade via OpenCode CLI.",
     };
     const ocHtml = renderToStaticMarkup(
       createElement(ProviderStatusInstallSection, {
@@ -763,7 +771,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     const envSecretPlaintext = "MY_PRIVATE_API_TOKEN_888";
 
     const created = await useSettingsStore.getState().createProviderInstance({
-      driver: "opencode",
+      providerKind: "opencode",
       displayName: "Remote Secure OC",
       accentColor: "violet",
       enabled: true,
@@ -776,7 +784,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         },
       ],
       config: {
-        driver: "opencode",
+        providerKind: "opencode",
         binaryPath: null,
         serverUrl: "https://oc.corp.internal",
         serverPasswordSecretRef: null,
@@ -790,7 +798,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     expect(JSON.stringify(created)).not.toContain(secretPlaintext);
     expect(JSON.stringify(created)).not.toContain(envSecretPlaintext);
     expect(
-      created.config.driver === "opencode" &&
+      created.config.providerKind === "opencode" &&
         created.config.serverPasswordSecretRef,
     ).toBeTruthy();
     expect(created.environment[0]?.secretRef).toBeTruthy();
@@ -831,7 +839,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         compileUpdateInstanceInput(created, clearedDraft),
       );
     expect(
-      cleared?.config.driver === "opencode" &&
+      cleared?.config.providerKind === "opencode" &&
         cleared.config.serverPasswordSecretRef,
     ).toBeNull();
     expect(cleared?.environment[0]?.secretRef).toBeNull();
@@ -840,8 +848,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
   test("renders accurate Capability Matrix for built-ins and generic ACP baseline vs negotiated capabilities", () => {
     const claudeHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "claude",
-        capabilities: DEFAULT_DRIVER_CAPABILITIES.claude,
+        providerKind: "claude",
+        capabilities: DEFAULT_PROVIDER_CAPABILITIES.claude,
         isNegotiated: false,
       }),
     );
@@ -854,8 +862,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
 
     const piHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "pi",
-        capabilities: DEFAULT_DRIVER_CAPABILITIES.pi,
+        providerKind: "pi",
+        capabilities: DEFAULT_PROVIDER_CAPABILITIES.pi,
         isNegotiated: false,
       }),
     );
@@ -865,8 +873,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
 
     const acpBaselineHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "acp",
-        capabilities: DEFAULT_DRIVER_CAPABILITIES.acp,
+        providerKind: "acp",
+        capabilities: DEFAULT_PROVIDER_CAPABILITIES.acp,
         isNegotiated: false,
       }),
     );
@@ -879,7 +887,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     );
 
     const negotiatedCaps: ProviderCapabilities = {
-      ...DEFAULT_DRIVER_CAPABILITIES.acp,
+      ...DEFAULT_PROVIDER_CAPABILITIES.acp,
       resume: true,
       modelCatalog: true,
       imageInline: true,
@@ -887,7 +895,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     };
     const acpNegotiatedHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "acp",
+        providerKind: "acp",
         capabilities: negotiatedCaps,
         isNegotiated: true,
       }),
@@ -963,8 +971,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
       draft: dirtyDraft,
       onUpdate: async (input) => {
         callOrder.push("save");
-        expect(input.config?.driver).toBe("antigravity");
-        if (input.config?.driver === "antigravity") {
+        expect(input.config?.providerKind).toBe("antigravity");
+        if (input.config?.providerKind === "antigravity") {
           expect(input.config.authMethod).toBe("oauth-business");
           expect(input.config.gcpProject).toBe("corp-prod-gcp");
           expect(input.config.gcpLocation).toBe("us-central1");
@@ -994,10 +1002,10 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     });
     const received: string[] = [];
     const unlisten = await subscribeProviderAuthChanged((ev) => {
-      received.push(`${ev.driver}:${ev.instanceId}`);
+      received.push(`${ev.providerKind}:${ev.instanceId}`);
     });
     authChanged.emit({
-      driver: "codex",
+      providerKind: "codex",
       instanceId: "codex-work",
     });
     expect(received).toEqual(["codex:codex-work"]);
@@ -1005,10 +1013,10 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
   });
 
   test("single-sources all 6 driver accent colors and capability baselines directly from Rust contracts", () => {
-    expect(DEFAULT_DRIVER_ACCENT_COLOR).toBe(CONTRACT_DEFAULT_ACCENT_COLOR);
-    expect(DEFAULT_DRIVER_CAPABILITIES).toBe(CONTRACT_DEFAULT_CAPABILITIES);
+    expect(DEFAULT_PROVIDER_ACCENT_COLOR).toBe(CONTRACT_DEFAULT_ACCENT_COLOR);
+    expect(DEFAULT_PROVIDER_CAPABILITIES).toBe(CONTRACT_DEFAULT_CAPABILITIES);
     const builtinDefaults = createDefaultBuiltinInstances();
-    for (const driver of BUILTIN_DRIVER_IDS) {
+    for (const driver of BUILTIN_PROVIDER_IDS) {
       expect(builtinDefaults[driver]?.accentColor).toBe(
         CONTRACT_DEFAULT_ACCENT_COLOR[driver],
       );
@@ -1016,24 +1024,26 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         DEFAULT_DESKTOP_SETTINGS.providerInstances[driver]?.accentColor,
       ).toBe(CONTRACT_DEFAULT_ACCENT_COLOR[driver]);
     }
-    for (const driver of ALL_DRIVER_IDS) {
-      expect(PROVIDER_DRIVER_CATALOG[driver].defaultAccentColor).toBe(
+    for (const driver of ALL_PROVIDER_IDS) {
+      expect(PROVIDER_UI_CATALOG[driver].defaultAccentColor).toBe(
         CONTRACT_DEFAULT_ACCENT_COLOR[driver],
       );
-      expect(DEFAULT_DRIVER_CAPABILITIES[driver]).toEqual(
+      expect(DEFAULT_PROVIDER_CAPABILITIES[driver]).toEqual(
         CONTRACT_DEFAULT_CAPABILITIES[driver],
       );
-      expect(Object.keys(DEFAULT_DRIVER_CAPABILITIES[driver])).toHaveLength(23);
+      expect(Object.keys(DEFAULT_PROVIDER_CAPABILITIES[driver])).toHaveLength(
+        23,
+      );
     }
-    expect(DEFAULT_DRIVER_ACCENT_COLOR.pi).toBe("amber");
-    expect(DEFAULT_DRIVER_CAPABILITIES.opencode.subagentCancel).toBe(true);
-    expect(DEFAULT_DRIVER_CAPABILITIES.antigravity.question).toBe(true);
-    expect(DEFAULT_DRIVER_CAPABILITIES.acp.question).toBe(true);
-    expect(DEFAULT_DRIVER_CAPABILITIES.pi.subagentCancel).toBe(false);
+    expect(DEFAULT_PROVIDER_ACCENT_COLOR.pi).toBe("amber");
+    expect(DEFAULT_PROVIDER_CAPABILITIES.opencode.subagentCancel).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.antigravity.question).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.acp.question).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.pi.subagentCancel).toBe(false);
     const marketplaceInput = buildMarketplaceInstanceInput({
       id: "ext-acp-demo",
       name: "Demo ACP",
-      driver: "acp",
+      providerKind: "acp",
       origin: "acp_registry",
       description: "",
       authors: [],
@@ -1059,20 +1069,20 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
 
   test("renders all 23 ProviderCapabilities rows and dynamic states inside ProviderCapabilityMatrix", () => {
     const claudeMatrix = buildCapabilityMatrix({
-      driver: "claude",
-      driverBaseline: DEFAULT_DRIVER_CAPABILITIES.claude,
+      providerKind: "claude",
+      providerBaseline: DEFAULT_PROVIDER_CAPABILITIES.claude,
     });
     expect(claudeMatrix.items).toHaveLength(23);
     expect(claudeMatrix.items.map((item) => item.key)).toEqual(
       Object.keys(
-        DEFAULT_DRIVER_CAPABILITIES.claude,
+        DEFAULT_PROVIDER_CAPABILITIES.claude,
       ) as (keyof ProviderCapabilities)[],
     );
 
     const claudeHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "claude",
-        capabilities: DEFAULT_DRIVER_CAPABILITIES.claude,
+        providerKind: "claude",
+        capabilities: DEFAULT_PROVIDER_CAPABILITIES.claude,
         isNegotiated: false,
       }),
     );
@@ -1095,8 +1105,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
 
     const openCodeHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "opencode",
-        capabilities: DEFAULT_DRIVER_CAPABILITIES.opencode,
+        providerKind: "opencode",
+        capabilities: DEFAULT_PROVIDER_CAPABILITIES.opencode,
         isNegotiated: false,
       }),
     );
@@ -1106,8 +1116,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
 
     const piHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "pi",
-        capabilities: DEFAULT_DRIVER_CAPABILITIES.pi,
+        providerKind: "pi",
+        capabilities: DEFAULT_PROVIDER_CAPABILITIES.pi,
         isNegotiated: false,
       }),
     );
@@ -1117,8 +1127,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
 
     const acpPendingHtml = renderToStaticMarkup(
       createElement(ProviderCapabilityMatrix, {
-        driver: "acp",
-        capabilities: DEFAULT_DRIVER_CAPABILITIES.acp,
+        providerKind: "acp",
+        capabilities: DEFAULT_PROVIDER_CAPABILITIES.acp,
         isNegotiated: false,
       }),
     );
@@ -1143,7 +1153,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     if (!builtins.claude) throw new Error("expected default claude instance");
 
     const customAcpInput = compileCreateInstanceInput({
-      driver: "acp",
+      providerKind: "acp",
       displayName: "Custom Local ACP",
       accentColor: "cyan",
       homePath: "",
@@ -1153,7 +1163,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     });
     const customAcp: ProviderInstanceConfig = {
       id: "custom-local-acp",
-      driver: "acp",
+      providerKind: "acp",
       displayName: customAcpInput.displayName,
       accentColor: customAcpInput.accentColor ?? null,
       enabled: customAcpInput.enabled ?? true,

@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process_command};
-use pamu_provider_api::util::{find_executable_in_path, strip_outer_quotes};
+use pamu_platform::process;
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use serde::Deserialize;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -25,7 +25,6 @@ use super::{
     checks::{
         RawPullRequestCheck, check_group_for_status, dedupe_and_sort_checks, rollup_check_statuses,
     },
-    provider::redact_remote_url_credentials,
     types::{
         GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS, PullRequestCheck, PullRequestCheckStatus,
         PullRequestMergeability, PullRequestReviewDecision, PullRequestReviewer,
@@ -136,10 +135,11 @@ impl GhCliRunner {
         })?;
 
         let command = build_gh_command(&binary, cwd, args);
-        let mut child = ManagedChild::spawn(command).map_err(|error| {
-            RuntimeError::PullRequest(PullRequestError::CommandFailed(
-                redact_remote_url_credentials(&error),
-            ))
+        let mut child = process::ManagedChild::spawn(command).map_err(|error| {
+            RuntimeError::PullRequest(PullRequestError::CommandFailed(redact_url(
+                &error,
+                UrlRedactionPolicy::GitRemote,
+            )))
         })?;
 
         let stdout_pipe = child.take_stdout();
@@ -180,7 +180,7 @@ impl GhCliRunner {
 /// Discovers the host `gh` executable from `PAMU_GH_BINARY`, `PATH`, and platform fallback paths.
 pub fn discover_gh_binary() -> Option<PathBuf> {
     if let Ok(override_path) = env::var("PAMU_GH_BINARY") {
-        let trimmed = strip_outer_quotes(&override_path);
+        let trimmed = process::strip_outer_quotes(&override_path);
         if trimmed.is_empty() {
             return None;
         }
@@ -189,7 +189,7 @@ pub fn discover_gh_binary() -> Option<PathBuf> {
     }
 
     let binary_name = if cfg!(windows) { "gh.exe" } else { "gh" };
-    if let Some(found) = find_executable_in_path(binary_name) {
+    if let Some(found) = process::find_executable_in_path(binary_name) {
         return Some(found);
     }
 
@@ -206,8 +206,8 @@ fn fallback_gh_paths() -> Vec<PathBuf> {
             PathBuf::from(r"C:\Program Files\GitHub CLI\gh.exe"),
             PathBuf::from(r"C:\Program Files (x86)\GitHub CLI\gh.exe"),
         ];
-        if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
-            paths.push(PathBuf::from(local_app_data).join(r"Programs\GitHub CLI\gh.exe"));
+        if let Some(local_app_data) = pamu_platform::paths::local_app_data_dir() {
+            paths.push(local_app_data.join(r"Programs\GitHub CLI\gh.exe"));
         }
         paths
     }
@@ -223,7 +223,7 @@ fn fallback_gh_paths() -> Vec<PathBuf> {
 
 /// Builds a non-interactive `gh` `Command` with prompt suppression and no console window on Windows.
 fn build_gh_command(binary: &Path, cwd: Option<&Path>, args: &[&str]) -> Command {
-    let mut command = build_tokio_process_command(binary);
+    let mut command = process::command(binary);
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
@@ -409,7 +409,7 @@ fn extract_logged_in_account(line: &str) -> Option<String> {
 
 /// Classifies a failed `gh` CLI stderr payload into a stable `PullRequestError` with redacted URLs.
 pub fn classify_gh_cli_failure(stderr: &str) -> PullRequestError {
-    let redacted = redact_remote_url_credentials(stderr.trim());
+    let redacted = redact_url(stderr.trim(), UrlRedactionPolicy::GitRemote);
     let lower = redacted.to_ascii_lowercase();
     if lower.contains("not logged into any github hosts")
         || lower.contains("gh auth login")

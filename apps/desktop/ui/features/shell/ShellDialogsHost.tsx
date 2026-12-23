@@ -8,13 +8,16 @@ import { previewThreadDelete } from "@/agent/client";
 import { NativeSessionImportDialog } from "@/features/providers/session-import";
 import { UpdateStatusDialog } from "@/features/settings/updater";
 import { CheckpointRestoreDialog } from "@/features/threads/checkpoints";
-import { deleteWorkspaceThread, FolderTrustDialog } from "@/features/workspace";
-import { GitWorkflowHost } from "@/features/workspace/git";
-import { PullRequestHost } from "@/features/workspace/pull-requests";
+import {
+  deleteWorkspaceThread,
+  WorkspaceTrustDialog,
+} from "@/features/workspace";
+import { ExecutionRootDeliveryHost } from "@/features/workspace/delivery";
 import { ManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
+import { CommandPaletteDialog } from "./command-palette";
 import { DiagnosticBundleDialog } from "./diagnostics";
 import { ExitConfirmDialog } from "./lifecycle";
-import { ThreadDeleteDialog, ThreadSearchDialog } from "./sidebar";
+import { ThreadDeleteDialog } from "./sidebar";
 import { AboutDialog } from "./titlebar";
 
 export interface ShellDialogsHostProps {
@@ -41,10 +44,9 @@ export function ShellDialogsHost({
       <UpdateStatusDialog />
       <DiagnosticBundleDialog />
       <ExitConfirmDialog />
-      <FolderTrustDialog />
-      <ThreadSearchDialog />
-      <GitWorkflowHost />
-      <PullRequestHost />
+      <WorkspaceTrustDialog />
+      <CommandPaletteDialog />
+      <ExecutionRootDeliveryHost />
       <ManagedWorktreesDialog />
       <NativeSessionImportDialog />
       <CheckpointRestoreDialog />

@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 log = { workspace = true }
@@ -25,5 +26,3 @@ uuid = { workspace = true, features = ["serde"] }
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
-uuid = { workspace = true }

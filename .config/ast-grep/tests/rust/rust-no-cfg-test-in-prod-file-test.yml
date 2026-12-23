@@ -1,0 +1,24 @@
+id: rust-no-cfg-test-in-prod-file
+valid:
+  - |
+    #[cfg(unix)]
+    fn platform_helper() {}
+  - |
+    pub fn compute(x: i32) -> i32 { x + 1 }
+invalid:
+  - |
+    #[cfg(test)]
+    fn test_helper() {}
+  - |
+    #[cfg(all(test, unix))]
+    mod tests {}
+  - |
+    #![cfg(test)]
+  - |
+    #[cfg_attr(test, allow(dead_code))]
+    fn gated_helper() {}
+  - |
+    pub fn flag() -> bool { cfg!(test) }
+  - |
+    #[cfg(any(all(unix), test))]
+    fn nested_cfg() {}

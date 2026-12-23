@@ -12,33 +12,60 @@
   "imports": {
     "#scripts/*": "./scripts/*"
   },
+  "remarkConfig": {
+    "plugins": [
+      "remark-gfm",
+      "remark-validate-links"
+    ]
+  },
+  "commitlint": {
+    "extends": [
+      "@commitlint/config-conventional"
+    ],
+    "rules": {
+      "body-max-length": [
+        2,
+        "always",
+        0
+      ],
+      "footer-max-length": [
+        2,
+        "always",
+        0
+      ],
+      "header-max-length": [
+        2,
+        "always",
+        100
+      ]
+    }
+  },
   "scripts": {
     "dev": "bun run --cwd apps/desktop dev",
     "preview": "bun run --cwd apps/desktop preview",
     "tauri:dev": "bun run --cwd apps/desktop tauri dev",
     "tauri:build": "bun run --cwd apps/desktop tauri build",
     "tauri": "bun run --cwd apps/desktop tauri",
-    "build": "moon run desktop:build",
-    "build:claude": "moon run claude-bridge:build",
-    "build:contracts": "moon run workspace:contracts-build",
-    "check:ast": "moon run workspace:ast-grep",
-    "check:changed": "moon ci",
-    "check:ci": "moon run workspace:ci",
-    "check:ipc-coverage": "moon run workspace:check-ipc-coverage",
-    "check:deps": "moon run workspace:depcruise",
-    "check:docs-links": "moon run workspace:docs-links",
-    "check:fast": "moon run workspace:check-fast",
-    "check:invariants": "moon run workspace:repo-invariants",
-    "check:knip": "moon run workspace:knip",
-    "check:rust-deps": "moon run workspace:rust-deps",
-    "check:scripts": "moon run workspace:script-lint",
-    "check:workflows": "moon run workspace:workflow-lint",
+    "build": "mise run build:desktop",
+    "build:claude": "mise run build:claude",
+    "build:contracts": "mise run contracts-build",
+    "check:ast": "mise run ast-grep",
+    "check:affected": "mise run check:affected",
+    "check:all": "mise run check:all",
+    "check:automation": "mise run automation-lint",
+    "check:ui-boundaries": "mise run depcruise",
+    "check:docs-links": "mise run docs-links",
+    "check:fast": "mise run check:fast",
+    "check:invariants": "mise run repo-invariants",
+    "check:knip": "mise run knip",
+    "check:rust-deps": "mise run rust-deps",
+    "audit:js": "mise run js-audit",
     "hooks:install": "lefthook install",
-    "lint": "biome check",
+    "lint": "mise run lint",
     "lint:fix": "biome check --write",
-    "test": "bun test",
-    "test:docs": "bun test scripts/test/early-preview-docs.test.ts scripts/test/docs-reference-sync.test.ts scripts/test/release-notes-and-templates.test.ts",
-    "typecheck": "moon run workspace:typecheck"
+    "test": "mise run test:desktop ::: test:claude-bridge ::: test:scripts",
+    "test:docs": "mise run test:docs",
+    "typecheck": "mise run typecheck"
   },
   "dependencies": {},
   "devDependencies": {
@@ -50,7 +77,7 @@
     "@pamu/tsconfig": "workspace:*",
     "@types/bun": "^1.4.4",
     "@types/mdast": "^4.0.4",
-    "@types/semver": "^7.8.0",
+    "@types/node": "^26",
     "brace-expansion": "^5.1.6",
     "dependency-cruiser": "^18.9.1",
     "knip": "^6.57.0",
@@ -62,7 +89,6 @@
     "remark-cli": "^12.0.1",
     "remark-gfm": "^4.0.1",
     "remark-validate-links": "^13.1.0",
-    "semver": "^7.8.6",
     "smol-toml": "^1.9.1",
     "typescript": "~7.1.2",
     "unist-util-visit": "^5.2.0"

@@ -15,13 +15,13 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, CompactionPolicy, RuntimeOptions,
     host_contracts::CommandFailureCode,
-    model::{CreateThread, ProviderSettings, TurnItem, TurnStatus},
+    model::{CreateThread, TurnItem},
     session_ops::{CompactThreadRequest, CompactionStatus, TurnKind},
 };
 use pamu_provider_api::{
     CompactionTrigger, ContextUsage, PermissionMode, ProviderAdapter, ProviderAuthStatus,
     ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
-    ProviderSession, ProviderStatus, SessionContext,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::{
     sync::{Notify, mpsc},
@@ -65,13 +65,19 @@ impl ProviderAdapter for CompactionTestAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available("1.0.0", None, ProviderAuthStatus::Unknown { detail: None })
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let hold_turns = self.hold_turns.clone();
         let release_turn = self.release_turn.clone();
         let hold_compaction = self.hold_compaction.clone();
@@ -242,7 +248,7 @@ async fn create_mock_thread(runtime: &AgentRuntime, workspace: &std::path::Path)
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("mock-compact"),
+            provider: ProviderLaunchSpec::new("mock-compact"),
             instance_id: None,
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
@@ -264,10 +270,11 @@ async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
             caps.context_usage = true;
         }),
     ));
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread_id = create_mock_thread(&runtime, dir.path()).await;
 
@@ -367,10 +374,11 @@ async fn compaction_queues_max_one_during_active_turn_and_queues_normal_turns_du
         }),
     ));
     adapter.emit_usage_on_compact.store(true, Ordering::Release);
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread_id = create_mock_thread(&runtime, dir.path()).await;
 
@@ -522,17 +530,18 @@ async fn compaction_timeout_and_interrupt_watchdog_settle_hung_provider() {
             caps.compact = true;
         }),
     ));
-    let runtime = AgentRuntime::open_with_options(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            compaction: CompactionPolicy {
-                timeout: Duration::from_millis(120),
-                interrupt_watchdog: Duration::from_millis(80),
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        compaction: CompactionPolicy {
+            timeout: Duration::from_millis(120),
+            interrupt_watchdog: Duration::from_millis(80),
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let thread_id = create_mock_thread(&runtime, dir.path()).await;
 
@@ -581,17 +590,18 @@ async fn compaction_timeout_and_interrupt_watchdog_settle_hung_provider() {
     assert!(runtime.exit_summary().await.active_compactions.is_empty());
 
     // Scenario B: User cancels an active hung compaction -> interrupt watchdog settles as Interrupted / Cancelled.
-    let runtime_cancel = AgentRuntime::open_with_options(
-        &dir.path().join("runtime-cancel.sqlite3"),
+    let runtime_cancel = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime-cancel.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            compaction: CompactionPolicy {
-                timeout: Duration::from_secs(30),
-                interrupt_watchdog: Duration::from_millis(80),
-            },
-            ..RuntimeOptions::default()
-        },
     )
+    .runtime_options(RuntimeOptions {
+        compaction: CompactionPolicy {
+            timeout: Duration::from_secs(30),
+            interrupt_watchdog: Duration::from_millis(80),
+        },
+        ..RuntimeOptions::default()
+    })
+    .build()
     .unwrap();
     let cancel_thread_id = create_mock_thread(&runtime_cancel, dir.path()).await;
     let seed2 = Uuid::new_v4();
@@ -653,10 +663,11 @@ async fn post_compaction_queue_enforces_cap_and_blocks_archiving_until_drained()
             caps.context_usage = true;
         }),
     ));
-    let runtime = AgentRuntime::open(
-        &dir.path().join("runtime.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread_id = create_mock_thread(&runtime, dir.path()).await;
 

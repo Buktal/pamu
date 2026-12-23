@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use pamu_provider_api::{AntigravityAuthMethod, ProviderDriverConfig, ProviderSettings};
+use pamu_provider_api::{AntigravityAuthMethod, ProviderConfig, ResolvedProviderLaunch};
 
 /// Host environment variables scrubbed before spawning `agy` so host auth, Electron, or browser
 /// settings never leak across isolated Antigravity instances.
@@ -34,7 +34,7 @@ pub(crate) const SSH_CONNECTION_FILE_STORAGE_MARKER: &str = "127.0.0.1 0 127.0.0
 
 /// Builds `(env_remove, env_set)` for spawning an Antigravity subprocess with strict isolation.
 pub fn build_antigravity_env(
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     profile_dir: &Path,
     temp_dir: &Path,
 ) -> (Vec<String>, Vec<(String, String)>) {
@@ -46,7 +46,7 @@ pub fn build_antigravity_env(
     let mut env_set: Vec<(String, String)> = Vec::new();
 
     // 1. User-configured custom instance environment entries (e.g. proxy vars or test markers).
-    for (key, value) in &settings.runtime.environment {
+    for (key, value) in &launch.runtime.environment {
         env_set.push((key.clone(), value.clone()));
     }
 
@@ -62,8 +62,8 @@ pub fn build_antigravity_env(
     env_set.push(("TMPDIR".into(), temp_str));
 
     // 3. Auth-method specific environment bindings.
-    let (auth_method, gcp_project, gcp_location) = match &settings.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => (
+    let (auth_method, gcp_project, gcp_location) = match &launch.spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => (
             cfg.auth_method,
             cfg.gcp_project
                 .as_deref()
@@ -76,7 +76,7 @@ pub fn build_antigravity_env(
         ),
         _ => (AntigravityAuthMethod::OauthPersonal, None, None),
     };
-    let api_key = settings
+    let api_key = launch
         .runtime
         .api_key
         .as_deref()

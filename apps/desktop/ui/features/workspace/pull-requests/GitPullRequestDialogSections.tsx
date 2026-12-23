@@ -25,9 +25,9 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   resolveChecksStateMeta,
@@ -500,12 +500,13 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
             {t("pullRequests.draftDescription")}
           </span>
         </div>
-        <Switch
+        <ToggleSwitch
           id="pr-draft-switch"
-          data-testid="pr-draft-switch"
+          testId="pr-draft-switch"
+          ariaLabel={t("pullRequests.draftLabel")}
           checked={props.draft}
           disabled={props.disabled}
-          onCheckedChange={(checked) => props.onDraftChange(Boolean(checked))}
+          onCheckedChange={props.onDraftChange}
         />
       </div>
 

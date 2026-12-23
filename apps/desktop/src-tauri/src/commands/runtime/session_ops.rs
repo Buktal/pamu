@@ -1,28 +1,29 @@
 //! Runtime Tauri IPC command handlers for native session operations: context compaction,
 //! thread fork, native session discovery/import, and cross-provider context handoff/switch.
 
-use pamu_agent_runtime::{
-    AgentRuntime, ManagedWorktreeService,
-    session_ops::{
-        CommitProviderSwitchRequest, CommitProviderSwitchResult, CompactThreadRequest,
-        CompactThreadResult, ForkThreadRequest, ForkThreadResult, ImportNativeSessionsRequest,
-        ImportNativeSessionsResult, ListNativeSessionsRequest, ListNativeSessionsResult,
-        ProviderSwitchPreview, ProviderSwitchPreviewRequest, ThreadContextHandoffRecord,
-    },
+use pamu_agent_runtime::session_ops::{
+    CommitProviderSwitchRequest, CommitProviderSwitchResult, CompactThreadRequest,
+    CompactThreadResult, ForkThreadRequest, ForkThreadResult, ImportNativeSessionsRequest,
+    ImportNativeSessionsResult, ListNativeSessionsRequest, ListNativeSessionsResult,
+    ProviderSwitchPreview, ProviderSwitchPreviewRequest, ThreadContextHandoffRecord,
 };
 use tauri::State;
 use uuid::Uuid;
 
-use crate::commands::{HostCommandError, HostResult, MainWindow};
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
+    host::DesktopHost,
+};
 
 /// Triggers manual or queued context compaction on `request.thread_id`.
 #[tauri::command]
 pub async fn agent_compact_thread(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     request: CompactThreadRequest,
 ) -> HostResult<CompactThreadResult> {
-    runtime
+    host.require_services()?
+        .runtime
         .compact_thread(request)
         .await
         .map_err(HostCommandError::from)
@@ -32,10 +33,11 @@ pub async fn agent_compact_thread(
 #[tauri::command]
 pub async fn agent_cancel_thread_compaction(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<()> {
-    runtime
+    host.require_services()?
+        .runtime
         .cancel_thread_compaction(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -45,10 +47,11 @@ pub async fn agent_cancel_thread_compaction(
 #[tauri::command]
 pub async fn agent_fork_thread(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     request: ForkThreadRequest,
 ) -> HostResult<ForkThreadResult> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .fork_thread(request)
         .await
         .map_err(HostCommandError::from)
@@ -58,10 +61,11 @@ pub async fn agent_fork_thread(
 #[tauri::command]
 pub async fn agent_list_native_sessions(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     request: ListNativeSessionsRequest,
 ) -> HostResult<ListNativeSessionsResult> {
-    runtime
+    host.require_services()?
+        .runtime
         .list_native_sessions(request)
         .await
         .map_err(HostCommandError::from)
@@ -71,10 +75,11 @@ pub async fn agent_list_native_sessions(
 #[tauri::command]
 pub async fn agent_import_native_sessions(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     request: ImportNativeSessionsRequest,
 ) -> HostResult<ImportNativeSessionsResult> {
-    runtime
+    host.require_services()?
+        .runtime
         .import_native_sessions(request)
         .await
         .map_err(HostCommandError::from)
@@ -84,11 +89,12 @@ pub async fn agent_import_native_sessions(
 #[tauri::command]
 pub async fn agent_get_thread_context_handoff(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     handoff_id: Uuid,
 ) -> HostResult<ThreadContextHandoffRecord> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_thread_context_handoff(thread_id, handoff_id)
         .await
         .map_err(HostCommandError::from)
@@ -98,10 +104,11 @@ pub async fn agent_get_thread_context_handoff(
 #[tauri::command]
 pub async fn agent_preview_provider_switch(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     request: ProviderSwitchPreviewRequest,
 ) -> HostResult<ProviderSwitchPreview> {
-    runtime
+    host.require_services()?
+        .runtime
         .preview_provider_switch(request)
         .await
         .map_err(HostCommandError::from)
@@ -111,10 +118,11 @@ pub async fn agent_preview_provider_switch(
 #[tauri::command]
 pub async fn agent_commit_provider_switch(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     request: CommitProviderSwitchRequest,
 ) -> HostResult<CommitProviderSwitchResult> {
-    runtime
+    host.require_services()?
+        .runtime
         .commit_provider_switch(request)
         .await
         .map_err(HostCommandError::from)

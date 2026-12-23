@@ -19,8 +19,11 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -42,14 +45,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun node"
-          cache: false
-      - name: Install JavaScript dependencies
+          rust: "true"
+      - name: Build xtask release verifier
         timeout-minutes: 5
-        run: bun install --frozen-lockfile
+        run: cargo build --locked --package xtask --no-default-features
       - name: Resolve release tag and metadata
         id: resolve
         shell: bash
@@ -59,7 +60,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_DRAFT: ${{ inputs.draft }}
           REF_NAME: ${{ github.ref_name }}
-        run: bash scripts/release/ci/preflight-release.sh resolve
+        run: bash scripts/release/preflight-release.sh resolve
       - name: Verify CI Gate passed for release commit
         shell: bash
         timeout-minutes: 2
@@ -67,7 +68,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           COMMIT_SHA: ${{ steps.resolve.outputs.commit_sha }}
-        run: bash scripts/release/ci/preflight-release.sh verify-ci-gate
+        run: bash scripts/release/preflight-release.sh verify-ci-gate
       - name: Validate release signing credentials and version alignment
         timeout-minutes: 2
         env:
@@ -95,7 +96,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          node scripts/release/check-release-signing.mjs \
+          ./target/debug/xtask check-release-signing \
             --mode release \
             --expected-version "$EXPECTED_VERSION"
 
@@ -115,69 +116,29 @@ jobs:
           artifact-name: frontend-assets-${{ needs.preflight.outputs.commit_sha }}
           use-cache: "false"
 
-  build:
-    name: Build ${{ matrix.platform }}
+  build-windows:
+    name: Build windows-x64
     needs: [preflight, build-frontend-assets]
-    runs-on: ${{ matrix.runner }}
+    runs-on: windows-2025
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-x64
-            runner: windows-2025
-            target: x86_64-pc-windows-msvc
-            updater_platform: windows-x86_64
-            arch_label: x64
-          - platform: macos-arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
-            updater_platform: darwin-aarch64
-            arch_label: aarch64
-            expected_arch: arm64
-          - platform: macos-x64
-            runner: macos-15
-            target: x86_64-apple-darwin
-            updater_platform: darwin-x86_64
-            arch_label: x64
-            expected_arch: x86_64
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun node"
-          cache: false
-      - name: Read Rust toolchain version
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: release-${{ matrix.target }}
-          cache-on-failure: false
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
+          mise-tools: "tauri-cli"
+          mise-cache: "false"
+          rust: "true"
+          rust-targets: x86_64-pc-windows-msvc
       - name: Download shared frontend and bridge assets
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 5
         with:
           name: frontend-assets-${{ needs.preflight.outputs.commit_sha }}
           path: apps/desktop
-
       - name: Build and sign Windows release artifacts
-        if: runner.os == 'Windows'
         shell: pwsh
         timeout-minutes: 30
         env:
@@ -194,12 +155,43 @@ jobs:
           AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
           AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
           AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
-        run: '& scripts/release/ci/build-windows-release.ps1 -Target "${{ matrix.target }}"'
+        run: '& scripts/release/build-windows-release.ps1 -Target "x86_64-pc-windows-msvc"'
+      - name: Verify locked dependencies
+        run: git diff --exit-code -- Cargo.lock bun.lock
+      - name: Upload Windows release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: windows-x86_64
+          path: release-bundle/windows-x86_64/
+          if-no-files-found: error
+          compression-level: 0
 
-      - name: Build, sign, notarize, and verify macOS release artifacts
-        if: runner.os == 'macOS'
+  build-macos:
+    name: Build macos (arm64 + x64)
+    needs: [preflight, build-frontend-assets]
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.preflight.outputs.commit_sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          mise-tools: "tauri-cli"
+          mise-cache: "false"
+          rust: "true"
+          rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Download shared frontend and bridge assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 5
+        with:
+          name: frontend-assets-${{ needs.preflight.outputs.commit_sha }}
+          path: apps/desktop
+      - name: Build, sign, notarize, and verify macOS arm64 release artifacts
         shell: bash
-        timeout-minutes: 30
+        timeout-minutes: 25
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -215,21 +207,50 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: >
-          bash scripts/release/ci/build-macos-release.sh
-          "${{ matrix.target }}"
-          "${{ matrix.updater_platform }}"
-          "${{ matrix.arch_label }}"
-          "${{ matrix.expected_arch }}"
-
+          bash scripts/release/build-macos-release.sh
+          "aarch64-apple-darwin"
+          "darwin-aarch64"
+          "aarch64"
+          "arm64"
+      - name: Build, sign, notarize, and verify macOS x64 release artifacts
+        shell: bash
+        timeout-minutes: 25
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PAMU_ENABLE_MAC_SIGN: ${{ vars.PAMU_ENABLE_MAC_SIGN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: >
+          bash scripts/release/build-macos-release.sh
+          "x86_64-apple-darwin"
+          "darwin-x86_64"
+          "x64"
+          "x86_64"
       - name: Verify locked dependencies
         run: git diff --exit-code -- Cargo.lock bun.lock
-
-      - name: Upload platform release bundle
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - name: Upload macOS arm64 release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
-          name: ${{ matrix.updater_platform }}
-          path: release-bundle/${{ matrix.updater_platform }}/
+          name: darwin-aarch64
+          path: release-bundle/darwin-aarch64/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload macOS x64 release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: darwin-x86_64
+          path: release-bundle/darwin-x86_64/
           if-no-files-found: error
           compression-level: 0
 
@@ -247,6 +268,8 @@ jobs:
     container:
       image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
       options: --init
+      env:
+        MISE_DATA_DIR: /home/runner/.local/share/mise
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -255,16 +278,13 @@ jobs:
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          key: release-x86_64-unknown-linux-gnu
-          cache-bin: false
-          cache-on-failure: false
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
+          mise-tools: "tauri-cli"
+          mise-cache: "false"
+          rust: "true"
       - name: Download shared frontend and bridge assets
-        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 5
         with:
           name: frontend-assets-${{ needs.preflight.outputs.commit_sha }}
@@ -275,11 +295,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: bash scripts/release/ci/build-ubuntu-release.sh x86_64-unknown-linux-gnu
+        run: bash scripts/release/build-ubuntu-release.sh x86_64-unknown-linux-gnu
       - name: Verify locked dependencies
         run: git diff --exit-code -- Cargo.lock bun.lock
       - name: Upload Ubuntu release bundle
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
           name: linux-x86_64
@@ -289,43 +309,30 @@ jobs:
 
   publish:
     name: Generate latest.json & publish GitHub Release
-    needs: [preflight, build, build-ubuntu]
+    needs: [preflight, build-windows, build-macos, build-ubuntu]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.preflight.outputs.commit_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: ./.github/actions/setup-toolchain
         with:
-          version: "2026.12.15"
-          install_args: "bun node"
-          cache: false
-      - name: Install JavaScript dependencies
-        timeout-minutes: 5
-        run: bun install --frozen-lockfile
-      - name: Read Rust toolchain version
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
-          test -n "$channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - name: Build xtask signature verifier
+          mise-tools: "git-cliff"
+          mise-cache: "false"
+          rust: "true"
+      - name: Build xtask release tooling
         timeout-minutes: 5
         run: |
           cargo build --locked --package xtask --no-default-features
           echo "PAMU_XTASK_BIN=${PWD}/target/debug/xtask" >> "$GITHUB_ENV"
-      - name: Install git-cliff for release notes
-        uses: ./.github/actions/install-git-cliff
       - name: Download platform release bundles
         timeout-minutes: 5
         env:
@@ -346,7 +353,11 @@ jobs:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           RELEASE_PUB_DATE: ${{ needs.preflight.outputs.pub_date }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: bash scripts/release/ci/publish-release.sh prepare
+        run: bash scripts/release/publish-release.sh prepare
+      - name: Attest release artifact build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-publish/*
       - name: Publish GitHub Release
         timeout-minutes: 5
         env:
@@ -355,4 +366,4 @@ jobs:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           RELEASE_DRAFT: ${{ needs.preflight.outputs.draft }}
           RELEASE_COMMIT_SHA: ${{ needs.preflight.outputs.commit_sha }}
-        run: bash scripts/release/ci/publish-release.sh publish
+        run: bash scripts/release/publish-release.sh publish

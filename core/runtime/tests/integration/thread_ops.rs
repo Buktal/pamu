@@ -14,16 +14,13 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, MAX_THREAD_TITLE_CHARS, RuntimeError, ThreadSearchQuery, ThreadSubscription,
-    model::{
-        ArchivedThreadSort, ArchivedThreadsQuery, Interaction, InteractionOption,
-        InteractionRequest, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderSettings, ProviderStatus, ThreadChange, ThreadEvent, TurnStatus,
-    },
+    MAX_THREAD_TITLE_CHARS, RuntimeError, ThreadSearchQuery, ThreadSubscription,
+    model::{ArchivedThreadSort, ArchivedThreadsQuery, ThreadChange, ThreadEvent},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    Interaction, InteractionOption, InteractionRequest, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    ProviderSession, ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -64,7 +61,10 @@ impl ProviderAdapter for OrgFixtureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -77,7 +77,10 @@ impl ProviderAdapter for OrgFixtureAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let interrupt_signals = Arc::clone(&self.interrupt_signals);
         let shutdown_signals = Arc::clone(&self.shutdown_signals);
         Box::pin(async move {
@@ -177,7 +180,10 @@ async fn renames_thread_with_validation_title_lock_and_fts_sync() {
     let workspace = dir.path().join("repo");
     std::fs::create_dir_all(&workspace).unwrap();
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-rename"));
-    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
 
     let thread_id = new_thread(&runtime, &workspace, "org-rename").await;
     let mut sub = runtime.subscribe(thread_id).await.unwrap();
@@ -279,7 +285,10 @@ async fn orders_pinned_threads_first_and_rejects_pinning_archived_thread() {
     let workspace = dir.path().join("repo");
     std::fs::create_dir_all(&workspace).unwrap();
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-pin"));
-    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
 
     let t1_id = new_thread(&runtime, &workspace, "org-pin").await;
     let t1_updated = runtime.snapshot(t1_id).await.unwrap().thread.updated_at;
@@ -355,7 +364,10 @@ async fn previews_and_hard_deletes_idle_thread_reclaiming_sqlite_pages() {
     let workspace = dir.path().join("repo");
     std::fs::create_dir_all(&workspace).unwrap();
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-del"));
-    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
 
     let victim_id = new_thread(&runtime, &workspace, "org-del").await;
     let survivor_id = new_thread(&runtime, &workspace, "org-del").await;
@@ -446,7 +458,10 @@ async fn hard_deletes_running_thread_with_pending_approval_and_reclaims_session(
     let interrupt_signals = Arc::clone(&adapter.interrupt_signals);
     let shutdown_signals = Arc::clone(&adapter.shutdown_signals);
     let provider: Arc<dyn ProviderAdapter> = adapter;
-    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [provider]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [provider])
+            .build()
+            .unwrap();
 
     let thread_id = new_thread(&runtime, &workspace, "org-live").await;
     let mut sub = runtime.subscribe(thread_id).await.unwrap();
@@ -499,7 +514,10 @@ async fn archives_idle_thread_with_auto_unpin_readonly_guard_and_restore() {
     let adapter = Arc::new(OrgFixtureAdapter::new("org-archive"));
     let shutdown_signals = Arc::clone(&adapter.shutdown_signals);
     let provider: Arc<dyn ProviderAdapter> = adapter;
-    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [provider]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [provider])
+            .build()
+            .unwrap();
 
     let thread_id = new_thread(&runtime, &workspace, "org-archive").await;
     runtime
@@ -612,7 +630,10 @@ async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_wit
     std::fs::create_dir_all(&ws_a).unwrap();
     std::fs::create_dir_all(&ws_b).unwrap();
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-batch"));
-    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
 
     let t1 = new_thread(&runtime, &ws_a, "org-batch").await;
     tokio::time::sleep(Duration::from_millis(8)).await;

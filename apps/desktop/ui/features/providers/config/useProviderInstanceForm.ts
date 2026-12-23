@@ -22,7 +22,7 @@ import {
   type EditInstanceValidationError,
   type ProviderInstanceFormDraft,
   validateEditInstanceDraft,
-} from "./driverFieldSchema";
+} from "./providerFieldSchema";
 import {
   compileUpdateInstanceInput,
   isInstanceDraftDirty,
@@ -100,8 +100,8 @@ export function useProviderInstanceForm({
   }, [instance]);
 
   const validationError = useMemo(
-    () => validateEditInstanceDraft(instance.driver, draft),
-    [instance.driver, draft],
+    () => validateEditInstanceDraft(instance.providerKind, draft),
+    [instance.providerKind, draft],
   );
   const urlInvalid = validationError === "provider.invalidServerUrl";
 

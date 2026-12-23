@@ -460,6 +460,7 @@ export function TerminalDrawer({
 }: TerminalDrawerProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const drawerOpen = terminalStore((state) => state.drawerOpen);
   const byRoot = terminalStore((state) => state.byRoot);
   const setDrawerOpen = terminalStore((state) => state.setDrawerOpen);
   const syncTerminalsForRoot = terminalStore(
@@ -508,11 +509,11 @@ export function TerminalDrawer({
     setPaneStateById((prev) => pruneRecordToLiveIds(prev, liveIds));
   }, [liveTabIdKey]);
 
-  // Read-only sync when switching execution roots while the drawer is open; never auto-spawns a PTY.
+  // Read-only sync when switching execution roots while the drawer is open; never syncs while hidden or auto-spawns a PTY.
   useEffect(() => {
-    if (!workspaceId || !rootKey) return;
+    if (!drawerOpen || !workspaceId || !rootKey) return;
     void syncTerminalsForRoot({ workspaceId, worktreePath, rootKey });
-  }, [rootKey, syncTerminalsForRoot, workspaceId, worktreePath]);
+  }, [drawerOpen, rootKey, syncTerminalsForRoot, workspaceId, worktreePath]);
 
   // Releases split-drag resize throttling cleanly on global pointer-up so every pane flushes `fit()`.
   useEffect(() => {

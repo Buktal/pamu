@@ -13,17 +13,15 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
+    INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
     INTERRUPTED_UNSTARTED_BY_RESTART_REASON, RUNTIME_SHUTDOWN_DEADLINE, RuntimeError,
-    model::{
-        CreateThread, Interaction, InteractionOption, InteractionReply, InteractionRequest,
-        PendingInteractionKind, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderSettings, ProviderStatus, ReconciledTurn, ThreadChange, TurnStatus,
-    },
+    model::{CreateThread, PendingInteractionKind, ReconciledTurn, ThreadChange},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderAdapter,
+    ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, SessionContext,
+    TurnStatus,
 };
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
@@ -66,7 +64,10 @@ impl ProviderAdapter for ExitFixtureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -79,7 +80,10 @@ impl ProviderAdapter for ExitFixtureAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let ignore_shutdown = self.ignore_shutdown;
         let shutdown_signals = Arc::clone(&self.shutdown_signals);
         let resumed_sessions = Arc::clone(&self.resumed_sessions);
@@ -219,10 +223,11 @@ impl ProviderAdapter for ExitFixtureAdapter {
 async fn exit_summary_and_cooperative_shutdown_block_new_work() {
     let folder = tempfile::tempdir().unwrap();
     let adapter = Arc::new(ExitFixtureAdapter::new("exit-coop", false));
-    let runtime = AgentRuntime::open(
-        &folder.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("agent.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let idle = runtime.exit_summary().await;
@@ -287,7 +292,7 @@ async fn exit_summary_and_cooperative_shutdown_block_new_work() {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("exit-coop"),
+                provider: ProviderLaunchSpec::new("exit-coop"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,
@@ -313,10 +318,11 @@ async fn exit_summary_and_cooperative_shutdown_block_new_work() {
 async fn shutdown_force_settles_hung_provider_after_nine_second_deadline() {
     let folder = tempfile::tempdir().unwrap();
     let adapter = Arc::new(ExitFixtureAdapter::new("exit-hung", true));
-    let runtime = AgentRuntime::open(
-        &folder.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("agent.sqlite3"),
         [adapter.clone() as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread = new_thread(&runtime, folder.path(), "exit-hung").await;
     let mut sub = runtime.subscribe(thread).await.unwrap();
@@ -370,7 +376,12 @@ async fn hard_kill_reconciles_turns_invalidates_approvals_and_resumes_only_after
 
     let (thread_starting, turn_starting, thread_running, turn_running, stale_request_id) = {
         let adapter = Arc::new(ExitFixtureAdapter::new("exit-crash", true));
-        let runtime = AgentRuntime::open(&db_path, [adapter as Arc<dyn ProviderAdapter>]).unwrap();
+        let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+            &db_path,
+            [adapter as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
 
         let thread_a = new_thread(&runtime, folder.path(), "exit-crash").await;
         let turn_a = Uuid::new_v4();
@@ -400,8 +411,12 @@ async fn hard_kill_reconciles_turns_invalidates_approvals_and_resumes_only_after
     };
 
     let adapter = Arc::new(ExitFixtureAdapter::new("exit-crash", false));
-    let reopened =
-        AgentRuntime::open(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [adapter.clone() as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .unwrap();
 
     // Startup reconciliation reports both interrupted turns with their prior lifecycle states.
     let reconciled = reopened.reconciled_turns();
@@ -487,10 +502,11 @@ async fn hard_kill_reconciles_turns_invalidates_approvals_and_resumes_only_after
 async fn shutdown_blocks_late_approvals_and_preserves_exit_reason_on_graceful_finish() {
     let folder = tempfile::tempdir().unwrap();
     let adapter = Arc::new(ExitFixtureAdapter::new("exit-late", false));
-    let runtime = AgentRuntime::open(
-        &folder.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        folder.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread = new_thread(&runtime, folder.path(), "exit-late").await;
     let mut sub = runtime.subscribe(thread).await.unwrap();

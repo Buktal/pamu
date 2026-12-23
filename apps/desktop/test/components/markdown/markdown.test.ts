@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
+import { LRUCache } from "lru-cache";
 import { MarkdownContent } from "@/components/markdown/MarkdownContent";
 import {
   computeTextRunMatchRanges,
@@ -28,10 +29,10 @@ import {
 } from "@/components/markdown/markdownTableUtils";
 import {
   getCachedCodeTokens,
+  type HighlightedCodeResult,
   highlightCodeToTokens,
   MAX_SHIKI_CACHE_ENTRIES,
   normalizeCodeLanguage,
-  ShikiHighlightCache,
 } from "@/components/markdown/shikiHighlighter";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -277,7 +278,9 @@ describe("shikiHighlighter", () => {
   });
 
   test("enforces exact LRU cache upper bound and evicts oldest entry on overflow", () => {
-    const cache = new ShikiHighlightCache(MAX_SHIKI_CACHE_ENTRIES);
+    const cache = new LRUCache<string, HighlightedCodeResult>({
+      max: MAX_SHIKI_CACHE_ENTRIES,
+    });
     for (let i = 0; i < MAX_SHIKI_CACHE_ENTRIES; i += 1) {
       cache.set(`key-${i}`, {
         lines: [

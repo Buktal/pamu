@@ -1,0 +1,632 @@
+/**
+ * Integration tests for the shell thread activity & notification coordinator.
+ * Verifies background sidebar status updates without per-thread projection subscriptions,
+ * unfocused OS notifications, focused jump toasts, focus/view unread clearing,
+ * and notification-click navigation back to the target thread.
+ */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type {
+  NotificationClickedEvent,
+  Thread,
+  ThreadActivityEvent,
+  ThreadSnapshot,
+  Turn,
+} from "@pamu/contracts";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createEventChannel,
+  installTestTransports,
+} from "#test/support/transportHarness";
+import { threadProjectionStore } from "@/agent/projection";
+import { startThreadActivityCoordinator } from "@/features/shell/lifecycle";
+import i18n from "@/i18n";
+import {
+  appToastManager,
+  mountToastHost,
+  resolveThreadLiveStatus,
+  useNavigationStore,
+  useThreadActivityStore,
+} from "@/state";
+
+function makeThread(
+  id: string,
+  workspaceId: string | null = "ws-1",
+  title: string | null = `Thread ${id}`,
+): Thread {
+  return {
+    id,
+    workspaceId,
+    workspace: "/repo",
+    worktreePath: null,
+    worktreeBranch: null,
+    executionRootAvailable: true,
+    provider: {
+      provider: "claude",
+      instanceId: "claude",
+      executablePath: null,
+      serverUrl: null,
+      providerConfig: null,
+    },
+    instanceId: "claude",
+    instanceDisplayName: null,
+    instanceAccentColor: null,
+    instanceDeleted: false,
+    title,
+    titleLocked: false,
+    nativeSession: null,
+    forkedFromThreadId: null,
+    forkedFromTurnId: null,
+    forkedFromTurnOrdinal: null,
+    importSourceProvider: null,
+    importHistoryTruncated: false,
+    importedAt: null,
+    contextUsage: null,
+    contextUsagePending: false,
+    permissionMode: "ask",
+    modelId: null,
+    reasoningEffort: null,
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+  };
+}
+
+function makeActivityEvent(
+  threadId: string,
+  overrides: Partial<ThreadActivityEvent> = {},
+): ThreadActivityEvent {
+  return {
+    threadId,
+    workspaceId: "ws-1",
+    turnId: `turn-${threadId}`,
+    status: "running",
+    hasPendingInteraction: false,
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+function makeSnapshot(
+  threadId: string,
+  status: Turn["status"],
+  workspaceId = "ws-1",
+): ThreadSnapshot {
+  return {
+    thread: makeThread(threadId, workspaceId),
+    seq: 1,
+    turns: [
+      {
+        id: `turn-${threadId}`,
+        kind: "standard",
+        ordinal: 1,
+        instanceId: "claude",
+        provider: "claude",
+        modelId: null,
+        status,
+        permissionMode: "ask",
+        prompt: "hi",
+        response: "",
+        attachments: [],
+        references: [],
+        queue: null,
+        error: null,
+        items: [],
+        startedAt: 1_700_000_000_000,
+        completedAt: status === "completed" ? 1_700_000_005_000 : null,
+        failure: null,
+        checkpoint: null,
+      },
+    ],
+    requests: [],
+    plan: null,
+    capabilities: null,
+    notices: [],
+    olderCursor: null,
+    hasMoreHistory: false,
+    totalTurnCount: 1,
+  };
+}
+
+let disposeCoordinator: (() => void) | null = null;
+let addToastSpy: ReturnType<typeof spyOn> | null = null;
+let windowFocused = true;
+let previousDocumentDescriptor: PropertyDescriptor | undefined;
+let previousWindowDescriptor: PropertyDescriptor | undefined;
+
+function restoreGlobalDescriptor(
+  key: "document" | "window",
+  previous: PropertyDescriptor | undefined,
+): void {
+  if (previous) {
+    Object.defineProperty(globalThis, key, previous);
+  } else {
+    Reflect.deleteProperty(globalThis, key);
+  }
+}
+
+beforeEach(async () => {
+  windowFocused = true;
+  previousDocumentDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "document",
+  );
+  previousWindowDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "window",
+  );
+  const windowTarget = new EventTarget();
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    writable: true,
+    value: { hasFocus: () => windowFocused },
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    writable: true,
+    value: {
+      addEventListener: windowTarget.addEventListener.bind(windowTarget),
+      removeEventListener: windowTarget.removeEventListener.bind(windowTarget),
+      dispatchEvent: windowTarget.dispatchEvent.bind(windowTarget),
+      Event,
+    },
+  });
+
+  resetAppStateForTests();
+  useThreadActivityStore.getState().reset();
+  threadProjectionStore.setState({ projections: {} });
+  mountToastHost();
+  await i18n.changeLanguage("en-US");
+});
+
+afterEach(async () => {
+  disposeCoordinator?.();
+  disposeCoordinator = null;
+  addToastSpy?.mockRestore();
+  addToastSpy = null;
+  resetAppStateForTests();
+  useThreadActivityStore.getState().reset();
+  threadProjectionStore.setState({ projections: {} });
+  await i18n.changeLanguage("zh-CN");
+  restoreGlobalDescriptor("document", previousDocumentDescriptor);
+  restoreGlobalDescriptor("window", previousWindowDescriptor);
+});
+
+describe("startThreadActivityCoordinator", () => {
+  test("tracks background status without projection subscription, fires settled callback, and clears unread on view/focus", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    const settled: ThreadActivityEvent[] = [];
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => true,
+      },
+    });
+
+    const cachedThreads = [makeThread("t-bg", "ws-1", "Refactor IPC")];
+    useNavigationStore.getState().selectThread("t-other", "ws-1");
+
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () => cachedThreads,
+      onBackgroundThreadSettled: (event) => settled.push(event),
+    });
+    await Promise.resolve();
+
+    expect(
+      threadProjectionStore.getState().projections["t-bg"],
+    ).toBeUndefined();
+
+    // Switching to another thread still keeps background running & pending-approval live.
+    activityChannel.emit(makeActivityEvent("t-bg", { status: "running" }));
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("running");
+    expect(settled).toHaveLength(0);
+
+    // Switching to Settings still keeps sidebar live state updating.
+    useNavigationStore.getState().setActiveView("settings");
+    activityChannel.emit(
+      makeActivityEvent("t-bg", {
+        status: "running",
+        hasPendingInteraction: true,
+      }),
+    );
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("pending-approval");
+
+    activityChannel.emit(
+      makeActivityEvent("t-bg", {
+        status: "completed",
+        hasPendingInteraction: false,
+        completedAt: 1_700_000_005_000,
+      }),
+    );
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("unread-complete");
+    expect(settled.map((ev) => ev.status)).toEqual(["completed"]);
+
+    // Selecting the thread clears unread immediately.
+    useNavigationStore.getState().selectThread("t-bg", "ws-1");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("idle");
+
+    // Active focused thread settlement does not invoke background settled invalidation.
+    const settledBeforeFocusedFinish = settled.length;
+    activityChannel.emit(makeActivityEvent("t-bg", { status: "running" }));
+    activityChannel.emit(makeActivityEvent("t-bg", { status: "completed" }));
+    expect(settled).toHaveLength(settledBeforeFocusedFinish);
+
+    // Finishing the active thread while unfocused keeps unread until window regains focus.
+    windowFocused = false;
+    activityChannel.emit(makeActivityEvent("t-bg", { status: "running" }));
+    activityChannel.emit(makeActivityEvent("t-bg", { status: "completed" }));
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("unread-complete");
+
+    windowFocused = true;
+    window.dispatchEvent(new Event("focus"));
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("idle");
+  });
+
+  test("does not flicker running or duplicate-notify when returning to a cached running projection after background completion", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    const addedToasts: unknown[] = [];
+    addToastSpy = spyOn(appToastManager, "add").mockImplementation((opts) => {
+      addedToasts.push(opts);
+      return `toast-${addedToasts.length}`;
+    });
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => true,
+      },
+    });
+
+    useNavigationStore.getState().selectThread("t-cached", "ws-1");
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () => [makeThread("t-cached", "ws-1", "Long Task")],
+    });
+    await Promise.resolve();
+
+    const cachedRunning = makeSnapshot("t-cached", "running", "ws-1");
+    const cachedProjection = {
+      threadId: "t-cached",
+      snapshot: cachedRunning,
+      status: "live" as const,
+      error: null,
+      gapRecoveries: 0,
+      itemDetails: {},
+      itemDetailOrder: [],
+      hasNewerHistory: false,
+      newerCursor: null,
+      loadingOlder: false,
+      loadingNewer: false,
+      historyError: null,
+      anchoredTurnId: null,
+      anchorNonce: 0,
+    };
+    threadProjectionStore.setState({
+      projections: { "t-cached": cachedProjection },
+    });
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-cached"),
+    ).toBe("running");
+
+    // Switch away to t-other and settle t-cached via global broadcast.
+    useNavigationStore.getState().selectThread("t-other", "ws-1");
+    activityChannel.emit(
+      makeActivityEvent("t-cached", { status: "completed" }),
+    );
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-cached"),
+    ).toBe("unread-complete");
+    expect(addedToasts).toHaveLength(1);
+
+    // Return to t-cached; simulated connecting state retains stale snapshot without flickering running.
+    useNavigationStore.getState().selectThread("t-cached", "ws-1");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-cached"),
+    ).toBe("idle");
+
+    threadProjectionStore.setState({
+      projections: {
+        "t-cached": { ...cachedProjection, status: "connecting" },
+      },
+    });
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-cached"),
+    ).toBe("idle");
+
+    // Fresh completed snapshot arriving later while viewing must not emit a duplicate toast.
+    threadProjectionStore.setState({
+      projections: {
+        "t-cached": {
+          ...cachedProjection,
+          status: "live",
+          snapshot: makeSnapshot("t-cached", "completed", "ws-1"),
+        },
+      },
+    });
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-cached"),
+    ).toBe("idle");
+    expect(addedToasts).toHaveLength(1);
+  });
+
+  test("falls back to non-blocking toast when document is blurred but host window stays focused", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    const addedToasts: Array<{
+      description?: unknown;
+      type?: unknown;
+      data?: { action?: { label: string; onClick: () => void } };
+    }> = [];
+    addToastSpy = spyOn(appToastManager, "add").mockImplementation((opts) => {
+      addedToasts.push(opts);
+      return "fallback-toast";
+    });
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => false,
+      },
+    });
+
+    windowFocused = false;
+    useNavigationStore.getState().selectThread("t-active", "ws-1");
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () => [
+        makeThread("t-other", "ws-3", "Fallback Job"),
+        makeThread("t-active", "ws-1", "Active Job"),
+      ],
+    });
+    await Promise.resolve();
+
+    activityChannel.emit(
+      makeActivityEvent("t-other", { workspaceId: "ws-3", status: "running" }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-other", {
+        workspaceId: "ws-3",
+        status: "completed",
+      }),
+    );
+    await Promise.resolve();
+
+    expect(addedToasts.map((entry) => entry.type)).toEqual(["success"]);
+    expect(addedToasts[0]?.data?.action?.label).toBe("Open thread");
+
+    // Viewed thread suppresses fallback toast even if host reports window still focused.
+    activityChannel.emit(
+      makeActivityEvent("t-active", { workspaceId: "ws-1", status: "running" }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-active", {
+        workspaceId: "ws-1",
+        status: "completed",
+      }),
+    );
+    await Promise.resolve();
+    expect(addedToasts).toHaveLength(1);
+  });
+
+  test("dispatches native unfocused OS notifications with target metadata and zero in-app toasts", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    const attentionCalls: Array<{
+      critical?: boolean;
+      notification?: {
+        title: string;
+        body?: string;
+        threadId?: string;
+        workspaceId?: string;
+      };
+    }> = [];
+    const addedToasts: unknown[] = [];
+    addToastSpy = spyOn(appToastManager, "add").mockImplementation((opts) => {
+      addedToasts.push(opts);
+      return "toast-id";
+    });
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async (critical, notification) => {
+          attentionCalls.push({ critical, notification });
+          return true;
+        },
+      },
+    });
+
+    windowFocused = false;
+    useNavigationStore.getState().selectThread("t-bg", "ws-2");
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () => [makeThread("t-bg", "ws-2", "Background Job")],
+    });
+    await Promise.resolve();
+
+    activityChannel.emit(
+      makeActivityEvent("t-bg", { workspaceId: "ws-2", status: "running" }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-bg", {
+        workspaceId: "ws-2",
+        status: "running",
+        hasPendingInteraction: true,
+      }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-bg", {
+        workspaceId: "ws-2",
+        status: "failed",
+        hasPendingInteraction: false,
+      }),
+    );
+
+    expect(addedToasts).toHaveLength(0);
+    expect(attentionCalls).toEqual([
+      {
+        critical: true,
+        notification: {
+          title: "Pamu needs your input",
+          body: 'Thread "Background Job" is waiting for approval or an answer.',
+          threadId: "t-bg",
+          workspaceId: "ws-2",
+        },
+      },
+      {
+        critical: false,
+        notification: {
+          title: "Pamu thread failed",
+          body: 'Thread "Background Job" failed. Open to inspect details.',
+          threadId: "t-bg",
+          workspaceId: "ws-2",
+        },
+      },
+    ]);
+  });
+
+  test("emits focused off-thread jump toasts and suppresses on-thread focused toasts", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    const attentionCalls: unknown[] = [];
+    const addedToasts: Array<{
+      description?: unknown;
+      type?: unknown;
+      data?: { action?: { label: string; onClick: () => void } };
+    }> = [];
+    addToastSpy = spyOn(appToastManager, "add").mockImplementation((opts) => {
+      addedToasts.push(opts);
+      return `toast-${addedToasts.length}`;
+    });
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async (critical, notification) => {
+          attentionCalls.push({ critical, notification });
+          return true;
+        },
+      },
+    });
+
+    useNavigationStore.getState().selectThread("t-active", "ws-1");
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () => [
+        makeThread("t-other", "ws-9", "Deploy Check"),
+        makeThread("t-active", "ws-1", "Current Work"),
+      ],
+    });
+    await Promise.resolve();
+
+    // Off-thread pending approval + failed notifications appear as actionable jump toasts.
+    activityChannel.emit(
+      makeActivityEvent("t-other", { workspaceId: "ws-9", status: "running" }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-other", {
+        workspaceId: "ws-9",
+        status: "running",
+        hasPendingInteraction: true,
+      }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-other", {
+        workspaceId: "ws-9",
+        status: "failed",
+        hasPendingInteraction: false,
+      }),
+    );
+
+    expect(attentionCalls).toHaveLength(0);
+    expect(addedToasts.map((entry) => entry.type)).toEqual(["info", "error"]);
+    const failedToast = addedToasts[1];
+    expect(failedToast?.data?.action?.label).toBe("Open thread");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-other"),
+    ).toBe("unread-failed");
+
+    // Clicking the toast action navigates directly to t-other and clears unread.
+    failedToast?.data?.action?.onClick();
+    expect(useNavigationStore.getState().activeView).toBe("home");
+    expect(useNavigationStore.getState().activeThreadId).toBe("t-other");
+    expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-9");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-other"),
+    ).toBe("idle");
+
+    // Active focused thread completion suppresses both toast and OS notification.
+    activityChannel.emit(
+      makeActivityEvent("t-other", { workspaceId: "ws-9", status: "running" }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-other", {
+        workspaceId: "ws-9",
+        status: "completed",
+      }),
+    );
+    expect(addedToasts).toHaveLength(2);
+    expect(attentionCalls).toHaveLength(0);
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-other"),
+    ).toBe("idle");
+  });
+
+  test("navigates to target thread/workspace and clears unread when OS notification is clicked", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => true,
+      },
+    });
+
+    windowFocused = false;
+    useNavigationStore.getState().setActiveView("settings");
+    disposeCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () => [makeThread("t-notify", "ws-7", "Audit")],
+    });
+    await Promise.resolve();
+
+    activityChannel.emit(
+      makeActivityEvent("t-notify", { workspaceId: "ws-7", status: "running" }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("t-notify", {
+        workspaceId: "ws-7",
+        status: "completed",
+      }),
+    );
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-notify"),
+    ).toBe("unread-complete");
+
+    clickChannel.emit({ threadId: "t-notify", workspaceId: "ws-7" });
+
+    expect(useNavigationStore.getState().activeView).toBe("home");
+    expect(useNavigationStore.getState().activeThreadId).toBe("t-notify");
+    expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-7");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-notify"),
+    ).toBe("idle");
+  });
+});

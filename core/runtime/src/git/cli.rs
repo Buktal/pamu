@@ -1,28 +1,30 @@
-//! Local `git` CLI discovery, hardened subprocess execution, streaming bounded output capture,
-//! repository/worktree resolution, and path boundary enforcement.
+//! Local `git` CLI discovery, hardened async subprocess execution via `ManagedChild`,
+//! streaming bounded output capture, shared blocking/pathspec helpers, and cached repo resolution.
 
 use std::{
-    env,
-    io::{ErrorKind, Read, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering as AtomicOrdering},
-        mpsc,
-    },
-    thread,
-    time::{Duration, Instant},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
-use pamu_adapter_support::process::{StdManagedChild, spawn_std_wrapped, std_command};
-
-use pamu_provider_api::util::{find_executable_in_path, strip_outer_quotes};
+use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::Notify,
+};
+use tokio_util::sync::CancellationToken;
 
 use crate::RuntimeError;
 
 use super::{
-    repo_cache::{RepoResolutionCache, is_cached_repository_valid, parse_rev_parse_repository},
+    repo_cache::{
+        RepoResolutionCache, discover_git_binary, is_cached_repository_valid,
+        parse_rev_parse_repository,
+    },
     types::{GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitUnavailableReason},
 };
 
@@ -68,8 +70,23 @@ pub(crate) const INTERACTIVE_REMOTE_GIT_ENV_OVERRIDES: &[(&str, &str)] = &[
     ("LANG", "C"),
 ];
 
+/// Default maximum stdout bytes buffered for non-diff metadata/status commands (16 MiB).
+pub(crate) const DEFAULT_GIT_METADATA_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum literal pathspec argument character budget per `git` invocation (safe below Windows 32K argv cap).
+pub(crate) const MAX_GIT_PATHSPEC_BATCH_CHARS: usize = 16_384;
+
+/// Maximum stderr bytes captured per `git` invocation (256 KiB).
+const MAX_STDERR_BYTES: usize = 256 * 1024;
+
+/// Chunk size used when streaming `git` stdout pipes.
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Default debounce duration for Git metadata filesystem notifications.
+pub(crate) const GIT_WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
+
 /// Applies Pamu's stripped Git environment variables and non-interactive overrides to an async `Command`.
-pub(crate) fn apply_hardened_git_env_async(command: &mut tokio::process::Command) {
+pub(crate) fn apply_hardened_git_env_async(command: &mut Command) {
     for var in STRIPPED_GIT_ENV_VARS {
         command.env_remove(var);
     }
@@ -80,7 +97,7 @@ pub(crate) fn apply_hardened_git_env_async(command: &mut tokio::process::Command
 
 /// Applies stripped repo-selector env vars and English locale overrides to an async remote `git` `Command`
 /// while intentionally preserving user-native SSH and Git credential helper environment variables.
-pub(crate) fn apply_interactive_remote_git_env_async(command: &mut tokio::process::Command) {
+pub(crate) fn apply_interactive_remote_git_env_async(command: &mut Command) {
     for var in STRIPPED_GIT_ENV_VARS {
         command.env_remove(var);
     }
@@ -89,14 +106,55 @@ pub(crate) fn apply_interactive_remote_git_env_async(command: &mut tokio::proces
     }
 }
 
-/// Default maximum stdout bytes buffered for non-diff metadata/status commands (16 MiB).
-pub(crate) const DEFAULT_GIT_METADATA_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// Wraps one validated repo-relative path in Git's `:(top,literal)` pathspec so brackets/wildcards stay literal.
+pub(crate) fn literal_pathspec(path: &str) -> String {
+    format!(":(top,literal){path}")
+}
 
-/// Maximum stderr bytes captured per `git` invocation (256 KiB).
-const MAX_STDERR_BYTES: usize = 256 * 1024;
+/// Wraps each validated repo-relative path in `:(top,literal)` and splits into argv-safe batches.
+pub(crate) fn batch_literal_pathspecs(paths: &[String]) -> Vec<Vec<String>> {
+    batch_literal_pathspecs_with_limit(paths, MAX_GIT_PATHSPEC_BATCH_CHARS)
+}
 
-/// Chunk size used when streaming `git` stdout pipes.
-const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+/// Wraps each validated repo-relative path in `:(top,literal)` and splits under `max_chars`.
+pub(crate) fn batch_literal_pathspecs_with_limit(
+    paths: &[String],
+    max_chars: usize,
+) -> Vec<Vec<String>> {
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    let mut current_chars = 0usize;
+    for path in paths {
+        let spec = literal_pathspec(path);
+        let entry_chars = spec.len().saturating_add(1);
+        if !current.is_empty() && current_chars.saturating_add(entry_chars) > max_chars {
+            batches.push(std::mem::take(&mut current));
+            current_chars = 0;
+        }
+        current_chars = current_chars.saturating_add(entry_chars);
+        current.push(spec);
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    batches
+}
+
+/// Executes a blocking Git/filesystem closure on Tokio's blocking pool with unified join-error mapping.
+pub(crate) async fn run_git_blocking<T, F>(
+    task_label: &'static str,
+    operation: F,
+) -> Result<T, RuntimeError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(operation).await.map_err(|_| {
+        RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+            task_label,
+        )))
+    })?
+}
 
 /// Controls how `GitCli` resolves the host `git` executable (used by tests to simulate missing `git`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,9 +184,6 @@ pub(crate) struct ResolvedRepository {
     pub git_common_dir: PathBuf,
 }
 
-/// Polling cadence when enforcing wall-clock timeouts on blocking `git` subprocesses.
-const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(15);
-
 /// Execution parameters for a single hardened `git` subprocess invocation.
 pub(crate) struct GitRunOptions<'a> {
     pub cwd: &'a Path,
@@ -148,13 +203,27 @@ pub(crate) struct GitOutput {
     pub stderr: String,
     pub truncated: bool,
     pub timed_out: bool,
+    pub cancelled: bool,
     pub total_stdout_bytes: u64,
 }
 
 impl GitOutput {
-    /// Returns whether the command exited cleanly with status code `0`, untruncated stdout, and no timeout.
+    /// Returns a cancelled empty output produced when an external `CancellationToken` aborts execution.
+    fn cancelled() -> Self {
+        Self {
+            exit_code: None,
+            stdout: Vec::new(),
+            stderr: String::new(),
+            truncated: false,
+            timed_out: false,
+            cancelled: true,
+            total_stdout_bytes: 0,
+        }
+    }
+
+    /// Returns whether the command exited cleanly with status code `0`, untruncated stdout, and no timeout or cancellation.
     pub(crate) fn succeeded(&self) -> bool {
-        self.exit_code == Some(0) && !self.truncated && !self.timed_out
+        self.exit_code == Some(0) && !self.truncated && !self.timed_out && !self.cancelled
     }
 
     /// Decodes `stdout` as UTF-8 lossily for metadata parsers.
@@ -162,6 +231,14 @@ impl GitOutput {
         String::from_utf8_lossy(&self.stdout).into_owned()
     }
 }
+
+const REV_PARSE_REPO_ARGS: &[&str] = &[
+    "rev-parse",
+    "--show-toplevel",
+    "--show-prefix",
+    "--absolute-git-dir",
+    "--git-common-dir",
+];
 
 impl GitCli {
     /// Creates a new `GitCli` using the supplied binary discovery policy.
@@ -208,65 +285,114 @@ impl GitCli {
         }
     }
 
-    /// Resolves repository root, subdirectory prefix, `gitDir`, and `gitCommonDir` for `workspace_path`.
-    /// Validates cached geometries against the live enclosing `.git` directory without spawning `git`,
-    /// falling back to `git rev-parse` on cache miss or structural change (and never caching negative results).
+    /// Resolves repository geometry asynchronously using `ManagedChild` on cache miss.
+    pub(crate) async fn resolve_repository_async(
+        &self,
+        workspace_path: &Path,
+    ) -> Result<ResolvedRepository, GitUnavailableReason> {
+        let canonical_ws = self.prepare_repo_resolution(workspace_path)?;
+        if let Some(repo) = self.lookup_valid_cached_repo(&canonical_ws) {
+            return Ok(repo);
+        }
+        let output = self
+            .run_with_options_async(GitRunOptions {
+                cwd: &canonical_ws,
+                args: REV_PARSE_REPO_ARGS,
+                stdin: None,
+                extra_env: &[],
+                timeout: None,
+                max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+                truncate_prefix_bytes: None,
+            })
+            .await
+            .map_err(map_rev_parse_error)?;
+        self.finish_repo_resolution(canonical_ws, output)
+    }
+
+    /// Resolves repository geometry for `workspace_path` without cancellation.
     pub(crate) fn resolve_repository(
         &self,
         workspace_path: &Path,
     ) -> Result<ResolvedRepository, GitUnavailableReason> {
+        self.resolve_repository_cancellable(workspace_path, None)
+    }
+
+    /// Resolves repository geometry for `workspace_path`, validating cache hits and honoring `cancel`.
+    pub(crate) fn resolve_repository_cancellable(
+        &self,
+        workspace_path: &Path,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<ResolvedRepository, GitUnavailableReason> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(GitUnavailableReason::GitUnavailable);
+        }
+        let canonical_ws = self.prepare_repo_resolution(workspace_path)?;
+        if let Some(repo) = self.lookup_valid_cached_repo(&canonical_ws) {
+            return Ok(repo);
+        }
+        let opts = GitRunOptions {
+            cwd: &canonical_ws,
+            args: REV_PARSE_REPO_ARGS,
+            stdin: None,
+            extra_env: &[],
+            timeout: None,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            truncate_prefix_bytes: None,
+        };
+        let output = self
+            .run_with_options_cancellable(opts, cancel)
+            .map_err(map_rev_parse_error)?;
+        if output.cancelled {
+            return Err(GitUnavailableReason::GitUnavailable);
+        }
+        self.finish_repo_resolution(canonical_ws, output)
+    }
+
+    /// Validates workspace directory existence and `git` availability prior to cache/subprocess resolution.
+    fn prepare_repo_resolution(
+        &self,
+        workspace_path: &Path,
+    ) -> Result<PathBuf, GitUnavailableReason> {
         if !workspace_path.is_dir() {
             return Err(GitUnavailableReason::WorkspaceUnavailable);
         }
         if self.resolve_binary().is_none() {
             return Err(GitUnavailableReason::GitUnavailable);
         }
-
-        let canonical_ws = dunce::canonicalize(workspace_path)
+        dunce::canonicalize(workspace_path)
             .ok()
             .filter(|path| path.is_dir())
-            .ok_or(GitUnavailableReason::WorkspaceUnavailable)?;
+            .ok_or(GitUnavailableReason::WorkspaceUnavailable)
+    }
 
+    /// Checks and validates a cached repository entry, evicting stale entries automatically.
+    fn lookup_valid_cached_repo(&self, canonical_ws: &Path) -> Option<ResolvedRepository> {
         let cached = self
             .repo_cache
             .lock()
             .expect("lock poisoned")
-            .get(&canonical_ws);
+            .get(canonical_ws);
         if let Some(repo) = cached {
-            if is_cached_repository_valid(&canonical_ws, &repo) {
-                return Ok(repo);
+            if is_cached_repository_valid(canonical_ws, &repo) {
+                return Some(repo);
             }
             self.repo_cache
                 .lock()
                 .expect("lock poisoned")
-                .remove(&canonical_ws);
+                .remove(canonical_ws);
         }
+        None
+    }
 
-        let output = self
-            .run(
-                &canonical_ws,
-                &[
-                    "rev-parse",
-                    "--show-toplevel",
-                    "--show-prefix",
-                    "--absolute-git-dir",
-                    "--git-common-dir",
-                ],
-                &[],
-                DEFAULT_GIT_METADATA_MAX_BYTES,
-                None,
-            )
-            .map_err(|err| match err {
-                RuntimeError::Git(crate::error::GitError::Unavailable) => {
-                    GitUnavailableReason::GitUnavailable
-                }
-                _ => GitUnavailableReason::NotRepository,
-            })?;
-
+    /// Parses `git rev-parse` output and inserts a validated `ResolvedRepository` into `repo_cache`.
+    fn finish_repo_resolution(
+        &self,
+        canonical_ws: PathBuf,
+        output: GitOutput,
+    ) -> Result<ResolvedRepository, GitUnavailableReason> {
         if !output.succeeded() {
             return Err(GitUnavailableReason::NotRepository);
         }
-
         let resolved = parse_rev_parse_repository(canonical_ws.clone(), &output.stdout_lossy())?;
         self.repo_cache
             .lock()
@@ -275,30 +401,42 @@ impl GitCli {
         Ok(resolved)
     }
 
-    /// Executes one `git` subprocess with standardized env isolation, config guardrails, optional stdin, timeout, and bounded streaming capture.
-    pub(crate) fn run_with_options(
+    /// Executes one `git` subprocess asynchronously via `ManagedChild` with env isolation,
+    /// optional stdin, timeout, and bounded streaming stdout/stderr capture.
+    pub(crate) async fn run_with_options_async(
         &self,
         opts: GitRunOptions<'_>,
     ) -> Result<GitOutput, RuntimeError> {
+        self.run_with_options_cancellable_async(opts, None).await
+    }
+
+    /// Executes one `git` subprocess asynchronously with optional external cancellation that
+    /// immediately reclaims the managed subprocess tree.
+    pub(crate) async fn run_with_options_cancellable_async(
+        &self,
+        opts: GitRunOptions<'_>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<GitOutput, RuntimeError> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Ok(GitOutput::cancelled());
+        }
         let binary = self
             .resolve_binary()
             .ok_or(RuntimeError::Git(crate::error::GitError::Unavailable))?;
-        let command = build_git_command(
+        let command = build_async_git_command(
             &binary,
             opts.cwd,
             opts.args,
             opts.extra_env,
             opts.stdin.is_some(),
         );
-        let mut child = spawn_std_wrapped(command).map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                RuntimeError::Git(crate::error::GitError::Unavailable)
-            } else {
-                RuntimeError::Storage(crate::error::StorageError::Io(error))
-            }
-        })?;
+        let mut child = ManagedChild::spawn(command).map_err(map_managed_spawn_error)?;
 
-        let stdin_handle = spawn_stdin_writer(&mut child, opts.stdin);
+        let stdin_pipe = if opts.stdin.is_some() {
+            child.take_stdin()
+        } else {
+            None
+        };
         let stdout_pipe = child.take_stdout().ok_or_else(|| {
             RuntimeError::Git(crate::error::GitError::CommandFailed(
                 "failed to capture git stdout".into(),
@@ -310,64 +448,93 @@ impl GitCli {
             ))
         })?;
 
-        let (stdout_tx, stdout_rx) = mpsc::channel();
-        let stdout_overflowed = Arc::new(AtomicBool::new(false));
-        let overflow_flag = Arc::clone(&stdout_overflowed);
+        let overflow_notify = Arc::new(Notify::new());
+        let overflow_signal = Arc::clone(&overflow_notify);
         let max_bytes = opts.max_stdout_bytes;
         let truncate_prefix = opts.truncate_prefix_bytes;
-        let stdout_handle = thread::spawn(move || {
-            let result =
-                read_bounded_stdout(stdout_pipe, max_bytes, truncate_prefix, &overflow_flag);
-            let _ = stdout_tx.send(result);
+
+        let stdin_bytes = opts.stdin.map(<[u8]>::to_vec);
+        let stdin_task = stdin_pipe.map(|mut pipe| {
+            let bytes = stdin_bytes.unwrap_or_default();
+            tokio::spawn(async move {
+                let _ = pipe.write_all(&bytes).await;
+                let _ = pipe.shutdown().await;
+            })
         });
-        let stderr_handle = thread::spawn(move || read_bounded_stderr(stderr_pipe));
+        let stdout_task = tokio::spawn(async move {
+            read_bounded_stdout_async(stdout_pipe, max_bytes, truncate_prefix, overflow_signal)
+                .await
+        });
+        let stderr_task = tokio::spawn(async move { read_bounded_stderr_async(stderr_pipe).await });
 
-        let (exit_code, timed_out, stdout_result) = if let Some(limit) = opts.timeout {
-            let wait_result = wait_child_with_timeout(&mut child, limit, &stdout_overflowed);
-            if wait_result.is_err() {
-                let _ = child.kill_tree();
-            }
-            if let Some(handle) = stdin_handle {
-                let _ = handle.join();
-            }
-            let _ = stdout_handle.join();
-            let (code, timed_out) = wait_result?;
-            let out = if timed_out {
-                (Vec::new(), false, 0)
-            } else {
-                recv_stdout_result(&stdout_rx)?
-            };
-            (code, timed_out, out)
+        let wait_outcome =
+            wait_managed_child(&mut child, opts.timeout, &overflow_notify, cancel).await?;
+        if let Some(task) = stdin_task {
+            let _ = task.await;
+        }
+        let timed_out = matches!(wait_outcome, ManagedWaitOutcome::TimedOut);
+        let cancelled = matches!(wait_outcome, ManagedWaitOutcome::Cancelled);
+        let overflowed = matches!(wait_outcome, ManagedWaitOutcome::Overflowed);
+        let aborted = timed_out || cancelled;
+        let (stdout, truncated, total_stdout_bytes) = if aborted {
+            stdout_task.abort();
+            (Vec::new(), false, 0)
         } else {
-            let out = recv_stdout_result(&stdout_rx)?;
-            if out.1 {
-                let _ = child.kill_tree();
-            }
-            if let Some(handle) = stdin_handle {
-                let _ = handle.join();
-            }
-            let _ = stdout_handle.join();
-            let code = if out.1 {
-                None
-            } else {
-                child
-                    .wait()
-                    .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
-                    .code()
-            };
-            (code, false, out)
+            stdout_task
+                .await
+                .map_err(|_| {
+                    RuntimeError::Git(crate::error::GitError::CommandFailed(
+                        "git stdout capture task failed".into(),
+                    ))
+                })?
+                .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
         };
-        let stderr = stderr_handle.join().unwrap_or_default();
-        let (stdout, truncated, total_stdout_bytes) = stdout_result;
-
+        let stderr = if aborted {
+            stderr_task.abort();
+            String::new()
+        } else {
+            stderr_task.await.unwrap_or_default()
+        };
+        let exit_code = match wait_outcome {
+            ManagedWaitOutcome::Exited(code) if !truncated => code,
+            _ => None,
+        };
         Ok(GitOutput {
             exit_code,
             stdout,
             stderr,
-            truncated,
+            truncated: truncated || overflowed,
             timed_out,
+            cancelled,
             total_stdout_bytes,
         })
+    }
+
+    /// Executes one `git` subprocess synchronously with optional external cancellation.
+    pub(crate) fn run_with_options_cancellable(
+        &self,
+        opts: GitRunOptions<'_>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<GitOutput, RuntimeError> {
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => handle.block_on(self.run_with_options_cancellable_async(opts, cancel)),
+            Err(_) => {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
+                rt.block_on(self.run_with_options_cancellable_async(opts, cancel))
+            }
+        }
+    }
+
+    /// Executes one `git` subprocess synchronously by driving `run_with_options_async` on the
+    /// active Tokio runtime handle (when called from `spawn_blocking`) or a lightweight current-thread runtime.
+    pub(crate) fn run_with_options(
+        &self,
+        opts: GitRunOptions<'_>,
+    ) -> Result<GitOutput, RuntimeError> {
+        self.run_with_options_cancellable(opts, None)
     }
 
     /// Executes one `git` subprocess with standardized env isolation, config guardrails, and bounded streaming capture.
@@ -414,80 +581,93 @@ impl GitCli {
     }
 }
 
-/// Discovers the host `git` binary via `PATH` and platform-standard installation directories.
-fn discover_git_binary() -> Option<PathBuf> {
-    if let Ok(override_path) = env::var("PAMU_GIT_BINARY") {
-        let trimmed = strip_outer_quotes(&override_path);
-        if trimmed.is_empty() {
-            return None;
+/// Maps `git rev-parse` transport failures into `GitUnavailableReason`.
+fn map_rev_parse_error(err: RuntimeError) -> GitUnavailableReason {
+    match err {
+        RuntimeError::Git(crate::error::GitError::Unavailable) => {
+            GitUnavailableReason::GitUnavailable
         }
-        let path = PathBuf::from(trimmed);
-        return path.is_file().then_some(path);
+        _ => GitUnavailableReason::NotRepository,
     }
-
-    let binary_name = if cfg!(windows) { "git.exe" } else { "git" };
-    if let Some(found) = find_executable_in_path(binary_name) {
-        return Some(found);
-    }
-
-    fallback_git_paths()
-        .into_iter()
-        .find(|candidate| candidate.is_file())
 }
 
-/// Returns platform-specific fallback locations where `git` is commonly installed outside minimal `PATH`s.
-fn fallback_git_paths() -> Vec<PathBuf> {
-    #[cfg(windows)]
+/// Maps a `ManagedChild::spawn` error string into `GitError::Unavailable` or `StorageError::Io`.
+fn map_managed_spawn_error(detail: String) -> RuntimeError {
+    if detail.to_ascii_lowercase().contains("not found")
+        || detail.contains("os error 2")
+        || detail.contains("os error 3")
     {
-        let mut paths = vec![
-            PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
-            PathBuf::from(r"C:\Program Files\Git\bin\git.exe"),
-            PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
-        ];
-        if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
-            paths.push(PathBuf::from(local_app_data).join(r"Programs\Git\cmd\git.exe"));
-        }
-        paths
-    }
-    #[cfg(not(windows))]
-    {
-        vec![
-            PathBuf::from("/usr/bin/git"),
-            PathBuf::from("/usr/local/bin/git"),
-            PathBuf::from("/opt/homebrew/bin/git"),
-        ]
+        RuntimeError::Git(crate::error::GitError::Unavailable)
+    } else {
+        RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+            detail,
+        )))
     }
 }
 
-/// Reads up to `MAX_STDERR_BYTES` from a child stderr pipe and drains any excess to prevent blocking.
-fn read_bounded_stderr(mut pipe: impl Read) -> String {
-    let mut collected = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        match pipe.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                if collected.len() < MAX_STDERR_BYTES {
-                    let take = (MAX_STDERR_BYTES - collected.len()).min(n);
-                    collected.extend_from_slice(&chunk[..take]);
-                }
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        }
-    }
-    String::from_utf8_lossy(&collected).into_owned()
+/// Outcome reported by `wait_managed_child` after child exit, overflow, timeout, or cancellation.
+pub(super) enum ManagedWaitOutcome {
+    Exited(Option<i32>),
+    Overflowed,
+    Cancelled,
+    TimedOut,
 }
 
-/// Builds a hardened `git` `Command` with stripped repo env overrides, non-interactive flags, and Windows no-window flag.
-fn build_git_command(
+/// Awaits `child` exit, stdout overflow notification, cancellation, or optional wall-clock timeout,
+/// reclaiming the entire process tree via `child.kill_tree().await` on timeout, overflow, or cancellation.
+pub(super) async fn wait_managed_child(
+    child: &mut ManagedChild,
+    timeout: Option<Duration>,
+    overflow_notify: &Notify,
+    cancel: Option<&CancellationToken>,
+) -> Result<ManagedWaitOutcome, RuntimeError> {
+    let overflow_fut = overflow_notify.notified();
+    tokio::pin!(overflow_fut);
+    overflow_fut.as_mut().enable();
+    let cancel_fut = async {
+        match cancel {
+            Some(token) => token.cancelled().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::pin!(cancel_fut);
+    let sleep_fut = async {
+        match timeout {
+            Some(limit) => tokio::time::sleep(limit).await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::pin!(sleep_fut);
+
+    tokio::select! {
+        status = child.wait() => {
+            let status = status.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
+            Ok(ManagedWaitOutcome::Exited(status.code()))
+        }
+        _ = &mut overflow_fut => {
+            let _ = child.kill_tree().await;
+            Ok(ManagedWaitOutcome::Overflowed)
+        }
+        _ = &mut cancel_fut => {
+            let _ = child.kill_tree().await;
+            Ok(ManagedWaitOutcome::Cancelled)
+        }
+        _ = &mut sleep_fut => {
+            let _ = child.kill_tree().await;
+            Ok(ManagedWaitOutcome::TimedOut)
+        }
+    }
+}
+
+/// Builds a hardened async `git` `Command` with stripped repo env overrides, non-interactive flags, and Windows no-window flag.
+fn build_async_git_command(
     binary: &Path,
     cwd: &Path,
     args: &[&str],
     extra_env: &[(&str, &str)],
     has_stdin: bool,
 ) -> Command {
-    let mut command = std_command(binary);
+    let mut command = build_tokio_process_command(binary);
     command
         .current_dir(cwd)
         .stdin(if has_stdin {
@@ -503,12 +683,7 @@ fn build_git_command(
         .arg("core.longpaths=true")
         .args(args);
 
-    for var in STRIPPED_GIT_ENV_VARS {
-        command.env_remove(var);
-    }
-    for &(key, value) in HARDENED_GIT_ENV_OVERRIDES {
-        command.env(key, value);
-    }
+    apply_hardened_git_env_async(&mut command);
     for &(key, value) in extra_env {
         command.env(key, value);
     }
@@ -516,28 +691,35 @@ fn build_git_command(
     command
 }
 
-/// Spawns a helper thread to write optional `stdin` bytes and close the pipe without deadlocking.
-fn spawn_stdin_writer(
-    child: &mut StdManagedChild,
-    stdin: Option<&[u8]>,
-) -> Option<thread::JoinHandle<()>> {
-    let bytes = stdin?.to_vec();
-    let mut pipe = child.take_stdin()?;
-    Some(thread::spawn(move || {
-        let _ = pipe.write_all(&bytes);
-        let _ = pipe.flush();
-    }))
+/// Reads up to `MAX_STDERR_BYTES` asynchronously from a child stderr pipe and drains any excess.
+async fn read_bounded_stderr_async<R: AsyncRead + Unpin>(mut pipe: R) -> String {
+    let mut collected = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) => break,
+            Ok(n) => {
+                if collected.len() < MAX_STDERR_BYTES {
+                    let take = (MAX_STDERR_BYTES - collected.len()).min(n);
+                    collected.extend_from_slice(&chunk[..take]);
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    String::from_utf8_lossy(&collected).into_owned()
 }
 
 /// Bounded stdout capture tuple `(bytes, truncated, total_bytes)`.
 type BoundedStdout = (Vec<u8>, bool, u64);
 
-/// Reads child `stdout` up to `max_stdout_bytes`, retaining an optional prefix and signaling overflow early.
-fn read_bounded_stdout(
-    mut pipe: impl Read,
+/// Reads child `stdout` asynchronously up to `max_stdout_bytes`, retaining an optional prefix and waking overflow waiters.
+pub(super) async fn read_bounded_stdout_async<R: AsyncRead + Unpin>(
+    mut pipe: R,
     max_stdout_bytes: usize,
     truncate_prefix_bytes: Option<usize>,
-    overflow_flag: &AtomicBool,
+    overflow_notify: Arc<Notify>,
 ) -> Result<BoundedStdout, std::io::Error> {
     let mut out = Vec::new();
     let mut chunk = vec![0u8; STREAM_CHUNK_BYTES];
@@ -545,7 +727,7 @@ fn read_bounded_stdout(
     let mut truncated = false;
 
     loop {
-        match pipe.read(&mut chunk) {
+        match pipe.read(&mut chunk).await {
             Ok(0) => break,
             Ok(n) => {
                 total = total.saturating_add(n as u64);
@@ -564,7 +746,9 @@ fn read_bounded_stdout(
                         }
                     }
                     truncated = true;
-                    overflow_flag.store(true, AtomicOrdering::Release);
+                    // Use `notify_one()` so a stored permit is never lost if `stdout_task`
+                    // hits the cap before `wait_managed_child` calls `notified().enable()`.
+                    overflow_notify.notify_one();
                     break;
                 }
                 out.extend_from_slice(&chunk[..n]);
@@ -576,50 +760,10 @@ fn read_bounded_stdout(
     Ok((out, truncated, total))
 }
 
-/// Receives the bounded stdout reader result and maps channel/IO failures into `RuntimeError`.
-fn recv_stdout_result(
-    rx: &mpsc::Receiver<Result<BoundedStdout, std::io::Error>>,
-) -> Result<BoundedStdout, RuntimeError> {
-    rx.recv()
-        .map_err(|_| {
-            RuntimeError::Git(crate::error::GitError::CommandFailed(
-                "missing git stdout result".into(),
-            ))
-        })?
-        .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))
-}
-
-/// Waits for `child` to exit within `timeout`, killing its process tree on stdout overflow or expiry.
-fn wait_child_with_timeout(
-    child: &mut StdManagedChild,
-    timeout: Duration,
-    stdout_overflowed: &AtomicBool,
-) -> Result<(Option<i32>, bool), RuntimeError> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
-        {
-            return Ok((status.code(), false));
-        }
-        if stdout_overflowed.load(AtomicOrdering::Acquire) {
-            let _ = child.kill_tree();
-            return Ok((None, false));
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            let _ = child.kill_tree();
-            return Ok((None, true));
-        }
-        thread::sleep(WAIT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
-    }
-}
-
 /// Maps a non-zero `git` command result into a controlled `RuntimeError`, classifying `index.lock`
 /// contention cleanly and redacting any embedded remote URL credentials from stderr.
 pub(crate) fn map_git_command_error(label: &str, output: &GitOutput) -> RuntimeError {
-    let redacted = crate::pull_requests::redact_remote_url_credentials(output.stderr.trim());
+    let redacted = redact_url(output.stderr.trim(), UrlRedactionPolicy::GitRemote);
     let detail = redacted.trim();
     if output.timed_out {
         let summary = if detail.is_empty() {
@@ -646,6 +790,3 @@ pub(crate) fn map_git_command_error(label: &str, output: &GitOutput) -> RuntimeE
     };
     RuntimeError::Git(crate::error::GitError::CommandFailed(summary))
 }
-
-/// Default debounce duration for Git metadata filesystem notifications.
-pub(crate) const GIT_WATCH_DEBOUNCE: Duration = Duration::from_millis(300);

@@ -1,6 +1,5 @@
-//! Cross-subsystem foundational utilities for atomic file replacement and UTC timestamp formatting.
+//! Cross-subsystem foundational utilities for debounced filesystem watching and UTC timestamp formatting.
 
-pub mod fs_atomic;
 pub(crate) mod observed_debouncer;
 #[cfg(test)]
 mod tests;

@@ -45,7 +45,7 @@ mod catalog {
 mod home {
     use std::fs;
 
-    use pamu_provider_api::{CodexInstanceConfig, ProviderDriverConfig, ProviderSettings};
+    use pamu_provider_api::{CodexInstanceConfig, ProviderConfig, ProviderLaunchSpec};
 
     use crate::home::*;
 
@@ -62,15 +62,15 @@ mod home {
         fs::write(base.join("auth.lock"), "base-lock").unwrap();
         fs::write(base.join("models_cache.json"), "base-models").unwrap();
 
-        let settings = ProviderSettings {
+        let settings = ProviderLaunchSpec {
             provider: "codex".into(),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 binary_path: None,
                 home_path: Some(base.to_string_lossy().into_owned()),
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
                 custom_models: vec!["gpt-5.4-custom".into()],
             })),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
 
         let resolved = prepare_codex_home(&settings);
@@ -95,17 +95,17 @@ mod home {
         fs::create_dir_all(&base).unwrap();
         fs::create_dir_all(&shadow).unwrap();
 
-        let with_shadow = ProviderSettings {
+        let with_shadow = ProviderLaunchSpec {
             provider: "codex".into(),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 binary_path: None,
                 home_path: Some(base.to_string_lossy().into_owned()),
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
                 custom_models: vec![],
             })),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
-        let auth_path = resolve_codex_auth_file_path(&with_shadow).unwrap();
+        let auth_path = resolve_codex_auth_file_path(&with_shadow, &[]).unwrap();
         assert_eq!(auth_path, shadow.join("auth.json"));
 
         let fp_absent = fingerprint_auth_file(&auth_path);
@@ -129,6 +129,37 @@ mod home {
         let fp_deleted = fingerprint_auth_file(&auth_path);
         assert!(!fp_deleted.exists);
         assert_ne!(fp_modified, fp_deleted);
+    }
+
+    /// Verifies `resolve_codex_auth_file_path` honors custom instance `CODEX_HOME` env vars
+    /// while preserving `shadowHomePath` > `homePath` > instance `CODEX_HOME` precedence.
+    #[test]
+    fn resolve_codex_auth_file_path_honors_custom_codex_home_env() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_home = dir.path().join("env-codex-home");
+        let explicit_home = dir.path().join("explicit-home");
+        let spec_default = ProviderLaunchSpec {
+            provider: "codex".into(),
+            ..ProviderLaunchSpec::default()
+        };
+        let env = vec![("codex_home".into(), env_home.to_string_lossy().into_owned())];
+        assert_eq!(
+            resolve_codex_auth_file_path(&spec_default, &env).unwrap(),
+            env_home.join("auth.json")
+        );
+
+        let spec_explicit = ProviderLaunchSpec {
+            provider: "codex".into(),
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
+                home_path: Some(explicit_home.to_string_lossy().into_owned()),
+                ..CodexInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        };
+        assert_eq!(
+            resolve_codex_auth_file_path(&spec_explicit, &env).unwrap(),
+            explicit_home.join("auth.json")
+        );
     }
 }
 
@@ -375,11 +406,13 @@ mod subagents_tests {
                     id: "srv-http".into(),
                     name: "linear".into(),
                     enabled: true,
-                    transport: HydratedExternalMcpTransport::StreamableHttp {
-                        url: "https://mcp.linear.app/mcp".into(),
-                        headers: vec![("X-Api-Key".into(), "hdr-secret-999".into())],
-                        bearer_token: Some("bearer-secret-123".into()),
-                    },
+                    transport: HydratedExternalMcpTransport::StreamableHttp(
+                        pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                            url: "https://mcp.linear.app/mcp".into(),
+                            headers: vec![("X-Api-Key".into(), "hdr-secret-999".into())],
+                            bearer_token: Some("bearer-secret-123".into()),
+                        },
+                    ),
                     secret_values: vec!["bearer-secret-123".into(), "hdr-secret-999".into()],
                 },
                 ResolvedExternalMcpServer {
@@ -646,5 +679,35 @@ mod events {
         .expect("token usage should parse");
         assert_eq!(usage.used_tokens, 10_500);
         assert_eq!(usage.max_tokens, Some(200_000));
+    }
+
+    /// Verifies `CodexRpcClient` (via `run_list_catalog`) spawns with secrets so stderr errors
+    /// redact `launch.runtime.secret_values` into `[REDACTED]`.
+    #[tokio::test]
+    async fn codex_ephemeral_catalog_redacts_secrets_in_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = "codex-ephemeral-secret-42";
+        let script_path = dir.path().join("fake-codex-crash.js");
+        std::fs::write(
+            &script_path,
+            format!(
+                "process.stderr.write('fatal auth Bearer {secret}\\n', () => process.exit(1));\n"
+            ),
+        )
+        .unwrap();
+
+        let mut launch = pamu_provider_api::ResolvedProviderLaunch::new("codex");
+        launch.spec.executable_path = Some(script_path);
+        launch.runtime.secret_values = vec![secret.into()];
+
+        let err = crate::catalog::run_list_catalog(dir.path().to_path_buf(), launch)
+            .await
+            .expect_err("crashing codex app-server must fail");
+        let msg = err.to_string();
+        assert!(msg.contains("[REDACTED]"), "expected [REDACTED] in: {msg}");
+        assert!(
+            !msg.contains(secret),
+            "secret leaked in codex catalog error: {msg}"
+        );
     }
 }

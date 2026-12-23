@@ -8,7 +8,8 @@ use tokio::process::Command;
 
 use pamu_adapter_support::auth::inspect_local_api_or_auth_json;
 use pamu_provider_api::{
-    PiInstanceConfig, ProviderAuthStatus, ProviderDriverConfig, ProviderSettings,
+    PiInstanceConfig, ProviderAuthStatus, ProviderConfig, ProviderLaunchSpec,
+    ResolvedProviderLaunch,
 };
 
 /// Reserved flags controlled exclusively by Pamu's RPC lifecycle, extension bridge, or session binding.
@@ -80,19 +81,19 @@ const BOOLEAN_FLAGS: &[&str] = &[
     "--verbose",
 ];
 
-/// Extracts the typed `PiInstanceConfig` block from `settings.driver_config`, if present.
-pub(crate) fn pi_config(settings: &ProviderSettings) -> Option<&PiInstanceConfig> {
-    match settings.driver_config.as_ref() {
-        Some(ProviderDriverConfig::Pi(cfg)) => Some(cfg),
+/// Extracts the typed `PiInstanceConfig` block from `spec.provider_config`, if present.
+pub(crate) fn pi_config(spec: &ProviderLaunchSpec) -> Option<&PiInstanceConfig> {
+    match spec.provider_config.as_ref() {
+        Some(ProviderConfig::Pi(cfg)) => Some(cfg),
         _ => None,
     }
 }
 
-/// Parses and validates optional `launch_args` from `settings`, returning literal argv tokens.
+/// Parses and validates optional `launch_args` from `spec`, returning literal argv tokens.
 pub(crate) fn resolve_settings_launch_args(
-    settings: &ProviderSettings,
+    spec: &ProviderLaunchSpec,
 ) -> Result<Vec<String>, String> {
-    let raw = pi_config(settings)
+    let raw = pi_config(spec)
         .and_then(|cfg| cfg.launch_args.as_deref())
         .unwrap_or("");
     resolve_launch_args(raw)
@@ -166,15 +167,15 @@ pub(crate) fn resolve_launch_args(raw: &str) -> Result<Vec<String>, String> {
 }
 
 /// Injects hydrated instance environment variables into a spawned Pi command.
-pub(crate) fn apply_instance_environment(command: &mut Command, settings: &ProviderSettings) {
-    for (key, value) in &settings.runtime.environment {
+pub(crate) fn apply_instance_environment(command: &mut Command, launch: &ResolvedProviderLaunch) {
+    for (key, value) in &launch.runtime.environment {
         command.env(key, value);
     }
 }
 
 /// Resolves Pi's agent configuration directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`).
-pub(crate) fn resolve_pi_agent_dir(settings: &ProviderSettings) -> Option<PathBuf> {
-    if let Some((_, raw)) = settings
+pub(crate) fn resolve_pi_agent_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+    if let Some((_, raw)) = launch
         .runtime
         .environment
         .iter()
@@ -190,17 +191,13 @@ pub(crate) fn resolve_pi_agent_dir(settings: &ProviderSettings) -> Option<PathBu
     {
         return Some(PathBuf::from(raw));
     }
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(PathBuf::from(home).join(".pi").join("agent"))
+    let home = pamu_platform::paths::user_home_dir()?;
+    Some(home.join(".pi").join("agent"))
 }
 
 /// Inspects Pi authentication readiness from `--api-key` launch args, instance env, `auth.json`, and ambient env.
 pub(crate) fn inspect_local_auth(
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     launch_args: &[String],
 ) -> ProviderAuthStatus {
     let has_cli_api_key = launch_args
@@ -213,10 +210,10 @@ pub(crate) fn inspect_local_auth(
         };
     }
     let mut auth_paths = Vec::new();
-    if let Some(agent_dir) = resolve_pi_agent_dir(settings) {
+    if let Some(agent_dir) = resolve_pi_agent_dir(launch) {
         auth_paths.push(agent_dir.join("auth.json"));
     }
-    inspect_local_api_or_auth_json(&settings.runtime.environment, &auth_paths, true)
+    inspect_local_api_or_auth_json(&launch.runtime.environment, &auth_paths, true)
 }
 
 /// Checks whether `arg` matches any reserved flag directly or via `--flag=value` / `-e=value`.

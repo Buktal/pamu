@@ -8,18 +8,27 @@ import { defineLocaleBundle } from "./bundle";
 const zhErrorCodes = {
   disk_full: "物理磁盘可用空间不足，请释放磁盘空间后重试。",
   corrupt_database:
-    "会话数据库已损坏或无法读取，请重启 Pamu 并查看原生故障提示。",
+    "线程数据库已损坏或无法读取，请重启 Pamu 并查看原生故障提示。",
   data_action_in_progress: "正在退出或执行导出、恢复、重置，请稍后重试。",
   unsafe_snapshot_target: "请选择 Pamu 用户数据目录之外的位置保存快照。",
   snapshot_retention_exceeded:
     "受保护快照超过备份保留上限，无法创建恢复安全点。",
   invalid_backup: "所选数据库快照文件无效、版本不兼容或完整性校验未通过。",
+  backup_file_unreadable: "指定的快照文件不存在或无法读取。",
+  backup_path_not_regular_file: "指定的路径不是有效的快照文件。",
+  backup_file_truncated: "快照文件为空或已截断。",
+  backup_file_too_large: "快照文件超过 2 GiB 恢复上限。",
+  backup_invalid_magic: "快照文件头部校验失败，不是有效的 SQLite 数据库。",
+  backup_sqlite_open_failed: "无法以 SQLite 数据库打开该快照。",
+  backup_incompatible_version: "快照版本与当前数据库基线不一致。",
+  backup_integrity_check_failed: "快照数据库完整性校验失败。",
+  backup_missing_baseline_tables: "快照数据库缺少必需的基础表。",
   provider_instance_invalid:
     "Provider 实例配置无效，请检查可执行文件路径、密钥及预设参数。",
   provider_auth_failed: "Provider 认证失败，请检查 API 密钥或账号登录状态。",
   invalid_path: "目标路径格式无效或无法规范化。",
   unexpected_session:
-    "底层会话标识不匹配或状态异常，请新建会话或重新导入后重试。",
+    "底层原生会话标识不匹配或状态异常，请新建线程或重新导入后重试。",
   database_error: "本地数据库读写失败，请检查磁盘状态或重启 Pamu。",
   io_error: "本地文件读写失败，请检查文件权限或磁盘状态。",
   git_command_failed: "Git 命令执行失败，请查看仓库状态与错误详情后重试。",
@@ -32,8 +41,8 @@ const zhErrorCodes = {
     "无法解密本地凭据库（主密钥缺失或 secrets.enc 已损坏）。请前往「设置 → 数据与存储 → 重置凭据库」安全重置后重新配置凭据。",
   host_open_failed: "系统宿主未能打开目标应用、文件夹或外部编辑器。",
   dialog_failed: "无法打开系统原生文件或目录选择对话框。",
-  subscription_conflict: "当前会话的实时事件流已存在冲突订阅，请刷新后重试。",
-  subscription_state_unavailable: "无法初始化会话实时事件订阅状态，请重试。",
+  subscription_conflict: "当前线程的实时事件流已存在冲突订阅，请刷新后重试。",
+  subscription_state_unavailable: "无法初始化线程实时事件订阅状态，请重试。",
   host_command_failed: "桌面宿主命令执行失败，请查看错误详情或日志。",
   unknown_failure: "发生未预期错误，请保留 Pamu 错误编号以便排查。",
   git_write_lease_busy:
@@ -81,7 +90,7 @@ const zhErrorCodes = {
   checkpoint_conflict_confirmation_required:
     "所选文件包含外部后续修改，需要显式确认覆盖后才能恢复。",
   checkpoint_restore_blocked:
-    "当前会话或执行根目录存在冲突操作，暂时无法执行检查点恢复。",
+    "当前线程或执行根目录存在冲突操作，暂时无法执行检查点恢复。",
   checkpoint_restore_failed:
     "执行检查点恢复时发生错误，系统已尝试回退到恢复前状态。",
   terminal_execution_root_limit_reached:
@@ -104,12 +113,12 @@ const zhErrorCodes = {
   attachment_not_found: "待发送附件不存在或已过期，请重新添加。",
   attachment_cancelled: "已取消附件接入。",
   attachment_invalid: "附件无效或无法读取。",
-  archived_thread_read_only: "已归档会话为只读状态，请先恢复后再发送消息。",
-  archived_thread_cannot_pin: "已归档会话无法置顶。",
+  archived_thread_read_only: "已归档线程为只读状态，请先恢复后再发送消息。",
+  archived_thread_cannot_pin: "已归档线程无法置顶。",
   active_turn_cannot_archive:
-    "会话有正在执行的轮次或待处理交互，请先停止后再归档。",
-  thread_not_found: "会话不存在。",
-  turn_in_progress: "会话已有正在执行的轮次。",
+    "线程有正在执行的轮次或待处理交互，请先停止后再归档。",
+  thread_not_found: "线程不存在。",
+  turn_in_progress: "线程已有正在执行的轮次。",
   turn_not_active: "轮次已经结束或不存在。",
   subagent_not_active: "该子 Agent 已结束或不存在。",
   subagent_cancel_unsupported: "当前 Provider 或该子 Agent 暂不支持单独停止。",
@@ -118,16 +127,16 @@ const zhErrorCodes = {
   request_closed: "交互请求已经关闭或不存在。",
   invalid_reply: "回复与交互请求不匹配。",
   empty_message: "请输入消息。",
-  empty_thread_title: "会话标题不能为空。",
-  thread_title_too_long: "会话标题不能超过 120 个字符。",
+  empty_thread_title: "线程标题不能为空。",
+  thread_title_too_long: "线程标题不能超过 120 个字符。",
   command_conflict: "命令 ID 已用于其他消息。",
   workspace_not_found: "请选择有效的工作区目录。",
-  workspace_has_threads: "该工作区仍有会话，无法直接移除。",
+  workspace_has_threads: "该工作区仍有线程，无法直接移除。",
   workspace_limit_reached: "已登记的工作区数量已达上限。",
   invalid_worktree_directory:
     "受管 Worktree 根目录无效，请选择非磁盘或文件系统根目录的绝对路径。",
   invalid_execution_root: "执行根目录无效或不属于当前工作区。",
-  worktree_root_unavailable: "该会话关联的 Worktree 目录在磁盘上已不可用。",
+  worktree_root_unavailable: "该线程关联的 Worktree 目录在磁盘上已不可用。",
   worktree_not_managed: "目标路径不是当前工作区的受管 Worktree。",
   worktree_invalid_start_ref:
     "所选起点分支或提交无效，请重新选择有效的起点引用。",
@@ -138,7 +147,7 @@ const zhErrorCodes = {
   worktree_branch_already_exists:
     "目标分支名已存在或与现有分支命名空间冲突，请更换分支名。",
   worktree_branch_not_found:
-    "该会话记录的本地分支已不存在，无法从分支重建 Worktree。",
+    "该线程记录的本地分支已不存在，无法从分支重建 Worktree。",
   worktree_branch_in_use: "该本地分支已在其他 Worktree 中检出，无法重复检出。",
   worktree_create_timeout:
     "创建受管 Worktree 超时（超过 120 秒），已自动终止并回滚。",
@@ -155,9 +164,9 @@ const zhErrorCodes = {
     "移除受管 Worktree 失败，请关闭占用该目录的程序后重试。",
   provider_instance_not_found: "找不到指定的 Provider 实例。",
   provider_instance_deleted:
-    "该会话绑定的 Provider 实例已被删除，历史记录仍可只读查看，但无法继续发送消息。",
+    "该线程绑定的 Provider 实例已被删除，历史记录仍可只读查看，但无法继续发送消息。",
   provider_instance_disabled:
-    "该会话绑定的 Provider 实例当前已禁用，请先在设置中启用后再发送消息。",
+    "该线程绑定的 Provider 实例当前已禁用，请先在设置中启用后再发送消息。",
   provider_instance_limit_reached: "Provider 实例数量已达上限（最多 64 个）。",
   unknown_provider: "当前 Provider 未接入。",
   invalid_server_url: "请填写此 Provider 支持的 HTTP 或 HTTPS 服务地址。",
@@ -173,44 +182,46 @@ const zhErrorCodes = {
   diagnostic_bundle_budget_too_small:
     "诊断包体积上限过小，无法写入基础诊断清单，请清理磁盘或调大上限后重试。",
   compaction_unsupported: "当前 Provider 不支持原生上下文压缩。",
-  compaction_empty_thread: "当前会话尚无已完成对话，无需压缩上下文。",
-  compaction_already_queued: "当前会话已有一项排队等待执行的上下文压缩。",
-  compaction_in_progress: "当前会话正在执行上下文压缩，请稍候。",
+  compaction_empty_thread: "当前线程尚无已完成轮次，无需压缩上下文。",
+  compaction_already_queued: "当前线程已有一项排队等待执行的上下文压缩。",
+  compaction_in_progress: "当前线程正在执行上下文压缩，请稍候。",
   compaction_timeout: "上下文压缩执行超时，请稍后重试。",
   compaction_failed: "上下文压缩执行失败，请查看诊断信息后重试。",
-  fork_unsupported: "当前 Provider 不支持分支会话（Fork）。",
+  fork_unsupported: "当前 Provider 不支持线程分叉（Fork）。",
   fork_at_turn_unsupported:
-    "当前 Provider 不支持从历史轮次分支，仅支持从当前最新状态分支。",
+    "当前 Provider 不支持从历史轮次分叉，仅支持从当前最新状态分叉。",
   fork_active_turn_blocked:
-    "源会话存在正在执行的轮次或压缩任务，请等待完成或停止后再分支。",
+    "源线程存在正在执行的轮次或压缩任务，请等待完成或停止后再分叉。",
   fork_source_instance_unavailable:
-    "源会话绑定的 Provider 实例当前不可用或已禁用，无法创建分支会话。",
+    "源线程绑定的 Provider 实例当前不可用或已禁用，无法创建分叉线程。",
   fork_source_binding_missing:
-    "源会话尚未绑定原生会话标识，请先完成至少一轮对话后再分支。",
-  fork_timeout: "创建分支会话超时，请稍后重试。",
-  fork_failed: "创建分支会话失败，请查看诊断信息后重试。",
+    "源线程尚未绑定原生会话标识，请先完成至少一轮执行后再分叉。",
+  fork_timeout: "创建分叉线程超时，请稍后重试。",
+  fork_failed: "创建分叉线程失败，请查看诊断信息后重试。",
   native_session_list_unsupported:
     "当前 Provider 实例不支持扫描或导入外部原生会话。",
   native_session_scan_timeout: "扫描外部原生会话超时，请缩小范围后重试。",
   native_session_external_lock_held:
-    "目标原生会话正在被外部 CLI 进程占用，请先关闭外部会话后再导入。",
+    "目标原生会话正在被外部 CLI 进程占用，请先关闭外部原生会话后再导入。",
   native_session_not_found:
     "找不到指定的外部原生会话文件，可能已被移动或清理。",
   native_session_already_bound:
-    "该外部原生会话已被导入并绑定到现有 Pamu 会话，不能重复导入。",
-  native_session_import_failed: "导入外部原生会话失败，请检查会话文件后重试。",
+    "该外部原生会话已被导入并绑定到现有 Pamu 线程，不能重复导入。",
+  native_session_import_failed:
+    "导入外部原生会话失败，请检查原生会话文件后重试。",
   provider_switch_active_turn_blocked:
-    "当前会话存在正在执行的轮次或压缩任务，请先停止后再切换 Provider 实例。",
+    "当前线程存在正在执行的轮次或压缩任务，请先停止后再切换 Provider 实例。",
   provider_switch_target_unavailable:
     "目标 Provider 实例不存在、已禁用或当前不可用。",
-  provider_switch_failed: "切换 Provider 实例失败，原有会话绑定保持不变。",
+  provider_switch_failed: "切换 Provider 实例失败，原有原生会话绑定保持不变。",
   context_handoff_not_found: "找不到对应的跨 Provider 上下文交接记录。",
   session_operation_not_ready: "该原生会话进阶操作尚未启用，将在后续版本接入。",
   marketplace_registry_unavailable:
     "无法连接官方 ACP 目录，当前已回退离线缓存或仅展示内置智能体。",
   marketplace_registry_invalid:
     "官方 ACP 目录数据校验未通过，已保留上次合法离线缓存。",
-  marketplace_agent_not_found: "智能体市场中未找到目标条目。",
+  marketplace_agent_not_found:
+    "在设置 → Providers（智能体市场）中未找到目标条目。",
   acp_auth_method_unsupported:
     "当前 ACP 实例不支持所选认证方式，请刷新状态后重试。",
   external_mcp_limit_reached:
@@ -237,7 +248,7 @@ const zhErrorCodes = {
 const enErrorCodes = {
   disk_full: "Physical disk space is exhausted. Free up disk space and retry.",
   corrupt_database:
-    "The session database is corrupted or unreadable. Restart Pamu to view native failure actions.",
+    "The thread database is corrupted or unreadable. Restart Pamu to view native failure actions.",
   data_action_in_progress:
     "Pamu is exiting or exporting, restoring, or resetting data. Try again shortly.",
   unsafe_snapshot_target:
@@ -248,7 +259,7 @@ const enErrorCodes = {
     "Provider authentication failed. Check your API key or account sign-in status.",
   invalid_path: "The target path is invalid or cannot be normalized.",
   unexpected_session:
-    "The underlying session state or identifier did not match expectations. Start a new session or re-import and try again.",
+    "The underlying native session state or identifier did not match expectations. Start a new thread or re-import and try again.",
   database_error:
     "Local database read/write failed. Check disk health or restart Pamu.",
   io_error: "Local file I/O failed. Check file permissions or disk health.",
@@ -268,9 +279,9 @@ const enErrorCodes = {
     "The desktop host could not open the target application, folder, or external editor.",
   dialog_failed: "Could not open the native system file or folder dialog.",
   subscription_conflict:
-    "A conflicting live event subscription is already active for this session. Refresh and retry.",
+    "A conflicting live event subscription is already active for this thread. Refresh and retry.",
   subscription_state_unavailable:
-    "Could not initialize live session subscription state. Please try again.",
+    "Could not initialize live thread subscription state. Please try again.",
   host_command_failed:
     "Desktop host command failed. Inspect error details or logs.",
   unknown_failure:
@@ -279,6 +290,22 @@ const enErrorCodes = {
     "Protected snapshots exceed the backup retention limit. A pre-restore safety snapshot cannot be created.",
   invalid_backup:
     "The selected database snapshot is invalid, incompatible, or failed integrity verification.",
+  backup_file_unreadable:
+    "The selected snapshot file does not exist or cannot be read.",
+  backup_path_not_regular_file:
+    "The selected path is not a regular snapshot file.",
+  backup_file_truncated: "The snapshot file is empty or truncated.",
+  backup_file_too_large: "The snapshot file exceeds the 2 GiB restore limit.",
+  backup_invalid_magic:
+    "The snapshot file failed header verification and is not a valid SQLite database.",
+  backup_sqlite_open_failed:
+    "Could not open the selected snapshot as a SQLite database.",
+  backup_incompatible_version:
+    "The snapshot schema version does not match the current database baseline.",
+  backup_integrity_check_failed:
+    "The snapshot database failed SQLite integrity verification.",
+  backup_missing_baseline_tables:
+    "The snapshot database is missing required baseline tables.",
   git_write_lease_busy:
     "An active agent write turn is running in this workspace. Wait for it to finish or stop it before running Git write operations.",
   git_unavailable: "No usable local git CLI was detected on this machine.",
@@ -363,12 +390,12 @@ const enErrorCodes = {
   attachment_cancelled: "Attachment staging was cancelled.",
   attachment_invalid: "The attachment is invalid or could not be read.",
   archived_thread_read_only:
-    "Archived sessions are read-only. Restore the session before sending messages.",
-  archived_thread_cannot_pin: "Archived sessions cannot be pinned.",
+    "Archived threads are read-only. Restore the thread before sending messages.",
+  archived_thread_cannot_pin: "Archived threads cannot be pinned.",
   active_turn_cannot_archive:
-    "This session has an active turn or pending interaction. Stop it before archiving.",
-  thread_not_found: "Session not found.",
-  turn_in_progress: "This session already has a turn in progress.",
+    "This thread has an active turn or pending interaction. Stop it before archiving.",
+  thread_not_found: "Thread not found.",
+  turn_in_progress: "This thread already has a turn in progress.",
   turn_not_active: "This turn has already ended or does not exist.",
   subagent_not_active: "This subagent is no longer active or does not exist.",
   subagent_cancel_unsupported:
@@ -380,12 +407,12 @@ const enErrorCodes = {
     "This interaction request is already closed or no longer exists.",
   invalid_reply: "The reply does not match the pending interaction request.",
   empty_message: "Please enter a message.",
-  empty_thread_title: "Session title cannot be empty.",
-  thread_title_too_long: "Session title cannot exceed 120 characters.",
+  empty_thread_title: "Thread title cannot be empty.",
+  thread_title_too_long: "Thread title cannot exceed 120 characters.",
   command_conflict: "This command ID was already used for another message.",
   workspace_not_found: "Please choose a valid workspace directory.",
   workspace_has_threads:
-    "This workspace still has sessions and cannot be removed directly.",
+    "This workspace still has threads and cannot be removed directly.",
   workspace_limit_reached:
     "The maximum number of registered workspaces has been reached.",
   invalid_worktree_directory:
@@ -427,9 +454,9 @@ const enErrorCodes = {
   provider_instance_not_found:
     "The specified Provider instance could not be found.",
   provider_instance_deleted:
-    "The Provider instance bound to this session was deleted. History remains read-only, but new messages cannot be sent.",
+    "The Provider instance bound to this thread was deleted. History remains read-only, but new messages cannot be sent.",
   provider_instance_disabled:
-    "The Provider instance bound to this session is disabled. Enable it in Settings before sending messages.",
+    "The Provider instance bound to this thread is disabled. Enable it in Settings before sending messages.",
   provider_instance_limit_reached:
     "The maximum limit of 64 Provider instances has been reached.",
   unknown_provider: "This Provider is not supported.",
@@ -451,44 +478,43 @@ const enErrorCodes = {
     "The diagnostic bundle size budget is too small to hold the base manifest. Free disk space or raise the limit and try again.",
   compaction_unsupported:
     "This Provider does not support native context compaction.",
-  compaction_empty_thread:
-    "This session has no completed turns to compact yet.",
+  compaction_empty_thread: "This thread has no completed turns to compact yet.",
   compaction_already_queued:
-    "A context compaction is already queued for this session.",
+    "A context compaction is already queued for this thread.",
   compaction_in_progress:
-    "Context compaction is already in progress for this session.",
+    "Context compaction is already in progress for this thread.",
   compaction_timeout: "Context compaction timed out. Please try again later.",
   compaction_failed:
     "Context compaction failed. Inspect the diagnostics and retry.",
-  fork_unsupported: "This Provider does not support forking sessions.",
+  fork_unsupported: "This Provider does not support forking threads.",
   fork_at_turn_unsupported:
     "This Provider only supports forking from the latest state, not from an earlier turn.",
   fork_active_turn_blocked:
-    "Wait for active turns or compactions on the source session to finish before forking.",
+    "Wait for active turns or compactions on the source thread to finish before forking.",
   fork_source_instance_unavailable:
-    "The Provider instance bound to the source session is disabled or unavailable.",
+    "The Provider instance bound to the source thread is disabled or unavailable.",
   fork_source_binding_missing:
-    "The source session has no native session binding yet. Complete at least one turn before forking.",
+    "The source thread has no native session binding yet. Complete at least one turn before forking.",
   fork_timeout: "Forking the native session timed out. Please try again.",
-  fork_failed: "Failed to fork the session. Inspect the details and retry.",
+  fork_failed: "Failed to fork the thread. Inspect the details and retry.",
   native_session_list_unsupported:
     "This Provider instance does not support scanning or importing external native sessions.",
   native_session_scan_timeout:
     "Scanning external native sessions timed out. Narrow the workspace filter and retry.",
   native_session_external_lock_held:
-    "This native session is currently open in an external CLI process. Close the external session before importing.",
+    "This native session is currently open in an external CLI process. Close the external native session before importing.",
   native_session_not_found:
     "The requested external native session could not be found on disk.",
   native_session_already_bound:
     "This external native session is already bound to an existing Pamu thread.",
   native_session_import_failed:
-    "Failed to import the external native session. Inspect the session file and retry.",
+    "Failed to import the external native session. Inspect the native session file and retry.",
   provider_switch_active_turn_blocked:
     "Wait for active turns or compactions to finish before switching the Provider instance.",
   provider_switch_target_unavailable:
     "The target Provider instance does not exist, is disabled, or is currently unavailable.",
   provider_switch_failed:
-    "Switching the Provider instance failed; the previous session binding remains unchanged.",
+    "Switching the Provider instance failed; the previous native session binding remains unchanged.",
   context_handoff_not_found:
     "The requested cross-Provider context handoff record was not found.",
   session_operation_not_ready:
@@ -498,7 +524,7 @@ const enErrorCodes = {
   marketplace_registry_invalid:
     "The official ACP Registry payload failed validation; the last valid offline cache has been kept.",
   marketplace_agent_not_found:
-    "The requested agent was not found in the Agent Marketplace.",
+    "The requested agent was not found in Settings → Providers (Agent Marketplace).",
   acp_auth_method_unsupported:
     "This ACP instance does not support the requested authentication method.",
   external_mcp_limit_reached:
@@ -529,14 +555,14 @@ export const errorsLocale = defineLocaleBundle({
       title: "操作未能完成",
       notificationsRegion: "通知",
       dismiss: "关闭提示",
-      exportThreadFailed: "导出会话失败，请检查目标目录写入权限后重试。",
+      exportThreadFailed: "导出线程失败，请检查目标目录写入权限后重试。",
       sendTurnFailed: "发送消息失败，草稿已保留，请重试。",
       respondInteractionFailed: "提交交互响应失败，请重试。",
       interruptTurnFailed: "停止当前轮次失败，请重试。",
       cancelSubagentFailed: "停止子 Agent 失败，请重试。",
       loadSettingsFailed: "无法读取桌面设置，当前使用默认配置。",
       saveSettingsFailed: "无法保存设置更改，请检查用户数据目录权限后重试。",
-      loadDraftFailed: "无法从本地数据库加载该会话的未发送草稿。",
+      loadDraftFailed: "无法从本地数据库加载该线程的未发送草稿。",
       saveDraftFailed: "无法将未发送草稿保存到本地数据库。",
       openLogDirFailed: "无法打开本地日志目录。",
       revealPathFailed: "无法在系统文件管理器中打开目标路径。",
@@ -549,17 +575,18 @@ export const errorsLocale = defineLocaleBundle({
       registerWorkspaceFailed: "无法登记所选工作区目录，请确认该目录可访问。",
       relocateWorkspaceFailed: "无法重新定位该工作区，请确认目标目录有效。",
       removeWorkspaceFailed: "无法移除工作区。",
-      createThreadFailed: "无法创建会话，请检查工作区与 Provider 配置。",
-      forkThreadFailed: "分叉会话失败，请检查工作区与 Provider 状态后重试。",
-      renameThreadFailed: "重命名会话失败，请重试。",
-      pinThreadFailed: "更新会话置顶状态失败，请重试。",
-      archiveThreadFailed: "归档会话失败，请先停止在途任务后重试。",
-      restoreThreadFailed: "恢复会话失败，请重试。",
+      createThreadFailed: "无法创建线程，请检查工作区与 Provider 配置。",
+      forkThreadFailed: "分叉线程失败，请检查工作区与 Provider 状态后重试。",
+      renameThreadFailed: "重命名线程失败，请重试。",
+      pinThreadFailed: "更新线程置顶状态失败，请重试。",
+      archiveThreadFailed: "归档线程失败，请先停止在途轮次后重试。",
+      restoreThreadFailed: "恢复线程失败，请重试。",
       previewDeleteFailed: "无法获取删除影响信息，请重试。",
-      deleteThreadFailed: "删除会话失败，请重试。",
+      deleteThreadFailed: "删除线程失败，请重试。",
       openDocsFailed: "无法在系统浏览器中打开官方文档。",
       openExternalEditorFailed:
         "无法启动外部编辑器，请在设置中检查编辑器路径配置。",
+      streamSyncStalled: "事件流同步滞后，未能追平最新状态，请重试。",
       withErrorId: "{{message}}\nPamu 错误编号：{{errorId}}",
       codes: zhErrorCodes,
     },
@@ -570,7 +597,7 @@ export const errorsLocale = defineLocaleBundle({
       notificationsRegion: "Notifications",
       dismiss: "Dismiss",
       exportThreadFailed:
-        "Could not export this session. Check write permissions and try again.",
+        "Could not export this thread. Check write permissions and try again.",
       sendTurnFailed:
         "Could not send the message. Your draft has been kept so you can retry.",
       respondInteractionFailed:
@@ -582,7 +609,7 @@ export const errorsLocale = defineLocaleBundle({
       saveSettingsFailed:
         "Could not save settings; check permissions on your data directory.",
       loadDraftFailed:
-        "Could not load the saved draft for this session from the local database.",
+        "Could not load the saved draft for this thread from the local database.",
       saveDraftFailed: "Could not save your draft to the local database.",
       openLogDirFailed: "Could not open the local log directory.",
       revealPathFailed:
@@ -603,18 +630,20 @@ export const errorsLocale = defineLocaleBundle({
         "Could not create a thread; check the workspace and provider settings.",
       forkThreadFailed:
         "Could not fork this thread. Check workspace and provider status and try again.",
-      renameThreadFailed: "Could not rename this session. Please try again.",
+      renameThreadFailed: "Could not rename this thread. Please try again.",
       pinThreadFailed: "Could not update pin state. Please try again.",
       archiveThreadFailed:
-        "Could not archive this session. Stop any active turn and try again.",
-      restoreThreadFailed: "Could not restore this session. Please try again.",
+        "Could not archive this thread. Stop any active turn and try again.",
+      restoreThreadFailed: "Could not restore this thread. Please try again.",
       previewDeleteFailed:
         "Could not inspect deletion impact. Please try again.",
-      deleteThreadFailed: "Could not delete this session. Please try again.",
+      deleteThreadFailed: "Could not delete this thread. Please try again.",
       openDocsFailed:
         "Could not open the official documentation link in your browser.",
       openExternalEditorFailed:
         "Could not launch the external editor; check the editor path in Settings.",
+      streamSyncStalled:
+        "Stream synchronization stalled behind newer events. Please retry.",
       withErrorId: "{{message}}\nPamu Error ID: {{errorId}}",
       codes: enErrorCodes,
     },

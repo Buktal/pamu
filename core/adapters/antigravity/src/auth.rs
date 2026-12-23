@@ -9,23 +9,22 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::{
-    process::{self, ManagedChild},
-    stdio::read_bounded_line,
-};
+use pamu_adapter_support::stdio::SkippingLineReader;
+use pamu_platform::process::{self, ManagedChild};
+pub use pamu_provider_api::AntigravityAuthEvent;
 use pamu_provider_api::{
-    AntigravityAuthMethod, ProviderAuthStatus, ProviderDriverConfig, ProviderSettings,
+    AntigravityAuthMethod, ProviderAuthStatus, ProviderConfig, ResolvedProviderLaunch,
     redaction::redact_secrets_with_values,
 };
 use serde_json::Value;
 use tokio::{
-    io::BufReader,
     sync::{mpsc, oneshot},
     time::{Instant, sleep_until, timeout},
 };
 
 const MAX_OAUTH_CREDENTIAL_BYTES: u64 = 256 * 1024;
 const MAX_LOGIN_LINE_BYTES: usize = 64 * 1024;
+const LOGIN_OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 use crate::{
     discovery::locate_agy,
@@ -39,8 +38,8 @@ use crate::{
 
 /// Checks whether a Vertex AI Application Default Credentials file is configured and present.
 /// An explicit instance `GOOGLE_APPLICATION_CREDENTIALS` entry disables falling back to host ADC paths.
-fn has_agent_platform_adc_credentials(settings: &ProviderSettings) -> bool {
-    if let Some((_, raw_path)) = settings
+fn has_agent_platform_adc_credentials(launch: &ResolvedProviderLaunch) -> bool {
+    if let Some((_, raw_path)) = launch
         .runtime
         .environment
         .iter()
@@ -71,15 +70,12 @@ fn has_agent_platform_adc_credentials(settings: &ProviderSettings) -> bool {
     {
         return true;
     }
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .is_some_and(|home| {
-            PathBuf::from(home)
-                .join(".config")
-                .join("gcloud")
-                .join("application_default_credentials.json")
-                .is_file()
-        })
+    pamu_platform::paths::user_home_dir().is_some_and(|home| {
+        home.join(".config")
+            .join("gcloud")
+            .join("application_default_credentials.json")
+            .is_file()
+    })
 }
 
 /// Default timeout budgets for in-app Antigravity OAuth login flows.
@@ -100,38 +96,13 @@ impl Default for AntigravityLoginTimeouts {
     }
 }
 
-/// Live lifecycle events emitted during an in-app Antigravity OAuth login session.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AntigravityAuthEvent {
-    Started {
-        instance_id: String,
-    },
-    AuthUrl {
-        instance_id: String,
-        url: String,
-    },
-    Hint {
-        instance_id: String,
-        code: String,
-        message: String,
-    },
-    Completed {
-        instance_id: String,
-        auth: ProviderAuthStatus,
-    },
-    Cancelled {
-        instance_id: String,
-    },
-    Failed {
-        instance_id: String,
-        reason: String,
-    },
-}
-
 /// Inspects pre-session authentication readiness for an Antigravity instance without spawning `agy`.
-pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> ProviderAuthStatus {
-    let (auth_method, gcp_project, gcp_location) = match &settings.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => (
+pub fn inspect_auth_status(
+    launch: &ResolvedProviderLaunch,
+    profile_dir: &Path,
+) -> ProviderAuthStatus {
+    let (auth_method, gcp_project, gcp_location) = match &launch.spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => (
             cfg.auth_method,
             cfg.gcp_project
                 .as_deref()
@@ -144,7 +115,7 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
         ),
         _ => (AntigravityAuthMethod::OauthPersonal, None, None),
     };
-    let api_key = settings
+    let api_key = launch
         .runtime
         .api_key
         .as_deref()
@@ -168,7 +139,7 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
                     account: None,
                 }
             } else if let (Some(project), Some(location)) = (gcp_project, gcp_location) {
-                if has_agent_platform_adc_credentials(settings) {
+                if has_agent_platform_adc_credentials(launch) {
                     ProviderAuthStatus::Authenticated {
                         label: Some("Vertex AI / Agent Platform".into()),
                         account: Some(format!("{project} ({location})")),
@@ -205,7 +176,7 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
                 label: Some("Google Account".into()),
                 account: email,
             },
-            None if settings.runtime.data_dir.is_some() => ProviderAuthStatus::Unauthenticated {
+            None if launch.runtime.data_dir.is_some() => ProviderAuthStatus::Unauthenticated {
                 detail: Some("请先登录 Google 账号".into()),
             },
             None => ProviderAuthStatus::Unknown { detail: None },
@@ -218,7 +189,7 @@ fn read_profile_oauth_account(profile_dir: &Path) -> Option<Option<String>> {
     for filename in ANTIGRAVITY_OAUTH_CREDENTIAL_FILES {
         let path = profile_dir.join(filename);
         let Ok(bytes) =
-            pamu_provider_api::util::read_bounded_regular_file(&path, MAX_OAUTH_CREDENTIAL_BYTES)
+            pamu_platform::fs_atomic::read_bounded_regular_file(&path, MAX_OAUTH_CREDENTIAL_BYTES)
         else {
             continue;
         };
@@ -297,16 +268,16 @@ impl AntigravityAuthController {
     /// Starts an interactive OAuth login subprocess for one Antigravity instance and streams lifecycle events.
     pub fn start_login(
         &self,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
         timeouts: AntigravityLoginTimeouts,
     ) -> Result<mpsc::Receiver<AntigravityAuthEvent>, String> {
-        let method = configured_auth_method(&settings);
+        let method = configured_auth_method(&launch.spec);
         match method {
             AntigravityAuthMethod::OauthPersonal => {}
             AntigravityAuthMethod::OauthBusiness => {
                 let has_gcp = matches!(
-                    &settings.driver_config,
-                    Some(ProviderDriverConfig::Antigravity(cfg))
+                    &launch.spec.provider_config,
+                    Some(ProviderConfig::Antigravity(cfg))
                         if cfg.gcp_project.as_deref().is_some_and(|s| !s.trim().is_empty())
                         && cfg.gcp_location.as_deref().is_some_and(|s| !s.trim().is_empty())
                 );
@@ -319,19 +290,18 @@ impl AntigravityAuthController {
             }
         }
 
-        let instance_id = settings.effective_instance_id().to_string();
-        let executable = locate_agy(&settings)?;
-        if let Some(data_dir) = settings.runtime.data_dir.as_deref() {
+        let instance_id = launch.effective_instance_id().to_string();
+        let executable = locate_agy(&launch.spec)?;
+        if let Some(data_dir) = launch.runtime.data_dir.as_deref() {
             sweep_stale_run_temp_dirs(data_dir);
         }
-        let profile_dir = prepare_profile_dir(&settings)?;
+        let profile_dir = prepare_profile_dir(&launch)?;
         let temp_guard = RunTempGuard::create(
-            settings.runtime.data_dir.as_deref(),
+            launch.runtime.data_dir.as_deref(),
             &format!("login-{instance_id}"),
         )?;
 
-        let (env_remove, env_set) =
-            build_antigravity_env(&settings, &profile_dir, temp_guard.path());
+        let (env_remove, env_set) = build_antigravity_env(&launch, &profile_dir, temp_guard.path());
         let mut command = process::cli_command(&executable)?;
         command
             .arg("acp")
@@ -373,7 +343,7 @@ impl AntigravityAuthController {
             let _guard = temp_guard;
             run_login_task(
                 instance_id.clone(),
-                settings,
+                launch,
                 profile_dir,
                 child,
                 cancel_rx,
@@ -413,15 +383,15 @@ impl AntigravityAuthController {
 
     /// Logs out an Antigravity instance by cancelling any active login, deleting OAuth credentials
     /// inside its isolated profile directory, invalidating cached models, and returning updated auth status.
-    pub fn logout(&self, settings: &ProviderSettings) -> Result<ProviderAuthStatus, String> {
-        let instance_id = settings.effective_instance_id();
+    pub fn logout(&self, launch: &ResolvedProviderLaunch) -> Result<ProviderAuthStatus, String> {
+        let instance_id = launch.effective_instance_id();
         self.cancel_login(instance_id);
-        let profile_dir = resolve_profile_dir(settings);
+        let profile_dir = resolve_profile_dir(launch);
         if profile_dir.is_dir() {
             let _ = clear_oauth_credentials(&profile_dir);
             invalidate_model_catalog_cache(&profile_dir);
         }
-        Ok(inspect_auth_status(settings, &profile_dir))
+        Ok(inspect_auth_status(launch, &profile_dir))
     }
 }
 
@@ -432,7 +402,8 @@ enum LoginProcessOutcome {
     TimedOut,
 }
 
-/// Spawns a bounded line-forwarding reader task for a login subprocess stdio pipe.
+/// Spawns a bounded line-forwarding reader task for a login subprocess stdio pipe,
+/// skipping oversized lines (>64 KiB) without stopping pipe drainage.
 fn spawn_login_output_forwarder<R>(pipe: Option<R>, tx: &mpsc::Sender<String>)
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -442,8 +413,8 @@ where
     };
     let sender = tx.clone();
     tokio::spawn(async move {
-        let mut reader = BufReader::new(stream);
-        while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_LOGIN_LINE_BYTES).await {
+        let mut reader = SkippingLineReader::new(stream, MAX_LOGIN_LINE_BYTES);
+        while let Ok(Some(line)) = reader.next_line().await {
             if sender.send(line).await.is_err() {
                 break;
             }
@@ -451,10 +422,39 @@ where
     });
 }
 
+/// Processes one stdout/stderr line from `agy acp --login`, emitting validated OAuth URLs or recording
+/// the latest redacted diagnostic line.
+async fn process_login_output_line(
+    line: &str,
+    instance_id: &str,
+    secret_values: &[String],
+    emitted_url: &mut bool,
+    startup_deadline: &mut Option<Instant>,
+    last_error_line: &mut Option<String>,
+    events: &mpsc::Sender<AntigravityAuthEvent>,
+) {
+    if !*emitted_url && let Some(url) = extract_and_validate_oauth_url(line) {
+        *emitted_url = true;
+        *startup_deadline = None;
+        let _ = events
+            .send(AntigravityAuthEvent::AuthUrl {
+                instance_id: instance_id.to_string(),
+                url,
+            })
+            .await;
+        return;
+    }
+    let trimmed = line.trim();
+    if !trimmed.is_empty() {
+        let scrubbed = redact_secrets_with_values(trimmed, secret_values);
+        *last_error_line = Some(scrubbed.chars().take(200).collect());
+    }
+}
+
 /// Emits the final `AntigravityAuthEvent` and cleans up the child tree if cancelled or timed out.
 async fn finalize_login_outcome(
     instance_id: String,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
     profile_dir: &std::path::Path,
     child: &mut ManagedChild,
     outcome: LoginProcessOutcome,
@@ -478,7 +478,7 @@ async fn finalize_login_outcome(
                 .await;
         }
         LoginProcessOutcome::Exited(Ok(status)) if status.success() => {
-            let auth = inspect_auth_status(settings, profile_dir);
+            let auth = inspect_auth_status(launch, profile_dir);
             let _ = events
                 .send(AntigravityAuthEvent::Completed { instance_id, auth })
                 .await;
@@ -509,7 +509,7 @@ async fn finalize_login_outcome(
 /// startup/connectivity hints, enforcing timeout/cancel tree termination, and checking final auth status.
 pub(crate) async fn run_login_task(
     instance_id: String,
-    settings: ProviderSettings,
+    launch: ResolvedProviderLaunch,
     profile_dir: std::path::PathBuf,
     mut child: ManagedChild,
     mut cancel_rx: oneshot::Receiver<()>,
@@ -571,30 +571,18 @@ pub(crate) async fn run_login_task(
             // Guard against busy-spinning once both stdout and stderr pipes close before process exit.
             maybe_line = line_rx.recv(), if lines_open => {
                 match maybe_line {
-                    Some(line) if !emitted_url => {
-                        if let Some(url) = extract_and_validate_oauth_url(&line) {
-                            emitted_url = true;
-                            startup_deadline = None;
-                            let _ = events.send(AntigravityAuthEvent::AuthUrl {
-                                instance_id: instance_id.clone(),
-                                url,
-                            }).await;
-                        } else if !line.trim().is_empty() {
-                            let scrubbed = redact_secrets_with_values(
-                                line.trim(),
-                                &settings.runtime.secret_values,
-                            );
-                            last_error_line = Some(scrubbed.chars().take(200).collect());
-                        }
+                    Some(line) => {
+                        process_login_output_line(
+                            &line,
+                            &instance_id,
+                            &launch.runtime.secret_values,
+                            &mut emitted_url,
+                            &mut startup_deadline,
+                            &mut last_error_line,
+                            &events,
+                        )
+                        .await;
                     }
-                    Some(line) if !line.trim().is_empty() => {
-                        let scrubbed = redact_secrets_with_values(
-                            line.trim(),
-                            &settings.runtime.secret_values,
-                        );
-                        last_error_line = Some(scrubbed.chars().take(200).collect());
-                    }
-                    Some(_) => {}
                     None => lines_open = false,
                 }
             }
@@ -603,9 +591,29 @@ pub(crate) async fn run_login_task(
     };
 
     drop(wait_fut);
+    // Drain any output lines buffered in the stdout/stderr pipes after process exit so short-lived
+    // failures never lose their final diagnostic line to `select!` branch scheduling.
+    if matches!(outcome, LoginProcessOutcome::Exited(_)) && lines_open {
+        let _ = timeout(LOGIN_OUTPUT_DRAIN_TIMEOUT, async {
+            while let Some(line) = line_rx.recv().await {
+                process_login_output_line(
+                    &line,
+                    &instance_id,
+                    &launch.runtime.secret_values,
+                    &mut emitted_url,
+                    &mut startup_deadline,
+                    &mut last_error_line,
+                    &events,
+                )
+                .await;
+            }
+        })
+        .await;
+    }
+
     finalize_login_outcome(
         instance_id,
-        &settings,
+        &launch,
         &profile_dir,
         &mut child,
         outcome,

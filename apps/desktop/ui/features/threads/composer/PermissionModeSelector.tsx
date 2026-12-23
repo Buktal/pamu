@@ -6,7 +6,14 @@
 
 import type { PermissionMode } from "@pamu/contracts";
 import { cn } from "cn";
-import { ChevronDown, Eye, Hand, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  ChevronDown,
+  Eye,
+  Hand,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
@@ -32,7 +39,8 @@ import {
 } from "./permissionModes";
 
 export interface PermissionModeSelectorProps {
-  value: PermissionMode;
+  value: PermissionMode | null;
+  placeholderLabel?: string;
   disabled?: boolean;
   unsupportedModes?: readonly PermissionMode[];
   shortcutEnabled?: boolean;
@@ -64,6 +72,7 @@ function PermissionModeIcon({
 // Renders the composer permission selector popover (1+3 layout) and its Full Access confirmation modal.
 export function PermissionModeSelector({
   value,
+  placeholderLabel,
   disabled = false,
   unsupportedModes = [],
   shortcutEnabled = true,
@@ -74,7 +83,10 @@ export function PermissionModeSelector({
   const { t } = useTranslation();
   const [confirmFullAccessOpen, setConfirmFullAccessOpen] = useState(false);
 
-  const activeSpec = getPermissionModeSpec(value);
+  const activeSpec = value !== null ? getPermissionModeSpec(value) : null;
+  const triggerLabel = activeSpec
+    ? t(activeSpec.titleKey)
+    : (placeholderLabel ?? t("permission.selectorLabel"));
   const unsupportedSet = new Set(unsupportedModes);
 
   // Intercepts transitions into full_access so explicit risk confirmation is always required.
@@ -101,7 +113,7 @@ export function PermissionModeSelector({
     "cycle-permission-mode",
     () => {
       if (confirmFullAccessOpen) return false;
-      let candidate = getNextPermissionMode(value);
+      let candidate = getNextPermissionMode(value ?? "read_only");
       for (let step = 0; step < 4; step += 1) {
         if (!unsupportedModes.includes(candidate)) {
           requestModeChange(candidate);
@@ -155,21 +167,27 @@ export function PermissionModeSelector({
               type="button"
               disabled={disabled}
               data-testid="permission-mode-trigger"
-              data-permission-mode={value}
+              data-permission-mode={value ?? ""}
               data-composer-collapse-priority="0"
-              aria-label={`${t("permission.selectorLabel")}: ${t(activeSpec.titleKey)}`}
-              title={t(activeSpec.titleKey)}
+              aria-label={`${t("permission.selectorLabel")}: ${triggerLabel}`}
+              title={triggerLabel}
               className={cn(
                 "group/perm inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-base font-normal transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
-                activeSpec.triggerClassName,
+                activeSpec
+                  ? activeSpec.triggerClassName
+                  : "text-muted-foreground hover:text-foreground",
               )}
             />
           }
         >
-          <PermissionModeIcon mode={value} className="size-4 shrink-0" />
+          {value !== null ? (
+            <PermissionModeIcon mode={value} className="size-4 shrink-0" />
+          ) : (
+            <SlidersHorizontal className="size-4 shrink-0" />
+          )}
           <RollingTriggerLabel
-            labelKey={value}
-            label={t(activeSpec.titleKey)}
+            labelKey={value ?? "unset"}
+            label={triggerLabel}
             className="whitespace-nowrap group-data-[composer-compact=true]/perm:hidden"
           />
           <ChevronDown className="size-3.5 shrink-0 group-data-[composer-compact=true]/perm:hidden" />
@@ -183,7 +201,7 @@ export function PermissionModeSelector({
           className="w-64 rounded-lg p-1"
         >
           <DropdownMenuRadioGroup
-            value={value}
+            value={value ?? ""}
             onValueChange={(nextValue) => {
               if (
                 nextValue === "read_only" ||

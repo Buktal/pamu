@@ -32,22 +32,16 @@ use super::{
     pty_session::{SessionHandle, SessionSpawnSpec},
     shell::{normalize_terminal_shell_input, resolve_terminal_shell},
 };
-use crate::model::ActiveTerminalSummary;
-
-/// Read-only exit summary provider exposing currently running terminal sessions to `AgentRuntime`.
-pub(crate) trait TerminalExitSummaryProvider: Send + Sync {
-    /// Returns all currently running terminal sessions requiring exit confirmation.
-    fn active_terminals(&self) -> Vec<ActiveTerminalSummary>;
-}
+use crate::model::{ActiveTerminalSummary, ExitBlockerSource, RuntimeExitSummary};
 
 /// Weak adapter bridging `TerminalManager` into `AgentRuntime` without forming an ownership cycle.
 struct WeakTerminalExitProvider(std::sync::Weak<TerminalManagerInner>);
 
-impl TerminalExitSummaryProvider for WeakTerminalExitProvider {
-    /// Snapshots all running terminal sessions sorted deterministically by creation time and id.
-    fn active_terminals(&self) -> Vec<ActiveTerminalSummary> {
+impl ExitBlockerSource for WeakTerminalExitProvider {
+    /// Appends all running terminal sessions sorted deterministically by creation time and id.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
         let Some(inner) = self.0.upgrade() else {
-            return Vec::new();
+            return;
         };
         let mut sessions: Vec<TerminalSessionInfo> = inner
             .sessions
@@ -58,16 +52,15 @@ impl TerminalExitSummaryProvider for WeakTerminalExitProvider {
             .filter(|info| info.status == TerminalStatus::Running)
             .collect();
         sessions.sort_by_key(|info| (info.created_at, info.terminal_id));
-        sessions
-            .into_iter()
-            .map(|info| ActiveTerminalSummary {
+        summary
+            .active_terminals
+            .extend(sessions.into_iter().map(|info| ActiveTerminalSummary {
                 terminal_id: info.terminal_id,
                 workspace_id: info.workspace_id,
                 workspace_name: None,
                 title: info.label,
                 shell: info.shell,
-            })
-            .collect()
+            }));
     }
 }
 
@@ -121,8 +114,8 @@ impl TerminalManager {
         }
     }
 
-    /// Returns a weak exit summary provider exposing running terminal sessions without retaining a cycle.
-    pub(crate) fn weak_exit_summary_provider(&self) -> Arc<dyn TerminalExitSummaryProvider> {
+    /// Returns a weak exit-blocker source exposing running terminal sessions without retaining a cycle.
+    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
         Arc::new(WeakTerminalExitProvider(Arc::downgrade(&self.inner)))
     }
 

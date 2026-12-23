@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use pamu_agent_runtime::{
-    AgentRuntime,
+    CommandFailureCode,
     diagnostics::stage,
     extensions::{
         GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
@@ -17,121 +17,118 @@ use pamu_agent_runtime::{
 use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpServerConfig, UpdateExternalMcpServerInput,
 };
-use tauri::Manager;
+use tauri::State;
 
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
-    host_store::{
-        external_mcp::{
-            clone_user_external_mcp_server, create_user_external_mcp_server,
-            delete_user_external_mcp_server, import_user_external_mcp_server,
-            list_user_external_mcp_servers, update_user_external_mcp_server,
-        },
-        secrets::InstanceSecretStore,
-        settings::SettingsStore,
+    host::DesktopHost,
+    host_store::external_mcp::{
+        ExternalMcpStoreError, clone_user_external_mcp_server, create_user_external_mcp_server,
+        delete_user_external_mcp_server, import_user_external_mcp_server,
+        list_user_external_mcp_servers, update_user_external_mcp_server,
     },
 };
+
+/// Runs a blocking external MCP store mutation on Tokio's blocking pool and maps failures uniformly.
+async fn run_blocking_external_mcp_op<T: Send + 'static>(
+    summary: &'static str,
+    op: impl FnOnce() -> Result<T, ExternalMcpStoreError> + Send + 'static,
+) -> HostResult<T> {
+    let result = tokio::task::spawn_blocking(op).await.map_err(|_| {
+        HostCommandError::host(CommandFailureCode::IoError, stage::STORAGE, summary)
+    })?;
+    result.map_err(|err| {
+        HostCommandError::host_with_message(err.code, stage::STORAGE, summary, err.message)
+    })
+}
 
 /// Lists all persisted secret-free user-level external MCP server definitions.
 #[tauri::command]
 pub fn shell_list_external_mcp_servers(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
 ) -> HostResult<Vec<ExternalMcpServerConfig>> {
-    let settings = main.app_handle().state::<Arc<SettingsStore>>();
-    Ok(list_user_external_mcp_servers(settings.inner()))
+    let services = host.require_services()?;
+    Ok(list_user_external_mcp_servers(&services.settings))
 }
 
 /// Creates a new user-level external MCP server, persisting secrets in `InstanceSecretStore`
 /// with transactional rollback if the 64-server cap or validation fails.
 #[tauri::command]
-pub fn shell_create_external_mcp_server(
-    main: MainWindow,
+pub async fn shell_create_external_mcp_server(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     input: CreateExternalMcpServerInput,
 ) -> HostResult<ExternalMcpServerConfig> {
-    let app = main.app_handle();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
-    create_user_external_mcp_server(settings.inner(), secrets.inner(), input).map_err(|err| {
-        HostCommandError::host_with_message(
-            err.code,
-            stage::STORAGE,
-            "创建外部 MCP 服务失败",
-            err.message,
-        )
+    let services = host.require_services()?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
+    run_blocking_external_mcp_op("创建外部 MCP 服务失败", move || {
+        create_user_external_mcp_server(&settings, &secrets, input)
     })
+    .await
 }
 
 /// Updates an existing user-level external MCP server with 3-state secret patch semantics
 /// and notifies the runtime MCP router immediately when disabled or reconfigured.
 #[tauri::command]
 pub async fn shell_update_external_mcp_server(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     input: UpdateExternalMcpServerInput,
 ) -> HostResult<ExternalMcpServerConfig> {
-    let app = main.app_handle();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
+    let services = host.require_services()?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
     let server_id = input.id.clone();
-    let updated = update_user_external_mcp_server(settings.inner(), secrets.inner(), input)
-        .map_err(|err| {
-            HostCommandError::host_with_message(
-                err.code,
-                stage::STORAGE,
-                "更新外部 MCP 服务失败",
-                err.message,
-            )
-        })?;
-    if let Some(runtime) = app.try_state::<AgentRuntime>() {
-        runtime.notify_user_external_mcp_changed(&server_id).await;
-    }
+    let updated = run_blocking_external_mcp_op("更新外部 MCP 服务失败", move || {
+        update_user_external_mcp_server(&settings, &secrets, input)
+    })
+    .await?;
+    services
+        .runtime
+        .notify_user_external_mcp_changed(&server_id)
+        .await;
     Ok(updated)
 }
 
 /// Clones an existing user-level external MCP server with fresh 1:1 `sec_*` copies.
 #[tauri::command]
-pub fn shell_clone_external_mcp_server(
-    main: MainWindow,
+pub async fn shell_clone_external_mcp_server(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     server_id: String,
     new_name: Option<String>,
 ) -> HostResult<ExternalMcpServerConfig> {
-    let app = main.app_handle();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
-    clone_user_external_mcp_server(settings.inner(), secrets.inner(), &server_id, new_name).map_err(
-        |err| {
-            HostCommandError::host_with_message(
-                err.code,
-                stage::STORAGE,
-                "克隆外部 MCP 服务失败",
-                err.message,
-            )
-        },
-    )
+    let services = host.require_services()?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
+    run_blocking_external_mcp_op("克隆外部 MCP 服务失败", move || {
+        clone_user_external_mcp_server(&settings, &secrets, &server_id, new_name)
+    })
+    .await
 }
 
-/// Deletes a user-level external MCP server, cleans up all owned `sec_*` secret files, and
+/// Deletes a user-level external MCP server, cleans up all owned `sec_*` vault entries, and
 /// immediately terminates any active router sessions / upstream stdio processes referencing it.
 #[tauri::command]
 pub async fn shell_delete_external_mcp_server(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     server_id: String,
 ) -> HostResult<()> {
-    let app = main.app_handle();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
-    delete_user_external_mcp_server(settings.inner(), secrets.inner(), &server_id).map_err(
-        |err| {
-            HostCommandError::host_with_message(
-                err.code,
-                stage::STORAGE,
-                "删除外部 MCP 服务失败",
-                err.message,
-            )
-        },
-    )?;
-    if let Some(runtime) = app.try_state::<AgentRuntime>() {
-        runtime.notify_user_external_mcp_changed(&server_id).await;
-    }
+    let services = host.require_services()?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
+    let target_id = server_id.clone();
+    run_blocking_external_mcp_op("删除外部 MCP 服务失败", move || {
+        delete_user_external_mcp_server(&settings, &secrets, &target_id)
+    })
+    .await?;
+    services
+        .runtime
+        .notify_user_external_mcp_changed(&server_id)
+        .await;
     Ok(())
 }
 
@@ -139,34 +136,29 @@ pub async fn shell_delete_external_mcp_server(
 /// without modifying the original external provider config file.
 #[tauri::command]
 pub async fn shell_import_native_mcp_server(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     request: ImportNativeMcpServerRequest,
 ) -> HostResult<ImportNativeMcpServerResult> {
-    let app = main.app_handle();
-    let runtime = app.state::<AgentRuntime>();
-    let settings = app.state::<Arc<SettingsStore>>();
-    let secrets = app.state::<Arc<InstanceSecretStore>>();
+    let services = host.require_services()?;
     let conflict_strategy = request.conflict_strategy;
-    let (prepared_input, redacted_fields_remaining) = runtime
+    let (prepared_input, redacted_fields_remaining) = services
+        .runtime
         .prepare_native_mcp_import(request)
         .await
         .map_err(HostCommandError::from)?;
-    let (server, overwritten_existing) = import_user_external_mcp_server(
-        settings.inner(),
-        secrets.inner(),
-        prepared_input,
-        conflict_strategy,
-    )
-    .map_err(|err| {
-        HostCommandError::host_with_message(
-            err.code,
-            stage::STORAGE,
-            "导入原生外部 MCP 服务失败",
-            err.message,
-        )
-    })?;
+    let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
+    let (server, overwritten_existing) =
+        run_blocking_external_mcp_op("导入原生外部 MCP 服务失败", move || {
+            import_user_external_mcp_server(&settings, &secrets, prepared_input, conflict_strategy)
+        })
+        .await?;
     if overwritten_existing {
-        runtime.notify_user_external_mcp_changed(&server.id).await;
+        services
+            .runtime
+            .notify_user_external_mcp_changed(&server.id)
+            .await;
     }
     Ok(ImportNativeMcpServerResult {
         server,
@@ -178,11 +170,12 @@ pub async fn shell_import_native_mcp_server(
 /// Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers, and diagnostics.
 #[tauri::command]
 pub async fn agent_get_workspace_extensions(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     request: GetWorkspaceExtensionsRequest,
 ) -> HostResult<WorkspaceExtensionsSnapshot> {
-    let runtime = main.app_handle().state::<AgentRuntime>();
-    runtime
+    host.require_services()?
+        .runtime
         .get_workspace_extensions(request)
         .await
         .map_err(HostCommandError::from)
@@ -191,11 +184,12 @@ pub async fn agent_get_workspace_extensions(
 /// Grants single or batch digest-anchored trust on a workspace (normalized across managed worktrees).
 #[tauri::command]
 pub async fn agent_grant_workspace_extension_trust(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     request: GrantWorkspaceExtensionTrustRequest,
 ) -> HostResult<Vec<WorkspaceExtensionTrustRecord>> {
-    let runtime = main.app_handle().state::<AgentRuntime>();
-    runtime
+    host.require_services()?
+        .runtime
         .grant_workspace_extension_trust(request)
         .await
         .map_err(HostCommandError::from)
@@ -204,11 +198,12 @@ pub async fn agent_grant_workspace_extension_trust(
 /// Revokes a single extension trust grant or all trust grants for a workspace.
 #[tauri::command]
 pub async fn agent_revoke_workspace_extension_trust(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     request: RevokeWorkspaceExtensionTrustRequest,
 ) -> HostResult<()> {
-    let runtime = main.app_handle().state::<AgentRuntime>();
-    runtime
+    host.require_services()?
+        .runtime
         .revoke_workspace_extension_trust(request)
         .await
         .map_err(HostCommandError::from)
@@ -217,11 +212,12 @@ pub async fn agent_revoke_workspace_extension_trust(
 /// Persists a workspace-level enable/disable override for an external MCP or extension item.
 #[tauri::command]
 pub async fn agent_set_workspace_extension_override(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     request: SetWorkspaceExtensionOverrideRequest,
 ) -> HostResult<WorkspaceExtensionOverride> {
-    let runtime = main.app_handle().state::<AgentRuntime>();
-    runtime
+    host.require_services()?
+        .runtime
         .set_workspace_extension_override(request)
         .await
         .map_err(HostCommandError::from)
@@ -230,11 +226,12 @@ pub async fn agent_set_workspace_extension_override(
 /// Explicitly probes an authorized and enabled external MCP server.
 #[tauri::command]
 pub async fn agent_probe_external_mcp(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     request: ProbeExternalMcpRequest,
 ) -> HostResult<McpProbeResult> {
-    let runtime = main.app_handle().state::<AgentRuntime>();
-    runtime
+    host.require_services()?
+        .runtime
         .probe_external_mcp(request)
         .await
         .map_err(HostCommandError::from)

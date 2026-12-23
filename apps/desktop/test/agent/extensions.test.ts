@@ -46,8 +46,8 @@ afterEach(() => {
 });
 
 describe("workspace extensions and external MCP transport and contracts", () => {
-  test("exports workspace extension upper bounds, settings v5, and failure codes from Rust single source", () => {
-    expect(CURRENT_SETTINGS_VERSION).toBe(5);
+  test("exports workspace extension upper bounds, settings v1, and failure codes from Rust single source", () => {
+    expect(CURRENT_SETTINGS_VERSION).toBe(1);
     expect(MAX_USER_EXTERNAL_MCP_SERVERS).toBe(64);
     expect(MAX_WORKSPACE_EXTERNAL_MCP_SERVERS).toBe(64);
     expect(MAX_WORKSPACE_EXTENSION_TRUST_RECORDS).toBe(256);

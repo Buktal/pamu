@@ -16,7 +16,11 @@ import React, {
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
+import {
+  resetUpdaterStoreForTesting,
+  startShellLifecycleForTests,
+  stopShellLifecycleForTests,
+} from "#test/support/resetAppState";
 import {
   installTestTransports,
   resetTestTransports,
@@ -42,6 +46,7 @@ import {
   openBugReport,
   useDialogStore,
   useSettingsStore,
+  useWorkbenchSyncStore,
 } from "@/state";
 
 type AnyElement = ReactElement<Record<string, unknown>>;
@@ -155,11 +160,14 @@ function seedHostMetadata(
       ...updateOverrides,
     },
   });
+  startShellLifecycleForTests();
 }
 
 afterEach(() => {
+  stopShellLifecycleForTests();
   resetTestTransports();
   resetUpdaterStoreForTesting();
+  useWorkbenchSyncStore.getState().reset();
   useSettingsStore.setState({
     hostInfo: { version: "0.1.0", platform: "windows", logDir: null },
   });
@@ -172,13 +180,17 @@ afterEach(() => {
 describe("buildCurrentBugReportUrl and openBugReport", () => {
   test("generic openBugReport() omits area and error_id while pre-filling template, version, and environment", () => {
     const opened: string[] = [];
-    openBugReport(undefined, {
-      openUrl: (url) => opened.push(url),
-      snapshot: {
-        version: "0.1.0",
-        platform: "windows",
-        packagingKind: "nsis",
+    installTestTransports({
+      shell: {
+        openExternalUrl: async (url) => {
+          opened.push(url);
+        },
       },
+    });
+    openBugReport(undefined, {
+      version: "0.1.0",
+      platform: "windows",
+      packagingKind: "nsis",
     });
 
     expect(opened).toHaveLength(1);
@@ -207,15 +219,19 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
 
   test("TurnFailureCard context pre-fills exact area=Thread & Turn Execution and error_id", () => {
     const opened: string[] = [];
+    installTestTransports({
+      shell: {
+        openExternalUrl: async (url) => {
+          opened.push(url);
+        },
+      },
+    });
     openBugReport(
       { area: "Thread & Turn Execution", errorId: "PAMU-TURN-01" },
       {
-        openUrl: (url) => opened.push(url),
-        snapshot: {
-          version: "0.1.0",
-          platform: "linux",
-          packagingKind: "appimage",
-        },
+        version: "0.1.0",
+        platform: "linux",
+        packagingKind: "appimage",
       },
     );
 
@@ -230,15 +246,19 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
 
   test("UpdaterErrorBanner context pre-fills exact area=Auto-Updater & Diagnostics and error_id", () => {
     const opened: string[] = [];
+    installTestTransports({
+      shell: {
+        openExternalUrl: async (url) => {
+          opened.push(url);
+        },
+      },
+    });
     openBugReport(
       { area: "Auto-Updater & Diagnostics", errorId: "PAMU-UPD-01" },
       {
-        openUrl: (url) => opened.push(url),
-        snapshot: {
-          version: "0.1.0",
-          platform: "macos",
-          packagingKind: "dmg",
-        },
+        version: "0.1.0",
+        platform: "macos",
+        packagingKind: "dmg",
       },
     );
 

@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use pamu_provider_api::util::is_within_canonical_root;
+use pamu_platform::paths::{is_symlink_or_reparse_point, is_within_canonical_root};
 
 /// Maximum symlink or NTFS junction resolution hops tolerated before failing closed on a cycle.
 const MAX_SYMLINK_HOPS: usize = 40;
@@ -81,7 +81,7 @@ pub fn is_path_within_canonical_root(canonical_root: &Path, candidate: &Path) ->
                             for next in next_steps.into_iter().rev() {
                                 queue.push_front(next);
                             }
-                        } else if pamu_provider_api::util::is_symlink_or_reparse_point(&meta) {
+                        } else if is_symlink_or_reparse_point(&meta) {
                             return false;
                         } else if let Ok(canonical) = dunce::canonicalize(&resolved) {
                             resolved = canonical;

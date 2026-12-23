@@ -1,0 +1,156 @@
+/**
+ * Centralized cross-store lifecycle coordinator for desktop renderer state.
+ * Owns all reactive store-to-store bridges that previously lived as top-level module
+ * `.subscribe(...)` calls, ensuring zero import-time side effects and deterministic teardown.
+ */
+
+import { cancelStagedAttachment } from "@/agent/client";
+import { threadProjectionStore } from "@/agent/projection";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
+import {
+  dispatchPendingTerminalCommand,
+  useTerminalStore,
+} from "@/features/terminal/terminalStore";
+import { clearThreadUiState } from "@/features/threads";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { useProviderSwitchStore } from "@/features/threads/provider-switch";
+import {
+  followupEditAttachmentScope,
+  useFollowupQueueStore,
+} from "@/features/threads/submission";
+import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
+import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane/checkpointWorkbenchSync";
+import {
+  buildExecutionRootKey,
+  normalizeWorktreePath,
+} from "@/lib/executionRoot";
+import {
+  useDraftStore,
+  useThreadActivityStore,
+  useWorkbenchSyncStore,
+} from "@/state";
+
+// Pushes current updater host version and packaging kind into the workbench sync store.
+function syncUpdaterHostMetadata(): void {
+  const { state } = useUpdaterStore.getState();
+  useWorkbenchSyncStore.getState().setHostUpdateMetadata({
+    currentVersion: state.currentVersion || null,
+    packagingKind: state.packagingKind,
+  });
+}
+
+// Purges all renderer-local UI, follow-up queue, provider-switch, and staged-attachment state for a deleted or archived thread.
+function cleanupClearedThread(threadId: string): void {
+  clearThreadUiState(threadId);
+  const editScope = followupEditAttachmentScope(threadId);
+  const attachments = useComposerAttachmentStore.getState();
+  const cancelledStagedIds = new Set<string>();
+  for (const item of attachments.scopes[threadId] ?? []) {
+    cancelledStagedIds.add(item.stagedId);
+  }
+  for (const item of attachments.scopes[editScope] ?? []) {
+    cancelledStagedIds.add(item.stagedId);
+  }
+  attachments.clearScope(threadId, { cancelRemote: true });
+  attachments.clearScope(editScope, { cancelRemote: true });
+
+  const orphanedStagedIds = useFollowupQueueStore
+    .getState()
+    .clearThread(threadId);
+  for (const stagedId of orphanedStagedIds) {
+    if (!cancelledStagedIds.has(stagedId)) {
+      cancelledStagedIds.add(stagedId);
+      void cancelStagedAttachment(stagedId).catch(() => {});
+    }
+  }
+
+  useProviderSwitchStore.getState().cancelSwitch(threadId);
+  useThreadActivityStore.getState().clearThreadActivity(threadId);
+}
+
+// Wires all cross-store desktop lifecycle subscriptions and returns a single idempotent disposer.
+export function bootShellLifecycle(): () => void {
+  syncUpdaterHostMetadata();
+  workspaceWriteLeaseStore
+    .getState()
+    .syncActiveMutatingRoots(
+      threadProjectionStore.getState().activeMutatingExecutionRoots,
+    );
+
+  const disposers: Array<() => void> = [
+    useUpdaterStore.subscribe((next, prev) => {
+      if (
+        next.state.currentVersion !== prev.state.currentVersion ||
+        next.state.packagingKind !== prev.state.packagingKind
+      ) {
+        syncUpdaterHostMetadata();
+      }
+    }),
+
+    useWorkbenchSyncStore.subscribe((state, prev) => {
+      const req = state.pendingTerminalCommand;
+      if (req && req !== prev.pendingTerminalCommand) {
+        useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
+        void dispatchPendingTerminalCommand(req);
+      }
+
+      const removed = state.lastExecutionRootRemoved;
+      if (removed && removed !== prev.lastExecutionRootRemoved) {
+        const terminal = useTerminalStore.getState();
+        const worktreePath = normalizeWorktreePath(removed.worktreePath);
+        if (worktreePath) {
+          terminal.pruneExecutionRoot(
+            buildExecutionRootKey(removed.workspaceId, worktreePath),
+          );
+        } else {
+          terminal.pruneWorkspaceRoots(removed.workspaceId);
+        }
+      }
+
+      const checkpoint = state.lastCheckpointMutation;
+      if (checkpoint && checkpoint !== prev.lastCheckpointMutation) {
+        void syncWorkbenchAfterCheckpointMutation({
+          executionRoot: checkpoint.executionRoot,
+          affectedPaths: checkpoint.affectedPaths,
+          refreshFileTree: checkpoint.refreshFileTree,
+        });
+      }
+    }),
+
+    useDraftStore.subscribe((state, prev) => {
+      if (
+        state.lastClearedThread &&
+        state.lastClearedThread !== prev.lastClearedThread
+      ) {
+        cleanupClearedThread(state.lastClearedThread.threadId);
+      }
+    }),
+
+    threadProjectionStore.subscribe((next, prev) => {
+      if (
+        next.activeMutatingExecutionRoots !== prev.activeMutatingExecutionRoots
+      ) {
+        workspaceWriteLeaseStore
+          .getState()
+          .syncActiveMutatingRoots(next.activeMutatingExecutionRoots);
+      }
+    }),
+
+    useThreadActivityStore.subscribe((next, prev) => {
+      if (next.runningThreadIds === prev.runningThreadIds) return;
+      const projectionState = threadProjectionStore.getState();
+      for (const threadId of Object.keys(prev.runningThreadIds)) {
+        if (!(threadId in next.runningThreadIds)) {
+          projectionState.clearActiveMutatingRoot(threadId);
+        }
+      }
+    }),
+  ];
+
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    for (const dispose of disposers) dispose();
+  };
+}

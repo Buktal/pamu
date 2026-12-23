@@ -6,17 +6,14 @@ use std::{
     io::{ErrorKind, Read, Write},
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
 };
 
+use pamu_platform::fs_atomic::{rename_with_retry, retry_transient_io, write_bytes_atomic};
 use pamu_provider_api::TurnAttachmentSource;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    RuntimeError,
-    support::{fs_atomic::rename_with_retry, now_epoch_millis},
-};
+use crate::{RuntimeError, support::now_epoch_millis};
 
 use super::{
     AttachmentManager, MAX_INLINE_THUMBNAIL_BYTES, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, META_SUFFIX,
@@ -165,21 +162,11 @@ fn stage_with_single_transient_retry(
     input: StageAttachmentInput,
     cancel: &AtomicBool,
 ) -> Result<StagedAttachment, RuntimeError> {
-    let mut attempt = 0u8;
-    loop {
-        match stage_once(staged_dir, staged_id, &input, cancel) {
-            Ok(staged) => return Ok(staged),
-            Err(err) => {
-                if attempt == 0 && is_transient_stage_error(&err) && !cancel.load(Ordering::Acquire)
-                {
-                    attempt += 1;
-                    std::thread::sleep(Duration::from_millis(40));
-                    continue;
-                }
-                return Err(err);
-            }
-        }
-    }
+    retry_transient_io(
+        &[40],
+        |err| is_transient_stage_error(err) && !cancel.load(Ordering::Acquire),
+        || stage_once(staged_dir, staged_id, &input, cancel),
+    )
 }
 
 /// Executes one staging attempt: validates source, streams into `.part`, atomically renames, and writes sidecar.
@@ -250,7 +237,7 @@ fn stage_once(
         thumbnail_data_url: staged.thumbnail_data_url.clone(),
     };
     if let Ok(json) = serde_json::to_vec(&sidecar) {
-        let _ = crate::support::fs_atomic::write_bytes_atomic(&sidecar_path, &json);
+        let _ = write_bytes_atomic(&sidecar_path, &json);
     }
 
     if cancel.load(Ordering::Acquire) {

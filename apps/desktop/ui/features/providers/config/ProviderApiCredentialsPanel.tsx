@@ -4,7 +4,7 @@
  * remain exclusively in the host's restricted Instance Secret Store.
  */
 
-import type { ProviderDriverKind } from "@pamu/contracts";
+import type { ProviderKind } from "@pamu/contracts";
 import { cn } from "cn";
 import { KeyRound } from "lucide-react";
 import { useState } from "react";
@@ -15,22 +15,22 @@ import {
   FormFieldDescription,
   FormFieldLabel,
 } from "@/components/FormField";
+import { SecretField } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
-import type { EnvVarDraftRow } from "./driverFieldSchema";
+import type { EnvVarDraftRow } from "./providerFieldSchema";
 import {
   applyProviderPresetToEnv,
-  DRIVER_API_CREDENTIAL_BINDINGS,
   inferProviderPresetFromEnv,
+  PROVIDER_API_CREDENTIAL_BINDINGS,
   type ProviderApiEndpointPreset,
   readPlainEnvVar,
   readSecretEnvVarDraft,
   upsertPlainEnvVar,
   upsertSecretEnvVar,
 } from "./providerPresets";
-import { SecretField } from "./SecretField";
 
 export interface ProviderApiCredentialsPanelProps {
-  driver: ProviderDriverKind;
+  providerKind: ProviderKind;
   rows: readonly EnvVarDraftRow[];
   disabled: boolean;
   onChange: (nextRows: EnvVarDraftRow[]) => void;
@@ -38,13 +38,13 @@ export interface ProviderApiCredentialsPanelProps {
 
 // Renders curated endpoint preset chips plus first-class API Key (SecretField) and Base URL inputs.
 export function ProviderApiCredentialsPanel({
-  driver,
+  providerKind,
   rows,
   disabled,
   onChange,
 }: ProviderApiCredentialsPanelProps) {
   const { t } = useTranslation();
-  const binding = DRIVER_API_CREDENTIAL_BINDINGS[driver];
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
   if (!binding) return null;
@@ -54,7 +54,7 @@ export function ProviderApiCredentialsPanel({
       ? null
       : (binding.presets.find((preset) => preset.id === selectedPresetId) ??
         null);
-  const inferredPreset = inferProviderPresetFromEnv(driver, rows);
+  const inferredPreset = inferProviderPresetFromEnv(providerKind, rows);
   const activePreset = manualPreset ?? inferredPreset;
 
   const activeApiKeyEnv =
@@ -119,7 +119,7 @@ export function ProviderApiCredentialsPanel({
       )}
 
       <SecretField
-        id={`provider-firstclass-apikey-${driver}`}
+        id={`provider-firstclass-apikey-${providerKind}`}
         label={`${t("provider.apiKeyFieldLabel")} (${activeApiKeyEnv})`}
         draft={currentApiKeyDraft}
         disabled={disabled}
@@ -134,11 +134,11 @@ export function ProviderApiCredentialsPanel({
       />
 
       <FormField>
-        <FormFieldLabel htmlFor={`provider-firstclass-baseurl-${driver}`}>
+        <FormFieldLabel htmlFor={`provider-firstclass-baseurl-${providerKind}`}>
           {`${t("provider.baseUrlFieldLabel")} (${activeBaseUrlEnv})`}
         </FormFieldLabel>
         <Input
-          id={`provider-firstclass-baseurl-${driver}`}
+          id={`provider-firstclass-baseurl-${providerKind}`}
           data-testid="provider-firstclass-baseurl-input"
           type="text"
           disabled={disabled}

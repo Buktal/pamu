@@ -25,7 +25,6 @@ import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 
 import { useWorkspacesQuery } from "@/features/workspace";
-import { useModalScope } from "@/state";
 import {
   useManagedWorktreesDialogStore,
   type WorktreeRowError,
@@ -196,7 +195,6 @@ export function ManagedWorktreesDialogBody({
 // Store-connected Managed Worktrees dialog mounted at the app shell level and listening for open events.
 export function ManagedWorktreesDialog() {
   const dialog = useManagedWorktreesDialogStore();
-  useModalScope("managed-worktrees-dialog", dialog.open);
 
   const { workspaces } = useWorkspacesQuery();
   const { handleOpenThread, handleStartThreadInWorktree, handleRevealPath } =

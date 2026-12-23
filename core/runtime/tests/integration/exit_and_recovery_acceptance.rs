@@ -9,8 +9,8 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, MAX_BACKUP_COUNT,
-    ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind, backups_dir_for_data_dir,
+    BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, MAX_BACKUP_COUNT, ORPHAN_TEMP_MAX_AGE,
+    RuntimeError, StorageError, StorageFailureKind, backups_dir_for_data_dir,
     prepare_database_restore, prune_backups, quarantine_database_files, sweep_orphan_backup_temps,
     validate_restore_snapshot,
 };
@@ -29,7 +29,9 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
     let db_path = dir.path().join("agent.sqlite3");
 
     // 1. Open live runtime, register a workspace, export a snapshot.
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     let ws = runtime.register_workspace(ws_dir).await.unwrap();
     let export_dir = tempfile::tempdir().unwrap();
     let snapshot_path = export_dir.path().join("snapshot.sqlite3");
@@ -57,7 +59,9 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
     drop(runtime);
 
     // 4. Reopen and verify state rolled back cleanly to the single workspace from the snapshot.
-    let reopened = AgentRuntime::open(&db_path, []).unwrap();
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     let workspaces = reopened.workspaces().await.unwrap();
     assert_eq!(workspaces.len(), 1);
     assert_eq!(workspaces[0].id, ws.id);
@@ -67,7 +71,8 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
     // 5. Corrupt DB file + sidecar, classify as CorruptDatabase, quarantine, and reopen fresh.
     fs::write(&db_path, b"corrupted-header-payload").unwrap();
     fs::write(dir.path().join("agent.sqlite3-wal"), b"stale-wal").unwrap();
-    let err = AgentRuntime::open(&db_path, [])
+    let err = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
         .err()
         .expect("expected CorruptDatabase");
     assert!(matches!(
@@ -81,7 +86,9 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
     assert!(!db_path.exists());
     assert!(!dir.path().join("agent.sqlite3-wal").exists());
 
-    let fresh = AgentRuntime::open(&db_path, []).unwrap();
+    let fresh = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     assert!(fresh.workspaces().await.unwrap().is_empty());
     let _ = fresh.shutdown().await;
 }
@@ -92,7 +99,9 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
 async fn retention_bounds_and_invalid_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("agent.sqlite3");
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
 
     let export_dir = tempfile::tempdir().unwrap();
     let snapshot = export_dir.path().join("snapshot.sqlite3");
@@ -146,7 +155,11 @@ async fn retention_bounds_and_invalid_snapshots() {
     assert!(validate_restore_snapshot(&v0_path).is_err());
 
     let future_path = dir.path().join("future.sqlite3");
-    drop(AgentRuntime::open(&future_path, []).unwrap());
+    drop(
+        pamu_agent_runtime::RuntimeBuilder::new(&future_path, [])
+            .build()
+            .unwrap(),
+    );
     {
         let conn = Connection::open(&future_path).unwrap();
         conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 5)

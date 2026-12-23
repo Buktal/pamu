@@ -27,13 +27,12 @@ use pamu_provider_api::{
 };
 
 use self::dispatch::apply_session_model;
-use self::mcp::sync_external_mcp_servers;
+use self::mcp::{RemoteMcpLease, sync_external_mcp_servers};
 use crate::{
     RemoteMcpRegistry, catalog,
     http::{self, Endpoint},
     interaction::{self, PendingRequest},
     local_server::{self, LocalServer, LocalServers},
-    policy,
     sse::Sse,
     subagents::OpenCodeSubagentTracker,
 };
@@ -144,33 +143,7 @@ impl Turn {
 
     /// Accumulates one `session.step.ended` report into this turn's totals.
     pub(super) fn add_step_usage(&mut self, step: pamu_provider_api::TurnUsageReport) {
-        self.usage_accum.input_tokens = self
-            .usage_accum
-            .input_tokens
-            .saturating_add(step.input_tokens);
-        self.usage_accum.output_tokens = self
-            .usage_accum
-            .output_tokens
-            .saturating_add(step.output_tokens);
-        self.usage_accum.cache_read_tokens = self
-            .usage_accum
-            .cache_read_tokens
-            .saturating_add(step.cache_read_tokens);
-        self.usage_accum.cache_write_tokens = self
-            .usage_accum
-            .cache_write_tokens
-            .saturating_add(step.cache_write_tokens);
-        self.usage_accum.reasoning_tokens = self
-            .usage_accum
-            .reasoning_tokens
-            .saturating_add(step.reasoning_tokens);
-        if let Some(model) = step.model_id {
-            self.usage_accum.model_id = Some(model);
-        }
-        if let Some(cost) = step.provider_reported_cost_usd {
-            let prev = self.usage_accum.provider_reported_cost_usd.unwrap_or(0.0);
-            self.usage_accum.provider_reported_cost_usd = Some(prev + cost);
-        }
+        self.usage_accum.accumulate(step);
     }
 }
 
@@ -189,6 +162,7 @@ pub(crate) struct Session {
     pub(super) subagents: OpenCodeSubagentTracker,
     events: mpsc::Sender<ProviderEvent>,
     pub(super) turn: Option<Turn>,
+    _remote_mcp_lease: Option<RemoteMcpLease>,
 }
 
 /// Outcome returned after waiting out idle SSE backoff and attempting to re-subscribe.
@@ -203,10 +177,14 @@ pub(crate) async fn open(
     context: SessionContext,
     events: mpsc::Sender<ProviderEvent>,
     servers: &LocalServers,
-    remote_mcp_registry: &RemoteMcpRegistry,
+    remote_mcp_registry: &Arc<RemoteMcpRegistry>,
 ) -> Result<(Session, Option<Arc<LocalServer>>), String> {
-    let (api, server) = if let Some(url) = http::effective_server_url(&context.settings) {
-        let api = Endpoint::external(url, context.settings.runtime.server_password.as_deref())?;
+    let (api, server) = if let Some(url) = http::effective_server_url(&context.launch.spec) {
+        let api = Endpoint::external(
+            url,
+            context.launch.runtime.server_password.as_deref(),
+            &context.launch.runtime.secret_values,
+        )?;
         api.probe_v2_version()
             .await
             .map_err(|error| error.message)?;
@@ -214,7 +192,7 @@ pub(crate) async fn open(
     } else {
         let server = local_server::acquire_local_server(
             servers,
-            &context.settings,
+            &context.launch,
             &context.workspace,
             &context.workspace_trust.external_mcp_fingerprint,
             context.workspace_trust.workspace_extensions_trusted,
@@ -240,7 +218,7 @@ pub(crate) async fn open(
         .map(|model_id| catalog::parse_model_ref(model_id, context.reasoning_effort.as_deref()))
         .transpose()?;
 
-    let permissions = policy::session_permission_rules(context.permission_mode);
+    let permissions = interaction::session_permission_rules(context.permission_mode);
     let response = if let Some(id) = context.native_session.as_deref() {
         let existing = api.call(Method::GET, &["api", "session", id], None).await?;
         api.call(
@@ -279,7 +257,8 @@ pub(crate) async fn open(
         return Err("OpenCode 返回了未绑定的会话".into());
     }
 
-    sync_external_mcp_servers(&api, &context, &events, remote_mcp_registry).await?;
+    let remote_mcp_lease =
+        sync_external_mcp_servers(&api, &context, &events, remote_mcp_registry).await?;
 
     let session = Session {
         api,
@@ -295,6 +274,7 @@ pub(crate) async fn open(
         subagents: OpenCodeSubagentTracker::default(),
         events,
         turn: None,
+        _remote_mcp_lease: remote_mcp_lease,
     };
     Ok((session, server))
 }
@@ -407,7 +387,7 @@ impl Session {
 
         // Hot-switch session permission rules whenever the thread's permission mode changes.
         if input.permission_mode != self.active_permission_mode {
-            let rules = policy::session_permission_rules(input.permission_mode);
+            let rules = interaction::session_permission_rules(input.permission_mode);
             self.api
                 .call(
                     Method::PATCH,
@@ -631,8 +611,12 @@ impl Session {
         Ok(())
     }
 
-    /// Sends one `ProviderEvent` to the runtime channel.
-    pub(super) async fn emit(&self, event: ProviderEvent) -> Result<(), String> {
-        session::emit(&self.events, "OpenCode", event).await
+    /// Sends one `ProviderEvent` to the runtime channel without holding `&self` across `.await`.
+    pub(super) fn emit(
+        &self,
+        event: ProviderEvent,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send + 'static {
+        let events = self.events.clone();
+        async move { session::emit(&events, "OpenCode", event).await }
     }
 }

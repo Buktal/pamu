@@ -7,14 +7,16 @@ use std::{fs, path::Path};
 
 use pamu_agent_runtime::{
     ExecutionRoot, RuntimeError, RuntimeServices, WORKSPACE_PREVIEW_MAX_BYTES,
-    WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES, model::WorkspaceReferenceKind,
-    workspace_files::WorkspaceFilePreview,
+    WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES, workspace_files::WorkspaceFilePreview,
 };
+use pamu_provider_api::WorkspaceReferenceKind;
 
 /// Opens a `RuntimeServices` bundle backed by a temporary SQLite database.
 fn open_test_services(dir: &Path) -> RuntimeServices {
     let db_path = dir.join("agent.sqlite3");
-    RuntimeServices::open(&db_path, []).expect("open runtime services")
+    pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build_services()
+        .expect("open runtime services")
 }
 
 /// Verifies single-level lazy directory listing works identically on plain directories and Git repos,
@@ -548,6 +550,6 @@ fn create_dir_link(target: &Path, link: &Path) -> bool {
         if std::os::windows::fs::symlink_dir(target, link).is_ok() {
             return true;
         }
-        junction::create(target, link).is_ok()
+        pamu_platform::process::create_windows_junction(link, target).is_ok()
     }
 }

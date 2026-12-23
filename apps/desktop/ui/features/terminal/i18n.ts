@@ -62,7 +62,7 @@ export const terminalLocale = defineLocaleBundle({
       quoteSelectionAction: "引用至输入框",
       quotedToComposerNotice: "已将终端选区引用至输入框",
       quoteTruncatedNotice: "终端选区较长，已截断并引用至输入框",
-      quoteNoActiveComposer: "当前没有可编辑的对话输入框，请先切回会话页面",
+      quoteNoActiveComposer: "当前没有可编辑的输入框，请先切回线程页面",
       splitHorizontal: "向右分屏",
       splitVertical: "向下分屏",
       unsplit: "恢复单屏",

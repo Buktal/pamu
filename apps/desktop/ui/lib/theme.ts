@@ -13,7 +13,7 @@ import {
   type ThemePreference,
 } from "@pamu/contracts";
 import { clamp } from "es-toolkit";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 export type ResolvedThemeMode = "light" | "dark";
 
@@ -85,26 +85,55 @@ export function watchSystemTheme(preference: ThemePreference): () => void {
   return () => media.removeEventListener("change", handleChange);
 }
 
-// Reactively tracks the active light/dark mode applied to documentElement without coupling to feature stores.
+const themeModeListeners = new Set<() => void>();
+let sharedThemeObserver: MutationObserver | null = null;
+
+// Notifies all active root-theme listeners after a `documentElement` class mutation.
+function notifyThemeModeListeners(): void {
+  for (const listener of themeModeListeners) {
+    listener();
+  }
+}
+
+// Attaches the single shared `MutationObserver` to `documentElement` when the first subscriber registers.
+function ensureThemeObserver(): void {
+  if (
+    sharedThemeObserver !== null ||
+    typeof document === "undefined" ||
+    typeof MutationObserver === "undefined"
+  ) {
+    return;
+  }
+  const observer = new MutationObserver(notifyThemeModeListeners);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  sharedThemeObserver = observer;
+}
+
+// Disconnects the shared `MutationObserver` once the final subscriber unsubscribes.
+function releaseThemeObserverIfUnused(): void {
+  if (themeModeListeners.size > 0 || sharedThemeObserver === null) return;
+  sharedThemeObserver.disconnect();
+  sharedThemeObserver = null;
+}
+
+// Subscribes to `documentElement` class mutations through one ref-counted shared `MutationObserver`.
+export function subscribeResolvedThemeMode(listener: () => void): () => void {
+  themeModeListeners.add(listener);
+  ensureThemeObserver();
+  return () => {
+    themeModeListeners.delete(listener);
+    releaseThemeObserverIfUnused();
+  };
+}
+
+// Reactively tracks the active light/dark mode applied to documentElement via the shared theme observer.
 export function useResolvedThemeMode(): ResolvedThemeMode {
-  const [mode, setMode] = useState<ResolvedThemeMode>(readDocumentThemeMode);
-
-  useEffect(() => {
-    if (
-      typeof document === "undefined" ||
-      typeof MutationObserver === "undefined"
-    ) {
-      return;
-    }
-    const sync = () => setMode(readDocumentThemeMode());
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-    return () => observer.disconnect();
-  }, []);
-
-  return mode;
+  return useSyncExternalStore(
+    subscribeResolvedThemeMode,
+    readDocumentThemeMode,
+    readDocumentThemeMode,
+  );
 }

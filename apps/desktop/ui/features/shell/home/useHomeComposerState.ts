@@ -3,23 +3,12 @@
  * options, attachment staging, Worktree selection, and first-turn submission wiring.
  */
 
-import type {
-  PermissionMode,
-  ProviderSettings,
-  Workspace,
-} from "@pamu/contracts";
-import { useQueryClient } from "@tanstack/react-query";
+import type { Workspace } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { updateWorkspaceDefaults } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
-import {
-  buildInstanceProviderSettings,
-  readinessBadgeSpec,
-  resolveInstanceSwitcherLabel,
-  useProviderInstances,
-} from "@/features/providers";
+import type { useProviderInstances } from "@/features/providers";
 import {
   handoffFailedHomeSubmission,
   TurnSubmitGuard,
@@ -28,33 +17,23 @@ import {
   type ComposerEditorHandle,
   type ComposerRichDraftPayload,
   HOME_ATTACHMENT_SCOPE,
-  type ProviderInstanceSwitchControl,
-  resolveProviderSeedExecutionSettings,
   useComposerAttachments,
 } from "@/features/threads/composer";
 import {
   useActiveWorkspace,
   useWorkspaceCommandBusy,
   useWorkspacesQuery,
-  WORKSPACES_QUERY_KEY,
 } from "@/features/workspace";
 import { useHomeWorktreeState } from "@/features/workspace/worktree-creation";
-import { appToast, useNavigationStore, useSettingsStore } from "@/state";
+import { useNavigationStore } from "@/state";
 import { greetingKeyForHour, useAdaptiveGreeting } from "./useAdaptiveGreeting";
+import { useHomeExecutionPresets } from "./useHomeExecutionPresets";
 import { useHomeSubmission } from "./useHomeSubmission";
 
 type HomeTranslator = TFunction;
-type EnabledProviderEntries = ReturnType<
-  typeof useProviderInstances
->["enabledInstances"];
 type ActiveProviderEntry = ReturnType<
   typeof useProviderInstances
 >["activeInstance"];
-
-interface HomeExecutionOverride {
-  modelId: string | null;
-  reasoningEffort: string | null;
-}
 
 // Determines whether the active provider instance still requires setup or authentication.
 function isProviderSetupRequired(entry: ActiveProviderEntry): boolean {
@@ -88,289 +67,6 @@ function resolveHomeNoticeText(params: {
     return t("home.providerAuthUnknownNotice", { name: activeShortName });
   }
   return t("home.workspaceNotSelectedNotice", { name: activeShortName });
-}
-
-// Builds the Home provider instance switcher options and selection handler.
-function buildHomeProviderSwitcher(params: {
-  activeInstanceId: string;
-  activeWorkspace: Workspace | null;
-  busy: boolean;
-  enabledInstances: EnabledProviderEntries;
-  persistWorkspacePreset: (patch: {
-    instanceId?: string;
-    modelId?: string | null;
-    permissionMode?: PermissionMode;
-  }) => void;
-  selectDefaultInstance: (instanceId: string) => Promise<void>;
-  setWorkspaceInstanceOverrides: React.Dispatch<
-    React.SetStateAction<Record<string, string>>
-  >;
-  t: HomeTranslator;
-}): ProviderInstanceSwitchControl {
-  const {
-    activeInstanceId,
-    activeWorkspace,
-    busy,
-    enabledInstances,
-    persistWorkspacePreset,
-    selectDefaultInstance,
-    setWorkspaceInstanceOverrides,
-    t,
-  } = params;
-  const allEnabled = enabledInstances.map((entry) => entry.instance);
-  return {
-    currentInstanceId: activeInstanceId,
-    options: enabledInstances.map((entry) => {
-      const display = resolveInstanceSwitcherLabel(
-        entry.instance,
-        allEnabled,
-        t(entry.meta.shortNameKey),
-      );
-      return {
-        instanceId: entry.instance.id,
-        displayName: display.label,
-        provider: t(entry.meta.shortNameKey),
-        dotClass: readinessBadgeSpec(entry.readiness.kind).dotClass,
-        defaultModelId: entry.instance.lastModelId,
-      };
-    }),
-    disabled: busy,
-    onSelectInstance: (option) => {
-      if (activeWorkspace) {
-        setWorkspaceInstanceOverrides((prev) => ({
-          ...prev,
-          [activeWorkspace.id]: option.instanceId,
-        }));
-        persistWorkspacePreset({
-          instanceId: option.instanceId,
-          modelId: null,
-        });
-      } else {
-        void selectDefaultInstance(option.instanceId);
-      }
-    },
-  };
-}
-
-// Resolves effective provider instance, permission mode, model, and reasoning effort for a workspace.
-function resolveWorkspaceExecutionDefaults(params: {
-  activeWorkspace: Workspace | null;
-  activeInstance: ActiveProviderEntry;
-  enabledInstances: EnabledProviderEntries;
-  settings: ReturnType<typeof useSettingsStore.getState>["settings"];
-  workspaceInstanceOverrides: Record<string, string>;
-  permissionOverrides: Record<string, PermissionMode>;
-  executionOverrides: Record<string, HomeExecutionOverride>;
-}) {
-  const {
-    activeWorkspace,
-    activeInstance,
-    enabledInstances,
-    settings,
-    workspaceInstanceOverrides,
-    permissionOverrides,
-    executionOverrides,
-  } = params;
-  const activeWorkspaceKey = activeWorkspace?.id ?? "";
-  const workspacePreferredInstanceId =
-    workspaceInstanceOverrides[activeWorkspaceKey] ??
-    activeWorkspace?.defaultInstanceId ??
-    null;
-  const resolvedActiveInstance =
-    (workspacePreferredInstanceId
-      ? enabledInstances.find(
-          (entry) => entry.instance.id === workspacePreferredInstanceId,
-        )
-      : undefined) ?? activeInstance;
-  const activeInstanceId = resolvedActiveInstance.instance.id;
-  const overrideScopeKey = `${activeWorkspaceKey}:${activeInstanceId}`;
-  const seedDefaults = resolveProviderSeedExecutionSettings(
-    settings,
-    activeInstanceId,
-  );
-  const workspaceMatchesInstance =
-    !activeWorkspace?.defaultInstanceId ||
-    activeWorkspace.defaultInstanceId === activeInstanceId;
-  const selectedPermissionMode =
-    permissionOverrides[overrideScopeKey] ??
-    activeWorkspace?.defaultPermissionMode ??
-    seedDefaults.permissionMode;
-  const executionOverride = executionOverrides[overrideScopeKey];
-  const selectedModelId =
-    executionOverride !== undefined
-      ? executionOverride.modelId
-      : workspaceMatchesInstance && activeWorkspace?.defaultModelId
-        ? activeWorkspace.defaultModelId
-        : seedDefaults.modelId;
-  const selectedReasoningEffort =
-    executionOverride !== undefined
-      ? executionOverride.reasoningEffort
-      : seedDefaults.reasoningEffort;
-
-  return {
-    resolvedActiveInstance,
-    activeInstanceId,
-    overrideScopeKey,
-    selectedPermissionMode,
-    selectedModelId,
-    selectedReasoningEffort,
-  };
-}
-
-// Persists workspace-scoped default instance, model, and permission presets back to SQLite.
-function usePersistWorkspacePreset(params: {
-  activeWorkspace: Workspace | null;
-  hostActionsAvailable: boolean;
-  activeInstanceId: string;
-  selectedModelId: string | null;
-  selectedPermissionMode: PermissionMode;
-}) {
-  const {
-    activeWorkspace,
-    hostActionsAvailable,
-    activeInstanceId,
-    selectedModelId,
-    selectedPermissionMode,
-  } = params;
-  const queryClient = useQueryClient();
-
-  return useCallback(
-    (patch: {
-      instanceId?: string;
-      modelId?: string | null;
-      permissionMode?: PermissionMode;
-    }) => {
-      if (!activeWorkspace || !hostActionsAvailable) return;
-      void updateWorkspaceDefaults({
-        workspaceId: activeWorkspace.id,
-        defaultInstanceId: patch.instanceId ?? activeInstanceId,
-        defaultModelId:
-          patch.modelId !== undefined ? patch.modelId : selectedModelId,
-        defaultPermissionMode: patch.permissionMode ?? selectedPermissionMode,
-      })
-        .then(() =>
-          queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
-        )
-        .catch((error) => {
-          appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-        });
-    },
-    [
-      activeInstanceId,
-      activeWorkspace,
-      hostActionsAvailable,
-      queryClient,
-      selectedModelId,
-      selectedPermissionMode,
-    ],
-  );
-}
-
-// Manages workspace-scoped provider instance, model, reasoning, and permission overrides with SQLite persistence.
-function useHomeExecutionPresets(params: {
-  activeWorkspace: Workspace | null;
-  hostActionsAvailable: boolean;
-  busy: boolean;
-  t: HomeTranslator;
-}) {
-  const { activeWorkspace, hostActionsAvailable, busy, t } = params;
-  const settings = useSettingsStore((state) => state.settings);
-  const { enabledInstances, activeInstance, selectDefaultInstance } =
-    useProviderInstances();
-
-  const [permissionOverrides, setPermissionOverrides] = useState<
-    Record<string, PermissionMode>
-  >({});
-  const [executionOverrides, setExecutionOverrides] = useState<
-    Record<string, HomeExecutionOverride>
-  >({});
-  const [workspaceInstanceOverrides, setWorkspaceInstanceOverrides] = useState<
-    Record<string, string>
-  >({});
-
-  const {
-    resolvedActiveInstance,
-    activeInstanceId,
-    overrideScopeKey,
-    selectedPermissionMode,
-    selectedModelId,
-    selectedReasoningEffort,
-  } = resolveWorkspaceExecutionDefaults({
-    activeWorkspace,
-    activeInstance,
-    enabledInstances,
-    settings,
-    workspaceInstanceOverrides,
-    permissionOverrides,
-    executionOverrides,
-  });
-
-  const persistWorkspacePreset = usePersistWorkspacePreset({
-    activeWorkspace,
-    hostActionsAvailable,
-    activeInstanceId,
-    selectedModelId,
-    selectedPermissionMode,
-  });
-
-  const activeProviderSettings = useMemo<ProviderSettings>(
-    () => buildInstanceProviderSettings(resolvedActiveInstance.instance),
-    [resolvedActiveInstance.instance],
-  );
-  const activeBadge = readinessBadgeSpec(resolvedActiveInstance.readiness.kind);
-  const activeShortName = resolveInstanceSwitcherLabel(
-    resolvedActiveInstance.instance,
-    enabledInstances.map((entry) => entry.instance),
-    t(resolvedActiveInstance.meta.shortNameKey),
-  ).label;
-  const providerSwitcher = useMemo(
-    () =>
-      buildHomeProviderSwitcher({
-        activeInstanceId,
-        activeWorkspace,
-        busy,
-        enabledInstances,
-        persistWorkspacePreset,
-        selectDefaultInstance,
-        setWorkspaceInstanceOverrides,
-        t,
-      }),
-    [
-      activeInstanceId,
-      activeWorkspace,
-      busy,
-      enabledInstances,
-      persistWorkspacePreset,
-      selectDefaultInstance,
-      t,
-    ],
-  );
-
-  return {
-    resolvedActiveInstance,
-    activeInstanceId,
-    activeProviderSettings,
-    activeBadge,
-    activeShortName,
-    selectedPermissionMode,
-    selectedModelId,
-    selectedReasoningEffort,
-    providerSwitcher,
-    handlePermissionModeChange: (nextMode: PermissionMode) => {
-      setPermissionOverrides((prev) => ({
-        ...prev,
-        [overrideScopeKey]: nextMode,
-      }));
-      persistWorkspacePreset({ permissionMode: nextMode });
-    },
-    handleExecutionSettingsChange: (next: HomeExecutionOverride) => {
-      setExecutionOverrides((prev) => ({
-        ...prev,
-        [overrideScopeKey]: next,
-      }));
-      persistWorkspacePreset({ modelId: next.modelId });
-    },
-  };
 }
 
 // Owns local Home composer draft, error/notice banners, refs, and Worktree draft handoff callbacks.
@@ -470,7 +166,7 @@ export function useHomeComposerState() {
   const { t } = useTranslation();
   const setActiveView = useNavigationStore((state) => state.setActiveView);
   const selectWorkspace = useNavigationStore((state) => state.selectWorkspace);
-  const openProviderSettings = useSettingsStore(
+  const openProviderSettings = useNavigationStore(
     (state) => state.openProviderSettings,
   );
   const { workspaces } = useWorkspacesQuery();
@@ -503,7 +199,7 @@ export function useHomeComposerState() {
 
   const attachments = useComposerAttachments({
     scopeKey: HOME_ATTACHMENT_SCOPE,
-    providerId: presets.resolvedActiveInstance.instance.driver,
+    providerId: presets.resolvedActiveInstance.instance.providerKind,
     capabilities: presets.resolvedActiveInstance.capabilities,
     workspacePath:
       selectedExistingWorktreePath ?? activeWorkspace?.path ?? null,

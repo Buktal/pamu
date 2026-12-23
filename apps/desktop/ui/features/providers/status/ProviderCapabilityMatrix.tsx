@@ -3,29 +3,29 @@
  * for a Provider Instance, clearly distinguishing negotiated ACP capabilities from static baselines.
  */
 
-import type { ProviderCapabilities, ProviderDriverKind } from "@pamu/contracts";
+import type { ProviderCapabilities, ProviderKind } from "@pamu/contracts";
 import { cn } from "cn";
 import { Check, HelpCircle, Minus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { buildCapabilityMatrix } from "./providerCapabilitiesModel";
 
 export interface ProviderCapabilityMatrixProps {
-  driver: ProviderDriverKind;
+  providerKind: ProviderKind;
   capabilities: ProviderCapabilities;
   isNegotiated: boolean;
 }
 
 // Renders the 23-item honest capability matrix grid for one provider instance.
 export function ProviderCapabilityMatrix({
-  driver,
+  providerKind,
   capabilities,
   isNegotiated,
 }: ProviderCapabilityMatrixProps) {
   const { t } = useTranslation();
   const { items, awaitingAcpNegotiation } = buildCapabilityMatrix({
-    driver,
+    providerKind,
     negotiated: isNegotiated ? capabilities : null,
-    driverBaseline: capabilities,
+    providerBaseline: capabilities,
   });
 
   return (
@@ -46,7 +46,7 @@ export function ProviderCapabilityMatrix({
                 : t("provider.capabilityVerifiedHint")}
           </p>
         </div>
-        {driver === "acp" && (
+        {providerKind === "acp" && (
           <span
             data-testid="capability-matrix-acp-badge"
             className={cn(

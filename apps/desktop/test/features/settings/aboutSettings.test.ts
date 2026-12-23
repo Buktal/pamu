@@ -14,16 +14,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-  getDesktopSettings,
-} from "@/agent/shell";
+import { getDesktopSettings } from "@/agent/shell";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AboutSettingsSectionView } from "@/features/settings/AboutSettingsSection";
@@ -33,12 +30,15 @@ import { AboutDialogBody } from "@/features/shell/titlebar/AboutDialog";
 import i18n from "@/i18n";
 import {
   appToast,
-  getToastSnapshot,
   type SettingsSection,
   useDialogStore,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Builds a baseline DesktopUpdateState for deterministic AboutSettingsSection tests.
 function makeUpdateState(
@@ -56,6 +56,7 @@ function makeUpdateState(
     packagingKind: "nsis",
     checkedAt: null,
     downloadProgress: null,
+    messageCode: null,
     message: null,
     errorContext: null,
     errorId: null,
@@ -127,15 +128,20 @@ describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () 
     expect((await getDesktopSettings()).autoCheckUpdates).toBe(false);
 
     // 2. Host failure observes optimistic true, then rolls back to false with errorKey.
-    shouldFail = true;
+    const toast = createToastCapture();
+    try {
+      shouldFail = true;
 
-    const failedOn = await useSettingsStore
-      .getState()
-      .setAutoCheckUpdates(true);
-    expect(sawOptimisticValue).toBe(true);
-    expect(failedOn).toBe(false);
-    expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
-    expect(getToastSnapshot().latestError).toContain("read-only filesystem");
+      const failedOn = await useSettingsStore
+        .getState()
+        .setAutoCheckUpdates(true);
+      expect(sawOptimisticValue).toBe(true);
+      expect(failedOn).toBe(false);
+      expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
+      expect(toast.latestError()).toContain("read-only filesystem");
+    } finally {
+      toast.dispose();
+    }
   });
 });
 

@@ -9,10 +9,10 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { FormFieldDescription, FormFieldLabel } from "@/components/FormField";
 import { StatusBadge } from "@/components/StatusBadge";
+import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
-import type { EnvVarDraftRow } from "./driverFieldSchema";
-import { SecretField, type SecretFieldDraft } from "./SecretField";
+import type { EnvVarDraftRow } from "./providerFieldSchema";
 
 export interface ProviderEnvVarsEditorProps {
   rows: readonly EnvVarDraftRow[];

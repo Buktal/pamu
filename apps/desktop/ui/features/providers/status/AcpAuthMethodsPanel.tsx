@@ -447,7 +447,7 @@ function AcpAuthMethodCard({
 // Returns whether the decoupled 3-way ACP authentication panel should be shown for an instance.
 export function shouldShowAcpAuthPanel(active: ProviderInstanceState): boolean {
   return (
-    active.instance.driver === "acp" &&
+    active.instance.providerKind === "acp" &&
     (active.readiness.authMethods.length > 0 ||
       active.readiness.auth?.status === "unauthenticated" ||
       active.readiness.cliAvailable)

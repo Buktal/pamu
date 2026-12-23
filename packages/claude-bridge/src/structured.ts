@@ -9,21 +9,13 @@ import type {
   SDKUserMessage,
   SDKUserMessageReplay,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { ToolCallStatus, ToolKind } from "@pamu/contracts";
-import {
-  asRecord,
-  classifyToolKind,
-  compactTitle,
-  extractCommand,
-  extractToolTitle,
-  formatPayload,
-} from "./classify";
 import {
   type ClaudeMessageUsageLike,
   extractAssistantContextTokens,
 } from "./compaction";
 import { emit, runtime } from "./state";
 import { addBlockText, markStarted, type Turn } from "./turns";
+import { asRecord, compactTitle, formatPayload } from "./util";
 
 export type StreamBlockState =
   | { kind: "thinking"; itemId: string }
@@ -32,10 +24,8 @@ export type StreamBlockState =
 export type TrackedToolCall = {
   callId: string;
   toolName: string;
-  kind: ToolKind;
-  title: string;
-  command: string | null;
   inputText: string | null;
+  summaryTitle: string | null;
   planApplied: boolean;
   completed: boolean;
 };
@@ -99,17 +89,12 @@ function ensureToolCallStarted(
   const existing = turn.toolCalls.get(callId);
   if (existing) return existing;
 
-  const kind = classifyToolKind(toolName);
-  const title = extractToolTitle(toolName, kind, input);
-  const command = extractCommand(kind, input);
   const inputText = formatPayload(input);
   const tracked: TrackedToolCall = {
     callId,
     toolName,
-    kind,
-    title,
-    command,
     inputText,
+    summaryTitle: null,
     planApplied: false,
     completed: false,
   };
@@ -119,11 +104,8 @@ function ensureToolCallStarted(
     type: "toolCallStarted",
     turnId: turn.id,
     callId,
-    kind,
-    toolName,
-    title,
-    command,
-    input: inputText,
+    rawToolName: toolName,
+    rawInput: input ?? null,
   });
   maybeEmitPlanUpdate(turn, tracked, input);
   runtime.subagents.registerAgentToolCall(turn, callId, toolName, input);
@@ -140,25 +122,16 @@ function updateToolCallFromInput(
   const tracked = ensureToolCallStarted(turn, callId, toolName, input);
   if (!input) return;
 
-  const nextTitle = extractToolTitle(tracked.toolName, tracked.kind, input);
-  const nextCommand = extractCommand(tracked.kind, input);
   const nextInput = formatPayload(input);
-  const titleChanged = nextTitle !== tracked.title;
-  const commandChanged = nextCommand !== tracked.command;
-  const inputChanged = nextInput !== tracked.inputText;
-
-  if (titleChanged || commandChanged || inputChanged) {
-    tracked.title = nextTitle;
-    tracked.command = nextCommand;
+  if (nextInput !== tracked.inputText) {
     tracked.inputText = nextInput;
     emit({
       type: "toolCallUpdated",
       turnId: turn.id,
       callId,
-      kind: null,
-      title: titleChanged ? nextTitle : null,
-      command: commandChanged ? nextCommand : null,
-      input: inputChanged ? nextInput : null,
+      rawToolName: tracked.toolName,
+      rawInput: input,
+      title: null,
       status: null,
     });
   }
@@ -338,16 +311,15 @@ export function handleToolProgress(
       type: "toolCallUpdated",
       turnId: turn.id,
       callId: message.tool_use_id,
-      kind: null,
+      rawToolName: null,
+      rawInput: null,
       title: null,
-      command: null,
-      input: null,
       status: "running",
     });
   }
 }
 
-// Applies a single-call tool summary as a title refinement when the tool only had its bare name.
+// Applies a single-call tool summary as a title refinement candidate for the Rust classifier.
 export function handleToolUseSummary(
   turn: Turn,
   message: SDKToolUseSummaryMessage,
@@ -357,18 +329,17 @@ export function handleToolUseSummary(
   }
   const callId = message.preceding_tool_use_ids[0];
   const tracked = turn.toolCalls.get(callId);
-  if (!tracked || tracked.title !== tracked.toolName) return;
+  if (!tracked) return;
   const refined = compactTitle(message.summary);
-  if (!refined || refined === tracked.title) return;
-  tracked.title = refined;
+  if (!refined || refined === tracked.summaryTitle) return;
+  tracked.summaryTitle = refined;
   emit({
     type: "toolCallUpdated",
     turnId: turn.id,
     callId,
-    kind: null,
+    rawToolName: null,
+    rawInput: null,
     title: refined,
-    command: null,
-    input: null,
     status: null,
   });
 }
@@ -395,54 +366,6 @@ function extractToolResultText(content: unknown): string {
     }
   }
   return parts.join("\n").trim();
-}
-
-// Extracts numeric exit code and optional stdout/stderr details from Claude's structured tool_use_result.
-export function inspectCommandResult(
-  resultText: string,
-  toolUseResult: unknown,
-  isError: boolean,
-): { output: string | null; exitCode: number | null; interrupted: boolean } {
-  const record = asRecord(toolUseResult);
-  let exitCode: number | null = null;
-  for (const key of ["exitCode", "exit_code", "returnCode", "return_code"]) {
-    const val = record?.[key];
-    if (typeof val === "number" && Number.isInteger(val)) {
-      if (!(isError && val === 0)) {
-        exitCode = val;
-        break;
-      }
-    }
-  }
-  if (exitCode === null && isError) {
-    const match = /(?:^|\b)exit code[:\s]+(-?\d+)/i.exec(resultText);
-    if (match) {
-      const parsed = Number.parseInt(match[1], 10);
-      if (Number.isInteger(parsed)) exitCode = parsed;
-    }
-  }
-  const interrupted = record?.interrupted === true;
-  let output = resultText;
-  if (record) {
-    const stdout = typeof record.stdout === "string" ? record.stdout : "";
-    const stderr = typeof record.stderr === "string" ? record.stderr : "";
-    if (!output) {
-      output = [stdout, stderr].filter(Boolean).join("\n");
-    } else if (stderr && !output.includes(stderr)) {
-      output = `${output}\n${stderr}`;
-    }
-  }
-  if (exitCode === null && !isError && !interrupted && record) {
-    // Only set exit code 0 when structured stdout/stderr confirms shell execution completed cleanly.
-    if ("stdout" in record || "stderr" in record) {
-      exitCode = 0;
-    }
-  }
-  return {
-    output: output.length > 0 ? output : null,
-    exitCode,
-    interrupted,
-  };
 }
 
 // Translates top-level user `tool_result` blocks into `toolCallCompleted` events.
@@ -479,48 +402,20 @@ export function handleUserMessage(
 
     const isError = block.is_error === true;
     const text = extractToolResultText(block.content);
-    let status: ToolCallStatus = isError ? "failed" : "completed";
-    let output: string | null = null;
-    let result: string | null = null;
-    let exitCode: number | null = null;
-    let error: string | null = null;
-
-    if (tracked.kind === "command") {
-      const inspected = inspectCommandResult(
-        text,
-        singleToolUseResult,
-        isError,
-      );
-      output = inspected.output;
-      exitCode = inspected.exitCode;
-      if (inspected.interrupted) {
-        status = "interrupted";
-      } else if (isError || (exitCode !== null && exitCode !== 0)) {
-        status = "failed";
-        error = text || `命令退出码 ${exitCode ?? 1}`;
-      }
-    } else if (isError) {
-      error = text || "工具调用失败";
-    } else {
-      result = text || formatPayload(singleToolUseResult);
-    }
 
     emit({
       type: "toolCallCompleted",
       turnId: turn.id,
       callId,
-      status,
-      output,
-      result,
-      exitCode,
-      error,
-    });
-    runtime.subagents.completeAgentToolCall(
-      turn,
-      callId,
+      rawToolName: tracked.toolName,
       isError,
-      result ?? error ?? text,
-    );
+      resultText: text,
+      toolUseResult: singleToolUseResult ?? null,
+    });
+    const summaryText = isError
+      ? text || "Tool call failed"
+      : text || formatPayload(singleToolUseResult) || "";
+    runtime.subagents.completeAgentToolCall(turn, callId, isError, summaryText);
   }
 }
 

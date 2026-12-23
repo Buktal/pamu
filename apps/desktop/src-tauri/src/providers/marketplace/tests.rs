@@ -6,14 +6,16 @@
 use std::{collections::BTreeMap, env, fs};
 
 use pamu_agent_runtime::host_contracts::{
-    AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryNpxDist,
-    AcpRegistryUvxDist, BuiltinDriver, CliGuidanceAction, MarketplaceVersionState,
+    AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist,
+    BuiltinProvider, CliGuidanceAction, CliGuidanceChannelKind, CliGuidanceTemplateKind,
+    MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS, MarketplaceVersionState,
 };
 use pamu_provider_api::AcpDistributionKind;
 use tempfile::tempdir;
 
+use crate::commands::providers::marketplace::validate_terminal_auth_argv;
+
 use super::{
-    commands::validate_terminal_auth_argv,
     discovery::{DiscoveryTarget, discover_primary_binary_in},
     guidance::{
         TargetPlatform, build_builtin_guidance, build_registry_guidance, registry_has_cli_command,
@@ -86,7 +88,7 @@ fn discovery_skips_windows_apps_alias_and_prefers_real_path_entry() {
 
     let path_env = env::join_paths([&alias_dir, &real_dir]).unwrap();
     let target = DiscoveryTarget {
-        builtin: Some(BuiltinDriver::Claude),
+        builtin: Some(BuiltinProvider::Claude),
         binary_names: vec!["claude".into()],
     };
     let found = discover_primary_binary_in(&target, None, Some(path_env.as_os_str()), &[]);
@@ -110,7 +112,7 @@ fn discovery_prefers_explicit_configured_binary_over_path() {
 
     let path_env = env::join_paths([&path_dir]).unwrap();
     let target = DiscoveryTarget {
-        builtin: Some(BuiltinDriver::OpenCode),
+        builtin: Some(BuiltinProvider::OpenCode),
         binary_names: vec!["opencode".into()],
     };
     let found =
@@ -125,11 +127,11 @@ fn discovery_prefers_explicit_configured_binary_over_path() {
 #[test]
 fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
     for driver in [
-        BuiltinDriver::Claude,
-        BuiltinDriver::Codex,
-        BuiltinDriver::Antigravity,
-        BuiltinDriver::OpenCode,
-        BuiltinDriver::Pi,
+        BuiltinProvider::Claude,
+        BuiltinProvider::Codex,
+        BuiltinProvider::Antigravity,
+        BuiltinProvider::OpenCode,
+        BuiltinProvider::Pi,
     ] {
         for platform in [
             TargetPlatform::Windows,
@@ -149,12 +151,27 @@ fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
                 "{driver:?} upgrade command missing on {platform:?}"
             );
         }
+        let (desc, _) = super::guidance::builtin_marketplace_metadata(driver);
+        assert!(
+            !desc
+                .chars()
+                .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+            "builtin marketplace description must not hardcode CJK prose: {desc}"
+        );
     }
 
     let opencode_upgrade = build_builtin_guidance(
-        BuiltinDriver::OpenCode,
+        BuiltinProvider::OpenCode,
         CliGuidanceAction::Upgrade,
         TargetPlatform::Linux,
+    );
+    assert_eq!(
+        opencode_upgrade.channel_kind,
+        CliGuidanceChannelKind::OpenCodeCli
+    );
+    assert_eq!(
+        opencode_upgrade.template_kind,
+        CliGuidanceTemplateKind::OpenCodeUpgrade
     );
     assert_eq!(
         opencode_upgrade.command.as_deref(),
@@ -162,9 +179,17 @@ fn builtin_guidance_returns_official_commands_for_all_five_drivers() {
     );
 
     let agy_uninstall = build_builtin_guidance(
-        BuiltinDriver::Antigravity,
+        BuiltinProvider::Antigravity,
         CliGuidanceAction::Uninstall,
         TargetPlatform::Windows,
+    );
+    assert_eq!(
+        agy_uninstall.channel_kind,
+        CliGuidanceChannelKind::OfficialDocs
+    );
+    assert_eq!(
+        agy_uninstall.template_kind,
+        CliGuidanceTemplateKind::AntigravityUninstall
     );
     assert!(agy_uninstall.command.is_none());
     assert!(agy_uninstall.docs_url.is_some());
@@ -177,7 +202,7 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
         "goose",
         Some(AcpDistributionKind::Npx),
         AcpRegistryDistribution {
-            npx: Some(AcpRegistryNpxDist {
+            npx: Some(AcpRegistryPackageDist {
                 package: "@block/goose-acp".into(),
                 version: None,
                 args: Vec::new(),
@@ -188,6 +213,12 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
     );
     assert!(registry_has_cli_command(&npx_entry));
     let npx_install = build_registry_guidance(&npx_entry, CliGuidanceAction::Install);
+    assert_eq!(npx_install.channel_kind, CliGuidanceChannelKind::NpmNpx);
+    assert_eq!(
+        npx_install.template_kind,
+        CliGuidanceTemplateKind::RegistryNpxInstall
+    );
+    assert_eq!(npx_install.prerequisite_tool.as_deref(), Some("npm"));
     assert_eq!(
         npx_install.command.as_deref(),
         Some("npm install -g @block/goose-acp")
@@ -197,7 +228,7 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
         "aider-acp",
         Some(AcpDistributionKind::Uvx),
         AcpRegistryDistribution {
-            uvx: Some(AcpRegistryUvxDist {
+            uvx: Some(AcpRegistryPackageDist {
                 package: "aider-acp".into(),
                 version: None,
                 args: Vec::new(),
@@ -208,6 +239,12 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
     );
     assert!(registry_has_cli_command(&uvx_entry));
     let uvx_upgrade = build_registry_guidance(&uvx_entry, CliGuidanceAction::Upgrade);
+    assert_eq!(uvx_upgrade.channel_kind, CliGuidanceChannelKind::UvTool);
+    assert_eq!(
+        uvx_upgrade.template_kind,
+        CliGuidanceTemplateKind::RegistryUvxUpgrade
+    );
+    assert_eq!(uvx_upgrade.prerequisite_tool.as_deref(), Some("uv"));
     assert_eq!(
         uvx_upgrade.command.as_deref(),
         Some("uv tool upgrade aider-acp")
@@ -228,10 +265,40 @@ fn registry_guidance_handles_npx_uvx_and_website_only_binary() {
     );
     assert!(!registry_has_cli_command(&binary_entry));
     let bin_install = build_registry_guidance(&binary_entry, CliGuidanceAction::Install);
+    assert_eq!(
+        bin_install.channel_kind,
+        CliGuidanceChannelKind::OfficialWebsite
+    );
+    assert_eq!(
+        bin_install.template_kind,
+        CliGuidanceTemplateKind::RegistryBinaryWebsite
+    );
     assert!(bin_install.command.is_none());
     assert_eq!(
         bin_install.docs_url.as_deref(),
         Some("https://example.com/agent")
+    );
+
+    // Mismatched preferred distribution (`Npx` preferred while only `uvx` exists) must agree
+    // between `registry_has_cli_command` and `build_registry_guidance` (both report no CLI command).
+    let mismatched_npx = sample_registry_entry(
+        "mismatched-npx",
+        Some(AcpDistributionKind::Npx),
+        AcpRegistryDistribution {
+            uvx: Some(AcpRegistryPackageDist {
+                package: "aider-acp".into(),
+                version: None,
+                args: Vec::new(),
+                env: BTreeMap::new(),
+            }),
+            ..AcpRegistryDistribution::default()
+        },
+    );
+    assert!(!registry_has_cli_command(&mismatched_npx));
+    assert!(
+        build_registry_guidance(&mismatched_npx, CliGuidanceAction::Install)
+            .command
+            .is_none()
     );
 }
 
@@ -318,7 +385,7 @@ fn build_registry_guidance_strips_pinned_npm_and_uv_versions() {
         "claude-acp",
         Some(AcpDistributionKind::Npx),
         AcpRegistryDistribution {
-            npx: Some(AcpRegistryNpxDist {
+            npx: Some(AcpRegistryPackageDist {
                 package: "@zed-industries/claude-code-acp@0.12.0".into(),
                 version: None,
                 args: Vec::new(),
@@ -350,7 +417,7 @@ fn build_registry_guidance_strips_pinned_npm_and_uv_versions() {
         "uv-acp",
         Some(AcpDistributionKind::Uvx),
         AcpRegistryDistribution {
-            uvx: Some(AcpRegistryUvxDist {
+            uvx: Some(AcpRegistryPackageDist {
                 package: "my-mcp-agent==1.4.0".into(),
                 version: None,
                 args: Vec::new(),
@@ -385,10 +452,10 @@ fn write_node_wrapper_cli(
     stem: &str,
     script_body: &str,
 ) -> std::path::PathBuf {
-    let node = pamu_adapter_support::process::resolve_executable(
+    let node = pamu_platform::process::resolve_executable(
         "node",
         None,
-        pamu_adapter_support::process::native_entry,
+        pamu_platform::process::native_entry,
     )
     .expect("node executable required for process-tree test");
     let js_path = dir.join(format!("{stem}.cjs"));
@@ -422,15 +489,13 @@ fn write_node_wrapper_cli(
 /// Verifies `probe_local_cli_version` bounds >64 KiB output and reaps hanging child+grandchild trees.
 #[tokio::test]
 async fn probe_local_cli_version_reaps_timed_out_tree_and_bounds_output() {
-    if pamu_adapter_support::process::resolve_executable(
+    let Ok(node_path) = pamu_platform::process::resolve_executable(
         "node",
         None,
-        pamu_adapter_support::process::native_entry,
-    )
-    .is_err()
-    {
+        pamu_platform::process::native_entry,
+    ) else {
         return;
-    }
+    };
     let dir = tempdir().unwrap();
 
     // 1. Bounded >64 KiB stdout + >64 KiB stderr must still parse the early semver cleanly.
@@ -443,8 +508,26 @@ process.stdout.write("x".repeat(96 * 1024));
 process.stderr.write("y".repeat(96 * 1024));
 "#,
     );
+    #[cfg(windows)]
+    {
+        let unwrapped = pamu_platform::process::cmd_shim_entry(&loud_cli);
+        assert_eq!(
+            unwrapped.as_deref().and_then(|p| p.extension()),
+            Some(std::ffi::OsStr::new("cjs")),
+            "expected cmd_shim_entry to unwrap {} to loud-version.cjs, got {unwrapped:?}",
+            loud_cli.display()
+        );
+    }
+    let loud_started = std::time::Instant::now();
     let loud_res = probe_local_cli_version(&loud_cli, None, None).await;
-    assert_eq!(loud_res, LocalVersionProbe::FoundSemver("2.4.6".into()));
+    assert_eq!(
+        loud_res,
+        LocalVersionProbe::FoundSemver("2.4.6".into()),
+        "loud probe failed after {:?} (node={}, cli={})",
+        loud_started.elapsed(),
+        node_path.display(),
+        loud_cli.display()
+    );
 
     // 2. Hanging probe must register in global process table while live and kill child+grandchild on timeout.
     let child_pid_path = dir.path().join("child.pid");
@@ -455,9 +538,14 @@ process.stderr.write("y".repeat(96 * 1024));
         r#"
 const fs = require("node:fs");
 const {{ spawn }} = require("node:child_process");
+function writeAtomic(target, value) {{
+  const tmp = target + ".tmp";
+  fs.writeFileSync(tmp, String(value));
+  fs.renameSync(tmp, target);
+}}
 const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 15000);"], {{ stdio: "ignore" }});
-fs.writeFileSync({child_pid_json}, String(process.pid));
-fs.writeFileSync({grand_pid_json}, String(grand.pid));
+writeAtomic({child_pid_json}, process.pid);
+writeAtomic({grand_pid_json}, grand.pid);
 setTimeout(() => process.exit(0), 15000);
 "#
     );
@@ -465,24 +553,38 @@ setTimeout(() => process.exit(0), 15000);
     let probe_task =
         tokio::spawn(async move { probe_local_cli_version(&hang_cli, None, None).await });
 
-    let wait_pids = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let wait_pids = tokio::time::Instant::now()
+        + std::time::Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS);
     while (!child_pid_path.exists() || !grand_pid_path.exists())
         && !probe_task.is_finished()
         && tokio::time::Instant::now() < wait_pids
     {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    let child_exists = child_pid_path.exists();
+    let grand_exists = grand_pid_path.exists();
+    let finished = probe_task.is_finished();
     let child_pid: u32 = fs::read_to_string(&child_pid_path)
-        .unwrap()
+        .unwrap_or_else(|e| {
+            panic!(
+                "missing child.pid (child_exists={child_exists}, grand_exists={grand_exists}, finished={finished}, node={}): {e}",
+                node_path.display()
+            )
+        })
         .trim()
         .parse()
         .unwrap();
     let grand_pid: u32 = fs::read_to_string(&grand_pid_path)
-        .unwrap()
+        .unwrap_or_else(|e| {
+            panic!(
+                "missing grand.pid (child_exists={child_exists}, grand_exists={grand_exists}, finished={finished}, node={}): {e}",
+                node_path.display()
+            )
+        })
         .trim()
         .parse()
         .unwrap();
-    let owned_while_live = pamu_adapter_support::process::is_pamu_owned_pid(child_pid);
+    let owned_while_live = pamu_platform::process::is_pamu_owned_pid(child_pid);
 
     let hang_res = probe_task.await.unwrap();
     assert!(
@@ -495,18 +597,18 @@ setTimeout(() => process.exit(0), 15000);
     );
 
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-    while (pamu_adapter_support::process::is_process_alive(child_pid)
-        || pamu_adapter_support::process::is_process_alive(grand_pid))
+    while (pamu_platform::process::is_process_alive(child_pid)
+        || pamu_platform::process::is_process_alive(grand_pid))
         && tokio::time::Instant::now() < deadline
     {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert!(
-        !pamu_adapter_support::process::is_process_alive(child_pid),
+        !pamu_platform::process::is_process_alive(child_pid),
         "version probe child {child_pid} must be terminated on timeout"
     );
     assert!(
-        !pamu_adapter_support::process::is_process_alive(grand_pid),
+        !pamu_platform::process::is_process_alive(grand_pid),
         "version probe grandchild {grand_pid} must be terminated on timeout"
     );
 }

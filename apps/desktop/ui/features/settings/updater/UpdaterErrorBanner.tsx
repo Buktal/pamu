@@ -9,14 +9,18 @@ import { AlertCircle, Bug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
-import { getUpdateErrorContextKey } from "./updaterFormat";
+import {
+  getUpdateErrorContextKey,
+  resolveUpdaterBannerMessage,
+} from "./updaterFormat";
 
 // Returns whether the updater state carries a visible error banner payload.
 export function hasUpdaterError(state: DesktopUpdateState): boolean {
   return (
     state.status === "error" ||
     state.errorId !== null ||
-    state.errorContext !== null
+    state.errorContext !== null ||
+    (state.messageCode !== null && state.status !== "disabled")
   );
 }
 
@@ -77,7 +81,7 @@ export function UpdaterErrorBanner({
       }
     >
       <span className="break-words text-sm">
-        {state.message ?? t("updater.errorFallbackMessage")}
+        {resolveUpdaterBannerMessage(state, t)}
       </span>
       {state.errorId && (
         <span className="font-mono text-xs tabular-nums">

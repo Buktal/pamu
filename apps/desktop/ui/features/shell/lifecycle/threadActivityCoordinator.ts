@@ -16,7 +16,7 @@ import {
   subscribeThreadActivity,
 } from "@/agent/shell";
 import i18n from "@/i18n";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import {
   type AppToastTone,
   appToast,
@@ -141,7 +141,7 @@ function resolveThreadSummary(
   };
 }
 
-// Switches main navigation to the target session and clears its unread badge immediately.
+// Switches main navigation to the target thread and clears its unread badge immediately.
 function jumpToThread(
   threadId: string,
   workspaceId: string | null | undefined,
@@ -158,7 +158,7 @@ function jumpToThread(
   useThreadActivityStore.getState().markThreadViewed(threadId);
 }
 
-// Emits a single non-blocking toast with an explicit jump-to-session action.
+// Emits a single non-blocking toast with an explicit jump-to-thread action.
 function emitJumpToast(
   presentation: NotificationPresentation,
   onJump: () => void,
@@ -185,7 +185,9 @@ export function attachAsyncSubscription(
         dispose();
       }
     },
-    () => {},
+    (error) => {
+      console.warn("[pamu] failed to attach host subscription:", error);
+    },
   );
 }
 
@@ -230,7 +232,9 @@ function dispatchTransitionNotice(params: {
           emitJumpToast(presentation, onJump);
         }
       },
-      () => {},
+      (error) => {
+        console.warn("[pamu] failed to request unfocused attention:", error);
+      },
     );
     return;
   }
@@ -300,6 +304,11 @@ export function startThreadActivityCoordinator(
           isActive,
           getCachedThreads,
         });
+      }
+      if (event.status !== "running") {
+        threadProjectionStore
+          .getState()
+          .clearActiveMutatingRoot(event.threadId);
       }
       if (
         event.status !== "running" &&

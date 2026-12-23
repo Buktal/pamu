@@ -3,14 +3,12 @@
 //! concurrent multi-worktree Write Lease scheduling vs FIFO serialization within one execution root.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -20,45 +18,21 @@ use std::{
 
 use pamu_agent_runtime::{
     CommandFailureCode, ExecutionRoot, MAX_TERMINALS_PER_EXECUTION_ROOT, RuntimeCoreError,
-    RuntimeError, RuntimeServices, RuntimeServicesOptions, StaticManagedWorktreeRoots,
-    TerminalPolicy,
+    RuntimeError, RuntimeServicesOptions, StaticManagedWorktreeRoots, TerminalPolicy,
     git::{GitCommitRequest, GitDiffScope},
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
-    },
+    model::CreateThread,
     terminal::CreateTerminalInput,
     workspace_files::WorkspaceFilePreview,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext, WorkspaceReference, WorkspaceReferenceKind,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
 use common::{WRITE_TURN_PROMOTION_TIMEOUT, WRITE_TURN_START_TIMEOUT, wait_turn_terminal};
-
-/// Runs a local `git` command in `cwd` and asserts exit status 0.
-fn run_git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "Pamu Test")
-        .env("GIT_AUTHOR_EMAIL", "test@pamu.local")
-        .env("GIT_COMMITTER_NAME", "Pamu Test")
-        .env("GIT_COMMITTER_EMAIL", "test@pamu.local")
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed: stdout={} stderr={}",
-        args,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 /// Initializes a real local Git repository with one initial commit on `main`.
 fn init_git_repo(repo: &Path) {
@@ -120,7 +94,10 @@ impl ProviderAdapter for WorktreeLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -133,7 +110,10 @@ impl ProviderAdapter for WorktreeLeaseAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let observed_workspaces = Arc::clone(&self.observed_workspaces);
@@ -250,24 +230,20 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
     fs::write(repo.join("main-only.txt"), "main only\n").unwrap();
     fs::write(wt_managed_canonical.join("wt-only.txt"), "worktree only\n").unwrap();
 
-    let services = RuntimeServices::open_with_options(
-        &dir.path().join("runtime.sqlite3"),
-        [],
-        RuntimeServicesOptions {
+    let services = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("runtime.sqlite3"), [])
+        .services_options(RuntimeServicesOptions {
             terminal: TerminalPolicy {
                 max_per_execution_root: 2,
                 max_global_active: 8,
                 ..TerminalPolicy::default()
             },
             ..RuntimeServicesOptions::default()
-        },
-    )
-    .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        })
+        .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
             managed_root.clone()
-        ])));
+        ])))
+        .build_services()
+        .unwrap();
 
     let workspace = services
         .runtime
@@ -641,16 +617,15 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
     fs::write(wt_b_canon.join("b.txt"), "b\n").unwrap();
 
     let (adapter, mut started_rx) = WorktreeLeaseAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("runtime.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("runtime.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     // Creating worktree threads registers ONLY the owning workspace, never the worktree paths.
     let thread_a1 = services
@@ -660,7 +635,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             worktree_path: Some(wt_a_canon.clone()),
             worktree_branch: Some("pamu/1111aaaa".into()),
             worktree_strategy: None,
-            provider: ProviderSettings::new("wt-lease-fixture"),
+            provider: ProviderLaunchSpec::new("wt-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -675,7 +650,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             worktree_path: Some(wt_a_canon.clone()),
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("wt-lease-fixture"),
+            provider: ProviderLaunchSpec::new("wt-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -690,7 +665,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             worktree_path: Some(wt_b_canon.clone()),
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("wt-lease-fixture"),
+            provider: ProviderLaunchSpec::new("wt-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

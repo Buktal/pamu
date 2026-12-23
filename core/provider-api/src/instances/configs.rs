@@ -1,9 +1,10 @@
-//! Typed per-driver configuration structs and discriminated `ProviderDriverConfig` union.
+//! Typed per-provider configuration structs and discriminated `ProviderConfig` union.
 //! Plaintext credentials never appear here; sensitive fields carry only opaque `sec_*` references.
 
 use serde::{Deserialize, Serialize};
 
-use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderDriverKind};
+use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderKind};
+use crate::ProviderAuthStatus;
 
 /// Typed persisted configuration for a Claude Code provider instance.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
@@ -48,6 +49,40 @@ pub struct AntigravityInstanceConfig {
     pub gcp_location: Option<String>,
     #[serde(default)]
     pub custom_models: Vec<String>,
+}
+
+/// Live lifecycle event streamed during an in-app Google Antigravity OAuth login session.
+/// Single canonical contract shared by `pamu-adapter-antigravity`, `pamu-agent-runtime`, and desktop IPC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AntigravityAuthEvent {
+    Started {
+        instance_id: String,
+    },
+    AuthUrl {
+        instance_id: String,
+        url: String,
+    },
+    Hint {
+        instance_id: String,
+        code: String,
+        message: String,
+    },
+    Completed {
+        instance_id: String,
+        auth: ProviderAuthStatus,
+    },
+    Cancelled {
+        instance_id: String,
+    },
+    Failed {
+        instance_id: String,
+        reason: String,
+    },
 }
 
 /// Typed persisted configuration for an OpenCode 2.x provider instance.
@@ -98,10 +133,10 @@ pub struct AcpInstanceConfig {
     pub custom_models: Vec<String>,
 }
 
-/// Discriminated union holding the strongly typed configuration block for one provider driver.
+/// Discriminated union holding the strongly typed configuration block for one provider kind.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(tag = "driver", rename_all = "lowercase")]
-pub enum ProviderDriverConfig {
+#[serde(tag = "providerKind", rename_all = "lowercase")]
+pub enum ProviderConfig {
     Claude(ClaudeInstanceConfig),
     Codex(CodexInstanceConfig),
     Antigravity(AntigravityInstanceConfig),
@@ -111,16 +146,16 @@ pub enum ProviderDriverConfig {
     Acp(AcpInstanceConfig),
 }
 
-impl ProviderDriverConfig {
-    /// Returns the driver kind corresponding to this typed config variant.
-    pub const fn driver(&self) -> ProviderDriverKind {
+impl ProviderConfig {
+    /// Returns the provider kind corresponding to this typed config variant.
+    pub const fn provider_kind(&self) -> ProviderKind {
         match self {
-            Self::Claude(_) => ProviderDriverKind::Claude,
-            Self::Codex(_) => ProviderDriverKind::Codex,
-            Self::Antigravity(_) => ProviderDriverKind::Antigravity,
-            Self::OpenCode(_) => ProviderDriverKind::OpenCode,
-            Self::Pi(_) => ProviderDriverKind::Pi,
-            Self::Acp(_) => ProviderDriverKind::Acp,
+            Self::Claude(_) => ProviderKind::Claude,
+            Self::Codex(_) => ProviderKind::Codex,
+            Self::Antigravity(_) => ProviderKind::Antigravity,
+            Self::OpenCode(_) => ProviderKind::OpenCode,
+            Self::Pi(_) => ProviderKind::Pi,
+            Self::Acp(_) => ProviderKind::Acp,
         }
     }
 

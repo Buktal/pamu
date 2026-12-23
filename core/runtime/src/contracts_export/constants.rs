@@ -3,42 +3,34 @@
 
 use std::fmt::Write as _;
 
-use pamu_provider_api::ALL_DRIVER_KINDS;
+use pamu_provider_api::{
+    ALL_PROVIDER_KINDS, MAX_PROVIDER_INSTANCES, PRICING_CATALOG_TTL_SECS,
+    PRICING_FETCH_TIMEOUT_SECS, PRICING_SYNC_COOLDOWN_SECS, USAGE_RAW_MAX_ROWS,
+    USAGE_RAW_RETENTION_DAYS,
+};
 
 use crate::{
-    AUTO_THREAD_TITLE_MAX_CHARS, AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS,
-    CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_DIFF_TRUNCATED_MARKER,
-    CHECKPOINT_GIT_OP_TIMEOUT_MS, CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS,
-    CONTEXT_COMPACTION_TIMEOUT_MS, CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW,
-    CONTEXT_HANDOFF_MAX_BYTES, CONTEXT_HANDOFF_MAX_MESSAGE_BYTES, CONTEXT_HANDOFF_MAX_TOKENS,
-    CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES, CONTEXT_HANDOFF_MIN_RESERVE_TOKENS,
-    CONTEXT_HANDOFF_RESERVE_PERCENT, DEFAULT_PRICING_CATALOG_URL, DEFAULT_RELEASES_PAGE_URL,
-    DIAGNOSTIC_BUNDLE_MAX_BYTES, EXTERNAL_MCP_PING_TIMEOUT_MS, EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
+    AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, CHECKPOINT_BASELINE_TIMEOUT_MS,
+    CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS,
+    DEFAULT_PRICING_CATALOG_URL, DEFAULT_RELEASES_PAGE_URL, DIAGNOSTIC_BUNDLE_MAX_BYTES,
+    EXTERNAL_MCP_PING_TIMEOUT_MS, EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
     EXTERNAL_MCP_PROBE_TIMEOUT_MS, EXTERNAL_MCP_STDERR_MAX_BYTES, GH_CLI_MAX_CONCURRENCY,
-    GH_CLI_TIMEOUT_MS, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
-    GIT_PUSH_TIMEOUT_MS, HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS,
-    INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
+    GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS, HISTORY_PAGE_MAX_BYTES,
+    HISTORY_PAGE_MAX_TURNS, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
     INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
     MAX_ACTIVE_TERMINALS_GLOBAL, MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD,
-    MAX_CONNECTION_NOTICES, MAX_PREVIOUS_WORKTREE_DIRS, MAX_PROJECT_RULE_PREVIEW_BYTES,
-    MAX_QUEUED_COMPACTIONS_PER_THREAD, MAX_SKILL_DESCRIPTION_CHARS,
-    MAX_STAGING_CONCURRENCY_PER_SCOPE, MAX_TERMINAL_SHELL_CHARS, MAX_TERMINALS_PER_EXECUTION_ROOT,
-    MAX_THREAD_TITLE_CHARS, MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
-    MAX_USER_EXTERNAL_MCP_SERVERS, MAX_WATCHED_DIRS, MAX_WORKSPACE_EXTENSION_TRUST_RECORDS,
-    MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS,
-    MAX_WORKTREE_DIRECTORY_CHARS, NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_IMPORT_MAX_BYTES,
-    NATIVE_SESSION_IMPORT_MAX_TURNS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
-    NATIVE_SESSION_SCAN_MAX_TOTAL, NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS,
-    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS,
-    PRICING_CATALOG_MAX_BYTES, PRICING_CATALOG_TTL_SECS, PRICING_FETCH_TIMEOUT_SECS,
-    PRICING_SYNC_COOLDOWN_SECS, SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
-    SEARCH_SNIPPET_MAX_CHARS, TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS,
-    TERMINAL_MAX_WRITE_BYTES, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS,
+    MAX_PREVIOUS_WORKTREE_DIRS, MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS,
+    MAX_TERMINAL_SHELL_CHARS, MAX_TERMINALS_PER_EXECUTION_ROOT, MAX_THREAD_TITLE_CHARS,
+    MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, MAX_USER_EXTERNAL_MCP_SERVERS,
+    MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
+    MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
+    PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PRICING_CATALOG_MAX_BYTES, SEARCH_MAX_QUERY_CHARS,
+    SEARCH_MAX_RESULTS, SEARCH_SNIPPET_MAX_CHARS, TERMINAL_MAX_WRITE_BYTES,
     TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
     TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES,
-    THREAD_FORK_NATIVE_TIMEOUT_MS, USAGE_RAW_MAX_ROWS, USAGE_RAW_RETENTION_DAYS,
     USAGE_THREAD_RANKING_LIMIT, WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_PREVIEW_MAX_BYTES,
     WORKTREE_CREATE_TIMEOUT_SECS,
+    attachments::MAX_STAGING_CONCURRENCY_PER_SCOPE,
     host_contracts::{
         ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
         ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, ANTIGRAVITY_AUTH_EVENT, CURRENT_SETTINGS_VERSION,
@@ -52,10 +44,33 @@ use crate::{
         UPDATER_STATE_EVENT, WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
     },
     model::{
-        MAX_OPEN_SUBAGENT_TABS, MAX_PROVIDER_INSTANCES, MAX_SUBAGENT_TRACE_ITEM_BYTES,
-        MAX_SUBAGENT_TRACE_ITEMS, MAX_SUBAGENT_TRACE_TOTAL_BYTES,
+        MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES, MAX_SUBAGENT_TRACE_ITEMS,
+        MAX_SUBAGENT_TRACE_TOTAL_BYTES,
     },
-    storage::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
+    pull_requests::{GH_CLI_TIMEOUT_MS, GIT_PUSH_TIMEOUT_MS},
+    runtime::state::MAX_CONNECTION_NOTICES,
+    session_ops::{
+        CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS, CONTEXT_COMPACTION_TIMEOUT_MS,
+        CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW, CONTEXT_HANDOFF_MAX_BYTES,
+        CONTEXT_HANDOFF_MAX_MESSAGE_BYTES, CONTEXT_HANDOFF_MAX_TOKENS,
+        CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES, CONTEXT_HANDOFF_MIN_RESERVE_TOKENS,
+        CONTEXT_HANDOFF_RESERVE_PERCENT, MAX_QUEUED_COMPACTIONS_PER_THREAD,
+        NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_IMPORT_MAX_BYTES,
+        NATIVE_SESSION_IMPORT_MAX_TURNS, NATIVE_SESSION_META_MAX_BYTES,
+        NATIVE_SESSION_META_MAX_LINES, NATIVE_SESSION_SCAN_MAX_TOTAL,
+        NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS,
+        THREAD_FORK_NATIVE_TIMEOUT_MS,
+    },
+    storage::{
+        drafts::store::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
+        search_query::SEARCH_FTS_MIN_CHARS,
+        threads::AUTO_THREAD_TITLE_MAX_CHARS,
+    },
+    terminal::{
+        TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS,
+    },
+    workspace::worktree_roots::MAX_WORKTREE_DIRECTORY_CHARS,
+    workspace_files::MAX_WATCHED_DIRS,
 };
 
 /// Formats one numeric TypeScript `export const` declaration.
@@ -467,36 +482,36 @@ fn push_command_failure_codes(out: &mut String) {
     writeln!(out, "] as const;").expect("write COMMAND_FAILURE_CODES footer");
 }
 
-/// Emits shared provider default accent presets and baseline capabilities generated from `ProviderDriverKind`.
+/// Emits shared provider default accent presets and baseline capabilities generated from `ProviderKind`.
 fn push_provider_baselines(out: &mut String) {
     writeln!(
         out,
-        "export const DEFAULT_DRIVER_ACCENT_COLOR: Readonly<\n  Record<ProviderDriverKind, ProviderAccentColor>\n> = {{"
+        "export const DEFAULT_PROVIDER_ACCENT_COLOR: Readonly<\n  Record<ProviderKind, ProviderAccentColor>\n> = {{"
     )
-    .expect("write DEFAULT_DRIVER_ACCENT_COLOR header");
-    for &driver in ALL_DRIVER_KINDS {
+    .expect("write DEFAULT_PROVIDER_ACCENT_COLOR header");
+    for &provider_kind in ALL_PROVIDER_KINDS {
         writeln!(
             out,
             "  {}: {},",
-            driver.as_str(),
-            serde_json::to_string(driver.default_accent_color().as_str())
+            provider_kind.as_str(),
+            serde_json::to_string(provider_kind.default_accent_color().as_str())
                 .expect("encode accent color"),
         )
         .expect("write accent color entry");
     }
-    writeln!(out, "}};").expect("write DEFAULT_DRIVER_ACCENT_COLOR footer");
+    writeln!(out, "}};").expect("write DEFAULT_PROVIDER_ACCENT_COLOR footer");
 
     writeln!(
         out,
-        "export const DEFAULT_DRIVER_CAPABILITIES: Readonly<\n  Record<ProviderDriverKind, ProviderCapabilities>\n> = {{"
+        "export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<\n  Record<ProviderKind, ProviderCapabilities>\n> = {{"
     )
-    .expect("write DEFAULT_DRIVER_CAPABILITIES header");
-    for &driver in ALL_DRIVER_KINDS {
-        let pretty = serde_json::to_string_pretty(&driver.baseline_capabilities())
+    .expect("write DEFAULT_PROVIDER_CAPABILITIES header");
+    for &provider_kind in ALL_PROVIDER_KINDS {
+        let pretty = serde_json::to_string_pretty(&provider_kind.baseline_capabilities())
             .expect("serialize baseline capabilities");
         let mut lines = pretty.lines();
         let first = lines.next().unwrap_or("{}");
-        writeln!(out, "  {}: {first}", driver.as_str()).expect("write capabilities opener");
+        writeln!(out, "  {}: {first}", provider_kind.as_str()).expect("write capabilities opener");
         for line in lines {
             if line == "}" {
                 writeln!(out, "  }},").expect("write capabilities closer");
@@ -508,14 +523,14 @@ fn push_provider_baselines(out: &mut String) {
             }
         }
     }
-    writeln!(out, "}};").expect("write DEFAULT_DRIVER_CAPABILITIES footer");
+    writeln!(out, "}};").expect("write DEFAULT_PROVIDER_CAPABILITIES footer");
 }
 
 /// Renders `packages/contracts/constants.ts` from Rust single-source capacity bounds,
 /// provider baseline defaults, interruption reasons, and IPC event channel names.
 pub fn render_constants_ts() -> String {
     let mut out = String::from(
-        "// This file was generated from Rust single-source constants. Do not edit this file manually.\n\nimport type {\n  ProviderAccentColor,\n  ProviderCapabilities,\n  ProviderDriverKind,\n} from \"./bindings\";\n\n",
+        "// This file was generated from Rust single-source constants. Do not edit this file manually.\n\nimport type {\n  ProviderAccentColor,\n  ProviderCapabilities,\n  ProviderKind,\n} from \"./bindings\";\n\n",
     );
     push_core_number_consts(&mut out);
     push_session_ops_number_consts(&mut out);

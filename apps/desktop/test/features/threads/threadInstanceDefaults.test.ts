@@ -14,12 +14,7 @@ import type {
 } from "@pamu/contracts";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
-import {
-  applySettingsPatch,
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-} from "@/agent/shell";
-import { compileCreateInstanceInput } from "@/features/providers/config/providerFormModel";
+import { compileCreateInstanceInput } from "@/features/providers/config/providerFieldSchema";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import {
@@ -27,6 +22,11 @@ import {
   resolveThreadExecutionInstanceId,
 } from "@/features/threads/threadViewProps";
 import { useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 function makeThread(overrides: Partial<Thread>): Thread {
   return {
@@ -43,7 +43,7 @@ function makeThread(overrides: Partial<Thread>): Thread {
       instanceId: "claude",
       executablePath: null,
       serverUrl: null,
-      driverConfig: null,
+      providerConfig: null,
     },
     instanceId: "claude",
     instanceDisplayName: "Claude Code",
@@ -53,7 +53,6 @@ function makeThread(overrides: Partial<Thread>): Thread {
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
-    importedFromNative: false,
     importSourceProvider: null,
     importHistoryTruncated: false,
     importedAt: null,
@@ -87,10 +86,11 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
         createProviderInstance: async (
           input: CreateProviderInstanceInput,
         ): Promise<ProviderInstanceConfig> => {
-          const id = input.id?.trim() || `${input.driver}-custom-${seq++}`;
+          const id =
+            input.id?.trim() || `${input.providerKind}-custom-${seq++}`;
           const created: ProviderInstanceConfig = {
             id,
-            driver: input.driver,
+            providerKind: input.providerKind,
             displayName: input.displayName,
             accentColor: input.accentColor ?? null,
             enabled: input.enabled ?? true,
@@ -120,7 +120,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
 
     const workClaude = await store.createProviderInstance(
       compileCreateInstanceInput({
-        driver: "claude",
+        providerKind: "claude",
         displayName: "Claude Work",
         accentColor: "blue",
         homePath: "/home/dev/.claude-work",
@@ -131,7 +131,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
     );
     const customAcp = await store.createProviderInstance(
       compileCreateInstanceInput({
-        driver: "acp",
+        providerKind: "acp",
         displayName: "Custom ACP Agent",
         accentColor: "rose",
         homePath: "",
@@ -151,7 +151,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
         instanceId: workClaude.id,
         executablePath: null,
         serverUrl: null,
-        driverConfig: workClaude.config,
+        providerConfig: workClaude.config,
       },
       permissionMode: "auto_edit",
       modelId: "claude-opus-4-6",
@@ -165,7 +165,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
         instanceId: customAcp.id,
         executablePath: "/opt/acp-agent",
         serverUrl: null,
-        driverConfig: customAcp.config,
+        providerConfig: customAcp.config,
       },
       permissionMode: "read_only",
       modelId: "custom-acp-model",
@@ -214,7 +214,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
         instanceId: "acp-1",
         executablePath: "/opt/acp",
         serverUrl: null,
-        driverConfig: null,
+        providerConfig: null,
       },
     });
     const fallbackCaps = resolveThreadComposerCapabilities(acpThread, null);

@@ -16,5 +16,5 @@ pub use pamu_adapter_codex::{
 
 /// Forcefully terminates all currently tracked Pamu-owned adapter subprocess trees.
 pub fn reclaim_managed_processes() -> usize {
-    pamu_adapter_support::process::reclaim_all_managed_processes()
+    pamu_platform::process::reclaim_all_managed_processes()
 }

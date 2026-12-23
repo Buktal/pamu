@@ -15,8 +15,9 @@ contracts-export = []
 workspace = true
 
 [dependencies]
-pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
+aho-corasick = { workspace = true }
 dunce = { workspace = true }
 file-id = { workspace = true }
 futures-util = { workspace = true }
@@ -30,6 +31,7 @@ lru = { workspace = true }
 mime_guess = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
+nucleo-matcher = { workspace = true }
 percent-encoding = { workspace = true }
 portable-pty = "0.9"
 r2d2 = { workspace = true }
@@ -56,6 +58,3 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-junction = { workspace = true }

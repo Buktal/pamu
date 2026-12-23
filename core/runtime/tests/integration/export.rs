@@ -7,18 +7,11 @@ use crate::common::ProviderCapabilitiesTestExt;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    export::ThreadExportFormat,
-    model::{
-        CreateThread, PlanStep, PlanStepStatus, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, ToolCallStatus, ToolKind,
-        TurnStatus,
-    },
-};
+use pamu_agent_runtime::{AgentRuntime, export::ThreadExportFormat, model::CreateThread};
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PlanStep, PlanStepStatus, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+    ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+    ProviderSession, ProviderStatus, SessionContext, ToolCallStatus, ToolKind, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -44,7 +37,10 @@ impl ProviderAdapter for ExportFixtureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -57,7 +53,10 @@ impl ProviderAdapter for ExportFixtureAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         Box::pin(async move {
             let (commands, mut input) = mpsc::channel(16);
             let (output, events) = mpsc::channel(64);
@@ -194,7 +193,7 @@ fn export_thread_input(workspace: PathBuf) -> CreateThread {
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: None,
-        provider: ProviderSettings::new("export-fixture"),
+        provider: ProviderLaunchSpec::new("export-fixture"),
         instance_id: None,
         permission_mode: None,
         model_id: None,
@@ -228,10 +227,11 @@ async fn exports_220_turn_thread_completely_as_markdown_and_json() {
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("export-220.sqlite3");
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(ExportFixtureAdapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let thread = runtime
@@ -253,10 +253,11 @@ async fn exports_220_turn_thread_completely_as_markdown_and_json() {
             format!("response-turn-{ordinal:03}"),
         )
     });
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(ExportFixtureAdapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let rich_turn_id = Uuid::new_v4();
@@ -325,10 +326,11 @@ async fn exports_archived_thread_after_reopening() {
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("export-readonly.sqlite3");
 
-    let rt = AgentRuntime::open(
+    let rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(ExportFixtureAdapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread = rt
         .create_thread(export_thread_input(workspace.clone()))
@@ -342,10 +344,11 @@ async fn exports_archived_thread_after_reopening() {
     rt.archive_thread(thread.id).await.unwrap();
     drop(rt);
 
-    let reopened_rt = AgentRuntime::open(
+    let reopened_rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(ExportFixtureAdapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
 
     let exported = reopened_rt
@@ -366,10 +369,11 @@ async fn exports_active_live_turn_tool_output_without_4kib_truncation() {
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("export-live.sqlite3");
 
-    let rt = AgentRuntime::open(
+    let rt = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [Arc::new(ExportFixtureAdapter) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .unwrap();
     let thread = rt
         .create_thread(export_thread_input(workspace))

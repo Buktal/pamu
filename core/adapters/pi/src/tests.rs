@@ -58,6 +58,80 @@ fn maps_pi_subagent_tool_events_to_lightweight_card_lifecycle() {
     )));
 }
 
+/// Verifies `materialize_extension_in` checks file presence on every call and automatically
+/// re-materializes the extension file if deleted externally without leaking temp dirs.
+#[test]
+fn materialize_extension_recreates_deleted_temp_file() {
+    let dir = tempfile::tempdir().expect("create isolated test dir");
+    let ext_dir = dir.path().join("pi-ext");
+    let first = crate::extension::materialize_extension_in(&ext_dir)
+        .expect("initial materialize must succeed");
+    assert!(
+        first.is_file(),
+        "extension file must exist after first call"
+    );
+
+    std::fs::remove_file(&first).expect("delete materialized extension");
+    assert!(!first.exists(), "extension file should be removed");
+
+    let recreated = crate::extension::materialize_extension_in(&ext_dir)
+        .expect("second materialize must recover after deletion");
+    assert_eq!(recreated, first);
+    assert!(recreated.is_file(), "recreated extension file must exist");
+    let content = std::fs::read_to_string(&recreated).expect("read recreated extension");
+    assert_eq!(content, crate::extension::EXTENSION_SOURCE);
+}
+
+/// Verifies `materialize_extension_in` enforces private permissions (on Unix) and detects
+/// equal-length tampering by restoring authentic contents.
+#[test]
+fn materialize_extension_uses_private_dir_and_repairs_same_length_tampering() {
+    let dir = tempfile::tempdir().expect("create isolated test dir");
+    let ext_dir = dir.path().join("pi-ext");
+    let path =
+        crate::extension::materialize_extension_in(&ext_dir).expect("materialize must succeed");
+    let parent = path
+        .parent()
+        .expect("materialized extension must have a private parent directory");
+    assert_eq!(parent, ext_dir.as_path());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir_mode = std::fs::symlink_metadata(parent)
+            .expect("stat parent dir")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = std::fs::symlink_metadata(&path)
+            .expect("stat extension file")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700, "private extension dir must be 0700");
+        assert_eq!(file_mode, 0o600, "private extension file must be 0600");
+    }
+
+    let tampered = "X".repeat(crate::extension::EXTENSION_SOURCE.len());
+    assert_eq!(tampered.len(), crate::extension::EXTENSION_SOURCE.len());
+    std::fs::write(&path, &tampered).expect("overwrite with equal-length tampered script");
+
+    let repaired = crate::extension::materialize_extension_in(&ext_dir)
+        .expect("materialize must detect and repair tampering");
+    assert_eq!(repaired, path);
+    let actual = std::fs::read_to_string(&repaired).expect("read repaired extension");
+    assert_eq!(actual, crate::extension::EXTENSION_SOURCE);
+}
+
+/// Verifies the default persistent extension directory targets Pamu's user-private app-data path
+/// rather than the shared OS temp directory.
+#[test]
+fn resolve_private_extension_dir_avoids_shared_temp_root() {
+    if let Some(dir) = crate::extension::resolve_private_extension_dir() {
+        assert!(dir.ends_with(std::path::Path::new("Pamu").join("runtime").join("pi-ext")));
+        assert_ne!(dir, std::env::temp_dir());
+    }
+}
+
 /// Verifies Pi injects `--no-extensions` before Pamu's own `--extension <approval>` on untrusted
 /// workspaces and omits `--no-extensions` once trusted.
 #[test]
@@ -132,9 +206,9 @@ fn pi_message_usage_extracts_disjoint_buckets_ignores_zero_cost_and_parses_rate_
 
 #[test]
 fn pi_auth_probe_detects_cli_api_key_instance_env_and_agent_auth_json() {
-    use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
+    use pamu_provider_api::{ProviderAuthStatus, ResolvedProviderLaunch};
 
-    let settings = ProviderSettings::new("pi");
+    let settings = ResolvedProviderLaunch::new("pi");
     assert_eq!(
         crate::launch_args::inspect_local_auth(
             &settings,
@@ -152,7 +226,7 @@ fn pi_auth_probe_detects_cli_api_key_instance_env_and_agent_auth_json() {
         r#"{"anthropic":{"type":"api_key","key":"sk-ant"}}"#,
     )
     .unwrap();
-    let mut with_agent_dir = ProviderSettings::new("pi");
+    let mut with_agent_dir = ResolvedProviderLaunch::new("pi");
     with_agent_dir.runtime.environment = vec![(
         "PI_CODING_AGENT_DIR".into(),
         dir.path().to_string_lossy().into_owned(),
@@ -165,7 +239,7 @@ fn pi_auth_probe_detects_cli_api_key_instance_env_and_agent_auth_json() {
         }
     );
 
-    let mut with_env_key = ProviderSettings::new("pi");
+    let mut with_env_key = ResolvedProviderLaunch::new("pi");
     with_env_key.runtime.environment = vec![("OPENAI_API_KEY".into(), "sk-openai".into())];
     assert_eq!(
         crate::launch_args::inspect_local_auth(&with_env_key, &[]),
@@ -181,7 +255,7 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
     use std::io::Write;
 
     use pamu_adapter_support::reasoning::normalize_reasoning_effort;
-    use pamu_provider_api::{PiInstanceConfig, ProviderDriverConfig, ProviderSettings};
+    use pamu_provider_api::{PiInstanceConfig, ProviderConfig, ProviderLaunchSpec};
 
     let dir = tempfile::tempdir().unwrap();
     let cfg_bin = dir.path().join("pi-configured.exe");
@@ -195,14 +269,14 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
         std::fs::set_permissions(&top_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    let settings = ProviderSettings {
+    let settings = ProviderLaunchSpec {
         provider: "pi".into(),
         executable_path: Some(top_bin),
-        driver_config: Some(ProviderDriverConfig::Pi(PiInstanceConfig {
+        provider_config: Some(ProviderConfig::Pi(PiInstanceConfig {
             binary_path: Some(cfg_bin.to_string_lossy().into_owned()),
             ..PiInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
     let resolved = crate::locate(&settings).expect("configured binary_path should resolve");
     assert_eq!(resolved, cfg_bin);
@@ -345,5 +419,131 @@ fn resolve_model_slug_checked_guards_unrefreshed_multi_slash_ids() {
     assert_eq!(
         resolve_model_slug_checked("anthropic/claude-sonnet-4", &[], false).unwrap(),
         ("anthropic".into(), "claude-sonnet-4".into())
+    );
+}
+
+/// Executes `core/adapters/pi/src/extension.js` under a real JS runtime (`node` / `bun`) against
+/// a real filesystem symlink/junction `dir/link -> outside_dir` and verifies neither relative
+/// `dir/link/../evil.txt` nor absolute `<root>/dir/link/../evil.txt` can escape the workspace.
+#[test]
+fn pi_extension_blocks_symlink_dotdot_escape_for_relative_and_absolute_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    let nested_dir = workspace.join("dir");
+    let outside_dir = temp.path().join("outside").join("sub");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    std::fs::create_dir_all(&outside_dir).unwrap();
+
+    let link = nested_dir.join("link");
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(&outside_dir, &link).is_err() {
+            pamu_platform::process::create_windows_junction(&link, &outside_dir)
+                .expect("create junction for Pi extension test");
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside_dir, &link)
+            .expect("create symlink for Pi extension test");
+    }
+
+    let canonical_ws = dunce::canonicalize(&workspace).unwrap();
+    let extension_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/extension.js");
+    let runtime = pamu_platform::process::resolve_executable(
+        "node",
+        None,
+        pamu_platform::process::native_entry,
+    )
+    .or_else(|_| {
+        pamu_platform::process::resolve_executable(
+            "bun",
+            None,
+            pamu_platform::process::native_entry,
+        )
+    })
+    .expect("node or bun must be installed to run Pi extension symlink test");
+
+    let script = r#"
+import { pathToFileURL } from "node:url";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+const [extPath, wsRoot] = process.argv.slice(1);
+const mod = await import(pathToFileURL(extPath).href);
+const canonical = fs.realpathSync(wsRoot);
+const absEscape = `${canonical}${path.sep}dir${path.sep}link${path.sep}..${path.sep}evil.txt`;
+const result = {
+  relEscape: mod.isPathWithinWorkspace(canonical, "dir/link/../evil.txt"),
+  absEscape: mod.isPathWithinWorkspace(canonical, absEscape),
+  directEscape: mod.isPathWithinWorkspace(canonical, "dir/link/evil.txt"),
+  relSafe: mod.isPathWithinWorkspace(canonical, "dir/nonexistent/../safe.txt"),
+  absSafe: mod.isPathWithinWorkspace(canonical, `${canonical}${path.sep}dir${path.sep}safe.txt`),
+};
+console.log(JSON.stringify(result));
+"#;
+
+    let mut cmd = pamu_platform::process::std_command(&runtime);
+    cmd.args(["--input-type=module", "-e", script])
+        .arg(&extension_path)
+        .arg(&canonical_ws);
+    let output = cmd.output().expect("execute Pi extension test script");
+    assert!(
+        output.status.success(),
+        "JS runtime failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("parse JS JSON output");
+    assert_eq!(
+        parsed["relEscape"], false,
+        "relative dir/link/../evil.txt must be blocked"
+    );
+    assert_eq!(
+        parsed["absEscape"], false,
+        "absolute <root>/dir/link/../evil.txt must be blocked"
+    );
+    assert_eq!(
+        parsed["directEscape"], false,
+        "direct symlink escape must be blocked"
+    );
+    assert_eq!(
+        parsed["relSafe"], true,
+        "in-workspace nonexistent/.. path must stay allowed"
+    );
+    assert_eq!(
+        parsed["absSafe"], true,
+        "in-workspace absolute path must stay allowed"
+    );
+}
+
+/// Verifies Pi short-lived catalog RPC spawns with secrets so stderr errors redact
+/// `launch.runtime.secret_values` into `[REDACTED]`.
+#[tokio::test]
+async fn pi_ephemeral_catalog_redacts_secrets_in_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = "pi-ephemeral-secret-99";
+    let script_path = dir.path().join("fake-pi-crash.js");
+    std::fs::write(
+        &script_path,
+        format!(
+            "process.stderr.write('pi rpc error Bearer {secret}\\n', () => process.exit(1));\n"
+        ),
+    )
+    .unwrap();
+
+    let mut launch = pamu_provider_api::ResolvedProviderLaunch::new("pi");
+    launch.spec.executable_path = Some(script_path);
+    launch.runtime.secret_values = vec![secret.into()];
+
+    let err = crate::catalog::run_list_catalog(dir.path().to_path_buf(), launch)
+        .await
+        .expect_err("crashing pi catalog RPC must fail");
+    let msg = err.to_string();
+    assert!(msg.contains("[REDACTED]"), "expected [REDACTED] in: {msg}");
+    assert!(
+        !msg.contains(secret),
+        "secret leaked in pi catalog error: {msg}"
     );
 }

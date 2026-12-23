@@ -5,20 +5,22 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Weak},
+    sync::Weak,
 };
 
-use pamu_provider_api::{TurnInput, WorkspaceBinding};
+use pamu_provider_api::{TurnInput, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
-    model::{Thread, ThreadChange, TurnQueueBlocker, TurnQueueSummary, TurnStatus},
+    model::{Thread, ThreadChange, TurnQueueBlocker, TurnQueueSummary},
+    storage::PendingStoreWrite,
+    support::now_epoch_millis,
     workspace::identity_key_for_stored_path,
 };
 
 use super::{
-    hooks::CheckpointLifecycleHook,
-    state::{RuntimeInner, State},
+    commands::pre_dispatch::{PreDispatchLaunch, PreparedTurnDispatch, dispatch_prepared_turn},
+    state::{PreDispatchState, RuntimeInner, State, TurnStatusUpdate},
 };
 
 /// Identifies the active thread and turn currently holding a workspace's exclusive write lease.
@@ -382,195 +384,88 @@ fn collect_queue_updates(
         .collect()
 }
 
-/// RAII guard settling a pre-dispatch `Starting` turn (releasing its write lease and aborting any
-/// unfinalized baseline checkpoint) if the async off-lock preparation future is dropped or aborted.
-pub(super) struct PreDispatchTurnGuard {
-    weak_inner: Weak<RuntimeInner>,
-    thread_id: Uuid,
-    turn_id: Uuid,
-    checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
-    captured_before: bool,
-    armed: bool,
-}
-
-impl PreDispatchTurnGuard {
-    /// Creates an armed guard for `(thread_id, turn_id)` covering off-lock pre-dispatch work.
-    pub(super) fn new(
-        weak_inner: Weak<RuntimeInner>,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
-    ) -> Self {
-        Self {
-            weak_inner,
-            thread_id,
-            turn_id,
-            checkpoint_hook,
-            captured_before: false,
-            armed: true,
-        }
-    }
-
-    /// Marks that a pre-turn baseline checkpoint was captured and needs `abort_before` on abort.
-    pub(super) fn mark_captured_before(&mut self) {
-        self.captured_before = true;
-    }
-
-    /// Disarms the guard once the turn is explicitly dispatched or settled cleanly.
-    pub(super) fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for PreDispatchTurnGuard {
-    /// Spawns asynchronous cleanup to release any held write lease and settle `Starting` turns on cancellation.
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let Some(inner) = self.weak_inner.upgrade() else {
-            return;
-        };
-        let thread_id = self.thread_id;
-        let turn_id = self.turn_id;
-        let checkpoint_hook = self.checkpoint_hook.take();
-        let captured_before = self.captured_before;
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                {
-                    let mut state = inner.state.lock().await;
-                    let still_starting = state.live_turns.get(&thread_id).is_some_and(|live| {
-                        live.turn_id() == turn_id && live.status() == TurnStatus::Starting
-                    });
-                    if still_starting {
-                        let _ = state.finish(
-                            thread_id,
-                            turn_id,
-                            TurnStatus::Interrupted,
-                            Some("轮次派发被中止".into()),
-                            None,
-                        );
-                    } else if state.write_leases.holds_lease(thread_id) {
-                        state.release_write_lease_and_promote(thread_id, Some(turn_id));
-                    }
-                }
-                if captured_before && let Some(hook) = checkpoint_hook {
-                    hook.abort_before(thread_id, turn_id).await;
-                }
-            });
-        }
-    }
-}
-
-/// Resolves provider instance settings for a promoted write-lease turn outside the global runtime mutex,
-/// then re-validates turn liveness and dispatches (or fails and advances the queue) under the lock.
-pub(super) async fn finish_promoted_turn_dispatch(
+/// Validates a promoted write-lease turn off-lock (verifying its `Starting` write committed and the
+/// thread remains non-archived) and hands off to the unified `dispatch_prepared_turn` pipeline.
+async fn promote_queued_write_turn(
     weak_inner: Weak<RuntimeInner>,
     next: QueuedWriteTurn,
-    record: Thread,
+    starting_write: Option<PendingStoreWrite<()>>,
 ) {
     let Some(inner) = weak_inner.upgrade() else {
         return;
     };
-    let checkpoint_hook = inner.checkpoint_hook.read().expect("lock poisoned").clone();
-    let mut guard = PreDispatchTurnGuard::new(
-        weak_inner,
-        next.thread_id,
-        next.turn_id,
-        checkpoint_hook.clone(),
-    );
-    let resolved = inner.instance_resolver.resolve_for_turn(&record);
-    let is_local_workspace = resolved.as_ref().ok().is_some_and(|settings| {
-        inner
-            .providers
-            .get(settings.provider.as_str())
-            .is_some_and(|provider| provider.workspace_binding(settings) == WorkspaceBinding::Local)
-    });
-    let captured_before = if is_local_workspace
-        && next.input.permission_mode.requires_write_lease()
-        && record.provider.server_url.is_none()
-        && let Some(hook) = checkpoint_hook.as_ref()
+    if let Some(write) = starting_write
+        && let Err(error) = write.await
     {
-        hook.capture_before(
-            next.thread_id,
-            next.turn_id,
-            record.workspace_id,
-            record.execution_root().to_path_buf(),
-        )
-        .await;
-        guard.mark_captured_before();
-        true
-    } else {
-        false
-    };
-    let prepared_mcps = match resolved.as_ref() {
-        Ok(_) => {
-            super::commands::extensions::prepare_session_mcp_servers_inner(&inner, &record).await
-        }
-        Err(_) => super::commands::extensions::PreparedSessionMcps::default(),
-    };
-    let mut state = inner.state.lock().await;
-    let still_starting = !state.shutting_down
-        && !state.deleting_threads.contains(&next.thread_id)
-        && state.live_turns.get(&next.thread_id).is_some_and(|live| {
-            live.turn_id() == next.turn_id && live.status() == TurnStatus::Starting
-        });
-    if !still_starting {
-        if state.write_leases.holds_lease(next.thread_id) {
-            state.release_write_lease_and_promote(next.thread_id, Some(next.turn_id));
-        }
-        guard.disarm();
-        drop(state);
-        if captured_before && let Some(hook) = checkpoint_hook {
-            hook.abort_before(next.thread_id, next.turn_id).await;
-        }
+        fail_promoted_write_turn(&inner, next.thread_id, next.turn_id, error.to_string()).await;
         return;
     }
-    guard.disarm();
-    let runtime_settings = match resolved {
-        Ok(settings) => settings,
-        Err(error) => {
-            let _ = state.finish(
+    let thread_id = next.thread_id;
+    let record = match inner.store.read(move |store| store.thread(thread_id)).await {
+        Ok(record) if record.archived_at.is_none() => record,
+        Ok(_) => {
+            fail_promoted_write_turn(
+                &inner,
                 next.thread_id,
                 next.turn_id,
-                TurnStatus::Failed,
-                Some(error.to_string()),
-                None,
-            );
+                "归档线程无法执行排队轮次".into(),
+            )
+            .await;
+            return;
+        }
+        Err(error) => {
+            fail_promoted_write_turn(&inner, next.thread_id, next.turn_id, error.to_string()).await;
             return;
         }
     };
-    let Some(provider) = inner
-        .providers
-        .get(runtime_settings.provider.as_str())
-        .cloned()
-    else {
-        let _ = state.finish(
-            next.thread_id,
-            next.turn_id,
-            TurnStatus::Failed,
-            Some("Provider 未接入".into()),
-            None,
-        );
-        return;
+    dispatch_prepared_turn(
+        inner,
+        PreparedTurnDispatch {
+            thread_id: next.thread_id,
+            turn_id: next.turn_id,
+            record,
+            input: next.input,
+            launch: PreDispatchLaunch::ResolveDeferred,
+            advance_compaction_on_abort: false,
+            pre_armed_guard: None,
+        },
+    )
+    .await;
+}
+
+/// Settles a promoted write-lease turn that failed pre-dispatch validation into `TurnStatus::Failed`,
+/// clearing its pre-dispatch barrier and releasing the write lease so subsequent waiters can proceed.
+async fn fail_promoted_write_turn(
+    inner: &RuntimeInner,
+    thread_id: Uuid,
+    turn_id: Uuid,
+    reason: String,
+) {
+    let persist = {
+        let mut state = inner.state.lock().await;
+        if state
+            .pre_dispatch_turns
+            .get(&thread_id)
+            .is_some_and(|entry| entry.turn_id == turn_id)
+        {
+            state.pre_dispatch_turns.remove(&thread_id);
+        }
+        let still_live = state
+            .live_turns
+            .get(&thread_id)
+            .is_some_and(|live| live.turn_id() == turn_id && !live.status().is_terminal());
+        if still_live {
+            state.finish(thread_id, turn_id, TurnStatus::Failed, Some(reason), None);
+        } else if state.write_leases.holds_lease(thread_id) {
+            state.release_write_lease_and_promote(thread_id, Some(turn_id));
+        }
+        state.take_persist_batch()
     };
-    let _ = state.dispatch_turn_to_provider(
-        next.thread_id,
-        next.turn_id,
-        record,
-        runtime_settings,
-        provider,
-        next.input,
-        prepared_mcps.servers,
-        prepared_mcps.fingerprint,
-    );
-    for notice in prepared_mcps.notices {
-        let _ = state.receive_provider_notice(next.thread_id, Some(next.turn_id), notice);
-    }
+    let _ = persist.finish(inner).await;
 }
 
 impl State {
-    /// Builds a `TurnQueueSummary` enriched with the lease blocker identity and thread title when applicable.
+    /// Builds a `TurnQueueSummary` enriched with the lease blocker identity and cached thread title.
     pub(super) fn build_queue_summary(
         &self,
         position: usize,
@@ -579,10 +474,9 @@ impl State {
         let blocker = match blocker {
             LeaseBlocker::Thread(thread_id) => {
                 let thread_title = self
-                    .store
-                    .with_reader_sync(|store| store.thread(thread_id))
-                    .ok()
-                    .and_then(|thread| thread.title);
+                    .thread_meta
+                    .peek(&thread_id)
+                    .and_then(|meta| meta.title.clone());
                 TurnQueueBlocker::Thread {
                     thread_id,
                     thread_title,
@@ -602,7 +496,7 @@ impl State {
             {
                 live.set_queue(Some(summary.clone()));
             }
-            let _ = self.broadcast_change(
+            self.broadcast_change(
                 update.thread_id,
                 ThreadChange::TurnState {
                     turn_id: update.turn_id,
@@ -635,8 +529,46 @@ impl State {
         self.apply_release_outcomes(outcomes);
     }
 
-    /// Publishes queue updates and transitions newly promoted queued turns cleanly, advancing
-    /// past non-runnable waiters without holding recursive state.
+    /// Settles a promoted turn that could not be spawned into terminal `Failed` state and notifies subscribers.
+    fn settle_unspawnable_promotion(&mut self, thread_id: Uuid, turn_id: Uuid, reason: String) {
+        self.set_status(
+            thread_id,
+            turn_id,
+            TurnStatusUpdate {
+                status: TurnStatus::Failed,
+                queue: None,
+                error: Some(reason),
+                failure: None,
+                completed_at: Some(now_epoch_millis()),
+            },
+        );
+    }
+
+    /// Transitions a promoted queued turn into `Starting` and returns its dedicated ordered write handle.
+    fn begin_promoted_starting_status(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) -> Option<PendingStoreWrite<()>> {
+        let prior_batch = self.take_persist_batch();
+        self.set_status(
+            thread_id,
+            turn_id,
+            TurnStatusUpdate {
+                status: TurnStatus::Starting,
+                queue: None,
+                error: None,
+                failure: None,
+                completed_at: None,
+            },
+        );
+        let starting_batch = self.take_persist_batch();
+        self.pending_persist = prior_batch;
+        starting_batch.into_single_write()
+    }
+
+    /// Publishes queue updates and transitions newly promoted queued turns cleanly, settling any
+    /// unspawnable waiter into terminal `Failed` state rather than leaving it permanently `Queued`.
     fn apply_release_outcomes(&mut self, outcomes: Vec<LeaseReleaseOutcome>) {
         let mut pending = VecDeque::from(outcomes);
         while let Some(outcome) = pending.pop_front() {
@@ -644,54 +576,41 @@ impl State {
             let Some(next) = outcome.promoted else {
                 continue;
             };
-            let record = (!self.shutting_down && !self.deleting_threads.contains(&next.thread_id))
-                .then(|| {
-                    self.store
-                        .with_reader_sync(|store| store.thread(next.thread_id))
-                        .ok()
-                        .filter(|r| r.archived_at.is_none())
-                })
-                .flatten();
-            let Some(record) = record else {
-                pending.extend(
-                    self.write_leases
-                        .release_holder(next.thread_id, Some(next.turn_id)),
-                );
-                continue;
-            };
-            let Some(handle) = tokio::runtime::Handle::try_current().ok().or_else(|| {
-                self.weak_inner
-                    .upgrade()
-                    .and_then(|inner| inner.tokio_handle.get().cloned())
-            }) else {
-                pending.extend(
-                    self.write_leases
-                        .release_holder(next.thread_id, Some(next.turn_id)),
-                );
-                continue;
-            };
-            if self
-                .set_status(
-                    next.thread_id,
-                    next.turn_id,
-                    TurnStatus::Starting,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-                .is_err()
-            {
+            if self.shutting_down || self.deleting_threads.contains(&next.thread_id) {
                 pending.extend(
                     self.write_leases
                         .release_holder(next.thread_id, Some(next.turn_id)),
                 );
                 continue;
             }
-            handle.spawn(finish_promoted_turn_dispatch(
+            let Some(handle) = tokio::runtime::Handle::try_current().ok().or_else(|| {
+                self.weak_inner
+                    .upgrade()
+                    .and_then(|inner| inner.tokio_handle.get().cloned())
+            }) else {
+                self.settle_unspawnable_promotion(
+                    next.thread_id,
+                    next.turn_id,
+                    "运行时调度器不可用，无法启动排队轮次".into(),
+                );
+                pending.extend(
+                    self.write_leases
+                        .release_holder(next.thread_id, Some(next.turn_id)),
+                );
+                continue;
+            };
+            let starting_write = self.begin_promoted_starting_status(next.thread_id, next.turn_id);
+            self.pre_dispatch_turns.insert(
+                next.thread_id,
+                PreDispatchState {
+                    turn_id: next.turn_id,
+                    interrupt_requested: false,
+                },
+            );
+            handle.spawn(promote_queued_write_turn(
                 self.weak_inner.clone(),
                 next,
-                record,
+                starting_write,
             ));
         }
     }

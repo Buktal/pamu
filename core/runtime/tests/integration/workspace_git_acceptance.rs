@@ -15,51 +15,28 @@
 //! 7. Missing `git` binary graceful degradation (`git_unavailable`) with file browsing intact.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git_raw as run_git};
 
-use std::{collections::HashMap, fs, path::Path, process::Command, sync::Arc, time::Duration};
+use std::{collections::HashMap, fs, path::Path, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
     ExecutionRoot, GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBinaryPolicy,
     RuntimeError, RuntimeServices, RuntimeServicesOptions, WORKSPACE_DIR_MAX_ENTRIES,
     WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
     git::{GitCommitRequest, GitDiffScope, GitUnavailableReason},
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus, WorkspaceReferenceKind,
-    },
+    model::CreateThread,
     workspace_files::WorkspaceFilePreview,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus, WorkspaceReferenceKind,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
 const EIGHT_MIB: u64 = 8 * 1024 * 1024;
 const TWO_FIFTY_SIX_KIB: usize = 256 * 1024;
-
-/// Runs a local `git` subprocess directly inside a test fixture directory and asserts exit code 0.
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LANGUAGE", "C")
-        .env("LC_ALL", "C")
-        .args(args)
-        .output()
-        .expect("git executable must be available for workspace-git acceptance tests");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {:?}: stderr={}",
-        args,
-        dir,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 /// Initializes a clean local Git repository with deterministic test identity and disabled autocrlf.
 fn init_repo(dir: &Path) {
@@ -72,7 +49,9 @@ fn open_services(
     providers: Vec<Arc<dyn ProviderAdapter>>,
     options: RuntimeServicesOptions,
 ) -> RuntimeServices {
-    RuntimeServices::open_with_options(&db_dir.join("agent.sqlite3"), providers, options)
+    pamu_agent_runtime::RuntimeBuilder::new(db_dir.join("agent.sqlite3"), providers)
+        .services_options(options)
+        .build_services()
         .expect("open test runtime services")
 }
 
@@ -84,19 +63,8 @@ fn create_dir_link(target: &Path, link: &Path) -> bool {
     }
     #[cfg(windows)]
     {
-        if std::os::windows::fs::symlink_dir(target, link).is_ok() {
-            return true;
-        }
-        Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                link.to_str().unwrap(),
-                target.to_str().unwrap(),
-            ])
-            .status()
-            .is_ok_and(|s| s.success())
+        std::os::windows::fs::symlink_dir(target, link).is_ok()
+            || pamu_platform::process::create_windows_junction(link, target).is_ok()
     }
 }
 
@@ -146,7 +114,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -159,7 +130,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let gates = Arc::clone(&self.gates);
         let started_tx = self.started_tx.clone();
         Box::pin(async move {
@@ -1100,7 +1074,7 @@ async fn write_lease_blocks_git_writes_while_allowing_reads_and_missing_git_keep
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("git-lease-fixture"),
+            provider: ProviderLaunchSpec::new("git-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,

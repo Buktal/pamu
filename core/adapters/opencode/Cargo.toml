@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 pamu-adapter-support = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 futures-util = { workspace = true }
@@ -21,13 +22,11 @@ reqwest = { workspace = true }
 serde_json = { workspace = true }
 sse-stream = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+url = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-junction = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }

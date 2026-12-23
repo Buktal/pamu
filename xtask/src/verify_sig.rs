@@ -30,6 +30,26 @@ struct TauriUpdaterPluginConfig {
     pubkey: String,
 }
 
+/// Strictly parses a Tauri v2 base64-wrapped minisign Ed25519 public key box from `tauri.conf.json`.
+pub fn parse_tauri_base64_pubkey(raw_pubkey: &str) -> Result<PublicKey, String> {
+    if raw_pubkey.trim().is_empty() {
+        return Err("tauri.conf.json plugins.updater.pubkey is missing or empty".to_string());
+    }
+    let normalized: String = raw_pubkey
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    let decoded_bytes = BASE64_STANDARD
+        .decode(&normalized)
+        .map_err(|_| "tauri.conf.json plugins.updater.pubkey is not valid base64".to_string())?;
+    let decoded = String::from_utf8(decoded_bytes).map_err(|_| {
+        "tauri.conf.json plugins.updater.pubkey must decode to a minisign public key block"
+            .to_string()
+    })?;
+    PublicKey::decode(decoded.trim())
+        .map_err(|err| format!("tauri.conf.json plugins.updater.pubkey is invalid: {err}"))
+}
+
 /// Parses a minisign public key from raw base64, plaintext `minisign.pub`, or Tauri base64-wrapped text.
 pub fn parse_public_key(raw: &str) -> Result<PublicKey, String> {
     let trimmed = raw.trim();
@@ -40,16 +60,10 @@ pub fn parse_public_key(raw: &str) -> Result<PublicKey, String> {
         return PublicKey::decode(trimmed)
             .map_err(|err| format!("Failed to decode minisign public key box: {err}"));
     }
-
-    let compact: String = trimmed.chars().filter(|ch| !ch.is_whitespace()).collect();
-    if let Ok(decoded_bytes) = BASE64_STANDARD.decode(&compact)
-        && let Ok(decoded_text) = String::from_utf8(decoded_bytes)
-        && decoded_text.contains('\n')
-    {
-        return PublicKey::decode(decoded_text.trim())
-            .map_err(|err| format!("Failed to decode base64-wrapped minisign public key: {err}"));
+    if let Ok(pubkey) = parse_tauri_base64_pubkey(trimmed) {
+        return Ok(pubkey);
     }
-
+    let compact: String = trimmed.chars().filter(|ch| !ch.is_whitespace()).collect();
     PublicKey::from_base64(&compact)
         .map_err(|err| format!("Failed to decode minisign public key: {err}"))
 }
@@ -68,7 +82,7 @@ pub fn load_pubkey_from_tauri_config(config_path: &Path) -> Result<PublicKey, St
             config_path.display()
         )
     })?;
-    parse_public_key(&config.plugins.updater.pubkey)
+    parse_tauri_base64_pubkey(&config.plugins.updater.pubkey)
 }
 
 /// Parses a minisign `.sig` payload from Tauri's base64-wrapped box or plaintext 4-line box.

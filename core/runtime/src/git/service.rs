@@ -15,28 +15,28 @@ use uuid::Uuid;
 
 use crate::{
     GitError, RuntimeError,
-    model::{ActiveLocalGitWriteSummary, LocalGitWriteKind},
-    pull_requests::{
-        ActiveGitDeliveryRegistry, GitPushBranchRequest, GitPushBranchResult, GitPushPreview,
-        GitPushPreviewRequest,
+    git_delivery::{
+        ActiveGitDeliveryRegistry, GitPushBounds, GitPushBranchRequest, GitPushPreview,
+        GitPushPreviewRequest, LocalPrGitContext, PushInvalidationTargets,
     },
+    model::{ActiveLocalGitWriteSummary, ExitBlockerSource, LocalGitWriteKind, RuntimeExitSummary},
     workspace::{ExecutionRoot, ResolvedExecutionRoot, WorkspaceRoots},
+    worktrees::WorktreeRemovalGate,
 };
 
 use super::{
     branch,
-    cli::{GitBinaryPolicy, GitCli},
+    cli::{GitBinaryPolicy, GitCli, run_git_blocking},
     commit, diff,
     lease::{
-        ActiveLocalGitWriteGuard, ExternalWriteLeaseGuard, GitWriteLeaseGate,
-        LocalGitWriteExitSummaryProvider, NoopWriteLeaseGate,
+        ActiveLocalGitWriteGuard, ExternalWriteLeaseGuard, GitWriteLeaseGate, NoopWriteLeaseGate,
+        WeakKeyedLocks,
     },
-    remote,
-    remote_push::{self, GitPushBounds, PushInvalidationTargets},
-    status,
+    remote, remote_push, status,
     types::{
         GitBranchListResult, GitChangedEvent, GitCommitRequest, GitCommitResult, GitDiffResult,
-        GitDiffScope, GitStatusSnapshot, GitStatusSummary, GitUnavailableReason,
+        GitDiffScope, GitPushBranchResult, GitStatusSnapshot, GitStatusSummary,
+        GitUnavailableReason,
     },
     watcher::GitMetadataWatcher,
 };
@@ -51,19 +51,14 @@ pub(crate) type WorktreeBranchSyncHook =
 /// Sync callback notified with remote URLs and branches after a controlled push succeeds.
 pub(crate) type PushSucceededHook = Arc<dyn Fn(&PushInvalidationTargets) + Send + Sync>;
 
-/// Builds the runtime error reported when a blocking Git task panics or is cancelled before completing.
-fn task_failed(task: &'static str) -> RuntimeError {
-    RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(task)))
-}
-
 /// Weak adapter bridging `GitService` into `AgentRuntime` without forming an ownership cycle.
 struct WeakLocalGitWriteExitProvider(Weak<GitServiceInner>);
 
-impl LocalGitWriteExitSummaryProvider for WeakLocalGitWriteExitProvider {
-    /// Returns a deterministically sorted snapshot of in-flight local Git writes.
-    fn active_local_git_writes(&self) -> Vec<ActiveLocalGitWriteSummary> {
+impl ExitBlockerSource for WeakLocalGitWriteExitProvider {
+    /// Appends a deterministically sorted snapshot of in-flight local Git writes.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
         let Some(inner) = self.0.upgrade() else {
-            return Vec::new();
+            return;
         };
         let mut items: Vec<_> = inner
             .active_writes
@@ -73,19 +68,20 @@ impl LocalGitWriteExitSummaryProvider for WeakLocalGitWriteExitProvider {
             .cloned()
             .collect();
         items.sort_by(|a, b| a.operation_id.cmp(&b.operation_id));
-        items
+        summary.active_local_git_writes.extend(items);
     }
 }
 
 /// Shared interior state backing cloned `GitService` sibling handles.
-pub(super) struct GitServiceInner {
-    cli: Arc<GitCli>,
+pub(crate) struct GitServiceInner {
+    pub(crate) cli: Arc<GitCli>,
     workspace_roots: WorkspaceRoots,
     write_lease_gate: Arc<dyn GitWriteLeaseGate>,
+    removal_gate: Arc<WorktreeRemovalGate>,
     delivery_registry: Arc<ActiveGitDeliveryRegistry>,
     active_writes: Arc<StdMutex<HashMap<String, ActiveLocalGitWriteSummary>>>,
     push_bounds: StdRwLock<GitPushBounds>,
-    pub(super) repo_write_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
+    pub(super) repo_write_locks: WeakKeyedLocks,
     events_tx: broadcast::Sender<GitChangedEvent>,
     branch_sync_hook: Arc<StdRwLock<Option<WorktreeBranchSyncHook>>>,
     push_succeeded_hook: StdRwLock<Option<PushSucceededHook>>,
@@ -96,7 +92,7 @@ pub(super) struct GitServiceInner {
 /// serialization, Agent write-lease mutual exclusion, and debounced `.git` metadata watching.
 #[derive(Clone)]
 pub struct GitService {
-    pub(super) inner: Arc<GitServiceInner>,
+    pub(crate) inner: Arc<GitServiceInner>,
 }
 
 impl GitService {
@@ -111,20 +107,23 @@ impl GitService {
         workspace_roots: WorkspaceRoots,
         write_lease_gate: Arc<dyn GitWriteLeaseGate>,
     ) -> Self {
-        Self::with_delivery_registry(
-            policy,
+        Self::with_shared_dependencies(
+            Arc::new(GitCli::new(policy)),
             workspace_roots,
             write_lease_gate,
+            Arc::new(WorktreeRemovalGate::default()),
             Arc::new(ActiveGitDeliveryRegistry::default()),
             GitPushBounds::default(),
         )
     }
 
-    /// Creates a `GitService` coordinated with a shared `ActiveGitDeliveryRegistry` and explicit push bounds.
-    pub(crate) fn with_delivery_registry(
-        policy: GitBinaryPolicy,
+    /// Creates a `GitService` coordinated with a shared `Arc<GitCli>`, `WorktreeRemovalGate`,
+    /// `ActiveGitDeliveryRegistry`, and explicit push bounds.
+    pub(crate) fn with_shared_dependencies(
+        cli: Arc<GitCli>,
         workspace_roots: WorkspaceRoots,
         write_lease_gate: Arc<dyn GitWriteLeaseGate>,
+        removal_gate: Arc<WorktreeRemovalGate>,
         delivery_registry: Arc<ActiveGitDeliveryRegistry>,
         push_bounds: GitPushBounds,
     ) -> Self {
@@ -133,13 +132,14 @@ impl GitService {
         let watcher = GitMetadataWatcher::new(events_tx.clone(), Arc::clone(&branch_sync_hook));
         Self {
             inner: Arc::new(GitServiceInner {
-                cli: Arc::new(GitCli::new(policy)),
+                cli,
                 workspace_roots,
                 write_lease_gate,
+                removal_gate,
                 delivery_registry,
                 active_writes: Arc::new(StdMutex::new(HashMap::new())),
                 push_bounds: StdRwLock::new(push_bounds),
-                repo_write_locks: Mutex::new(HashMap::new()),
+                repo_write_locks: WeakKeyedLocks::default(),
                 events_tx,
                 branch_sync_hook,
                 push_succeeded_hook: StdRwLock::new(None),
@@ -235,6 +235,14 @@ impl GitService {
     /// Stops the active watcher only if it currently observes `workspace_id`.
     pub async fn stop_watcher_if_watching(&self, workspace_id: Uuid) {
         self.inner.watcher.stop_if_watching(workspace_id).await;
+    }
+
+    /// Stops the active watcher if it currently observes `execution_root_key`.
+    pub(crate) async fn stop_watcher_for_execution_root(&self, execution_root_key: &str) {
+        self.inner
+            .watcher
+            .stop_if_watching_execution_root(execution_root_key)
+            .await;
     }
 
     /// Returns whether an active Agent write turn holds a lease on `target` or any overlapping `repo_root`.
@@ -333,8 +341,8 @@ impl GitService {
         .await
     }
 
-    /// Returns a weak exit summary provider exposing in-flight local Git writes without retaining a cycle.
-    pub(crate) fn weak_exit_summary_provider(&self) -> Arc<dyn LocalGitWriteExitSummaryProvider> {
+    /// Returns a weak exit-blocker source exposing in-flight local Git writes without retaining a cycle.
+    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
         Arc::new(WeakLocalGitWriteExitProvider(Arc::downgrade(&self.inner)))
     }
 
@@ -560,6 +568,7 @@ impl GitService {
             self.notify_push_succeeded(invalidation);
         }
         if report.result.ok {
+            let revision = self.inner.watcher.next_revision();
             let _ = self.inner.events_tx.send(GitChangedEvent {
                 workspace_id: resolved_root.workspace_id,
                 worktree_path: resolved_root.worktree_path,
@@ -567,7 +576,7 @@ impl GitService {
                 repo_root: report.repo_root_str,
                 current_branch: report.result.summary.current_branch.clone(),
                 detached_head: report.result.summary.detached_head,
-                revision: 0,
+                revision,
             });
         }
         Ok(report.result)
@@ -585,7 +594,7 @@ impl GitService {
     ) -> Result<
         (
             ResolvedExecutionRoot,
-            Result<remote::LocalPrGitContext, GitUnavailableReason>,
+            Result<LocalPrGitContext, GitUnavailableReason>,
         ),
         RuntimeError,
     > {
@@ -640,7 +649,8 @@ impl GitService {
         }
     }
 
-    /// Acquires the per-repository write lock and a transient `WriteLeaseRegistry` lease scoped to canonical `repo_root`.
+    /// Acquires the per-repository write lock and a transient `WriteLeaseRegistry` lease scoped to canonical `repo_root`,
+    /// entering `WorktreeRemovalGate` transiently around lease registration to prevent removal TOCTOU races.
     pub(crate) async fn acquire_write_lease(
         &self,
         target: ExecutionRoot,
@@ -663,7 +673,12 @@ impl GitService {
             .ensure_repo_idle(&scope_key)
             .await?;
         let repo_guard = repo_lock.lock_owned().await;
+        let removal_guard = self
+            .inner
+            .removal_gate
+            .enter_operation(&resolved_root.execution_path)?;
         let lease_guard = self.inner.write_lease_gate.try_acquire(scope_key).await?;
+        drop(removal_guard);
         Ok((resolved_root, repo_guard, lease_guard))
     }
 
@@ -678,9 +693,7 @@ impl GitService {
         F: FnOnce(Arc<GitCli>) -> Result<T, RuntimeError> + Send + 'static,
     {
         let cli = self.inner.cli.clone();
-        tokio::task::spawn_blocking(move || operation(cli))
-            .await
-            .map_err(|_| task_failed(task_label))?
+        run_git_blocking(task_label, move || operation(cli)).await
     }
 
     /// Executes a mutating Git operation under both the per-repo write mutex and a transient external write lease,
@@ -719,27 +732,18 @@ impl GitService {
         workspace_path: &Path,
     ) -> (String, Arc<Mutex<()>>) {
         let scope_key = self.resolve_repo_scope_key(workspace_path).await;
-        let mut map = self.inner.repo_write_locks.lock().await;
-        map.retain(|_, weak| weak.strong_count() > 0);
-        if let Some(existing) = map.get(&scope_key).and_then(Weak::upgrade) {
-            return (scope_key, existing);
-        }
-        let created = Arc::new(Mutex::new(()));
-        map.insert(scope_key.clone(), Arc::downgrade(&created));
-        (scope_key, created)
+        let lock = self.inner.repo_write_locks.get_or_create(&scope_key).await;
+        (scope_key, lock)
     }
 
     /// Resolves the canonical `repo_root` identity key for `workspace_path`, falling back to workspace identity outside Git repos.
     async fn resolve_repo_scope_key(&self, workspace_path: &Path) -> String {
-        let cli = self.inner.cli.clone();
-        let ws = workspace_path.to_path_buf();
-        tokio::task::spawn_blocking(move || {
-            cli.resolve_repository(&ws)
-                .map(|repo| repo.repo_lock_key)
-                .unwrap_or_else(|_| fallback_workspace_scope_key(&ws))
-        })
-        .await
-        .unwrap_or_else(|_| fallback_workspace_scope_key(workspace_path))
+        self.inner
+            .cli
+            .resolve_repository_async(workspace_path)
+            .await
+            .map(|repo| repo.repo_lock_key)
+            .unwrap_or_else(|_| fallback_workspace_scope_key(workspace_path))
     }
 }
 

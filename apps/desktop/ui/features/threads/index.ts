@@ -1,12 +1,8 @@
 /**
  * External interface for the `features/threads` module.
- * Exposes `ThreadView`, `ThreadExportMenu`, single-source thread activity derivation,
- * the headless turn submission pipeline, and unified thread UI cleanup registered into `draftStore`.
+ * Exposes `ThreadView`, `ThreadExportMenu`, fork actions, the headless turn submission pipeline,
+ * and unified thread UI cleanup wired by `ShellLifecycleCoordinator`.
  */
-import { useDraftStore } from "@/state";
-import { useQuestionDraftStore } from "./interactions/questionDraftStore";
-import { TurnSubmitGuard, threadSubmitRegistry } from "./submission";
-import { threadViewMemory } from "./threadViewMemory";
 
 export { ThreadExportMenu, useThreadExport } from "./export";
 export {
@@ -18,24 +14,10 @@ export {
   handoffFailedHomeSubmission,
   readComposerSubmissionSnapshot,
   submitComposerTurn,
+  TurnSubmitGuard,
+  threadSubmitRegistry,
 } from "./submission";
 export { ThreadView } from "./ThreadView";
+export { clearThreadUiState } from "./threadViewMemory";
 export { SubagentDetailPane } from "./turn/SubagentDetailPane";
 export { SubagentStatusAvatar } from "./turn/SubagentSummaryRow";
-export { TurnSubmitGuard, threadSubmitRegistry };
-
-// Purges all renderer-local UI state owned by features/threads (scroll/disclosure memory, question drafts, submit guard).
-export function clearThreadUiState(threadId: string): void {
-  threadViewMemory.clearThread(threadId);
-  useQuestionDraftStore.getState().clearThreadDrafts(threadId);
-  threadSubmitRegistry.clear(threadId);
-}
-
-useDraftStore.subscribe((state, prev) => {
-  if (
-    state.lastClearedThread &&
-    state.lastClearedThread !== prev.lastClearedThread
-  ) {
-    clearThreadUiState(state.lastClearedThread.threadId);
-  }
-});

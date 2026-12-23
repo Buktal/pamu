@@ -2,7 +2,7 @@
 // Maintains an ordered step list across tool calls within the session and produces
 // normalized PlanStep snapshots for Pamu's `planUpdated` event.
 import type { PlanStep, PlanStepStatus } from "@pamu/contracts";
-import { asRecord } from "./classify";
+import { asRecord } from "./util";
 
 /**
  * Stateful execution plan tracker reconciling Claude's full-list TodoWrite

@@ -9,7 +9,7 @@ pub use cache::{
     ACP_REGISTRY_CACHE_FILENAME, AcpRegistryCache, CachedAcpRegistry, LoadedAcpRegistry,
     current_epoch_ms,
 };
-pub use dedup::{builtin_driver_for_registry_id, is_builtin_deduped_registry_id};
+pub use dedup::{builtin_provider_for_registry_id, is_builtin_deduped_registry_id};
 pub use validate::{
     RegistryValidationError, ValidatedRegistryIndex, current_registry_platform_targets,
     is_valid_registry_agent_id, is_valid_registry_version, parse_and_validate_registry,

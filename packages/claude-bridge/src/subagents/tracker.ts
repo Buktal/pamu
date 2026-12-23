@@ -15,17 +15,10 @@ import type {
   SubagentOrigin,
   SubagentStatus,
   ToolCallStatus,
-  ToolKind,
 } from "@pamu/contracts";
-import {
-  asRecord,
-  classifyToolKind,
-  compactTitle,
-  extractToolTitle,
-  formatPayload,
-} from "@/classify";
 import { emit, runtime } from "@/state";
 import { markStarted, type Turn } from "@/turns";
+import { asRecord, compactTitle, formatPayload } from "@/util";
 import { hydrateClaudeSubagentHistory } from "./history";
 
 type ClaudeTaskSystemMessage =
@@ -48,7 +41,7 @@ interface TrackedSubagent {
   error: string | null;
   textBlocks: Map<string, string>;
   reasoningBlocks: Map<string, string>;
-  toolMeta: Map<string, { toolName: string; kind: ToolKind; title: string }>;
+  toolMeta: Map<string, { toolName: string }>;
   streamMessageId: string | undefined;
   streamBlocks: Map<
     number,
@@ -352,7 +345,7 @@ export class ClaudeSubagentTracker {
       );
     }
     const meta = subagent.toolMeta.get(message.tool_use_id);
-    const step = compactTitle(meta?.title ?? message.tool_name);
+    const step = compactTitle(meta?.toolName ?? message.tool_name);
     if (step && step !== subagent.currentStepSummary) {
       subagent.currentStepSummary = step;
       this.emitLifecycle(turn, subagent);
@@ -388,9 +381,9 @@ export class ClaudeSubagentTracker {
       this.emitSubagentDelta(turn, subagent, {
         itemId: `tool:${callId}`,
         kind: "tool_call",
-        title: meta?.title ?? null,
-        toolName: meta?.toolName ?? null,
-        toolKind: meta?.kind ?? null,
+        title: null,
+        rawToolName: meta?.toolName ?? null,
+        rawInput: null,
         status,
         outputDelta: !isError && outputText ? outputText : null,
         error: isError ? outputText || "工具调用失败" : null,
@@ -701,8 +694,8 @@ export class ClaudeSubagentTracker {
         | "plan_update"
         | "failure";
       title?: string | null;
-      toolName?: string | null;
-      toolKind?: ToolKind | null;
+      rawToolName?: string | null;
+      rawInput?: Record<string, unknown> | null;
       status?: "running" | "completed" | "failed" | null;
       textDelta?: string | null;
       inputPreview?: string | null;
@@ -720,8 +713,8 @@ export class ClaudeSubagentTracker {
         itemId: patch.itemId,
         kind: patch.kind,
         title: patch.title ?? null,
-        toolName: patch.toolName ?? null,
-        toolKind: patch.toolKind ?? null,
+        rawToolName: patch.rawToolName ?? null,
+        rawInput: patch.rawInput ?? null,
         status: patch.status ?? null,
         textDelta: patch.textDelta ?? null,
         inputPreview: patch.inputPreview ?? null,
@@ -758,20 +751,18 @@ export class ClaudeSubagentTracker {
     toolName: string,
     input: Record<string, unknown> | undefined,
   ) {
-    const kind = classifyToolKind(toolName);
-    const title = extractToolTitle(toolName, kind, input);
     const inputPreview = formatPayload(input);
-    subagent.toolMeta.set(callId, { toolName, kind, title });
+    subagent.toolMeta.set(callId, { toolName });
     this.emitSubagentDelta(turn, subagent, {
       itemId: `tool:${callId}`,
       kind: "tool_call",
-      title,
-      toolName,
-      toolKind: kind,
+      title: null,
+      rawToolName: toolName,
+      rawInput: input ?? null,
       status: "running",
       inputPreview,
     });
-    const step = compactTitle(title || toolName);
+    const step = compactTitle(toolName);
     if (step && step !== subagent.currentStepSummary) {
       subagent.currentStepSummary = step;
       this.emitLifecycle(turn, subagent);

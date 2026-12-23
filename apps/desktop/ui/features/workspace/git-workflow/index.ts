@@ -8,19 +8,12 @@ export {
   GitPushDialogBody,
   type GitPushDialogBodyProps,
 } from "./GitPushDialog";
-export { GitWorkflowHost } from "./GitWorkflowHost";
 export {
   type GitPushFailureState,
   hasMatchingBranchUpstream,
-  isOpenPullRequest,
-  OPEN_PULL_REQUEST_DIALOG_EVENT,
-  type OpenPullRequestDialogDetail,
   resolvePushFailureCopyKeys,
   shouldShowComposerGitPill,
 } from "./gitPushModel";
 export { isGitWorkflowAvailable } from "./gitWorkflowModel";
 
-export {
-  gitWorkflowStore,
-  useGitWorkflowStore,
-} from "./gitWorkflowStore";
+export { gitWorkflowStore } from "./gitWorkflowStore";

@@ -8,7 +8,7 @@ import type { TurnItem } from "@pamu/contracts";
 import { ArrowUpRight, GitFork } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import { useThreadNavigationStore } from "@/state";
+import { useNavigationStore } from "@/state";
 
 export type ForkNoticeTurnItem = Extract<TurnItem, { kind: "fork_notice" }>;
 
@@ -43,7 +43,7 @@ export function ForkNoticeDivider({
       onJumpToParent(item.sourceThreadId, item.sourceTurnId);
       return;
     }
-    useThreadNavigationStore.getState().openThreadAtTurn({
+    useNavigationStore.getState().openThreadAtTurn({
       threadId: item.sourceThreadId,
       turnId: item.sourceTurnId,
     });

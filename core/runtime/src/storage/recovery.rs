@@ -7,19 +7,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pamu_platform::fs_atomic::rename_with_retry;
 use rusqlite::{Connection, OpenFlags};
 use uuid::Uuid;
 
-use crate::{
-    error::StorageError,
-    support::{fs_atomic::rename_with_retry, now_epoch_millis},
-};
+use crate::{error::StorageError, support::now_epoch_millis};
 
 use super::{
     backup::{
         BACKUP_TEMP_PREFIX, MAX_BACKUP_TOTAL_BYTES, SQLITE_SIDECAR_SUFFIXES, atomic_publish_file,
-        create_database_snapshot_from_conn, create_pre_restore_snapshot, remove_file_and_sidecars,
-        sidecar_path, verify_connection_integrity,
+        backups_dir_for_data_dir, create_database_snapshot_from_conn, create_pre_restore_snapshot,
+        protected_backup_bytes, remove_file_and_sidecars, sidecar_path,
+        verify_connection_integrity,
     },
     schema::{CURRENT_SCHEMA_VERSION, read_schema_version, verify_required_tables},
 };
@@ -29,6 +28,31 @@ pub const MAX_RESTORE_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Standard 16-byte SQLite 3 database header magic string.
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+
+/// Structured reason a candidate SQLite database restore snapshot failed validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BackupValidationErrorKind {
+    #[error("snapshot file does not exist or cannot be read")]
+    FileUnreadable,
+    #[error("snapshot path is not a regular file")]
+    PathNotRegularFile,
+    #[error("snapshot file is empty or truncated")]
+    FileEmptyOrTruncated,
+    #[error("snapshot file exceeds the 2 GiB restore limit")]
+    FileTooLarge,
+    #[error("snapshot file does not carry a valid SQLite 3 magic header")]
+    InvalidMagic,
+    #[error("snapshot database could not be opened as SQLite")]
+    SqliteOpenFailed,
+    #[error("snapshot schema version could not be read")]
+    SchemaVersionUnreadable,
+    #[error("snapshot schema version does not match the current database baseline")]
+    IncompatibleSchemaVersion,
+    #[error("snapshot SQLite integrity check failed")]
+    IntegrityCheckFailed,
+    #[error("snapshot database is missing required baseline tables")]
+    MissingBaselineTables,
+}
 
 /// Validated metadata extracted from a candidate `.sqlite3` restore file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,9 +121,9 @@ pub fn prepare_database_restore(
         ))
     })?;
     fs::create_dir_all(data_dir)?;
-    // Pre-check safety-backup retention feasibility before host shutdown starts so >1 GiB live DBs
-    // reject cleanly without tearing down the active runtime first.
-    precheck_pre_restore_backup_retention(database_path)?;
+    // Pre-check schema-version compatibility and safety-backup retention feasibility before host
+    // shutdown starts so incompatible or oversized live DBs reject cleanly without tearing down runtime.
+    precheck_pre_restore_backup_retention(database_path, data_dir, snapshot_path)?;
     let staging_path = data_dir.join(format!(
         "{BACKUP_TEMP_PREFIX}restore-{}.tmp",
         Uuid::new_v4().simple()
@@ -127,38 +151,39 @@ fn open_validated_snapshot(
     path: &Path,
 ) -> Result<(Connection, ValidatedSnapshotInfo), StorageError> {
     let meta = fs::metadata(path)
-        .map_err(|_| StorageError::InvalidBackup("指定的快照文件不存在或无法读取".to_string()))?;
+        .map_err(|_| StorageError::InvalidBackup(BackupValidationErrorKind::FileUnreadable))?;
     if !meta.is_file() {
         return Err(StorageError::InvalidBackup(
-            "指定的路径不是有效的快照文件".to_string(),
+            BackupValidationErrorKind::PathNotRegularFile,
         ));
     }
     let size_bytes = meta.len();
     if size_bytes < SQLITE_HEADER_MAGIC.len() as u64 {
         return Err(StorageError::InvalidBackup(
-            "快照文件为空或已截断".to_string(),
+            BackupValidationErrorKind::FileEmptyOrTruncated,
         ));
     }
     if size_bytes > MAX_RESTORE_SNAPSHOT_BYTES {
         return Err(StorageError::InvalidBackup(
-            "快照文件超过 2 GiB 恢复上限".to_string(),
+            BackupValidationErrorKind::FileTooLarge,
         ));
     }
 
     verify_sqlite_magic_header(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)
-        .map_err(|_| StorageError::InvalidBackup("无法以 SQLite 数据库打开该快照".to_string()))?;
+        .map_err(|_| StorageError::InvalidBackup(BackupValidationErrorKind::SqliteOpenFailed))?;
 
     conn.execute_batch("BEGIN DEFERRED;")?;
-    let schema_version = read_schema_version(&conn)
-        .map_err(|_| StorageError::InvalidBackup("无法读取快照的版本号".to_string()))?;
+    let schema_version = read_schema_version(&conn).map_err(|_| {
+        StorageError::InvalidBackup(BackupValidationErrorKind::SchemaVersionUnreadable)
+    })?;
     if schema_version > CURRENT_SCHEMA_VERSION {
         return Err(StorageError::UnsupportedDatabaseVersion);
     }
     if schema_version != CURRENT_SCHEMA_VERSION {
         return Err(StorageError::InvalidBackup(
-            "快照版本与当前数据库基线不一致".to_string(),
+            BackupValidationErrorKind::IncompatibleSchemaVersion,
         ));
     }
 
@@ -166,12 +191,13 @@ fn open_validated_snapshot(
     let page_count: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
     if page_count.saturating_mul(page_size) > MAX_RESTORE_SNAPSHOT_BYTES as i64 {
         return Err(StorageError::InvalidBackup(
-            "快照数据超过 2 GiB 恢复上限".into(),
+            BackupValidationErrorKind::FileTooLarge,
         ));
     }
 
-    verify_connection_integrity(&conn)
-        .map_err(|_| StorageError::InvalidBackup("快照数据库完整性校验失败".to_string()))?;
+    verify_connection_integrity(&conn).map_err(|_| {
+        StorageError::InvalidBackup(BackupValidationErrorKind::IntegrityCheckFailed)
+    })?;
     verify_required_tables(&conn)?;
 
     Ok((
@@ -223,10 +249,10 @@ pub(crate) fn verify_sqlite_magic_header(path: &Path) -> Result<(), StorageError
     let mut file = fs::File::open(path)?;
     let mut header = [0u8; 16];
     file.read_exact(&mut header)
-        .map_err(|_| StorageError::InvalidBackup("快照文件不是有效的 SQLite 数据库".to_string()))?;
+        .map_err(|_| StorageError::InvalidBackup(BackupValidationErrorKind::InvalidMagic))?;
     if &header != SQLITE_HEADER_MAGIC {
         return Err(StorageError::InvalidBackup(
-            "快照文件头部校验失败，不是有效的 SQLite 数据库".to_string(),
+            BackupValidationErrorKind::InvalidMagic,
         ));
     }
     Ok(())
@@ -243,7 +269,7 @@ fn try_create_pre_restore_backup(
         Err(error) => return Err(StorageError::Io(error)),
         Ok(metadata) if !metadata.is_file() => {
             return Err(StorageError::InvalidBackup(
-                "当前数据库路径不是普通文件".into(),
+                BackupValidationErrorKind::PathNotRegularFile,
             ));
         }
         Ok(_) => {}
@@ -278,13 +304,17 @@ fn try_create_pre_restore_backup(
     create_pre_restore_snapshot(&conn, data_dir, &[snapshot_path]).map(Some)
 }
 
-/// Checks before host shutdown whether a readable current database would exceed the 1 GiB
-/// safety-backup retention ceiling, avoiding unnecessary shutdown on doomed restores.
-fn precheck_pre_restore_backup_retention(db_path: &Path) -> Result<(), StorageError> {
+/// Checks before host shutdown whether the live database has an unsupported higher schema version
+/// or would exceed the 1 GiB safety-backup retention budget (including WAL and protected snapshots).
+fn precheck_pre_restore_backup_retention(
+    db_path: &Path,
+    data_dir: &Path,
+    snapshot_path: &Path,
+) -> Result<(), StorageError> {
     let Ok(meta) = fs::metadata(db_path) else {
         return Ok(());
     };
-    if !meta.is_file() || meta.len() <= MAX_BACKUP_TOTAL_BYTES {
+    if !meta.is_file() {
         return Ok(());
     }
     if verify_sqlite_magic_header(db_path).is_err() {
@@ -309,10 +339,19 @@ fn precheck_pre_restore_backup_retention(db_path: &Path) -> Result<(), StorageEr
     let page_count: i64 = conn
         .pragma_query_value(None, "page_count", |row| row.get(0))
         .unwrap_or(0);
-    if page_size > 0
-        && page_count > 0
-        && (page_size as u64).saturating_mul(page_count as u64) > MAX_BACKUP_TOTAL_BYTES
-    {
+    let logical_bytes = if page_size > 0 && page_count > 0 {
+        (page_size as u64).saturating_mul(page_count as u64)
+    } else {
+        0
+    };
+    let wal_bytes = fs::metadata(sidecar_path(db_path, "-wal"))
+        .ok()
+        .filter(|m| m.is_file())
+        .map_or(0, |m| m.len());
+    let estimated_backup_bytes = logical_bytes.max(meta.len().saturating_add(wal_bytes));
+    let protected_bytes =
+        protected_backup_bytes(&backups_dir_for_data_dir(data_dir), &[snapshot_path]);
+    if estimated_backup_bytes.saturating_add(protected_bytes) > MAX_BACKUP_TOTAL_BYTES {
         return Err(StorageError::SnapshotRetentionExceeded);
     }
     Ok(())

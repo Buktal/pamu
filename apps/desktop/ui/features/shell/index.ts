@@ -6,7 +6,10 @@
 export { resolvePlatformShellChrome } from "@/state";
 
 export { HomeView } from "./home";
-export { DesktopHostRequiredNotice } from "./lifecycle";
+export {
+  DesktopHostRequiredNotice,
+  UncleanExitRecoveryBanner,
+} from "./lifecycle";
 export {
   ShellHorizontalCanvas,
   ShellWorkspaceBody,

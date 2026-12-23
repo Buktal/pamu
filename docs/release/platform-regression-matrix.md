@@ -6,9 +6,9 @@ Pamu 桌面端发布前人工实机回归清单，覆盖 **Windows x64（NSIS / 
 
 实机回归前须全部通过：
 
-1. `bun run check:ci` 全绿（Biome、设计令牌、结构门禁、Rustfmt、`@pamu/contracts` 同步、Claude 桥构建、TS 类型检查与单测、Clippy `-D warnings` 与全量 Rust 测试含 `soak_and_regression`）。
+1. `bun run check:all` 全绿（Biome、设计令牌、结构门禁、Rustfmt、`@pamu/contracts` 同步、Claude 桥构建、TS 类型检查与单测、Clippy `-D warnings` 与全量 Rust 测试含 `soak_and_regression`）。
 2. [.github/workflows/desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 通过（空白安装、中文空格路径、覆盖安装、当前数据库基线启动、高版本与损坏库拒开及原件字节保护、Windows `/DELETEAPPDATA` 卸载保留 `worktrees\`）。每次启动须使用独立日志或清空前次活跃日志，勿以旧 `ready` 判定；原生弹窗中的显式隔离动作留待实机回归验收。
-3. 开启 OS 签名时：Windows `Get-AuthenticodeSignature` 为 `Valid`，macOS 通过 [doctor-macos-release.sh](../../scripts/release/doctor-macos-release.sh)。
+3. 开启 OS 签名时：Windows `Get-AuthenticodeSignature` 为 `Valid`，macOS 通过 [doctor-macos-release.sh](../../scripts/packaging/doctor-macos-release.sh)。
 
 ## 2. 实机回归矩阵
 
@@ -37,7 +37,7 @@ Pamu 桌面端发布前人工实机回归清单，覆盖 **Windows x64（NSIS / 
 ```markdown
 ### 三平台实机回归记录（Pamu vX.Y.Z · Commit `<sha>`）
 
-- **自动化前置门禁**：`bun run check:ci` [PASS/FAIL] · `desktop-packages.yml` [run-url]
+- **自动化前置门禁**：`bun run check:all` [PASS/FAIL] · `desktop-packages.yml` [run-url]
 - **Windows x64**（OS 版本 / WebView2 版本）：R01–R13 [全通 / 异常项与错误编号]
 - **macOS arm64 / x64**（OS 版本 / 签名状态）：R01–R13 [全通 / 异常项与错误编号]
 - **Ubuntu 24.04 / 26.04 x64**（桌面环境 / IME 框架）：R01–R13 [全通 / 异常项与错误编号]

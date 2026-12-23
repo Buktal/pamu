@@ -3,15 +3,16 @@
 
 use std::collections::HashMap;
 
+use pamu_provider_api::{
+    ExecutionPlan, FailureDetail, PermissionMode, PlanStep, TurnAttachmentMeta, TurnStatus,
+    WorkspaceReference,
+};
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{
-        ExecutionPlan, FailureDetail, PermissionMode, PlanStep, Thread, Turn, TurnAttachmentMeta,
-        TurnItem, TurnItemDetail, TurnStatus, WorkspaceReference,
-    },
+    model::{Thread, Turn, TurnItem, TurnItemDetail},
     session_ops::TurnKind,
     turn::{extract_item_detail, hydrate_turn_items},
 };
@@ -28,10 +29,9 @@ use super::{
 /// Shared SQL column list selecting all persisted `Turn` columns from `turns`.
 pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider, model_id, prompt, status, permission_mode, attachments_json, references_json, started_at, completed_at, failure_json";
 
-/// Batched turn state persisted atomically on item boundaries, periodic checkpoints, and turn settlement.
-pub(crate) struct TurnCheckpoint<'a> {
+/// Batched turn state persisted atomically on item boundaries, periodic flushes, and turn settlement.
+pub(crate) struct TurnFlushBatch<'a> {
     pub turn_id: Uuid,
-    pub response: &'a str,
     pub status: TurnStatus,
     pub error: Option<&'a str>,
     pub failure: Option<&'a FailureDetail>,
@@ -187,9 +187,7 @@ impl Store {
             max_ordinal + 1
         };
         let (fallback_instance, fallback_provider): (Option<String>, Option<String>) = tx
-            .prepare_cached(
-                "SELECT COALESCE(instance_id, provider), provider FROM threads WHERE id = ?",
-            )?
+            .prepare_cached("SELECT instance_id, provider FROM threads WHERE id = ?")?
             .query_row([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?
             .unwrap_or((None, None));
@@ -238,11 +236,46 @@ impl Store {
         Ok(())
     }
 
-    /// Atomically persists a turn checkpoint (status, failure, dirty items, optional plan, and seq).
+    /// Removes an unstarted turn row and its search index entries when pre-publish cancellation
+    /// or gate failure rolls back an off-lock insert, clearing unlocked auto-titles on empty threads.
+    pub fn delete_unstarted_turn(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.write_tx()?;
+        let deleted = tx
+            .prepare_cached(
+                "DELETE FROM turns WHERE thread_id = ? AND id = ? AND status IN ('queued', 'starting')",
+            )?
+            .execute(params![thread_id, turn_id])?;
+        if deleted > 0 {
+            tx.prepare_cached(
+                "DELETE FROM thread_search_docs WHERE thread_id = ? AND turn_id = ?",
+            )?
+            .execute(params![thread_id, turn_id])?;
+            let cleared_title = tx
+                .prepare_cached(
+                    "UPDATE threads
+                     SET title = NULL
+                     WHERE id = ?
+                       AND title_locked = 0
+                       AND NOT EXISTS (SELECT 1 FROM turns WHERE thread_id = ?)",
+                )?
+                .execute(params![thread_id, thread_id])?;
+            if cleared_title > 0 {
+                upsert_title_index(&tx, thread_id, None)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Atomically persists a turn flush batch (status, failure, dirty items, optional plan, and seq).
     pub fn persist_turn_checkpoint(
         &mut self,
         thread_id: Uuid,
-        checkpoint: &TurnCheckpoint<'_>,
+        checkpoint: &TurnFlushBatch<'_>,
         seq: i64,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
@@ -320,19 +353,21 @@ impl Store {
             ])?;
         }
 
-        let assistant_text = extract_assistant_text_for_turn(
-            &tx,
-            thread_id,
-            checkpoint.turn_id,
-            checkpoint.response,
-        )?;
-        upsert_turn_doc_index(
-            &tx,
-            thread_id,
-            checkpoint.turn_id,
-            DOC_KIND_ASSISTANT,
-            &assistant_text,
-        )?;
+        let assistant_text_dirty = checkpoint
+            .items
+            .iter()
+            .any(|(_, item)| matches!(item, TurnItem::AssistantText { .. }));
+        if assistant_text_dirty {
+            let assistant_text =
+                extract_assistant_text_for_turn(&tx, thread_id, checkpoint.turn_id)?;
+            upsert_turn_doc_index(
+                &tx,
+                thread_id,
+                checkpoint.turn_id,
+                DOC_KIND_ASSISTANT,
+                &assistant_text,
+            )?;
+        }
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
         Ok(())

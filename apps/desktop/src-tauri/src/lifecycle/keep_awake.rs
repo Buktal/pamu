@@ -10,9 +10,7 @@ use pamu_agent_runtime::{AgentRuntime, diagnostics, diagnostics::stage};
 use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::APP_IDENTIFIER;
-
-use super::exit::ExitCoordinator;
+use crate::{APP_IDENTIFIER, host::DesktopHost};
 
 /// Grace period kept awake after active turn count transitions from non-zero back to zero.
 pub const KEEP_AWAKE_GRACE_PERIOD: Duration = Duration::from_secs(60);
@@ -185,9 +183,9 @@ impl OsSleepGuard {
 
 /// Spawns a cancellable background monitor syncing OS sleep prevention with active runtime turns.
 pub(super) fn spawn_keep_awake_monitor(app: &AppHandle, runtime: AgentRuntime) {
-    let coordinator = app.state::<ExitCoordinator>();
-    let shutdown = coordinator.shutdown_token();
-    coordinator.track_background_task(async move {
+    let host = app.state::<DesktopHost>();
+    let shutdown = host.exit.shutdown_token();
+    host.exit.track_background_task(async move {
         let mut tracker = KeepAwakeTracker::default();
         let mut guard = OsSleepGuard::default();
         let mut interval = tokio::time::interval(POLL_INTERVAL);

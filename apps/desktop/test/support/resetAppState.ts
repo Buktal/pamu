@@ -1,15 +1,35 @@
 /**
- * Test-only seam resetting module-global application stores (`useSettingsStore`,
- * `useNavigationStore`, `appToast`, `useDialogStore`, `useDraftStore`, `useThreadNavigationStore`).
- * Imported exclusively by `*.test.ts` suites and never by production code.
+ * Single test-only seam resetting all 28 module-global desktop Zustand stores, the shared
+ * React Query cache, shell lifecycle coordinator, and Tauri/transport overrides between tests.
+ * Imported exclusively by `apps/desktop/test/**` suites and never by production code.
  */
-import {
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-} from "@/agent/desktopSettingsModel";
+
+import { threadProjectionStore } from "@/agent/projection";
 import { useExtensionUnreadStore } from "@/features/extensions";
+import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
+import {
+  createInitialUpdateState,
+  useUpdaterStore,
+} from "@/features/settings/updater/updaterStore";
+import { bootShellLifecycle } from "@/features/shell/lifecycle";
+import { useTerminalStore } from "@/features/terminal/terminalStore";
+import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
+import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
+import { useProviderSwitchStore } from "@/features/threads/provider-switch";
 import { useFollowupQueueStore } from "@/features/threads/submission";
-import { useFolderTrustStore } from "@/features/workspace/folderTrustStore";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
+import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
+import { fileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
+import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
+import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
+import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { pullRequestStore } from "@/features/workspace/pull-requests";
+import { useWorkspaceCommandStore } from "@/features/workspace/workspaceCommands";
+import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
+import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
+import { clearAppQueryClient } from "@/lib/queryClient";
 import {
   appToast,
   DEFAULT_SIDE_PANE_SIZE,
@@ -21,14 +41,97 @@ import {
   useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
-  useThreadNavigationStore,
+  useThreadActivityStore,
   useWorkbenchSyncStore,
 } from "@/state";
+import {
+  createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
+import { resetTauriBridge } from "./fakeTauriBridge";
 import { resetTestTransports } from "./transportHarness";
 
-// Clears per-test transport overrides and restores hydrated default application stores.
+let stopTestShellLifecycle: (() => void) | null = null;
+
+// Boots the shell lifecycle coordinator once for integration tests and tracks its cleanup disposer.
+export function startShellLifecycleForTests(): () => void {
+  stopTestShellLifecycle?.();
+  const stop = bootShellLifecycle();
+  stopTestShellLifecycle = stop;
+  return () => {
+    stop();
+    if (stopTestShellLifecycle === stop) {
+      stopTestShellLifecycle = null;
+    }
+  };
+}
+
+// Disposes any shell lifecycle coordinator active in the current test case.
+export function stopShellLifecycleForTests(): void {
+  stopTestShellLifecycle?.();
+  stopTestShellLifecycle = null;
+}
+
+// Restores the singleton integrated terminal store to its clean default in-memory state for tests.
+export function resetTerminalStoreForTests(): void {
+  useTerminalStore.setState({
+    drawerOpen: false,
+    drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,
+    commandTargetRoot: null,
+    byRoot: {},
+  });
+}
+
+// Resets the desktop updater singleton store to clean initial state between tests.
+export function resetUpdaterStoreForTesting(): void {
+  useUpdaterStore.setState({
+    hydrated: false,
+    state: createInitialUpdateState(),
+    dialogOpen: false,
+    actionPending: false,
+    pendingInstallConfirmation: null,
+  });
+}
+
+// Resets the singleton `pullRequestStore` state and bumps generation counters cleanly for tests.
+export function resetPullRequestStoreForTests(): void {
+  pullRequestStore.getState().syncExecutionRoot({
+    workspaceId: null,
+    worktreePath: null,
+    rootKey: null,
+    branchName: null,
+    threadId: null,
+    gitAvailable: false,
+    hasRemotes: false,
+    detachedHead: false,
+  });
+  pullRequestStore.setState(pullRequestStore.getInitialState(), true);
+}
+
+// Resets a Zustand store with no closure-scoped timers or subscriptions back to its initial state.
+function resetStoreState<T>(store: {
+  getInitialState: () => T;
+  setState: (state: T, replace: true) => void;
+}): void {
+  store.setState(store.getInitialState(), true);
+}
+
+// Resets `useNavigationStore` and clears the active thread projection cleanly for tests.
+export function resetNavigationStoreForTests(): void {
+  resetStoreState(useNavigationStore);
+  void threadProjectionStore.getState().activateThread(null);
+}
+
+// Clears transport/bridge overrides, React Query cache, and all 28 singleton application stores.
 export function resetAppStateForTests(): void {
+  stopShellLifecycleForTests();
   resetTestTransports();
+  resetTauriBridge();
+  clearAppQueryClient();
+  resetTerminalStoreForTests();
+  resetUpdaterStoreForTesting();
+  resetPullRequestStoreForTests();
+
   useSettingsStore.setState({
     hydrated: true,
     hostInfo: INITIAL_HOST_INFO,
@@ -37,7 +140,7 @@ export function resetAppStateForTests(): void {
       providerInstances: createDefaultBuiltinInstances(),
     },
   });
-  useNavigationStore.getState().reset();
+  resetStoreState(useNavigationStore);
   useLayoutStore.setState({
     sidebarOpen: true,
     sidePaneOpen: false,
@@ -46,17 +149,37 @@ export function resetAppStateForTests(): void {
   });
   unmountToastHost();
   appToast.dismissAll();
-  useDialogStore.getState().reset();
+
+  resetStoreState(useDialogStore);
   useDraftStore.getState().reset();
-  useThreadNavigationStore.getState().reset();
   useWorkbenchSyncStore.getState().reset();
-  useFolderTrustStore.getState().reset();
-  useExtensionUnreadStore.getState().reset();
+  useWorkspaceTrustStore.getState().reset();
+  resetStoreState(useWorkspaceCommandStore);
+  resetStoreState(useExtensionUnreadStore);
   useFollowupQueueStore.getState().reset();
-  useLifecycleStore.setState({
-    dismissedRecoveryOrder: [],
-    dismissedRecoveryTurnIds: {},
-    dismissedProviderNoticeOrder: [],
-    dismissedProviderNoticeKeys: {},
-  });
+  useComposerAttachmentStore.getState().resetAll();
+  useProviderSwitchStore.getState().reset();
+  useSessionImportDialogStore.getState().reset();
+  checkpointRestoreDialogStore.getState().reset();
+  fileTreeRevealStore.getState().reset();
+  workspaceGitStore.getState().reset();
+  resetStoreState(workspaceWriteLeaseStore);
+  gitWorkflowStore.getState().reset();
+  useManagedWorktreesDialogStore.getState().reset();
+
+  resetStoreState(threadProjectionStore);
+  useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);
+  useQuestionDraftStore.setState(useQuestionDraftStore.getInitialState(), true);
+  useThreadActivityStore.setState(
+    useThreadActivityStore.getInitialState(),
+    true,
+  );
+  useWorkspaceFilePreviewStore.setState(
+    useWorkspaceFilePreviewStore.getInitialState(),
+    true,
+  );
+  workspaceFileSyncStore.setState(
+    workspaceFileSyncStore.getInitialState(),
+    true,
+  );
 }

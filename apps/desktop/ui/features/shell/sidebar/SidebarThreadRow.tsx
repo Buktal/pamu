@@ -45,7 +45,7 @@ import type { ForkAvailability } from "@/features/threads";
 import { validateThreadTitleInput } from "@/features/workspace";
 import { SidebarWorktreeIndicator } from "@/features/workspace/worktree-creation";
 import { formatRelativeTime } from "@/lib/format";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   resolveThreadLiveStatus,

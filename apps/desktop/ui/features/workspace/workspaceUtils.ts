@@ -7,7 +7,9 @@ import {
   type Thread,
   type Workspace,
 } from "@pamu/contracts";
-import { providerDisplayLabel } from "@/lib/providerLabel";
+import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
+import { fuzzyMatchText } from "@/lib/fuzzyFilter";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
 
 /** Number of unpinned threads shown by default per workspace before rendering the "Show more" control. */
 export const DEFAULT_VISIBLE_UNPINNED_THREADS = 10;
@@ -23,14 +25,6 @@ export interface WorkspaceThreadGroup {
 export interface GroupedWorkspaceView {
   groups: WorkspaceThreadGroup[];
   unmatchedThreads: Thread[];
-}
-
-// Normalizes a workspace path for fallback matching when a thread predates `workspaceId`.
-function normalizePathForMatch(rawPath: string): string {
-  return rawPath
-    .trim()
-    .replace(/[\\/]+$/, "")
-    .toLowerCase();
 }
 
 // Sorts active threads pinned-first (most recently pinned first), then by most recently updated.
@@ -81,14 +75,14 @@ export function selectNextActiveThreadAfterRemoval(
   threads: readonly Thread[],
   removedThread: Thread,
 ): { nextThreadId: string | null; workspaceId: string | null } {
-  const removedPathKey = normalizePathForMatch(removedThread.workspace);
+  const removedPathKey = normalizeExecutionRootPathKey(removedThread.workspace);
   const sameWorkspace = sortWorkspaceThreads(
     threads.filter((thread) => {
       if (thread.archivedAt !== null) return false;
       if (removedThread.workspaceId && thread.workspaceId) {
         return thread.workspaceId === removedThread.workspaceId;
       }
-      return normalizePathForMatch(thread.workspace) === removedPathKey;
+      return normalizeExecutionRootPathKey(thread.workspace) === removedPathKey;
     }),
   );
   const removedIndex = sameWorkspace.findIndex(
@@ -134,7 +128,10 @@ export function groupThreadsByWorkspace(
   const workspaceIdByPath = new Map<string, string>();
   for (const workspace of workspaces) {
     threadsByWorkspaceId.set(workspace.id, []);
-    workspaceIdByPath.set(normalizePathForMatch(workspace.path), workspace.id);
+    workspaceIdByPath.set(
+      normalizeExecutionRootPathKey(workspace.path),
+      workspace.id,
+    );
   }
 
   const unmatchedThreads: Thread[] = [];
@@ -144,7 +141,7 @@ export function groupThreadsByWorkspace(
       (thread.workspaceId && threadsByWorkspaceId.has(thread.workspaceId)
         ? thread.workspaceId
         : null) ??
-      workspaceIdByPath.get(normalizePathForMatch(thread.workspace));
+      workspaceIdByPath.get(normalizeExecutionRootPathKey(thread.workspace));
     if (ownerId) {
       threadsByWorkspaceId.get(ownerId)?.push(thread);
     } else if (!query || threadMatchesQuery(thread, query)) {
@@ -176,24 +173,19 @@ export function groupThreadsByWorkspace(
   };
 }
 
-// Checks whether a workspace's name, path, or Git branch matches the normalized search query.
+// Checks whether a workspace's name, path, or Git branch matches the search query.
 function workspaceMatchesQuery(workspace: Workspace, query: string): boolean {
-  return (
-    workspace.name.toLowerCase().includes(query) ||
-    workspace.path.toLowerCase().includes(query) ||
-    (workspace.gitBranch?.toLowerCase().includes(query) ?? false)
+  return fuzzyMatchText(
+    `${workspace.name} ${workspace.path} ${workspace.gitBranch ?? ""}`,
+    query,
   );
 }
 
-// Checks whether a thread's title, provider, or workspace path matches the normalized search query.
+// Checks whether a thread's title, provider, or workspace path matches the search query.
 function threadMatchesQuery(thread: Thread, query: string): boolean {
-  return (
-    (thread.title?.toLowerCase().includes(query) ?? false) ||
-    thread.provider.provider.toLowerCase().includes(query) ||
-    providerDisplayLabel(thread.provider.provider)
-      .toLowerCase()
-      .includes(query) ||
-    thread.workspace.toLowerCase().includes(query)
+  return fuzzyMatchText(
+    `${thread.title ?? ""} ${thread.provider.provider} ${providerDisplayLabel(thread.provider.provider)} ${thread.workspace}`,
+    query,
   );
 }
 
@@ -206,7 +198,10 @@ export function collectArchivedWorkspaceIds(
   const validWorkspaceIds = new Set<string>();
   for (const workspace of workspaces) {
     validWorkspaceIds.add(workspace.id);
-    workspaceIdByPath.set(normalizePathForMatch(workspace.path), workspace.id);
+    workspaceIdByPath.set(
+      normalizeExecutionRootPathKey(workspace.path),
+      workspace.id,
+    );
   }
   const ownedIds = new Set<string>();
   for (const thread of archivedThreads) {
@@ -215,7 +210,7 @@ export function collectArchivedWorkspaceIds(
       (thread.workspaceId && validWorkspaceIds.has(thread.workspaceId)
         ? thread.workspaceId
         : null) ??
-      workspaceIdByPath.get(normalizePathForMatch(thread.workspace));
+      workspaceIdByPath.get(normalizeExecutionRootPathKey(thread.workspace));
     if (ownerId) {
       ownedIds.add(ownerId);
     }

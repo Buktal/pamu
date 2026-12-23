@@ -8,16 +8,16 @@ use std::{
     time::Duration,
 };
 
+use pamu_platform::{
+    fs_atomic::has_symlink_or_reparse_ancestor, paths::is_symlink_or_reparse_point,
+};
 use uuid::Uuid;
 
-use crate::{
-    RuntimeError, git::cli::GitCli, storage::StoredTurnCheckpoint,
-    support::fs_atomic::is_symlink_or_reparse_point,
-};
+use crate::{RuntimeError, git::cli::GitCli, storage::StoredTurnCheckpoint};
 
 use super::{
     diff_ops::{compute_unbounded_turn_files, resolve_checkpoint_ref},
-    git_capture::run_git_timed,
+    git_capture::{TimedGitSpec, run_git_timed},
     types::{
         CheckpointFileChangeKind, CheckpointFileSummary, CheckpointRestoreFileClassification,
         CheckpointRestoreFileReason,
@@ -573,7 +573,7 @@ fn batch_hash_candidate_files(
             if is_safe_repo_relative_path(rel_path) && seen.insert(rel_path.to_string()) {
                 if let Some(parent) = Path::new(rel_path).parent()
                     && !parent.as_os_str().is_empty()
-                    && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(repo_root, parent)
+                    && has_symlink_or_reparse_ancestor(repo_root, parent)
                 {
                     continue;
                 }
@@ -707,7 +707,7 @@ fn inspect_disk_against_expected(
 ) {
     if let Some(parent) = Path::new(rel_path).parent()
         && !parent.as_os_str().is_empty()
-        && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(ctx.repo_root, parent)
+        && has_symlink_or_reparse_ancestor(ctx.repo_root, parent)
     {
         return (
             CheckpointRestoreFileClassification::Unavailable,
@@ -779,21 +779,15 @@ fn inspect_disk_against_expected(
 }
 
 /// Verifies that `commit_oid` exists as a commit object in `repo_root`.
-fn verify_commit_present(
-    cli: &GitCli,
-    repo_root: &Path,
-    commit_oid: &str,
-    timeout: Duration,
-) -> bool {
+fn verify_commit_present(cli: &GitCli, cwd: &Path, commit_oid: &str, timeout: Duration) -> bool {
     let target = format!("{commit_oid}^{{commit}}");
-    run_git_timed(
-        cli,
-        repo_root,
-        &["cat-file", "-e", &target],
-        None,
-        &[],
+    let spec = TimedGitSpec {
+        cwd,
+        stdin: None,
+        extra_env: &[],
         timeout,
-        256,
-    )
-    .is_ok_and(|out| out.succeeded())
+        max_stdout_bytes: 256,
+        cancel: None,
+    };
+    run_git_timed(cli, &["cat-file", "-e", &target], spec).is_ok_and(|out| out.succeeded())
 }

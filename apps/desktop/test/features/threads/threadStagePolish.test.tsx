@@ -79,7 +79,6 @@ function makeThread(): Thread {
     worktreeStatus: null,
     contextUsage: null,
     contextUsagePending: false,
-    importedFromNative: false,
     importSourceProvider: null,
     importHistoryTruncated: false,
   } as unknown as Thread;

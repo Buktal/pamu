@@ -3,8 +3,7 @@
 //! mutual exclusion, and debounced `.git` metadata watcher.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git_raw as run_git};
 
 use std::{collections::HashMap, fs, path::Path, process::Command, sync::Arc, time::Duration};
 
@@ -15,37 +14,15 @@ use pamu_agent_runtime::{
         GitBranchMutationKind, GitChangeKind, GitCommitRequest, GitDiffScope,
         GitOperationInProgress, GitUnavailableReason,
     },
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus,
-    },
+    model::CreateThread,
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
-
-/// Runs a local `git` helper command directly inside a test fixture directory and asserts exit 0.
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LANGUAGE", "C")
-        .env("LC_ALL", "C")
-        .args(args)
-        .output()
-        .expect("git executable must be available for integration tests");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {:?}: stderr={}",
-        args,
-        dir,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 /// Initializes a test Git repository with local `user.name`, `user.email`, and disabled autocrlf.
 fn init_repo(dir: &Path) {
@@ -58,7 +35,10 @@ fn open_services(
     providers: Vec<Arc<dyn ProviderAdapter>>,
     options: RuntimeServicesOptions,
 ) -> RuntimeServices {
-    RuntimeServices::open_with_options(&db_dir.join("agent.sqlite3"), providers, options).unwrap()
+    pamu_agent_runtime::RuntimeBuilder::new(db_dir.join("agent.sqlite3"), providers)
+        .services_options(options)
+        .build_services()
+        .unwrap()
 }
 
 /// Minimal test provider that holds a started mutating turn open until released by the test.
@@ -107,7 +87,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -120,7 +103,10 @@ impl ProviderAdapter for HoldingLeaseAdapter {
         })
     }
 
-    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let gates = Arc::clone(&self.gates);
         let started_tx = self.started_tx.clone();
         Box::pin(async move {
@@ -138,7 +124,7 @@ impl ProviderAdapter for HoldingLeaseAdapter {
                             let _ = evt_tx
                                 .send(ProviderEvent::TurnFinished {
                                     turn_id,
-                                    status: pamu_agent_runtime::model::TurnStatus::Completed,
+                                    status: pamu_provider_api::TurnStatus::Completed,
                                     error: None,
                                     failure: None,
                                 })
@@ -796,7 +782,7 @@ async fn active_agent_write_lease_blocks_git_writes_while_allowing_reads() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("git-lease-fixture"),
+            provider: ProviderLaunchSpec::new("git-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -907,7 +893,7 @@ async fn active_agent_write_lease_blocks_git_writes_while_allowing_reads() {
     // Releasing the turn frees the lease and restores Git writes.
     adapter.release(turn_id).await;
     let terminal = common::wait_turn_terminal(&services.runtime, thread.id, turn_id).await;
-    assert_eq!(terminal, pamu_agent_runtime::model::TurnStatus::Completed);
+    assert_eq!(terminal, pamu_provider_api::TurnStatus::Completed);
     assert!(
         !services
             .git
@@ -1207,7 +1193,7 @@ async fn active_agent_write_lease_blocks_git_writes_across_sibling_repo_workspac
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("git-lease-fixture"),
+            provider: ProviderLaunchSpec::new("git-lease-fixture"),
             instance_id: None,
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
@@ -1279,7 +1265,7 @@ async fn active_agent_write_lease_blocks_git_writes_across_sibling_repo_workspac
     )
     .await
     .unwrap();
-    assert_eq!(terminal, pamu_agent_runtime::model::TurnStatus::Completed);
+    assert_eq!(terminal, pamu_provider_api::TurnStatus::Completed);
     assert!(
         !services
             .git

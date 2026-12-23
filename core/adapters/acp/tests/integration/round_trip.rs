@@ -11,17 +11,15 @@ use std::{
 
 use pamu_adapter_acp::AcpAdapter;
 use pamu_agent_runtime::{
-    AgentRuntime, RuntimeServices,
     attachments::{StageAttachmentInput, StagedAttachment},
-    model::{
-        CreateThread, Interaction, InteractionReply, QuestionAnswer, ThreadChange,
-        TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnItem,
-    },
+    model::{CreateThread, ThreadChange, TurnItem},
 };
 use pamu_provider_api::{
-    AcpInstanceConfig, AcpSourceKind, FailureCategory, PermissionMode, PlanStepStatus,
-    ProviderAccentColor, ProviderAdapter, ProviderDriverConfig, ProviderSettings,
-    ResolvedProviderInstance, ResolvedRuntimeContext, ToolCallStatus, ToolKind, TurnStatus,
+    AcpInstanceConfig, AcpSourceKind, FailureCategory, Interaction, InteractionReply,
+    PermissionMode, PlanStepStatus, ProviderAccentColor, ProviderAdapter, ProviderConfig,
+    ProviderLaunchSpec, QuestionAnswer, ResolvedProviderInstance, ResolvedProviderLaunch,
+    ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
+    TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{
     MapInstanceResolver, crash_scenarios, next_change, protocol_round_trip,
@@ -30,20 +28,19 @@ use pamu_runtime_testing::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-/// Builds a `ProviderSettings` targeting the generic ACP `local` fixture with literal `args`.
-fn generic_acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderSettings {
-    ProviderSettings {
+/// Builds a `ProviderLaunchSpec` targeting the generic ACP `local` fixture with literal `args`.
+fn generic_acp_settings(peer: &Path, instance_id: &str, args: Vec<&str>) -> ProviderLaunchSpec {
+    ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some(instance_id.into()),
         executable_path: Some(peer.to_path_buf()),
         server_url: None,
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Local,
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: args.into_iter().map(str::to_string).collect(),
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
     }
 }
 
@@ -63,7 +60,9 @@ async fn acp_replays_structured_events_plans_and_failures() {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let thread = runtime
         .create_thread(CreateThread {
             workspace: folder.path().into(),
@@ -201,7 +200,9 @@ async fn acp_enforces_client_permission_gate_and_workspace_realpath_boundary() {
     std::fs::create_dir_all(&workspace).unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(25);
 
     // 1. ReadOnly: switches session mode to `plan`, auto-allows `read`, hard-rejects `edit` and `execute`.
@@ -358,7 +359,9 @@ async fn acp_discovers_catalog_switches_config_options_and_passes_slash_commands
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(25);
     let settings = generic_acp_settings(&peer, "acp-catalog", vec!["--image-cap"]);
 
@@ -470,10 +473,11 @@ async fn acp_negotiates_image_capability_and_degrades_when_unsupported() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
-    let services = RuntimeServices::open(
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
         &database,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
+    .build_services()
     .unwrap();
     let runtime = services.runtime;
     let limit = Duration::from_secs(25);
@@ -664,22 +668,22 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
     let database = folder.path().join("runtime.sqlite3");
     let limit = Duration::from_secs(25);
 
-    let mut minimal_runtime_settings = generic_acp_settings(
+    let mut minimal_runtime_settings = ResolvedProviderLaunch::from_spec(generic_acp_settings(
         &peer,
         "acp-alpha",
         vec!["--no-resume", "--no-config", "--no-modes", "--no-commands"],
-    );
+    ));
     minimal_runtime_settings
         .runtime
         .environment
         .push(("ACP_TEST_TAG".into(), "alpha-isolated".into()));
     minimal_runtime_settings.runtime.config_fingerprint = Some("fp-alpha".into());
 
-    let mut rich_runtime_settings = generic_acp_settings(
+    let mut rich_runtime_settings = ResolvedProviderLaunch::from_spec(generic_acp_settings(
         &peer,
         "acp-beta",
         vec!["--image-cap", "--custom-arg with space"],
-    );
+    ));
     rich_runtime_settings
         .runtime
         .environment
@@ -692,22 +696,24 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             display_name: "Alpha Minimal ACP".into(),
             accent_color: Some(ProviderAccentColor::Slate),
             enabled: true,
-            sanitized_settings: minimal_runtime_settings.sanitized(),
-            runtime_settings: minimal_runtime_settings,
+            sanitized_spec: minimal_runtime_settings.spec.clone(),
+            runtime_launch: minimal_runtime_settings,
         },
         ResolvedProviderInstance {
             instance_id: "acp-beta".into(),
             display_name: "Beta Rich ACP".into(),
             accent_color: Some(ProviderAccentColor::Cyan),
             enabled: true,
-            sanitized_settings: rich_runtime_settings.sanitized(),
-            runtime_settings: rich_runtime_settings,
+            sanitized_spec: rich_runtime_settings.spec.clone(),
+            runtime_launch: rich_runtime_settings,
         },
     ]));
 
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime =
-        AgentRuntime::open_with_resolver(&database, [adapter.clone()], resolver.clone()).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter.clone()])
+        .instance_resolver(resolver.clone())
+        .build()
+        .unwrap();
 
     // 1. Create two threads bound to two distinct generic ACP local instances in parallel.
     let alpha_thread = runtime
@@ -716,7 +722,7 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("acp"),
+            provider: ProviderLaunchSpec::new("acp"),
             instance_id: Some("acp-alpha".into()),
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
@@ -730,7 +736,7 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("acp"),
+            provider: ProviderLaunchSpec::new("acp"),
             instance_id: Some("acp-beta".into()),
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
@@ -940,12 +946,12 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
 
-    let settings = ProviderSettings {
+    let settings = ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some("acp-auth".into()),
         executable_path: Some(peer.to_path_buf()),
         server_url: None,
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Local,
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: vec![],
@@ -953,12 +959,14 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
             custom_models: vec!["gemini-2.5-pro".into(), "custom-local-llm".into()],
             ..AcpInstanceConfig::default()
         })),
-        runtime: ResolvedRuntimeContext::default(),
     };
 
     // 1. Verify `list_catalog` authenticates cleanly and merges custom models deduplicated.
     let catalog = adapter
-        .list_catalog(folder.path().into(), settings.clone())
+        .list_catalog(
+            folder.path().into(),
+            ResolvedProviderLaunch::from_spec(settings.clone()),
+        )
         .await
         .expect("expected ACP catalog probe to succeed");
     let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
@@ -973,7 +981,9 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
     );
 
     // 2. Verify live session handshake sends `authenticate` with the configured `authMethodId`.
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let thread = runtime
         .create_thread(CreateThread {
             workspace: folder.path().into(),
@@ -1011,7 +1021,9 @@ async fn acp_rejects_oversized_line_and_captures_redacted_crash_stderr() {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("runtime.sqlite3");
     let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
-    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&database, [adapter])
+        .build()
+        .unwrap();
     let limit = Duration::from_secs(20);
 
     // 1. Subprocess crash writing stderr containing secrets captures redacted stderr tail.

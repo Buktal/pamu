@@ -6,6 +6,7 @@ import type {
   ProjectRuleEntry,
   SkillEntry,
 } from "@pamu/contracts";
+import { fuzzyFilter } from "@/lib/fuzzyFilter";
 
 export interface DiagnosticsCounts {
   errors: number;
@@ -29,28 +30,23 @@ export function summarizeDiagnostics(
   return { errors, warnings, total: diagnostics.length };
 }
 
-// Filters project rules and skills against a case-insensitive search query.
+// Filters and ranks project rules and skills against a fuzzy search query.
 export function filterRulesAndSkills(
   rules: readonly ProjectRuleEntry[],
   skills: readonly SkillEntry[],
   rawQuery: string,
 ): { rules: ProjectRuleEntry[]; skills: SkillEntry[] } {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) {
-    return { rules: [...rules], skills: [...skills] };
-  }
   return {
-    rules: rules.filter(
+    rules: fuzzyFilter(
+      rules,
+      rawQuery,
       (rule) =>
-        rule.title.toLowerCase().includes(query) ||
-        rule.displayPath.toLowerCase().includes(query) ||
-        rule.recognizedBy.some((p) => p.toLowerCase().includes(query)),
+        `${rule.title} ${rule.displayPath} ${rule.recognizedBy.join(" ")}`,
     ),
-    skills: skills.filter(
-      (skill) =>
-        skill.name.toLowerCase().includes(query) ||
-        skill.description.toLowerCase().includes(query) ||
-        skill.sourceLabel.toLowerCase().includes(query),
+    skills: fuzzyFilter(
+      skills,
+      rawQuery,
+      (skill) => `${skill.name} ${skill.description} ${skill.sourceLabel}`,
     ),
   };
 }

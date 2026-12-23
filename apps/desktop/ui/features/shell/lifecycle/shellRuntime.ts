@@ -9,21 +9,23 @@ import type { Thread } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { threadProjectionStore } from "@/agent/projection";
-import { requestAppExit, subscribeMenuActions } from "@/agent/shell";
+import {
+  requestAppExit,
+  subscribeMenuActions,
+  subscribeProviderAuthChanged,
+} from "@/agent/shell";
 import { notifyMainWindowReady } from "@/agent/startup";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   type TerminalExecutionRootRef,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import {
-  ARCHIVED_THREADS_QUERY_KEY,
-  THREADS_QUERY_KEY,
-} from "@/features/workspace";
+import { THREADS_QUERY_KEY } from "@/features/workspace";
 import { applyLanguagePreference } from "@/i18n";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
+  providerProbeQueryKey,
   subscribeSettingsThemeSync,
   useDialogStore,
   useDraftStore,
@@ -31,8 +33,8 @@ import {
   useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
-  useThreadActivityStore,
 } from "@/state";
+import { bootShellLifecycle } from "./shellLifecycleCoordinator";
 import {
   attachAsyncSubscription,
   startThreadActivityCoordinator,
@@ -52,12 +54,12 @@ export function registerGlobalShellShortcuts(
   const registry = params.registry ?? appShortcutRegistry;
   const requestExit = params.onRequestExit ?? requestAppExit;
   const disposers: Array<() => void> = [
-    registry.register("new-task", () => {
-      useNavigationStore.getState().startNewTask();
+    registry.register("new-thread", () => {
+      useNavigationStore.getState().startNewThread();
     }),
     registry.register("search-threads", () => {
       const dialogs = useDialogStore.getState();
-      dialogs.setSearchDialogOpen(!dialogs.searchDialogOpen);
+      dialogs.setCommandPaletteOpen(!dialogs.commandPaletteOpen);
     }),
     registry.register("toggle-sidebar", () => {
       useLayoutStore.getState().toggleSidebar();
@@ -134,7 +136,41 @@ export function subscribeHostMenuActions(): () => void {
         dispose();
       }
     },
-    () => {},
+    (error) => {
+      console.warn("[pamu] failed to attach menu action subscription:", error);
+    },
+  );
+  return () => {
+    active = false;
+    unlisten?.();
+  };
+}
+
+// Registers the single global provider-auth change listener that invalidates per-instance probe caches.
+export function subscribeProviderAuthInvalidation(
+  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
+): () => void {
+  let active = true;
+  let unlisten: (() => void) | null = null;
+  void subscribeProviderAuthChanged((event) => {
+    if (!active) return;
+    void queryClient.invalidateQueries({
+      queryKey: providerProbeQueryKey(event.instanceId),
+    });
+  }).then(
+    (dispose) => {
+      if (active) {
+        unlisten = dispose;
+      } else {
+        dispose();
+      }
+    },
+    (error) => {
+      console.warn(
+        "[pamu] failed to attach provider auth invalidation subscription:",
+        error,
+      );
+    },
   );
   return () => {
     active = false;
@@ -149,6 +185,15 @@ export function subscribeSettingsLanguageSync(): () => void {
     if (next.settings.language !== prev.settings.language) {
       applyLanguagePreference(next.settings.language);
     }
+  });
+}
+
+// Invalidates active sidebar thread queries without re-querying archived threads on turn metadata changes.
+export function subscribeThreadMetadataInvalidation(
+  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
+): () => void {
+  return threadProjectionStore.getState().subscribeMetadataChanges(() => {
+    void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
   });
 }
 
@@ -186,9 +231,13 @@ export function useShellRuntime(params: {
       asyncDisposers,
     );
 
+    const stopShellLifecycle = bootShellLifecycle();
     const stopThemeSync = subscribeSettingsThemeSync();
     const stopLanguageSync = subscribeSettingsLanguageSync();
     const stopMenu = subscribeHostMenuActions();
+    const stopProviderAuth = subscribeProviderAuthInvalidation(
+      queryClientRef.current,
+    );
     const stopActivityCoordinator = startThreadActivityCoordinator({
       getCachedThreads: () =>
         queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
@@ -196,20 +245,7 @@ export function useShellRuntime(params: {
         void queryClientRef.current.invalidateQueries({
           queryKey: THREADS_QUERY_KEY,
         });
-        void queryClientRef.current.invalidateQueries({
-          queryKey: ARCHIVED_THREADS_QUERY_KEY,
-        });
       },
-    });
-    const stopDeletedActivityClear = useDraftStore.subscribe((next, prev) => {
-      if (
-        next.lastClearedThread &&
-        next.lastClearedThread !== prev.lastClearedThread
-      ) {
-        useThreadActivityStore
-          .getState()
-          .clearThreadActivity(next.lastClearedThread.threadId);
-      }
     });
     const handleFlushAllDrafts = () => {
       void useDraftStore.getState().flushAllPendingDrafts();
@@ -228,11 +264,12 @@ export function useShellRuntime(params: {
     return () => {
       active = false;
       for (const dispose of asyncDisposers) dispose();
+      stopShellLifecycle();
       stopThemeSync();
       stopLanguageSync();
       stopMenu();
+      stopProviderAuth();
       stopActivityCoordinator();
-      stopDeletedActivityClear();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);
       stopShortcuts();
@@ -242,11 +279,6 @@ export function useShellRuntime(params: {
 
   // Refreshes sidebar thread titles, recency order, and native session bindings when turns change.
   useEffect(() => {
-    return threadProjectionStore.getState().subscribeMetadataChanges(() => {
-      void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
-      void queryClient.invalidateQueries({
-        queryKey: ARCHIVED_THREADS_QUERY_KEY,
-      });
-    });
+    return subscribeThreadMetadataInvalidation(queryClient);
   }, [queryClient]);
 }

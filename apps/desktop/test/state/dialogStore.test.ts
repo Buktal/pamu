@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { isBlockingModalOpen, useDialogStore } from "@/state";
 
 afterEach(() => {
-  useDialogStore.getState().reset();
+  useDialogStore.setState(useDialogStore.getInitialState(), true);
 });
 
 describe("useDialogStore and isBlockingModalOpen", () => {
@@ -13,9 +13,9 @@ describe("useDialogStore and isBlockingModalOpen", () => {
     expect(isBlockingModalOpen()).toBe(false);
 
     // 1. Shell dialog flags.
-    useDialogStore.getState().setSearchDialogOpen(true);
+    useDialogStore.getState().setCommandPaletteOpen(true);
     expect(isBlockingModalOpen()).toBe(true);
-    useDialogStore.getState().setSearchDialogOpen(false);
+    useDialogStore.getState().setCommandPaletteOpen(false);
     expect(isBlockingModalOpen()).toBe(false);
 
     useDialogStore.getState().setAboutOpen(true);

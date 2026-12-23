@@ -2,47 +2,56 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{ProviderCatalogSnapshot, ProviderDescription, ProviderSettings, ProviderStatus},
-};
+use pamu_provider_api::{ProviderCatalogSnapshot, ProviderDescription, ProviderStatus};
 use tauri::State;
 
-use crate::commands::{HostCommandError, HostResult, MainWindow};
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
+    host::DesktopHost,
+};
 
 /// Lists all built-in provider descriptors exposed by `AgentRuntime`.
 #[tauri::command]
 pub fn agent_providers(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
 ) -> HostResult<Vec<ProviderDescription>> {
-    Ok(runtime.providers())
+    Ok(host.require_services()?.runtime.providers())
 }
 
 /// Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side.
 #[tauri::command]
 pub async fn agent_probe_instance(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     instance_id: String,
 ) -> HostResult<ProviderStatus> {
-    runtime
+    host.require_services()?
+        .runtime
         .probe_instance(&instance_id)
         .await
         .map_err(HostCommandError::from)
 }
 
-/// Returns the cached or freshly probed model and native slash-command catalog for one provider + workspace.
+/// Returns the cached or freshly probed model and native slash-command catalog for one configured
+/// provider instance and workspace, hydrating all settings and secrets strictly server-side.
 #[tauri::command]
 pub async fn agent_list_provider_catalog(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    settings: ProviderSettings,
-    workspace_path: PathBuf,
-    force_refresh: Option<bool>,
+    host: State<'_, DesktopHost>,
+    instance_id: String,
+    workspace_path: Option<String>,
+    force_refresh: bool,
 ) -> HostResult<ProviderCatalogSnapshot> {
-    runtime
-        .list_provider_catalog(settings, workspace_path, force_refresh.unwrap_or(false))
+    let workspace = workspace_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    host.require_services()?
+        .runtime
+        .list_instance_catalog(&instance_id, workspace, force_refresh)
         .await
         .map_err(HostCommandError::from)
 }

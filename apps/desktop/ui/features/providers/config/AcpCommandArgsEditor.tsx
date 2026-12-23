@@ -1,7 +1,7 @@
 /**
  * Shared literal command-argument line editor for Generic ACP provider instances.
  * Preserves each argv entry verbatim without shell-splitting and is reused by both
- * `ProviderDriverFields` (edit form) and `AddProviderInstanceDialog` (create modal).
+ * `ProviderConfigFields` (edit form) and `AddProviderInstanceDialog` (create modal).
  */
 
 import { cn } from "cn";

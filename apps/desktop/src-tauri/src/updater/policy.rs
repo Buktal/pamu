@@ -10,7 +10,7 @@ use pamu_agent_runtime::{
     DEFAULT_UPDATE_ENDPOINT, format_utc_iso8601_timestamp, redact_secrets, truncate_utf8_head,
     updater::{
         DesktopUpdateDownloadProgress as Progress, DesktopUpdateErrorContext as ErrCtx,
-        DesktopUpdatePackagingKind as Pkg,
+        DesktopUpdatePackagingKind as Pkg, UpdaterMessageCode,
     },
 };
 use tauri::Url;
@@ -33,26 +33,29 @@ pub(crate) fn is_disabled_env_value(raw: Option<&str>) -> bool {
 }
 
 /// Resolves and validates the HTTPS update manifest endpoint from an optional env override.
-pub(crate) fn resolve_endpoint_from_raw(raw: Option<&str>) -> Result<(Url, bool), &'static str> {
+pub(crate) fn resolve_endpoint_from_raw(
+    raw: Option<&str>,
+) -> Result<(Url, bool), UpdaterMessageCode> {
     let Some(trimmed) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        let url = Url::parse(DEFAULT_UPDATE_ENDPOINT).map_err(|_| "更新源地址格式无效")?;
+        let url = Url::parse(DEFAULT_UPDATE_ENDPOINT)
+            .map_err(|_| UpdaterMessageCode::EndpointInvalidUrl)?;
         return Ok((url, false));
     };
-    let url = Url::parse(trimmed).map_err(|_| "更新源地址格式无效")?;
+    let url = Url::parse(trimmed).map_err(|_| UpdaterMessageCode::EndpointInvalidUrl)?;
     validate_https_url(&url)?;
     Ok((url, true))
 }
 
 /// Enforces HTTPS scheme, non-empty host, and zero embedded credentials on update URLs.
-pub(crate) fn validate_https_url(url: &Url) -> Result<(), &'static str> {
+pub(crate) fn validate_https_url(url: &Url) -> Result<(), UpdaterMessageCode> {
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("更新源地址不允许包含内嵌凭据");
+        return Err(UpdaterMessageCode::EndpointEmbeddedCredentials);
     }
     if url.scheme() != "https" {
-        return Err("PAMU_UPDATE_ENDPOINT 仅允许 https:// 地址");
+        return Err(UpdaterMessageCode::EndpointHttpsRequired);
     }
     if url.host().is_none() {
-        return Err("更新源地址格式无效");
+        return Err(UpdaterMessageCode::EndpointInvalidUrl);
     }
     Ok(())
 }
@@ -117,19 +120,22 @@ pub(crate) fn sanitize_updater_error(raw: &str) -> String {
     truncate_utf8_head(&redacted, MAX_UPDATER_ERROR_MESSAGE_BYTES).0
 }
 
-/// Maps `tauri-plugin-updater` download/signature errors into Pamu's structured error context.
+/// Maps `tauri-plugin-updater` download/signature errors into Pamu's structured error context and code.
 pub(crate) fn classify_download_or_verify_error(
     error: tauri_plugin_updater::Error,
-) -> (ErrCtx, String) {
-    let ctx = match error {
+) -> (ErrCtx, UpdaterMessageCode, Option<String>) {
+    let (ctx, code) = match error {
         tauri_plugin_updater::Error::Minisign(_)
         | tauri_plugin_updater::Error::Base64(_)
         | tauri_plugin_updater::Error::SignatureUtf8(_)
         | tauri_plugin_updater::Error::SignedVersionMismatch { .. }
-        | tauri_plugin_updater::Error::MissingSignedVersion => ErrCtx::Verify,
-        _ => ErrCtx::Download,
+        | tauri_plugin_updater::Error::MissingSignedVersion => (
+            ErrCtx::Verify,
+            UpdaterMessageCode::SignatureVerificationFailed,
+        ),
+        _ => (ErrCtx::Download, UpdaterMessageCode::DownloadFailed),
     };
-    (ctx, error.to_string())
+    (ctx, code, Some(error.to_string()))
 }
 
 /// Formats the current wall-clock UTC timestamp in ISO 8601 format for updater state snapshots.
@@ -143,29 +149,62 @@ pub(crate) fn now_utc_iso8601() -> String {
 /// Validates and constructs an optional `reqwest::Proxy` from `OutboundProxyConfig`, failing
 /// closed whenever `Custom` mode specifies an empty or malformed proxy URL.
 pub(crate) fn build_updater_proxy(
-    proxy_cfg: &pamu_adapter_support::http::OutboundProxyConfig,
+    proxy_cfg: &pamu_platform::http::OutboundProxyConfig,
 ) -> Result<Option<reqwest::Proxy>, String> {
-    use pamu_adapter_support::http::OutboundProxyMode;
-    match proxy_cfg.mode {
-        OutboundProxyMode::System | OutboundProxyMode::Direct => Ok(None),
-        OutboundProxyMode::Custom => {
-            let raw_url = proxy_cfg
-                .custom_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
-            let mut proxy = reqwest::Proxy::all(raw_url)
-                .map_err(|err| format!("Failed to configure custom updater proxy: {err}"))?;
-            if let Some(bypass) = proxy_cfg
-                .no_proxy
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            {
-                proxy = proxy.no_proxy(reqwest::NoProxy::from_string(bypass));
-            }
-            Ok(Some(proxy))
-        }
+    proxy_cfg.build_reqwest_proxy()
+}
+
+/// Decision produced by pre-install remote manifest re-verification before shutting down the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PreInstallReverifyDecision {
+    /// Target version is still advertised or remote check hit a transient network/timeout error.
+    Proceed,
+    /// Remote manifest no longer advertises any newer release; cached version was withdrawn.
+    Withdrawn,
+    /// Remote manifest now advertises a different release version; cached version was superseded.
+    Superseded { advertised_version: String },
+}
+
+/// Evaluates a bounded pre-install manifest re-check against the locally verified target version.
+/// Transient network/timeout errors (`Err(_)`) allow offline installation of the Ed25519-verified payload.
+pub(crate) fn evaluate_pre_install_reverify(
+    target_version: &str,
+    recheck_result: Result<Option<&str>, ()>,
+) -> PreInstallReverifyDecision {
+    match recheck_result {
+        Ok(Some(advertised)) if advertised == target_version => PreInstallReverifyDecision::Proceed,
+        Ok(Some(advertised)) => PreInstallReverifyDecision::Superseded {
+            advertised_version: advertised.to_string(),
+        },
+        Ok(None) => PreInstallReverifyDecision::Withdrawn,
+        Err(()) => PreInstallReverifyDecision::Proceed,
+    }
+}
+
+/// Formats the native OS error dialog title and body when installer handoff fails after host settlement.
+pub(crate) fn format_install_failure_dialog(
+    english: bool,
+    message: Option<&str>,
+    error_id: Option<&str>,
+) -> (&'static str, String) {
+    if english {
+        let title = "Pamu Update Failed";
+        let base = "Failed to install the update. Active threads have been safely settled; Pamu will restart once you confirm.";
+        let body = match error_id {
+            Some(id) => format!("{base}\n\nError ID: {id}"),
+            None => base.to_string(),
+        };
+        (title, body)
+    } else {
+        let title = "Pamu 更新安装失败";
+        let base = message
+            .map(str::trim)
+            .filter(|msg| !msg.is_empty())
+            .unwrap_or("安装更新失败，后台线程已安全结算，确认后将自动重启 Pamu。");
+        let body = match error_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => format!("{base}\n\n错误编号：{id}"),
+            None => base.to_string(),
+        };
+        (title, body)
     }
 }

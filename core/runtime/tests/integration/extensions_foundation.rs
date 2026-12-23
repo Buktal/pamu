@@ -4,17 +4,19 @@
 //! Fail-Closed integrity verification, `ExternalMcpResolver` decoupling, and `activeMcpServers` exit seam.
 #![allow(clippy::disallowed_methods)]
 
-use std::{fs, path::Path, process::Command, sync::Arc};
+use std::{fs, sync::Arc};
+
+use crate::common::run_git;
 
 use pamu_agent_runtime::{
-    AgentRuntime, CURRENT_SCHEMA_VERSION, CommandFailureCode,
-    MAX_WORKSPACE_EXTENSION_TRUST_RECORDS,
+    CURRENT_SCHEMA_VERSION, CommandFailureCode, ExitBlockerSource,
+    MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, RuntimeBuilder,
     extensions::{
-        ExternalMcpExitSummaryProvider, GetWorkspaceExtensionsRequest,
-        GrantWorkspaceExtensionTrustRequest, RevokeWorkspaceExtensionTrustRequest,
-        SetWorkspaceExtensionOverrideRequest, TrustWorkspaceExtensionItem, WorkspaceExtensionKind,
-        compute_declaration_digest,
+        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
+        RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest,
+        TrustWorkspaceExtensionItem, WorkspaceExtensionKind, compute_declaration_digest,
     },
+    model::{ActiveLocalGitWriteSummary, LocalGitWriteKind, RuntimeExitSummary},
 };
 use pamu_provider_api::{
     ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
@@ -63,27 +65,21 @@ impl ExternalMcpResolver for MemoryExternalMcpResolver {
     }
 }
 
-/// Stub exit summary provider verifying `RuntimeExitSummary.active_mcp_servers` seam.
-struct FixedMcpExitProvider(usize);
+/// Stub `ExitBlockerSource` verifying custom exit blocker registration via `RuntimeBuilder`.
+struct FixedExitBlockerSource;
 
-impl ExternalMcpExitSummaryProvider for FixedMcpExitProvider {
-    fn active_mcp_servers(&self) -> usize {
-        self.0
+impl ExitBlockerSource for FixedExitBlockerSource {
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
+        summary
+            .active_local_git_writes
+            .push(ActiveLocalGitWriteSummary {
+                operation_id: "stub-blocker".into(),
+                workspace_id: uuid::Uuid::nil(),
+                workspace_name: None,
+                kind: LocalGitWriteKind::Commit,
+                detail: None,
+            });
     }
-}
-
-/// Runs a git subcommand inside `dir`, panicking with stderr on non-zero exit.
-fn run_git(dir: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// Verifies 256/257 workspace extension trust cap (never evicts), update-in-place at cap,
@@ -95,7 +91,9 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
     let ws_dir = tmp.path().join("project-a");
     fs::create_dir_all(&ws_dir).unwrap();
 
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
 
     // Grant exactly 256 trust records in one batch.
@@ -229,7 +227,9 @@ async fn managed_worktree_normalizes_and_shares_parent_workspace_trust_state() {
         ],
     );
 
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     let workspace = runtime.register_workspace(repo_dir.clone()).await.unwrap();
     let digest = compute_declaration_digest(br#"{"command":"node","args":["tool.js"]}"#);
 
@@ -282,7 +282,9 @@ async fn corrupt_workspace_extension_trust_row_fails_closed() {
     let ws_dir = tmp.path().join("corrupt-ws");
     fs::create_dir_all(&ws_dir).unwrap();
 
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
     drop(runtime);
 
@@ -298,7 +300,9 @@ async fn corrupt_workspace_extension_trust_row_fails_closed() {
         .unwrap();
     }
 
-    let reopened = AgentRuntime::open(&db_path, []).unwrap();
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])
+        .build()
+        .unwrap();
     let list_err = reopened
         .list_workspace_extension_trusts(workspace.id, None)
         .await
@@ -323,7 +327,7 @@ async fn corrupt_workspace_extension_trust_row_fails_closed() {
 }
 
 /// Verifies host-independent `ExternalMcpResolver` projection, zero plaintext in SQLite,
-/// and `RuntimeExitSummary.active_mcp_servers` reporting seam.
+/// and custom `ExitBlockerSource` registration via `RuntimeBuilder`.
 #[tokio::test]
 async fn external_mcp_resolver_and_exit_summary_seam_work_without_desktop_host() {
     let tmp = tempfile::tempdir().unwrap();
@@ -331,23 +335,24 @@ async fn external_mcp_resolver_and_exit_summary_seam_work_without_desktop_host()
     let ws_dir = tmp.path().join("mcp-ws");
     fs::create_dir_all(&ws_dir).unwrap();
 
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
+    let runtime = RuntimeBuilder::new(&db_path, [])
+        .external_mcp_resolver(Arc::new(MemoryExternalMcpResolver {
+            configs: vec![ExternalMcpServerConfig {
+                id: "my-mcp".into(),
+                name: "My MCP".into(),
+                enabled: true,
+                transport: ExternalMcpTransportConfig::Stdio {
+                    command: "node".into(),
+                    args: vec!["index.js".into()],
+                    cwd: None,
+                    env: vec![],
+                },
+            }],
+        }))
+        .exit_blocker_source(Arc::new(FixedExitBlockerSource))
+        .build()
+        .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
-
-    runtime.set_external_mcp_resolver(Arc::new(MemoryExternalMcpResolver {
-        configs: vec![ExternalMcpServerConfig {
-            id: "my-mcp".into(),
-            name: "My MCP".into(),
-            enabled: true,
-            transport: ExternalMcpTransportConfig::Stdio {
-                command: "node".into(),
-                args: vec!["index.js".into()],
-                cwd: None,
-                env: vec![],
-            },
-        }],
-    }));
-    runtime.set_external_mcp_exit_provider(Arc::new(FixedMcpExitProvider(3)));
 
     let snapshot = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
@@ -370,7 +375,11 @@ async fn external_mcp_resolver_and_exit_summary_seam_work_without_desktop_host()
     assert!(!snapshot_json.contains("in-memory-secret-5555"));
 
     let exit_summary = runtime.exit_summary().await;
-    assert_eq!(exit_summary.active_mcp_servers, 3);
+    assert_eq!(exit_summary.active_local_git_writes.len(), 1);
+    assert_eq!(
+        exit_summary.active_local_git_writes[0].operation_id,
+        "stub-blocker"
+    );
 
     // Raw SQLite file bytes must never contain hydrated secret values.
     drop(runtime);

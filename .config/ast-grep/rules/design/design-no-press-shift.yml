@@ -1,0 +1,28 @@
+id: design-no-press-shift
+language: tsx
+severity: error
+message: "Press-shift translate-y animation on active state is forbidden (DESIGN.md); use surface/border feedback instead."
+files:
+  - "apps/desktop/ui/**/*.{ts,tsx}"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+utils:
+  in-class-context:
+    any:
+      - inside:
+          stopBy: end
+          kind: jsx_attribute
+          has:
+            kind: property_identifier
+            regex: "^(?:className|[a-z][A-Za-z0-9]*ClassName)$"
+      - inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: "^(cn|cva)$"
+rule:
+  all:
+    - kind: string_fragment
+    - matches: in-class-context
+    - regex: "(?:^|\\s)(?:[a-z0-9:/\\[\\]-]+:)*active:(?:[a-z0-9:/\\[\\]-]+:)*!?-?translate-y-[^\\s]+(?:\\s|$)"

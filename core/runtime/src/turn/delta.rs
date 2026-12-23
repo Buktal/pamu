@@ -1,11 +1,10 @@
 //! Streaming delta coalescing queue and live turn item intake (assistant text, bounded reasoning,
 //! and terminal-normalized tool calls).
 
+use pamu_provider_api::{ToolCallStatus, ToolKind};
 use uuid::Uuid;
 
-use crate::model::{
-    AnsiSpan, ThreadChange, ToolCallStatus, ToolKind, TurnItem, TurnItemDeltaField,
-};
+use crate::model::{AnsiSpan, ThreadChange, TurnItem, TurnItemDeltaField};
 
 use super::{
     failure::redact_secrets,
@@ -37,7 +36,19 @@ enum PendingDelta {
     },
 }
 
-/// Ordered buffer of coalesced high-frequency deltas awaiting the next ~90ms batch broadcast.
+/// Borrowed normalized tool-output delta passed into `PendingDeltaQueue::push_tool_output`
+/// without copying the full 64 KiB output buffer unless a replace frame is required.
+pub(super) struct ToolOutputDeltaUpdate<'a> {
+    pub item_id: String,
+    pub text: String,
+    pub spans: Vec<AnsiSpan>,
+    pub replace: bool,
+    pub truncated: bool,
+    pub full_output: &'a str,
+    pub full_spans: &'a [AnsiSpan],
+}
+
+/// Ordered buffer of coalesced high-frequency deltas awaiting the next leading-edge / 24 ms batch window.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PendingDeltaQueue {
     entries: Vec<PendingDelta>,
@@ -87,17 +98,16 @@ impl PendingDeltaQueue {
     }
 
     /// Coalesces a tool output delta with any pending delta for the same tool call item.
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_tool_output(
-        &mut self,
-        item_id: String,
-        text: String,
-        spans: Vec<AnsiSpan>,
-        replace: bool,
-        truncated: bool,
-        full_output: &str,
-        full_spans: &[AnsiSpan],
-    ) {
+    pub fn push_tool_output(&mut self, update: ToolOutputDeltaUpdate<'_>) {
+        let ToolOutputDeltaUpdate {
+            item_id,
+            text,
+            spans,
+            replace,
+            truncated,
+            full_output,
+            full_spans,
+        } = update;
         if let Some(PendingDelta::ToolOutput {
             text: existing_text,
             spans: existing_spans,
@@ -111,8 +121,10 @@ impl PendingDeltaQueue {
                 existing_text.push_str(&text);
                 append_ansi_spans(existing_spans, &spans);
             } else {
-                *existing_text = full_output.to_string();
-                *existing_spans = full_spans.to_vec();
+                existing_text.clear();
+                existing_text.push_str(full_output);
+                existing_spans.clear();
+                existing_spans.extend_from_slice(full_spans);
                 *existing_replace = true;
             }
             *existing_trunc = truncated;
@@ -441,8 +453,6 @@ impl LiveTurnState {
         if !delta.changed {
             return false;
         }
-        let full_output = normalizer.output().to_string();
-        let full_spans = normalizer.spans().to_vec();
         let is_truncated = normalizer.is_truncated();
 
         if let TurnItem::ToolCall {
@@ -452,22 +462,30 @@ impl LiveTurnState {
             ..
         } = &mut self.items[index]
         {
-            *output = Some(full_output.clone());
-            *output_spans = full_spans.clone();
+            if delta.replace {
+                let buf = output.get_or_insert_with(String::new);
+                buf.clear();
+                buf.push_str(normalizer.output());
+                output_spans.clear();
+                output_spans.extend_from_slice(normalizer.spans());
+            } else {
+                output.get_or_insert_with(String::new).push_str(&delta.text);
+                append_ansi_spans(output_spans, &delta.spans);
+            }
             *output_truncated = is_truncated;
         }
         self.dirty_item_indices.insert(index);
         self.dirty_for_disk = true;
 
-        self.pending_deltas.push_tool_output(
+        self.pending_deltas.push_tool_output(ToolOutputDeltaUpdate {
             item_id,
-            delta.text,
-            delta.spans,
-            delta.replace,
-            is_truncated,
-            &full_output,
-            &full_spans,
-        );
+            text: delta.text,
+            spans: delta.spans,
+            replace: delta.replace,
+            truncated: is_truncated,
+            full_output: normalizer.output(),
+            full_spans: normalizer.spans(),
+        });
         true
     }
 

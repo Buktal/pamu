@@ -15,10 +15,6 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  getWorktreesDirectoryInfo,
-  pickWorktreesDirectory,
-} from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   FieldContent,
@@ -273,15 +269,7 @@ export function WorktreesDirectorySettingRow() {
   );
 
   const controller = useMemo(
-    () =>
-      createWorktreesDirectorySettingController({
-        getSavedDirectory: () =>
-          useSettingsStore.getState().settings.worktreesDirectory,
-        saveDirectory: (directory) =>
-          useSettingsStore.getState().setWorktreesDirectory(directory),
-        getWorktreesDirectoryInfo,
-        pickWorktreesDirectory,
-      }),
+    () => createWorktreesDirectorySettingController(),
     [],
   );
 

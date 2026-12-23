@@ -1,0 +1,20 @@
+id: rust-no-super-super
+language: rust
+severity: error
+message: "Production Rust files must not use `super::super::`; address modules across two or more levels via `crate::`."
+files:
+  - "core/*/src/**/*.rs"
+  - "core/*/*/src/**/*.rs"
+  - "apps/desktop/src-tauri/src/**/*.rs"
+  - "xtask/src/**/*.rs"
+ignores:
+  - "**/tests.rs"
+rule:
+  kind: scoped_identifier
+  has:
+    field: path
+    regex: "^super$"
+  all:
+    - has:
+        field: name
+        regex: "^super$"

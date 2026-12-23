@@ -1,30 +1,22 @@
 /**
  * Create/Open PR dialog, status popover, pre-flight preparation, and submission actions for `pullRequestStore`.
  */
-import type {
-  CreatePullRequestResult,
-  PullRequestSnapshot,
-} from "@pamu/contracts";
 import type { StoreApi } from "zustand/vanilla";
-import { formatCommandFailureParts } from "@/i18n";
+import { createPullRequest, preparePullRequest } from "@/agent/client";
+import i18n, { formatCommandFailureParts } from "@/i18n";
+import { appToast } from "@/state";
 import { evaluatePullRequestCreateGuard } from "./pullRequestModel";
 import {
   buildStatusFromSnapshot,
   EMPTY_DIALOG_STATE,
   type ExecutionRootPullRequestSlice,
   type PullRequestStoreState,
-  type PullRequestStoreTransport,
 } from "./pullRequestStoreState";
 
-export interface PullRequestDialogActionDeps {
+export interface PullRequestDialogActionContext {
   set: StoreApi<PullRequestStoreState>["setState"];
   get: StoreApi<PullRequestStoreState>["getState"];
-  transport: PullRequestStoreTransport;
   clock: () => number;
-  notifyActivePr?: (pr: PullRequestSnapshot | null) => void;
-  getOnPullRequestCreated: () =>
-    | ((result: CreatePullRequestResult) => void)
-    | undefined;
   gens: {
     activeRoot: number;
     dialogSession: number;
@@ -40,12 +32,12 @@ export interface PullRequestDialogActionDeps {
 
 // Loads pre-flight readiness for the active root and initializes create-form defaults.
 async function runPreparePullRequest(
-  deps: PullRequestDialogActionDeps,
+  ctx: PullRequestDialogActionContext,
   options: { preserveForm: boolean },
 ): Promise<void> {
-  const state = deps.get();
+  const state = ctx.get();
   if (!state.activeWorkspaceId || !state.activeRootKey) {
-    deps.set({
+    ctx.set({
       preparing: false,
       prepareResult: null,
       prepareError: null,
@@ -54,33 +46,33 @@ async function runPreparePullRequest(
     return;
   }
 
-  const expectedRootGen = deps.gens.activeRoot;
-  const expectedDialogGen = deps.gens.dialogSession;
-  deps.gens.prepare += 1;
-  const expectedPrepareGen = deps.gens.prepare;
+  const expectedRootGen = ctx.gens.activeRoot;
+  const expectedDialogGen = ctx.gens.dialogSession;
+  ctx.gens.prepare += 1;
+  const expectedPrepareGen = ctx.gens.prepare;
   const rootKey = state.activeRootKey;
 
-  deps.set({
+  ctx.set({
     preparing: true,
     prepareError: null,
     prepareErrorId: null,
   });
 
   try {
-    const result = await deps.transport.preparePullRequest({
+    const result = await preparePullRequest({
       workspaceId: state.activeWorkspaceId,
       worktreePath: state.activeWorktreePath,
       threadId: state.activeThreadId,
     });
     if (
-      deps.gens.activeRoot !== expectedRootGen ||
-      deps.gens.dialogSession !== expectedDialogGen ||
-      deps.gens.prepare !== expectedPrepareGen
+      ctx.gens.activeRoot !== expectedRootGen ||
+      ctx.gens.dialogSession !== expectedDialogGen ||
+      ctx.gens.prepare !== expectedPrepareGen
     ) {
       return;
     }
 
-    const current = deps.get();
+    const current = ctx.get();
     const nextBase =
       options.preserveForm && current.baseBranch.trim()
         ? current.baseBranch
@@ -94,7 +86,7 @@ async function runPreparePullRequest(
         ? current.body
         : result.suggestedBody;
 
-    deps.set({
+    ctx.set({
       preparing: false,
       prepareResult: result,
       prepareError: null,
@@ -107,31 +99,30 @@ async function runPreparePullRequest(
     // If pre-flight discovered an open PR, immediately sync the root cache and composer pill.
     if (result.existingPullRequest) {
       const existingPr = result.existingPullRequest;
-      deps.patchRootSlice(rootKey, (prev) => ({
+      ctx.patchRootSlice(rootKey, (prev) => ({
         ...prev,
         branchName: existingPr.headBranch,
         status: buildStatusFromSnapshot(prev.status, existingPr),
-        lastFetchedAt: deps.clock(),
+        lastFetchedAt: ctx.clock(),
         error: null,
       }));
-      deps.notifyActivePr?.(existingPr);
-      void deps.get().loadLinkedThreads(existingPr);
+      void ctx.get().loadLinkedThreads(existingPr);
       if (state.activeThreadId) {
-        void deps.get().loadThreadPullRequests(state.activeThreadId, {
+        void ctx.get().loadThreadPullRequests(state.activeThreadId, {
           silent: true,
         });
       }
     }
   } catch (error) {
     if (
-      deps.gens.activeRoot !== expectedRootGen ||
-      deps.gens.dialogSession !== expectedDialogGen ||
-      deps.gens.prepare !== expectedPrepareGen
+      ctx.gens.activeRoot !== expectedRootGen ||
+      ctx.gens.dialogSession !== expectedDialogGen ||
+      ctx.gens.prepare !== expectedPrepareGen
     ) {
       return;
     }
     const parts = formatCommandFailureParts(error);
-    deps.set({
+    ctx.set({
       preparing: false,
       prepareError: parts.message,
       prepareErrorId: parts.errorId,
@@ -141,9 +132,9 @@ async function runPreparePullRequest(
 
 // Creates a pull request (or reuses an existing open PR), updates root cache, and loads linked threads.
 async function executeSubmitCreatePullRequest(
-  deps: PullRequestDialogActionDeps,
+  ctx: PullRequestDialogActionContext,
 ): Promise<boolean> {
-  const state = deps.get();
+  const state = ctx.get();
   const rootKey = state.activeRootKey;
   const workspaceId = state.activeWorkspaceId;
   if (!rootKey || !workspaceId) return false;
@@ -157,9 +148,9 @@ async function executeSubmitCreatePullRequest(
   });
   if (!guard.canSubmit) return false;
 
-  const expectedRootGen = deps.gens.activeRoot;
-  const expectedDialogGen = deps.gens.dialogSession;
-  deps.set({
+  const expectedRootGen = ctx.gens.activeRoot;
+  const expectedDialogGen = ctx.gens.dialogSession;
+  ctx.set({
     creating: true,
     createError: null,
     createErrorCode: null,
@@ -167,7 +158,7 @@ async function executeSubmitCreatePullRequest(
   });
 
   try {
-    const result = await deps.transport.createPullRequest({
+    const result = await createPullRequest({
       workspaceId,
       worktreePath: state.activeWorktreePath,
       threadId: state.activeThreadId,
@@ -177,48 +168,51 @@ async function executeSubmitCreatePullRequest(
       draft: state.draft,
     });
     if (
-      deps.gens.activeRoot !== expectedRootGen ||
-      deps.gens.dialogSession !== expectedDialogGen
+      ctx.gens.activeRoot !== expectedRootGen ||
+      ctx.gens.dialogSession !== expectedDialogGen
     ) {
       return false;
     }
 
     const pr = result.pullRequest;
-    deps.patchRootSlice(rootKey, (prev) => ({
+    ctx.patchRootSlice(rootKey, (prev) => ({
       ...prev,
       branchName: pr.headBranch,
       status: buildStatusFromSnapshot(prev.status, pr),
       loading: false,
       refreshing: false,
       error: null,
-      lastFetchedAt: deps.clock(),
+      lastFetchedAt: ctx.clock(),
     }));
 
-    deps.set({
+    ctx.set({
       creating: false,
       createResult: result,
       createError: null,
       createErrorCode: null,
       createErrorId: null,
     });
-    deps.notifyActivePr?.(pr);
-    deps.getOnPullRequestCreated()?.(result);
-    await deps.get().loadLinkedThreads(pr);
+    const noticeKey =
+      result.outcome === "opened_existing"
+        ? "pullRequests.openExistingNotice"
+        : "pullRequests.createSuccessNotice";
+    appToast.success(String(i18n.t(noticeKey, { number: pr.number })));
+    await ctx.get().loadLinkedThreads(pr);
     if (state.activeThreadId) {
-      void deps.get().loadThreadPullRequests(state.activeThreadId, {
+      void ctx.get().loadThreadPullRequests(state.activeThreadId, {
         silent: true,
       });
     }
     return true;
   } catch (error) {
     if (
-      deps.gens.activeRoot !== expectedRootGen ||
-      deps.gens.dialogSession !== expectedDialogGen
+      ctx.gens.activeRoot !== expectedRootGen ||
+      ctx.gens.dialogSession !== expectedDialogGen
     ) {
       return false;
     }
     const parts = formatCommandFailureParts(error);
-    deps.set({
+    ctx.set({
       creating: false,
       createError: parts.message,
       createErrorCode: parts.code,
@@ -230,64 +224,64 @@ async function executeSubmitCreatePullRequest(
 
 // Builds PR dialog lifecycle, popover toggle, form field, and creation submission actions.
 export function createPullRequestDialogActions(
-  deps: PullRequestDialogActionDeps,
+  ctx: PullRequestDialogActionContext,
 ) {
   return {
     // Opens the Create/Open PR dialog and runs pre-flight readiness & existing-PR detection.
     openCreatePullRequestDialog: async () => {
-      deps.gens.dialogSession += 1;
-      deps.set({
+      ctx.gens.dialogSession += 1;
+      ctx.set({
         ...EMPTY_DIALOG_STATE,
         statusPopoverOpen: false,
         dialogOpen: true,
       });
-      await runPreparePullRequest(deps, { preserveForm: false });
+      await runPreparePullRequest(ctx, { preserveForm: false });
     },
 
     // Re-runs pre-flight checks inside the open PR dialog while preserving any user-typed draft fields.
     recheckPreparePullRequest: async () => {
-      if (!deps.get().dialogOpen || deps.get().creating) return;
-      deps.set({
+      if (!ctx.get().dialogOpen || ctx.get().creating) return;
+      ctx.set({
         createError: null,
         createErrorCode: null,
         createErrorId: null,
       });
-      await runPreparePullRequest(deps, { preserveForm: true });
+      await runPreparePullRequest(ctx, { preserveForm: true });
     },
 
     // Closes the PR dialog unless a creation request is actively in flight.
     closePullRequestDialog: () => {
-      if (deps.get().creating) return;
-      deps.gens.dialogSession += 1;
-      deps.gens.prepare += 1;
-      deps.set({ ...EMPTY_DIALOG_STATE });
+      if (ctx.get().creating) return;
+      ctx.gens.dialogSession += 1;
+      ctx.gens.prepare += 1;
+      ctx.set({ ...EMPTY_DIALOG_STATE });
     },
 
     // Controls the Changes-pane PR status/checks popover visibility and triggers lazy refresh/linked threads on open.
     setStatusPopoverOpen: (open: boolean) => {
-      deps.set({ statusPopoverOpen: open });
+      ctx.set({ statusPopoverOpen: open });
       if (open) {
-        void deps.get().refreshBranchStatus({ forceRefresh: false });
-        void deps.get().loadLinkedThreads();
+        void ctx.get().refreshBranchStatus({ forceRefresh: false });
+        void ctx.get().loadLinkedThreads();
       }
     },
 
     // Opens the PR status/checks popover (closing the create dialog if idle) and refreshes linked threads.
     openStatusPopover: () => {
-      if (!deps.get().creating && deps.get().dialogOpen) {
-        deps.gens.dialogSession += 1;
-        deps.gens.prepare += 1;
-        deps.set({ ...EMPTY_DIALOG_STATE, statusPopoverOpen: true });
+      if (!ctx.get().creating && ctx.get().dialogOpen) {
+        ctx.gens.dialogSession += 1;
+        ctx.gens.prepare += 1;
+        ctx.set({ ...EMPTY_DIALOG_STATE, statusPopoverOpen: true });
       } else {
-        deps.set({ statusPopoverOpen: true });
+        ctx.set({ statusPopoverOpen: true });
       }
-      void deps.get().refreshBranchStatus({ forceRefresh: false });
-      void deps.get().loadLinkedThreads();
+      void ctx.get().refreshBranchStatus({ forceRefresh: false });
+      void ctx.get().loadLinkedThreads();
     },
 
     // Updates the target base branch input and clears stale submission errors.
     setBaseBranch: (baseBranch: string) =>
-      deps.set({
+      ctx.set({
         baseBranch,
         createError: null,
         createErrorCode: null,
@@ -296,7 +290,7 @@ export function createPullRequestDialogActions(
 
     // Updates the PR title input and clears stale submission errors.
     setTitle: (title: string) =>
-      deps.set({
+      ctx.set({
         title,
         createError: null,
         createErrorCode: null,
@@ -305,7 +299,7 @@ export function createPullRequestDialogActions(
 
     // Updates the PR description textarea and clears stale submission errors.
     setBody: (body: string) =>
-      deps.set({
+      ctx.set({
         body,
         createError: null,
         createErrorCode: null,
@@ -313,9 +307,9 @@ export function createPullRequestDialogActions(
       }),
 
     // Toggles Draft PR mode in the creation form.
-    setDraft: (draft: boolean) => deps.set({ draft }),
+    setDraft: (draft: boolean) => ctx.set({ draft }),
 
     // Creates a pull request (or reuses an existing open PR), updates root cache, and loads linked threads.
-    submitCreatePullRequest: () => executeSubmitCreatePullRequest(deps),
+    submitCreatePullRequest: () => executeSubmitCreatePullRequest(ctx),
   };
 }

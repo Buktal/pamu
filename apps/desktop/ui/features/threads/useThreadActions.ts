@@ -17,7 +17,6 @@ import {
   cancelSubagent,
   interruptTurn,
   setThreadExecutionSettings,
-  setThreadPermissionMode,
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { threadProjectionStore } from "@/agent/projection";
@@ -262,7 +261,7 @@ function useThreadSettingsAndArchiveActions({
       setIsUpdatingPermissionMode(true);
       setThreadSendError(threadId, null);
       try {
-        await setThreadPermissionMode({
+        await setThreadExecutionSettings({
           threadId: projectedThreadId,
           permissionMode: nextMode,
         });

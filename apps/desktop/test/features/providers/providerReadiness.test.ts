@@ -8,19 +8,18 @@ import type {
   ProviderCapabilities,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
 import {
-  BUILTIN_DRIVER_IDS,
-  createDefaultDriverConfig,
+  BUILTIN_PROVIDER_IDS,
+  createDefaultProviderConfig,
   groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
   PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
   resolveInstanceSwitcherLabel,
-} from "@/features/providers/providerDrivers";
+} from "@/features/providers/providerDescriptorUi";
 import {
   buildCapabilityMatrix,
-  DEFAULT_DRIVER_CAPABILITIES,
+  DEFAULT_PROVIDER_CAPABILITIES,
 } from "@/features/providers/status/providerCapabilitiesModel";
 import {
   deriveProviderReadiness,
@@ -31,6 +30,7 @@ import {
   resolveActiveInstanceId,
   shouldShowFirstLaunchOnboarding,
 } from "@/features/providers/status/providerReadiness";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
 const DEFAULT_INSTANCES = Object.values(createDefaultBuiltinInstances());
 
@@ -259,7 +259,7 @@ describe("deriveProviderReadiness and structured diagnostics", () => {
 
   test("preserves negotiated capabilities from available status", () => {
     const negotiated: ProviderCapabilities = {
-      ...DEFAULT_DRIVER_CAPABILITIES.acp,
+      ...DEFAULT_PROVIDER_CAPABILITIES.acp,
       resume: true,
       imageInline: true,
       modelCatalog: true,
@@ -284,7 +284,7 @@ describe("deriveProviderReadiness and structured diagnostics", () => {
 
 describe("multi-instance onboarding, grouping, labeling, and active selection", () => {
   test("covers all 5 built-in drivers plus semantic accent tokens and 64-instance ceiling", () => {
-    expect(BUILTIN_DRIVER_IDS).toEqual([
+    expect(BUILTIN_PROVIDER_IDS).toEqual([
       "claude",
       "codex",
       "antigravity",
@@ -303,26 +303,26 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
   test("groups 5 built-ins + extra clones separately from generic ACP instances", () => {
     const workClaude: ProviderInstanceConfig = {
       id: "claude-work",
-      driver: "claude",
+      providerKind: "claude",
       displayName: "Claude Work",
       accentColor: "blue",
       enabled: true,
       builtinDefault: false,
       environment: [],
-      config: createDefaultDriverConfig("claude"),
+      config: createDefaultProviderConfig("claude"),
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
     };
     const acpAgent: ProviderInstanceConfig = {
       id: "acp-deepseek",
-      driver: "acp",
+      providerKind: "acp",
       displayName: "DeepSeek Harness",
       accentColor: "rose",
       enabled: true,
       builtinDefault: false,
       environment: [],
-      config: createDefaultDriverConfig("acp"),
+      config: createDefaultProviderConfig("acp"),
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
@@ -355,7 +355,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
     expect(singleLabel).toEqual({
       label: "Claude Code",
       showAccentDot: false,
-      showDriverTag: false,
+      showProviderTag: false,
     });
 
     const claudeWork: ProviderInstanceConfig = {
@@ -372,7 +372,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       "Claude Code",
     );
     expect(defaultInMulti.showAccentDot).toBe(true);
-    expect(defaultInMulti.showDriverTag).toBe(true);
+    expect(defaultInMulti.showProviderTag).toBe(true);
 
     const workLabel = resolveInstanceSwitcherLabel(
       claudeWork,
@@ -418,7 +418,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
 
 describe("honest Capability Matrix derivation", () => {
   test("reflects verified built-in capabilities accurately (Claude PDF, Pi no hot-switch permission/subagentCancel, Antigravity question without subagents)", () => {
-    const claudeMatrix = buildCapabilityMatrix({ driver: "claude" });
+    const claudeMatrix = buildCapabilityMatrix({ providerKind: "claude" });
     expect(claudeMatrix.awaitingAcpNegotiation).toBe(false);
     expect(claudeMatrix.items.find((i) => i.key === "pdfInline")?.state).toBe(
       "supported",
@@ -427,7 +427,7 @@ describe("honest Capability Matrix derivation", () => {
       claudeMatrix.items.find((i) => i.key === "subagentCancel")?.state,
     ).toBe("supported");
 
-    const piMatrix = buildCapabilityMatrix({ driver: "pi" });
+    const piMatrix = buildCapabilityMatrix({ providerKind: "pi" });
     expect(
       piMatrix.items.find((i) => i.key === "hotSwitchPermission")?.state,
     ).toBe("unsupported");
@@ -438,7 +438,7 @@ describe("honest Capability Matrix derivation", () => {
       "unsupported",
     );
 
-    const agyMatrix = buildCapabilityMatrix({ driver: "antigravity" });
+    const agyMatrix = buildCapabilityMatrix({ providerKind: "antigravity" });
     expect(agyMatrix.items.find((i) => i.key === "question")?.state).toBe(
       "supported",
     );
@@ -448,7 +448,7 @@ describe("honest Capability Matrix derivation", () => {
   });
 
   test("marks un-negotiated generic ACP dynamic capabilities as negotiated-pending and upgrades them once negotiated", () => {
-    const baseline = buildCapabilityMatrix({ driver: "acp" });
+    const baseline = buildCapabilityMatrix({ providerKind: "acp" });
     expect(baseline.awaitingAcpNegotiation).toBe(true);
     expect(baseline.items.find((i) => i.key === "textStreaming")?.state).toBe(
       "supported",
@@ -461,9 +461,9 @@ describe("honest Capability Matrix derivation", () => {
     );
 
     const negotiated = buildCapabilityMatrix({
-      driver: "acp",
+      providerKind: "acp",
       negotiated: {
-        ...DEFAULT_DRIVER_CAPABILITIES.acp,
+        ...DEFAULT_PROVIDER_CAPABILITIES.acp,
         resume: true,
         modelCatalog: true,
         slashCommands: false,

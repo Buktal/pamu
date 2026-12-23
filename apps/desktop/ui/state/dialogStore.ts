@@ -1,7 +1,7 @@
 /**
  * Dedicated Zustand store owning shell-level modal dialog open flags and the unified
  * blocking-modal scope set used by the shortcut system.
- * Feature modal stores synchronize their open state into `activeModalScopes` via `setModalScope`,
+ * Mounted dialog overlays register into `activeModalScopes` via `<OverlayModalScope />` (`useModalScope`),
  * eliminating DOM sniffing and global mutable predicate callback registries.
  */
 
@@ -9,24 +9,23 @@ import { useEffect, useId } from "react";
 import { create } from "zustand";
 
 export interface DialogStoreState {
-  searchDialogOpen: boolean;
+  commandPaletteOpen: boolean;
   aboutOpen: boolean;
   diagnosticBundleOpen: boolean;
   activeModalScopes: ReadonlySet<string>;
-  setSearchDialogOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
   setDiagnosticBundleOpen: (open: boolean) => void;
   enterModalScope: (scopeId: string) => void;
   leaveModalScope: (scopeId: string) => void;
   setModalScope: (scopeId: string, open: boolean) => void;
-  reset: () => void;
 }
 
 // Single authoritative check returning whether any blocking modal dialog is currently open across the app.
 export function isBlockingModalOpen(): boolean {
   const state = useDialogStore.getState();
   return (
-    state.searchDialogOpen ||
+    state.commandPaletteOpen ||
     state.aboutOpen ||
     state.diagnosticBundleOpen ||
     state.activeModalScopes.size > 0
@@ -35,13 +34,13 @@ export function isBlockingModalOpen(): boolean {
 
 // Zustand store tracking shell modal visibility and active modal scopes across all features.
 export const useDialogStore = create<DialogStoreState>((set) => ({
-  searchDialogOpen: false,
+  commandPaletteOpen: false,
   aboutOpen: false,
   diagnosticBundleOpen: false,
   activeModalScopes: new Set<string>(),
 
-  // Opens or closes the global workspace/thread full-text search dialog.
-  setSearchDialogOpen: (searchDialogOpen) => set({ searchDialogOpen }),
+  // Opens or closes the global Mod+K command palette and thread/file search dialog.
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
 
   // Opens or closes the About & Diagnostics modal dialog.
   setAboutOpen: (aboutOpen) => set({ aboutOpen }),
@@ -81,26 +80,21 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
       }
       return { activeModalScopes: next };
     }),
-
-  // Resets shell dialog flags and transient modal scopes cleanly (primarily for tests).
-  reset: () =>
-    set({
-      searchDialogOpen: false,
-      aboutOpen: false,
-      diagnosticBundleOpen: false,
-      activeModalScopes: new Set<string>(),
-    }),
 }));
+
+// Registers a modal scope token on `useDialogStore` and returns its idempotent cleanup disposer.
+export function activateModalScope(scopeId: string): () => void {
+  useDialogStore.getState().enterModalScope(scopeId);
+  return () => {
+    useDialogStore.getState().leaveModalScope(scopeId);
+  };
+}
 
 // React hook synchronizing a component-owned dialog's `open` boolean with the unified modal registry using a per-instance token.
 export function useModalScope(scopeId: string, open: boolean): void {
   const instanceId = useId();
   useEffect(() => {
     if (!open) return;
-    const token = `${scopeId}:${instanceId}`;
-    useDialogStore.getState().enterModalScope(token);
-    return () => {
-      useDialogStore.getState().leaveModalScope(token);
-    };
+    return activateModalScope(`${scopeId}:${instanceId}`);
   }, [instanceId, open, scopeId]);
 }

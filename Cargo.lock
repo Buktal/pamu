@@ -960,7 +960,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3167,6 +3167,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nucleo-matcher"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf33f538733d1a5a3494b836ba913207f14d9d4a1d3cd67030c5061bdd2cac85"
+dependencies = [
+ "memchr",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "num"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3636,9 +3646,11 @@ dependencies = [
  "log",
  "lru",
  "minisign-verify",
- "pamu-adapter-support",
+ "notify",
+ "notify-debouncer-full",
  "pamu-adapters",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "percent-encoding",
  "reqwest",
@@ -3674,15 +3686,18 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "dunce",
- "futures",
+ "futures-util",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "uuid",
 ]
 
@@ -3695,6 +3710,7 @@ dependencies = [
  "pamu-adapter-acp",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
@@ -3711,8 +3727,10 @@ dependencies = [
  "dunce",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -3727,6 +3745,7 @@ dependencies = [
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
@@ -3742,10 +3761,10 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "futures-util",
- "junction",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "reqwest",
@@ -3753,6 +3772,7 @@ dependencies = [
  "sse-stream",
  "tempfile",
  "tokio",
+ "url",
  "uuid",
 ]
 
@@ -3764,6 +3784,7 @@ dependencies = [
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
@@ -3778,21 +3799,17 @@ name = "pamu-adapter-support"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "futures-util",
  "jiff 1.0.3",
- "junction",
- "libc",
  "log",
+ "pamu-platform",
  "pamu-provider-api",
- "process-wrap",
- "reqwest",
- "semver",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "uuid",
- "which",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3805,11 +3822,10 @@ dependencies = [
  "pamu-adapter-codex",
  "pamu-adapter-opencode",
  "pamu-adapter-pi",
- "pamu-adapter-support",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
- "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -3818,6 +3834,7 @@ dependencies = [
 name = "pamu-agent-runtime"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "dunce",
  "file-id",
  "futures-util",
@@ -3826,13 +3843,13 @@ dependencies = [
  "ignore",
  "infer",
  "jiff 1.0.3",
- "junction",
  "log",
  "lru",
  "mime_guess",
  "notify",
  "notify-debouncer-full",
- "pamu-adapter-support",
+ "nucleo-matcher",
+ "pamu-platform",
  "pamu-provider-api",
  "percent-encoding",
  "portable-pty",
@@ -3860,19 +3877,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "pamu-platform"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "dunce",
+ "junction",
+ "libc",
+ "process-wrap",
+ "reqwest",
+ "semver",
+ "serde",
+ "tempfile",
+ "tokio",
+ "which",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "pamu-provider-api"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "base64 0.23.1",
- "dunce",
  "hex",
+ "regex",
  "serde",
+ "serde_json",
  "sha2 0.10.9",
  "specta",
+ "thiserror 2.0.21",
  "tokio",
  "url",
  "uuid",
- "which",
 ]
 
 [[package]]
@@ -7213,14 +7250,21 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
+ "hex",
+ "jiff 1.0.3",
  "minisign-verify",
  "pamu-agent-runtime",
  "pamu-provider-api",
+ "regex",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "toml",
+ "url",
  "uuid",
 ]
 

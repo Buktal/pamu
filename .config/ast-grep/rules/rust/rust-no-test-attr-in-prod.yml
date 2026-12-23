@@ -1,0 +1,14 @@
+id: rust-no-test-attr-in-prod
+language: rust
+severity: error
+message: "Production Rust files must not declare #[test] or #[tokio::test] functions; move tests to tests.rs or tests/."
+files:
+  - "core/*/src/**/*.rs"
+  - "core/*/*/src/**/*.rs"
+  - "apps/desktop/src-tauri/src/**/*.rs"
+  - "xtask/src/**/*.rs"
+ignores:
+  - "**/tests.rs"
+rule:
+  kind: attribute_item
+  regex: "^#\\s*\\[\\s*(?:(?:[A-Za-z0-9_]+::)*test)\\b"

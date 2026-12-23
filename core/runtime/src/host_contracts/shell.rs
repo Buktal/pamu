@@ -4,6 +4,24 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::model::ReconciledTurn;
+
+/// Metadata describing an unclean previous host exit detected from a leftover `RunMarker`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UncleanExitInfo {
+    pub previous_run_id: String,
+}
+
+/// Startup recovery summary returned by `shell_startup_recovery`, combining turns reconciled
+/// during SQLite open with any unclean previous exit detected from the host `RunMarker`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupRecoveryState {
+    pub reconciled_turns: Vec<ReconciledTurn>,
+    pub unclean_exit: Option<UncleanExitInfo>,
+}
+
 /// Lightweight activity phase of a thread emitted globally without message bodies or secrets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -105,7 +123,7 @@ impl MenuAction {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAuthChangedEvent {
     pub instance_id: String,
-    pub driver: String,
+    pub provider_kind: String,
 }
 
 /// Controlled failure categories accepted from the React root and browser error handlers.

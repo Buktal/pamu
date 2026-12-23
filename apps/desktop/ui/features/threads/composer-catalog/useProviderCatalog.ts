@@ -1,5 +1,5 @@
 /**
- * On-demand React Query hook querying `listProviderCatalog` for one `(ProviderSettings, workspacePath)` pair.
+ * On-demand React Query hook querying `listProviderCatalog` for one `(ProviderLaunchSpec, workspacePath)` pair.
  * Never probes on cold startup (`enabled` stays false until a popover opens or the user explicitly refreshes),
  * caches snapshots via `@tanstack/react-query` (`staleTime: 5 min`, bounded `gcTime`), and preserves
  * previous non-empty models/commands during refresh or failure.
@@ -7,13 +7,14 @@
 
 import type {
   ProviderCatalogSnapshot,
-  ProviderSettings,
+  ProviderLaunchSpec,
 } from "@pamu/contracts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { listProviderCatalog } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
-import { clearAppQueryClient, useSafeQueryClient } from "@/lib/queryClient";
+import { useSafeQueryClient } from "@/lib/queryClient";
+import { providerCatalogQueryKey } from "@/state";
 
 const EMPTY_CATALOG_SNAPSHOT: ProviderCatalogSnapshot = {
   models: [],
@@ -29,52 +30,7 @@ export const PROVIDER_CATALOG_STALE_MS = 5 * 60 * 1000;
 /** Bounded React Query garbage-collection window for inactive catalog entries (15 minutes). */
 const PROVIDER_CATALOG_GC_MS = 15 * 60 * 1000;
 
-// Computes a deterministic non-secret fingerprint for an optional typed driver configuration block.
-function computeDriverConfigKey(
-  driverConfig: ProviderSettings["driverConfig"],
-): string {
-  if (!driverConfig) return "";
-  switch (driverConfig.driver) {
-    case "claude":
-      return `claude|${driverConfig.binaryPath ?? ""}|${driverConfig.homePath ?? ""}|${driverConfig.customModels.join(",")}`;
-    case "codex":
-      return `codex|${driverConfig.binaryPath ?? ""}|${driverConfig.homePath ?? ""}|${driverConfig.shadowHomePath ?? ""}|${driverConfig.customModels.join(",")}`;
-    case "antigravity":
-      return `antigravity|${driverConfig.binaryPath ?? ""}|${driverConfig.authMethod}|${driverConfig.apiKeySecretRef ?? ""}|${driverConfig.gcpProject ?? ""}|${driverConfig.gcpLocation ?? ""}|${driverConfig.customModels.join(",")}`;
-    case "opencode":
-      return `opencode|${driverConfig.binaryPath ?? ""}|${driverConfig.serverUrl ?? ""}|${driverConfig.serverPasswordSecretRef ?? ""}|${driverConfig.customModels.join(",")}`;
-    case "pi":
-      return `pi|${driverConfig.binaryPath ?? ""}|${driverConfig.launchArgs ?? ""}|${driverConfig.customModels.join(",")}`;
-    case "acp":
-      return `acp|${driverConfig.source}|${driverConfig.agentId ?? ""}|${driverConfig.commandPath ?? ""}|${driverConfig.commandArgs.join("\0")}|${driverConfig.authMethodId ?? ""}|${driverConfig.distribution ?? ""}|${driverConfig.customModels.join(",")}`;
-  }
-}
-
-// Builds a stable normalized React Query key for one provider instance, its config fingerprint, and workspace path.
-export function buildProviderCatalogQueryKey(
-  settings: ProviderSettings,
-  workspacePath: string | null,
-) {
-  const provider = settings.provider.trim().toLowerCase();
-  const instanceId = settings.instanceId?.trim().toLowerCase() || provider;
-  const exe = settings.executablePath?.trim().toLowerCase() ?? "";
-  const url = settings.serverUrl?.trim().toLowerCase() ?? "";
-  const fingerprint = computeDriverConfigKey(settings.driverConfig);
-  const ws =
-    workspacePath
-      ?.trim()
-      .replace(/[\\/]+$/, "")
-      .toLowerCase() ?? "";
-  return [
-    "provider-catalog",
-    provider,
-    instanceId,
-    exe,
-    url,
-    fingerprint,
-    ws,
-  ] as const;
-}
+export { providerCatalogQueryKey as buildProviderCatalogQueryKey };
 
 // Merges a fresh catalog snapshot with any previous non-empty snapshot so transient empty/error refreshes never wipe lists.
 function mergeCatalogSnapshots(
@@ -94,13 +50,8 @@ function mergeCatalogSnapshots(
   };
 }
 
-// Clears cached provider catalog entries on the fallback QueryClient (used by unit tests between cases).
-export function clearRendererCatalogCache(): void {
-  clearAppQueryClient();
-}
-
 export interface UseProviderCatalogParams {
-  settings: ProviderSettings;
+  settings: ProviderLaunchSpec;
   workspacePath: string | null;
   enabled: boolean;
 }
@@ -121,7 +72,7 @@ export function useProviderCatalog({
 }: UseProviderCatalogParams): UseProviderCatalogResult {
   const queryClient = useSafeQueryClient();
   const targetWorkspace = workspacePath?.trim() ?? "";
-  const queryKey = buildProviderCatalogQueryKey(settings, workspacePath);
+  const queryKey = providerCatalogQueryKey(settings, workspacePath);
   const forceRefreshRef = useRef(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -141,8 +92,10 @@ export function useProviderCatalog({
         const previous =
           queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey);
         try {
+          const instanceId =
+            settings.instanceId?.trim() || settings.provider.trim();
           const next = await listProviderCatalog({
-            settings,
+            instanceId,
             workspacePath: targetWorkspace,
             forceRefresh,
           });

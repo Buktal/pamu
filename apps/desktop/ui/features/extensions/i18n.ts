@@ -69,7 +69,7 @@ export const extensionsLocale = defineLocaleBundle({
         deleteServer: "删除",
         deleteConfirmTitle: "删除外部 MCP 服务？",
         deleteConfirmDescription:
-          "将永久移除「{{name}}」配置及其关联凭据，且立即从当前会话撤销其工具。",
+          "将永久移除「{{name}}」配置及其关联凭据，且立即从当前线程撤销其工具。",
         searchPlaceholder: "搜索外部 MCP 名称或来源...",
         searchLabel: "搜索外部 MCP",
         sectionUserTitle: "Pamu 用户级外部 MCP",
@@ -232,7 +232,7 @@ export const extensionsLocale = defineLocaleBundle({
           argsLabel: "参数列表（每行一个参数）",
           argsPlaceholder: "-y\n@modelcontextprotocol/server-filesystem\n.",
           cwdLabel: "工作目录（可选）",
-          cwdPlaceholder: "留空默认使用当前会话工作目录",
+          cwdPlaceholder: "留空默认使用当前线程工作目录",
           envLabel: "环境变量",
           addEnv: "添加环境变量",
           envKeyPlaceholder: "变量名（如 GITHUB_TOKEN）",
@@ -284,15 +284,15 @@ export const extensionsLocale = defineLocaleBundle({
         piUnsupportedDescription:
           "Pi 当前仅启用内置受控工具能力；以下外部 MCP 配置仅在使用支持外部 MCP 的 Provider 时生效。",
       },
-      folderTrust: {
-        title: "信任此文件夹吗？",
+      workspaceTrust: {
+        title: "信任此工作区吗？",
         description:
-          "将此本地目录添加到 Pamu 后，您所选的智能体将可读取目录中的文件，并在授予写入权限模式时修改文件或执行命令。",
+          "将此本地目录作为工作区添加到 Pamu 后，您所选的智能体将可读取其中的文件，并在授予写入权限模式时修改文件或执行命令。",
         pathLabel: "完整物理路径",
         boundaryNote:
-          "此确认仅作用于本次添加目录，不会持久化目录信任记录，也不会自动放行仓库内的 .mcp.json、项目钩子或任何工作区扩展。",
+          "此确认仅作用于本次添加工作区，不会持久化工作区信任记录，也不会自动放行仓库内的 .mcp.json、项目钩子或任何工作区扩展。",
         cancel: "取消",
-        confirm: "信任此文件夹",
+        confirm: "信任此工作区",
       },
     },
   },
@@ -587,15 +587,15 @@ export const extensionsLocale = defineLocaleBundle({
         piUnsupportedDescription:
           "Pi uses built-in controlled tools only in 1.0; these external MCP servers apply only to providers with MCP support.",
       },
-      folderTrust: {
-        title: "Trust this folder?",
+      workspaceTrust: {
+        title: "Trust this workspace?",
         description:
-          "Adding this local directory lets Pamu and your selected agents read files inside it, and edit files or run commands when you grant write permission modes.",
+          "Adding this local directory as a workspace lets Pamu and your selected agents read files inside it, and edit files or run commands when you grant write permission modes.",
         pathLabel: "Full physical path",
         boundaryNote:
-          "This confirmation applies only to adding the folder now. It is never persisted and never authorizes repository .mcp.json servers, project hooks, or workspace extensions.",
+          "This confirmation applies only to adding the workspace now. It is never persisted and never authorizes repository .mcp.json servers, project hooks, or workspace extensions.",
         cancel: "Cancel",
-        confirm: "Trust this folder",
+        confirm: "Trust this workspace",
       },
     },
   },

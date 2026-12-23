@@ -7,15 +7,12 @@ use uuid::Uuid;
 
 use pamu_adapter_support::{
     failure::build_provider_failure_with_hint,
-    tools::{
-        classify_tool_kind, classify_tool_kind_with_hint, compact_title,
-        extract_command_from_input, format_json_payload,
-    },
+    tools::{compact_title, extract_command_from_input, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
     ContextUsage, PlanStep, PlanStepStatus, ProviderEvent, ProviderFailure, ToolCallStatus,
-    ToolKind, TurnUsageReport,
+    ToolKind, TurnUsageReport, classify_tool_kind, classify_tool_kind_with_hint,
 };
 
 /// Returns whether a Codex item type represents a tool invocation.

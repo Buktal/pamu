@@ -7,14 +7,12 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use pamu_adapter_acp::AcpAdapter;
-use pamu_agent_runtime::{
-    AgentRuntime,
-    model::{CreateThread, InteractionReply, PermissionMode, ThreadChange, TurnInput, TurnStatus},
-};
+use pamu_agent_runtime::model::{CreateThread, ThreadChange};
 use pamu_provider_api::{
-    AcpAuthMethodKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind, ProviderAdapter,
-    ProviderAuthStatus, ProviderDriverConfig, ProviderSettings, ProviderStatus,
-    ProviderUnavailableKind, ResolvedRuntimeContext,
+    AcpAuthMethodKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind, InteractionReply,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderConfig, ProviderLaunchSpec,
+    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, ResolvedRuntimeContext,
+    TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{next_change, send_complete};
 use tempfile::tempdir;
@@ -34,16 +32,16 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
 
     // 1. Missing CLI returns explicit NotOnPath guidance pointing to Agent Marketplace.
     let missing = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-missing".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Registry,
                 agent_id: Some("definitely-nonexistent-acp-agent-xyz".into()),
                 ..AcpInstanceConfig::default()
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match missing {
         ProviderStatus::Unavailable { kind, reason, .. } => {
@@ -54,15 +52,18 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
     }
 
     // 2. Literal args with spaces & env from AcpRegistryLaunchHint pass through verbatim (no shell split).
-    let mut settings = ProviderSettings {
-        provider: "acp".into(),
-        instance_id: Some("acp-reg-args".into()),
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
-            source: AcpSourceKind::Registry,
-            agent_id: Some("demo-registry".into()),
-            command_path: Some(fixture.clone()),
-            ..AcpInstanceConfig::default()
-        })),
+    let mut settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "acp".into(),
+            instance_id: Some("acp-reg-args".into()),
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
+                source: AcpSourceKind::Registry,
+                agent_id: Some("demo-registry".into()),
+                command_path: Some(fixture.clone()),
+                ..AcpInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             acp_registry_launch: Some(AcpRegistryLaunchHint {
                 executable_candidates: vec!["demo".into()],
@@ -71,7 +72,6 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
             }),
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
     match adapter.probe(settings.clone()).await {
@@ -89,7 +89,7 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
 
     // 3. Decoupled auth: CLI is Available with Unknown auth when interactive Terminal/Agent
     // methods exist without configured EnvVar credentials.
-    settings.driver_config = Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+    settings.spec.provider_config = Some(ProviderConfig::Acp(AcpInstanceConfig {
         source: AcpSourceKind::Registry,
         agent_id: Some("demo-registry".into()),
         command_path: Some(fixture.clone()),
@@ -165,22 +165,23 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
     std::fs::create_dir_all(&workspace).expect("create workspace");
     let fixture = registry_fixture_path();
 
-    let make_settings = || ProviderSettings {
+    let make_settings = || ProviderLaunchSpec {
         provider: "acp".into(),
         instance_id: Some("acp".into()),
-        driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
             source: AcpSourceKind::Registry,
             agent_id: Some("demo-registry".into()),
             command_path: Some(fixture.clone()),
             ..AcpInstanceConfig::default()
         })),
-        ..ProviderSettings::default()
+        ..ProviderLaunchSpec::default()
     };
 
-    let runtime = AgentRuntime::open(
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .expect("open runtime");
     let thread = runtime
         .create_thread(CreateThread {
@@ -299,10 +300,11 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
     runtime.shutdown().await;
     drop(runtime);
 
-    let reopened = AgentRuntime::open(
+    let reopened = pamu_agent_runtime::RuntimeBuilder::new(
         &db,
         [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
     )
+    .build()
     .expect("reopen runtime");
     let turn4 = send_complete(&reopened, thread.id, Uuid::new_v4(), "after-restart", limit).await;
     assert_eq!(turn4.status, TurnStatus::Completed, "{:?}", turn4.error);
@@ -315,8 +317,8 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
 async fn live_local_acp_cli_probe_and_handshake() {
     let adapter = AcpAdapter::generic();
 
-    let mut settings = ProviderSettings::new("acp");
-    settings.driver_config = Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+    let mut settings = ResolvedProviderLaunch::new("acp");
+    settings.spec.provider_config = Some(ProviderConfig::Acp(AcpInstanceConfig {
         source: AcpSourceKind::Registry,
         agent_id: Some("antigravity-acp".into()),
         command_path: None,

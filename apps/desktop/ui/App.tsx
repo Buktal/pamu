@@ -25,6 +25,7 @@ import {
   Sidebar,
   TitleBar,
   type TitleBarThreadChrome,
+  UncleanExitRecoveryBanner,
   useAppShellStage,
 } from "@/features/shell";
 import { ThreadExportMenu, ThreadView } from "@/features/threads";
@@ -32,11 +33,11 @@ import {
   relocateWorkspaceWithPicker,
   restoreWorkspaceThread,
 } from "@/features/workspace";
+import { useActiveBranchPullRequest } from "@/features/workspace/delivery";
 import {
   ComposerGitChangesPill,
   GitBranchSwitcher,
   shouldShowComposerGitPill,
-  useGitWorkflowStore,
   useWorkspaceGitStore,
   useWriteLeaseBusy,
 } from "@/features/workspace/git";
@@ -54,7 +55,7 @@ import {
 
 // Builds title-bar thread chrome props when an active thread stage is visible.
 function buildTitleBarThreadChrome(params: {
-  subscribedThreadId: string | null;
+  stageThreadId: string | null;
   projectedActiveThread: Thread | null;
   activeThreadWorkspace: Workspace | null;
   activeExecutionRoot: ExecutionRootContext | null;
@@ -64,7 +65,7 @@ function buildTitleBarThreadChrome(params: {
   t: SimpleTranslateFn;
 }): TitleBarThreadChrome | null {
   const {
-    subscribedThreadId,
+    stageThreadId,
     projectedActiveThread,
     activeThreadWorkspace,
     activeExecutionRoot,
@@ -73,7 +74,7 @@ function buildTitleBarThreadChrome(params: {
     toggleThreadSearch,
     t,
   } = params;
-  if (!subscribedThreadId || !projectedActiveThread) return null;
+  if (!stageThreadId || !projectedActiveThread) return null;
 
   const resolvedPath =
     activeExecutionRoot?.executionPath ?? projectedActiveThread.workspace;
@@ -125,9 +126,7 @@ function App() {
   const stage = useAppShellStage();
   const gitStatus = useWorkspaceGitStore((state) => state.status);
   const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
-  const activeBranchPullRequest = useGitWorkflowStore(
-    (state) => state.activeBranchPullRequest,
-  );
+  const activeBranchPullRequest = useActiveBranchPullRequest();
   const writeLeaseBusy = useWriteLeaseBusy();
   const activeRootKey = stage.activeExecutionRoot
     ? buildExecutionRootKey(
@@ -143,7 +142,7 @@ function App() {
     ) : null;
 
   const titleBarThreadChrome = buildTitleBarThreadChrome({
-    subscribedThreadId: stage.subscribedThreadId,
+    stageThreadId: stage.stageThreadId,
     projectedActiveThread: stage.projectedActiveThread,
     activeThreadWorkspace: stage.activeThreadWorkspace,
     activeExecutionRoot: stage.activeExecutionRoot,
@@ -203,6 +202,7 @@ function App() {
         onToggleTerminal={stage.handleToggleTerminal}
         hideWindowControls={stage.showRightSidePane}
       />
+      <UncleanExitRecoveryBanner />
       <ShellWorkspaceBody
         activeView={stage.activeView}
         initialProbing={stage.initialProbing}

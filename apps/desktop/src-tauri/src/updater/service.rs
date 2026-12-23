@@ -5,25 +5,21 @@
 
 use std::{
     future::Future,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-use pamu_adapter_support::http::{OutboundProxyConfig, OutboundProxyMode, current_outbound_proxy};
 use pamu_agent_runtime::{
-    AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, AgentRuntime,
-    DEFAULT_RELEASES_PAGE_URL,
+    AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS,
     diagnostics::{self, stage},
     model::RuntimeExitSummary,
     updater::{
         DesktopUpdateDownloadProgress as Progress, DesktopUpdateErrorContext as ErrCtx,
-        DesktopUpdateInstallOutcome as InstallOutcome, DesktopUpdatePackagingKind as Pkg,
-        DesktopUpdateState, DesktopUpdateStatus as Status,
+        DesktopUpdateInstallOutcome as InstallOutcome, DesktopUpdateState,
+        DesktopUpdateStatus as Status, UpdaterMessageCode,
     },
 };
+use pamu_platform::http::{OutboundProxyConfig, OutboundProxyMode, current_outbound_proxy};
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::UpdaterExt;
 use tauri_specta::Event;
@@ -34,19 +30,22 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    host::DesktopHost,
     host_store::settings::SettingsStore,
     ipc::events::{ExitSettlingEvent, UpdaterStateEvent},
     lifecycle::{
         MAIN_WINDOW,
-        exit::{self, EXIT_TOTAL_BUDGET, ExitCoordinator},
+        exit::{self, EXIT_TOTAL_BUDGET},
     },
 };
 
 use super::policy::{
-    PackagingCapabilities, build_updater_proxy, classify_download_or_verify_error,
-    compute_download_progress, detect_packaging, is_disabled_env_value, now_utc_iso8601,
+    PreInstallReverifyDecision, build_updater_proxy, classify_download_or_verify_error,
+    compute_download_progress, detect_packaging, evaluate_pre_install_reverify,
+    format_install_failure_dialog, is_disabled_env_value, now_utc_iso8601,
     resolve_endpoint_from_raw, sanitize_updater_error, should_emit_progress, validate_https_url,
 };
+pub(crate) use super::state::{DiscoveredRelease, DownloadBudget, UpdaterData};
 
 /// Upper bound on an update artifact downloaded into memory before Ed25519 verification (512 MiB).
 pub const MAX_UPDATE_PAYLOAD_BYTES: u64 = 512 * 1024 * 1024;
@@ -54,253 +53,7 @@ const UPDATE_ENDPOINT_ENV_VAR: &str = "PAMU_UPDATE_ENDPOINT";
 const DISABLE_AUTO_UPDATE_ENV_VAR: &str = "PAMU_DISABLE_AUTO_UPDATE";
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// Release metadata announced by a validated HTTPS update manifest.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DiscoveredRelease {
-    pub version: String,
-    pub release_notes: Option<String>,
-    pub release_date: Option<String>,
-    pub download_url: String,
-}
-
-/// Streaming byte budget enforcing `max_bytes` before full payload buffering.
-pub(crate) struct DownloadBudget {
-    max_bytes: u64,
-    downloaded: AtomicU64,
-}
-
-impl DownloadBudget {
-    pub(crate) fn new(max_bytes: u64) -> Self {
-        Self {
-            max_bytes,
-            downloaded: AtomicU64::new(0),
-        }
-    }
-
-    pub(crate) fn record(&self, chunk_len: usize, content_length: Option<u64>) -> Result<u64, ()> {
-        let total = self
-            .downloaded
-            .fetch_add(chunk_len as u64, Ordering::Relaxed)
-            .saturating_add(chunk_len as u64);
-        if content_length.is_some_and(|n| n > self.max_bytes) || total > self.max_bytes {
-            self.downloaded.store(u64::MAX, Ordering::SeqCst);
-            return Err(());
-        }
-        Ok(total)
-    }
-
-    pub(crate) fn is_exceeded(&self) -> bool {
-        self.downloaded.load(Ordering::SeqCst) > self.max_bytes
-    }
-}
-
-/// Synchronized updater state, discovered Tauri handle, and zero-copy verified bytes.
-pub(crate) struct UpdaterData {
-    pub state: DesktopUpdateState,
-    pub discovered: Option<Arc<tauri_plugin_updater::Update>>,
-    pub discovered_proxy: Option<OutboundProxyConfig>,
-    verified: Option<(String, Arc<Vec<u8>>)>,
-}
-
-impl UpdaterData {
-    pub(crate) fn new(
-        current_version: String,
-        packaging: PackagingCapabilities,
-        endpoint_overridden: bool,
-        disabled_reason: Option<String>,
-        disabled_error_id: Option<String>,
-    ) -> Self {
-        let status = if disabled_reason.is_some() {
-            Status::Disabled
-        } else {
-            Status::Idle
-        };
-        Self {
-            state: DesktopUpdateState {
-                status,
-                current_version,
-                available_version: None,
-                downloaded_version: None,
-                release_notes: None,
-                release_date: None,
-                download_url: None,
-                in_app_update_supported: packaging.in_app_update_supported,
-                packaging_kind: packaging.kind,
-                checked_at: None,
-                download_progress: None,
-                message: disabled_reason,
-                error_context: None,
-                error_id: disabled_error_id,
-                can_retry: false,
-                endpoint_overridden,
-            },
-            discovered: None,
-            discovered_proxy: None,
-            verified: None,
-        }
-    }
-
-    pub(crate) fn apply_check_start(&mut self, checked_at: String) {
-        self.state.status = Status::Checking;
-        self.state.checked_at = Some(checked_at);
-        if self.verified.is_none() {
-            self.clear_release_fields(false);
-        }
-        self.clear_error(false);
-    }
-
-    /// Records a discovered release, keeping `downloaded` only when the verified version still matches.
-    pub(crate) fn apply_check_available(
-        &mut self,
-        release: DiscoveredRelease,
-        update: Option<Arc<tauri_plugin_updater::Update>>,
-        checked_at: String,
-    ) {
-        let same = self
-            .verified
-            .as_ref()
-            .is_some_and(|(v, _)| v == &release.version);
-        if !same {
-            self.verified = None;
-            self.state.download_progress = None;
-        }
-        self.discovered = update;
-        let url = if !self.state.in_app_update_supported && self.state.packaging_kind == Pkg::Deb {
-            let trimmed = release.version.trim().trim_start_matches('v');
-            if trimmed.is_empty() {
-                DEFAULT_RELEASES_PAGE_URL.into()
-            } else {
-                let root = DEFAULT_RELEASES_PAGE_URL.trim_end_matches("/latest");
-                format!("{root}/tag/v{trimmed}")
-            }
-        } else {
-            release.download_url
-        };
-        let keep_notes = same
-            && release
-                .release_notes
-                .as_deref()
-                .is_none_or(|n| n.trim().is_empty());
-        self.state.status = if same {
-            Status::Downloaded
-        } else {
-            Status::Available
-        };
-        self.state.available_version = Some(release.version.clone());
-        self.state.downloaded_version = same.then_some(release.version);
-        if !keep_notes {
-            self.state.release_notes = release.release_notes;
-        }
-        self.state.release_date = release
-            .release_date
-            .or_else(|| same.then(|| self.state.release_date.clone()).flatten());
-        self.state.download_url = Some(url);
-        self.state.checked_at = Some(checked_at);
-        self.clear_error(same);
-    }
-
-    /// Invalidates any stale downloaded or available release when the endpoint reports no newer update.
-    pub(crate) fn apply_check_no_update(&mut self, checked_at: String) {
-        self.verified = None;
-        self.discovered = None;
-        self.discovered_proxy = None;
-        self.state.status = Status::UpToDate;
-        self.clear_release_fields(true);
-        self.state.checked_at = Some(checked_at);
-        self.clear_error(false);
-    }
-
-    pub(crate) fn apply_check_failure(&mut self, checked_at: String, msg: String, id: String) {
-        self.state.checked_at = Some(checked_at);
-        if self.verified.is_some() {
-            self.state.status = Status::Downloaded;
-            self.clear_error(true);
-            return;
-        }
-        self.state.download_progress = None;
-        self.set_error(Status::Error, ErrCtx::Check, msg, id, true);
-    }
-
-    pub(crate) fn apply_download_start(&mut self) {
-        self.verified = None;
-        self.state.status = Status::Downloading;
-        self.state.download_progress = Some(Progress {
-            downloaded_bytes: 0,
-            total_bytes: None,
-            percent: Some(0),
-        });
-        self.clear_error(false);
-    }
-
-    pub(crate) fn apply_download_complete(&mut self, version: String, bytes: Vec<u8>) {
-        let total = bytes.len() as u64;
-        self.verified = Some((version.clone(), Arc::new(bytes)));
-        self.state.status = Status::Downloaded;
-        self.state.available_version = Some(version.clone());
-        self.state.downloaded_version = Some(version);
-        self.state.download_progress = Some(Progress {
-            downloaded_bytes: total,
-            total_bytes: Some(total),
-            percent: Some(100),
-        });
-        self.clear_error(true);
-    }
-
-    pub(crate) fn apply_download_failure(&mut self, ctx: ErrCtx, msg: String, id: String) {
-        self.verified = None;
-        self.state.downloaded_version = None;
-        self.state.download_progress = None;
-        let retry = self.state.available_version.is_some();
-        let status = if retry {
-            Status::Available
-        } else {
-            Status::Error
-        };
-        self.set_error(status, ctx, msg, id, retry);
-    }
-
-    pub(crate) fn apply_install_failure(&mut self, msg: String, id: String) {
-        let retry = self.verified.is_some() && self.state.downloaded_version.is_some();
-        let status = if retry {
-            Status::Downloaded
-        } else {
-            Status::Error
-        };
-        self.set_error(status, ErrCtx::Install, msg, id, retry);
-    }
-
-    pub(crate) fn verified_bytes_for(&self, version: &str) -> Option<Arc<Vec<u8>>> {
-        let (v, bytes) = self.verified.as_ref()?;
-        (v == version).then(|| Arc::clone(bytes))
-    }
-
-    fn clear_release_fields(&mut self, clear_versions: bool) {
-        if clear_versions {
-            self.state.available_version = None;
-            self.state.downloaded_version = None;
-        }
-        self.state.release_notes = None;
-        self.state.release_date = None;
-        self.state.download_url = None;
-        self.state.download_progress = None;
-    }
-
-    fn clear_error(&mut self, can_retry: bool) {
-        self.state.message = None;
-        self.state.error_context = None;
-        self.state.error_id = None;
-        self.state.can_retry = can_retry;
-    }
-
-    fn set_error(&mut self, status: Status, ctx: ErrCtx, msg: String, id: String, can_retry: bool) {
-        self.state.status = status;
-        self.state.message = Some(msg);
-        self.state.error_context = Some(ctx);
-        self.state.error_id = Some(id);
-        self.state.can_retry = can_retry;
-    }
-}
+const PRE_INSTALL_REVERIFY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Managed Tauri host service wrapping `tauri-plugin-updater` with single-flight orchestration.
 #[derive(Clone)]
@@ -317,21 +70,16 @@ impl UpdateManager {
         let version = app.package_info().version.to_string();
         let disabled =
             is_disabled_env_value(std::env::var(DISABLE_AUTO_UPDATE_ENV_VAR).ok().as_deref());
-        let (endpoint, overridden, reason, err_id) = if disabled {
-            (
-                None,
-                false,
-                Some("已通过 PAMU_DISABLE_AUTO_UPDATE 禁用自动更新".into()),
-                None,
-            )
+        let (endpoint, overridden, disabled_code, err_id) = if disabled {
+            (None, false, Some(UpdaterMessageCode::DisabledByEnv), None)
         } else {
             match resolve_endpoint_from_raw(std::env::var(UPDATE_ENDPOINT_ENV_VAR).ok().as_deref())
             {
                 Ok((url, overridden)) => (Some(url), overridden, None, None),
-                Err(summary) => {
+                Err(code) => {
                     let id = diagnostics::failure(stage::UPDATER, "PAMU_UPDATE_ENDPOINT 配置无效")
                         .to_string();
-                    (None, false, Some(summary.into()), Some(id))
+                    (None, false, Some(code), Some(id))
                 }
             }
         };
@@ -339,7 +87,7 @@ impl UpdateManager {
             version,
             detect_packaging(overridden),
             overridden,
-            reason,
+            disabled_code,
             err_id,
         );
         Self {
@@ -355,13 +103,13 @@ impl UpdateManager {
         if self.endpoint.is_none() {
             return;
         }
-        let coordinator = self.app.state::<ExitCoordinator>();
+        let host = self.app.state::<DesktopHost>();
         let (startup_settings, startup_mgr, check_mgr) =
             (Arc::clone(&settings), self.clone(), self.clone());
-        coordinator.track_background_task(run_periodic_check_loop(
+        host.exit.track_background_task(run_periodic_check_loop(
             Duration::from_millis(AUTO_UPDATE_STARTUP_DELAY_MS),
             Duration::from_millis(AUTO_UPDATE_CHECK_INTERVAL_MS),
-            coordinator.shutdown_token(),
+            host.exit.shutdown_token(),
             move || {
                 startup_settings.current().auto_check_updates
                     && startup_mgr.get_state().checked_at.is_none()
@@ -409,9 +157,12 @@ impl UpdateManager {
                 diagnostics::info(stage::UPDATER, "当前已是最新版本");
                 self.commit_state(|d| d.apply_check_no_update(now_utc_iso8601()))
             }
-            Err(raw) => self.fail_and_commit("检查更新失败", &raw, |d, msg, id| {
-                d.apply_check_failure(now_utc_iso8601(), msg, id)
-            }),
+            Err((code, raw)) => self.fail_and_commit(
+                "检查更新失败",
+                code,
+                raw.as_deref(),
+                |d, c, msg, id| d.apply_check_failure(now_utc_iso8601(), c, msg, id),
+            ),
         }
     }
 
@@ -448,10 +199,18 @@ impl UpdateManager {
                 Ok(None) => {
                     return self.commit_state(|d| d.apply_check_no_update(now_utc_iso8601()));
                 }
-                Err(raw) => {
-                    return self.fail_and_commit("下载更新包失败", &raw, |d, msg, id| {
-                        d.apply_download_failure(ErrCtx::Download, msg, id)
-                    });
+                Err((code, raw)) => {
+                    let dl_code = if code == UpdaterMessageCode::CheckFailed {
+                        UpdaterMessageCode::DownloadFailed
+                    } else {
+                        code
+                    };
+                    return self.fail_and_commit(
+                        "下载更新包失败",
+                        dl_code,
+                        raw.as_deref(),
+                        |d, c, msg, id| d.apply_download_failure(ErrCtx::Download, c, msg, id),
+                    );
                 }
             }
         }
@@ -463,20 +222,21 @@ impl UpdateManager {
                 diagnostics::info(stage::UPDATER, "更新包下载并完成 Ed25519 验签");
                 self.commit_state(|d| d.apply_download_complete(update.version.clone(), bytes))
             }
-            Err((ctx, raw)) => {
+            Err((ctx, code, raw)) => {
                 let summary = if ctx == ErrCtx::Verify {
                     "更新包 Ed25519 验签失败，已拒收"
                 } else {
                     "下载更新包失败"
                 };
-                self.fail_and_commit(summary, &raw, |d, msg, id| {
-                    d.apply_download_failure(ctx, msg, id)
+                self.fail_and_commit(summary, code, raw.as_deref(), |d, c, msg, id| {
+                    d.apply_download_failure(ctx, c, msg, id)
                 })
             }
         }
     }
 
-    /// Gates installation behind safe-exit confirmation/settlement and hands off verified bytes without cloning.
+    /// Gates installation behind data-action mutual exclusion, 5-second manifest re-verification,
+    /// safe-exit settlement, tray cleanup, and zero-copy verified installer handoff.
     pub async fn install_update_and_restart(&self, confirmed: bool) -> InstallOutcome {
         let _guard = self.action_lock.lock().await;
         let Some((update, payload)) = self.ready_install_payload() else {
@@ -493,15 +253,33 @@ impl UpdateManager {
             };
         }
 
+        let Some(_data_action_guard) = self.app.state::<DesktopHost>().exit.try_begin_data_action()
+        else {
+            let state = self.fail_and_commit(
+                "数据维护操作进行中，暂不可安装更新",
+                UpdaterMessageCode::DataActionInProgress,
+                None,
+                UpdaterData::apply_install_failure,
+            );
+            return InstallOutcome::Failed { state };
+        };
+
+        if let Some(aborted_state) = self.reverify_before_install(&update.version).await {
+            return InstallOutcome::Failed {
+                state: aborted_state,
+            };
+        }
+
         self.commit_state(|d| {
             d.state.status = Status::Preparing;
             d.clear_error(false);
         });
         diagnostics::info(stage::UPDATER, "开始执行更新前安全退出结算");
-        if let Err(reason) = self.prepare_safe_exit().await {
+        if let Err(code) = self.prepare_safe_exit().await {
             let state = self.fail_and_commit(
                 "更新前安全退出结算失败",
-                &reason,
+                code,
+                None,
                 UpdaterData::apply_install_failure,
             );
             return InstallOutcome::Failed { state };
@@ -511,6 +289,7 @@ impl UpdateManager {
             d.state.status = Status::Installing;
             d.clear_error(false);
         });
+        crate::lifecycle::tray::remove_system_tray(&self.app);
         diagnostics::info(stage::UPDATER, "安全退出结算完成，开始交接安装更新");
         log::logger().flush();
 
@@ -523,36 +302,9 @@ impl UpdateManager {
                 Err(e) => Some(e.to_string()),
             };
         if let Some(raw) = install_err {
-            let state = self.fail_and_commit("安装更新并重启失败", &raw, |d, base, id| {
-                let msg = if base.is_empty() {
-                    "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu".into()
-                } else {
-                    format!("{base}（后台会话已安全结算，确认后将自动重启 Pamu）")
-                };
-                d.apply_install_failure(msg, id);
-                d.state.can_retry = false;
-            });
-            log::logger().flush();
-            // Hide the main window so the dead WebView is never interactive after host settlement.
-            if let Some(window) = self.app.get_webview_window(MAIN_WINDOW) {
-                let _ = window.hide();
-            }
-            let dialog_message = match (&state.message, &state.error_id) {
-                (Some(msg), Some(id)) => format!("{msg}\n\n错误编号：{id}"),
-                (Some(msg), None) => msg.clone(),
-                _ => "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu。".to_string(),
+            return InstallOutcome::Failed {
+                state: self.handle_post_settlement_install_failure(&raw),
             };
-            let host = self.app.clone();
-            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-            self.app
-                .dialog()
-                .message(dialog_message)
-                .title("Pamu 更新安装失败")
-                .kind(MessageDialogKind::Error)
-                .show(move |_| {
-                    exit::schedule_host_transition(&host, false);
-                });
-            return InstallOutcome::Failed { state };
         }
 
         #[cfg(not(target_os = "windows"))]
@@ -564,6 +316,99 @@ impl UpdateManager {
         }
     }
 
+    /// Re-verifies the remote update manifest with a 5-second timeout before settling host exit.
+    /// Aborts and clears cached bytes if the version was withdrawn or superseded; allows offline
+    /// installation of already Ed25519-verified bytes on transient network/timeout errors.
+    async fn reverify_before_install(&self, target_version: &str) -> Option<DesktopUpdateState> {
+        let endpoint = self.endpoint.clone()?;
+        let recheck = tokio::time::timeout(
+            PRE_INSTALL_REVERIFY_TIMEOUT,
+            self.fetch_official_update(&endpoint),
+        )
+        .await;
+        match recheck {
+            Ok(Ok(fetched)) => {
+                let advertised = fetched.as_ref().map(|(rel, _, _)| rel.version.as_str());
+                match evaluate_pre_install_reverify(target_version, Ok(advertised)) {
+                    PreInstallReverifyDecision::Proceed => None,
+                    PreInstallReverifyDecision::Withdrawn => {
+                        diagnostics::info(
+                            stage::UPDATER,
+                            "安装前复核发现目标版本已被撤回，已清理缓存",
+                        );
+                        let checked_at = now_utc_iso8601();
+                        let state = self.commit_state(|d| {
+                            d.apply_check_no_update(checked_at);
+                            d.state.message_code = Some(UpdaterMessageCode::VersionWithdrawn);
+                        });
+                        Some(state)
+                    }
+                    PreInstallReverifyDecision::Superseded { .. } => {
+                        diagnostics::info(
+                            stage::UPDATER,
+                            "安装前复核发现线上版本已变更，已取消旧版本安装",
+                        );
+                        let checked_at = now_utc_iso8601();
+                        let (release, fresh_update, fresh_proxy) =
+                            fetched.expect("superseded has release");
+                        let state = self.commit_state(|d| {
+                            d.discovered_proxy = Some(fresh_proxy);
+                            d.apply_check_available(release, Some(fresh_update), checked_at);
+                            d.state.message_code = Some(UpdaterMessageCode::VersionSuperseded);
+                        });
+                        Some(state)
+                    }
+                }
+            }
+            Ok(Err(_)) | Err(_) => {
+                diagnostics::info(
+                    stage::UPDATER,
+                    "安装前远端复核超时或离线，继续安装已验签缓存包",
+                );
+                None
+            }
+        }
+    }
+
+    /// Surfaces a bilingual native OS error dialog when installer handoff fails after settlement.
+    fn handle_post_settlement_install_failure(&self, raw: &str) -> DesktopUpdateState {
+        let state = self.fail_and_commit(
+            "安装更新并重启失败",
+            UpdaterMessageCode::InstallFailedPostSettlement,
+            Some(raw),
+            |d, code, msg, id| {
+                d.apply_install_failure(code, msg, id);
+                d.state.can_retry = false;
+            },
+        );
+        log::logger().flush();
+        if let Some(window) = self.app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.hide();
+        }
+        let language = self
+            .app
+            .try_state::<DesktopHost>()
+            .and_then(|host| {
+                host.services()
+                    .map(|services| services.settings.current().language)
+            })
+            .unwrap_or_default();
+        let english = crate::lifecycle::window::resolve_is_english(language);
+        let (title, dialog_message) =
+            format_install_failure_dialog(english, None, state.error_id.as_deref());
+        let host = self.app.clone();
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        self.app
+            .dialog()
+            .message(dialog_message)
+            .title(title)
+            .kind(MessageDialogKind::Error)
+            .show(move |_| {
+                exit::schedule_host_transition(&host, false);
+            });
+        state
+    }
+
     async fn fetch_official_update(
         &self,
         endpoint: &Url,
@@ -573,7 +418,7 @@ impl UpdateManager {
             Arc<tauri_plugin_updater::Update>,
             OutboundProxyConfig,
         )>,
-        String,
+        (UpdaterMessageCode, Option<String>),
     > {
         let before_exit_host = self.app.clone();
         let mut builder = self
@@ -581,16 +426,19 @@ impl UpdateManager {
             .updater_builder()
             .timeout(UPDATE_CHECK_TIMEOUT)
             .endpoints(vec![endpoint.clone()])
-            .map_err(|e| e.to_string())?
+            .map_err(|e| (UpdaterMessageCode::CheckFailed, Some(e.to_string())))?
             .on_before_exit(move || {
                 log::logger().flush();
+                crate::lifecycle::tray::remove_system_tray(&before_exit_host);
                 tauri_plugin_single_instance::destroy(&before_exit_host);
                 before_exit_host
-                    .state::<ExitCoordinator>()
+                    .state::<DesktopHost>()
+                    .exit
                     .mark_ready_to_exit();
             });
         let proxy_cfg = current_outbound_proxy();
-        let custom_proxy = build_updater_proxy(&proxy_cfg)?;
+        let custom_proxy = build_updater_proxy(&proxy_cfg)
+            .map_err(|e| (UpdaterMessageCode::CheckFailed, Some(e)))?;
         if matches!(
             proxy_cfg.mode,
             OutboundProxyMode::Direct | OutboundProxyMode::Custom
@@ -612,11 +460,17 @@ impl UpdateManager {
             }
             client
         });
-        let updater = builder.build().map_err(|e| e.to_string())?;
-        let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        let updater = builder
+            .build()
+            .map_err(|e| (UpdaterMessageCode::CheckFailed, Some(e.to_string())))?;
+        let Some(update) = updater
+            .check()
+            .await
+            .map_err(|e| (UpdaterMessageCode::CheckFailed, Some(e.to_string())))?
+        else {
             return Ok(None);
         };
-        validate_https_url(&update.download_url).map_err(str::to_string)?;
+        validate_https_url(&update.download_url).map_err(|code| (code, None))?;
         let release = DiscoveredRelease {
             version: update.version.clone(),
             release_notes: update.body.clone(),
@@ -633,8 +487,8 @@ impl UpdateManager {
     async fn download_verified_bytes(
         &self,
         update: &tauri_plugin_updater::Update,
-    ) -> Result<Vec<u8>, (ErrCtx, String)> {
-        validate_https_url(&update.download_url).map_err(|m| (ErrCtx::Download, m.into()))?;
+    ) -> Result<Vec<u8>, (ErrCtx, UpdaterMessageCode, Option<String>)> {
+        validate_https_url(&update.download_url).map_err(|code| (ErrCtx::Download, code, None))?;
         let (budget, abort) = (
             Arc::new(DownloadBudget::new(MAX_UPDATE_PAYLOAD_BYTES)),
             Arc::new(Notify::new()),
@@ -671,14 +525,20 @@ impl UpdateManager {
         );
         let bytes = tokio::select! {
             biased;
-            _ = abort.notified() => return Err((ErrCtx::Download, "更新包体积超过安全上限".into())),
+            _ = abort.notified() => {
+                return Err((ErrCtx::Download, UpdaterMessageCode::DownloadSizeExceeded, None));
+            }
             _ = tokio::time::sleep(UPDATE_DOWNLOAD_TIMEOUT) => {
-                return Err((ErrCtx::Download, "更新包下载超时，请检查网络连接后重试".into()));
+                return Err((ErrCtx::Download, UpdaterMessageCode::DownloadTimeout, None));
             }
             res = download_fut => res.map_err(classify_download_or_verify_error)?,
         };
         if budget.is_exceeded() || bytes.len() as u64 > MAX_UPDATE_PAYLOAD_BYTES {
-            return Err((ErrCtx::Download, "更新包体积超过安全上限".into()));
+            return Err((
+                ErrCtx::Download,
+                UpdaterMessageCode::DownloadSizeExceeded,
+                None,
+            ));
         }
         Ok(bytes)
     }
@@ -693,32 +553,37 @@ impl UpdateManager {
     }
 
     async fn collect_exit_summary(&self) -> RuntimeExitSummary {
-        match self.app.try_state::<AgentRuntime>() {
+        let runtime = self
+            .app
+            .try_state::<DesktopHost>()
+            .and_then(|host| host.services().map(|services| services.runtime.clone()));
+        match runtime {
             Some(rt) => rt.exit_summary().await,
             None => RuntimeExitSummary::default(),
         }
     }
 
-    async fn prepare_safe_exit(&self) -> Result<(), String> {
-        let coordinator = self.app.state::<ExitCoordinator>();
-        if !coordinator.begin_shutdown() {
-            return Err("应用正在退出或安装更新，请稍候".into());
+    async fn prepare_safe_exit(&self) -> Result<(), UpdaterMessageCode> {
+        let host = self.app.state::<DesktopHost>();
+        if !host.exit.begin_shutdown() {
+            return Err(UpdaterMessageCode::HostExiting);
         }
         let _ = ExitSettlingEvent(()).emit_to(&self.app, MAIN_WINDOW);
         exit::settle_host_resources_bounded(&self.app, EXIT_TOTAL_BUDGET).await;
-        let _ = self.app.state::<ExitCoordinator>().enter_update_install();
+        let _ = self.app.state::<DesktopHost>().exit.enter_update_install();
         Ok(())
     }
 
     fn fail_and_commit(
         &self,
         summary: &'static str,
-        raw: &str,
-        apply: impl FnOnce(&mut UpdaterData, String, String),
+        code: UpdaterMessageCode,
+        raw: Option<&str>,
+        apply: impl FnOnce(&mut UpdaterData, UpdaterMessageCode, Option<String>, String),
     ) -> DesktopUpdateState {
         let id = diagnostics::failure(stage::UPDATER, summary).to_string();
-        let msg = sanitize_updater_error(raw);
-        self.commit_state(|d| apply(d, msg, id))
+        let msg = raw.map(sanitize_updater_error).filter(|s| !s.is_empty());
+        self.commit_state(|d| apply(d, code, msg, id))
     }
 
     fn commit_state(&self, mutate: impl FnOnce(&mut UpdaterData)) -> DesktopUpdateState {

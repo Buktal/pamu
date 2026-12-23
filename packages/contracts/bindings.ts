@@ -9,11 +9,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/** Acknowledges the first React render and its round trip to the desktop host. */
-	mainWindowReady: (options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("main_window_ready", undefined, options)),
+	shellMainWindowReady: (options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_main_window_ready", undefined, options)),
 	/** Records a UI failure without retaining exception data from scripts or React. */
-	reportUiFailure: (kind: UiFailure, options?: InvokeOptions) =>
-		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("report_ui_failure", { kind }, options)),
+	shellReportUiFailure: (kind: UiFailure, options?: InvokeOptions) =>
+		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_report_ui_failure", { kind }, options)),
 	/** Initiates the unified exit barrier from explicit UI actions or `Mod+Q`. */
 	shellRequestExit: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_request_exit", undefined, options)),
@@ -23,9 +23,12 @@ export const commands = {
 	/** Confirms exit from the confirmation dialog and starts bounded 15-second shutdown. */
 	shellConfirmExit: (options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_confirm_exit", undefined, options)),
-	/** Returns turns reconciled from unfinished states to `interrupted` when this run opened SQLite. */
+	/**
+	 * Returns startup recovery metadata combining reconciled interrupted turns and any unclean
+	 * previous host exit detected from a leftover `RunMarker`.
+	 */
 	shellStartupRecovery: (options?: InvokeOptions) =>
-		typedError<ReconciledTurn[], CommandFailureEnvelope>(__TAURI_INVOKE("shell_startup_recovery", undefined, options)),
+		typedError<StartupRecoveryState, CommandFailureEnvelope>(__TAURI_INVOKE("shell_startup_recovery", undefined, options)),
 	/** Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs. */
 	shellGetPendingExitSummary: (options?: InvokeOptions) =>
 		typedError<RuntimeExitSummary, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_pending_exit_summary", undefined, options)),
@@ -50,7 +53,11 @@ export const commands = {
 	/** Returns the current persisted desktop shell settings to the main WebView. */
 	shellGetSettings: (options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_settings", undefined, options)),
-	/** Persists a settings patch atomically and updates native window theme, zoom, and outbound proxy immediately. */
+	/**
+	 * Persists a settings patch atomically off the async runtime thread, validating and applying any
+	 * outbound proxy update before touching `settings.json`, then updates native window state and
+	 * invalidates provider catalog caches when provider configuration changes.
+	 */
 	shellUpdateSettings: (patch: DesktopSettingsPatch, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_settings", { patch }, options)),
 	/** Returns resolved default terminal shell precedence info (env override, setting, and auto-detect). */
@@ -95,9 +102,6 @@ export const commands = {
 	/** Opens a native folder dialog so the user can choose or relocate a local workspace directory. */
 	shellPickWorkspaceDirectory: (options?: InvokeOptions) =>
 		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_workspace_directory", undefined, options)),
-	/** Opens a native folder dialog so the user can choose a custom managed worktree root directory. */
-	shellPickWorktreesDirectory: (options?: InvokeOptions) =>
-		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_worktrees_directory", undefined, options)),
 	/** Opens a native multi-file dialog so the user can pick one or more local files to stage as turn attachments. */
 	shellPickAttachments: (options?: InvokeOptions) =>
 		typedError<string[], CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_attachments", undefined, options)),
@@ -107,7 +111,7 @@ export const commands = {
 	/** Updates an existing provider instance with 3-state secret handling and invalidates its catalog cache. */
 	shellUpdateProviderInstance: (input: UpdateProviderInstanceInput, options?: InvokeOptions) =>
 		typedError<ProviderInstanceConfig, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_provider_instance", { input }, options)),
-	/** Deletes a custom provider instance, removes its owned secret files, and invalidates its catalog cache. */
+	/** Deletes a custom provider instance, removes its owned vault entries, and invalidates its catalog cache. */
 	shellDeleteProviderInstance: (instanceId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_delete_provider_instance", { instanceId }, options)),
 	/** Sets or clears the default active provider instance identifier in desktop settings. */
@@ -117,41 +121,41 @@ export const commands = {
 	 * Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS browser,
 	 * and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
 	 */
-	antigravityStartLogin: (instanceId: string, options?: InvokeOptions) =>
-		typedError<AntigravityLoginStartResult, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_start_login", { instanceId }, options)),
+	shellAntigravityStartLogin: (instanceId: string, options?: InvokeOptions) =>
+		typedError<AntigravityLoginStartResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_start_login", { instanceId }, options)),
 	/** Cancels an active Antigravity login flow for `instance_id` and terminates its subprocess tree. */
-	antigravityCancelLogin: (instanceId: string, options?: InvokeOptions) =>
-		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_cancel_login", { instanceId }, options)),
+	shellAntigravityCancelLogin: (instanceId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_cancel_login", { instanceId }, options)),
 	/** Logs out an Antigravity instance by clearing its isolated OAuth credentials and invalidating caches. */
-	antigravityLogout: (instanceId: string, options?: InvokeOptions) =>
-		typedError<ProviderAuthStatus, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_logout", { instanceId }, options)),
+	shellAntigravityLogout: (instanceId: string, options?: InvokeOptions) =>
+		typedError<ProviderAuthStatus, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_logout", { instanceId }, options)),
 	/**
 	 * Explicitly refreshes an Antigravity instance's model catalog (including per-model thought levels)
 	 * by forcing a live runtime catalog probe while preserving prior disk cache if refresh fails.
 	 */
-	antigravityRefreshModels: (instanceId: string, workspacePath: string, options?: InvokeOptions) =>
-		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("antigravity_refresh_models", { instanceId, workspacePath }, options)),
+	shellAntigravityRefreshModels: (instanceId: string, workspacePath: string, options?: InvokeOptions) =>
+		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_refresh_models", { instanceId, workspacePath }, options)),
 	/** Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry). */
-	marketplaceListCatalog: (forceRefresh: boolean | null, options?: InvokeOptions) =>
-		typedError<MarketplaceCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("marketplace_list_catalog", { forceRefresh }, options)),
+	shellMarketplaceListCatalog: (forceRefresh: boolean | null, options?: InvokeOptions) =>
+		typedError<MarketplaceCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_list_catalog", { forceRefresh }, options)),
 	/** Force-refreshes local discovery and version comparison for one agent. */
-	marketplaceRefreshAgent: (agentId: string, options?: InvokeOptions) =>
-		typedError<MarketplaceAgentEntry, CommandFailureEnvelope>(__TAURI_INVOKE("marketplace_refresh_agent", { agentId }, options)),
+	shellMarketplaceRefreshAgent: (agentId: string, options?: InvokeOptions) =>
+		typedError<MarketplaceAgentEntry, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_refresh_agent", { agentId }, options)),
 	/** Returns read-only official-channel CLI command guidance for copying or running in Pamu's terminal. */
-	marketplaceGetCommandGuidance: (agentId: string, action: CliGuidanceAction, options?: InvokeOptions) =>
-		typedError<CliCommandGuidance, CommandFailureEnvelope>(__TAURI_INVOKE("marketplace_get_command_guidance", { agentId, action }, options)),
+	shellMarketplaceGetCommandGuidance: (agentId: string, action: CliGuidanceAction, options?: InvokeOptions) =>
+		typedError<CliCommandGuidance, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_get_command_guidance", { agentId, action }, options)),
 	/**
 	 * Executes standard ACP `agent` authentication (`authenticate(methodId)`) for one instance
 	 * and invalidates its cached model catalog on success.
 	 */
-	acpAuthenticateInstance: (instanceId: string, methodId: string, options?: InvokeOptions) =>
-		typedError<AcpAuthenticateResult, CommandFailureEnvelope>(__TAURI_INVOKE("acp_authenticate_instance", { instanceId, methodId }, options)),
+	shellAcpAuthenticateInstance: (instanceId: string, methodId: string, options?: InvokeOptions) =>
+		typedError<AcpAuthenticateResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_acp_authenticate_instance", { instanceId, methodId }, options)),
 	/**
 	 * Builds a controlled read-only terminal command for ACP `terminal` interactive login while
 	 * preserving structured command binaries and literal arguments verbatim.
 	 */
-	acpPrepareTerminalAuth: (instanceId: string, methodId: string, options?: InvokeOptions) =>
-		typedError<AcpTerminalAuthCommand, CommandFailureEnvelope>(__TAURI_INVOKE("acp_prepare_terminal_auth", { instanceId, methodId }, options)),
+	shellAcpPrepareTerminalAuth: (instanceId: string, methodId: string, options?: InvokeOptions) =>
+		typedError<AcpTerminalAuthCommand, CommandFailureEnvelope>(__TAURI_INVOKE("shell_acp_prepare_terminal_auth", { instanceId, methodId }, options)),
 	/** Prompts for a native Save path, streams a redacted diagnostic `.zip` offline, and reveals it in the file manager. */
 	shellExportDiagnosticBundle: (options?: InvokeOptions) =>
 		typedError<DiagnosticBundleExportResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_export_diagnostic_bundle", undefined, options)),
@@ -174,7 +178,7 @@ export const commands = {
 	shellCloneExternalMcpServer: (serverId: string, newName: string | null, options?: InvokeOptions) =>
 		typedError<ExternalMcpServerConfig, CommandFailureEnvelope>(__TAURI_INVOKE("shell_clone_external_mcp_server", { serverId, newName }, options)),
 	/**
-	 * Deletes a user-level external MCP server, cleans up all owned `sec_*` secret files, and
+	 * Deletes a user-level external MCP server, cleans up all owned `sec_*` vault entries, and
 	 * immediately terminates any active router sessions / upstream stdio processes referencing it.
 	 */
 	shellDeleteExternalMcpServer: (serverId: string, options?: InvokeOptions) =>
@@ -273,29 +277,29 @@ export const commands = {
 	agentGitWatchWorkspace: (workspaceId: string | null, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_watch_workspace", { workspaceId, worktreePath }, options)),
 	/** Previews target remote, branch mapping, default-branch warning, and pending commits before pushing. */
-	gitPreviewPush: (request: GitPushPreviewRequest, options?: InvokeOptions) =>
-		typedError<GitPushPreview, CommandFailureEnvelope>(__TAURI_INVOKE("git_preview_push", { request }, options)),
+	agentGitPreviewPush: (request: GitPushPreviewRequest, options?: InvokeOptions) =>
+		typedError<GitPushPreview, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_preview_push", { request }, options)),
 	/** Executes a controlled non-force Git branch push reusing user-native Git/SSH credentials. */
-	gitPushBranch: (request: GitPushBranchRequest, options?: InvokeOptions) =>
-		typedError<GitPushBranchResult, CommandFailureEnvelope>(__TAURI_INVOKE("git_push_branch", { request }, options)),
+	agentGitPushBranch: (request: GitPushBranchRequest, options?: InvokeOptions) =>
+		typedError<GitPushBranchResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_push_branch", { request }, options)),
 	/** Cancels an in-flight controlled Git branch push and reclaims its subprocess tree. */
-	gitCancelPush: (operationId: string, options?: InvokeOptions) =>
-		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("git_cancel_push", { operationId }, options)),
+	agentGitCancelPush: (operationId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_git_cancel_push", { operationId }, options)),
 	/** Returns the current branch's pull-request status, review decision, and deduplicated CI checks. */
-	prGetBranchStatus: (request: BranchPullRequestStatusRequest, options?: InvokeOptions) =>
-		typedError<BranchPullRequestStatus, CommandFailureEnvelope>(__TAURI_INVOKE("pr_get_branch_status", { request }, options)),
+	agentPrGetBranchStatus: (request: BranchPullRequestStatusRequest, options?: InvokeOptions) =>
+		typedError<BranchPullRequestStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_get_branch_status", { request }, options)),
 	/** Runs pre-flight readiness checks and resolves default base branch and title suggestions for PR creation. */
-	prPrepareCreate: (request: PreparePullRequestRequest, options?: InvokeOptions) =>
-		typedError<PreparePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("pr_prepare_create", { request }, options)),
+	agentPrPrepareCreate: (request: PreparePullRequestRequest, options?: InvokeOptions) =>
+		typedError<PreparePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_prepare_create", { request }, options)),
 	/** Creates a pull request (or returns `opened_existing` if an open PR already exists for the branch). */
-	prCreate: (request: CreatePullRequestRequest, options?: InvokeOptions) =>
-		typedError<CreatePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("pr_create", { request }, options)),
+	agentPrCreate: (request: CreatePullRequestRequest, options?: InvokeOptions) =>
+		typedError<CreatePullRequestResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_create", { request }, options)),
 	/** Lists all persisted pull-request links associated with a local thread. */
-	prListThreadLinks: (threadId: string, options?: InvokeOptions) =>
-		typedError<ThreadPullRequestLink[], CommandFailureEnvelope>(__TAURI_INVOKE("pr_list_thread_links", { threadId }, options)),
+	agentPrListThreadLinks: (threadId: string, options?: InvokeOptions) =>
+		typedError<ThreadPullRequestLink[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_list_thread_links", { threadId }, options)),
 	/** Lists all non-deleted local threads linked to the specified pull request for one-click navigation. */
-	prListLinkedThreads: (request: PullRequestLinkedThreadsRequest, options?: InvokeOptions) =>
-		typedError<PullRequestLinkedThread[], CommandFailureEnvelope>(__TAURI_INVOKE("pr_list_linked_threads", { request }, options)),
+	agentPrListLinkedThreads: (request: PullRequestLinkedThreadsRequest, options?: InvokeOptions) =>
+		typedError<PullRequestLinkedThread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_pr_list_linked_threads", { request }, options)),
 	/** Lists all Pamu-managed worktrees for `workspace_id` reconciled against live Git metadata and threads. */
 	agentListManagedWorktrees: (workspaceId: string, options?: InvokeOptions) =>
 		typedError<ManagedWorktreeListResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_managed_worktrees", { workspaceId }, options)),
@@ -365,9 +369,12 @@ export const commands = {
 	/** Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side. */
 	agentProbeInstance: (instanceId: string, options?: InvokeOptions) =>
 		typedError<ProviderStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_probe_instance", { instanceId }, options)),
-	/** Returns the cached or freshly probed model and native slash-command catalog for one provider + workspace. */
-	agentListProviderCatalog: (settings: ProviderSettings, workspacePath: string, forceRefresh: boolean | null, options?: InvokeOptions) =>
-		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_provider_catalog", { settings, workspacePath, forceRefresh }, options)),
+	/**
+	 * Returns the cached or freshly probed model and native slash-command catalog for one configured
+	 * provider instance and workspace, hydrating all settings and secrets strictly server-side.
+	 */
+	agentListProviderCatalog: (instanceId: string, workspacePath: string | null, forceRefresh: boolean, options?: InvokeOptions) =>
+		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_provider_catalog", { instanceId, workspacePath, forceRefresh }, options)),
 	/** Lists all registered local workspaces with live availability and Git branch metadata. */
 	agentWorkspaces: (options?: InvokeOptions) =>
 		typedError<Workspace[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_workspaces", undefined, options)),
@@ -395,9 +402,6 @@ export const commands = {
 	 */
 	agentCreateThread: (input: CreateThreadInput, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_create_thread", { input }, options)),
-	/** Updates a thread's persisted permission mode (taking effect on the next submitted turn). */
-	agentSetThreadPermissionMode: (threadId: string, permissionMode: PermissionMode, options?: InvokeOptions) =>
-		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_thread_permission_mode", { threadId, permissionMode }, options)),
 	/** Updates a thread's persisted permission mode, model, and/or reasoning effort (`apply_on_next_turn`). */
 	agentSetThreadExecutionSettings: (threadId: string, patch: ThreadExecutionSettingsPatch, options?: InvokeOptions) =>
 		typedError<Thread, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_thread_execution_settings", { threadId, patch }, options)),
@@ -461,9 +465,9 @@ export const commands = {
 	/** Fetches the full retained payload (up to 64 KiB / 32 KiB) of one historical reasoning or tool item on demand. */
 	agentGetTurnItemDetail: (threadId: string, turnId: string, itemId: string, options?: InvokeOptions) =>
 		typedError<TurnItemDetail, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_turn_item_detail", { threadId, turnId, itemId }, options)),
-	/** Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`. */
-	agentSend: (threadId: string, turnId: string, prompt: string, input: TurnInput | null, options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_send", { threadId, turnId, prompt, input }, options)),
+	/** Submits a structured `TurnInput` with client-generated idempotency key `turn_id` on `thread_id`. */
+	agentSend: (threadId: string, turnId: string, input: TurnInput, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_send", { threadId, turnId, input }, options)),
 	/** Interrupts an in-progress turn on `thread_id`. */
 	agentInterrupt: (threadId: string, turnId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_interrupt", { threadId, turnId }, options)),
@@ -630,21 +634,13 @@ export type AcpRegistryBinaryDist = {
 
 /**  Aggregated validated distribution channels available for one official ACP Registry agent. */
 export type AcpRegistryDistribution = {
-	npx?: AcpRegistryNpxDist | null,
-	uvx?: AcpRegistryUvxDist | null,
+	npx?: AcpRegistryPackageDist | null,
+	uvx?: AcpRegistryPackageDist | null,
 	binary?: AcpRegistryBinaryDist | null,
 };
 
-/**  Validated `npx` distribution descriptor extracted from an official ACP Registry entry. */
-export type AcpRegistryNpxDist = {
-	package: string,
-	version?: string | null,
-	args: string[],
-	env: { [key in string]: string },
-};
-
-/**  Validated `uvx` distribution descriptor extracted from an official ACP Registry entry. */
-export type AcpRegistryUvxDist = {
+/**  Validated package-runner (`npx` or `uvx`) distribution descriptor extracted from an official ACP Registry entry. */
+export type AcpRegistryPackageDist = {
 	package: string,
 	version?: string | null,
 	args: string[],
@@ -702,14 +698,6 @@ export type ActiveLocalGitWriteSummary = {
 	detail: string | null,
 };
 
-/**  Summary of one in-flight external MCP tool invocation blocking silent desktop exit. */
-export type ActiveMcpToolCallSummary = {
-	callId: string,
-	serverId: string,
-	serverName: string,
-	toolName: string,
-};
-
 /**  Summary of one active interactive terminal session blocking silent desktop exit. */
 export type ActiveTerminalSummary = {
 	terminalId: string,
@@ -751,8 +739,8 @@ export type AnsiSpan = {
 };
 
 /**
- *  Tagged JSON event payload streamed over `pamu://antigravity-auth-event` to the desktop UI.
- *  Exported to TypeScript as `AntigravityAuthEvent` to match existing renderer event consumers.
+ *  Live lifecycle event streamed during an in-app Google Antigravity OAuth login session.
+ *  Single canonical contract shared by `pamu-adapter-antigravity`, `pamu-agent-runtime`, and desktop IPC.
  */
 export type AntigravityAuthEvent = { type: "started"; instanceId: string } | { type: "authUrl"; instanceId: string; url: string } | { type: "hint"; instanceId: string; code: string; message: string } | { type: "completed"; instanceId: string; auth: ProviderAuthStatus } | { type: "cancelled"; instanceId: string } | { type: "failed"; instanceId: string; reason: string };
 
@@ -927,14 +915,21 @@ export type CliCommandGuidance = {
 	targetId: string,
 	displayName: string,
 	action: CliGuidanceAction,
-	channelLabel: string,
+	channelKind: CliGuidanceChannelKind,
+	templateKind: CliGuidanceTemplateKind,
+	prerequisiteTool?: string | null,
 	command?: string | null,
 	docsUrl?: string | null,
-	note: string,
 };
 
 /**  Lifecycle operation for which Pamu surfaces read-only official-channel terminal commands. */
 export type CliGuidanceAction = "install" | "upgrade" | "uninstall";
+
+/**  Official distribution channel category for CLI installation, upgrade, or uninstallation. */
+export type CliGuidanceChannelKind = "official_power_shell" | "official_shell" | "cli_self_update" | "official_docs" | "npm_global" | "open_code_cli" | "npm_npx" | "uv_tool" | "official_website";
+
+/**  Structured guidance template identifier rendered into full bilingual copy by frontend `ui/i18n/`. */
+export type CliGuidanceTemplateKind = "claude_install_power_shell" | "claude_install_shell" | "claude_upgrade" | "claude_uninstall" | "codex_install" | "codex_upgrade" | "codex_uninstall" | "antigravity_install_power_shell" | "antigravity_install_shell" | "antigravity_uninstall" | "open_code_install_power_shell" | "open_code_install_shell" | "open_code_upgrade" | "open_code_uninstall" | "pi_install" | "pi_upgrade" | "pi_uninstall" | "registry_npx_install" | "registry_npx_upgrade" | "registry_npx_uninstall" | "registry_uvx_install" | "registry_uvx_upgrade" | "registry_uvx_uninstall" | "registry_binary_website";
 
 /**  Typed persisted configuration for a Codex provider instance. */
 export type CodexInstanceConfig = {
@@ -948,7 +943,7 @@ export type CodexInstanceConfig = {
  *  Stable machine-readable failure code returned across desktop IPC boundaries.
  *  Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
  */
-export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_has_threads" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_reference" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "git_write_lease_busy" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_execution_root_limit_reached" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_untrusted" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_trust_limit_reached" | "workspace_extension_trust_corrupt" | "workspace_extension_not_ready" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
+export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_has_threads" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_reference" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "git_write_lease_busy" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_execution_root_limit_reached" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_untrusted" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_trust_limit_reached" | "workspace_extension_trust_corrupt" | "workspace_extension_not_ready" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
 
 /**
  *  Structured wire payload serialized by the desktop host for every rejected IPC command.
@@ -1036,12 +1031,12 @@ export type CreateExternalMcpServerInput = {
 /**  Request payload for creating a new custom or multi-account provider instance via host IPC. */
 export type CreateProviderInstanceInput = {
 	id?: string | null,
-	driver: ProviderDriverKind,
+	providerKind: ProviderKind,
 	displayName: string,
 	accentColor?: ProviderAccentColor | null,
 	enabled?: boolean,
 	environment?: ProviderEnvVarPatch[],
-	config: ProviderDriverConfig,
+	config: ProviderConfig,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
@@ -1086,7 +1081,7 @@ export type CreateThreadInput = {
 	worktreePath?: string | null,
 	worktreeBranch?: string | null,
 	worktreeStrategy?: ThreadWorktreeStrategy | null,
-	provider: ProviderSettings,
+	provider: ProviderLaunchSpec,
 	instanceId?: string | null,
 	permissionMode?: PermissionMode | null,
 	modelId?: string | null,
@@ -1135,7 +1130,7 @@ export type DeleteThreadResult = {
 };
 
 /**
- *  Versioned desktop shell preferences stored in `settings.json` (schema v5).
+ *  Versioned desktop shell preferences stored in `settings.json` (schema v1).
  *  Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
  */
 export type DesktopSettings = {
@@ -1161,13 +1156,12 @@ export type DesktopSettings = {
 };
 
 /**
- *  Partial update sent by the UI when the user changes preferences or provider CLI overrides.
+ *  Partial update sent by the UI when the user changes desktop shell preferences or turn defaults.
  *  Only desktop shell fields are accepted; window geometry is tracked exclusively by the host.
  */
 export type DesktopSettingsPatch = {
 	theme?: ThemePreference | null,
 	language?: LanguagePreference | null,
-	providerPath?: ProviderPathPatch | null,
 	providerDefaults?: ProviderDefaultsPatch | null,
 	defaultProviderInstanceId?: string | null,
 	onboardingDismissed?: boolean | null,
@@ -1218,6 +1212,7 @@ export type DesktopUpdateState = {
 	packagingKind: DesktopUpdatePackagingKind,
 	checkedAt: string | null,
 	downloadProgress: DesktopUpdateDownloadProgress | null,
+	messageCode: UpdaterMessageCode | null,
 	message: string | null,
 	errorContext: DesktopUpdateErrorContext | null,
 	errorId: string | null,
@@ -1276,14 +1271,11 @@ export type ExtensionDiscoveryDiagnostic = {
 	message: string,
 };
 
-/**
- *  Persisted, secret-free authentication configuration for remote external MCP transports.
- *  Reserves an `oauth2` discriminated variant for future OAuth 2.1 interactive authorization.
- */
-export type ExternalMcpAuthConfig = { kind: "none" } | { kind: "bearer"; tokenSecretRef: string | null } | { kind: "custom_headers" } | { kind: "oauth2"; clientId: string | null; authorizationUrl: string | null; tokenUrl: string | null; scopes: string[] };
+/**  Persisted, secret-free authentication configuration for remote external MCP transports. */
+export type ExternalMcpAuthConfig = { kind: "none" } | { kind: "bearer"; tokenSecretRef: string | null } | { kind: "custom_headers" };
 
 /**  Authentication patch payload accepted when creating or updating a remote external MCP server. */
-export type ExternalMcpAuthPatch = { kind: "none" } | { kind: "bearer"; token?: SecretFieldPatch } | { kind: "custom_headers" } | { kind: "oauth2"; clientId?: string | null; authorizationUrl?: string | null; tokenUrl?: string | null; scopes?: string[] };
+export type ExternalMcpAuthPatch = { kind: "none" } | { kind: "bearer"; token?: SecretFieldPatch } | { kind: "custom_headers" };
 
 /**
  *  Persisted HTTP header entry on a remote external MCP server.
@@ -1296,12 +1288,29 @@ export type ExternalMcpHeaderEntry = {
 	secretRef: string | null,
 };
 
-/**  Patch payload describing one HTTP header entry during external MCP server creation or update. */
+/**
+ *  Patch payload describing one HTTP header entry during external MCP server creation or update.
+ *  Shares the exact optional `value` / `secret` credential patch shape with `ProviderEnvVarPatch`.
+ */
 export type ExternalMcpHeaderPatch = {
 	name: string,
 	sensitive?: boolean,
 	value?: string | null,
-	secret?: SecretFieldPatch,
+	secret?: SecretFieldPatch | null,
+};
+
+/**  Shared persisted, secret-free remote endpoint definition reused by Streamable HTTP and SSE transports. */
+export type ExternalMcpRemoteTransportConfig = {
+	url: string,
+	headers: ExternalMcpHeaderEntry[],
+	auth: ExternalMcpAuthConfig,
+};
+
+/**  Shared remote transport write-time patch fields reused by Streamable HTTP and SSE inputs. */
+export type ExternalMcpRemoteTransportInput = {
+	url: string,
+	headers?: ExternalMcpHeaderPatch[],
+	auth?: ExternalMcpAuthPatch,
 };
 
 /**  Persisted, secret-free user-level external MCP server definition stored in `settings.json`. */
@@ -1313,10 +1322,18 @@ export type ExternalMcpServerConfig = {
 };
 
 /**  Persisted, secret-free transport definition for one external MCP server. */
-export type ExternalMcpTransportConfig = { type: "stdio"; command: string; args: string[]; cwd: string | null; env: ProviderEnvVarEntry[] } | { type: "streamable_http"; url: string; headers: ExternalMcpHeaderEntry[]; auth: ExternalMcpAuthConfig } | { type: "sse"; url: string; headers: ExternalMcpHeaderEntry[]; auth: ExternalMcpAuthConfig };
+export type ExternalMcpTransportConfig = { type: "stdio"; command: string; args: string[]; cwd: string | null; env: ProviderEnvVarEntry[] } | {
+	type: "streamable_http",
+} & ExternalMcpRemoteTransportConfig | {
+	type: "sse",
+} & ExternalMcpRemoteTransportConfig;
 
 /**  Transport configuration input accepted when creating or updating a user-level external MCP server. */
-export type ExternalMcpTransportInput = { type: "stdio"; command: string; args?: string[]; cwd?: string | null; env?: ProviderEnvVarPatch[] } | { type: "streamable_http"; url: string; headers?: ExternalMcpHeaderPatch[]; auth?: ExternalMcpAuthPatch } | { type: "sse"; url: string; headers?: ExternalMcpHeaderPatch[]; auth?: ExternalMcpAuthPatch };
+export type ExternalMcpTransportInput = { type: "stdio"; command: string; args?: string[]; cwd?: string | null; env?: ProviderEnvVarPatch[] } | {
+	type: "streamable_http",
+} & ExternalMcpRemoteTransportInput | {
+	type: "sse",
+} & ExternalMcpRemoteTransportInput;
 
 /**  Supported upstream transport protocols for external MCP servers. */
 export type ExternalMcpTransportKind = "stdio" | "streamable_http" | "sse";
@@ -1758,7 +1775,7 @@ export type ManagedWorktreeThreadRef = {
 export type MarketplaceAgentEntry = {
 	id: string,
 	origin: MarketplaceOrigin,
-	driver: ProviderDriverKind,
+	providerKind: ProviderKind,
 	name: string,
 	description: string,
 	authors: string[],
@@ -2084,7 +2101,7 @@ export type ProviderAccentColor = "blue" | "emerald" | "amber" | "rose" | "viole
  */
 export type ProviderAuthChangedEvent = {
 	instanceId: string,
-	driver: string,
+	providerKind: string,
 };
 
 /**  Typed backend push event for `pamu://provider-auth-changed`. */
@@ -2139,12 +2156,27 @@ export type ProviderCatalogSnapshot = {
 
 export type ProviderCommand = { type: "start"; turnId: string; input: TurnInput } | { type: "interrupt"; turnId: string } | { type: "respond"; requestId: string; reply: InteractionReply } | { type: "compact"; turnId: string; customInstructions: string | null } | { type: "cancelSubagent"; nativeSubagentId: string } | { type: "shutdown" };
 
+/**  Discriminated union holding the strongly typed configuration block for one provider kind. */
+export type ProviderConfig = {
+	providerKind: "claude",
+} & ClaudeInstanceConfig | {
+	providerKind: "codex",
+} & CodexInstanceConfig | {
+	providerKind: "antigravity",
+} & AntigravityInstanceConfig | {
+	providerKind: "opencode",
+} & OpenCodeInstanceConfig | {
+	providerKind: "pi",
+} & PiInstanceConfig | {
+	providerKind: "acp",
+} & AcpInstanceConfig;
+
 /**
- *  Per-provider last successful turn defaults updated only after a turn submits cleanly.
+ *  Per-instance last successful turn defaults updated only after a turn submits cleanly.
  *  Distinguishes omitted keys (`None`), explicit JSON `null` (`Some(None)`), and concrete values (`Some(Some(T))`).
  */
 export type ProviderDefaultsPatch = {
-	provider: string,
+	instanceId: string,
 	lastPermissionMode?: PermissionMode | null,
 	lastModelId?: string | null,
 	lastReasoningEffort?: string | null,
@@ -2170,24 +2202,6 @@ export type ProviderDiagnosticItem = {
 
 /**  Severity classification for one structured provider readiness diagnostic item. */
 export type ProviderDiagnosticSeverity = "info" | "warning" | "error";
-
-/**  Discriminated union holding the strongly typed configuration block for one provider driver. */
-export type ProviderDriverConfig = {
-	driver: "claude",
-} & ClaudeInstanceConfig | {
-	driver: "codex",
-} & CodexInstanceConfig | {
-	driver: "antigravity",
-} & AntigravityInstanceConfig | {
-	driver: "opencode",
-} & OpenCodeInstanceConfig | {
-	driver: "pi",
-} & PiInstanceConfig | {
-	driver: "acp",
-} & AcpInstanceConfig;
-
-/**  Supported provider driver kinds converged to 5 built-in first-class drivers + 1 generic ACP driver. */
-export type ProviderDriverKind = "claude" | "codex" | "antigravity" | "opencode" | "pi" | "acp";
 
 /**
  *  One persisted environment variable binding on a provider instance.
@@ -2224,29 +2238,35 @@ export type ProviderFailure = {
 /**  Persisted, secret-free configuration of one named Provider Instance in `settings.json` and IPC responses. */
 export type ProviderInstanceConfig = {
 	id: string,
-	driver: ProviderDriverKind,
+	providerKind: ProviderKind,
 	displayName: string,
 	accentColor: ProviderAccentColor | null,
 	enabled: boolean,
 	builtinDefault: boolean,
 	environment: ProviderEnvVarEntry[],
-	config: ProviderDriverConfig,
+	config: ProviderConfig,
 	lastPermissionMode: PermissionMode | null,
 	lastModelId: string | null,
 	lastReasoningEffort: string | null,
 };
 
-/**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
-export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] };
+/**  Supported provider kinds converged to 5 built-in first-class providers + 1 generic ACP provider. */
+export type ProviderKind = "claude" | "codex" | "antigravity" | "opencode" | "pi" | "acp";
 
 /**
- *  Single-provider executable path update sent from the UI to persist or reset a CLI override.
- *  Passing `None` or a blank string removes the custom override and returns to PATH auto-detection.
+ *  Secret-free provider launch specification serialized across IPC and SQLite.
+ *  Plaintext credentials and ephemeral runtime hydration context never live on this type.
  */
-export type ProviderPathPatch = {
+export type ProviderLaunchSpec = {
 	provider: string,
-	executablePath?: string | null,
+	instanceId?: string | null,
+	executablePath: string | null,
+	serverUrl: string | null,
+	providerConfig?: ProviderConfig | null,
 };
+
+/**  Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution. */
+export type ProviderNotice = { kind: "permission_downgraded"; requestedMode: PermissionMode; effectiveMode: PermissionMode } | { kind: "external_mcp_env_collision"; serverName: string; envName: string; protectedVar: boolean } | { kind: "model_catalog_refresh_failed"; detail: string } | { kind: "external_mcp_registration_failed"; serverName: string; detail: string } | { kind: "external_mcp_transport_unsupported"; serverName: string; transport: string } | { kind: "remote_mcp_isolation_notice"; serverUrl: string; unsyncedServers: string[] };
 
 /**  Runtime readiness and latest failure diagnostic card for one configured provider instance. */
 export type ProviderRuntimeStatusItem = {
@@ -2261,18 +2281,6 @@ export type ProviderRuntimeStatusItem = {
 	lastProbeAtMs: number | null,
 	lastFailure: RuntimeInstanceFailureSummary | null,
 	quotaWindows: QuotaWindowSlot[],
-};
-
-/**
- *  Secret-free provider connection settings serialized across IPC and SQLite, paired with an
- *  ephemeral `runtime` context hydrated server-side immediately before invoking an adapter.
- */
-export type ProviderSettings = {
-	provider: string,
-	instanceId?: string | null,
-	executablePath: string | null,
-	serverUrl: string | null,
-	driverConfig?: ProviderDriverConfig | null,
 };
 
 /**
@@ -2527,8 +2535,7 @@ export type RevokeWorkspaceExtensionTrustRequest = {
 /**
  *  Snapshot of active turns, pending interactions, active terminal
  *  sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
- *  deliveries, context compactions, and in-flight MCP tool calls queried by
- *  the desktop exit and update barriers.
+ *  deliveries, and context compactions queried by the desktop exit and update barriers.
  */
 export type RuntimeExitSummary = {
 	shuttingDown: boolean,
@@ -2538,10 +2545,8 @@ export type RuntimeExitSummary = {
 	activeCheckpointRestores: ActiveCheckpointRestoreSummary[],
 	activeGitDeliveries: ActiveGitDeliverySummary[],
 	activeCompactions: ActiveCompactionSummary[],
-	activeMcpServers: number,
 	activeTerminals: ActiveTerminalSummary[],
 	activeLocalGitWrites: ActiveLocalGitWriteSummary[],
-	activeMcpToolCalls: ActiveMcpToolCallSummary[],
 };
 
 /**  Most recent structured turn failure observed on a provider instance for Runtime Status display. */
@@ -2636,6 +2641,15 @@ export type StagedAttachment = {
 	sizeBytes: number,
 	source: TurnAttachmentSource,
 	thumbnailDataUrl: string | null,
+};
+
+/**
+ *  Startup recovery summary returned by `shell_startup_recovery`, combining turns reconciled
+ *  during SQLite open with any unclean previous exit detected from the host `RunMarker`.
+ */
+export type StartupRecoveryState = {
+	reconciledTurns: ReconciledTurn[],
+	uncleanExit: UncleanExitInfo | null,
 };
 
 /**  Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI. */
@@ -2762,7 +2776,7 @@ export type Thread = {
 	worktreePath: string | null,
 	worktreeBranch: string | null,
 	executionRootAvailable: boolean,
-	provider: ProviderSettings,
+	provider: ProviderLaunchSpec,
 	instanceId: string,
 	instanceDisplayName: string | null,
 	instanceAccentColor: ProviderAccentColor | null,
@@ -2773,7 +2787,6 @@ export type Thread = {
 	forkedFromThreadId: string | null,
 	forkedFromTurnId: string | null,
 	forkedFromTurnOrdinal: number | null,
-	importedFromNative: boolean,
 	importSourceProvider: string | null,
 	importHistoryTruncated: boolean,
 	importedAt: number | null,
@@ -2801,7 +2814,7 @@ export type ThreadActivityEvent = {
 /**  Lightweight activity phase of a thread emitted globally without message bodies or secrets. */
 export type ThreadActivityStatus = "running" | "completed" | "failed" | "interrupted" | "idle";
 
-export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary | null; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; titleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderSettings; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession: string | null };
+export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary | null; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; titleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession: string | null };
 
 /**  Persisted audit record of one cross-provider context handoff, including verbatim `carried_text`. */
 export type ThreadContextHandoffRecord = {
@@ -3093,6 +3106,11 @@ export type TurnUsageReport = {
  */
 export type UiFailure = "render" | "recoverable" | "script" | "unhandled_rejection";
 
+/**  Metadata describing an unclean previous host exit detected from a leftover `RunMarker`. */
+export type UncleanExitInfo = {
+	previousRunId: string,
+};
+
 /**  Payload accepted by desktop IPC to update an existing user-level external MCP server. */
 export type UpdateExternalMcpServerInput = {
 	id: string,
@@ -3108,10 +3126,16 @@ export type UpdateProviderInstanceInput = {
 	accentColor?: ProviderAccentColor | null,
 	enabled?: boolean | null,
 	environment?: ProviderEnvVarPatch[] | null,
-	config?: ProviderDriverConfig | null,
+	config?: ProviderConfig | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
+
+/**
+ *  Stable structured status or failure code for the desktop auto-updater, rendered bilingually
+ *  by frontend `ui/i18n/` rather than sending hardcoded user-facing copy from Rust.
+ */
+export type UpdaterMessageCode = "disabled_by_env" | "endpoint_invalid_url" | "endpoint_https_required" | "endpoint_embedded_credentials" | "check_failed" | "download_failed" | "download_size_exceeded" | "download_timeout" | "signature_verification_failed" | "data_action_in_progress" | "version_withdrawn" | "version_superseded" | "host_exiting" | "install_failed" | "install_failed_post_settlement";
 
 /**  Typed backend push event for `pamu://updater-state`. */
 export type UpdaterStateEvent = DesktopUpdateState;

@@ -7,10 +7,10 @@
 
 use std::{fs, path::Path, time::Duration};
 
-use pamu_adapter_support::process::reclaim_all_managed_processes;
 use pamu_agent_runtime::{
-    RuntimeServices, RuntimeServicesOptions, TerminalPolicy, terminal::CreateTerminalInput,
+    RuntimeBuilder, RuntimeServicesOptions, TerminalPolicy, terminal::CreateTerminalInput,
 };
+use pamu_platform::process::reclaim_all_managed_processes;
 use uuid::Uuid;
 
 /// Returns a deterministic fast shell available on the current test OS (`cmd.exe` on Windows, `/bin/sh` on Unix).
@@ -95,15 +95,13 @@ async fn wait_until_pid_dead(pid: u32, timeout: Duration) {
 async fn watchdog_reclamation_reclaims_pty_shell_and_grandchild_without_runtime_shutdown() {
     let db_dir = tempfile::tempdir().unwrap();
     let ws_dir = tempfile::tempdir().unwrap();
-    let services = RuntimeServices::open_with_options(
-        &db_dir.path().join("agent.sqlite3"),
-        Vec::new(),
-        RuntimeServicesOptions {
+    let services = RuntimeBuilder::new(db_dir.path().join("agent.sqlite3"), Vec::new())
+        .services_options(RuntimeServicesOptions {
             terminal: TerminalPolicy::default(),
             ..RuntimeServicesOptions::default()
-        },
-    )
-    .expect("runtime services must open cleanly");
+        })
+        .build_services()
+        .expect("runtime services must open cleanly");
     let ws = services
         .runtime
         .register_workspace(ws_dir.path().to_path_buf())

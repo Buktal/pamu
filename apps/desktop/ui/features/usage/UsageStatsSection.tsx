@@ -2,7 +2,7 @@
  * Stateful container for Settings -> Data & Stats -> Usage Stats.
  * Uses `@tanstack/react-query` for dashboard & runtime-status queries, manages origin filtering,
  * date range, dual tabs (`app-usage | runtime-status`), pricing sync, external CLI scanning,
- * instance re-probing, and `ConfirmDialog` + `useModalScope`-protected local usage reset.
+ * instance re-probing, and `ConfirmDialog`-protected local usage reset.
  */
 import type {
   PricingSyncStatus,
@@ -41,10 +41,12 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { extractErrorMessage } from "@/i18n";
 import {
+  providerProbeQueryKey,
   resolveExistingWorkspaceId,
   type UsageSettingsTab,
-  useModalScope,
+  usageQueryKey,
   useNavigationStore,
   useWorkspacesQuery,
 } from "@/state";
@@ -226,6 +228,14 @@ function UsageStatsHeader({
   );
 }
 
+// Resolves a localized CommandFailure message (including Pamu Error ID) with an explicit fallback label.
+export function resolveUsageErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  return extractErrorMessage(error) ?? fallback;
+}
+
 // Top-level Settings -> Usage Stats section wiring react-query and backend IPC commands to AppUsageBody & RuntimeStatusBody.
 export function UsageStatsSection() {
   const { t } = useTranslation();
@@ -254,16 +264,18 @@ export function UsageStatsSection() {
     workspaces,
   );
 
-  useModalScope("usage-reset-confirm", resetDialogOpen);
-
   const dashboardQuery = useQuery({
-    queryKey: ["usage", "dashboard", dateRange, effectiveWorkspaceId],
+    queryKey: usageQueryKey({
+      kind: "dashboard",
+      dateRange,
+      workspaceId: effectiveWorkspaceId,
+    }),
     queryFn: () =>
       getUsageDashboard({ dateRange, workspaceId: effectiveWorkspaceId }),
     placeholderData: keepPreviousData,
   });
   const runtimeStatusQuery = useQuery({
-    queryKey: ["usage", "runtime-status"],
+    queryKey: usageQueryKey({ kind: "runtime-status" }),
     queryFn: () => getRuntimeStatus(),
   });
 
@@ -274,7 +286,7 @@ export function UsageStatsSection() {
     void subscribeRuntimeQuotaUpdated((event) => {
       if (!active) return;
       queryClient.setQueryData<RuntimeStatusSnapshot>(
-        ["usage", "runtime-status"],
+        usageQueryKey({ kind: "runtime-status" }),
         (prev) => {
           if (!prev) return prev;
           let matched = false;
@@ -305,7 +317,7 @@ export function UsageStatsSection() {
   }, [queryClient]);
 
   const invalidateAllUsage = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["usage"] });
+    await queryClient.invalidateQueries({ queryKey: usageQueryKey() });
   };
 
   const handleSyncPricing = async () => {
@@ -314,8 +326,8 @@ export function UsageStatsSection() {
     try {
       await syncModelPricing();
       await invalidateAllUsage();
-    } catch {
-      setActionError(t("usage.actionError"));
+    } catch (error) {
+      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
     } finally {
       setSyncingPricing(false);
     }
@@ -328,11 +340,16 @@ export function UsageStatsSection() {
     setActionError(null);
     try {
       await probeProviderInstance(instanceId);
-      await queryClient.invalidateQueries({
-        queryKey: ["usage", "runtime-status"],
-      });
-    } catch {
-      setActionError(t("usage.actionError"));
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: usageQueryKey({ kind: "runtime-status" }),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: providerProbeQueryKey(instanceId),
+        }),
+      ]);
+    } catch (error) {
+      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
     } finally {
       probingRef.current.delete(instanceId);
       setProbingInstanceIds(new Set(probingRef.current));
@@ -346,8 +363,8 @@ export function UsageStatsSection() {
       await resetUsageStats();
       setResetDialogOpen(false);
       await invalidateAllUsage();
-    } catch {
-      setActionError(t("usage.actionError"));
+    } catch (error) {
+      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
     } finally {
       setResetting(false);
     }
@@ -357,7 +374,9 @@ export function UsageStatsSection() {
   const runtimeStatus = runtimeStatusQuery.data ?? null;
   const activeQuery =
     activeTab === "app-usage" ? dashboardQuery : runtimeStatusQuery;
-  const queryError = activeQuery.isError ? t("usage.loadError") : null;
+  const queryError = activeQuery.isError
+    ? resolveUsageErrorMessage(activeQuery.error, t("usage.loadError"))
+    : null;
   const loading = activeQuery.isLoading;
 
   return (

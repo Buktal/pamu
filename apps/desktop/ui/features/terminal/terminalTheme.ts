@@ -4,6 +4,7 @@
  */
 import type { ISearchOptions } from "@xterm/addon-search";
 import type { ITheme } from "@xterm/xterm";
+import { subscribeResolvedThemeMode } from "@/lib/theme";
 
 export interface CssTokenSource {
   getPropertyValue(name: string): string;
@@ -185,27 +186,15 @@ export function readTerminalSearchDecorations(
   };
 }
 
-// Watches documentElement `.dark` class mutations and pushes refreshed semantic xterm themes live.
+// Watches documentElement `.dark` class mutations via the shared theme observer and pushes refreshed xterm themes live.
 export function observeTerminalTheme(
   onThemeChange: (theme: ITheme) => void,
   options?: {
-    target?: Element | null;
     readTheme?: () => ITheme;
   },
 ): () => void {
-  const target =
-    options?.target ??
-    (typeof document !== "undefined" ? document.documentElement : null);
-  if (!target || typeof MutationObserver === "undefined") {
-    return () => {};
-  }
   const readTheme = options?.readTheme ?? (() => readTerminalTheme());
-  const observer = new MutationObserver(() => {
+  return subscribeResolvedThemeMode(() => {
     onThemeChange(readTheme());
   });
-  observer.observe(target, {
-    attributes: true,
-    attributeFilter: ["class"],
-  });
-  return () => observer.disconnect();
 }

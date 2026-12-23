@@ -3,11 +3,13 @@
 
 use std::path::Path;
 
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
+
 use crate::{
     RuntimeError,
-    pull_requests::{
+    git_delivery::{
         GIT_PUSH_PREVIEW_MAX_COMMITS, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
-        PullRequestForgeKind, parse_remote_repository, redact_remote_url_credentials,
+        LocalPrGitContext, PullRequestForgeKind, parse_remote_repository,
     },
 };
 
@@ -41,22 +43,6 @@ pub(crate) struct ResolvedPushPlan {
     pub comparison_base_ref: Option<String>,
     pub ahead_count: u32,
     pub behind_count: u32,
-}
-
-/// Pure-local Git repository metadata collected for `PullRequestService` operations.
-#[derive(Clone, Debug)]
-pub(crate) struct LocalPrGitContext {
-    pub current_branch: Option<String>,
-    pub detached_head: bool,
-    pub available_remotes: Vec<String>,
-    pub primary_remote: Option<String>,
-    pub raw_remote_url: Option<String>,
-    pub default_branch: Option<String>,
-    pub pamu_merge_base: Option<String>,
-    pub branch_pushed: bool,
-    pub ahead_count: u32,
-    pub behind_count: u32,
-    pub commits_since_base: Vec<GitPushCommitSummary>,
 }
 
 /// Compact context struct supplying inputs to push divergence calculation.
@@ -266,7 +252,7 @@ pub(crate) fn resolve_push_plan(
     let raw_remote_url = read_remote_url(cli, repo_root, &remote_name, true)
         .or_else(|| raw_fetch_url.clone())
         .unwrap_or_default();
-    let redacted_remote_url = redact_remote_url_credentials(&raw_remote_url);
+    let redacted_remote_url = redact_url(&raw_remote_url, UrlRedactionPolicy::GitRemote);
     let forge_kind = parse_remote_repository(&raw_remote_url)
         .or_else(|| raw_fetch_url.as_deref().and_then(parse_remote_repository))
         .map(|repo| repo.forge_kind)

@@ -82,11 +82,12 @@ fn projects_child_parent_id_sse_and_bubbled_interaction_origin() {
 #[test]
 fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
     use pamu_provider_api::{
-        HydratedExternalMcpTransport, ProviderSettings, ResolvedExternalMcpServer,
+        HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
+        ResolvedExternalMcpServer, ResolvedProviderLaunch,
     };
     use std::path::PathBuf;
 
-    let settings = ProviderSettings::new("opencode");
+    let settings = ResolvedProviderLaunch::new("opencode");
     let exe = PathBuf::from("/usr/local/bin/opencode");
     let ws_a = PathBuf::from("/tmp/ws-a");
     let ws_b = PathBuf::from("/tmp/ws-b");
@@ -158,11 +159,13 @@ fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
         id: "u2".into(),
         name: "linear".into(),
         enabled: true,
-        transport: HydratedExternalMcpTransport::StreamableHttp {
-            url: "https://mcp.linear.app/mcp".into(),
-            headers: vec![("X-Org".into(), "acme".into())],
-            bearer_token: Some("lin_tok".into()),
-        },
+        transport: HydratedExternalMcpTransport::StreamableHttp(
+            HydratedExternalMcpRemoteTransport {
+                url: "https://mcp.linear.app/mcp".into(),
+                headers: vec![("X-Org".into(), "acme".into())],
+                bearer_token: Some("lin_tok".into()),
+            },
+        ),
         secret_values: vec!["lin_tok".into()],
     };
     let remote_payload = crate::session::mcp::build_opencode_mcp_payload(&remote_srv);
@@ -223,7 +226,7 @@ fn opencode_step_usage_preserves_disjoint_reasoning_ignores_zero_cost_and_extrac
 #[test]
 fn opencode_auth_probe_detects_remote_providers_and_local_env_or_auth_json() {
     use pamu_adapter_support::auth::inspect_local_api_or_auth_json;
-    use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
+    use pamu_provider_api::{ProviderAuthStatus, ResolvedProviderLaunch};
 
     assert_eq!(
         crate::http::parse_remote_provider_auth(&json!({ "connected": ["anthropic", "openai"] })),
@@ -266,7 +269,7 @@ fn opencode_auth_probe_detects_remote_providers_and_local_env_or_auth_json() {
         }
     );
 
-    let mut settings = ProviderSettings::new("opencode");
+    let mut settings = ResolvedProviderLaunch::new("opencode");
     settings.runtime.environment = vec![("DEEPSEEK_API_KEY".into(), "sk-ds".into())];
     assert_eq!(
         crate::local_server::inspect_local_auth(&settings),
@@ -301,7 +304,7 @@ fn create_dangling_escape_link(
         }
         let outside_dir = outside_missing.parent()?.join("dangling-target-dir");
         std::fs::create_dir_all(&outside_dir).ok()?;
-        junction::create(&outside_dir, &link_path).ok()?;
+        pamu_platform::process::create_windows_junction(&link_path, &outside_dir).ok()?;
         std::fs::remove_dir(&outside_dir).ok()?;
         Some(link_path)
     }
@@ -311,11 +314,11 @@ fn create_dangling_escape_link(
 /// symlinks/junctions while allowing valid non-existent workspace paths, and parses nested cache usage.
 #[test]
 fn enforces_opencode_policy_symlinks_context_usage_and_child_block_key() {
+    use pamu_adapter_support::policy::PermissionDecision;
     use pamu_provider_api::PermissionMode;
 
     use crate::{
-        policy::{PermissionDecision, evaluate_permission_asked},
-        session::dispatch::parse_opencode_context_usage,
+        interaction::evaluate_permission_asked, session::dispatch::parse_opencode_context_usage,
     };
 
     let outer = tempfile::tempdir().unwrap();
@@ -398,7 +401,7 @@ fn enforces_opencode_policy_symlinks_context_usage_and_child_block_key() {
 fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics() {
     use std::{collections::HashMap, sync::Weak, time::Duration};
 
-    use pamu_provider_api::ProviderSettings;
+    use pamu_provider_api::ResolvedProviderLaunch;
 
     use crate::{
         local_server::{LocalServer, build_server_key, prune_expired_servers},
@@ -407,7 +410,7 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
     };
 
     // 1. Expired Weak entries in LocalServers are removed when pruning.
-    let settings = ProviderSettings::new("opencode");
+    let settings = ResolvedProviderLaunch::new("opencode");
     let key_expired = build_server_key(
         &settings,
         std::path::PathBuf::from("/usr/local/bin/opencode"),
@@ -449,16 +452,18 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
     );
 
     // 3. decode_sse_data parses valid JSON and produces secret-redacted diagnostics on malformed JSON.
-    let valid = decode_sse_data(r#"{"type":"session.execution.succeeded"}"#).unwrap();
+    let valid = decode_sse_data(r#"{"type":"session.execution.succeeded"}"#, &[]).unwrap();
     assert_eq!(valid["type"], "session.execution.succeeded");
 
     let malformed = decode_sse_data(
-        "  {broken Authorization: Bearer tok-sse-secret-888 sk-ant-api03-abcdefghijklmnop123456}  ",
+        "  {broken Authorization: Bearer tok-sse-secret-888 sk-ant-api03-abcdefghijklmnop123456 custom-secret-val}  ",
+        &["custom-secret-val".to_string()],
     )
     .unwrap_err();
     assert!(!malformed.message.is_empty());
     assert!(!malformed.redacted_preview.contains("tok-sse-secret-888"));
     assert!(!malformed.redacted_preview.contains("sk-ant-api03"));
+    assert!(!malformed.redacted_preview.contains("custom-secret-val"));
     assert!(malformed.redacted_preview.contains("[REDACTED]"));
 
     // 4. RemoteMcpRegistryState enforces exact cap (64 origins), FIFO overflow eviction (65th), and 128/origin cap.
@@ -540,15 +545,15 @@ fn child_shell_tool_nonzero_exit_and_remote_path_safety() {
 
     let root_ws = std::path::Path::new("/");
     let normal_ws = std::path::Path::new("/srv/repo");
-    assert!(!crate::policy::is_safe_remote_relative_path(
+    assert!(!pamu_adapter_support::policy::is_safe_remote_relative_path(
         root_ws,
         "/etc/passwd"
     ));
-    assert!(!crate::policy::is_safe_remote_relative_path(
+    assert!(!pamu_adapter_support::policy::is_safe_remote_relative_path(
         normal_ws,
         "/srv/repo/a\0b.rs"
     ));
-    assert!(crate::policy::is_safe_remote_relative_path(
+    assert!(pamu_adapter_support::policy::is_safe_remote_relative_path(
         normal_ws,
         "/srv/repo/src/main.rs"
     ));
@@ -605,4 +610,324 @@ fn child_tool_tracking_resets_after_256_entries() {
         Some(ProviderEvent::SubagentItemDelta { delta, .. })
             if delta.status == Some(ToolCallStatus::Failed)
     ));
+}
+
+/// Verifies `is_loopback_url` rejects `127.` domain spoofing (`http://127.example.com`) and accepts
+/// true IPv4/IPv6 loopback addresses and `localhost`, and verifies `extract_error_body_message` redacts secrets.
+#[test]
+fn loopback_url_check_and_error_body_secret_redaction() {
+    use reqwest::Url;
+
+    assert!(!crate::http::is_loopback_url(
+        &Url::parse("http://127.example.com").unwrap()
+    ));
+    assert!(!crate::http::is_loopback_url(
+        &Url::parse("https://127.0.0.1.evil.example").unwrap()
+    ));
+    assert!(crate::http::is_loopback_url(
+        &Url::parse("http://127.0.0.1:8080").unwrap()
+    ));
+    assert!(crate::http::is_loopback_url(
+        &Url::parse("http://127.0.1.2:8080").unwrap()
+    ));
+    assert!(crate::http::is_loopback_url(
+        &Url::parse("http://[::1]:8080").unwrap()
+    ));
+    assert!(crate::http::is_loopback_url(
+        &Url::parse("http://localhost:8080").unwrap()
+    ));
+
+    let secret = "opencode-secret-api-token-54321";
+    let body = format!(r#"{{"error":{{"message":"rejected credential {secret}"}}}}"#);
+    let msg = crate::http::extract_error_body_message(&body, &[secret.to_string()])
+        .expect("error message extracted");
+    assert!(
+        !msg.contains(secret),
+        "secret leaked into error body message: {msg}"
+    );
+    assert!(msg.contains("[REDACTED]"));
+}
+
+/// Verifies child subagents receiving only non-delta terminal `session.text.ended` /
+/// `session.reasoning.ended` frames preserve their full text without duplicating prior deltas.
+#[test]
+fn child_subagent_preserves_non_delta_ended_text_and_deduplicates_deltas() {
+    let mut tracker = OpenCodeSubagentTracker::default();
+    let turn_id = Uuid::new_v4();
+    let child_id = tracker
+        .resolve_child_session(
+            "parent-text",
+            "session.created",
+            &json!({ "session": { "id": "child-text", "parentID": "parent-text", "title": "Writer" } }),
+        )
+        .expect("child registered");
+
+    // 1. Single-shot `session.text.ended` without prior deltas must preserve full text.
+    let text_ended = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.text.ended",
+        &json!({
+            "sessionID": "child-text",
+            "assistantMessageID": "msg-1",
+            "ordinal": 0,
+            "text": "Complete final child answer"
+        }),
+    );
+    assert!(matches!(
+        text_ended.as_slice(),
+        [ProviderEvent::SubagentItemDelta { delta, .. }]
+            if delta.text_delta.as_deref() == Some("Complete final child answer")
+                && delta.completed
+    ));
+
+    // 2. Single-shot `session.reasoning.ended` without prior deltas must preserve full reasoning.
+    let reasoning_ended = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.reasoning.ended",
+        &json!({
+            "sessionID": "child-text",
+            "assistantMessageID": "msg-1",
+            "ordinal": 1,
+            "text": "Step by step reasoning"
+        }),
+    );
+    assert!(matches!(
+        reasoning_ended.as_slice(),
+        [ProviderEvent::SubagentItemDelta { delta, .. }]
+            if delta.text_delta.as_deref() == Some("Step by step reasoning")
+                && delta.completed
+    ));
+
+    // 3. Streamed deltas followed by cumulative `session.text.ended` must NOT duplicate text.
+    let d1 = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.text.delta",
+        &json!({
+            "sessionID": "child-text",
+            "assistantMessageID": "msg-2",
+            "ordinal": 0,
+            "delta": "Hello "
+        }),
+    );
+    assert!(matches!(
+        d1.as_slice(),
+        [ProviderEvent::SubagentItemDelta { delta, .. }]
+            if delta.text_delta.as_deref() == Some("Hello ") && !delta.completed
+    ));
+    let d2 = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.text.delta",
+        &json!({
+            "sessionID": "child-text",
+            "assistantMessageID": "msg-2",
+            "ordinal": 0,
+            "delta": "world"
+        }),
+    );
+    assert!(matches!(
+        d2.as_slice(),
+        [ProviderEvent::SubagentItemDelta { delta, .. }]
+            if delta.text_delta.as_deref() == Some("world") && !delta.completed
+    ));
+    let end_after_deltas = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.text.ended",
+        &json!({
+            "sessionID": "child-text",
+            "assistantMessageID": "msg-2",
+            "ordinal": 0,
+            "text": "Hello world"
+        }),
+    );
+    assert!(matches!(
+        end_after_deltas.as_slice(),
+        [ProviderEvent::SubagentItemDelta { delta, .. }]
+            if delta.text_delta.is_none() && delta.completed
+    ));
+}
+
+/// Verifies `build_opencode_mcp_payload` strips case-insensitive custom `authorization` headers
+/// when a Bearer token is configured so no duplicate header keys are serialized.
+#[test]
+fn opencode_remote_mcp_deduplicates_lowercase_authorization_with_bearer() {
+    use pamu_provider_api::{
+        HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    };
+
+    let srv = ResolvedExternalMcpServer {
+        id: "dup-auth".into(),
+        name: "linear".into(),
+        enabled: true,
+        transport: HydratedExternalMcpTransport::StreamableHttp(
+            HydratedExternalMcpRemoteTransport {
+                url: "https://mcp.linear.app/mcp".into(),
+                headers: vec![
+                    ("authorization".into(), "Basic stale".into()),
+                    ("X-Team".into(), "core".into()),
+                ],
+                bearer_token: Some("tok-oc-live".into()),
+            },
+        ),
+        secret_values: vec!["tok-oc-live".into()],
+    };
+    let payload = crate::session::mcp::build_opencode_mcp_payload(&srv);
+    let headers = payload["config"]["headers"]
+        .as_object()
+        .expect("headers object");
+    let auth_keys: Vec<&String> = headers
+        .keys()
+        .filter(|k| k.eq_ignore_ascii_case("authorization"))
+        .collect();
+    assert_eq!(auth_keys, vec!["Authorization"]);
+    assert_eq!(headers["Authorization"], "Bearer tok-oc-live");
+    assert_eq!(headers["X-Team"], "core");
+}
+
+/// Verifies concurrent dual sessions sharing one remote OpenCode endpoint never disconnect MCP
+/// servers actively leased by another session, and cleanly disconnect once all leases drop.
+#[tokio::test]
+async fn concurrent_remote_sessions_preserve_active_mcp_servers_until_lease_drops() {
+    use std::sync::{Arc, Mutex};
+
+    use pamu_provider_api::{
+        HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, PermissionMode,
+        ProviderLaunchSpec, ResolvedExternalMcpServer, ResolvedProviderLaunch, SessionContext,
+        WorkspaceSessionTrustPolicy,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let disconnected: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let disconnected_srv = Arc::clone(&disconnected);
+
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let disconnected_conn = Arc::clone(&disconnected_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if let Some(first_line) = req.lines().next()
+                    && let Some(path) = first_line.split_whitespace().nth(1)
+                    && let Some(rest) = path.strip_prefix("/api/mcp/")
+                    && let Some(name) = rest.strip_suffix("/disconnect")
+                {
+                    disconnected_conn.lock().unwrap().push(name.to_string());
+                }
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                    .await;
+            });
+        }
+    });
+
+    let make_ctx = |names: &[&str]| {
+        let servers = names
+            .iter()
+            .map(|name| ResolvedExternalMcpServer {
+                id: format!("id-{name}"),
+                name: (*name).to_string(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: format!("https://mcp.example.com/{name}"),
+                        headers: vec![],
+                        bearer_token: None,
+                    },
+                ),
+                secret_values: vec![],
+            })
+            .collect();
+        SessionContext {
+            workspace: std::path::PathBuf::from("/workspace"),
+            native_session: None,
+            permission_mode: PermissionMode::default(),
+            model_id: None,
+            reasoning_effort: None,
+            launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+                provider: "opencode".into(),
+                ..Default::default()
+            }),
+            workspace_trust: WorkspaceSessionTrustPolicy {
+                workspace_extensions_trusted: true,
+                external_mcp_servers: servers,
+                ..Default::default()
+            },
+        }
+    };
+
+    let endpoint = crate::http::Endpoint::external(&format!("http://{addr}"), None, &[]).unwrap();
+    let registry = Arc::new(crate::RemoteMcpRegistry::default());
+    let (ev_tx, _ev_rx) = mpsc::channel(32);
+
+    // Session A registers `mcp-a` and `mcp-shared`.
+    let lease_a = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(&["mcp-a", "mcp-shared"]),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap()
+    .expect("external endpoint returns lease");
+
+    // Session B connects concurrently with `mcp-b` and `mcp-shared`: must NOT disconnect `mcp-a`!
+    let lease_b = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(&["mcp-b", "mcp-shared"]),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap()
+    .expect("external endpoint returns lease");
+    assert!(
+        disconnected.lock().unwrap().is_empty(),
+        "Session B must never disconnect mcp-a while Session A is active"
+    );
+
+    // Once Session A drops, Session C syncing `mcp-b` disconnects unreferenced `mcp-a`,
+    // while keeping `mcp-shared` alive for Session B.
+    drop(lease_a);
+    let _lease_c = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(&["mcp-b"]),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap();
+    assert_eq!(*disconnected.lock().unwrap(), vec!["mcp-a".to_string()]);
+
+    // Once Session B drops as well, a session syncing `mcp-b` disconnects `mcp-shared`.
+    drop(lease_b);
+    let _lease_d = crate::session::mcp::sync_external_mcp_servers(
+        &endpoint,
+        &make_ctx(&["mcp-b"]),
+        &ev_tx,
+        &registry,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *disconnected.lock().unwrap(),
+        vec!["mcp-a".to_string(), "mcp-shared".to_string()]
+    );
+
+    server_task.abort();
 }

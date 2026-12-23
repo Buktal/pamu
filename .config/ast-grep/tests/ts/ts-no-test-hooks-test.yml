@@ -1,0 +1,13 @@
+id: ts-no-test-hooks
+valid:
+  - |
+    export function resetSessionState() {}
+  - |
+    const testingGuide = "docs";
+invalid:
+  - |
+    export function __testResetStore() {}
+  - |
+    export const setClockForTesting = () => {};
+  - |
+    export interface StateTestOnlyApi { reset(): void }

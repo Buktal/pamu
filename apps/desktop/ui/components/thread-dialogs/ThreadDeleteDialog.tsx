@@ -23,8 +23,8 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
-import { providerDisplayLabel } from "@/lib/providerLabel";
-import { appToast, useModalScope } from "@/state";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
+import { appToast } from "@/state";
 
 const BLOCKER_TRANSLATION_KEYS: Record<
   WorktreeRemovalBlocker["kind"],
@@ -409,7 +409,6 @@ export function ThreadDeleteDialog({
   onClose,
 }: ThreadDeleteDialogProps) {
   const { t } = useTranslation();
-  useModalScope("thread-delete-dialog", thread !== null);
   const [preview, setPreview] = useState<ThreadDeletePreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);

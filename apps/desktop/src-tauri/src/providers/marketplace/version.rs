@@ -10,15 +10,15 @@ use std::{
 };
 
 use lru::LruCache;
-use pamu_adapter_support::process;
 use pamu_agent_runtime::{
     current_epoch_ms,
     host_contracts::{
-        BuiltinDriver, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
+        BuiltinProvider, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
         MARKETPLACE_PROBE_MAX_CONCURRENCY, MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
         MarketplaceVersionState,
     },
 };
+use pamu_platform::process;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use tokio::{sync::Semaphore, time::timeout};
@@ -119,10 +119,10 @@ pub fn evaluate_version_state(
 /// zero repeated PyInstaller extraction.
 pub async fn probe_local_cli_version(
     executable: &Path,
-    builtin: Option<BuiltinDriver>,
+    builtin: Option<BuiltinProvider>,
     data_dir: Option<&Path>,
 ) -> LocalVersionProbe {
-    if builtin == Some(BuiltinDriver::Antigravity)
+    if builtin == Some(BuiltinProvider::Antigravity)
         && let Some(dir) = data_dir
         && let Some(cached) =
             pamu_adapters::antigravity::version_cache::lookup_cached_version(dir, executable)
@@ -130,8 +130,14 @@ pub async fn probe_local_cli_version(
         return classify_version_stdout(&cached);
     }
 
+    let launch_target =
+        process::cmd_shim_entry(executable).unwrap_or_else(|| executable.to_path_buf());
+    let command = match process::cli_command(&launch_target) {
+        Ok(cmd) => cmd,
+        Err(err) => return LocalVersionProbe::InstalledButBroken(err),
+    };
     let combined = match process::read_version_combined_within(
-        process::command(executable),
+        command,
         "CLI",
         Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS),
     )
@@ -142,7 +148,7 @@ pub async fn probe_local_cli_version(
     };
     let result = classify_version_stdout(&combined);
 
-    if builtin == Some(BuiltinDriver::Antigravity)
+    if builtin == Some(BuiltinProvider::Antigravity)
         && let Some(dir) = data_dir
         && let LocalVersionProbe::FoundSemver(ref ver) = result
     {
@@ -176,7 +182,7 @@ const MAX_NPM_METADATA_BYTES: usize = 512 * 1024;
 /// under a strict 10-second total budget and 512 KiB response ceiling; degrades to `None` on error.
 pub async fn fetch_builtin_latest_version(
     client: &reqwest::Client,
-    driver: BuiltinDriver,
+    driver: BuiltinProvider,
 ) -> Option<String> {
     let pkg = driver.npm_package()?;
     let encoded = utf8_percent_encode(pkg, NPM_PACKAGE_ENCODE_SET);

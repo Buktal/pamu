@@ -1,0 +1,35 @@
+id: rust-no-inline-cfg-test-in-module-entry
+valid:
+  - |
+    #[cfg(test)]
+    mod tests;
+  - |
+    #[cfg(test)]
+    #[allow(dead_code)]
+    mod tests;
+  - |
+    #[cfg(test)]
+    /// Out-of-line module tests.
+    mod tests;
+  - |
+    #[cfg(test)]
+    mod contracts_export;
+invalid:
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn helper() {}
+    }
+  - |
+    #[cfg(test)]
+    fn test_only_helper() {}
+  - |
+    #[cfg(all(unix, test))]
+    mod tests;
+  - |
+    #[cfg_attr(test, allow(dead_code))]
+    mod helper;
+  - |
+    #![cfg(test)]
+  - |
+    pub fn is_test() -> bool { cfg!(test) }

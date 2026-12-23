@@ -25,14 +25,11 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, CompactionPolicy, RuntimeOptions, RuntimeServices,
+    AgentRuntime, CommandFailureCode, CompactionPolicy, RuntimeOptions,
     checkpoints::{
         CheckpointRestoreScope, PreviewCheckpointRestoreRequest, RestoreCheckpointRequest,
     },
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnItem, TurnStatus,
-    },
+    model::{CreateThread, TurnItem},
     session_ops::{
         CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffStatus,
         ContextHandoffStrategy, ForkThreadRequest, ForkThreadTarget, ImportNativeSessionItem,
@@ -44,9 +41,11 @@ use pamu_provider_api::{
     CompactionTrigger, ContextUsage, ForkNativeSessionRequest, ForkNativeSessionResult,
     ImportedTurnRecord, Interaction, InteractionOption, InteractionReply, InteractionRequest,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
-    NativeSessionSummary, ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture,
-    ProviderInstanceResolver, ProviderSession, ResolvedProviderInstance, SessionContext,
-    SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus, TurnInput,
+    NativeSessionSummary, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ResolvedProviderInstance, SessionContext, SubagentLifecycleUpdate, SubagentOrigin,
+    SubagentStatus, TurnInput, TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -68,7 +67,7 @@ impl AcceptanceResolver {
 
     /// Registers an enabled provider instance mapping `instance_id -> provider`.
     fn add(&self, instance_id: &str, provider: &str, display_name: &str) {
-        let mut settings = ProviderSettings::new(provider);
+        let mut settings = ProviderLaunchSpec::new(provider);
         settings.instance_id = Some(instance_id.to_string());
         self.instances.write().unwrap().insert(
             instance_id.to_string(),
@@ -77,21 +76,28 @@ impl AcceptanceResolver {
                 display_name: display_name.to_string(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings,
+                sanitized_spec: settings.clone(),
+                runtime_launch: pamu_provider_api::ResolvedProviderLaunch::from_spec(settings),
             },
         );
     }
 }
 
 impl ProviderInstanceResolver for AcceptanceResolver {
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
         self.instances
             .read()
             .unwrap()
             .get(instance_id)
             .cloned()
-            .ok_or_else(|| format!("missing instance {instance_id}"))
+            .ok_or_else(|| {
+                pamu_provider_api::InstanceResolveError::NotFound(format!(
+                    "missing instance {instance_id}"
+                ))
+            })
     }
 
     fn exists(&self, instance_id: &str) -> bool {
@@ -161,7 +167,10 @@ impl ProviderAdapter for SessionOpsMockAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "2.0.0",
@@ -174,14 +183,17 @@ impl ProviderAdapter for SessionOpsMockAdapter {
         })
     }
 
-    fn continuation_identity(&self, settings: &ProviderSettings) -> Option<String> {
+    fn continuation_identity(
+        &self,
+        settings: &pamu_provider_api::ResolvedProviderLaunch,
+    ) -> Option<String> {
         Some(format!("{}:{}", self.id, settings.effective_instance_id()))
     }
 
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
         let all = self.external_sessions.lock().unwrap().clone();
         Box::pin(async move {
@@ -206,7 +218,7 @@ impl ProviderAdapter for SessionOpsMockAdapter {
         &self,
         native_session: String,
         _workspace: Option<PathBuf>,
-        _settings: ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let map = self.external_histories.lock().unwrap().clone();
         Box::pin(async move {
@@ -219,7 +231,7 @@ impl ProviderAdapter for SessionOpsMockAdapter {
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         let id = self.id;
         let next_fork_seq = self.next_fork_seq.clone();
@@ -234,7 +246,10 @@ impl ProviderAdapter for SessionOpsMockAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let id = self.id;
         let workspace = context.workspace.clone();
         let next_session_seq = self.next_session_seq.clone();
@@ -564,14 +579,15 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     resolver.add("claude-a", "claude", "Claude A");
     resolver.add("opencode-a", "opencode", "OpenCode A");
 
-    let services = RuntimeServices::open_with_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [
             claude.clone() as Arc<dyn ProviderAdapter>,
             opencode.clone() as Arc<dyn ProviderAdapter>,
         ],
-        resolver,
     )
+    .instance_resolver(resolver)
+    .build_services()
     .unwrap();
     let runtime = services.runtime.clone();
     let checkpoints = services.checkpoints.clone();
@@ -604,7 +620,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     assert_eq!(imported.imported_count, 1);
     assert!(imported.outcomes[0].permission_clamped);
     let thread = imported.outcomes[0].thread.clone().unwrap();
-    assert!(thread.imported_from_native);
+    assert!(thread.imported_at.is_some());
     assert_eq!(thread.import_source_provider.as_deref(), Some("claude"));
     assert_eq!(thread.permission_mode, PermissionMode::Ask);
     assert_eq!(thread.native_session.as_deref(), Some("ext-claude-1"));
@@ -864,24 +880,25 @@ async fn session_ops_compaction_boundary_matrix() {
     let resolver = Arc::new(AcceptanceResolver::new());
     resolver.add("inst-1", "claude", "Inst 1");
 
-    let runtime = AgentRuntime::open_with_options_and_resolver(
-        &dir.path().join("agent.sqlite3"),
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [claude.clone() as Arc<dyn ProviderAdapter>],
-        RuntimeOptions {
-            compaction: CompactionPolicy {
-                timeout: Duration::from_millis(120),
-                interrupt_watchdog: Duration::from_millis(80),
-            },
-            ..RuntimeOptions::default()
-        },
-        resolver,
     )
+    .runtime_options(RuntimeOptions {
+        compaction: CompactionPolicy {
+            timeout: Duration::from_millis(120),
+            interrupt_watchdog: Duration::from_millis(80),
+        },
+        ..RuntimeOptions::default()
+    })
+    .instance_resolver(resolver)
+    .build()
     .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
-            provider: ProviderSettings::new("claude"),
+            provider: ProviderLaunchSpec::new("claude"),
             instance_id: Some("inst-1".into()),
             worktree_path: None,
             worktree_branch: None,

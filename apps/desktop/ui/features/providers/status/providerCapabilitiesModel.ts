@@ -1,17 +1,17 @@
 /**
  * Pure capability matrix model translating Rust-declared and live-negotiated ProviderCapabilities
  * into all 23 honest capability rows rendered in Settings -> Providers and enforced in the composer.
- * Re-exports authoritative baseline capability tables from `@/lib/providerDrivers`.
+ * Re-exports authoritative baseline capability tables from `@/lib/providerDescriptors`.
  */
-import type { ProviderCapabilities, ProviderDriverKind } from "@pamu/contracts";
+import type { ProviderCapabilities, ProviderKind } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
 import { formatByteSize } from "@/lib/format";
 import {
-  DEFAULT_DRIVER_CAPABILITIES,
-  getDefaultDriverCapabilities,
-} from "@/lib/providerDrivers";
+  DEFAULT_PROVIDER_CAPABILITIES,
+  getDefaultProviderCapabilities,
+} from "@/lib/providerDescriptors";
 
-export { DEFAULT_DRIVER_CAPABILITIES, getDefaultDriverCapabilities };
+export { DEFAULT_PROVIDER_CAPABILITIES, getDefaultProviderCapabilities };
 
 export type CapabilitySupportState =
   | "supported"
@@ -94,30 +94,31 @@ function formatCapabilityByteLimit(bytes: number): string {
   });
 }
 
-// Resolves effective capabilities preferring live negotiated capabilities over static driver baselines.
+// Resolves effective capabilities preferring live negotiated capabilities over static provider baselines.
 export function resolveEffectiveCapabilities(params: {
-  driver: ProviderDriverKind;
+  providerKind: ProviderKind;
   negotiated?: ProviderCapabilities | null;
-  driverBaseline?: ProviderCapabilities | null;
+  providerBaseline?: ProviderCapabilities | null;
 }): { capabilities: ProviderCapabilities; isNegotiated: boolean } {
   if (params.negotiated) {
     return { capabilities: params.negotiated, isNegotiated: true };
   }
   return {
     capabilities:
-      params.driverBaseline ?? DEFAULT_DRIVER_CAPABILITIES[params.driver],
+      params.providerBaseline ??
+      DEFAULT_PROVIDER_CAPABILITIES[params.providerKind],
     isNegotiated: false,
   };
 }
 
 // Builds all 23 honest capability matrix rows, labeling un-negotiated ACP dynamic fields accurately.
 export function buildCapabilityMatrix(params: {
-  driver: ProviderDriverKind;
+  providerKind: ProviderKind;
   negotiated?: ProviderCapabilities | null;
-  driverBaseline?: ProviderCapabilities | null;
+  providerBaseline?: ProviderCapabilities | null;
 }): { items: CapabilityMatrixItem[]; awaitingAcpNegotiation: boolean } {
   const { capabilities, isNegotiated } = resolveEffectiveCapabilities(params);
-  const awaitingAcpNegotiation = params.driver === "acp" && !isNegotiated;
+  const awaitingAcpNegotiation = params.providerKind === "acp" && !isNegotiated;
 
   const items: CapabilityMatrixItem[] = CAPABILITY_ROWS.map((row) => {
     const rawValue = capabilities[row.key];

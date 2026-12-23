@@ -33,16 +33,16 @@ Early Preview 尚未启用商业 Windows Authenticode 与 macOS Developer ID / �
 
 ## 3. 接入 Provider
 
-Pamu 直接复用本机已安装并登录的 Agent CLI，不中转或转售 Token。可在首启引导页或「**智能体市场**」管理实例。
+Pamu 直接复用本机已安装并登录的 Agent CLI，不中转或转售 Token。可在首启引导页或「**设置 → Providers（智能体市场）**」管理实例。
 
-| Provider               | 运行前提                                                              | 认证方式                                                                                                   |
-| ---------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Claude Code**        | **Node.js 18.14+** 与 `claude` CLI                                    | `claude auth login` 或配置 `ANTHROPIC_API_KEY`；多实例支持独立 `CLAUDE_CONFIG_DIR`                         |
-| **Codex**              | `codex` CLI（`codex app-server`）                                     | ChatGPT 登录或 `OPENAI_API_KEY`；支持独立 `CODEX_HOME` 或 Shadow 目录                                      |
-| **Google Antigravity** | `agy` CLI（`agy acp`）                                                | 在「**智能体市场**」实例详情选择认证方式（Google 个人 / 企业 GCP OAuth、Gemini API Key 或 Agent Platform） |
-| **OpenCode 2.x**       | 仅支持 2.x；留空地址由 Pamu 托管 `opencode serve`，也可填远端 URL     | 本机通过终端登录；远端填写 URL 与 Basic Auth 密码                                                          |
-| **Pi**                 | `pi` CLI（自定义参数不可覆盖 `--mode` / `--extension` / `--session`） | 终端或实例敏感环境变量配置模型密钥                                                                         |
-| **通用 ACP**           | 官方 ACP Registry 条目，或本地 ACP 命令 + 逐行字面参数                | 由命令自行管理或使用 `agent` / `terminal` / `env_var` 标准认证                                             |
+| Provider               | 运行前提                                                              | 认证方式                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Claude Code**        | **Node.js 18.14+** 与 `claude` CLI                                    | `claude auth login` 或配置 `ANTHROPIC_API_KEY`；多实例支持独立 `CLAUDE_CONFIG_DIR`                                             |
+| **Codex**              | `codex` CLI（`codex app-server`）                                     | ChatGPT 登录或 `OPENAI_API_KEY`；支持独立 `CODEX_HOME` 或 Shadow 目录                                                          |
+| **Google Antigravity** | `agy` CLI（`agy acp`）                                                | 在「**设置 → Providers（智能体市场）**」实例详情选择认证方式（Google 个人 / 企业 GCP OAuth、Gemini API Key 或 Agent Platform） |
+| **OpenCode 2.x**       | 仅支持 2.x；留空地址由 Pamu 托管 `opencode serve`，也可填远端 URL     | 本机通过终端登录；远端填写 URL 与 Basic Auth 密码                                                                              |
+| **Pi**                 | `pi` CLI（自定义参数不可覆盖 `--mode` / `--extension` / `--session`） | 终端或实例敏感环境变量配置模型密钥                                                                                             |
+| **通用 ACP**           | 官方 ACP Registry 条目，或本地 ACP 命令 + 逐行字面参数                | 由命令自行管理或使用 `agent` / `terminal` / `env_var` 标准认证                                                                 |
 
 ### 常用配置
 
@@ -52,7 +52,7 @@ Pamu 直接复用本机已安装并登录的 Agent CLI，不中转或转售 Toke
 
 ## 4. 自动更新
 
-- **检查更新**：默认启动 15 秒后静默检查一次（可在「**设置 → 关于与诊断**」开关），发现新版仅在顶栏提示，不自动下载或重启；也可经「**帮助与关于 → 检查更新**」手动触发。
+- **检查更新**：默认启动 15 秒后静默检查一次，并在应用持续运行时每 6 小时静默复查一次（可在「**设置 → 关于与诊断**」开关），发现新版仅在顶栏提示，不自动下载或重启；也可经「**帮助与关于 → 检查更新**」手动触发。
 - **升级流程**（Windows NSIS、macOS `.app`、Ubuntu `.AppImage`）：在更新弹窗点击「**下载更新**」→ 通过 Ed25519 验签 → 点击「**重启并安装更新**」。若存在活跃轮次、终端、Git 写操作、Worktree 创建、检查点恢复、压缩或外部 MCP 调用，会先弹出安全退出确认并回收子进程。
 - **Ubuntu `.deb`**：不支持应用内覆写。发现新版后按提示下载新版 `.deb`，执行 `sudo apt install ./Pamu_<version>_amd64.deb` 覆盖升级（需应用内更新可改用 `.AppImage`）。
 - **失败保护**：断网、超时或验签失败不会修改现有安装，界面保留 `Pamu 错误编号` 与重试入口。
@@ -80,7 +80,7 @@ Pamu 直接复用本机已安装并登录的 Agent CLI，不中转或转售 Toke
   ```bash
   PAMU_DATA="$HOME/Library/Application Support/win.buktal.pamu"
   rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
-  rm -rf "$PAMU_DATA"/{attachments,backups,cache,logs,providers} \
+  rm -rf "$PAMU_DATA"/{antigravity-tmp,attachments,backups,cache,logs,providers} \
     "$HOME/Library/Caches/win.buktal.pamu" \
     "$HOME/Library/Logs/win.buktal.pamu" \
     "$HOME/Library/WebKit/win.buktal.pamu"
@@ -96,7 +96,7 @@ Pamu 直接复用本机已安装并登录的 Agent CLI，不中转或转售 Toke
   PAMU_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/win.buktal.pamu"
   PAMU_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/win.buktal.pamu"
   rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
-  rm -rf "$PAMU_DATA"/{attachments,backups,cache,logs,providers} "$PAMU_CONFIG" "$PAMU_CACHE"
+  rm -rf "$PAMU_DATA"/{antigravity-tmp,attachments,backups,cache,logs,providers} "$PAMU_CONFIG" "$PAMU_CACHE"
   # 确认无未提交改动后再删 worktrees；按需清理 Secret Service 主密钥：
   # rm -rf "$PAMU_DATA/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
   # secret-tool clear service win.buktal.pamu username master-key-v1

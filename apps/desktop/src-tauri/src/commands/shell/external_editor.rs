@@ -81,7 +81,7 @@ fn is_windows_batch_script(path: &Path) -> bool {
 pub(in crate::commands) fn external_editor_entry(path: &Path) -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        if let Some(native) = pamu_adapter_support::process::native_entry(path) {
+        if let Some(native) = pamu_platform::process::native_entry(path) {
             return Some(native);
         }
         if is_windows_batch_script(path) && path.is_file() {
@@ -91,7 +91,7 @@ pub(in crate::commands) fn external_editor_entry(path: &Path) -> Option<PathBuf>
     }
     #[cfg(not(windows))]
     {
-        pamu_adapter_support::process::native_entry(path)
+        pamu_platform::process::native_entry(path)
     }
 }
 
@@ -159,7 +159,7 @@ fn is_direct_editor_target(candidate: &Path) -> bool {
 pub(in crate::commands) fn resolve_external_editor(
     preferred: Option<&str>,
 ) -> Result<Option<PathBuf>, &'static str> {
-    use pamu_adapter_support::process::resolve_executable;
+    use pamu_platform::process::resolve_executable;
     if let Some(configured) = preferred.map(str::trim).filter(|v| !v.is_empty()) {
         let candidate = Path::new(configured);
         if is_direct_editor_target(candidate) {
@@ -227,31 +227,8 @@ pub(in crate::commands) fn resolve_windows_batch_shim_target(shim_path: &Path) -
         }
     }
 
-    // 3. Parse a static `.exe` target referenced inside the batch shim (e.g. `"%~dp0\..\MyEditor.exe"`).
-    let content = pamu_provider_api::util::read_bounded_regular_file(shim_path, 64 * 1024).ok()?;
-    let text = String::from_utf8_lossy(&content);
-    let shim_dir_with_sep = format!(
-        "{}\\",
-        shim_dir.to_string_lossy().trim_end_matches(['\\', '/'])
-    );
-    for segment in text.split('"') {
-        let trimmed = segment.trim();
-        if !trimmed.to_ascii_lowercase().ends_with(".exe") {
-            continue;
-        }
-        let expanded = trimmed
-            .replace("%~dp0\\", &shim_dir_with_sep)
-            .replace("%~dp0/", &shim_dir_with_sep)
-            .replace("%~dp0", &shim_dir_with_sep);
-        if expanded.contains('%') {
-            continue;
-        }
-        let candidate = PathBuf::from(expanded);
-        if candidate.is_file() {
-            return dunce::canonicalize(&candidate).ok().or(Some(candidate));
-        }
-    }
-    None
+    // 3. Delegate static `.exe` batch shim parsing to `pamu-platform`'s native-only shim resolver.
+    pamu_platform::process::cmd_shim_native_exe_entry(shim_path)
 }
 
 /// Builds a detached OS command for launching `editor_path` directly without invoking `cmd.exe`.
@@ -261,12 +238,11 @@ pub(in crate::commands) fn build_external_editor_command(
 ) -> Result<std::process::Command, &'static str> {
     if cfg!(target_os = "macos") && is_macos_app_bundle(editor_path) {
         let mut cmd = if let Some(cli) = resolve_macos_app_bundle_cli(editor_path) {
-            let mut direct = pamu_adapter_support::process::std_command(&cli);
+            let mut direct = pamu_platform::process::std_command(&cli);
             direct.args(args);
             direct
         } else {
-            let mut open_cmd =
-                pamu_adapter_support::process::std_command(Path::new("/usr/bin/open"));
+            let mut open_cmd = pamu_platform::process::std_command(Path::new("/usr/bin/open"));
             open_cmd.arg("-a").arg(editor_path);
             if !args.is_empty() {
                 open_cmd.arg("--args").args(args);
@@ -288,7 +264,7 @@ pub(in crate::commands) fn build_external_editor_command(
     #[cfg(not(windows))]
     let resolved_path = editor_path.to_path_buf();
 
-    let mut cmd = pamu_adapter_support::process::std_command(&resolved_path);
+    let mut cmd = pamu_platform::process::std_command(&resolved_path);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

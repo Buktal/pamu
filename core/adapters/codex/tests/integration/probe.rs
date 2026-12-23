@@ -5,8 +5,8 @@ use std::{fs, path::Path};
 
 use pamu_adapter_codex::CodexAdapter;
 use pamu_provider_api::{
-    CodexInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderDriverConfig,
-    ProviderSettings, ProviderStatus, ProviderUnavailableKind, ResolvedRuntimeContext,
+    CodexInstanceConfig, ProviderAdapter, ProviderAuthStatus, ProviderConfig, ProviderLaunchSpec,
+    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, ResolvedRuntimeContext,
 };
 
 /// Creates a lightweight JS fixture wrapper that pins PAMU_CODEX_AUTH_MODE without mutating test env.
@@ -39,11 +39,11 @@ async fn reports_invalid_custom_path_as_unavailable() {
     let missing = dir.path().join("does-not-exist-codex.exe");
 
     let status = CodexAdapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "codex".into(),
             executable_path: Some(missing),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
 
     match status {
@@ -62,11 +62,11 @@ async fn distinguishes_cli_availability_from_account_auth_states() {
 
     let authenticated_path = write_mode_wrapper(dir.path(), "codex-ready", "chatgpt");
     let ready = CodexAdapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "codex".into(),
             executable_path: Some(authenticated_path),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match ready {
         ProviderStatus::Available { version, auth, .. } => {
@@ -84,11 +84,11 @@ async fn distinguishes_cli_availability_from_account_auth_states() {
 
     let unauth_path = write_mode_wrapper(dir.path(), "codex-unauth", "unauthenticated");
     let unauth = CodexAdapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "codex".into(),
             executable_path: Some(unauth_path),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match unauth {
         ProviderStatus::Available { version, auth, .. } => {
@@ -100,11 +100,11 @@ async fn distinguishes_cli_availability_from_account_auth_states() {
 
     let unknown_path = write_mode_wrapper(dir.path(), "codex-unknown", "unknown");
     let unknown = CodexAdapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "codex".into(),
             executable_path: Some(unknown_path),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match unknown {
         ProviderStatus::Available { version, auth, .. } => {
@@ -116,11 +116,11 @@ async fn distinguishes_cli_availability_from_account_auth_states() {
 
     let fallback_path = write_mode_wrapper(dir.path(), "codex-fallback", "fallback-logged-in");
     let fallback = CodexAdapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "codex".into(),
             executable_path: Some(fallback_path),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match fallback {
         ProviderStatus::Available { version, auth, .. } => {
@@ -171,17 +171,17 @@ async fn isolates_codex_home_and_shadow_home_auth_while_sharing_subdirs() {
     .unwrap();
 
     let base_status = CodexAdapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "codex".into(),
             instance_id: Some("codex-base".into()),
-            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
                 binary_path: Some(fixture.to_string_lossy().into_owned()),
                 home_path: Some(base_home.to_string_lossy().into_owned()),
                 shadow_home_path: None,
                 custom_models: vec![],
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match base_status {
         ProviderStatus::Available { auth, .. } => {
@@ -196,20 +196,22 @@ async fn isolates_codex_home_and_shadow_home_auth_while_sharing_subdirs() {
         other => panic!("expected base Codex authenticated, got {other:?}"),
     }
 
-    let shadow_settings = ProviderSettings {
-        provider: "codex".into(),
-        instance_id: Some("codex-shadow".into()),
-        driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
-            binary_path: Some(fixture.to_string_lossy().into_owned()),
-            home_path: Some(base_home.to_string_lossy().into_owned()),
-            shadow_home_path: Some(shadow_home.to_string_lossy().into_owned()),
-            custom_models: vec![],
-        })),
+    let shadow_settings = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "codex".into(),
+            instance_id: Some("codex-shadow".into()),
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(base_home.to_string_lossy().into_owned()),
+                shadow_home_path: Some(shadow_home.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderLaunchSpec::default()
+        },
         runtime: ResolvedRuntimeContext {
             environment: vec![("PAMU_CODEX_CUSTOM_TAG".into(), "shadow".into())],
             ..ResolvedRuntimeContext::default()
         },
-        ..ProviderSettings::default()
     };
 
     let shadow_status = CodexAdapter.probe(shadow_settings.clone()).await;

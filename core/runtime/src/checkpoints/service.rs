@@ -10,15 +10,19 @@ use std::{
     time::Duration,
 };
 
+use pamu_provider_api::TurnStatus;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
     AgentRuntime, RuntimeError,
-    error::{CheckpointError, StorageError},
-    git::{GitBinaryPolicy, GitWriteLeaseGate, cli::GitCli},
-    model::TurnStatus,
-    runtime::{CheckpointExitSummaryProvider, CheckpointHookFuture, CheckpointLifecycleHook},
+    error::CheckpointError,
+    git::{
+        GitWriteLeaseGate,
+        cli::{GitCli, run_git_blocking},
+    },
+    model::{ExitBlockerSource, RuntimeExitSummary},
+    runtime::{CheckpointHookFuture, CheckpointLifecycleHook},
     storage::StoredCheckpointRef,
     workspace::normalize_identity_key,
     worktrees::WorktreeRemovalGate,
@@ -173,9 +177,9 @@ impl ActiveRestoreRegistry {
 }
 
 /// Shared interior state backing cloned `CheckpointService` handles.
-pub(super) struct CheckpointServiceInner {
+pub(crate) struct CheckpointServiceInner {
     pub(super) policy: CheckpointPolicy,
-    pub(super) cli: Arc<GitCli>,
+    pub(crate) cli: Arc<GitCli>,
     pub(super) runtime: AgentRuntime,
     pub(super) write_lease_gate: Arc<dyn GitWriteLeaseGate>,
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
@@ -187,23 +191,23 @@ pub(super) struct CheckpointServiceInner {
 /// conflict-classified restore previews, bounded unified diffs, and transactional file restore.
 #[derive(Clone)]
 pub struct CheckpointService {
-    pub(super) inner: Arc<CheckpointServiceInner>,
+    pub(crate) inner: Arc<CheckpointServiceInner>,
 }
 
-/// Weak `CheckpointExitSummaryProvider` bridging `AgentRuntime::exit_summary` to `CheckpointService`.
+/// Weak `ExitBlockerSource` bridging `AgentRuntime::exit_summary` to `CheckpointService`.
 struct ServiceExitProvider {
     weak: Weak<CheckpointServiceInner>,
 }
 
-impl CheckpointExitSummaryProvider for ServiceExitProvider {
-    /// Returns exit-barrier summaries for all in-flight checkpoint restores and rollbacks.
-    fn active_checkpoint_restores(&self) -> Vec<ActiveCheckpointRestoreSummary> {
+impl ExitBlockerSource for ServiceExitProvider {
+    /// Appends exit-barrier summaries for all in-flight checkpoint restores and rollbacks.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
         let Some(inner) = self.weak.upgrade() else {
-            return Vec::new();
+            return;
         };
-        inner
-            .active_restores
-            .exit_summaries(|thread_id| inner.runtime.cached_thread_title_sync(thread_id))
+        summary
+            .active_checkpoint_restores
+            .extend(inner.active_restores.exit_summaries(|_| None));
     }
 }
 
@@ -237,12 +241,13 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
         thread_id: Uuid,
         turn_id: Uuid,
         terminal_status: TurnStatus,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> CheckpointHookFuture<'_, Vec<(Uuid, super::types::TurnCheckpointSummary)>> {
         let weak = self.weak.clone();
         Box::pin(async move {
             if let Some(inner) = weak.upgrade() {
                 CheckpointService { inner }
-                    .handle_capture_after(thread_id, turn_id, terminal_status)
+                    .handle_capture_after(thread_id, turn_id, terminal_status, cancel)
                     .await
             } else {
                 Vec::new()
@@ -322,10 +327,10 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
 }
 
 impl CheckpointService {
-    /// Creates a `CheckpointService` wired to `runtime`, `write_lease_gate`, and `removal_gate`.
+    /// Creates a `CheckpointService` wired to shared `cli`, `runtime`, `write_lease_gate`, and `removal_gate`.
     pub(crate) fn new(
         policy: CheckpointPolicy,
-        git_binary: GitBinaryPolicy,
+        cli: Arc<GitCli>,
         runtime: AgentRuntime,
         write_lease_gate: Arc<dyn GitWriteLeaseGate>,
         removal_gate: Arc<WorktreeRemovalGate>,
@@ -333,7 +338,7 @@ impl CheckpointService {
         Self {
             inner: Arc::new(CheckpointServiceInner {
                 policy,
-                cli: Arc::new(GitCli::new(git_binary)),
+                cli,
                 runtime,
                 write_lease_gate,
                 removal_gate,
@@ -343,8 +348,8 @@ impl CheckpointService {
         }
     }
 
-    /// Returns a weak exit-summary provider reporting in-flight restores to `AgentRuntime::exit_summary`.
-    pub(crate) fn weak_exit_summary_provider(&self) -> Arc<dyn CheckpointExitSummaryProvider> {
+    /// Returns a weak exit-blocker source reporting in-flight restores to `AgentRuntime::exit_summary`.
+    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
         Arc::new(ServiceExitProvider {
             weak: Arc::downgrade(&self.inner),
         })
@@ -375,6 +380,38 @@ impl CheckpointService {
         }
     }
 
+    /// Returns whether `root_key` has hit the consecutive baseline timeout backoff threshold.
+    pub(super) fn is_in_timeout_backoff(&self, root_key: &str) -> bool {
+        self.inner
+            .consecutive_timeouts
+            .lock()
+            .expect("lock poisoned")
+            .get(root_key)
+            .copied()
+            .unwrap_or(0)
+            >= BASELINE_TIMEOUT_BACKOFF_THRESHOLD
+    }
+
+    /// Increments the consecutive baseline timeout count for `root_key`.
+    pub(super) fn record_timeout_increment(&self, root_key: &str) {
+        let mut map = self
+            .inner
+            .consecutive_timeouts
+            .lock()
+            .expect("lock poisoned");
+        let counter = map.entry(root_key.to_string()).or_insert(0);
+        *counter = counter.saturating_add(1);
+    }
+
+    /// Resets the consecutive baseline timeout backoff counter for `root_key`.
+    pub(super) fn record_timeout_reset(&self, root_key: &str) {
+        self.inner
+            .consecutive_timeouts
+            .lock()
+            .expect("lock poisoned")
+            .remove(root_key);
+    }
+
     /// Runs a blocking Git/filesystem closure on Tokio's blocking thread pool with unified error mapping.
     pub(super) async fn run_blocking<T, F>(
         &self,
@@ -385,9 +422,7 @@ impl CheckpointService {
         T: Send + 'static,
         F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
     {
-        tokio::task::spawn_blocking(operation)
-            .await
-            .map_err(|_| RuntimeError::Storage(StorageError::Io(std::io::Error::other(label))))?
+        run_git_blocking(label, operation).await
     }
 }
 

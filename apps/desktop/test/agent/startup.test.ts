@@ -26,7 +26,10 @@ interface RegisteredListener {
 
 /** Globals owned by this suite: the fake `window` and the Tauri host marker read by `isTauri()`. */
 type StartupGlobals = {
-  window?: { addEventListener(type: string, handler: () => void): void };
+  window?: {
+    addEventListener(type: string, handler: () => void): void;
+    removeEventListener(type: string, handler: () => void): void;
+  };
   isTauri?: true;
 };
 
@@ -42,6 +45,14 @@ function installFakeWindow(onDesktopHost: boolean): RegisteredListener[] {
   globals.window = {
     addEventListener(type, handler) {
       listeners.push({ type, handler });
+    },
+    removeEventListener(type, handler) {
+      const index = listeners.findIndex(
+        (entry) => entry.type === type && entry.handler === handler,
+      );
+      if (index !== -1) {
+        listeners.splice(index, 1);
+      }
     },
   };
   if (onDesktopHost) {
@@ -110,13 +121,13 @@ describe("startup lifecycle host gate", () => {
     const fake = installFakeTauriBridge({
       isTauri: true,
       handlers: {
-        report_ui_failure: (args) => {
+        shell_report_ui_failure: (args) => {
           const kind = args?.kind as UiFailure;
           reports.push(kind);
           return `PAMU-${kind}`;
         },
-        main_window_ready: () => {
-          readyCalls.push("main_window_ready");
+        shell_main_window_ready: () => {
+          readyCalls.push("shell_main_window_ready");
           if (!acceptReady) {
             throw new Error("rejected by the stub");
           }
@@ -125,7 +136,9 @@ describe("startup lifecycle host gate", () => {
       },
     });
     try {
-      watchUiFailures();
+      const disposeFirst = watchUiFailures();
+      const disposeSecond = watchUiFailures();
+      expect(disposeSecond).toBe(disposeFirst);
       expect(listeners.map((entry) => entry.type)).toEqual([
         "error",
         "unhandledrejection",
@@ -133,14 +146,14 @@ describe("startup lifecycle host gate", () => {
 
       notifyMainWindowReady();
       await settleReports();
-      expect(readyCalls).toEqual(["main_window_ready"]);
+      expect(readyCalls).toEqual(["shell_main_window_ready"]);
 
       // A rejected ready notification is reported as a script failure carrying the host identifier.
       acceptReady = false;
       notifyMainWindowReady();
       await settleReports();
       expect(reports).toEqual(["script"]);
-      expect(errorLog).toHaveBeenCalledWith("Pamu 界面错误编号：PAMU-script");
+      expect(errorLog).toHaveBeenCalledWith("Pamu UI error ID: PAMU-script");
 
       // Repeated window failures, direct reports, and the rejected notification share one allowance per category.
       for (const entry of listeners) {
@@ -153,7 +166,21 @@ describe("startup lifecycle host gate", () => {
       reportUiFailure("recoverable");
       await settleReports();
       expect(reports).toEqual(["script", "unhandled_rejection", "recoverable"]);
-      expect(readyCalls).toEqual(["main_window_ready", "main_window_ready"]);
+      expect(readyCalls).toEqual([
+        "shell_main_window_ready",
+        "shell_main_window_ready",
+      ]);
+
+      // Disposing unregisters both global listeners and allows clean re-registration.
+      disposeFirst();
+      expect(listeners).toEqual([]);
+      const disposeRebound = watchUiFailures();
+      expect(listeners.map((entry) => entry.type)).toEqual([
+        "error",
+        "unhandledrejection",
+      ]);
+      disposeRebound();
+      expect(listeners).toEqual([]);
     } finally {
       fake.restore();
     }

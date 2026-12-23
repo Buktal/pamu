@@ -11,6 +11,10 @@ import {
   type TerminalSessionInfo,
   type Workspace,
 } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import { resolveShellTerminalExecutionRoot } from "@/features/shell/ShellCanvasLayout";
 import {
@@ -25,7 +29,6 @@ import {
   MAX_TERMINAL_DRAWER_SIZE,
   MIN_TERMINAL_DRAWER_SIZE,
   type TerminalExecutionRootRef,
-  type TerminalStoreTransport,
 } from "@/features/terminal/terminalStore";
 import {
   buildExecutionRootKey,
@@ -46,7 +49,6 @@ function mainRootRef(
 }
 
 interface FakeTerminalBackend {
-  transport: TerminalStoreTransport;
   sessions: Map<string, TerminalSessionInfo>;
   createCalls: CreateTerminalInput[];
   closeCalls: string[];
@@ -54,9 +56,21 @@ interface FakeTerminalBackend {
   restartCalls: string[];
   clearCalls: string[];
   failNextCreateWith: Error | null;
+  install: (overrides?: {
+    createTerminal?: (
+      input: CreateTerminalInput,
+    ) => Promise<TerminalSessionInfo>;
+    closeTerminal?: (terminalId: string) => Promise<void>;
+    listTerminals?: (
+      workspaceId?: string | null,
+    ) => Promise<TerminalSessionInfo[]>;
+  }) => void;
+  defaultCreateTerminal: (
+    input: CreateTerminalInput,
+  ) => Promise<TerminalSessionInfo>;
 }
 
-// Creates a deterministic in-memory terminal transport enforcing 4/workspace and 8/global limits.
+// Creates a deterministic in-memory terminal backend installed onto the shared test transport seam.
 function createFakeTerminalBackend(): FakeTerminalBackend {
   const sessions = new Map<string, TerminalSessionInfo>();
   const createCalls: CreateTerminalInput[] = [];
@@ -66,6 +80,104 @@ function createFakeTerminalBackend(): FakeTerminalBackend {
   const clearCalls: string[] = [];
   let seq = 1;
 
+  const defaultCreateTerminal = async (
+    input: CreateTerminalInput,
+  ): Promise<TerminalSessionInfo> => {
+    createCalls.push(input);
+    if (backend.failNextCreateWith) {
+      const err = backend.failNextCreateWith;
+      backend.failNextCreateWith = null;
+      throw err;
+    }
+    const wsCount = [...sessions.values()].filter(
+      (s) => s.workspaceId === input.workspaceId,
+    ).length;
+    if (wsCount >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
+      throw new CommandFailure({
+        code: "terminal_execution_root_limit_reached",
+        message: "当前执行根目录活跃终端数量已达上限",
+      });
+    }
+    const activeGlobal = [...sessions.values()].filter(
+      (s) => s.status === "running" || s.status === "starting",
+    ).length;
+    if (activeGlobal >= MAX_ACTIVE_TERMINALS_GLOBAL) {
+      throw new CommandFailure({
+        code: "terminal_global_limit_reached",
+        message: "全局活跃终端数量已达上限",
+      });
+    }
+    const id = `term-${seq++}`;
+    const now = Date.now();
+    const session: TerminalSessionInfo = {
+      terminalId: id,
+      workspaceId: input.workspaceId,
+      worktreePath: input.worktreePath ?? null,
+      executionRootKey: input.worktreePath ?? "",
+      cwd: `/workspaces/${input.workspaceId}`,
+      shell: input.shell ?? "pwsh.exe",
+      label: input.label ?? input.workspaceId,
+      status: "running",
+      pid: 2000 + seq,
+      exitCode: null,
+      exitSignal: null,
+      cols: input.cols ?? 80,
+      rows: input.rows ?? 24,
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    sessions.set(id, session);
+    return { ...session };
+  };
+
+  const baseHandlers = {
+    createTerminal: defaultCreateTerminal,
+    async listTerminals(workspaceId?: string | null) {
+      return [...sessions.values()]
+        .filter((s) => !workspaceId || s.workspaceId === workspaceId)
+        .map((s) => ({ ...s }));
+    },
+    async stopTerminal(terminalId: string) {
+      stopCalls.push(terminalId);
+      const existing = sessions.get(terminalId);
+      if (!existing) throw new Error("终端会话不存在");
+      const updated: TerminalSessionInfo = {
+        ...existing,
+        status: "exited",
+        pid: null,
+        exitCode: 0,
+        exitSignal: null,
+        updatedAt: Date.now(),
+      };
+      sessions.set(terminalId, updated);
+      return { ...updated };
+    },
+    async restartTerminal(terminalId: string) {
+      restartCalls.push(terminalId);
+      const existing = sessions.get(terminalId);
+      if (!existing) throw new Error("终端会话不存在");
+      const updated: TerminalSessionInfo = {
+        ...existing,
+        status: "running",
+        pid: 3000 + seq++,
+        exitCode: null,
+        exitSignal: null,
+        error: null,
+        updatedAt: Date.now(),
+      };
+      sessions.set(terminalId, updated);
+      return { ...updated };
+    },
+    async clearTerminal(terminalId: string) {
+      clearCalls.push(terminalId);
+    },
+    async closeTerminal(terminalId: string) {
+      closeCalls.push(terminalId);
+      sessions.delete(terminalId);
+    },
+  };
+
   const backend: FakeTerminalBackend = {
     sessions,
     createCalls,
@@ -74,104 +186,22 @@ function createFakeTerminalBackend(): FakeTerminalBackend {
     restartCalls,
     clearCalls,
     failNextCreateWith: null,
-    transport: {
-      async createTerminal(input) {
-        createCalls.push(input);
-        if (backend.failNextCreateWith) {
-          const err = backend.failNextCreateWith;
-          backend.failNextCreateWith = null;
-          throw err;
-        }
-        const wsCount = [...sessions.values()].filter(
-          (s) => s.workspaceId === input.workspaceId,
-        ).length;
-        if (wsCount >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
-          throw new CommandFailure({
-            code: "terminal_execution_root_limit_reached",
-            message: "当前执行根目录活跃终端数量已达上限",
-          });
-        }
-        const activeGlobal = [...sessions.values()].filter(
-          (s) => s.status === "running" || s.status === "starting",
-        ).length;
-        if (activeGlobal >= MAX_ACTIVE_TERMINALS_GLOBAL) {
-          throw new CommandFailure({
-            code: "terminal_global_limit_reached",
-            message: "全局活跃终端数量已达上限",
-          });
-        }
-        const id = `term-${seq++}`;
-        const now = Date.now();
-        const session: TerminalSessionInfo = {
-          terminalId: id,
-          workspaceId: input.workspaceId,
-          worktreePath: input.worktreePath ?? null,
-          executionRootKey: input.worktreePath ?? "",
-          cwd: `/workspaces/${input.workspaceId}`,
-          shell: input.shell ?? "pwsh.exe",
-          label: input.label ?? input.workspaceId,
-          status: "running",
-          pid: 2000 + seq,
-          exitCode: null,
-          exitSignal: null,
-          cols: input.cols ?? 80,
-          rows: input.rows ?? 24,
-          error: null,
-          createdAt: now,
-          updatedAt: now,
-        };
-        sessions.set(id, session);
-        return { ...session };
-      },
-      async listTerminals(workspaceId) {
-        return [...sessions.values()]
-          .filter((s) => !workspaceId || s.workspaceId === workspaceId)
-          .map((s) => ({ ...s }));
-      },
-      async stopTerminal(terminalId) {
-        stopCalls.push(terminalId);
-        const existing = sessions.get(terminalId);
-        if (!existing) throw new Error("终端会话不存在");
-        const updated: TerminalSessionInfo = {
-          ...existing,
-          status: "exited",
-          pid: null,
-          exitCode: 0,
-          exitSignal: null,
-          updatedAt: Date.now(),
-        };
-        sessions.set(terminalId, updated);
-        return { ...updated };
-      },
-      async restartTerminal(terminalId) {
-        restartCalls.push(terminalId);
-        const existing = sessions.get(terminalId);
-        if (!existing) throw new Error("终端会话不存在");
-        const updated: TerminalSessionInfo = {
-          ...existing,
-          status: "running",
-          pid: 3000 + seq++,
-          exitCode: null,
-          exitSignal: null,
-          error: null,
-          updatedAt: Date.now(),
-        };
-        sessions.set(terminalId, updated);
-        return { ...updated };
-      },
-      async clearTerminal(terminalId) {
-        clearCalls.push(terminalId);
-      },
-      async closeTerminal(terminalId) {
-        closeCalls.push(terminalId);
-        sessions.delete(terminalId);
-      },
+    defaultCreateTerminal,
+    install(overrides) {
+      installTestTransports({
+        agent: {
+          ...baseHandlers,
+          ...overrides,
+        },
+      });
     },
   };
+  backend.install();
   return backend;
 }
 
 afterEach(() => {
+  resetTestTransports();
   if (typeof window !== "undefined" && window.localStorage) {
     window.localStorage.clear();
   }
@@ -180,7 +210,7 @@ afterEach(() => {
 describe("terminalStore lifecycle & workspace isolation", () => {
   test("never auto-opens or auto-spawns on cold launch, and does not spawn when no workspace is selected", async () => {
     const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    const store = createTerminalStore();
 
     // Cold launch defaults: closed, zero PTYs created.
     expect(store.getState().drawerOpen).toBe(false);
@@ -199,7 +229,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
 
   test("lazily creates the first tab on open, keeps PTYs alive on collapse and workspace switch, and collapses on closing last tab", async () => {
     const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    const store = createTerminalStore();
     const rootA = mainRootRef("ws-a", "Pamu");
     const rootB = mainRootRef("ws-b", "Docs");
 
@@ -276,8 +306,8 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     ).toBe("pwsh");
     expect(formatShellDisplayName("/bin/zsh")).toBe("zsh");
 
-    const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    createFakeTerminalBackend();
+    const store = createTerminalStore();
     const root = mainRootRef("ws-num", "Pamu");
 
     const t1 = await store.getState().createTab(root);
@@ -323,7 +353,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
 
   test("surfaces inline workspace-limit and global-limit notices without closing existing tabs", async () => {
     const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    const store = createTerminalStore();
     const root1 = mainRootRef("ws-1", "Alpha");
     const root2 = mainRootRef("ws-2", "Beta");
     const root3 = mainRootRef("ws-3", "Gamma");
@@ -367,7 +397,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
 
   test("retains actionable creationError on initial start failure and clears it on retry", async () => {
     const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    const store = createTerminalStore();
     const root = mainRootRef("ws-err", "MovedRepo");
 
     backend.failNextCreateWith = new Error("工作区目录不存在或已移动");
@@ -391,8 +421,8 @@ describe("terminalStore lifecycle & workspace isolation", () => {
   });
 
   test("clamps drawer height preference cleanly", () => {
-    const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    createFakeTerminalBackend();
+    const store = createTerminalStore();
 
     expect(store.getState().drawerSize).toBe(DEFAULT_TERMINAL_DRAWER_SIZE);
     store.getState().setDrawerSize(5);
@@ -406,7 +436,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
 
   test("classifies >64 KiB write rejection, preserves retryable create error with existing tabs, and matches terminal_not_found on closeTab", async () => {
     const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    const store = createTerminalStore();
     const root = mainRootRef("ws-codes", "Codes");
 
     const first = await store.getState().createTab(root);
@@ -439,12 +469,12 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     // closeTab removes locally when host responds with `terminal_not_found`,
     // and keeps the tab with an inline notice for non-not-found host failures.
     if (!first) throw new Error("Expected first tab");
-    const flakyStore = createTerminalStore({
-      ...backend.transport,
+    backend.install({
       async closeTerminal() {
         throw new Error("permission denied");
       },
     });
+    const flakyStore = createTerminalStore();
     await flakyStore.getState().syncTerminalsForRoot(root);
     await flakyStore.getState().closeTab(root.rootKey, first.terminalId);
     expect(
@@ -456,8 +486,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
         .notice?.kind,
     ).toBe("error");
 
-    const goneStore = createTerminalStore({
-      ...backend.transport,
+    backend.install({
       async closeTerminal() {
         throw new CommandFailure({
           code: "terminal_not_found",
@@ -465,6 +494,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
         });
       },
     });
+    const goneStore = createTerminalStore();
     await goneStore.getState().syncTerminalsForRoot(root);
     await goneStore.getState().closeTab(root.rootKey, first.terminalId);
     expect(
@@ -476,13 +506,13 @@ describe("terminalStore lifecycle & workspace isolation", () => {
   test("dispatchPendingTerminalCommand opens drawer before createTab, preserves custom label, and handles write errors", async () => {
     const backend = createFakeTerminalBackend();
     const events: string[] = [];
-    const store = createTerminalStore({
-      ...backend.transport,
+    const store = createTerminalStore();
+    backend.install({
       async createTerminal(input) {
         events.push(
           `create:${input.label}:drawer=${store.getState().drawerOpen}`,
         );
-        return backend.transport.createTerminal(input);
+        return backend.defaultCreateTerminal(input);
       },
     });
     const root = mainRootRef("ws-cmd", "Pamu");
@@ -521,7 +551,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
 
   test("tracks commandTargetRoot across Settings/Onboarding command handoff and restores worktree bucket on Home", async () => {
     const backend = createFakeTerminalBackend();
-    const store = createTerminalStore(backend.transport);
+    const store = createTerminalStore();
     const ws1: Workspace = {
       id: "ws-1",
       path: "/repo/pamu",
@@ -549,7 +579,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
           instanceId: "claude",
           executablePath: null,
           serverUrl: null,
-          driverConfig: null,
+          providerConfig: null,
         },
         instanceId: "claude",
         instanceDisplayName: null,
@@ -561,7 +591,6 @@ describe("terminalStore lifecycle & workspace isolation", () => {
         forkedFromThreadId: null,
         forkedFromTurnId: null,
         forkedFromTurnOrdinal: null,
-        importedFromNative: false,
         importSourceProvider: null,
         importHistoryTruncated: false,
         importedAt: null,
@@ -637,6 +666,62 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     expect(store.getState().commandTargetRoot).toBeNull();
     store.getState().setCommandTargetRoot(mainRoot);
     store.getState().pruneWorkspaceRoots(mainRoot.workspaceId);
+    expect(store.getState().commandTargetRoot).toBeNull();
+  });
+
+  test("guards against late listTerminals overwrites, mid-sync drawer close orphan spawns, and toggleDrawerForRoot override leaks", async () => {
+    const backend = createFakeTerminalBackend();
+    const store = createTerminalStore();
+    const root = mainRootRef("ws-race", "RaceRepo");
+
+    // 1. A slow listTerminals response resolving after createTab must NOT wipe the newly created tab.
+    let releaseSlowList!: (sessions: TerminalSessionInfo[]) => void;
+    backend.install({
+      listTerminals: () =>
+        new Promise<TerminalSessionInfo[]>((resolve) => {
+          releaseSlowList = resolve;
+        }),
+    });
+
+    const syncPromise = store.getState().syncTerminalsForRoot(root);
+    const created = await store.getState().createTab(root, { label: "Fresh" });
+    expect(created).not.toBeNull();
+    releaseSlowList([]);
+    await syncPromise;
+
+    const afterRace = getExecutionRootTerminalState(
+      store.getState().byRoot,
+      root.rootKey,
+    );
+    expect(afterRace.tabs).toHaveLength(1);
+    expect(afterRace.tabs[0]?.terminalId).toBe(created?.terminalId ?? "");
+
+    // 2. Closing the drawer while openDrawerForRoot awaits listTerminals must NOT spawn an orphan PTY.
+    const root2 = mainRootRef("ws-abort", "AbortRepo");
+    let releaseAbortList!: (sessions: TerminalSessionInfo[]) => void;
+    backend.install({
+      listTerminals: () =>
+        new Promise<TerminalSessionInfo[]>((resolve) => {
+          releaseAbortList = resolve;
+        }),
+    });
+
+    const createsBeforeAbort = backend.createCalls.length;
+    const openPromise = store.getState().openDrawerForRoot(root2);
+    expect(store.getState().drawerOpen).toBe(true);
+    store.getState().setDrawerOpen(false);
+    releaseAbortList([]);
+    await openPromise;
+
+    expect(store.getState().drawerOpen).toBe(false);
+    expect(backend.createCalls.length).toBe(createsBeforeAbort);
+
+    // 3. Closing via toggleDrawerForRoot clears commandTargetRoot just like setDrawerOpen(false).
+    backend.install();
+    store.getState().setDrawerOpen(true);
+    store.getState().setCommandTargetRoot(root);
+    await store.getState().toggleDrawerForRoot(root);
+    expect(store.getState().drawerOpen).toBe(false);
     expect(store.getState().commandTargetRoot).toBeNull();
   });
 });

@@ -31,13 +31,11 @@ impl Store {
              WHERE workspace_id = ?
              ORDER BY extension_kind ASC, item_key ASC",
         )?;
-        let rows = stmt
-            .query_map([workspace_id], read_trust_record)
-            .map_err(|_| RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt))?;
+        let rows = stmt.query_map([workspace_id], read_trust_record)?;
         let mut records = Vec::new();
         for row in rows {
             let record = row
-                .map_err(|_| RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt))?
+                .map_err(map_trust_row_error)?
                 .ok_or(RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt))?;
             records.push(record);
         }
@@ -179,13 +177,11 @@ impl Store {
              WHERE workspace_id = ?
              ORDER BY extension_kind ASC, item_key ASC",
         )?;
-        let rows = stmt
-            .query_map([workspace_id], read_override_record)
-            .map_err(|_| RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt))?;
+        let rows = stmt.query_map([workspace_id], read_override_record)?;
         let mut records = Vec::new();
         for row in rows {
             let record = row
-                .map_err(|_| RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt))?
+                .map_err(map_trust_row_error)?
                 .ok_or(RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt))?;
             records.push(record);
         }
@@ -224,6 +220,16 @@ impl Store {
             enabled,
             updated_at: now_ms,
         })
+    }
+}
+
+/// Classifies row decoding mismatches as `TrustStoreCorrupt` while preserving transient SQLite errors.
+fn map_trust_row_error(err: rusqlite::Error) -> RuntimeError {
+    match err {
+        rusqlite::Error::FromSqlConversionFailure(..) | rusqlite::Error::InvalidColumnType(..) => {
+            RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt)
+        }
+        other => RuntimeError::from(other),
     }
 }
 

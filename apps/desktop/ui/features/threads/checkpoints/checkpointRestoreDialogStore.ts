@@ -6,16 +6,13 @@
  */
 import type {
   CheckpointDiffMode,
-  CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
   CheckpointRestoreScope,
-  PreviewCheckpointRestoreRequest,
-  RestoreCheckpointRequest,
   RestoreCheckpointResult,
   TurnCheckpointSummary,
 } from "@pamu/contracts";
-import { useSyncExternalStore } from "react";
+import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
   getCheckpointDiff,
@@ -23,7 +20,7 @@ import {
   restoreCheckpoint,
 } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
-import { useDialogStore, useWorkbenchSyncStore } from "@/state";
+import { useWorkbenchSyncStore } from "@/state";
 import {
   canSubmitCheckpointRestore,
   createDefaultRestoreSelection,
@@ -48,22 +45,6 @@ export interface OpenCheckpointRestoreDialogInput {
   checkpoint: TurnCheckpointSummary;
   executionRoot: string;
   scope?: CheckpointRestoreScope;
-}
-
-export interface CheckpointRestoreDialogDeps {
-  previewCheckpointRestore?: (
-    request: PreviewCheckpointRestoreRequest,
-  ) => Promise<CheckpointRestorePreview>;
-  restoreCheckpoint?: (
-    request: RestoreCheckpointRequest,
-  ) => Promise<RestoreCheckpointResult>;
-  getCheckpointDiff?: (
-    request: CheckpointDiffRequest,
-  ) => Promise<CheckpointDiffResult>;
-  syncWorkbench?: (params: {
-    executionRoot: string;
-    affectedPaths: readonly string[];
-  }) => Promise<void>;
 }
 
 export interface CheckpointRestoreDialogDataState {
@@ -165,17 +146,6 @@ function collectAffectedRestorePaths(
 }
 
 interface RestoreDialogRuntime {
-  fetchPreview: (
-    request: PreviewCheckpointRestoreRequest,
-  ) => Promise<CheckpointRestorePreview>;
-  runRestore: (
-    request: RestoreCheckpointRequest,
-  ) => Promise<RestoreCheckpointResult>;
-  fetchDiff: (request: CheckpointDiffRequest) => Promise<CheckpointDiffResult>;
-  syncWorkbench: (params: {
-    executionRoot: string;
-    affectedPaths: readonly string[];
-  }) => Promise<void> | void;
   set: (
     partial:
       | Partial<CheckpointRestoreDialogState>
@@ -184,6 +154,7 @@ interface RestoreDialogRuntime {
         ) => Partial<CheckpointRestoreDialogState>),
   ) => void;
   get: () => CheckpointRestoreDialogState;
+  sessionGen: number;
   previewGen: number;
   diffGen: number;
 }
@@ -229,7 +200,7 @@ async function runLoadInlineDiff(
   rt.set({ inlineDiffLoading: true, inlineDiffError: null });
 
   try {
-    const result = await rt.fetchDiff({
+    const result = await getCheckpointDiff({
       threadId: request.threadId,
       turnId: request.turnId,
       mode,
@@ -275,7 +246,7 @@ async function runLoadPreview(
   rt.set({ previewLoading: true, previewError: null });
 
   try {
-    const preview = await rt.fetchPreview({
+    const preview = await previewCheckpointRestore({
       threadId: request.threadId,
       turnId: request.turnId,
       scope,
@@ -347,6 +318,7 @@ async function runSubmitRestore(
     state.selectedPaths,
   );
 
+  const expectedSessionGen = rt.sessionGen;
   rt.set({
     submitting: true,
     submitError: null,
@@ -357,7 +329,7 @@ async function runSubmitRestore(
   });
 
   try {
-    const result = await rt.runRestore({
+    const result = await restoreCheckpoint({
       threadId: request.threadId,
       turnId: request.turnId,
       scope: request.scope,
@@ -370,10 +342,13 @@ async function runSubmitRestore(
       state.selectedPaths,
       result.restoredPaths,
     );
-    await rt.syncWorkbench({
+    useWorkbenchSyncStore.getState().notifyCheckpointMutation({
       executionRoot: request.executionRoot,
       affectedPaths,
     });
+    if (rt.sessionGen !== expectedSessionGen) {
+      return null;
+    }
     rt.set({
       submitting: false,
       restoreInProgress: false,
@@ -383,6 +358,9 @@ async function runSubmitRestore(
     rt.get().closeDialog();
     return result;
   } catch (error) {
+    if (rt.sessionGen !== expectedSessionGen) {
+      return null;
+    }
     const parsed = parseCheckpointError(error);
     rt.set({
       submitting: false,
@@ -496,22 +474,13 @@ function createRestoreSelectionAndDiffActions(rt: RestoreDialogRuntime) {
   };
 }
 
-// Creates an isolated checkpoint restore dialog store with optional injectable transport seams.
-export function createCheckpointRestoreDialogStore(
-  deps: CheckpointRestoreDialogDeps = {},
-) {
+// Creates an isolated checkpoint restore dialog store backed by the shared desktop transport facade.
+export function createCheckpointRestoreDialogStore() {
   return createStore<CheckpointRestoreDialogState>((set, get) => {
     const rt: RestoreDialogRuntime = {
-      fetchPreview: deps.previewCheckpointRestore ?? previewCheckpointRestore,
-      runRestore: deps.restoreCheckpoint ?? restoreCheckpoint,
-      fetchDiff: deps.getCheckpointDiff ?? getCheckpointDiff,
-      syncWorkbench:
-        deps.syncWorkbench ??
-        ((params) => {
-          useWorkbenchSyncStore.getState().notifyCheckpointMutation(params);
-        }),
       set,
       get,
+      sessionGen: 0,
       previewGen: 0,
       diffGen: 0,
     };
@@ -519,6 +488,7 @@ export function createCheckpointRestoreDialogStore(
     return {
       ...INITIAL_STATE,
       openDialog: (input) => {
+        rt.sessionGen += 1;
         rt.previewGen += 1;
         rt.diffGen += 1;
         set({
@@ -530,10 +500,14 @@ export function createCheckpointRestoreDialogStore(
             executionRoot: input.executionRoot,
             scope: input.scope ?? "turn",
           },
+          restoreInProgress: false,
+          activeRestoreThreadId: null,
+          activeRestoreTurnId: null,
           ...INITIAL_DIALOG_SESSION_STATE,
         });
       },
       closeDialog: () => {
+        rt.sessionGen += 1;
         rt.previewGen += 1;
         rt.diffGen += 1;
         set({ open: false, request: null, ...INITIAL_DIALOG_SESSION_STATE });
@@ -552,6 +526,7 @@ export function createCheckpointRestoreDialogStore(
       ...createRestoreSelectionAndDiffActions(rt),
       submitRestore: () => runSubmitRestore(rt),
       reset: () => {
+        rt.sessionGen += 1;
         rt.previewGen += 1;
         rt.diffGen += 1;
         set({ ...INITIAL_STATE });
@@ -564,22 +539,16 @@ export function createCheckpointRestoreDialogStore(
 export const checkpointRestoreDialogStore =
   createCheckpointRestoreDialogStore();
 
-checkpointRestoreDialogStore.subscribe((state) => {
-  useDialogStore
-    .getState()
-    .setModalScope("checkpoint-restore-dialog", state.open);
-});
+const checkpointRestoreDialogStoreLiveView = {
+  ...checkpointRestoreDialogStore,
+  getInitialState: checkpointRestoreDialogStore.getState,
+};
 
 // React selector hook bound to the shared singleton `checkpointRestoreDialogStore`.
 export function useCheckpointRestoreDialogStore<T>(
   selector: (state: CheckpointRestoreDialogState) => T,
 ): T {
-  const getSnapshot = () => selector(checkpointRestoreDialogStore.getState());
-  return useSyncExternalStore(
-    checkpointRestoreDialogStore.subscribe,
-    getSnapshot,
-    getSnapshot,
-  );
+  return useStore(checkpointRestoreDialogStoreLiveView, selector);
 }
 
 // Opens the host-mounted checkpoint restore dialog for one turn checkpoint.

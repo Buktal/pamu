@@ -11,7 +11,7 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import { useCallback, useMemo, useState } from "react";
-import { useSettingsStore, useThreadNavigationStore } from "@/state";
+import { useNavigationStore, useSettingsStore } from "@/state";
 import {
   evaluateTurnForkAvailability,
   type ForkAvailability,
@@ -93,7 +93,7 @@ export function useThreadForkContext({
 
   const onJumpToParentThread = useCallback(
     (sourceThreadId: string, sourceTurnId: string | null) => {
-      useThreadNavigationStore.getState().openThreadAtTurn({
+      useNavigationStore.getState().openThreadAtTurn({
         threadId: sourceThreadId,
         workspaceId: thread.workspaceId,
         turnId: sourceTurnId,

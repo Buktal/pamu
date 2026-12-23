@@ -38,10 +38,10 @@ describe("shortcuts", () => {
   test("matches Ctrl shortcuts on Windows/Linux and Cmd shortcuts on macOS", () => {
     expect(
       matchAppShortcut(keyEvent({ key: "n", ctrlKey: true }), "windows"),
-    ).toBe("new-task");
+    ).toBe("new-thread");
     expect(
       matchAppShortcut(keyEvent({ key: "n", metaKey: true }), "macos"),
-    ).toBe("new-task");
+    ).toBe("new-thread");
     expect(
       matchAppShortcut(keyEvent({ key: "k", ctrlKey: true }), "windows"),
     ).toBe("search-threads");
@@ -213,11 +213,10 @@ describe("shortcuts", () => {
   });
 
   test("formats platform-specific shortcut labels", () => {
-    expect(formatShortcutKeys(getShortcutSpec("new-task"), "windows")).toEqual([
-      "Ctrl",
-      "N",
-    ]);
-    expect(formatShortcutKeys(getShortcutSpec("new-task"), "macos")).toEqual([
+    expect(
+      formatShortcutKeys(getShortcutSpec("new-thread"), "windows"),
+    ).toEqual(["Ctrl", "N"]);
+    expect(formatShortcutKeys(getShortcutSpec("new-thread"), "macos")).toEqual([
       "⌘",
       "N",
     ]);
@@ -390,7 +389,7 @@ describe("shortcuts", () => {
     const calls: string[] = [];
 
     registry.register(
-      "new-task",
+      "new-thread",
       () => {
         calls.push("default-global");
       },

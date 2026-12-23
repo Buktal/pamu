@@ -11,12 +11,13 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
     sync::{broadcast, mpsc},
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
@@ -44,44 +45,20 @@ use super::{
 /// Maximum non-recursive atomic bucket allocation collision retries before failing.
 const MAX_BUCKET_ATTEMPTS: usize = 64;
 
+/// Bounded pipe-to-aggregator channel capacity enforcing backpressure on noisy `git worktree add` output.
+const WORKTREE_OUTPUT_CHANNEL_CAPACITY: usize = 64;
+
+/// Coalescing interval for streaming creation progress broadcasts so bursts do not clone the 32 KiB tail per chunk.
+const WORKTREE_OUTPUT_BROADCAST_INTERVAL: Duration = Duration::from_millis(50);
+
 /// Spotlight exclusion marker written in the managed worktrees root on macOS (ADR 0011).
 #[cfg(target_os = "macos")]
 const SPOTLIGHT_MARKER_FILE: &str = ".metadata_never_index";
 
-/// Cancellation signal shared between `ActiveCreationRegistry` and a running `git worktree add` task.
-#[derive(Clone)]
-pub(crate) struct CreationCancelHandle {
-    token: tokio_util::sync::CancellationToken,
-}
-
-impl CreationCancelHandle {
-    /// Creates an unarmed cancellation handle.
-    fn new() -> Self {
-        Self {
-            token: tokio_util::sync::CancellationToken::new(),
-        }
-    }
-
-    /// Signals cancellation and wakes any awaiting task immediately.
-    pub(crate) fn cancel(&self) {
-        self.token.cancel();
-    }
-
-    /// Returns whether cancellation has already been requested.
-    pub(crate) fn is_cancelled(&self) -> bool {
-        self.token.is_cancelled()
-    }
-
-    /// Waits asynchronously until `cancel()` is invoked without losing early signals.
-    pub(crate) async fn cancelled(&self) {
-        self.token.cancelled().await;
-    }
-}
-
 /// Internal entry stored inside `ActiveCreationRegistry`.
 struct CreationEntry {
     record: WorktreeCreationRecord,
-    cancel: Option<CreationCancelHandle>,
+    cancel: Option<CancellationToken>,
 }
 
 /// Thread-safe in-memory registry tracking active and recently settled managed worktree creations.
@@ -99,16 +76,16 @@ impl ActiveCreationRegistry {
         }
     }
 
-    /// Registers a new active `Creating` operation, broadcasts its initial event, and returns its cancel handle.
+    /// Registers a new active `Creating` operation, broadcasts its initial event, and returns its cancel token.
     pub(crate) fn start(
         &self,
         operation_id: Uuid,
         workspace_id: Uuid,
         start_ref: Option<String>,
         branch_name: Option<String>,
-    ) -> CreationCancelHandle {
+    ) -> CancellationToken {
         let now_ms = now_epoch_millis();
-        let cancel = CreationCancelHandle::new();
+        let cancel = CancellationToken::new();
         let record = WorktreeCreationRecord {
             operation_id,
             workspace_id,
@@ -264,7 +241,7 @@ impl ActiveCreationRegistry {
 
     /// Signals cancellation to every currently active creation operation (invoked during shutdown).
     pub(crate) fn cancel_all(&self) {
-        let handles: Vec<CreationCancelHandle> = {
+        let tokens: Vec<CancellationToken> = {
             let guard = self.entries.lock().expect("lock poisoned");
             guard
                 .values()
@@ -272,8 +249,8 @@ impl ActiveCreationRegistry {
                 .filter_map(|entry| entry.cancel.clone())
                 .collect()
         };
-        for handle in handles {
-            handle.cancel();
+        for token in tokens {
+            token.cancel();
         }
     }
 
@@ -377,7 +354,7 @@ pub(crate) struct WorktreeAddSpec<'a> {
     pub worktree_path: &'a Path,
     pub start_commit: &'a str,
     pub timeout: Duration,
-    pub cancel: &'a CreationCancelHandle,
+    pub cancel: &'a CancellationToken,
     pub registry: &'a Arc<ActiveCreationRegistry>,
 }
 
@@ -435,7 +412,7 @@ pub(crate) async fn run_cancellable_worktree_add(
     let mut child = ManagedChild::spawn(command)
         .map_err(|detail| RuntimeError::Git(GitError::CommandFailed(detail)))?;
 
-    let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel::<String>();
+    let (chunk_tx, chunk_rx) = mpsc::channel::<String>(WORKTREE_OUTPUT_CHANNEL_CAPACITY);
     let stdout_task = child
         .take_stdout()
         .map(|pipe| tokio::spawn(drain_pipe_to_channel(pipe, chunk_tx.clone())));
@@ -446,14 +423,11 @@ pub(crate) async fn run_cancellable_worktree_add(
 
     let registry_for_stream = Arc::clone(spec.registry);
     let operation_id = spec.operation_id;
-    let stream_task = tokio::spawn(async move {
-        let mut collected = String::new();
-        while let Some(chunk) = chunk_rx.recv().await {
-            append_capped_utf8_tail(&mut collected, &chunk, WORKTREE_CREATION_OUTPUT_MAX_BYTES);
-            registry_for_stream.append_output(operation_id, &chunk);
-        }
-        collected
-    });
+    let stream_task = tokio::spawn(coalesce_creation_output_stream(
+        chunk_rx,
+        registry_for_stream,
+        operation_id,
+    ));
 
     let deadline = tokio::time::sleep(spec.timeout);
     tokio::pin!(deadline);
@@ -528,22 +502,61 @@ pub(crate) fn rollback_failed_creation(
 }
 
 /// Reads chunks from an async child stdout/stderr pipe and forwards lossily decoded UTF-8 strings.
-async fn drain_pipe_to_channel<R: AsyncRead + Unpin>(
-    mut pipe: R,
-    tx: mpsc::UnboundedSender<String>,
-) {
+async fn drain_pipe_to_channel<R: AsyncRead + Unpin>(mut pipe: R, tx: mpsc::Sender<String>) {
     let mut buf = [0u8; 4096];
     loop {
         match pipe.read(&mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                if tx.send(text).is_err() {
+                if tx.send(text).await.is_err() {
                     break;
                 }
             }
         }
     }
+}
+
+/// Coalesces bounded streaming output chunks before publishing progress updates to `ActiveCreationRegistry`.
+async fn coalesce_creation_output_stream(
+    mut chunk_rx: mpsc::Receiver<String>,
+    registry: Arc<ActiveCreationRegistry>,
+    operation_id: Uuid,
+) -> String {
+    let mut collected = String::new();
+    let mut pending = String::new();
+    let flush_sleep = tokio::time::sleep(WORKTREE_OUTPUT_BROADCAST_INTERVAL);
+    tokio::pin!(flush_sleep);
+    let mut flush_armed = false;
+
+    loop {
+        tokio::select! {
+            maybe_chunk = chunk_rx.recv() => {
+                match maybe_chunk {
+                    Some(chunk) => {
+                        append_capped_utf8_tail(&mut collected, &chunk, WORKTREE_CREATION_OUTPUT_MAX_BYTES);
+                        append_capped_utf8_tail(&mut pending, &chunk, WORKTREE_CREATION_OUTPUT_MAX_BYTES);
+                        if !flush_armed {
+                            flush_sleep.as_mut().reset(tokio::time::Instant::now() + WORKTREE_OUTPUT_BROADCAST_INTERVAL);
+                            flush_armed = true;
+                        }
+                    }
+                    None => break,
+                }
+            }
+            () = &mut flush_sleep, if flush_armed => {
+                if !pending.is_empty() {
+                    registry.append_output(operation_id, &pending);
+                    pending.clear();
+                }
+                flush_armed = false;
+            }
+        }
+    }
+    if !pending.is_empty() {
+        registry.append_output(operation_id, &pending);
+    }
+    collected
 }
 
 /// Waits for stdout/stderr drain tasks and the aggregator task to flush cleanly.
@@ -567,10 +580,7 @@ pub(crate) fn append_capped_utf8_tail(buffer: &mut String, chunk: &str, max_byte
     if buffer.len() <= max_bytes {
         return;
     }
-    let mut start = buffer.len() - max_bytes;
-    while start < buffer.len() && !buffer.is_char_boundary(start) {
-        start += 1;
-    }
+    let start = buffer.ceil_char_boundary(buffer.len() - max_bytes);
     buffer.drain(..start);
 }
 

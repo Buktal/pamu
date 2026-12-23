@@ -17,11 +17,11 @@ use std::{
     },
 };
 
+use pamu_platform::fs_atomic::rename_with_retry;
 use uuid::Uuid;
 use zip::{CompressionMethod, DateTime, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
-    fs_atomic::rename_with_retry,
     redaction::{REDACTED_MARKER, is_sensitive_key},
     support::format_utc_compact_timestamp,
 };
@@ -480,6 +480,8 @@ fn build_static_payloads(
             .collect(),
         close_to_tray: input.settings.close_to_tray,
         ui_zoom_percent: input.settings.ui_zoom_percent,
+        ui_font_size: input.settings.ui_font_size,
+        code_font_size: input.settings.code_font_size,
         preferred_external_editor: redactor.redact_optional_text(
             input.settings.preferred_external_editor.as_deref(),
             counters,
@@ -562,7 +564,7 @@ fn redact_provider_snapshot(
 
     DiagnosticProviderSnapshot {
         id: provider.id.clone(),
-        driver: provider.driver.clone(),
+        provider_kind: provider.provider_kind.clone(),
         display_name: redactor.redact_text(&provider.display_name, counters),
         enabled: provider.enabled,
         builtin_default: provider.builtin_default,

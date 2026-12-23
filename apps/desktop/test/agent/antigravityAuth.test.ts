@@ -7,6 +7,7 @@ import {
   ANTIGRAVITY_AUTH_EVENT,
   type AntigravityAuthEvent,
 } from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
 import {
   installFakeTauriBridge,
   resetTauriBridge,
@@ -23,6 +24,10 @@ import {
   startAntigravityLogin,
   subscribeAntigravityAuthEvents,
 } from "@/agent/antigravityAuth";
+import {
+  type AntigravityLoginPhase,
+  createAntigravityAuthRunner,
+} from "@/features/providers/status/useAntigravityAuth";
 
 afterEach(() => {
   resetTauriBridge();
@@ -58,19 +63,19 @@ describe("antigravityAuth facade", () => {
     expect(received).toEqual([{ type: "started", instanceId: "antigravity" }]);
     expect(fake.invokes).toEqual([
       {
-        command: "antigravity_start_login",
+        command: "shell_antigravity_start_login",
         args: { instanceId: "antigravity" },
       },
       {
-        command: "antigravity_cancel_login",
+        command: "shell_antigravity_cancel_login",
         args: { instanceId: "antigravity" },
       },
       {
-        command: "antigravity_logout",
+        command: "shell_antigravity_logout",
         args: { instanceId: "antigravity" },
       },
       {
-        command: "antigravity_refresh_models",
+        command: "shell_antigravity_refresh_models",
         args: { instanceId: "antigravity", workspacePath: "/repo/demo" },
       },
     ]);
@@ -139,5 +144,103 @@ describe("antigravityAuth facade", () => {
     unlisten();
     authEvents.emit({ type: "cancelled", instanceId: "antigravity" });
     expect(received).toHaveLength(1);
+  });
+
+  test("discards stale async login, logout, and model refresh results after switching instanceId", async () => {
+    let resolveStart!: (res: { instanceId: string; started: boolean }) => void;
+    let rejectLogout!: (err: Error) => void;
+    let resolveRefresh!: (res: {
+      models: [];
+      slashCommands: [];
+      fetchedAt: number;
+      stale: boolean;
+      error: string | null;
+    }) => void;
+
+    installTestTransports({
+      shell: {
+        startAntigravityLogin: () =>
+          new Promise((resolve) => {
+            resolveStart = resolve;
+          }),
+        logoutAntigravity: () =>
+          new Promise((_resolve, reject) => {
+            rejectLogout = reject;
+          }),
+        refreshAntigravityModels: () =>
+          new Promise((resolve) => {
+            resolveRefresh = resolve;
+          }),
+      },
+    });
+
+    let activeInstanceId = "ag-a";
+    let phase: AntigravityLoginPhase = "idle";
+    let error: string | null = null;
+    let isLoggingOut = false;
+    let isRefreshingModels = false;
+    let refreshedModelCount: number | null = null;
+    const authChangedIds: string[] = [];
+    const queryClient = new QueryClient();
+
+    const runnerA = createAntigravityAuthRunner({
+      enabled: true,
+      instanceId: "ag-a",
+      workspacePath: "/repo/a",
+      queryClient,
+      onAuthChangedRef: {
+        current: (id) => authChangedIds.push(id),
+      },
+      isCurrentInstance: (targetId) => activeInstanceId === targetId,
+      isLoggingOut: false,
+      isRefreshingModels: false,
+      setPhase: (next) => {
+        phase = next;
+      },
+      setAuthUrl: () => {},
+      setHint: () => {},
+      setError: (next) => {
+        error = next;
+      },
+      setIsLoggingOut: (next) => {
+        isLoggingOut = next;
+      },
+      setIsRefreshingModels: (next) => {
+        isRefreshingModels = next;
+      },
+      setRefreshedModelCount: (next) => {
+        refreshedModelCount = next;
+      },
+    });
+
+    const pStart = runnerA.startLogin();
+    const pLogout = runnerA.logout();
+    const pRefresh = runnerA.refreshModels();
+
+    // Switch active instance to ag-b and simulate effect reset before ag-a's IPC settles.
+    activeInstanceId = "ag-b";
+    phase = "idle";
+    error = null;
+    isLoggingOut = false;
+    isRefreshingModels = false;
+    refreshedModelCount = null;
+
+    resolveStart({ instanceId: "ag-a", started: false });
+    rejectLogout(new Error("ag-a logout failed"));
+    resolveRefresh({
+      models: [],
+      slashCommands: [],
+      fetchedAt: 100,
+      stale: false,
+      error: "ag-a refresh error",
+    });
+    await Promise.all([pStart, pLogout, pRefresh]);
+
+    expect(phase).toBe("idle");
+    expect(error).toBeNull();
+    expect(isLoggingOut).toBe(false);
+    expect(isRefreshingModels).toBe(false);
+    expect(refreshedModelCount).toBeNull();
+    expect(authChangedIds).toEqual([]);
   });
 });

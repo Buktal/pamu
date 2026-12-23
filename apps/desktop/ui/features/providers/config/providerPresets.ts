@@ -3,9 +3,9 @@
  * onto encrypted per-instance `EnvVarDraftRow` entries for Claude, Codex, OpenCode, and Pi.
  */
 
-import type { ProviderDriverKind } from "@pamu/contracts";
-import type { EnvVarDraftRow } from "./driverFieldSchema";
-import type { SecretFieldDraft } from "./SecretField";
+import type { ProviderKind } from "@pamu/contracts";
+import type { SecretFieldDraft } from "@/components/secret-field";
+import type { EnvVarDraftRow } from "./providerFieldSchema";
 
 export interface ProviderApiEndpointPreset {
   id: string;
@@ -15,15 +15,15 @@ export interface ProviderApiEndpointPreset {
   baseUrl: string;
 }
 
-export interface DriverApiCredentialBinding {
+export interface ProviderApiCredentialBinding {
   defaultApiKeyEnvName: string;
   defaultBaseUrlEnvName: string;
   baseUrlPlaceholder: string;
   presets: readonly ProviderApiEndpointPreset[];
 }
 
-export const DRIVER_API_CREDENTIAL_BINDINGS: Readonly<
-  Partial<Record<ProviderDriverKind, DriverApiCredentialBinding>>
+export const PROVIDER_API_CREDENTIAL_BINDINGS: Readonly<
+  Partial<Record<ProviderKind, ProviderApiCredentialBinding>>
 > = {
   claude: {
     defaultApiKeyEnvName: "ANTHROPIC_API_KEY",
@@ -270,15 +270,15 @@ export function upsertSecretEnvVar(
   return [...rows, nextRow];
 }
 
-// Infers the active endpoint preset for a driver from persisted/draft environment rows.
+// Infers the active endpoint preset for a provider from persisted/draft environment rows.
 export function inferProviderPresetFromEnv(
-  driver: ProviderDriverKind,
+  providerKind: ProviderKind,
   rows: readonly EnvVarDraftRow[],
 ): ProviderApiEndpointPreset | null {
-  const binding = DRIVER_API_CREDENTIAL_BINDINGS[driver];
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
   if (!binding) return null;
 
-  // Prefer an exact non-empty Base URL match first so multi-endpoint drivers (OpenCode/Pi) restore accurately.
+  // Prefer an exact non-empty Base URL match first so multi-endpoint providers (OpenCode/Pi) restore accurately.
   for (const preset of binding.presets) {
     if (preset.baseUrl.length === 0) continue;
     const currentUrl = readPlainEnvVar(rows, preset.baseUrlEnvName).trim();
@@ -322,7 +322,7 @@ export function applyProviderPresetToEnv(
   preset: ProviderApiEndpointPreset,
 ): EnvVarDraftRow[] {
   let nextRows = [...rows];
-  const ownerBinding = Object.values(DRIVER_API_CREDENTIAL_BINDINGS).find(
+  const ownerBinding = Object.values(PROVIDER_API_CREDENTIAL_BINDINGS).find(
     (binding) => binding?.presets.some((item) => item.id === preset.id),
   );
   if (ownerBinding) {

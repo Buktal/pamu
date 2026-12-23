@@ -9,7 +9,8 @@ mod tests;
 pub use config::*;
 pub use patch::{
     CreateExternalMcpServerInput, DefaultExternalMcpResolver, ExternalMcpAuthPatch,
-    ExternalMcpHeaderPatch, ExternalMcpResolveError, ExternalMcpResolver,
-    ExternalMcpTransportInput, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
-    UpdateExternalMcpServerInput, compute_external_mcp_fingerprint,
+    ExternalMcpHeaderPatch, ExternalMcpRemoteTransportInput, ExternalMcpResolveError,
+    ExternalMcpResolver, ExternalMcpTransportInput, HydratedExternalMcpRemoteTransport,
+    HydratedExternalMcpTransport, ResolvedExternalMcpServer, UpdateExternalMcpServerInput,
+    compute_external_mcp_fingerprint,
 };

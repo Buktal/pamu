@@ -7,24 +7,33 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopSettings } from "@pamu/contracts";
 import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
 import {
+  startShellLifecycleForTests,
+  stopShellLifecycleForTests,
+} from "#test/support/resetAppState";
+import { createToastCapture } from "#test/support/toastCapture";
+import {
   createCommandFailure,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { getDesktopSettings } from "@/agent/shell";
 import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-  getDesktopSettings,
-} from "@/agent/shell";
+  MAX_DISMISSED_EXTENSION_DIGESTS,
+  useExtensionUnreadStore,
+} from "@/features/extensions/mcp/extensionUnreadStore";
 import { clearThreadUiState } from "@/features/threads";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
+import {
+  appendDismissedFailureTurnId,
+  MAX_DISMISSED_FAILURE_TURNS,
+} from "@/features/threads/submission/useComposerBannerDismissals";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 import {
   appToast,
   clampSidePaneSize,
   DEFAULT_SIDE_PANE_SIZE,
   DRAFT_PERSIST_DEBOUNCE_MS,
-  getToastSnapshot,
+  MAX_PENDING_COMPOSER_INSERTS,
   MAX_SIDE_PANE_SIZE,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
@@ -37,6 +46,10 @@ import {
   useSettingsStore,
   utf8ByteLength,
 } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Resets ephemeral thread state on the singleton draftStore and navigationStore between tests.
 function resetEphemeralStores(): void {
@@ -322,8 +335,8 @@ describe("settingsStore provider execution defaults persistence and reset-to-Def
     expect(reloaded.providerInstances.codex?.lastModelId).toBeNull();
     expect(reloaded.providerInstances.codex?.lastReasoningEffort).toBeNull();
 
-    // Verify v5 default built-in instances seed the 5 built-ins and never seed `acp`.
-    expect(DEFAULT_DESKTOP_SETTINGS.version).toBe(5);
+    // Verify v1 default built-in instances seed the 5 built-ins and never seed `acp`.
+    expect(DEFAULT_DESKTOP_SETTINGS.version).toBe(1);
     expect(
       Object.keys(DEFAULT_DESKTOP_SETTINGS.providerInstances).sort(),
     ).toEqual(["antigravity", "claude", "codex", "opencode", "pi"]);
@@ -365,10 +378,13 @@ describe("layoutStore right sibling side-pane state", () => {
   });
 });
 
-describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registration", () => {
+describe("navigationStore.openProviderSettings & keyed ephemeral cleaner registration", () => {
   test("openProviderSettings routes to Settings -> Providers manage view and ignores deleted or unknown instance IDs", () => {
-    useNavigationStore.getState().reset();
-    useSettingsStore.getState().openProviderSettings("codex");
+    const availableIds = Object.keys(
+      useSettingsStore.getState().settings.providerInstances,
+    );
+    useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+    useNavigationStore.getState().openProviderSettings("codex", availableIds);
     expect(useNavigationStore.getState().activeView).toBe("settings");
     expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("manage");
@@ -377,7 +393,9 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
     );
 
     // Passing a deleted or nonexistent instanceId must preserve the previously selected valid instance.
-    useSettingsStore.getState().openProviderSettings("deleted-custom-id");
+    useNavigationStore
+      .getState()
+      .openProviderSettings("deleted-custom-id", availableIds);
     expect(useNavigationStore.getState().activeView).toBe("settings");
     expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("manage");
@@ -387,38 +405,104 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
   });
 
   test("clearThreadEphemeralState advances lastClearedThread signal and clears subscribed feature UI state", () => {
-    useDraftStore.getState().setThreadDraft("t-clean", "draft text");
-    useQuestionDraftStore.getState().setQuestionDraft("t-clean", "req-1", {
-      q1: { mode: "choices", optionIds: ["yes"], text: "" },
-    });
+    startShellLifecycleForTests();
+    try {
+      useDraftStore.getState().setThreadDraft("t-clean", "draft text");
+      useQuestionDraftStore.getState().setQuestionDraft("t-clean", "req-1", {
+        q1: { mode: "choices", optionIds: ["yes"], text: "" },
+      });
 
-    useDraftStore.getState().clearThreadEphemeralState("t-clean");
+      useDraftStore.getState().clearThreadEphemeralState("t-clean");
 
-    expect(useDraftStore.getState().threadDrafts["t-clean"]).toBeUndefined();
-    expect(useDraftStore.getState().lastClearedThread?.threadId).toBe(
-      "t-clean",
-    );
-    expect(useQuestionDraftStore.getState().drafts["req-1"]).toBeUndefined();
+      expect(useDraftStore.getState().threadDrafts["t-clean"]).toBeUndefined();
+      expect(useDraftStore.getState().lastClearedThread?.threadId).toBe(
+        "t-clean",
+      );
+      expect(useQuestionDraftStore.getState().drafts["req-1"]).toBeUndefined();
+    } finally {
+      stopShellLifecycleForTests();
+    }
   });
 
   test("serializes concurrent adjustUiZoom and cycleTheme mutations in FIFO order and falls back on empty failure messages", async () => {
+    const toast = createToastCapture();
     let persisted: DesktopSettings = DEFAULT_DESKTOP_SETTINGS;
     const sentZoomPatches: number[] = [];
     const sentThemes: Array<DesktopSettings["theme"]> = [];
     let failNextSaveWithEmptyError = false;
 
+    try {
+      installTestTransports({
+        shell: {
+          updateDesktopSettings: async (patch) => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            if (failNextSaveWithEmptyError) {
+              throw new Error("");
+            }
+            if (patch.uiZoomPercent != null) {
+              sentZoomPatches.push(patch.uiZoomPercent);
+            }
+            if (patch.theme != null) {
+              sentThemes.push(patch.theme);
+            }
+            persisted = applySettingsPatch(persisted, patch);
+            return persisted;
+          },
+        },
+      });
+
+      await Promise.all([
+        useSettingsStore.getState().adjustUiZoom(10),
+        useSettingsStore.getState().adjustUiZoom(10),
+      ]);
+      expect(sentZoomPatches).toEqual([110, 120]);
+      expect(useSettingsStore.getState().settings.uiZoomPercent).toBe(120);
+
+      await Promise.all([
+        useSettingsStore.getState().cycleTheme(),
+        useSettingsStore.getState().cycleTheme(),
+      ]);
+      expect(sentThemes).toEqual(["light", "dark"]);
+      expect(useSettingsStore.getState().settings.theme).toBe("dark");
+
+      failNextSaveWithEmptyError = true;
+      const failed = await useSettingsStore.getState().adjustUiZoom(10);
+      expect(failed).toBe(false);
+      expect(toast.latestErrorKey()).toBe("errors.saveSettingsFailed");
+    } finally {
+      toast.dispose();
+    }
+  });
+
+  test("serializes rapid 14 -> 15 -> 14 font size reversals and prevents bootstrap() from overwriting early zoom mutations", async () => {
+    let persisted: DesktopSettings = {
+      ...DEFAULT_DESKTOP_SETTINGS,
+      uiFontSize: 14,
+      codeFontSize: 13,
+      uiZoomPercent: 100,
+    };
+    const sentUiFontSizes: number[] = [];
+    const sentCodeFontSizes: number[] = [];
+    let releaseHostBootstrap!: (settings: DesktopSettings) => void;
+
     installTestTransports({
       shell: {
+        getDesktopSettings: () =>
+          new Promise<DesktopSettings>((resolve) => {
+            releaseHostBootstrap = resolve;
+          }),
+        getHostInfo: async () => ({
+          platform: "windows",
+          version: "0.1.0",
+          logDir: "/logs",
+        }),
         updateDesktopSettings: async (patch) => {
           await new Promise((resolve) => setTimeout(resolve, 10));
-          if (failNextSaveWithEmptyError) {
-            throw new Error("");
+          if (patch.uiFontSize != null) {
+            sentUiFontSizes.push(patch.uiFontSize);
           }
-          if (patch.uiZoomPercent != null) {
-            sentZoomPatches.push(patch.uiZoomPercent);
-          }
-          if (patch.theme != null) {
-            sentThemes.push(patch.theme);
+          if (patch.codeFontSize != null) {
+            sentCodeFontSizes.push(patch.codeFontSize);
           }
           persisted = applySettingsPatch(persisted, patch);
           return persisted;
@@ -426,24 +510,33 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
       },
     });
 
+    // 1. Concurrent bootstrap() + early user zoom mutation must preserve the user's zoom.
+    useSettingsStore.setState({
+      settings: { ...persisted },
+      hydrated: false,
+    });
+    const bootstrapPromise = useSettingsStore.getState().bootstrap();
+    const zoomPromise = useSettingsStore.getState().adjustUiZoom(10);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    releaseHostBootstrap({ ...persisted, uiZoomPercent: 100 });
+    await Promise.all([bootstrapPromise, zoomPromise]);
+    expect(useSettingsStore.getState().hydrated).toBe(true);
+    expect(useSettingsStore.getState().settings.uiZoomPercent).toBe(110);
+
+    // 2. Rapid 14 -> 15 -> 14 reversal must NOT short-circuit the second call.
     await Promise.all([
-      useSettingsStore.getState().adjustUiZoom(10),
-      useSettingsStore.getState().adjustUiZoom(10),
+      useSettingsStore.getState().setUiFontSize(15),
+      useSettingsStore.getState().setUiFontSize(14),
     ]);
-    expect(sentZoomPatches).toEqual([110, 120]);
-    expect(useSettingsStore.getState().settings.uiZoomPercent).toBe(120);
+    expect(sentUiFontSizes).toEqual([15, 14]);
+    expect(useSettingsStore.getState().settings.uiFontSize).toBe(14);
 
     await Promise.all([
-      useSettingsStore.getState().cycleTheme(),
-      useSettingsStore.getState().cycleTheme(),
+      useSettingsStore.getState().setCodeFontSize(14),
+      useSettingsStore.getState().setCodeFontSize(13),
     ]);
-    expect(sentThemes).toEqual(["light", "dark"]);
-    expect(useSettingsStore.getState().settings.theme).toBe("dark");
-
-    failNextSaveWithEmptyError = true;
-    const failed = await useSettingsStore.getState().adjustUiZoom(10);
-    expect(failed).toBe(false);
-    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
+    expect(sentCodeFontSizes).toEqual([14, 13]);
+    expect(useSettingsStore.getState().settings.codeFontSize).toBe(13);
   });
 });
 
@@ -454,6 +547,11 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     const fakeBridge = installFakeTauriBridge();
     const events: string[] = [];
     installTestTransports({
+      shell: {
+        confirmAppExit: async () => {
+          events.push("confirmExit");
+        },
+      },
       agent: {
         upsertComposerDraft: async (input) => {
           await new Promise((resolve) => setTimeout(resolve, 10));
@@ -482,11 +580,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       await useDraftStore.getState().flushThreadDraft("t-flush-1");
       expect(events).toEqual(["upsert:t-flush-1:first unsent"]);
 
-      await useLifecycleStore.getState().confirmExit({
-        confirmHostExitFn: async () => {
-          events.push("confirmExit");
-        },
-      });
+      await useLifecycleStore.getState().confirmExit();
       expect(events).toEqual([
         "upsert:t-flush-1:first unsent",
         "upsert:t-flush-2:second unsent",
@@ -501,6 +595,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
 
   test("surfaces draft read and write failures visibly and ignores thread_not_found on delete", async () => {
     const fakeBridge = installFakeTauriBridge();
+    const toast = createToastCapture();
     let failGet = true;
     const failUpsert = true;
     let deleteError: unknown = createCommandFailure("thread_not_found");
@@ -545,7 +640,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
         key: "errors.loadDraftFailed",
         detail: expect.stringContaining("read locked"),
       });
-      expect(getToastSnapshot().latestError).toContain("read locked");
+      expect(toast.latestError()).toContain("read locked");
 
       appToast.dismissAll();
       failGet = false;
@@ -562,7 +657,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
           detail: null,
         },
       );
-      expect(getToastSnapshot().latestErrorKey).toBe("errors.saveDraftFailed");
+      expect(toast.latestErrorKey()).toBe("errors.saveDraftFailed");
 
       // Repeated failing saves on the same thread keep persistent status without spamming toasts.
       appToast.dismissAll();
@@ -571,23 +666,24 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       expect(
         useDraftStore.getState().threadDraftErrors["t-err-write"]?.key,
       ).toBe("errors.saveDraftFailed");
-      expect(getToastSnapshot().latestErrorKey).toBeNull();
+      expect(toast.latestErrorKey()).toBeNull();
 
       // Clearing an already-deleted thread ignores `thread_not_found`, whereas `database_error` surfaces.
       appToast.dismissAll();
       useDraftStore.getState().clearThreadEphemeralState("t-err-write");
       await new Promise((r) => setTimeout(r, 10));
-      expect(getToastSnapshot().latestErrorKey).toBeNull();
-      expect(getToastSnapshot().latestError).toBeNull();
+      expect(toast.latestErrorKey()).toBeNull();
+      expect(toast.latestError()).toBeNull();
 
       deleteError = new Error("");
       useDraftStore.getState().clearThreadEphemeralState("t-err-write");
       await new Promise((r) => setTimeout(r, 10));
-      expect(getToastSnapshot().latestErrorKey).toBe("errors.saveDraftFailed");
+      expect(toast.latestErrorKey()).toBe("errors.saveDraftFailed");
       expect(
         useDraftStore.getState().threadDraftErrors["t-err-write"]?.key,
       ).toBe("errors.saveDraftFailed");
     } finally {
+      toast.dispose();
       useDraftStore.getState().reset();
       fakeBridge.restore();
     }
@@ -677,6 +773,135 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       expect(
         useDraftStore.getState().threadDrafts["t-epoch-0"],
       ).toBeUndefined();
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
+    }
+  });
+
+  test("enforces 64-entry LRU caps on extension dismissedDigestByScope and dismissedFailureTurnIds", () => {
+    useExtensionUnreadStore.setState(
+      useExtensionUnreadStore.getInitialState(),
+      true,
+    );
+    try {
+      expect(MAX_DISMISSED_EXTENSION_DIGESTS).toBe(64);
+      for (let i = 0; i < MAX_DISMISSED_EXTENSION_DIGESTS + 6; i += 1) {
+        useExtensionUnreadStore
+          .getState()
+          .dismissUntrustedDigest(`scope-${i}`, `digest-${i}`);
+      }
+      const digests = useExtensionUnreadStore.getState().dismissedDigestByScope;
+      expect(Object.keys(digests)).toHaveLength(
+        MAX_DISMISSED_EXTENSION_DIGESTS,
+      );
+      expect(digests["scope-0"]).toBeUndefined();
+      expect(digests["scope-5"]).toBeUndefined();
+      expect(digests["scope-6"]).toBe("digest-6");
+      expect(digests[`scope-${MAX_DISMISSED_EXTENSION_DIGESTS + 5}`]).toBe(
+        `digest-${MAX_DISMISSED_EXTENSION_DIGESTS + 5}`,
+      );
+    } finally {
+      useExtensionUnreadStore.setState(
+        useExtensionUnreadStore.getInitialState(),
+        true,
+      );
+    }
+
+    expect(MAX_DISMISSED_FAILURE_TURNS).toBe(64);
+    let dismissed: string[] = [];
+    for (let i = 0; i < MAX_DISMISSED_FAILURE_TURNS + 6; i += 1) {
+      dismissed = appendDismissedFailureTurnId(dismissed, `turn-${i}`);
+    }
+    expect(dismissed).toHaveLength(MAX_DISMISSED_FAILURE_TURNS);
+    expect(dismissed.includes("turn-0")).toBe(false);
+    expect(dismissed.includes("turn-5")).toBe(false);
+    expect(dismissed[0]).toBe("turn-6");
+    expect(dismissed[dismissed.length - 1]).toBe(
+      `turn-${MAX_DISMISSED_FAILURE_TURNS + 5}`,
+    );
+  });
+
+  test("ComposerInsertQueue preserves FIFO order for mixed reference/text inserts and caps at MAX_PENDING_COMPOSER_INSERTS", () => {
+    useDraftStore.getState().reset();
+    const detach = useDraftStore.getState().attachComposerReferenceTarget();
+    try {
+      for (let i = 0; i < MAX_PENDING_COMPOSER_INSERTS + 4; i += 1) {
+        if (i % 2 === 0) {
+          expect(
+            useDraftStore.getState().enqueueComposerInsert({
+              kind: "reference",
+              reference: {
+                relativePath: `src/file-${i}.ts`,
+                label: `file-${i}.ts`,
+                kind: "file",
+              },
+            }),
+          ).toBe(true);
+        } else {
+          expect(
+            useDraftStore.getState().enqueueComposerInsert({
+              kind: "text",
+              text: `quote-${i}`,
+              source: "terminal",
+            }),
+          ).toBe(true);
+        }
+      }
+      const queued = useDraftStore.getState().pendingComposerInserts;
+      expect(queued).toHaveLength(MAX_PENDING_COMPOSER_INSERTS);
+      expect(queued[0]?.kind).toBe("reference");
+      if (queued[0]?.kind === "reference") {
+        expect(queued[0].reference.relativePath).toBe("src/file-4.ts");
+      }
+      const last = queued[queued.length - 1];
+      expect(last?.kind).toBe("text");
+      if (last?.kind === "text") {
+        expect(last.text).toBe(`quote-${MAX_PENDING_COMPOSER_INSERTS + 3}`);
+      }
+    } finally {
+      detach();
+      useDraftStore.getState().reset();
+    }
+  });
+
+  test("preserves persisted draft references when richDocJson is null during hydrateThreadDraft", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    installTestTransports({
+      agent: {
+        getComposerDraft: async (threadId) => ({
+          threadId,
+          text: "Inspect @app.ts",
+          richDocJson: null,
+          referencesJson: JSON.stringify([
+            {
+              relativePath: "src/app.ts",
+              label: "app.ts",
+              kind: "file",
+            },
+          ]),
+          truncated: false,
+          updatedAt: 500,
+        }),
+      },
+    });
+
+    try {
+      useDraftStore.getState().reset();
+      await useDraftStore.getState().hydrateThreadDraft("t-refs-only");
+      expect(useDraftStore.getState().threadDrafts["t-refs-only"]).toBe(
+        "Inspect @app.ts",
+      );
+      expect(useDraftStore.getState().threadRichDrafts["t-refs-only"]).toEqual({
+        editorStateJson: "",
+        references: [
+          {
+            relativePath: "src/app.ts",
+            label: "app.ts",
+            kind: "file",
+          },
+        ],
+      });
     } finally {
       useDraftStore.getState().reset();
       fakeBridge.restore();

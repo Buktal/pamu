@@ -6,6 +6,7 @@
 
 pub mod catalog;
 mod elicitation;
+pub mod ephemeral;
 mod events;
 pub mod flavor;
 mod fork;
@@ -28,12 +29,16 @@ use std::{
 use agent_client_protocol::Client;
 use tokio::{sync::mpsc, time::timeout};
 
-use pamu_adapter_support::{process, session as support_session, stdio::StderrCapture};
+use pamu_adapter_support::{
+    session as support_session,
+    stdio::{StderrCapture, spawn_piped},
+};
+use pamu_platform::process;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
-    ProviderCatalog, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
-    ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+    ProviderCatalog, ProviderCommand, ProviderDescription, ProviderError, ProviderEvent,
+    ProviderFuture, ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
 };
 
 pub use flavor::{
@@ -71,53 +76,46 @@ impl ProviderAdapter for AcpAdapter {
         }
     }
 
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
-        self.flavor.probe(settings)
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+        self.flavor.probe(launch)
     }
 
     fn authenticate(
         &self,
         method_id: String,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderAuthStatus, String>> {
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderAuthStatus, ProviderError>> {
         let flavor = self.flavor.clone();
         Box::pin(async move {
-            let resolved = flavor
-                .resolve_command(&settings)
-                .map_err(|err| err.message)?;
-            flavor::authenticate_via_acp(&resolved, &method_id).await
+            let resolved = flavor.resolve_command(&launch)?;
+            flavor::authenticate_via_acp(&resolved, &method_id, &launch.runtime.secret_values).await
         })
     }
 
     fn list_catalog(
         &self,
         workspace: std::path::PathBuf,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
-        if let Some(custom) = self
-            .flavor
-            .list_catalog(workspace.clone(), settings.clone())
-        {
+        launch: ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
+        if let Some(custom) = self.flavor.list_catalog(workspace.clone(), launch.clone()) {
             return custom;
         }
         let flavor = self.flavor.clone();
-        Box::pin(
-            async move { catalog::run_list_catalog(flavor.as_ref(), workspace, settings).await },
-        )
+        Box::pin(async move { catalog::run_list_catalog(flavor.as_ref(), workspace, launch).await })
     }
 
-    fn load_cached_catalog(&self, settings: &ProviderSettings) -> Option<ProviderCatalog> {
-        self.flavor.load_cached_catalog(settings)
+    fn load_cached_catalog(&self, launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
+        self.flavor.load_cached_catalog(launch)
     }
 
     fn fork_native_session(
         &self,
         request: ForkNativeSessionRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         let flavor = self.flavor.clone();
         Box::pin(
-            async move { fork::run_fork_native_session(flavor.as_ref(), request, settings).await },
+            async move { fork::run_fork_native_session(flavor.as_ref(), request, launch).await },
         )
     }
 
@@ -125,11 +123,11 @@ impl ProviderAdapter for AcpAdapter {
     fn list_native_sessions(
         &self,
         request: NativeSessionListRequest,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionListPage, NativeSessionOpError>> {
         let flavor = self.flavor.clone();
         Box::pin(async move {
-            sessions::run_list_native_sessions(flavor.as_ref(), request, settings).await
+            sessions::run_list_native_sessions(flavor.as_ref(), request, launch).await
         })
     }
 
@@ -138,7 +136,7 @@ impl ProviderAdapter for AcpAdapter {
         &self,
         native_session: String,
         workspace: Option<std::path::PathBuf>,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let flavor = self.flavor.clone();
         Box::pin(async move {
@@ -146,7 +144,7 @@ impl ProviderAdapter for AcpAdapter {
                 flavor.as_ref(),
                 native_session,
                 workspace,
-                settings,
+                launch,
             )
             .await
         })
@@ -155,21 +153,26 @@ impl ProviderAdapter for AcpAdapter {
     /// Delegates optional on-demand quota window refresh to the active ACP flavor.
     fn refresh_quota_windows(
         &self,
-        settings: ProviderSettings,
+        launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
-        match self.flavor.refresh_quota_windows(settings) {
+        match self.flavor.refresh_quota_windows(launch) {
             Some(fut) => fut,
             None => Box::pin(async { None }),
         }
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         let flavor = self.flavor.clone();
         Box::pin(async move {
-            let resolved = flavor.resolve_command(&context.settings)?;
+            let resolved = flavor.resolve_command(&context.launch)?;
             let temp_guard = resolved.temp_guard.clone();
-            let command = flavor::build_spawn_command(&resolved, Some(&context.workspace))?;
-            let (child, stdin, stdout, stderr) = process::spawn_piped(command)?;
+            let command = flavor::build_spawn_command(&resolved, Some(&context.workspace))
+                .map_err(ProviderError::ConnectionFailed)?;
+            let (child, stdin, stdout, stderr) =
+                spawn_piped(command).map_err(ProviderError::ConnectionFailed)?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(run(
                 child, stdin, stdout, stderr, flavor, context, input, output, temp_guard,
@@ -196,7 +199,7 @@ async fn run(
     // defer failure to the disconnect path, avoiding prompts sent to a dead session and
     // disconnects misreported as protocol errors.
     let dead = Arc::new(AtomicBool::new(false));
-    let secret_values = context.settings.runtime.secret_values.clone();
+    let secret_values = context.launch.runtime.secret_values.clone();
     let peer = transport::bridge_with_eof_flag(stdin, stdout, Some(dead.clone()));
     let session_dead = dead.clone();
     let mut protocol = Box::pin(Client.v1().name("Pamu").connect_with(peer, async |cx| {

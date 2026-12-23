@@ -4,13 +4,14 @@
 #![allow(clippy::too_many_lines)]
 
 use pamu_provider_api::{
-    ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
-    ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig, ExternalMcpResolveError,
+    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
+    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    redaction::{UrlRedactionPolicy, redact_url},
 };
 
 use super::{
-    compute_declaration_digest, is_valid_declaration_digest, redact_declaration_url,
-    scrub_text_with_external_mcp_resolver,
+    compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };
 
 /// Host-independent in-memory `ExternalMcpResolver` test double verifying runtime decoupling.
@@ -36,11 +37,13 @@ impl ExternalMcpResolver for StubExternalMcpResolver {
             id: self.config.id.clone(),
             name: self.config.name.clone(),
             enabled: self.config.enabled,
-            transport: HydratedExternalMcpTransport::StreamableHttp {
-                url: "https://mcp.example.com/v1".into(),
-                headers: vec![("X-Custom-Key".into(), self.header_secret.clone())],
-                bearer_token: Some(self.bearer_secret.clone()),
-            },
+            transport: HydratedExternalMcpTransport::StreamableHttp(
+                HydratedExternalMcpRemoteTransport {
+                    url: "https://mcp.example.com/v1".into(),
+                    headers: vec![("X-Custom-Key".into(), self.header_secret.clone())],
+                    bearer_token: Some(self.bearer_secret.clone()),
+                },
+            ),
             secret_values: vec![self.bearer_secret.clone(), self.header_secret.clone()],
         })
     }
@@ -68,25 +71,38 @@ fn declaration_digest_is_deterministic_and_detects_single_byte_change() {
 #[test]
 fn redacts_userinfo_query_and_fragment_from_declaration_urls() {
     assert_eq!(
-        redact_declaration_url(
-            "https://alice:top-secret-pw@mcp.example.com:8443/v1/sse?api_key=abc&token=xyz#frag"
+        redact_url(
+            "https://alice:top-secret-pw@mcp.example.com:8443/v1/sse?api_key=abc&token=xyz#frag",
+            UrlRedactionPolicy::ExtensionDeclaration,
         ),
         "https://mcp.example.com:8443/v1/sse"
     );
     assert_eq!(
-        redact_declaration_url("http://127.0.0.1:4100/mcp"),
+        redact_url(
+            "http://127.0.0.1:4100/mcp",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "http://127.0.0.1:4100/mcp"
     );
     assert_eq!(
-        redact_declaration_url("https://user:pass@${env:HOST}/mcp?token=1#frag"),
+        redact_url(
+            "https://user:pass@${env:HOST}/mcp?token=1#frag",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/mcp"
     );
     assert_eq!(
-        redact_declaration_url("https://a@b:p@ss@${env:HOST}/v1"),
+        redact_url(
+            "https://a@b:p@ss@${env:HOST}/v1",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/v1"
     );
     assert_eq!(
-        redact_declaration_url("https://${env:HOST}/user@org/mcp"),
+        redact_url(
+            "https://${env:HOST}/user@org/mcp",
+            UrlRedactionPolicy::ExtensionDeclaration,
+        ),
         "https://${env:HOST}/user@org/mcp"
     );
 }
@@ -99,13 +115,15 @@ fn external_mcp_resolver_hydrates_in_memory_and_feeds_global_redaction() {
             id: "corp-mcp".into(),
             name: "Corp MCP".into(),
             enabled: true,
-            transport: ExternalMcpTransportConfig::StreamableHttp {
-                url: "https://mcp.example.com/v1".into(),
-                headers: vec![],
-                auth: ExternalMcpAuthConfig::Bearer {
-                    token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
+            transport: ExternalMcpTransportConfig::StreamableHttp(
+                ExternalMcpRemoteTransportConfig {
+                    url: "https://mcp.example.com/v1".into(),
+                    headers: vec![],
+                    auth: ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
+                    },
                 },
-            },
+            ),
         },
         bearer_secret: "opaque-mcp-bearer-99112233".into(),
         header_secret: "opaque-mcp-header-44556677".into(),
@@ -259,7 +277,7 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
     let host_path = std::env::var("PATH").expect("PATH env var present");
     assert!(!host_path.is_empty());
 
-    let expanded_stdio = super::mcp_router::env_expand::expand_stdio_fields(
+    let expanded_stdio = super::mcp_probe::env_expand::expand_stdio_fields(
         "${env:PATH}/tool",
         &["--from".into(), "${env:PATH}".into()],
         Some("${env:PATH}"),
@@ -274,14 +292,16 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         id: "r1".into(),
         name: "remote".into(),
         enabled: true,
-        transport: HydratedExternalMcpTransport::StreamableHttp {
-            url: "https://api.example.com/mcp?path=${env:PATH}".into(),
-            headers: vec![],
-            bearer_token: None,
-        },
+        transport: HydratedExternalMcpTransport::StreamableHttp(
+            HydratedExternalMcpRemoteTransport {
+                url: "https://api.example.com/mcp?path=${env:PATH}".into(),
+                headers: vec![],
+                bearer_token: None,
+            },
+        ),
         secret_values: vec![],
     };
-    let expanded_remote = super::mcp_router::probe::expand_resolved_server(&remote).unwrap();
+    let expanded_remote = super::mcp_probe::probe::expand_resolved_server(&remote).unwrap();
     assert!(expanded_remote.secret_values.contains(&host_path));
 
     let stdio = ResolvedExternalMcpServer {
@@ -296,7 +316,7 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
         },
         secret_values: vec![],
     };
-    let expanded_cli = super::mcp_router::probe::expand_resolved_server(&stdio).unwrap();
+    let expanded_cli = super::mcp_probe::probe::expand_resolved_server(&stdio).unwrap();
     assert!(expanded_cli.secret_values.contains(&host_path));
 }
 
@@ -315,7 +335,7 @@ mod legacy_sse_and_cache_tests {
     use uuid::Uuid;
 
     use super::super::{
-        ExternalMcpRouter, McpFailureKind, McpServerSource, McpServerState, McpServerStatus,
+        ExternalMcpProber, McpFailureKind, McpServerSource, McpServerState, McpServerStatus,
     };
 
     /// Controls mock HTTP+SSE server responses across protocol handshake and fail-closed scenarios.
@@ -349,11 +369,13 @@ mod legacy_sse_and_cache_tests {
                 id: server_id.to_string(),
                 name: format!("Mock {server_id}"),
                 enabled: true,
-                transport: HydratedExternalMcpTransport::Sse {
-                    url,
-                    headers: Vec::new(),
-                    bearer_token: None,
-                },
+                transport: HydratedExternalMcpTransport::Sse(
+                    pamu_provider_api::HydratedExternalMcpRemoteTransport {
+                        url,
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                ),
                 secret_values: Vec::new(),
             })
         }
@@ -540,7 +562,7 @@ mod legacy_sse_and_cache_tests {
                 ("xo".into(), x_origin_url),
             ]),
         });
-        let router = ExternalMcpRouter::new(resolver);
+        let router = ExternalMcpProber::new(resolver);
         let ws = Uuid::new_v4();
 
         let ok_res = router
@@ -584,7 +606,7 @@ mod legacy_sse_and_cache_tests {
                 ("shared_user".into(), ok_url),
             ]),
         });
-        let router = ExternalMcpRouter::new(resolver);
+        let router = ExternalMcpProber::new(resolver);
 
         let ws_a = Uuid::new_v4();
         let ws_b = Uuid::new_v4();
@@ -640,10 +662,10 @@ mod legacy_sse_and_cache_tests {
     /// Verifies timed-out stdio MCP probes reap both direct child and spawned grandchildren via process tree.
     #[tokio::test]
     async fn probe_stdio_timeout_reaps_child_and_grandchild_tree() {
-        let Ok(node) = pamu_adapter_support::process::resolve_executable(
+        let Ok(node) = pamu_platform::process::resolve_executable(
             "node",
             None,
-            pamu_adapter_support::process::native_entry,
+            pamu_platform::process::native_entry,
         ) else {
             return;
         };
@@ -684,7 +706,7 @@ setTimeout(() => process.exit(0), 15000);
         };
         let dir_path = dir.path().to_path_buf();
         let probe_handle = tokio::spawn(async move {
-            super::super::mcp_router::probe::probe_server_with_rmcp(
+            super::super::mcp_probe::probe::probe_server_with_rmcp(
                 &server,
                 Some(dir_path.as_path()),
                 &resolver,
@@ -709,8 +731,8 @@ setTimeout(() => process.exit(0), 15000);
             .trim()
             .parse()
             .unwrap();
-        let owned_child_while_live = pamu_adapter_support::process::is_pamu_owned_pid(child_pid);
-        let owned_grand_while_live = pamu_adapter_support::process::is_pamu_owned_pid(grand_pid);
+        let owned_child_while_live = pamu_platform::process::is_pamu_owned_pid(child_pid);
+        let owned_grand_while_live = pamu_platform::process::is_pamu_owned_pid(grand_pid);
 
         let err = probe_handle.await.unwrap().unwrap_err();
         assert_eq!(err.kind, McpFailureKind::Timeout);
@@ -724,19 +746,263 @@ setTimeout(() => process.exit(0), 15000);
         );
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-        while (pamu_adapter_support::process::is_process_alive(child_pid)
-            || pamu_adapter_support::process::is_process_alive(grand_pid))
+        while (pamu_platform::process::is_process_alive(child_pid)
+            || pamu_platform::process::is_process_alive(grand_pid))
             && tokio::time::Instant::now() < deadline
         {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert!(
-            !pamu_adapter_support::process::is_process_alive(child_pid),
+            !pamu_platform::process::is_process_alive(child_pid),
             "stdio child {child_pid} must be terminated on timeout"
         );
         assert!(
-            !pamu_adapter_support::process::is_process_alive(grand_pid),
+            !pamu_platform::process::is_process_alive(grand_pid),
             "stdio grandchild {grand_pid} must be terminated on timeout"
+        );
+    }
+
+    /// Verifies workspace stdio MCP declarations resolve relative `cwd` against `execution_root`
+    /// and only register sensitive env/header values in `secret_values` (leaving `NODE_ENV=production` unredacted).
+    #[tokio::test]
+    async fn stdio_mcp_relative_cwd_resolves_against_execution_root_and_preserves_non_sensitive_env()
+     {
+        use std::collections::BTreeMap;
+
+        use pamu_provider_api::ExternalMcpTransportKind;
+
+        use crate::extensions::WorkspaceMcpDeclaration;
+
+        let Ok(node) = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        ) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let sub_dir = dir.path().join("sub");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+
+        let decl = WorkspaceMcpDeclaration {
+            name: "ws-rel".into(),
+            transport_kind: ExternalMcpTransportKind::Stdio,
+            command: Some(node.to_string_lossy().into_owned()),
+            args: vec![
+                "-e".into(),
+                "console.error('CWD=' + process.cwd() + ' ENV=' + process.env.NODE_ENV + ' SEC=' + process.env.API_TOKEN); process.exit(1);".into(),
+            ],
+            cwd: Some("./sub".into()),
+            url: None,
+            env: BTreeMap::from([
+                ("NODE_ENV".into(), "production".into()),
+                ("API_TOKEN".into(), "super-secret-value-999".into()),
+            ]),
+            headers: BTreeMap::from([
+                ("X-Env-Tag".into(), "staging".into()),
+                ("X-Api-Key".into(), "header-secret-777".into()),
+            ]),
+            declaration_digest: "d".repeat(64),
+            redacted_declaration_json: "{}".into(),
+        };
+        let resolver = SseResolver {
+            urls: HashMap::new(),
+        };
+        let resolved = crate::extensions::mcp_probe::probe::build_workspace_resolved_server(
+            "ws-rel", &decl, &resolver,
+        )
+        .unwrap();
+
+        assert!(
+            !resolved.secret_values.iter().any(|v| v == "production"),
+            "non-sensitive NODE_ENV value must not be added to secret_values"
+        );
+        assert!(
+            !resolved.secret_values.iter().any(|v| v == "staging"),
+            "non-sensitive header value must not be added to secret_values"
+        );
+        assert!(
+            resolved
+                .secret_values
+                .iter()
+                .any(|v| v == "super-secret-value-999")
+        );
+        assert!(
+            resolved
+                .secret_values
+                .iter()
+                .any(|v| v == "header-secret-777")
+        );
+
+        let err = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
+            &resolved,
+            Some(dir.path()),
+            &resolver,
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .expect_err("test script exits with code 1 after logging cwd/env");
+        let combined = format!(
+            "{} {}",
+            err.summary,
+            err.stderr_tail.as_deref().unwrap_or_default()
+        );
+        let expected_sub = dunce::canonicalize(&sub_dir).unwrap_or(sub_dir);
+        let expected_sub_str = expected_sub.to_string_lossy();
+        assert!(
+            combined.contains(expected_sub_str.as_ref()) || combined.contains("sub"),
+            "stderr must show process spawned inside relative execution_root/sub, got: {combined}"
+        );
+        assert!(
+            combined.contains("ENV=production"),
+            "non-sensitive NODE_ENV=production must not be redacted in stderr, got: {combined}"
+        );
+        assert!(
+            !combined.contains("super-secret-value-999"),
+            "sensitive API_TOKEN value must still be redacted in stderr, got: {combined}"
+        );
+    }
+
+    /// Verifies remote Streamable HTTP and legacy SSE MCP probes never follow HTTP 30x redirects,
+    /// preventing vaulted custom authentication headers from leaking to cross-origin redirect targets.
+    #[tokio::test]
+    async fn remote_mcp_probes_reject_redirects_without_leaking_custom_headers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use pamu_provider_api::HydratedExternalMcpRemoteTransport;
+
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let target_hits_task = Arc::clone(&target_hits);
+        let target_task = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = target_listener.accept().await {
+                target_hits_task.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await;
+            }
+        });
+
+        let redirect_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        let redirect_location = format!("http://{target_addr}/stolen");
+        let redirect_task = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = redirect_listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {redirect_location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let resolver = SseResolver {
+            urls: HashMap::new(),
+        };
+        let base_remote = HydratedExternalMcpRemoteTransport {
+            url: format!("http://{redirect_addr}/mcp"),
+            headers: vec![("X-API-Key".into(), "vaulted-secret-header-123".into())],
+            bearer_token: None,
+        };
+
+        let http_server = ResolvedExternalMcpServer {
+            id: "redirect-http".into(),
+            name: "redirect-http".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp(base_remote.clone()),
+            secret_values: vec!["vaulted-secret-header-123".into()],
+        };
+        let http_err = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
+            &http_server,
+            None,
+            &resolver,
+            std::time::Duration::from_secs(3),
+        )
+        .await
+        .expect_err("Streamable HTTP probe must fail on HTTP 302 redirect");
+        assert_eq!(
+            http_err.kind,
+            McpFailureKind::InvalidConfig,
+            "Streamable HTTP redirect must classify as InvalidConfig; got: {http_err:?}"
+        );
+        assert!(!http_err.summary.contains("vaulted-secret-header-123"));
+
+        let sse_server = ResolvedExternalMcpServer {
+            id: "redirect-sse".into(),
+            name: "redirect-sse".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Sse(base_remote),
+            secret_values: vec!["vaulted-secret-header-123".into()],
+        };
+        let sse_err = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
+            &sse_server,
+            None,
+            &resolver,
+            std::time::Duration::from_secs(3),
+        )
+        .await
+        .expect_err("Legacy SSE probe must reject HTTP 302 redirect");
+        assert_eq!(sse_err.kind, McpFailureKind::InvalidConfig);
+        assert!(sse_err.summary.contains("redirect"));
+
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target must receive zero requests so custom headers never leak"
+        );
+
+        redirect_task.abort();
+        target_task.abort();
+    }
+
+    /// Verifies `discover_skills` stops traversing once `MAX_WORKSPACE_SKILLS` is reached without
+    /// opening or YAML-parsing skill files beyond the cap.
+    #[test]
+    fn discover_skills_stops_traversal_at_cap_without_parsing_remaining_yaml_files() {
+        use pamu_provider_api::MAX_WORKSPACE_SKILLS;
+
+        use crate::extensions::discover_skills;
+
+        let dir = tempfile::tempdir().unwrap();
+        let skills_root = dir.path().join(".claude").join("skills");
+        std::fs::create_dir_all(&skills_root).unwrap();
+
+        // Populate MAX_WORKSPACE_SKILLS valid skills with lexicographically early names.
+        for idx in 0..MAX_WORKSPACE_SKILLS {
+            let folder = skills_root.join(format!("a-{idx:04}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                format!("---\nname: skill-{idx:04}\ndescription: Valid skill {idx}\n---\nBody\n"),
+            )
+            .unwrap();
+        }
+        // Populate 20 extra folders beyond the cap containing invalid YAML frontmatter that
+        // would emit parse warnings if opened.
+        for idx in 0..20 {
+            let folder = skills_root.join(format!("z-overflow-{idx:02}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("SKILL.md"),
+                "---\nname: [unterminated_yaml_beyond_cap\ndescription: broken\n---\n",
+            )
+            .unwrap();
+        }
+
+        let res = discover_skills(None, Some(dir.path()), None, &[], None);
+        assert_eq!(res.skills.len(), MAX_WORKSPACE_SKILLS);
+        assert!(res.truncated);
+        assert!(
+            !res.diagnostics
+                .iter()
+                .any(|w| w.message.contains("unterminated")
+                    || w.path.as_deref().is_some_and(|p| p.contains("z-overflow"))),
+            "overflow skill files beyond MAX_WORKSPACE_SKILLS must not be opened/parsed; diagnostics: {:?}",
+            res.diagnostics
         );
     }
 }

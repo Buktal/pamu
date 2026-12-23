@@ -17,7 +17,7 @@ export type ComposerDropPayload =
   | { kind: "paths"; paths: readonly string[] }
   | { kind: "transfer"; paths: readonly string[]; files: readonly File[] };
 
-export interface ComposerDropRouterDeps {
+export interface ComposerDropRouterContext {
   workspacePath: string | null;
   workspaceId?: string | null;
   worktreePath?: string | null;
@@ -29,7 +29,6 @@ export interface ComposerDropRouterDeps {
   ) => number;
   enqueueLocalPaths: (paths: readonly string[]) => void;
   stageBrowserFiles: (files: readonly File[]) => Promise<void> | void;
-  validateReferences?: typeof validateWorkspaceReferences;
 }
 
 export interface ComposerDropOutcome {
@@ -145,17 +144,17 @@ function filterExternalBrowserFiles(
 // Validates in-workspace dropped paths via Rust and inserts them with authoritative file/directory kind.
 async function insertValidatedWorkspaceCandidates(
   candidates: readonly WorkspaceReference[],
-  deps: ComposerDropRouterDeps,
+  context: ComposerDropRouterContext,
 ): Promise<{
   insertedReferences: WorkspaceReference[];
   invalidReferenceCount: number;
 }> {
-  const insert = deps.insertWorkspaceReference;
+  const insert = context.insertWorkspaceReference;
   if (!insert || candidates.length === 0) {
     return { insertedReferences: [], invalidReferenceCount: 0 };
   }
 
-  const workspaceId = deps.workspaceId?.trim() ?? "";
+  const workspaceId = context.workspaceId?.trim() ?? "";
   if (workspaceId.length === 0) {
     const insertedReferences: WorkspaceReference[] = [];
     for (const candidate of candidates) {
@@ -165,14 +164,13 @@ async function insertValidatedWorkspaceCandidates(
     return { insertedReferences, invalidReferenceCount: 0 };
   }
 
-  const validator = deps.validateReferences ?? validateWorkspaceReferences;
   const insertedReferences: WorkspaceReference[] = [];
   let invalidReferenceCount = 0;
 
   try {
-    const validations = await validator({
+    const validations = await validateWorkspaceReferences({
       workspaceId,
-      worktreePath: deps.worktreePath ?? null,
+      worktreePath: context.worktreePath ?? null,
       references: [...candidates],
     });
     const validationByPath = new Map(
@@ -195,7 +193,7 @@ async function insertValidatedWorkspaceCandidates(
     }
     invalidReferenceCount = validations.filter((item) => !item.valid).length;
     if (invalidReferenceCount > 0) {
-      deps.applyReferenceValidations?.(validations);
+      context.applyReferenceValidations?.(validations);
     }
   } catch {
     // Fail open on transient drop-time IPC errors; ADR 0006 pre-submit Rust validation remains the authoritative gate.
@@ -211,28 +209,28 @@ async function insertValidatedWorkspaceCandidates(
 // Routes either a Tauri native OS drop or an HTML5 drop through one unified workspace/attachment policy.
 export async function routeComposerDrop(
   payload: ComposerDropPayload,
-  deps: ComposerDropRouterDeps,
+  context: ComposerDropRouterContext,
 ): Promise<ComposerDropOutcome> {
-  const allowWorkspaceDrops = deps.allowWorkspaceDrops ?? true;
-  const allowAttachmentDrops = deps.allowAttachmentDrops ?? true;
+  const allowWorkspaceDrops = context.allowWorkspaceDrops ?? true;
+  const allowAttachmentDrops = context.allowAttachmentDrops ?? true;
   const canInsertWorkspaceRefs =
     allowWorkspaceDrops &&
-    Boolean(deps.workspacePath) &&
-    Boolean(deps.insertWorkspaceReference);
+    Boolean(context.workspacePath) &&
+    Boolean(context.insertWorkspaceReference);
 
   const { workspaceCandidates, externalPaths } = canInsertWorkspaceRefs
-    ? partitionDroppedPaths(payload.paths, deps.workspacePath)
+    ? partitionDroppedPaths(payload.paths, context.workspacePath)
     : { workspaceCandidates: [], externalPaths: [...payload.paths] };
 
   const { insertedReferences, invalidReferenceCount } =
     workspaceCandidates.length > 0
-      ? await insertValidatedWorkspaceCandidates(workspaceCandidates, deps)
+      ? await insertValidatedWorkspaceCandidates(workspaceCandidates, context)
       : { insertedReferences: [], invalidReferenceCount: 0 };
 
   if (payload.kind === "paths") {
     const toEnqueue = allowAttachmentDrops ? externalPaths : [];
     if (toEnqueue.length > 0) {
-      deps.enqueueLocalPaths(toEnqueue);
+      context.enqueueLocalPaths(toEnqueue);
     }
     return {
       insertedReferences,
@@ -245,12 +243,12 @@ export async function routeComposerDrop(
   const externalFiles = allowAttachmentDrops
     ? filterExternalBrowserFiles(
         payload.files,
-        deps.workspacePath,
+        context.workspacePath,
         workspaceCandidates.length > 0,
       )
     : [];
   if (externalFiles.length > 0) {
-    await deps.stageBrowserFiles(externalFiles);
+    await context.stageBrowserFiles(externalFiles);
   }
   return {
     insertedReferences,

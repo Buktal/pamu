@@ -25,9 +25,9 @@ test = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-pamu-adapter-support = { workspace = true }
 pamu-adapters = { workspace = true }
 pamu-agent-runtime = { workspace = true }
+pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 chacha20poly1305 = { workspace = true }
 dunce = { workspace = true }
@@ -36,9 +36,12 @@ keepawake = "0.6.1"
 keyring = { workspace = true }
 log = { workspace = true, features = ["kv", "std"] }
 lru = { workspace = true }
+notify = { workspace = true }
+notify-debouncer-full = { workspace = true }
 percent-encoding = { workspace = true }
 reqwest = { workspace = true }
 semver = { workspace = true }
+shlex = { workspace = true }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2.10.2"
@@ -63,7 +66,6 @@ windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "W
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
-shlex = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["blocking-api"] }

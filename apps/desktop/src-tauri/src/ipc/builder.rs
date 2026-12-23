@@ -1,14 +1,14 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 157 Tauri commands and 12 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 155 Tauri commands and 12 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
 use tauri_specta::{Builder, ErrorHandlingMode, collect_commands};
 
 use super::events::collect_ipc_events;
-use crate::{commands, providers};
+use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 157 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 155 Tauri commands.
 #[allow(clippy::too_many_lines)]
 pub fn ipc_builder() -> Builder<Wry> {
     Builder::<Wry>::new()
@@ -19,14 +19,14 @@ pub fn ipc_builder() -> Builder<Wry> {
         .typ::<ProviderEvent>()
         .commands(collect_commands![
             // Lifecycle
-            commands::lifecycle::main_window_ready,
-            commands::lifecycle::report_ui_failure,
+            commands::lifecycle::shell_main_window_ready,
+            commands::lifecycle::shell_report_ui_failure,
             commands::lifecycle::shell_request_exit,
             commands::lifecycle::shell_cancel_exit,
             commands::lifecycle::shell_confirm_exit,
             commands::lifecycle::shell_startup_recovery,
+            commands::lifecycle::shell_get_pending_exit_summary,
             // Data recovery
-            commands::data_recovery::shell_get_pending_exit_summary,
             commands::data_recovery::shell_export_database_snapshot,
             commands::data_recovery::shell_pick_database_snapshot,
             commands::data_recovery::shell_restore_database_snapshot,
@@ -48,22 +48,21 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::dialogs::shell_pick_terminal_shell,
             commands::dialogs::shell_pick_provider_executable,
             commands::dialogs::shell_pick_workspace_directory,
-            commands::dialogs::shell_pick_worktrees_directory,
             commands::dialogs::shell_pick_attachments,
             // Provider instances, Antigravity auth & marketplace
-            providers::instances::shell_create_provider_instance,
-            providers::instances::shell_update_provider_instance,
-            providers::instances::shell_delete_provider_instance,
-            providers::instances::shell_set_default_provider_instance,
-            providers::antigravity_auth::antigravity_start_login,
-            providers::antigravity_auth::antigravity_cancel_login,
-            providers::antigravity_auth::antigravity_logout,
-            providers::antigravity_auth::antigravity_refresh_models,
-            providers::marketplace::commands::marketplace_list_catalog,
-            providers::marketplace::commands::marketplace_refresh_agent,
-            providers::marketplace::commands::marketplace_get_command_guidance,
-            providers::marketplace::commands::acp_authenticate_instance,
-            providers::marketplace::commands::acp_prepare_terminal_auth,
+            commands::providers::instances::shell_create_provider_instance,
+            commands::providers::instances::shell_update_provider_instance,
+            commands::providers::instances::shell_delete_provider_instance,
+            commands::providers::instances::shell_set_default_provider_instance,
+            commands::providers::antigravity_auth::shell_antigravity_start_login,
+            commands::providers::antigravity_auth::shell_antigravity_cancel_login,
+            commands::providers::antigravity_auth::shell_antigravity_logout,
+            commands::providers::antigravity_auth::shell_antigravity_refresh_models,
+            commands::providers::marketplace::shell_marketplace_list_catalog,
+            commands::providers::marketplace::shell_marketplace_refresh_agent,
+            commands::providers::marketplace::shell_marketplace_get_command_guidance,
+            commands::providers::marketplace::shell_acp_authenticate_instance,
+            commands::providers::marketplace::shell_acp_prepare_terminal_auth,
             // Diagnostics bundle
             commands::diagnostics_bundle::shell_export_diagnostic_bundle,
             // Extensions & external MCP
@@ -105,15 +104,15 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::git::agent_git_switch_branch,
             commands::git::agent_git_create_branch,
             commands::git::agent_git_watch_workspace,
-            commands::git::git_preview_push,
-            commands::git::git_push_branch,
-            commands::git::git_cancel_push,
+            commands::git::agent_git_preview_push,
+            commands::git::agent_git_push_branch,
+            commands::git::agent_git_cancel_push,
             // Pull requests
-            commands::pull_requests::pr_get_branch_status,
-            commands::pull_requests::pr_prepare_create,
-            commands::pull_requests::pr_create,
-            commands::pull_requests::pr_list_thread_links,
-            commands::pull_requests::pr_list_linked_threads,
+            commands::pull_requests::agent_pr_get_branch_status,
+            commands::pull_requests::agent_pr_prepare_create,
+            commands::pull_requests::agent_pr_create,
+            commands::pull_requests::agent_pr_list_thread_links,
+            commands::pull_requests::agent_pr_list_linked_threads,
             // Managed worktrees
             commands::worktrees::agent_list_managed_worktrees,
             commands::worktrees::agent_list_worktree_start_refs,
@@ -151,7 +150,6 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::threads::agent_threads,
             commands::runtime::threads::agent_search_threads,
             commands::runtime::threads::agent_create_thread,
-            commands::runtime::threads::agent_set_thread_permission_mode,
             commands::runtime::threads::agent_set_thread_execution_settings,
             commands::runtime::threads::agent_rename_thread,
             commands::runtime::threads::agent_set_thread_pinned,

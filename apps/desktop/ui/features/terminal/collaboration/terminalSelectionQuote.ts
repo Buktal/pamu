@@ -2,7 +2,7 @@
  * Pure terminal selection normalization, Markdown fence quoting, and unified workbench-sync
  * insertion into the active thread composer draft.
  */
-import { useDraftStore, useWorkbenchSyncStore } from "@/state";
+import { useDraftStore } from "@/state";
 
 /** Maximum normalized selection characters inserted into one composer quote block. */
 export const MAX_TERMINAL_QUOTE_CHARS = 16_384;
@@ -98,7 +98,7 @@ export function formatTerminalSelectionQuote(
   };
 }
 
-// Publishes a formatted terminal selection quote onto the unified workbench sync store for the active composer.
+// Publishes a formatted terminal selection quote onto the unified composer insert queue for the active composer.
 export function quoteTerminalSelectionToComposer(
   rawSelection: string,
   label?: string,
@@ -107,12 +107,13 @@ export function quoteTerminalSelectionToComposer(
   if (!formatted) {
     return { status: "empty" };
   }
-  if (useDraftStore.getState().composerReferenceTargetCount <= 0) {
-    return { status: "no_composer" };
-  }
-  useWorkbenchSyncStore.getState().requestComposerTextInsert({
+  const inserted = useDraftStore.getState().enqueueComposerInsert({
+    kind: "text",
     text: formatted.text,
     source: "terminal",
   });
+  if (!inserted) {
+    return { status: "no_composer" };
+  }
   return { status: "inserted", truncated: formatted.truncated };
 }

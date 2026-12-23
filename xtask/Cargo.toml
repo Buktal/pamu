@@ -25,14 +25,21 @@ seed-smoke-db = [
 [dependencies]
 base64 = { workspace = true }
 clap = { workspace = true }
+hex = { workspace = true }
+jiff = { workspace = true }
 minisign-verify = { workspace = true }
 pamu-agent-runtime = { workspace = true, optional = true }
 pamu-provider-api = { workspace = true, optional = true }
+regex = { workspace = true }
 rusqlite = { workspace = true, optional = true }
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 tempfile = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
+toml = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]

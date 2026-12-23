@@ -41,35 +41,10 @@ const WORKER_REQUEST_TIMEOUT_MS = 10_000;
 const SHIKI_THEMES: Record<CodeThemeMode, CuratedThemeName> =
   SHARED_CODE_THEMES;
 
-/**
- * Bounded LRU cache holding tokenized Shiki highlight results so long conversation sessions
- * cannot grow renderer memory unboundedly.
- */
-export class ShikiHighlightCache {
-  private readonly entries: LRUCache<string, HighlightedCodeResult>;
-
-  // Creates a bounded Shiki highlight cache retaining at most maxEntries results.
-  constructor(maxEntries = MAX_SHIKI_CACHE_ENTRIES) {
-    this.entries = new LRUCache({ max: Math.max(1, maxEntries) });
-  }
-
-  // Returns the number of cached highlight results currently retained.
-  get size(): number {
-    return this.entries.size;
-  }
-
-  // Retrieves a cached result and promotes its key to most-recently-used order.
-  get(key: string): HighlightedCodeResult | undefined {
-    return this.entries.get(key);
-  }
-
-  // Inserts or refreshes a cached result while evicting the oldest entry if the cap is exceeded.
-  set(key: string, value: HighlightedCodeResult): void {
-    this.entries.set(key, value);
-  }
-}
-
-const highlightCache = new ShikiHighlightCache(MAX_SHIKI_CACHE_ENTRIES);
+// Bounded LRU cache holding tokenized Shiki highlight results so long conversation sessions stay capped.
+const highlightCache = new LRUCache<string, HighlightedCodeResult>({
+  max: MAX_SHIKI_CACHE_ENTRIES,
+});
 
 // Fallback local Shiki core instance used solely when Web Workers are unavailable (e.g. Bun tests).
 let fallbackHighlighterPromise: Promise<HighlighterCore> | null = null;

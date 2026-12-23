@@ -14,7 +14,10 @@ import {
   useNavigationStore,
   useSettingsStore,
   useWorkspacesQuery,
+  workspaceExtensionsQueryKey,
 } from "@/state";
+
+export { workspaceExtensionsQueryKey };
 
 export const EMPTY_EXTENSIONS_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   workspaceId: null,
@@ -56,20 +59,6 @@ export function resolveSelectedExtensionsProviderId(
   return (
     instances.find((inst) => inst.enabled)?.id ?? instances[0]?.id ?? "claude"
   );
-}
-
-// Builds the deterministic React Query key for a workspace/provider extensions snapshot.
-export function workspaceExtensionsQueryKey(
-  workspaceId: string | null,
-  worktreePath: string | null,
-  providerInstanceId: string | null,
-) {
-  return [
-    "workspace-extensions",
-    workspaceId ?? "user-global",
-    worktreePath ?? "",
-    providerInstanceId ?? "",
-  ] as const;
 }
 
 // Loads passive workspace extensions (rules, skills, external MCPs, diagnostics) with manual refresh.

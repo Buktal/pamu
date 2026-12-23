@@ -64,7 +64,7 @@ export const providersLocale = defineLocaleBundle({
       opencodeLoginHint:
         "本机模式可在终端运行登录命令，远端模式请填写服务地址与密码。",
       opencodeAuthUnknownHint:
-        "OpenCode 2.x 已可连接；凭据与模型将在开启会话或刷新目录时校验。",
+        "OpenCode 2.x 已可连接；凭据与模型将在开启线程或刷新目录时校验。",
       opencodeServerUrlLabel: "远端 OpenCode 2.x 服务地址（可选）",
       opencodeServerUrlPlaceholder:
         "留空自动托管本机服务，或填写 http://host:4096",
@@ -78,7 +78,7 @@ export const providersLocale = defineLocaleBundle({
       piPathUnix: "留空以自动探测，例如 /usr/local/bin/pi",
       piLoginHint:
         "在终端配置 Pi 对应模型提供方密钥，或在下方自定义环境变量中安全保存。",
-      piAuthUnknownHint: "Pi CLI 已可启动；模型提供方凭据将在开启会话时校验。",
+      piAuthUnknownHint: "Pi CLI 已可启动；模型提供方凭据将在开启线程时校验。",
       piLaunchArgsLabel: "自定义启动参数（launchArgs）",
       piLaunchArgsPlaceholder: "例如 --model sonnet --no-telemetry",
       piLaunchArgsHint:
@@ -91,7 +91,7 @@ export const providersLocale = defineLocaleBundle({
       acpLoginHint:
         "通用 ACP 代理的认证方式由目标命令自行管理，可按需填写认证方法 ID 或环境变量。",
       acpAuthUnknownHint:
-        "通用 ACP 代理将在会话握手（initialize）阶段协商能力与认证状态。",
+        "通用 ACP 代理将在原生会话握手（initialize）阶段协商能力与认证状态。",
       acpCommandPathLabel: "ACP 可执行命令路径",
       acpArgsLabel: "字面参数列表（逐行传递，不做 Shell 拆分）",
       acpArgsHint: "每一行对应一个独立 argv 参数，完整保留空格与引号字面值。",
@@ -111,7 +111,7 @@ export const providersLocale = defineLocaleBundle({
       addInstanceTitle: "添加 Provider 实例",
       addInstanceDescription:
         "为 5 家内置 Provider 创建多账号/远端实例，或添加通用 ACP 本地命令（当前 {{count}} / {{max}}）。",
-      addSelectDriver: "选择 Provider 类型",
+      addSelectProvider: "选择 Provider 类型",
       addInstanceSubmit: "创建实例",
       displayNameLabel: "实例显示名称",
       displayNamePlaceholder: "例如 Claude 工作账号 / 远端 OpenCode",
@@ -127,7 +127,7 @@ export const providersLocale = defineLocaleBundle({
       deleteInstanceDescription:
         "确认删除「{{name}}」？该实例在独立凭据存储中保存的密钥将被同步清理。",
       deleteInstanceHistoryPreserved:
-        "已关联该实例的历史会话记录会完整保留，可继续只读浏览与导出，但不可再发送新消息。",
+        "已关联该实例的历史线程记录会完整保留，可继续只读浏览与导出，但不可再发送新消息。",
       deleteInstanceConfirm: "确认删除",
       toggleInstanceEnabled: "启用或禁用 {{name}}",
       enabledLabel: "已启用",
@@ -163,6 +163,62 @@ export const providersLocale = defineLocaleBundle({
       runInTerminal: "在内置终端运行",
       commandSentToTerminal:
         "已发送到 Pamu 内置终端，命令完成后请点击上方「重新检测」。",
+      guidanceChannelOfficialPowerShell: "官方 PowerShell 安装脚本",
+      guidanceChannelOfficialShell: "官方 Shell 安装脚本",
+      guidanceChannelCliSelfUpdate: "CLI 官方自更新",
+      guidanceChannelOfficialDocs: "官方文档",
+      guidanceChannelNpmGlobal: "npm 全局安装",
+      guidanceChannelOpenCodeCli: "OpenCode CLI",
+      guidanceChannelNpmNpx: "npm / npx",
+      guidanceChannelUvTool: "uv tool",
+      guidanceChannelOfficialWebsite: "官方网站",
+      guidanceTemplateClaudeInstallPowerShell:
+        "在用户终端执行官方 PowerShell 安装脚本，安装后系统终端与 Pamu 共用同一 claude CLI。",
+      guidanceTemplateClaudeInstallShell:
+        "在用户终端执行官方 Shell 安装脚本，安装后系统终端与 Pamu 共用同一 claude CLI。",
+      guidanceTemplateClaudeUpgrade:
+        "调用 Claude Code 官方自更新命令升级本机 CLI；如由外部包管理器安装请使用原包管理器升级。",
+      guidanceTemplateClaudeUninstall:
+        "若通过 npm 全局安装可直接运行此命令卸载；若通过官方脚本或 Homebrew 安装请参照官方文档移除。",
+      guidanceTemplateCodexInstall:
+        "通过 npm 全局安装官方 Codex CLI，安装后系统终端与 Pamu 共用同一入口。",
+      guidanceTemplateCodexUpgrade:
+        "通过 npm 升级全局 Codex CLI 至最新版本；如通过 Homebrew 安装请使用 brew upgrade codex。",
+      guidanceTemplateCodexUninstall:
+        "在用户终端运行以卸载全局 npm 版 Codex CLI，此操作不会删除 Pamu 历史线程记录。",
+      guidanceTemplateAntigravityInstallPowerShell:
+        "执行 Google Antigravity 官方 PowerShell 安装/更新脚本。",
+      guidanceTemplateAntigravityInstallShell:
+        "执行 Google Antigravity 官方 Shell 安装/更新脚本。",
+      guidanceTemplateAntigravityUninstall:
+        "请参照 Google Antigravity 官方文档执行本机卸载；从 Pamu 移除实例不会卸载本机 CLI。",
+      guidanceTemplateOpenCodeInstallPowerShell:
+        "通过官方 PowerShell 渠道安装 OpenCode 2.x CLI（也可使用 npm install -g opencode-ai@latest）。",
+      guidanceTemplateOpenCodeInstallShell:
+        "通过官方 Shell 渠道安装 OpenCode 2.x CLI（也可使用 npm install -g opencode-ai@latest）。",
+      guidanceTemplateOpenCodeUpgrade:
+        "使用 OpenCode 2.x 官方自更新命令升级；若当前仍为 1.x，请重新运行官方安装命令或 npm install -g opencode-ai@latest。",
+      guidanceTemplateOpenCodeUninstall:
+        "若通过 npm 安装可运行此命令卸载；若通过官方脚本或 Homebrew 安装请参照官方文档移除。",
+      guidanceTemplatePiInstall:
+        "通过 npm 全局安装官方 Pi CLI，安装后即可在 Pamu 中直接复用。",
+      guidanceTemplatePiUpgrade: "通过 npm 升级全局 Pi CLI 至最新版本。",
+      guidanceTemplatePiUninstall:
+        "在用户终端运行以卸载全局 npm 版 Pi CLI，此操作不会影响 Pamu 已保存的历史线程。",
+      guidanceTemplateRegistryNpxInstall:
+        "通过 npm 全局安装官方 ACP Registry 发布的 Node.js 套件，安装后可一键加入 Pamu。",
+      guidanceTemplateRegistryNpxUpgrade:
+        "通过 npm 将该 ACP Agent 升级至最新版本。",
+      guidanceTemplateRegistryNpxUninstall:
+        "在用户终端卸载全局 npm 套件；仅移除 Pamu 实例配置不会卸载本机 CLI。",
+      guidanceTemplateRegistryUvxInstall:
+        "通过 uv tool 安装官方 ACP Registry 发布的 Python 工具，安装后系统终端与 Pamu 共享。",
+      guidanceTemplateRegistryUvxUpgrade:
+        "通过 uv tool 将该 ACP Agent 升级至最新版本。",
+      guidanceTemplateRegistryUvxUninstall:
+        "在用户终端通过 uv tool 卸载本机 CLI；仅移除 Pamu 实例配置不会卸载本机 CLI。",
+      guidanceTemplateRegistryBinaryWebsite:
+        "该智能体仅提供官方独立二进制分发，请前往官网安装、升级或卸载后点击重新检测。",
       authCardTitle: "账户认证与登录",
       authWaitingCli: "待检测",
       authWaitingCliHint: "待 CLI 可启动后自动检查账户登录状态。",
@@ -173,7 +229,7 @@ export const providersLocale = defineLocaleBundle({
         "CLI 已可启动，但尚未登录账户。请完成登录后点击「重新检测」。",
       authUnknown: "未知",
       authUnknownHint:
-        "CLI 已可启动，但未能提前确认账户登录状态；可先进入工作台并在开启会话时校验。",
+        "CLI 已可启动，但未能提前确认账户登录状态；可先进入工作台并在开启线程时校验。",
       antigravityAuthUnknownHint:
         "Antigravity CLI 已可启动；可在下方选择认证方式或点击应用内登录。",
       agyAuthMethodLabel: "Antigravity 认证方式",
@@ -196,6 +252,11 @@ export const providersLocale = defineLocaleBundle({
       openAuthUrl: "在浏览器打开登录链接",
       agyLoginCompleted: "登录已完成，正在刷新实例状态。",
       agyLoginCancelled: "已取消本次登录流程。",
+      authSubscribeFailed: "订阅认证状态更新失败。",
+      authLoginFailed: "启动登录流程失败。",
+      authCancelFailed: "取消登录流程失败。",
+      authLogoutFailed: "退出登录失败。",
+      authRefreshModelsFailed: "刷新模型目录失败。",
       configSectionTitle: "专属配置与环境变量",
       configSectionSubtitle:
         "敏感字段仅存入用户数据目录下的独立受限凭据存储，界面绝不回显明文。",
@@ -244,9 +305,9 @@ export const providersLocale = defineLocaleBundle({
       capabilityVerifiedHint:
         "如实声明该内置 Provider 经实测验证的能力支持范围。",
       capabilityNegotiatedHint:
-        "以下能力已由目标 Agent 的会话握手（initialize）动态协商确认。",
+        "以下能力已由目标 Agent 的原生会话握手（initialize）动态协商确认。",
       capabilityAcpPendingHint:
-        "通用 ACP 以保守基线起步，标为「握手后协商」的能力将在首次建立会话后按实际握手结果自动收敛。",
+        "通用 ACP 以保守基线起步，标为「握手后协商」的能力将在首次建立原生会话后按实际握手结果自动收敛。",
       capabilityBadgeBaseline: "保守基线",
       capabilityBadgeNegotiated: "已协商",
       capTextStreaming: "流式文本输出",
@@ -265,19 +326,19 @@ export const providersLocale = defineLocaleBundle({
       capHotSwitchPermission: "热切权限模式",
       capCompact: "上下文压缩",
       capCompactCustomInstructions: "压缩自定义指令",
-      capForkSession: "会话分支（Fork）",
-      capForkAtTurn: "按轮次分支",
-      capListNativeSessions: "原生历史会话列举",
+      capForkSession: "线程分叉（Fork）",
+      capForkAtTurn: "按轮次分叉",
+      capListNativeSessions: "原生会话历史列举",
       capSubagents: "原生子 Agent 协作",
       capSubagentCancel: "单个子 Agent 停止",
       capContextUsage: "上下文窗口用量遥测",
-      capDynamicCapabilities: "会话握手动态能力协商",
+      capDynamicCapabilities: "原生会话握手动态能力协商",
       capSupported: "支持",
       capUnsupported: "不支持",
       capNegotiatedPending: "握手后协商",
       piMcpUnsupportedTitle: "Pi 1.0 暂不支持外部 MCP",
       piMcpUnsupportedDescription:
-        "Pi 当前版本仅开放内置受控工具能力，外部 MCP 服务暂不注入 Pi 会话。",
+        "Pi 当前版本仅开放内置受控工具能力，外部 MCP 服务暂不注入 Pi 线程。",
       guideTitle: "安装与登录指引",
       guideSubtitle:
         "在系统终端完成安装或登录后，回到此处点击「重新检测」即可。",
@@ -404,7 +465,7 @@ export const providersLocale = defineLocaleBundle({
       addInstanceTitle: "Add Provider Instance",
       addInstanceDescription:
         "Add an isolated account or remote server for a built-in provider, or configure a generic ACP local command ({{count}} / {{max}}).",
-      addSelectDriver: "Provider type",
+      addSelectProvider: "Provider type",
       addInstanceSubmit: "Create instance",
       displayNameLabel: "Display name",
       displayNamePlaceholder: "e.g. Work Claude / Remote OpenCode",
@@ -459,6 +520,63 @@ export const providersLocale = defineLocaleBundle({
       runInTerminal: "Run in terminal",
       commandSentToTerminal:
         "Sent command to Pamu's integrated terminal. Click Re-check above once finished.",
+      guidanceChannelOfficialPowerShell: "Official PowerShell Installer",
+      guidanceChannelOfficialShell: "Official Shell Installer",
+      guidanceChannelCliSelfUpdate: "CLI Self-Update",
+      guidanceChannelOfficialDocs: "Official Documentation",
+      guidanceChannelNpmGlobal: "npm global",
+      guidanceChannelOpenCodeCli: "OpenCode CLI",
+      guidanceChannelNpmNpx: "npm / npx",
+      guidanceChannelUvTool: "uv tool",
+      guidanceChannelOfficialWebsite: "Official Website",
+      guidanceTemplateClaudeInstallPowerShell:
+        "Run the official PowerShell installer in your terminal. Both your shell and Pamu share the same claude CLI.",
+      guidanceTemplateClaudeInstallShell:
+        "Run the official shell installer in your terminal. Both your shell and Pamu share the same claude CLI.",
+      guidanceTemplateClaudeUpgrade:
+        "Run the official Claude Code self-update command. If installed via an external package manager, upgrade it through that manager.",
+      guidanceTemplateClaudeUninstall:
+        "Run this command if installed globally via npm. If installed via the official script or Homebrew, follow the official documentation.",
+      guidanceTemplateCodexInstall:
+        "Install the official Codex CLI globally via npm so your shell and Pamu share the same executable.",
+      guidanceTemplateCodexUpgrade:
+        "Upgrade the global Codex CLI via npm. If installed via Homebrew, run brew upgrade codex instead.",
+      guidanceTemplateCodexUninstall:
+        "Run this in your terminal to uninstall the global npm Codex CLI. Pamu conversation history is not deleted.",
+      guidanceTemplateAntigravityInstallPowerShell:
+        "Run the official Google Antigravity PowerShell install or update script.",
+      guidanceTemplateAntigravityInstallShell:
+        "Run the official Google Antigravity shell install or update script.",
+      guidanceTemplateAntigravityUninstall:
+        "Follow the official Google Antigravity documentation to uninstall the local CLI. Removing an instance in Pamu does not uninstall the binary.",
+      guidanceTemplateOpenCodeInstallPowerShell:
+        "Install the OpenCode 2.x CLI via the official PowerShell installer (or run npm install -g opencode-ai@latest).",
+      guidanceTemplateOpenCodeInstallShell:
+        "Install the OpenCode 2.x CLI via the official shell installer (or run npm install -g opencode-ai@latest).",
+      guidanceTemplateOpenCodeUpgrade:
+        "Upgrade via OpenCode 2.x self-update. If you are still on 1.x, re-run the official installer or npm install -g opencode-ai@latest.",
+      guidanceTemplateOpenCodeUninstall:
+        "Run this command if installed via npm. If installed via the official script or Homebrew, follow the official documentation.",
+      guidanceTemplatePiInstall:
+        "Install the official Pi CLI globally via npm to use it directly in Pamu.",
+      guidanceTemplatePiUpgrade:
+        "Upgrade the global Pi CLI to the latest version via npm.",
+      guidanceTemplatePiUninstall:
+        "Run this in your terminal to uninstall the global npm Pi CLI. Saved Pamu threads are unaffected.",
+      guidanceTemplateRegistryNpxInstall:
+        "Install this official ACP Registry Node.js package globally via npm, then add it to Pamu.",
+      guidanceTemplateRegistryNpxUpgrade:
+        "Upgrade this ACP agent to the latest version via npm.",
+      guidanceTemplateRegistryNpxUninstall:
+        "Uninstall the global npm package in your terminal. Removing the Pamu instance alone does not uninstall the CLI.",
+      guidanceTemplateRegistryUvxInstall:
+        "Install this official ACP Registry Python tool via uv tool so your shell and Pamu share it.",
+      guidanceTemplateRegistryUvxUpgrade:
+        "Upgrade this ACP agent to the latest version via uv tool.",
+      guidanceTemplateRegistryUvxUninstall:
+        "Uninstall the local CLI via uv tool in your terminal. Removing the Pamu instance alone does not uninstall the CLI.",
+      guidanceTemplateRegistryBinaryWebsite:
+        "This agent is distributed only as an official standalone binary. Install, upgrade, or uninstall it from the official website, then refresh detection.",
       authCardTitle: "Authentication & Sign-in",
       authWaitingCli: "Pending",
       authWaitingCliHint:
@@ -494,6 +612,11 @@ export const providersLocale = defineLocaleBundle({
       openAuthUrl: "Open sign-in URL in browser",
       agyLoginCompleted: "Sign-in completed. Refreshing instance status.",
       agyLoginCancelled: "Sign-in cancelled.",
+      authSubscribeFailed: "Failed to subscribe to sign-in status updates.",
+      authLoginFailed: "Login failed.",
+      authCancelFailed: "Cancel failed.",
+      authLogoutFailed: "Logout failed.",
+      authRefreshModelsFailed: "Model refresh failed.",
       configSectionTitle: "Configuration & Environment",
       configSectionSubtitle:
         "Sensitive fields are written exclusively to the restricted Instance Secret Store and never echoed back.",

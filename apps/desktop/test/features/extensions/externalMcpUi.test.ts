@@ -18,7 +18,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { resetAppStateForTests } from "#test/support/resetAppState";
-import { createDefaultBuiltinInstances } from "@/agent/shell";
+import { createToastCapture } from "#test/support/toastCapture";
+import { compileSecretFieldPatch } from "@/components/secret-field";
 import { Dialog } from "@/components/ui/dialog";
 import {
   buildCreateExternalMcpInput,
@@ -40,10 +41,11 @@ import {
   WorkspaceTrustReviewDialogBody,
 } from "@/features/extensions";
 import i18n from "@/i18n";
-import { getToastSnapshot } from "@/state";
+import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
 
-afterEach(() => {
+afterEach(async () => {
   resetAppStateForTests();
+  await i18n.changeLanguage("zh-CN");
 });
 
 const SAMPLE_WORKSPACES: Workspace[] = [
@@ -454,6 +456,75 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     });
   });
 
+  test("aligns External MCP and Provider SecretField trim() behavior identically across keep, set, and clear", () => {
+    const cases: Array<{
+      hasStoredSecret: boolean;
+      mode: "keep" | "set" | "clear";
+      inputValue: string;
+    }> = [
+      { hasStoredSecret: true, mode: "keep", inputValue: "  ignored  " },
+      { hasStoredSecret: true, mode: "set", inputValue: "  tok_live_123  " },
+      { hasStoredSecret: true, mode: "set", inputValue: "   \t  " },
+      { hasStoredSecret: false, mode: "set", inputValue: "   " },
+      { hasStoredSecret: false, mode: "set", inputValue: "\nsecret_val\n" },
+      { hasStoredSecret: true, mode: "clear", inputValue: "  ignored  " },
+      { hasStoredSecret: false, mode: "clear", inputValue: "" },
+    ];
+
+    for (const entry of cases) {
+      const expected = compileSecretFieldPatch(entry);
+      const httpUpdate = buildUpdateExternalMcpInput("remote-parity", {
+        ...createEmptyExternalMcpDraft(),
+        name: "Parity",
+        transportKind: "streamable_http",
+        url: "https://mcp.example.com",
+        authKind: "bearer",
+        hasStoredBearerToken: entry.hasStoredSecret,
+        bearerAction: entry.mode,
+        bearerToken: entry.inputValue,
+        headerRows: [
+          {
+            rowId: "h-1",
+            name: "X-Api-Key",
+            sensitive: true,
+            value: entry.inputValue,
+            hasStoredSecret: entry.hasStoredSecret,
+            secretAction: entry.mode,
+          },
+        ],
+      });
+      expect(httpUpdate.transport?.type).toBe("streamable_http");
+      if (httpUpdate.transport?.type === "streamable_http") {
+        expect(httpUpdate.transport.auth).toEqual({
+          kind: "bearer",
+          token: expected,
+        });
+        expect(httpUpdate.transport.headers?.[0]?.secret).toEqual(expected);
+      }
+
+      const stdioUpdate = buildUpdateExternalMcpInput("stdio-parity", {
+        ...createEmptyExternalMcpDraft(),
+        name: "StdioParity",
+        transportKind: "stdio",
+        command: "node",
+        envRows: [
+          {
+            rowId: "e-1",
+            name: "API_TOKEN",
+            sensitive: true,
+            value: entry.inputValue,
+            hasStoredSecret: entry.hasStoredSecret,
+            secretAction: entry.mode,
+          },
+        ],
+      });
+      expect(stdioUpdate.transport?.type).toBe("stdio");
+      if (stdioUpdate.transport?.type === "stdio") {
+        expect(stdioUpdate.transport.env?.[0]?.secret).toEqual(expected);
+      }
+    }
+  });
+
   test("keeps MCP form key stable across same-server re-renders and surfaces async rejection toasts", async () => {
     const serverA1: ExternalMcpServerConfig = {
       id: "mcp-a",
@@ -480,18 +551,21 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       buildExternalMcpFormKey(true, serverA1),
     );
 
-    const busyTransitions: boolean[] = [];
-    const ok = await runMcpBusyMutation(
-      (nextBusy) => busyTransitions.push(nextBusy),
-      async () => {
-        throw new Error("MCP storage write failed");
-      },
-    );
-    expect(ok).toBe(false);
-    expect(busyTransitions).toEqual([true, false]);
-    expect(getToastSnapshot().latestError).toContain(
-      "MCP storage write failed",
-    );
+    const toast = createToastCapture();
+    try {
+      const busyTransitions: boolean[] = [];
+      const ok = await runMcpBusyMutation(
+        (nextBusy) => busyTransitions.push(nextBusy),
+        async () => {
+          throw new Error("MCP storage write failed");
+        },
+      );
+      expect(ok).toBe(false);
+      expect(busyTransitions).toEqual([true, false]);
+      expect(toast.latestError()).toContain("MCP storage write failed");
+    } finally {
+      toast.dispose();
+    }
   });
 
   test("renders Native MCP one-click import trigger, conflict rename/overwrite dialog, and redacted secret prompts", async () => {

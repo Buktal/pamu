@@ -16,7 +16,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { resolveAccentDotClass } from "@/lib/providerDrivers";
+import { resolveAccentDotClass } from "@/lib/providerDescriptors";
 
 export interface ExtensionsProviderSelectorProps {
   instances?: readonly ProviderInstanceConfig[];
@@ -64,7 +64,7 @@ export function ExtensionsProviderSelector({
         <span
           className={cn(
             "size-2 shrink-0 rounded-full",
-            resolveAccentDotClass(active.accentColor, active.driver),
+            resolveAccentDotClass(active.accentColor, active.providerKind),
           )}
         />
         <span className="max-w-44 truncate">{active.displayName}</span>
@@ -88,7 +88,7 @@ export function ExtensionsProviderSelector({
                 <span
                   className={cn(
                     "size-2 shrink-0 rounded-full",
-                    resolveAccentDotClass(inst.accentColor, inst.driver),
+                    resolveAccentDotClass(inst.accentColor, inst.providerKind),
                   )}
                 />
                 <span className="truncate">{inst.displayName}</span>

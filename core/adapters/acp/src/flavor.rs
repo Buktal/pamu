@@ -5,27 +5,29 @@ use std::{
     any::Any,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
 use agent_client_protocol::{
-    Client,
     schema::ProtocolVersion,
     v1::schema::{
         AgentCapabilities, AuthMethod, AuthMethodId, AuthenticateRequest, ClientCapabilities,
         ElicitationCapabilities, ElicitationFormCapabilities, InitializeRequest,
     },
 };
-use tokio::time::timeout;
 
-use pamu_adapter_support::process::{self, CliProbeError};
+use pamu_adapter_support::failure::CliProbeError;
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpSourceKind, PermissionMode, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderDriverConfig, ProviderDriverKind,
-    ProviderFuture, ProviderSettings, ProviderStatus, ProviderUnavailableKind, SlashCommandInfo,
+    ProviderCapabilities, ProviderCatalog, ProviderConfig, ProviderError, ProviderFuture,
+    ProviderKind, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
+    SlashCommandInfo,
 };
 
-use crate::{HANDSHAKE, transport};
+use crate::{
+    HANDSHAKE,
+    ephemeral::{AcpEphemeralClient, AcpEphemeralError},
+};
 
 /// Inline image caps advertised when an ACP peer negotiates `promptCapabilities.image = true`.
 pub const ACP_MAX_INLINE_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -55,40 +57,40 @@ pub trait AcpFlavor: Send + Sync {
     /// Returns the honest static capability baseline advertised before a live `initialize` handshake.
     fn baseline_capabilities(&self) -> ProviderCapabilities;
 
-    /// Resolves the concrete executable, literal argument vector, and process environment for `settings`.
+    /// Resolves the concrete executable, literal argument vector, and process environment for `launch`.
     fn resolve_command(
         &self,
-        settings: &ProviderSettings,
+        launch: &ResolvedProviderLaunch,
     ) -> Result<ResolvedAcpCommand, CliProbeError>;
 
-    /// Probes availability, version, auth status, and optional negotiated capabilities for `settings`.
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus>;
+    /// Probes availability, version, auth status, and optional negotiated capabilities for `launch`.
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus>;
 
     /// Optional flavor-specific catalog probe (returns `None` to use the generic ACP catalog probe).
     fn list_catalog(
         &self,
         _workspace: PathBuf,
-        _settings: ProviderSettings,
-    ) -> Option<ProviderFuture<Result<ProviderCatalog, String>>> {
+        _launch: ResolvedProviderLaunch,
+    ) -> Option<ProviderFuture<Result<ProviderCatalog, ProviderError>>> {
         None
     }
 
     /// Reads a lightweight local disk catalog cache without spawning an ACP subprocess.
-    fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+    fn load_cached_catalog(&self, _launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
         None
     }
 
     /// Optional flavor hook invoked when a live ACP session observes models or slash commands.
-    fn on_catalog_observed(&self, _settings: &ProviderSettings, _catalog: &ProviderCatalog) {}
+    fn on_catalog_observed(&self, _launch: &ResolvedProviderLaunch, _catalog: &ProviderCatalog) {}
 
     /// Optional flavor hook invoked when ACP `session/new` or `session/resume` reports advertised mode IDs.
-    fn on_session_modes_observed(&self, _settings: &ProviderSettings, _modes: &[String]) {}
+    fn on_session_modes_observed(&self, _launch: &ResolvedProviderLaunch, _modes: &[String]) {}
 
     /// Selects the target ACP `session/set_mode` identifier for `permission_mode`.
     /// Defaults to `read_only_mode` under `PermissionMode::ReadOnly` and `default_mode` otherwise.
     fn preferred_acp_session_mode(
         &self,
-        _settings: &ProviderSettings,
+        _launch: &ResolvedProviderLaunch,
         permission_mode: PermissionMode,
         default_mode: Option<&str>,
         read_only_mode: Option<&str>,
@@ -112,7 +114,7 @@ pub trait AcpFlavor: Send + Sync {
     /// Optional flavor hook reading on-demand quota windows on explicit user refresh (zero polling).
     fn refresh_quota_windows(
         &self,
-        _settings: ProviderSettings,
+        _launch: ResolvedProviderLaunch,
     ) -> Option<ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>>> {
         None
     }
@@ -207,11 +209,12 @@ pub(crate) fn resolve_local_command_path(raw: &str) -> Result<PathBuf, CliProbeE
             message: format!("找不到可执行的 ACP 命令：{}", cleaned.display()),
         });
     }
-    let fallbacks: Vec<PathBuf> = process::local_bin_dir().into_iter().collect();
+    let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
     let name = cleaned
         .to_str()
         .ok_or_else(|| "ACP 命令名称无法用 UTF-8 表示".to_string())?;
     process::resolve_executable_with_fallbacks(name, None, &fallbacks, resolve_acp_entry)
+        .map_err(CliProbeError::from)
 }
 
 /// Applies resolved literal args, env removals, and env additions onto a `tokio::process::Command`.
@@ -235,7 +238,7 @@ pub fn build_spawn_command(
 
 /// Conservative baseline capabilities for generic ACP local instances prior to `initialize` handshake.
 pub const GENERIC_ACP_BASELINE_CAPABILITIES: ProviderCapabilities =
-    ProviderDriverKind::Acp.baseline_capabilities();
+    ProviderKind::Acp.baseline_capabilities();
 
 /// Generic ACP flavor executing arbitrary user-configured `local` commands with literal argument arrays.
 /// Official registry entries (`AcpSourceKind::Registry`) are dispatched by the registry flavor.
@@ -260,13 +263,13 @@ impl AcpFlavor for GenericLocalFlavor {
     /// Resolves the configured local command or ACP Registry user-PATH CLI, literal args, and env.
     fn resolve_command(
         &self,
-        settings: &ProviderSettings,
+        launch: &ResolvedProviderLaunch,
     ) -> Result<ResolvedAcpCommand, CliProbeError> {
-        match &settings.driver_config {
-            Some(ProviderDriverConfig::Acp(cfg)) if cfg.source == AcpSourceKind::Registry => {
-                resolve_registry_acp_command(cfg, settings)
+        match &launch.spec.provider_config {
+            Some(ProviderConfig::Acp(cfg)) if cfg.source == AcpSourceKind::Registry => {
+                resolve_registry_acp_command(cfg, launch)
             }
-            Some(ProviderDriverConfig::Acp(cfg)) => {
+            Some(ProviderConfig::Acp(cfg)) => {
                 let cmd = cfg
                     .command_path
                     .as_deref()
@@ -274,7 +277,8 @@ impl AcpFlavor for GenericLocalFlavor {
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
                     .or_else(|| {
-                        settings
+                        launch
+                            .spec
                             .executable_path
                             .as_deref()
                             .and_then(|p| p.to_str())
@@ -287,13 +291,14 @@ impl AcpFlavor for GenericLocalFlavor {
                 Ok(ResolvedAcpCommand {
                     executable,
                     args: cfg.command_args.clone(),
-                    env_set: settings.runtime.environment.clone(),
+                    env_set: launch.runtime.environment.clone(),
                     env_remove: Vec::new(),
                     temp_guard: None,
                 })
             }
             _ => {
-                let cmd = settings
+                let cmd = launch
+                    .spec
                     .executable_path
                     .as_deref()
                     .and_then(|p| p.to_str())
@@ -305,7 +310,7 @@ impl AcpFlavor for GenericLocalFlavor {
                 Ok(ResolvedAcpCommand {
                     executable,
                     args: Vec::new(),
-                    env_set: settings.runtime.environment.clone(),
+                    env_set: launch.runtime.environment.clone(),
                     env_remove: Vec::new(),
                     temp_guard: None,
                 })
@@ -315,15 +320,15 @@ impl AcpFlavor for GenericLocalFlavor {
 
     /// Probes generic ACP readiness via a short-lived `initialize` handshake and returns
     /// decoupled CLI availability, auth status, advertised `authMethods`, and negotiated capabilities.
-    fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         let baseline = self.baseline_capabilities();
-        let resolved = self.resolve_command(&settings);
+        let resolved = self.resolve_command(&launch);
         Box::pin(async move {
             let resolved = match resolved {
                 Ok(cmd) => cmd,
                 Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
             };
-            match probe_via_initialize(&resolved, baseline).await {
+            match probe_via_initialize(&resolved, baseline, &launch.runtime.secret_values).await {
                 Ok(handshake) => {
                     let auth = derive_acp_auth_status(&handshake.auth_methods, &resolved.env_set);
                     ProviderStatus::Available {
@@ -346,7 +351,7 @@ impl AcpFlavor for GenericLocalFlavor {
 /// discovers the user's system CLI by registry candidate names or `agent_id` on `PATH` / `~/.local/bin`.
 fn resolve_registry_acp_command(
     cfg: &pamu_provider_api::AcpInstanceConfig,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Result<ResolvedAcpCommand, CliProbeError> {
     let agent_id = cfg
         .agent_id
@@ -362,7 +367,8 @@ fn resolve_registry_acp_command(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| {
-            settings
+            launch
+                .spec
                 .executable_path
                 .as_deref()
                 .and_then(|p| p.to_str())
@@ -371,7 +377,7 @@ fn resolve_registry_acp_command(
                 .map(str::to_string)
         });
 
-    let hint = settings.runtime.acp_registry_launch.as_ref();
+    let hint = launch.runtime.acp_registry_launch.as_ref();
     let executable = if let Some(cmd) = explicit_cmd {
         resolve_local_command_path(&cmd)?
     } else {
@@ -404,7 +410,7 @@ fn resolve_registry_acp_command(
     };
 
     let mut env_set = hint.map(|h| h.default_env.clone()).unwrap_or_default();
-    for (key, value) in &settings.runtime.environment {
+    for (key, value) in &launch.runtime.environment {
         if let Some(existing) = env_set.iter_mut().find(|(k, _)| k == key) {
             existing.1 = value.clone();
         } else {
@@ -620,83 +626,65 @@ pub fn derive_acp_auth_status(
 pub(crate) async fn probe_via_initialize(
     resolved: &ResolvedAcpCommand,
     baseline: ProviderCapabilities,
+    secret_values: &[String],
 ) -> Result<AcpProbeHandshake, CliProbeError> {
-    let command = build_spawn_command(resolved, None).map_err(|message| CliProbeError {
-        kind: ProviderUnavailableKind::LaunchFailed,
-        message,
-    })?;
-    let (mut child, stdin, stdout, stderr) =
-        process::spawn_piped(command).map_err(|message| CliProbeError {
-            kind: ProviderUnavailableKind::LaunchFailed,
-            message,
-        })?;
-    let peer = transport::bridge(stdin, stdout);
-
-    let handshake = timeout(HANDSHAKE, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
+    let client = AcpEphemeralClient::new(resolved, None, HANDSHAKE, secret_values);
+    let response = client
+        .run(
+            "ACP 握手探测失败",
+            "ACP 握手探测超时",
+            async |cx| {
                 cx.send_request(build_initialize_request())
                     .block_task()
                     .await
-            })
-            .await
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            AcpEphemeralError::Spawn(message) => CliProbeError {
+                kind: ProviderUnavailableKind::LaunchFailed,
+                message,
+            },
+            AcpEphemeralError::Protocol(message) | AcpEphemeralError::TimedOut(message) => {
+                CliProbeError::other(message)
+            }
+        })?;
+
+    let version = response
+        .agent_info
+        .as_ref()
+        .map(|info| info.version.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "ACP v1".into());
+    let capabilities = negotiate_initialize_capabilities(baseline, &response.agent_capabilities);
+    let auth_methods = extract_acp_auth_methods(&response.auth_methods, &resolved.executable);
+    Ok(AcpProbeHandshake {
+        version,
+        capabilities,
+        auth_methods,
     })
-    .await;
-
-    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
-
-    match handshake {
-        Ok(Ok(response)) => {
-            let version = response
-                .agent_info
-                .as_ref()
-                .map(|info| info.version.trim().to_string())
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "ACP v1".into());
-            let capabilities =
-                negotiate_initialize_capabilities(baseline, &response.agent_capabilities);
-            let auth_methods =
-                extract_acp_auth_methods(&response.auth_methods, &resolved.executable);
-            Ok(AcpProbeHandshake {
-                version,
-                capabilities,
-                auth_methods,
-            })
-        }
-        Ok(Err(error)) => Err(CliProbeError::other(
-            stderr
-                .format_error(format!("ACP 握手探测失败：{error}"), &[])
-                .await,
-        )),
-        Err(_) => Err(CliProbeError::other(
-            stderr.format_error("ACP 握手探测超时", &[]).await,
-        )),
-    }
 }
 
 /// Executes standard ACP `authenticate(methodId)` over a short-lived protocol connection.
 pub(crate) async fn authenticate_via_acp(
     resolved: &ResolvedAcpCommand,
     method_id: &str,
-) -> Result<ProviderAuthStatus, String> {
+    secret_values: &[String],
+) -> Result<ProviderAuthStatus, ProviderError> {
     let trimmed = method_id.trim();
     if trimmed.is_empty() {
-        return Err("认证方法 ID 不能为空".into());
+        return Err(ProviderError::UnsupportedAuthMethod(
+            "认证方法 ID 不能为空".into(),
+        ));
     }
-    let command = build_spawn_command(resolved, None)?;
-    let (mut child, stdin, stdout, stderr) = process::spawn_piped(command)?;
-    let peer = transport::bridge(stdin, stdout);
     let target_method = trimmed.to_string();
+    let client = AcpEphemeralClient::new(resolved, None, HANDSHAKE, secret_values);
 
-    let result = timeout(HANDSHAKE, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
+    client
+        .run(
+            "ACP 协议认证失败",
+            "ACP 协议认证超时",
+            async |cx| {
                 let init = cx
                     .send_request(build_initialize_request())
                     .block_task()
@@ -711,24 +699,19 @@ pub(crate) async fn authenticate_via_acp(
                 )))
                 .block_task()
                 .await?;
-                Ok::<(), agent_client_protocol::Error>(())
-            })
-            .await
+                Ok(())
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            AcpEphemeralError::Spawn(msg) => ProviderError::ConnectionFailed(msg),
+            AcpEphemeralError::Protocol(msg) | AcpEphemeralError::TimedOut(msg) => {
+                ProviderError::AuthFailed(msg)
+            }
+        })?;
+
+    Ok(ProviderAuthStatus::Authenticated {
+        label: Some(trimmed.to_string()),
+        account: None,
     })
-    .await;
-
-    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
-
-    match result {
-        Ok(Ok(())) => Ok(ProviderAuthStatus::Authenticated {
-            label: Some(trimmed.to_string()),
-            account: None,
-        }),
-        Ok(Err(err)) => Err(stderr
-            .format_error(format!("ACP 协议认证失败：{err}"), &[])
-            .await),
-        Err(_) => Err(stderr.format_error("ACP 协议认证超时", &[]).await),
-    }
 }

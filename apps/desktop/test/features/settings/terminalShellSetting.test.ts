@@ -11,18 +11,13 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createToastCapture } from "#test/support/toastCapture";
 import {
   createCommandFailure,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  applySettingsPatch,
-  DEFAULT_DESKTOP_SETTINGS,
-  getDesktopSettings,
-  getTerminalShellInfo,
-  pickTerminalShell,
-} from "@/agent/shell";
+import { getDesktopSettings } from "@/agent/shell";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { GeneralSettingsSection } from "@/features/settings/SettingsView";
 import { TerminalShellSettingRowView } from "@/features/settings/TerminalShellSettingRow";
@@ -32,7 +27,11 @@ import {
   validateTerminalShellInput,
 } from "@/features/settings/terminalShellSetting";
 import i18n from "@/i18n";
-import { appToast, getToastSnapshot, useSettingsStore } from "@/state";
+import { appToast, useSettingsStore } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/desktopSettingsModel";
 
 // Installs a per-test ShellTransport harness backed by local settings and shell-info state.
 function installTerminalShellTestHarness(options?: {
@@ -213,21 +212,26 @@ describe("settingsStore.setTerminalShell optimistic update and rollback", () => 
     );
 
     // 2. Host failure during optimistic update rolls back to previous saved value and records errorKey
-    let sawOptimisticValue: string | null | undefined;
-    harness.setUpdateOverride(async () => {
-      sawOptimisticValue = useSettingsStore.getState().settings.terminalShell;
-      throw createCommandFailure("settings_io_error", "disk full");
-    });
+    const toast = createToastCapture();
+    try {
+      let sawOptimisticValue: string | null | undefined;
+      harness.setUpdateOverride(async () => {
+        sawOptimisticValue = useSettingsStore.getState().settings.terminalShell;
+        throw createCommandFailure("settings_io_error", "disk full");
+      });
 
-    const failedOk = await useSettingsStore
-      .getState()
-      .setTerminalShell("/bin/zsh");
-    expect(sawOptimisticValue).toBe("/bin/zsh");
-    expect(failedOk).toBe(false);
-    expect(useSettingsStore.getState().settings.terminalShell).toBe(
-      "C:\\Program Files\\Git\\bin\\bash.exe",
-    );
-    expect(getToastSnapshot().latestError).toContain("disk full");
+      const failedOk = await useSettingsStore
+        .getState()
+        .setTerminalShell("/bin/zsh");
+      expect(sawOptimisticValue).toBe("/bin/zsh");
+      expect(failedOk).toBe(false);
+      expect(useSettingsStore.getState().settings.terminalShell).toBe(
+        "C:\\Program Files\\Git\\bin\\bash.exe",
+      );
+      expect(toast.latestError()).toContain("disk full");
+    } finally {
+      toast.dispose();
+    }
 
     // 3. Clearing back to automatic platform detection persists null
     harness.setUpdateOverride(null);
@@ -241,12 +245,7 @@ describe("settingsStore.setTerminalShell optimistic update and rollback", () => 
 describe("createTerminalShellSettingController", () => {
   // Creates a controller wired directly to the real settingsStore + scoped ShellTransport seam.
   function createWiredController() {
-    return createTerminalShellSettingController({
-      getSavedShell: () => useSettingsStore.getState().settings.terminalShell,
-      saveShell: (shell) => useSettingsStore.getState().setTerminalShell(shell),
-      getTerminalShellInfo,
-      pickTerminalShell,
-    });
+    return createTerminalShellSettingController();
   }
 
   test("loads auto-detected shell info, saves custom shell, and resets back to auto-detect", async () => {
@@ -326,15 +325,15 @@ describe("createTerminalShellSettingController", () => {
 
   test("blocks invalid inputs at client boundary without firing save IPC and preserves saved shell", async () => {
     let saveCalls = 0;
-    const controller = createTerminalShellSettingController({
-      getSavedShell: () => "pwsh",
-      saveShell: async () => {
-        saveCalls += 1;
-        return true;
-      },
-      getTerminalShellInfo,
-      pickTerminalShell,
+    const harness = installTerminalShellTestHarness({
+      initialTerminalShell: "pwsh",
     });
+    harness.setUpdateOverride(async (patch) => {
+      saveCalls += 1;
+      return applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, patch);
+    });
+    useSettingsStore.setState({ settings: await getDesktopSettings() });
+    const controller = createTerminalShellSettingController();
     controller.syncSavedShell("pwsh");
 
     // Over 1,024 chars rejected without IPC write

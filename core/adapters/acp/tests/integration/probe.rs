@@ -6,8 +6,8 @@ use std::path::Path;
 
 use pamu_adapter_acp::AcpAdapter;
 use pamu_provider_api::{
-    AcpInstanceConfig, AcpSourceKind, ProviderAdapter, ProviderDriverConfig, ProviderSettings,
-    ProviderStatus,
+    AcpInstanceConfig, AcpSourceKind, ProviderAdapter, ProviderConfig, ProviderLaunchSpec,
+    ProviderStatus, ResolvedProviderLaunch,
 };
 
 /// Verifies generic ACP `local` probing negotiates exact capabilities from `initialize` per instance args
@@ -19,17 +19,17 @@ async fn probes_generic_acp_local_command_with_honest_negotiated_capabilities() 
 
     // Minimal peer: no resume, no image.
     let minimal_status = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-minimal".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Local,
                 command_path: Some(fixture.to_string_lossy().into_owned()),
                 command_args: vec!["--no-resume".into()],
                 ..AcpInstanceConfig::default()
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match minimal_status {
         ProviderStatus::Available {
@@ -55,17 +55,17 @@ async fn probes_generic_acp_local_command_with_honest_negotiated_capabilities() 
 
     // Rich peer: resume + image enabled via literal args.
     let rich_status = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-rich".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Local,
                 command_path: Some(fixture.to_string_lossy().into_owned()),
                 command_args: vec!["--image-cap".into()],
                 ..AcpInstanceConfig::default()
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     match rich_status {
         ProviderStatus::Available {
@@ -81,16 +81,16 @@ async fn probes_generic_acp_local_command_with_honest_negotiated_capabilities() 
 
     // Registry source without a registry launch payload is rejected cleanly.
     let registry_status = adapter
-        .probe(ProviderSettings {
+        .probe(ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             instance_id: Some("acp-reg".into()),
-            driver_config: Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 source: AcpSourceKind::Registry,
                 agent_id: Some("some-registry-agent".into()),
                 ..AcpInstanceConfig::default()
             })),
-            ..ProviderSettings::default()
-        })
+            ..ProviderLaunchSpec::default()
+        }))
         .await;
     assert!(matches!(
         registry_status,

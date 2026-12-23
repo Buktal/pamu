@@ -1,6 +1,5 @@
 /**
- * Desktop shell command entry bound directly to the generated `tauri-specta` IPC bindings.
- * Pure desktop settings helpers live in `desktopSettingsModel.ts` and are re-exported here
+ * Desktop shell command entry bound directly to the generated `tauri-specta` IPC bindings
  * alongside client-side external URL protocol validation.
  */
 import {
@@ -21,6 +20,7 @@ import {
   isDesktopHost,
   listenEvent,
   unwrapCommand,
+  unwrapHostPromise,
   unwrapVoidCommand,
 } from "./bridge";
 import {
@@ -29,13 +29,6 @@ import {
   type WindowDragDropEvent,
 } from "./transport";
 
-export {
-  applySettingsPatch,
-  createDefaultBuiltinInstances,
-  DEFAULT_DESKTOP_SETTINGS,
-  getInstanceExecutablePath,
-  normalizePathInput,
-} from "./desktopSettingsModel";
 export type { UnfocusedAttentionNotification, WindowDragDropEvent };
 export { isDesktopHost };
 
@@ -60,11 +53,6 @@ export const pickTerminalShell = bindCommand("pickTerminalShell", () =>
 export const getWorktreesDirectoryInfo = bindCommand(
   "getWorktreesDirectoryInfo",
   () => unwrapCommand(() => ipcCommands.shellGetWorktreesDirectoryInfo()),
-);
-
-export const pickWorktreesDirectory = bindCommand(
-  "pickWorktreesDirectory",
-  () => unwrapCommand(() => ipcCommands.shellPickWorktreesDirectory()),
 );
 
 export const createProviderInstance = bindCommand(
@@ -211,22 +199,21 @@ export const subscribeUpdateState = bindCommand(
 );
 
 // Window controls, drag-drop & menu events
-export const minimizeWindow = bindCommand("minimizeWindow", async () => {
-  await getCurrentWindow().minimize();
-});
+export const minimizeWindow = bindCommand("minimizeWindow", () =>
+  unwrapHostPromise(() => getCurrentWindow().minimize()),
+);
 
-export const toggleMaximizeWindow = bindCommand(
-  "toggleMaximizeWindow",
-  async () => {
+export const toggleMaximizeWindow = bindCommand("toggleMaximizeWindow", () =>
+  unwrapHostPromise(async () => {
     const current = getCurrentWindow();
     await current.toggleMaximize();
     return current.isMaximized();
-  },
+  }),
 );
 
-export const closeWindow = bindCommand("closeWindow", async () => {
-  await getCurrentWindow().close();
-});
+export const closeWindow = bindCommand("closeWindow", () =>
+  unwrapHostPromise(() => getCurrentWindow().close()),
+);
 
 export const requestUnfocusedAttention = bindCommand(
   "requestUnfocusedAttention",
@@ -256,36 +243,39 @@ export const subscribeNotificationClicked = bindCommand(
 
 export const subscribeWindowMaximized = bindCommand(
   "subscribeWindowMaximized",
-  async (onChange) => {
-    const current = getCurrentWindow();
-    onChange(await current.isMaximized());
-    return current.onResized(async () => {
+  (onChange) =>
+    unwrapHostPromise(async () => {
+      const current = getCurrentWindow();
       onChange(await current.isMaximized());
-    });
-  },
+      return current.onResized(async () => {
+        onChange(await current.isMaximized());
+      });
+    }),
 );
 
 export const subscribeDragDrop = bindCommand("subscribeDragDrop", (onEvent) =>
-  getCurrentWindow().onDragDropEvent((event) => {
-    const payload = event.payload;
-    if (payload.type === "leave") {
-      onEvent({ type: "leave" });
-      return;
-    }
-    if (payload.type === "over") {
+  unwrapHostPromise(() =>
+    getCurrentWindow().onDragDropEvent((event) => {
+      const payload = event.payload;
+      if (payload.type === "leave") {
+        onEvent({ type: "leave" });
+        return;
+      }
+      if (payload.type === "over") {
+        onEvent({
+          type: "over",
+          paths: [],
+          position: payload.position,
+        });
+        return;
+      }
       onEvent({
-        type: "over",
-        paths: [],
+        type: payload.type,
+        paths: payload.paths,
         position: payload.position,
       });
-      return;
-    }
-    onEvent({
-      type: payload.type,
-      paths: payload.paths,
-      position: payload.position,
-    });
-  }),
+    }),
+  ),
 );
 
 export const subscribeMenuActions = bindCommand(

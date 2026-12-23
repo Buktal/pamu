@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::checkpoints::ActiveCheckpointRestoreSummary;
-use crate::pull_requests::ActiveGitDeliverySummary;
+use crate::git_delivery::ActiveGitDeliverySummary;
 use crate::session_ops::ActiveCompactionSummary;
 use crate::worktrees::ActiveWorktreeCreationSummary;
 
@@ -78,20 +78,15 @@ pub struct ActiveLocalGitWriteSummary {
     pub detail: Option<String>,
 }
 
-/// Summary of one in-flight external MCP tool invocation blocking silent desktop exit.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ActiveMcpToolCallSummary {
-    pub call_id: String,
-    pub server_id: String,
-    pub server_name: String,
-    pub tool_name: String,
+/// Unified trait implemented by sibling subsystems to report active work blocking clean desktop exit.
+pub trait ExitBlockerSource: Send + Sync {
+    /// Appends this subsystem's active exit blockers into `summary`.
+    fn collect_blockers(&self, summary: &mut RuntimeExitSummary);
 }
 
 /// Snapshot of active turns, pending interactions, active terminal
 /// sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
-/// deliveries, context compactions, and in-flight MCP tool calls queried by
-/// the desktop exit and update barriers.
+/// deliveries, and context compactions queried by the desktop exit and update barriers.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeExitSummary {
@@ -102,17 +97,14 @@ pub struct RuntimeExitSummary {
     pub active_checkpoint_restores: Vec<ActiveCheckpointRestoreSummary>,
     pub active_git_deliveries: Vec<ActiveGitDeliverySummary>,
     pub active_compactions: Vec<ActiveCompactionSummary>,
-    pub active_mcp_servers: usize,
     pub active_terminals: Vec<ActiveTerminalSummary>,
     pub active_local_git_writes: Vec<ActiveLocalGitWriteSummary>,
-    pub active_mcp_tool_calls: Vec<ActiveMcpToolCallSummary>,
 }
 
 impl RuntimeExitSummary {
     /// Returns whether any active turn, pending interaction, active terminal,
     /// in-flight worktree creation, checkpoint restore, local Git write, remote Git delivery,
-    /// context compaction, or in-flight MCP tool call requires exit confirmation.
-    /// Idle connected external MCP servers do not trigger confirmation on their own.
+    /// or context compaction requires exit confirmation.
     pub fn has_pending_work(&self) -> bool {
         !self.active_turns.is_empty()
             || !self.pending_interactions.is_empty()
@@ -122,7 +114,6 @@ impl RuntimeExitSummary {
             || !self.active_compactions.is_empty()
             || !self.active_terminals.is_empty()
             || !self.active_local_git_writes.is_empty()
-            || !self.active_mcp_tool_calls.is_empty()
     }
 }
 

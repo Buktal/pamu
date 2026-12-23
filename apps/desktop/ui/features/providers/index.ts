@@ -1,6 +1,6 @@
 /**
  * Public entry point for the Providers management domain: first-launch onboarding,
- * settings setup panel, static driver metadata, instance readiness, and capabilities.
+ * settings setup panel, static provider metadata, instance readiness, and capabilities.
  */
 
 export { DeleteProviderInstanceDialog } from "./dialogs/DeleteProviderInstanceDialog";
@@ -9,16 +9,16 @@ export { ProviderDetailSection } from "./ProviderDetailSection";
 export { ProviderSetupPanel } from "./ProviderSetupPanel";
 export {
   buildInstanceProviderSettings,
-  createDefaultDriverConfig,
-  PROVIDER_DRIVER_CATALOG,
+  createDefaultProviderConfig,
+  PROVIDER_UI_CATALOG,
   resolveAccentDotClass,
   resolveInstanceSwitcherLabel,
-} from "./providerDrivers";
+} from "./providerDescriptorUi";
 export {
   AcpAuthMethodsPanel,
   buildEnvVarSecretUpdateInput,
-  DEFAULT_DRIVER_CAPABILITIES,
-  getDefaultDriverCapabilities,
+  DEFAULT_PROVIDER_CAPABILITIES,
+  getDefaultProviderCapabilities,
   isInitialOnboardingProbing,
   type ProviderInstanceState,
   readinessBadgeSpec,

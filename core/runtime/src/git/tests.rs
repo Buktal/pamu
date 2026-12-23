@@ -7,16 +7,13 @@ mod service {
 
     use pamu_provider_api::{
         PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-        ProviderStatus, SessionContext,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
     };
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
-    use crate::{
-        RuntimeServices, RuntimeServicesOptions,
-        model::{CreateThread, TurnStatus},
-    };
+    use crate::{RuntimeBuilder, RuntimeServicesOptions, model::CreateThread};
 
     /// Minimal test provider signaling immediately when a turn starts and finishing cleanly.
     struct NotifyStartAdapter {
@@ -46,7 +43,7 @@ mod service {
         }
 
         /// Reports the fixture provider as authenticated and available.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -63,7 +60,7 @@ mod service {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let started_tx = self.started_tx.clone();
             Box::pin(async move {
                 let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
@@ -119,11 +116,12 @@ mod service {
         init_temp_repo(repo_dir.path());
 
         let (adapter, mut started_rx) = NotifyStartAdapter::new();
-        let services = RuntimeServices::open_with_options(
-            &db_dir.path().join("agent.sqlite3"),
+        let services = RuntimeBuilder::new(
+            db_dir.path().join("agent.sqlite3"),
             vec![adapter as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions::default(),
         )
+        .services_options(RuntimeServicesOptions::default())
+        .build_services()
         .unwrap();
 
         let lib_ws = services
@@ -138,7 +136,7 @@ mod service {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("transient-lease-fixture"),
+                provider: ProviderLaunchSpec::new("transient-lease-fixture"),
                 instance_id: None,
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,
@@ -260,7 +258,7 @@ mod service {
 
         // Resolving a different repo prunes the dropped weak entry for `repo_a`.
         let (_key_b, _lock_b) = git.resolve_repo_lock(&repo_b).await;
-        let table = git.inner.repo_write_locks.lock().await;
+        let table = git.inner.repo_write_locks.entries.lock().await;
         assert!(
             !table.contains_key(&key_a),
             "released repo write lock entry must be pruned on subsequent lookups"
@@ -677,7 +675,7 @@ mod remote_push_tests {
         git::{
             GitPushBounds, classify_git_push_failure, remote_push::format_redacted_output_excerpt,
         },
-        pull_requests::{
+        git_delivery::{
             GIT_PUSH_PREVIEW_MAX_COMMITS, GitDeliveryKind, GitPushBranchRequest,
             GitPushFailureKind, GitPushPreviewRequest,
         },
@@ -751,12 +749,10 @@ mod remote_push_tests {
 
     /// Opens `RuntimeServices` in `dir` and registers `work` as a workspace, returning `(services, workspace_id)`.
     async fn open_services_with_workspace(dir: &Path, work: &Path) -> (RuntimeServices, Uuid) {
-        let services = RuntimeServices::open_with_options(
-            &dir.join("agent.sqlite3"),
-            [],
-            RuntimeServicesOptions::default(),
-        )
-        .unwrap();
+        let services = crate::RuntimeBuilder::new(dir.join("agent.sqlite3"), [])
+            .services_options(RuntimeServicesOptions::default())
+            .build_services()
+            .unwrap();
         let ws = services
             .runtime
             .register_workspace(work.to_path_buf())
@@ -1490,6 +1486,7 @@ mod remote_push_tests {
             truncated: false,
             total_stdout_bytes: 0,
             timed_out: false,
+            cancelled: false,
         };
         let err = crate::git::cli::map_git_command_error("git push", &fake_out);
         let msg = err.to_string();
@@ -1654,5 +1651,161 @@ mod remote_push_tests {
             !crate::git::watcher::should_trigger_git_refresh(&roots, &noisy_logs),
             "top-level .git/logs events must be filtered out"
         );
+    }
+
+    /// Verifies `list_branches` resolves branch orientation without scanning untracked files and
+    /// `push_git_branch` emits strictly monotonically increasing non-zero `GitChangedEvent.revision` values.
+    #[tokio::test]
+    async fn list_branches_handles_detached_head_and_push_emits_monotonic_revision() {
+        let (root, _bare, work) = setup_repo_with_bare_remote();
+        run_git(&work, &["checkout", "-b", "feat/monotonic"]);
+        fs::write(work.join("a.txt"), "v1\n").unwrap();
+        run_git(&work, &["add", "a.txt"]);
+        run_git(&work, &["commit", "-m", "v1"]);
+
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let exec_root = crate::workspace::ExecutionRoot::main(ws_id);
+
+        // Push twice and confirm strictly increasing revisions > 0.
+        let mut rx = services.git.subscribe_changed();
+        let push_1 = services
+            .git
+            .push_git_branch(crate::git_delivery::GitPushBranchRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                operation_id: None,
+                remote_name: Some("origin".into()),
+                expected_branch: "feat/monotonic".into(),
+                set_upstream: true,
+                confirm_default_branch: false,
+            })
+            .await
+            .unwrap();
+        assert!(push_1.ok);
+        let ev1 = rx.recv().await.unwrap();
+        assert!(ev1.revision > 0, "first push revision must be > 0");
+
+        fs::write(work.join("a.txt"), "v2\n").unwrap();
+        run_git(&work, &["add", "a.txt"]);
+        run_git(&work, &["commit", "-m", "v2"]);
+        let push_2 = services
+            .git
+            .push_git_branch(crate::git_delivery::GitPushBranchRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                operation_id: None,
+                remote_name: Some("origin".into()),
+                expected_branch: "feat/monotonic".into(),
+                set_upstream: false,
+                confirm_default_branch: false,
+            })
+            .await
+            .unwrap();
+        assert!(push_2.ok);
+        let ev2 = rx.recv().await.unwrap();
+        assert!(
+            ev2.revision > ev1.revision,
+            "second push revision ({}) must strictly exceed first ({})",
+            ev2.revision,
+            ev1.revision
+        );
+
+        // Verify `list_branches` works cleanly with untracked files and in detached HEAD state.
+        fs::write(work.join("untracked-noise.bin"), "ignored by list_branches").unwrap();
+        let branches = services.git.list_branches(exec_root.clone()).await.unwrap();
+        assert!(branches.available);
+        assert!(!branches.detached_head);
+        assert_eq!(branches.current_branch.as_deref(), Some("feat/monotonic"));
+        assert!(
+            branches
+                .branches
+                .iter()
+                .any(|b| b.name == "feat/monotonic" && b.is_current)
+        );
+
+        run_git(&work, &["checkout", "--detach", "HEAD"]);
+        let detached = services.git.list_branches(exec_root).await.unwrap();
+        assert!(detached.available);
+        assert!(detached.detached_head);
+        assert!(detached.branches.iter().all(|b| !b.is_current));
+    }
+
+    /// Deterministically verifies that a stdout overflow occurring before `wait_managed_child`
+    /// registers its waiter is retained via `notify_one()` and reclaims the sleeping child tree.
+    #[tokio::test]
+    async fn wait_managed_child_retains_early_stdout_overflow_permit_and_cancels_cleanly() {
+        let Ok(node) = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        ) else {
+            return;
+        };
+
+        // 1. Overflow before `wait_managed_child` begins polling must still trigger kill_tree().
+        let mut flood_cmd = pamu_platform::process::command(&node);
+        flood_cmd
+            .args([
+                "-e",
+                "process.stdout.write('x'.repeat(8192)); setTimeout(() => {}, 30000);",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = pamu_platform::process::ManagedChild::spawn(flood_cmd).unwrap();
+        let stdout_pipe = child.take_stdout().unwrap();
+        let overflow_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+        let notify_task = std::sync::Arc::clone(&overflow_notify);
+        let stdout_task = tokio::spawn(async move {
+            crate::git::cli::read_bounded_stdout_async(stdout_pipe, 1024, None, notify_task).await
+        });
+        let (_, truncated, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), stdout_task)
+                .await
+                .expect("stdout reader must hit cap quickly")
+                .expect("stdout task join")
+                .expect("stdout read");
+        assert!(truncated, "stdout reader must detect overflow");
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            crate::git::cli::wait_managed_child(&mut child, None, &overflow_notify, None),
+        )
+        .await
+        .expect("early overflow permit must wake wait_managed_child immediately")
+        .expect("wait_managed_child");
+        assert!(matches!(
+            outcome,
+            crate::git::cli::ManagedWaitOutcome::Overflowed
+        ));
+
+        // 2. Cancelling a live sleeping subprocess via CancellationToken returns Cancelled promptly.
+        let mut sleep_cmd = pamu_platform::process::command(&node);
+        sleep_cmd
+            .args(["-e", "setTimeout(() => {}, 30000);"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut sleep_child = pamu_platform::process::ManagedChild::spawn(sleep_cmd).unwrap();
+        let no_overflow = tokio::sync::Notify::new();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            trigger.cancel();
+        });
+        let cancel_outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            crate::git::cli::wait_managed_child(
+                &mut sleep_child,
+                None,
+                &no_overflow,
+                Some(&cancel),
+            ),
+        )
+        .await
+        .expect("cancellation must reclaim sleeping child immediately")
+        .expect("wait_managed_child");
+        assert!(matches!(
+            cancel_outcome,
+            crate::git::cli::ManagedWaitOutcome::Cancelled
+        ));
     }
 }

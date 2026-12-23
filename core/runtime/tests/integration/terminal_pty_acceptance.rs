@@ -32,14 +32,15 @@ fn nl() -> &'static str {
 
 /// Opens a fresh `RuntimeServices` bundle backed by a temporary SQLite database with custom terminal policy.
 fn open_services(db_dir: &Path, terminal_policy: TerminalPolicy) -> RuntimeServices {
-    RuntimeServices::open_with_options(
-        &db_dir.join("agent.sqlite3"),
+    pamu_agent_runtime::RuntimeBuilder::new(
+        db_dir.join("agent.sqlite3"),
         Vec::<Arc<dyn pamu_provider_api::ProviderAdapter>>::new(),
-        RuntimeServicesOptions {
-            terminal: terminal_policy,
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        terminal: terminal_policy,
+        ..RuntimeServicesOptions::default()
+    })
+    .build_services()
     .expect("runtime services must open cleanly")
 }
 
@@ -851,7 +852,7 @@ impl pamu_provider_api::ProviderAdapter for BlockingLeaseProvider {
 
     fn probe(
         &self,
-        _settings: pamu_provider_api::ProviderSettings,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> pamu_provider_api::ProviderFuture<pamu_provider_api::ProviderStatus> {
         Box::pin(async {
             pamu_provider_api::ProviderStatus::available(
@@ -868,7 +869,9 @@ impl pamu_provider_api::ProviderAdapter for BlockingLeaseProvider {
     fn connect(
         &self,
         _context: pamu_provider_api::SessionContext,
-    ) -> pamu_provider_api::ProviderFuture<Result<pamu_provider_api::ProviderSession, String>> {
+    ) -> pamu_provider_api::ProviderFuture<
+        Result<pamu_provider_api::ProviderSession, pamu_provider_api::ProviderError>,
+    > {
         let started_tx = self.started_tx.clone();
         let release_rx = self.release_rx.lock().unwrap().take();
         Box::pin(async move {
@@ -919,8 +922,12 @@ async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
         started_tx,
         release_rx: std::sync::Mutex::new(Some(release_rx)),
     });
-    let services =
-        RuntimeServices::open(&db_dir.path().join("agent.sqlite3"), vec![provider]).unwrap();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        db_dir.path().join("agent.sqlite3"),
+        vec![provider],
+    )
+    .build_services()
+    .unwrap();
     let workspace = services
         .runtime
         .register_workspace(ws_dir.path().to_path_buf())
@@ -935,7 +942,7 @@ async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: pamu_provider_api::ProviderSettings::new("terminal-lease-test"),
+            provider: pamu_provider_api::ProviderLaunchSpec::new("terminal-lease-test"),
             instance_id: None,
             permission_mode: Some(pamu_provider_api::PermissionMode::AutoEdit),
             model_id: None,

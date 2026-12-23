@@ -11,7 +11,7 @@ import { useEffect, useRef } from "react";
 export type ShortcutScope = "global" | "thread" | "composer";
 
 export type ShortcutLabelKey =
-  | "settings.shortcutNewTask"
+  | "settings.shortcutNewThread"
   | "settings.shortcutSearchThreads"
   | "settings.shortcutToggleSidebar"
   | "settings.shortcutToggleSidePane"
@@ -28,7 +28,7 @@ export type ShortcutLabelKey =
   | "settings.shortcutCloseView";
 
 export type ShortcutId =
-  | "new-task"
+  | "new-thread"
   | "search-threads"
   | "toggle-sidebar"
   | "toggle-side-pane"
@@ -104,8 +104,8 @@ const SCOPE_DEFAULT_PRIORITY: Record<ShortcutScope, number> = {
 // Single source of truth for registered application shortcuts.
 export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
   {
-    id: "new-task",
-    labelKey: "settings.shortcutNewTask",
+    id: "new-thread",
+    labelKey: "settings.shortcutNewThread",
     key: "n",
     requiresMod: true,
     scope: "global",
@@ -241,7 +241,9 @@ export function getShortcutSpec(id: ShortcutId): ShortcutSpec {
 }
 
 // Detects active IME composition across WebView2, WKWebView, and WebKitGTK (`isComposing`, `keyCode === 229`, or `Process` key).
-export function isImeComposing(event: KeyboardEvent): boolean {
+export function isImeComposing(
+  event: Pick<KeyboardEvent, "isComposing" | "keyCode" | "key">,
+): boolean {
   return event.isComposing || event.keyCode === 229 || event.key === "Process";
 }
 

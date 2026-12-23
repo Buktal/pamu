@@ -15,7 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
-import { PROVIDER_DRIVER_CATALOG } from "@/features/providers";
+import { PROVIDER_UI_CATALOG } from "@/features/providers";
 import { AgentBrandIcon } from "./AgentBrandIcon";
 import {
   type MarketplaceCardPrimaryAction,
@@ -58,7 +58,7 @@ export function MarketplaceCard({
           : null;
   const summary =
     entry.origin === "builtin"
-      ? t(PROVIDER_DRIVER_CATALOG[entry.driver].subtitleKey)
+      ? t(PROVIDER_UI_CATALOG[entry.providerKind].subtitleKey)
       : entry.description;
 
   const actionLabel = busy
@@ -104,7 +104,7 @@ export function MarketplaceCard({
           name={entry.name}
           iconUrl={entry.icon}
           origin={entry.origin}
-          driver={entry.driver}
+          providerKind={entry.providerKind}
         />
 
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">

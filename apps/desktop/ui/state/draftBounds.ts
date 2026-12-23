@@ -8,7 +8,7 @@ import {
   MAX_COMPOSER_DRAFTS,
   type WorkspaceReference,
 } from "@pamu/contracts";
-import { utf8ByteLength } from "@/lib/utils";
+import { upsertLruRecord, utf8ByteLength } from "@/lib/utils";
 
 export { utf8ByteLength };
 
@@ -96,13 +96,20 @@ export function upsertBoundedDraft(
   }
 
   const { text, truncated } = truncateDraftToUtf8ByteLimit(rawDraft, maxBytes);
-  const nextDrafts: Record<string, string> = {
-    ...state.drafts,
-    [threadId]: text,
-  };
-  const nextRichDrafts: Record<string, ComposerRichDraft> = {
-    ...(state.richDrafts ?? {}),
-  };
+  const boundedDrafts = upsertLruRecord(
+    state.drafts,
+    state.order,
+    threadId,
+    text,
+    null,
+    maxThreads,
+  );
+  const retained = new Set(boundedDrafts.order);
+
+  const nextRichDrafts: Record<string, ComposerRichDraft> = {};
+  for (const [id, entry] of Object.entries(state.richDrafts ?? {})) {
+    if (retained.has(id)) nextRichDrafts[id] = entry;
+  }
   // Retain serialized Lexical JSON (or structured references for remount reconstruction) within the 256 KiB UTF-8 budget.
   if (
     !truncated &&
@@ -118,29 +125,20 @@ export function upsertBoundedDraft(
     delete nextRichDrafts[threadId];
   }
 
-  const nextOrder = state.order.filter((id) => id !== threadId);
-  nextOrder.push(threadId);
-
-  const nextTruncated: Record<string, true> = { ...state.truncated };
+  const nextTruncated: Record<string, true> = {};
+  for (const id of Object.keys(state.truncated)) {
+    if (retained.has(id)) nextTruncated[id] = true;
+  }
   if (truncated) {
     nextTruncated[threadId] = true;
   } else {
     delete nextTruncated[threadId];
   }
 
-  while (nextOrder.length > maxThreads) {
-    const victim = nextOrder.shift();
-    if (victim !== undefined) {
-      delete nextDrafts[victim];
-      delete nextRichDrafts[victim];
-      delete nextTruncated[victim];
-    }
-  }
-
   return {
-    drafts: nextDrafts,
+    drafts: boundedDrafts.record,
     richDrafts: nextRichDrafts,
-    order: nextOrder,
+    order: boundedDrafts.order,
     truncated: nextTruncated,
   };
 }

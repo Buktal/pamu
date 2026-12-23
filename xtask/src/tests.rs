@@ -1,28 +1,42 @@
 //! Unit tests for `xtask` cryptographic minisign verification, `clap` CLI validation,
-//! and runtime-backed smoke fixtures.
+//! release preflight/packaging/manifest/changelog helpers, and runtime-backed smoke fixtures.
 
 #![allow(clippy::too_many_lines)]
 
-use std::{fs, path::PathBuf};
+use std::{collections::HashMap, fs, path::PathBuf};
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 #[cfg(feature = "seed-smoke-db")]
 use pamu_agent_runtime::{
-    AgentRuntime, CURRENT_SCHEMA_VERSION, RuntimeError, StorageError, StorageFailureKind,
-    ThreadSearchMode, ThreadSearchQuery,
-    model::{TurnItem, TurnStatus},
+    CURRENT_SCHEMA_VERSION, RuntimeBuilder, RuntimeError, StorageError, StorageFailureKind,
+    ThreadSearchMode, ThreadSearchQuery, model::TurnItem,
 };
+#[cfg(feature = "seed-smoke-db")]
+use pamu_provider_api::TurnStatus;
+use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
 #[cfg(feature = "seed-smoke-db")]
-use crate::SmokeDbKind;
-#[cfg(feature = "seed-smoke-db")]
-use crate::seed_smoke_db::{
-    CORRUPT_FIXTURE_BYTES, SMOKE_ASSISTANT_REPLY, SMOKE_COMPOSER_DRAFT, SMOKE_TURN_PROMPT,
-    seed_smoke_db,
+use crate::{
+    SmokeDbKind,
+    seed_smoke_db::{
+        CORRUPT_FIXTURE_BYTES, SMOKE_ASSISTANT_REPLY, SMOKE_COMPOSER_DRAFT, SMOKE_TURN_PROMPT,
+        seed_smoke_db,
+    },
 };
 use crate::{
+    cli::ReleaseSigningMode,
+    collect_package::{CollectPackageOptions, collect_desktop_package, parse_bundle_formats},
+    release_notes::generate_release_notes,
+    release_signing::{
+        VersionAlignmentInput, is_valid_semver, parse_explicit_boolean_flag,
+        validate_release_signing, validate_release_version_alignment, validate_tauri_pubkey,
+    },
     run_cli,
+    update_manifest::{
+        BuildManifestOptions, REQUIRED_PLATFORMS, build_update_manifest, is_valid_iso8601_utc,
+        validate_https_base_url, write_update_manifest,
+    },
     verify_sig::{load_pubkey_from_tauri_config, parse_public_key, verify_artifact_signature},
 };
 
@@ -213,7 +227,7 @@ fn seed_smoke_db_current_roundtrips_through_real_agent_runtime_public_apis() {
         .build()
         .unwrap();
     tokio_rt.block_on(async {
-        let runtime = AgentRuntime::open(&db_path, []).unwrap();
+        let runtime = RuntimeBuilder::new(&db_path, []).build().unwrap();
 
         let workspaces = runtime.workspaces().await.unwrap();
         assert_eq!(workspaces.len(), 1);
@@ -275,7 +289,7 @@ fn seed_smoke_db_higher_version_and_corrupt_are_rejected_without_mutation() {
     assert!(!dir.path().join("higher.sqlite3-wal").exists());
     assert!(!dir.path().join("higher.sqlite3-shm").exists());
 
-    let higher_err = AgentRuntime::open(&higher_path, []).err().unwrap();
+    let higher_err = RuntimeBuilder::new(&higher_path, []).build().err().unwrap();
     assert!(
         matches!(
             higher_err,
@@ -291,7 +305,10 @@ fn seed_smoke_db_higher_version_and_corrupt_are_rejected_without_mutation() {
     seed_smoke_db(&corrupt_path, SmokeDbKind::Corrupt).unwrap();
     assert_eq!(fs::read(&corrupt_path).unwrap(), CORRUPT_FIXTURE_BYTES);
 
-    let corrupt_err = AgentRuntime::open(&corrupt_path, []).err().unwrap();
+    let corrupt_err = RuntimeBuilder::new(&corrupt_path, [])
+        .build()
+        .err()
+        .unwrap();
     assert!(
         matches!(
             corrupt_err,
@@ -301,4 +318,828 @@ fn seed_smoke_db_higher_version_and_corrupt_are_rejected_without_mutation() {
         "unexpected corrupt error: {corrupt_err:?}"
     );
     assert_eq!(fs::read(&corrupt_path).unwrap(), CORRUPT_FIXTURE_BYTES);
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn write_fixture(path: &std::path::Path, bytes: &[u8]) -> String {
+    fs::write(path, bytes).unwrap();
+    sha256_hex(bytes)
+}
+
+fn seed_four_platform_test_vectors(
+    root: &std::path::Path,
+    version: &str,
+) -> HashMap<&'static str, (String, String)> {
+    let wrapped_sig = to_tauri_base64(TEST_PREHASHED_SIG_BOX);
+    let specs = [
+        (
+            "darwin-aarch64",
+            format!("Pamu_{version}_aarch64.app.tar.gz"),
+        ),
+        ("darwin-x86_64", format!("Pamu_{version}_x64.app.tar.gz")),
+        ("linux-x86_64", format!("Pamu_{version}_amd64.AppImage")),
+        ("windows-x86_64", format!("Pamu_{version}_x64-setup.exe")),
+    ];
+    let mut map = HashMap::new();
+    for (platform, filename) in specs {
+        let dir = root.join(platform);
+        fs::create_dir_all(&dir).unwrap();
+        let digest = write_fixture(&dir.join(&filename), TEST_PAYLOAD);
+        fs::write(
+            dir.join(format!("{filename}.sig")),
+            format!("{wrapped_sig}\n"),
+        )
+        .unwrap();
+        fs::write(dir.join("SHA256SUMS"), format!("{digest}  {filename}\n")).unwrap();
+        map.insert(platform, (filename, digest));
+    }
+    map
+}
+
+#[test]
+fn collect_desktop_package_handles_multi_and_single_format_and_fails_closed() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let target = "x86_64-unknown-linux-gnu";
+    let deb_dir = root.join("target").join(target).join("release/bundle/deb");
+    let appimage_dir = root
+        .join("target")
+        .join(target)
+        .join("release/bundle/appimage");
+    fs::create_dir_all(&deb_dir).unwrap();
+    fs::create_dir_all(&appimage_dir).unwrap();
+    let conf = root.join("tauri.conf.json");
+    fs::write(
+        &conf,
+        serde_json::json!({
+            "productName": "Pamu",
+            "identifier": "win.buktal.pamu",
+            "version": "0.1.0"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let deb_name = "Pamu_0.1.0_amd64.deb";
+    let appimage_name = "Pamu_0.1.0_amd64.AppImage";
+    let deb_hash = write_fixture(&deb_dir.join(deb_name), b"synthetic-deb-bytes");
+    let appimage_bytes = b"\x7fELFappimage";
+    let appimage_hash = write_fixture(&appimage_dir.join(appimage_name), appimage_bytes);
+    fs::write(appimage_dir.join(format!("{appimage_name}.sig")), b"sig").unwrap();
+
+    let dest = root.join("desktop-package");
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(dest.join("stale-previous-version.deb"), b"stale").unwrap();
+    let formats = parse_bundle_formats("deb,appimage").unwrap();
+    let meta = collect_desktop_package(&CollectPackageOptions {
+        target,
+        formats: &formats,
+        revision: "5340cb9d9c13999c75e96f9e4c5802c3d9ca868a",
+        cargo_target_dir: &root.join("target"),
+        tauri_config_path: &conf,
+        destination: &dest,
+    })
+    .unwrap();
+    assert!(!dest.join("stale-previous-version.deb").exists());
+    assert_eq!(meta.artifact, deb_name);
+    assert_eq!(meta.sha256, deb_hash);
+    assert_eq!(meta.artifacts.len(), 2);
+    assert_eq!(meta.artifacts[1].sha256, appimage_hash);
+    assert_eq!(
+        fs::read_to_string(dest.join("SHA256SUMS")).unwrap(),
+        format!("{deb_hash}  {deb_name}\n{appimage_hash}  {appimage_name}\n")
+    );
+    let build_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dest.join("build.json")).unwrap()).unwrap();
+    assert_eq!(build_json["artifacts"].as_array().unwrap().len(), 2);
+
+    fs::remove_file(appimage_dir.join(appimage_name)).unwrap();
+    let missing_err = collect_desktop_package(&CollectPackageOptions {
+        target,
+        formats: &formats,
+        revision: "rev",
+        cargo_target_dir: &root.join("target"),
+        tauri_config_path: &conf,
+        destination: &root.join("out-missing"),
+    })
+    .unwrap_err();
+    assert!(missing_err.contains("Expected one .AppImage installer"));
+
+    fs::write(appimage_dir.join("Pamu_0.1.0_amd64.AppImage"), b"a").unwrap();
+    fs::write(appimage_dir.join("Pamu_0.2.0_amd64.AppImage"), b"b").unwrap();
+    let dup_err = collect_desktop_package(&CollectPackageOptions {
+        target,
+        formats: &formats,
+        revision: "rev",
+        cargo_target_dir: &root.join("target"),
+        tauri_config_path: &conf,
+        destination: &root.join("out-dup"),
+    })
+    .unwrap_err();
+    assert!(dup_err.contains("found 2"));
+
+    assert!(
+        parse_bundle_formats("deb,unknown")
+            .unwrap_err()
+            .contains("Unsupported")
+    );
+    assert!(
+        parse_bundle_formats("deb,deb")
+            .unwrap_err()
+            .contains("Duplicate")
+    );
+    assert!(
+        parse_bundle_formats("")
+            .unwrap_err()
+            .contains("at least one")
+    );
+}
+
+#[test]
+fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
+    let valid_pubkey = to_tauri_base64(TEST_PUBKEY_BOX);
+    assert!(validate_tauri_pubkey(&valid_pubkey).is_ok());
+    assert!(validate_tauri_pubkey("").is_err());
+    assert!(validate_tauri_pubkey("not-base64!!!").is_err());
+    assert!(validate_tauri_pubkey(TEST_PUBKEY_RAW).is_err());
+    assert!(validate_tauri_pubkey(&to_tauri_base64("plain text without header")).is_err());
+
+    let make_key = |len: usize| {
+        let mut raw = vec![0x22u8; len];
+        raw[0] = 0x45;
+        raw[1] = 0x64;
+        to_tauri_base64(&format!(
+            "untrusted comment: minisign public key\n{}\n",
+            BASE64_STANDARD.encode(raw)
+        ))
+    };
+    assert!(validate_tauri_pubkey(&make_key(42)).is_ok());
+    assert!(validate_tauri_pubkey(&make_key(41)).is_err());
+    assert!(validate_tauri_pubkey(&make_key(43)).is_err());
+
+    let config = serde_json::json!({ "plugins": { "updater": { "pubkey": valid_pubkey } } });
+    let empty_env = HashMap::new();
+    let (preview_errors, preview_summary) =
+        validate_release_signing(ReleaseSigningMode::Preview, &empty_env, &config);
+    assert!(preview_errors.is_empty());
+    assert!(!preview_summary.updater.enabled);
+
+    let mode_err = run_cli([
+        "xtask",
+        "check-release-signing",
+        "--mode",
+        "nightly",
+        "--tauri-config",
+        "apps/desktop/src-tauri/tauri.conf.json",
+    ])
+    .unwrap_err();
+    assert!(mode_err.contains("invalid value 'nightly'"));
+
+    let mut base_env = HashMap::new();
+    base_env.insert("TAURI_SIGNING_PRIVATE_KEY".to_string(), "key".to_string());
+    let (unsigned_errors, unsigned_summary) =
+        validate_release_signing(ReleaseSigningMode::Release, &base_env, &config);
+    assert!(unsigned_errors.is_empty());
+    assert_eq!(unsigned_summary.windows.mode, "unsigned-preview");
+    assert_eq!(unsigned_summary.macos.mode, "unsigned-preview");
+
+    for bad in ["true", "false", "yes", "no", "2", "on"] {
+        let mut env = base_env.clone();
+        env.insert("PAMU_ENABLE_WINDOWS_SIGN".to_string(), bad.to_string());
+        assert!(parse_explicit_boolean_flag(&env, "PAMU_ENABLE_WINDOWS_SIGN").is_err());
+    }
+
+    let mut pfx_env = base_env.clone();
+    pfx_env.insert("PAMU_ENABLE_WINDOWS_SIGN".to_string(), "1".to_string());
+    assert!(
+        !validate_release_signing(ReleaseSigningMode::Release, &pfx_env, &config)
+            .0
+            .is_empty()
+    );
+    pfx_env.insert("WINDOWS_CERTIFICATE".to_string(), "pfx".to_string());
+    pfx_env.insert("WINDOWS_CERTIFICATE_PASSWORD".to_string(), "pw".to_string());
+    let (pfx_errors, pfx_summary) =
+        validate_release_signing(ReleaseSigningMode::Release, &pfx_env, &config);
+    assert!(pfx_errors.is_empty());
+    assert_eq!(pfx_summary.windows.provider, Some("pfx"));
+
+    let mut mac_env = base_env;
+    mac_env.insert("PAMU_ENABLE_MAC_SIGN".to_string(), "1".to_string());
+    mac_env.insert("APPLE_CERTIFICATE".to_string(), "p12".to_string());
+    mac_env.insert("APPLE_CERTIFICATE_PASSWORD".to_string(), "pw".to_string());
+    mac_env.insert(
+        "APPLE_SIGNING_IDENTITY".to_string(),
+        "Developer ID".to_string(),
+    );
+    assert!(
+        validate_release_signing(ReleaseSigningMode::Release, &mac_env, &config)
+            .0
+            .iter()
+            .any(|e| e.contains("notarization"))
+    );
+    mac_env.insert("APPLE_API_KEY".to_string(), "pem".to_string());
+    mac_env.insert("APPLE_API_KEY_ID".to_string(), "kid".to_string());
+    mac_env.insert("APPLE_API_ISSUER".to_string(), "iss".to_string());
+    let (mac_errors, mac_summary) =
+        validate_release_signing(ReleaseSigningMode::Release, &mac_env, &config);
+    assert!(mac_errors.is_empty());
+    assert_eq!(
+        mac_summary.macos.notarization_provider,
+        Some("app-store-connect-api")
+    );
+
+    let fake_repo = tempdir().unwrap();
+    let tauri_dir = fake_repo.path().join("apps/desktop/src-tauri");
+    fs::create_dir_all(&tauri_dir).unwrap();
+    fs::write(
+        fake_repo.path().join("package.json"),
+        r#"{"version":"0.9.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        fake_repo.path().join("apps/desktop/package.json"),
+        r#"{"version":"0.9.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        tauri_dir.join("Cargo.toml"),
+        "[package]\nname = \"pamu\"\nversion = \"0.9.0\"\n",
+    )
+    .unwrap();
+    let tauri_conf_path = tauri_dir.join("tauri.conf.json");
+    fs::write(
+        &tauri_conf_path,
+        serde_json::json!({
+            "version": "0.9.0",
+            "plugins": { "updater": { "pubkey": valid_pubkey } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    run_cli([
+        "xtask".to_string(),
+        "check-release-signing".to_string(),
+        "--mode".to_string(),
+        "preview".to_string(),
+        "--tauri-config".to_string(),
+        tauri_conf_path.display().to_string(),
+        "--expected-version".to_string(),
+        "0.9.0".to_string(),
+    ])
+    .unwrap();
+
+    assert!(is_valid_semver("0.1.0"));
+    assert!(is_valid_semver("0.2.0-preview.1"));
+    assert!(is_valid_semver("1.0.0+build.42"));
+    for invalid in ["v0.1.0", "=0.1.0", " 0.1.0 ", "01.0.0", "0.1"] {
+        assert!(!is_valid_semver(invalid));
+    }
+    let aligned = validate_release_version_alignment(&VersionAlignmentInput {
+        expected_version: "0.2.0",
+        root_package_version: Some("0.2.0"),
+        desktop_package_version: Some("0.2.0"),
+        tauri_config_version: Some("0.2.0"),
+        cargo_toml_text: "[workspace.package]\nversion = \"9.9.9\"\n\n[package]\nname = \"pamu\"\nversion = \"0.2.0\"\n",
+    });
+    assert!(aligned.is_empty());
+    let mismatched = validate_release_version_alignment(&VersionAlignmentInput {
+        expected_version: "0.2.0",
+        root_package_version: Some("0.1.0"),
+        desktop_package_version: Some("0.2.0"),
+        tauri_config_version: Some("0.2.0"),
+        cargo_toml_text: "[package]\nname = \"pamu\"\nversion = \"0.1.0\"\n",
+    });
+    assert_eq!(mismatched.len(), 2);
+}
+
+#[test]
+fn build_update_manifest_verifies_in_process_and_fails_closed() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let seeded = seed_four_platform_test_vectors(root, "0.2.0");
+    let pubkey = parse_public_key(&to_tauri_base64(TEST_PUBKEY_BOX)).unwrap();
+    let base_url = "https://github.com/Buktal/pamu/releases/download/v0.2.0";
+    let pub_date = "2026-11-28T00:00:00Z";
+
+    assert!(is_valid_iso8601_utc(pub_date));
+    assert!(is_valid_iso8601_utc("2026-11-28T00:00:00.000Z"));
+    assert!(!is_valid_iso8601_utc("2026-11-28"));
+    assert!(validate_https_base_url("http://example.com").is_err());
+    assert!(validate_https_base_url("https://user:pass@example.com").is_err());
+    assert!(validate_https_base_url("https://example.com/dl?a=1").is_err());
+
+    let out_json = root.join("out/latest.json");
+    let first = write_update_manifest(
+        &BuildManifestOptions {
+            version: "0.2.0",
+            notes: "Release 0.2.0",
+            pub_date,
+            base_url: "https://github.com/Buktal/pamu/releases/download/v0.2.0/",
+            artifacts_dir: root,
+            public_key: &pubkey,
+        },
+        &out_json,
+    )
+    .unwrap();
+    let second = build_update_manifest(&BuildManifestOptions {
+        version: "0.2.0",
+        notes: "Release 0.2.0",
+        pub_date,
+        base_url,
+        artifacts_dir: root,
+        public_key: &pubkey,
+    })
+    .unwrap();
+    assert_eq!(first.json, second.json);
+    assert_eq!(
+        first
+            .manifest
+            .platforms
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        REQUIRED_PLATFORMS
+    );
+    assert_eq!(first.checksums.len(), seeded.len());
+    for (filename, digest) in seeded.values() {
+        assert!(
+            first
+                .checksums
+                .iter()
+                .any(|row| row.artifact == *filename && row.sha256 == *digest)
+        );
+    }
+
+    // Wrong key fails closed.
+    let repo_conf =
+        PathBuf::from(env!("PAMU_WORKSPACE_ROOT")).join("apps/desktop/src-tauri/tauri.conf.json");
+    let repo_pubkey = load_pubkey_from_tauri_config(&repo_conf).unwrap();
+    let wrong_key_err = build_update_manifest(&BuildManifestOptions {
+        version: "0.2.0",
+        notes: "",
+        pub_date,
+        base_url,
+        artifacts_dir: root,
+        public_key: &repo_pubkey,
+    })
+    .unwrap_err();
+    assert!(wrong_key_err.contains("Invalid minisign signature"));
+
+    // Tampered 1-byte artifact fails even when SHA256SUMS is updated.
+    let tampered_dir = tempdir().unwrap();
+    let tampered_seeded = seed_four_platform_test_vectors(tampered_dir.path(), "0.2.0");
+    let (win_file, _) = &tampered_seeded["windows-x86_64"];
+    let bad_hash = write_fixture(
+        &tampered_dir.path().join("windows-x86_64").join(win_file),
+        b"Test",
+    );
+    fs::write(
+        tampered_dir.path().join("windows-x86_64/SHA256SUMS"),
+        format!("{bad_hash}  {win_file}\n"),
+    )
+    .unwrap();
+    assert!(
+        build_update_manifest(&BuildManifestOptions {
+            version: "0.2.0",
+            notes: "",
+            pub_date,
+            base_url,
+            artifacts_dir: tampered_dir.path(),
+            public_key: &pubkey,
+        })
+        .unwrap_err()
+        .contains("Invalid minisign signature")
+    );
+
+    // Plaintext minisign signature fails closed.
+    let plain_dir = tempdir().unwrap();
+    let plain_seeded = seed_four_platform_test_vectors(plain_dir.path(), "0.2.0");
+    let (linux_file, _) = &plain_seeded["linux-x86_64"];
+    fs::write(
+        plain_dir
+            .path()
+            .join("linux-x86_64")
+            .join(format!("{linux_file}.sig")),
+        TEST_PREHASHED_SIG_BOX,
+    )
+    .unwrap();
+    assert!(
+        build_update_manifest(&BuildManifestOptions {
+            version: "0.2.0",
+            notes: "",
+            pub_date,
+            base_url,
+            artifacts_dir: plain_dir.path(),
+            public_key: &pubkey,
+        })
+        .unwrap_err()
+        .contains("plaintext minisign .sig is not accepted")
+    );
+
+    // Missing platform and checksum mismatch fail closed.
+    fs::remove_dir_all(plain_dir.path().join("linux-x86_64")).unwrap();
+    assert!(
+        build_update_manifest(&BuildManifestOptions {
+            version: "0.2.0",
+            notes: "",
+            pub_date,
+            base_url,
+            artifacts_dir: plain_dir.path(),
+            public_key: &pubkey,
+        })
+        .unwrap_err()
+        .contains("linux-x86_64")
+    );
+    let bad_sha_dir = tempdir().unwrap();
+    let bad_sha_seeded = seed_four_platform_test_vectors(bad_sha_dir.path(), "0.2.0");
+    let (sha_win_file, _) = &bad_sha_seeded["windows-x86_64"];
+    fs::write(
+        bad_sha_dir.path().join("windows-x86_64/SHA256SUMS"),
+        format!("{}  {sha_win_file}\n", "0".repeat(64)),
+    )
+    .unwrap();
+    assert!(
+        build_update_manifest(&BuildManifestOptions {
+            version: "0.2.0",
+            notes: "",
+            pub_date,
+            base_url,
+            artifacts_dir: bad_sha_dir.path(),
+            public_key: &pubkey,
+        })
+        .unwrap_err()
+        .contains("SHA-256 mismatch")
+    );
+}
+
+#[allow(clippy::disallowed_methods)]
+fn run_git_test(repo_dir: &std::path::Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(repo_dir)
+        .env("GIT_AUTHOR_NAME", "Pamu Test")
+        .env("GIT_AUTHOR_EMAIL", "test@pamu.local")
+        .env("GIT_COMMITTER_NAME", "Pamu Test")
+        .env("GIT_COMMITTER_EMAIL", "test@pamu.local")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn generate_release_notes_computes_ranges_and_strips_pgp_signatures() {
+    let repo = tempdir().unwrap();
+    run_git_test(repo.path(), &["init", "-b", "main"]);
+    run_git_test(
+        repo.path(),
+        &["commit", "--allow-empty", "-m", "feat: bootstrap desktop"],
+    );
+    run_git_test(repo.path(), &["tag", "v0.1.0"]);
+    run_git_test(
+        repo.path(),
+        &[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "feat(updater): verify minisign signatures",
+        ],
+    );
+    run_git_test(
+        repo.path(),
+        &[
+            "tag",
+            "-a",
+            "v0.2.0-rc.1",
+            "-m",
+            "- Release candidate notes.",
+        ],
+    );
+    run_git_test(
+        repo.path(),
+        &[
+            "tag",
+            "-a",
+            "v0.2.0",
+            "-m",
+            "- Hardened release verification.\n\n-----BEGIN PGP SIGNATURE-----\nabc\n-----END PGP SIGNATURE-----",
+        ],
+    );
+
+    let config_path = PathBuf::from(env!("PAMU_WORKSPACE_ROOT")).join(".config/cliff.toml");
+    let output_path = repo.path().join("release-notes.md");
+    let markdown =
+        generate_release_notes(repo.path(), "v0.2.0", &config_path, Some(&output_path)).unwrap();
+    assert_eq!(fs::read_to_string(&output_path).unwrap(), markdown);
+    let summary = &markdown[..markdown.find("<details>").unwrap()];
+    assert!(summary.contains("**v0.2.0** · 1 change"));
+    assert!(summary.contains("- Hardened release verification."));
+    assert!(!summary.contains("Release candidate notes."));
+    assert!(!summary.contains("BEGIN PGP SIGNATURE"));
+    assert!(markdown.contains("https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.0"));
+
+    // Unreleased draft on a commit already tagged v0.2.0-rc.1 excludes same-commit tags.
+    let draft_md = generate_release_notes(repo.path(), "v0.2.1", &config_path, None).unwrap();
+    assert!(draft_md.contains("https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.1"));
+}
+
+#[allow(clippy::disallowed_methods)]
+fn run_git_cliff_test(
+    repo_dir: &std::path::Path,
+    config_path: &std::path::Path,
+    args: &[&str],
+) -> String {
+    let output = std::process::Command::new("git-cliff")
+        .arg("--config")
+        .arg(config_path)
+        .arg("--repository")
+        .arg(repo_dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git-cliff {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn cliff_template_handles_breaking_lookalikes_lightweight_dual_tags_cap_and_empty_range() {
+    let config_path = PathBuf::from(env!("PAMU_WORKSPACE_ROOT")).join(".config/cliff.toml");
+
+    // Non-conventional prefix lookalikes excluded from highlights while breaking commits stay.
+    let lookalike_repo = tempdir().unwrap();
+    run_git_test(lookalike_repo.path(), &["init", "-b", "main"]);
+    for msg in [
+        "fixed typo",
+        "feature docs",
+        "performance notes",
+        "feat!: drop legacy workspace schema",
+        "fix(core)!: enforce strict boundary validation",
+        "perf(files): cache directory index lookups",
+    ] {
+        run_git_test(
+            lookalike_repo.path(),
+            &["commit", "--allow-empty", "-m", msg],
+        );
+    }
+    let lookalike_md =
+        generate_release_notes(lookalike_repo.path(), "v0.2.0", &config_path, None).unwrap();
+    let split = lookalike_md.find("<details>").unwrap();
+    let (summary, folded) = lookalike_md.split_at(split);
+    assert!(summary.contains("**v0.2.0** · 6 changes"));
+    for excluded in [
+        "fixed typo",
+        "Fixed typo",
+        "feature docs",
+        "Feature docs",
+        "performance notes",
+        "Performance notes",
+    ] {
+        assert!(!summary.contains(excluded));
+    }
+    assert!(summary.contains("- **Feature:** Drop legacy workspace schema"));
+    assert!(summary.contains("- **Core:** Enforce strict boundary validation"));
+    assert!(summary.contains("- **Files:** Cache directory index lookups"));
+    assert!(folded.contains("- fixed typo ("));
+    assert!(folded.contains("- feature docs ("));
+    assert!(folded.contains("- performance notes ("));
+
+    // Lightweight dual-tag on HEAD sharing a commit with an annotated RC tag must not leak RC notes.
+    let dual_repo = tempdir().unwrap();
+    run_git_test(dual_repo.path(), &["init", "-b", "main"]);
+    run_git_test(
+        dual_repo.path(),
+        &["commit", "--allow-empty", "-m", "feat: initial baseline"],
+    );
+    run_git_test(dual_repo.path(), &["tag", "v0.1.0"]);
+    run_git_test(
+        dual_repo.path(),
+        &[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fix(runtime): preserve write lease ordering",
+        ],
+    );
+    run_git_test(
+        dual_repo.path(),
+        &[
+            "tag",
+            "-a",
+            "v0.2.0-rc.1",
+            "-m",
+            "- Release candidate notes.",
+        ],
+    );
+    run_git_test(dual_repo.path(), &["tag", "v0.2.0"]);
+    let dual_md = generate_release_notes(dual_repo.path(), "v0.2.0", &config_path, None).unwrap();
+    let dual_summary = &dual_md[..dual_md.find("<details>").unwrap()];
+    assert!(dual_summary.contains("**v0.2.0** · 1 change"));
+    assert!(dual_summary.contains("- **Runtime:** Preserve write lease ordering"));
+    assert!(!dual_summary.contains("Release candidate notes."));
+    assert!(dual_md.contains("https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.0"));
+
+    // Conventional-commit highlights cap at 7 bullets with overflow count and folded full list.
+    let cap_repo = tempdir().unwrap();
+    run_git_test(cap_repo.path(), &["init", "-b", "main"]);
+    for msg in [
+        "chore: update lockfile",
+        "docs: refresh install guide",
+        "feat(desktop): add help dropdown menu",
+        "feat(updater): support delta progress bar",
+        "feat(providers): detect OpenCode binary on Windows",
+        "feat(terminal): persist pane layout per workspace",
+        "feat(git): show staged hunk counts",
+        "fix(runtime): recover orphaned write lease on crash",
+        "fix(chat): keep scroll position when streaming",
+        "fix(acp): handle empty tool output cleanly",
+        "perf(files): cache directory index lookups",
+    ] {
+        run_git_test(cap_repo.path(), &["commit", "--allow-empty", "-m", msg]);
+    }
+    let cap_md = generate_release_notes(cap_repo.path(), "v0.1.0", &config_path, None).unwrap();
+    let (cap_summary, cap_folded) = cap_md.split_at(cap_md.find("<details>").unwrap());
+    assert!(cap_summary.contains("**v0.1.0** · 11 changes"));
+    assert_eq!(
+        cap_summary.lines().filter(|l| l.starts_with("- ")).count(),
+        7
+    );
+    assert!(cap_summary.contains("Plus 2 more"));
+    assert!(!cap_summary.contains("update lockfile"));
+    assert!(cap_folded.contains("- chore: update lockfile ("));
+    assert!(cap_folded.contains("- docs: refresh install guide ("));
+
+    // Maintenance-only and empty commit lists render cleanly.
+    let maint_repo = tempdir().unwrap();
+    run_git_test(maint_repo.path(), &["init", "-b", "main"]);
+    run_git_test(
+        maint_repo.path(),
+        &[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "chore: bump rust toolchain",
+        ],
+    );
+    run_git_test(
+        maint_repo.path(),
+        &["commit", "--allow-empty", "-m", "docs: fix typo"],
+    );
+    let maint_md = generate_release_notes(maint_repo.path(), "v0.1.2", &config_path, None).unwrap();
+    let maint_summary = &maint_md[..maint_md.find("<details>").unwrap()];
+    assert!(maint_summary.contains("**v0.1.2** · 2 changes"));
+    assert!(maint_summary.contains("2 maintenance"));
+
+    run_git_test(maint_repo.path(), &["tag", "v0.1.2"]);
+    let empty_md = run_git_cliff_test(
+        maint_repo.path(),
+        &config_path,
+        &[
+            "--tag-pattern",
+            r"^v0\.1\.2$",
+            "--unreleased",
+            "--tag",
+            "v0.1.3",
+        ],
+    );
+    assert!(empty_md.contains("**v0.1.3**"));
+    assert!(empty_md.contains("_No commit entries were recorded for this release._"));
+    assert!(empty_md.contains("https://github.com/Buktal/pamu/compare/v0.1.2...v0.1.3"));
+    assert!(empty_md.contains(
+        "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md)"
+    ));
+}
+
+#[test]
+fn run_cli_dispatches_all_release_subcommands_end_to_end() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let ws = PathBuf::from(env!("PAMU_WORKSPACE_ROOT"));
+
+    // 1. check-release-signing in preview mode passes against the repo tauri.conf.json.
+    let repo_conf = ws.join("apps/desktop/src-tauri/tauri.conf.json");
+    run_cli([
+        "xtask",
+        "check-release-signing",
+        "--mode",
+        "preview",
+        "--tauri-config",
+        &repo_conf.to_string_lossy(),
+    ])
+    .unwrap();
+
+    // 2. collect-desktop-package via run_cli.
+    let target = "x86_64-pc-windows-msvc";
+    let nsis_dir = root.join("target").join(target).join("release/bundle/nsis");
+    fs::create_dir_all(&nsis_dir).unwrap();
+    write_fixture(&nsis_dir.join("Pamu_0.1.0_x64-setup.exe"), b"nsis-binary");
+    let pkg_dest = root.join("desktop-package");
+    run_cli([
+        "xtask",
+        "collect-desktop-package",
+        target,
+        "nsis",
+        "--revision",
+        "deadbeef",
+        "--cargo-target-dir",
+        &root.join("target").to_string_lossy(),
+        "--tauri-config",
+        &repo_conf.to_string_lossy(),
+        "--destination",
+        &pkg_dest.to_string_lossy(),
+    ])
+    .unwrap();
+    assert!(pkg_dest.join("build.json").is_file());
+    assert!(pkg_dest.join("SHA256SUMS").is_file());
+
+    // 3. generate-release-notes via run_cli, fed into build-update-manifest (--notes-file & --notes).
+    let git_repo = root.join("repo");
+    fs::create_dir_all(&git_repo).unwrap();
+    run_git_test(&git_repo, &["init", "-b", "main"]);
+    run_git_test(
+        &git_repo,
+        &["commit", "--allow-empty", "-m", "feat: cli smoke"],
+    );
+    run_git_test(
+        &git_repo,
+        &["tag", "-a", "v0.1.0", "-m", "- Initial release."],
+    );
+    let notes_path = root.join("release-notes.md");
+    let cliff_conf = ws.join(".config/cliff.toml");
+    run_cli([
+        "xtask",
+        "generate-release-notes",
+        "--tag",
+        "v0.1.0",
+        "--repo",
+        &git_repo.to_string_lossy(),
+        "--config",
+        &cliff_conf.to_string_lossy(),
+        "--output",
+        &notes_path.to_string_lossy(),
+    ])
+    .unwrap();
+    let notes_text = fs::read_to_string(&notes_path).unwrap();
+
+    let artifacts_dir = root.join("artifacts");
+    seed_four_platform_test_vectors(&artifacts_dir, "0.1.0");
+    let out_manifest_file = root.join("latest-file.json");
+    let pubkey_wrapped = to_tauri_base64(TEST_PUBKEY_BOX);
+    run_cli([
+        "xtask",
+        "build-update-manifest",
+        "--version",
+        "0.1.0",
+        "--pub-date",
+        "2026-11-28T00:00:00Z",
+        "--base-url",
+        "https://github.com/Buktal/pamu/releases/download/v0.1.0",
+        "--artifacts-dir",
+        &artifacts_dir.to_string_lossy(),
+        "--output",
+        &out_manifest_file.to_string_lossy(),
+        "--pubkey",
+        &pubkey_wrapped,
+        "--notes-file",
+        &notes_path.to_string_lossy(),
+    ])
+    .unwrap();
+    let parsed_file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out_manifest_file).unwrap()).unwrap();
+    assert_eq!(parsed_file["notes"].as_str(), Some(notes_text.as_str()));
+
+    let out_manifest_inline = root.join("latest-inline.json");
+    run_cli([
+        "xtask",
+        "build-update-manifest",
+        "--version",
+        "0.1.0",
+        "--pub-date",
+        "2026-11-28T00:00:00Z",
+        "--base-url",
+        "https://github.com/Buktal/pamu/releases/download/v0.1.0",
+        "--artifacts-dir",
+        &artifacts_dir.to_string_lossy(),
+        "--output",
+        &out_manifest_inline.to_string_lossy(),
+        "--pubkey",
+        &pubkey_wrapped,
+        "--notes",
+        "CLI inline release",
+    ])
+    .unwrap();
+    let parsed_inline: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out_manifest_inline).unwrap()).unwrap();
+    assert_eq!(parsed_inline["notes"].as_str(), Some("CLI inline release"));
 }

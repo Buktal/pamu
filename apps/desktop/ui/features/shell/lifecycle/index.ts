@@ -4,5 +4,7 @@
 
 export { DesktopHostRequiredNotice } from "./DesktopHostRequiredNotice";
 export { ExitConfirmDialog } from "./ExitConfirmDialog";
+export { bootShellLifecycle } from "./shellLifecycleCoordinator";
 export { useShellRuntime } from "./shellRuntime";
 export { startThreadActivityCoordinator } from "./threadActivityCoordinator";
+export { UncleanExitRecoveryBanner } from "./UncleanExitRecoveryBanner";

@@ -7,15 +7,15 @@ import { defineLocaleBundle } from "@/i18n/bundle";
 export const threadsLocale = defineLocaleBundle({
   "zh-CN": {
     export: {
-      action: "导出会话",
-      exportCurrentSession: "导出当前会话",
+      action: "导出线程",
+      exportCurrentSession: "导出当前线程",
       exporting: "导出中…",
       markdownOption: "导出为 Markdown (.md)",
       jsonOption: "导出为 JSON (.json)",
       savedSuccess: "已导出为 {{format}}（共 {{turns}} 轮）。",
     },
     recovery: {
-      bannerTitle: "上次会话已中断",
+      bannerTitle: "上次线程已中断",
       nativeSessionReady: "已保留原生会话",
       nativeSessionPending: "尚未绑定原生会话",
       interruptedDescription:
@@ -34,18 +34,18 @@ export const threadsLocale = defineLocaleBundle({
       interruptedUnstartedByExitNotice: "Pamu 退出时该消息尚未送达 Provider。",
     },
     thread: {
-      untitled: "新会话",
-      backToHome: "新建任务",
+      untitled: "新线程",
+      backToHome: "新建线程",
       workspaceMissingTitle: "工作区目录已移走或不可访问",
       workspaceMissingDescription:
-        "原路径 {{path}} 当前不存在。重新定位到新目录后，该工作区下的所有会话与原生会话绑定会自动保留。",
+        "原路径 {{path}} 当前不存在。重新定位到新目录后，该工作区下的所有线程与原生会话绑定会自动保留。",
       instanceDeletedTitle: "关联的 Provider 实例已被删除",
       instanceDeletedDescription:
-        "历史对话与导出记录仍可完整浏览，但无法继续向 {{instance}} 发送新消息。",
+        "历史记录与导出记录仍可完整浏览，但无法继续向 {{instance}} 发送新消息。",
       instanceDeletedComposerNotice:
-        "关联的 Provider 实例「{{instance}}」已被删除，当前会话为只读模式，历史记录已完整保留。",
+        "关联的 Provider 实例「{{instance}}」已被删除，当前线程为只读模式，历史记录已完整保留。",
       relocateAction: "重新定位目录",
-      bindingHeading: "会话绑定概览",
+      bindingHeading: "线程绑定概览",
       bindingSubtitle:
         "工作区目录、Provider 连接配置与原生会话绑定已落盘至本地数据库。",
       workspaceLabel: "工作区路径",
@@ -82,6 +82,13 @@ export const threadsLocale = defineLocaleBundle({
       copyMarkdownAction: "复制 Markdown",
       copiedMarkdownAction: "已复制",
       editAndResendAction: "编辑并重发",
+      editAndResendConfirmTitle: "覆盖当前草稿？",
+      editAndResendConfirmDescription:
+        "输入框中存在未发送的草稿或已暂存附件。继续操作将覆盖当前草稿，历史线程时间线不会被修改。",
+      editAndResendConfirmAction: "覆盖并加载",
+      editAndResendCancel: "取消",
+      editAndResendAttachmentsNotice:
+        "原轮次包含的附件未自动重新附加，请按需重新选择。",
       expandUserMessage: "展开完整消息",
       collapseUserMessage: "收起消息",
       turnNavigatorAria: "轮次快速导航",
@@ -91,9 +98,9 @@ export const threadsLocale = defineLocaleBundle({
       stoppingLabel: "正在停止…",
       sendingTurnNotice: "当前轮次正在执行中，按 Esc 或点击停止可中断…",
       stoppingTurnNotice: "正在停止当前轮次，等待 Provider 结算…",
-      searchToggle: "在会话内搜索",
-      searchLabel: "在当前会话内搜索消息",
-      searchPlaceholder: "搜索当前会话…",
+      searchToggle: "在线程内搜索",
+      searchLabel: "在当前线程内搜索消息",
+      searchPlaceholder: "搜索当前线程…",
       searchNoMatches: "0 / 0",
       searchPrev: "上一个匹配项",
       searchNext: "下一个匹配项",
@@ -113,10 +120,10 @@ export const threadsLocale = defineLocaleBundle({
       draftTruncatedNotice: "草稿已超过 256 KiB 上限，超出部分已自动截断。",
       scrollToBottom: "回到底部",
       scrollToBottomStreaming: "有新输出 · 回到底部",
-      connectingStream: "正在连接会话流…",
+      connectingStream: "正在连接线程流…",
       recoveringStream: "正在同步最新快照…",
-      streamErrorTitle: "会话订阅已中断",
-      streamErrorFallback: "无法连接到会话流，请点击重新连接。",
+      streamErrorTitle: "线程订阅已中断",
+      streamErrorFallback: "无法连接到线程流，请点击重新连接。",
       streamRetryAction: "重新连接",
       providerNoticeDismissAction: "关闭提示",
       providerNoticePermissionDowngradedTitle: "已按策略降级权限模式",
@@ -133,16 +140,16 @@ export const threadsLocale = defineLocaleBundle({
         "未能从运行时获取最新模型列表，部分自定义模型可能需要完整 provider/model 名称（{{detail}}）。",
       providerNoticeExternalMcpRegistrationFailedTitle: "外部 MCP 服务注册失败",
       providerNoticeExternalMcpRegistrationFailedDescription:
-        "未能向当前会话注册外部 MCP 服务「{{serverName}}」：{{detail}}。",
+        "未能向当前线程注册外部 MCP 服务「{{serverName}}」：{{detail}}。",
       providerNoticeExternalMcpTransportUnsupportedTitle:
         "已跳过不支持的远程 MCP 传输类型",
       providerNoticeExternalMcpTransportUnsupportedDescription:
         "当前 ACP Agent 未宣告支持 {{transport}} MCP 传输，已跳过外部 MCP 服务「{{serverName}}」。",
       providerNoticeRemoteMcpIsolationTitle: "远端服务共享外部 MCP 状态",
       providerNoticeRemoteMcpIsolationDescription:
-        "远端 OpenCode 服务（{{serverUrl}}）在多会话间共享 MCP 状态，变更或禁用外部 MCP 后若未隔离生效，请单独重启远端服务。",
+        "远端 OpenCode 服务（{{serverUrl}}）在多线程间共享 MCP 状态，变更或禁用外部 MCP 后若未隔离生效，请单独重启远端服务。",
       providerNoticeRemoteMcpIsolationUnsyncedDescription:
-        "远端 OpenCode 服务（{{serverUrl}}）无法自动停用已禁用的外部 MCP（{{servers}}），其 MCP 状态会在远端会话间共享。",
+        "远端 OpenCode 服务（{{serverUrl}}）无法自动停用已禁用的外部 MCP（{{servers}}），其 MCP 状态会在远端原生会话间共享。",
       statusQueued: "排队中",
       statusStarting: "启动中",
       statusRunning: "输出中",
@@ -150,7 +157,7 @@ export const threadsLocale = defineLocaleBundle({
       statusInterrupted: "已中断",
       statusFailed: "执行失败",
       statusQueuedHint: "正在等待同一工作目录的写租约释放…",
-      statusStartingHint: "正在启动会话并等待响应…",
+      statusStartingHint: "正在启动线程并等待响应…",
       statusRunningHint: "正在接收响应…",
       emptyResponse: "本轮未返回文本内容。",
       turnFailedTitle: "轮次执行失败",
@@ -275,7 +282,7 @@ export const threadsLocale = defineLocaleBundle({
       compactionSummaryToggle: "查看或收起上下文压缩摘要",
       compactionTokenDelta: "{{before}} → {{after}}",
       forkFromTurnAction: "从此处分叉",
-      forkCreating: "正在创建分支会话…",
+      forkCreating: "正在创建分叉线程…",
       forkTargetCurrentRoot: "在当前目录 / Worktree 分叉",
       forkTargetCurrentRootHint: "复用当前工作区目录，不创建新的 Git Worktree",
       forkTargetNewWorktree: "在新受管 Worktree 中分叉",
@@ -283,17 +290,17 @@ export const threadsLocale = defineLocaleBundle({
       forkNoticeFromThread: "分叉自「{{title}}」",
       forkNoticeFromTurn: "分叉自「{{title}}」第 #{{ordinal}} 轮",
       forkNoticeFilesUnchanged: "未修改工作区文件，需回退请使用检查点",
-      forkNoticeJumpToParent: "跳转父会话",
+      forkNoticeJumpToParent: "跳转父线程",
       forkDisabledUnsupported: "当前 Provider 不支持原生会话分叉",
       forkDisabledAtTurnUnsupported:
-        "当前 Provider 仅支持从会话末尾分叉，不支持历史轮次分叉",
+        "当前 Provider 仅支持从线程末尾分叉，不支持历史轮次分叉",
       forkDisabledNoNativeSession:
-        "当前会话尚未建立原生会话绑定，请先完成一轮对话后再分叉",
+        "当前线程尚未建立原生会话绑定，请先完成一轮执行后再分叉",
       forkDisabledActiveTurn:
-        "当前存在进行中的任务或待处理审批，请等待结束后再分叉",
+        "当前存在进行中的轮次或待处理审批，请等待结束后再分叉",
       forkDisabledInstanceDeleted:
         "该轮次归属的 Provider 实例已删除，无法在此处分叉",
-      forkDisabledArchived: "已归档会话为只读状态，请先恢复后再分叉",
+      forkDisabledArchived: "已归档线程为只读状态，请先恢复后再分叉",
       forkDisabledWorkspaceMissing:
         "当前工作区目录不可用，请先重新定位目录后再分叉",
     },
@@ -332,7 +339,7 @@ export const threadsLocale = defineLocaleBundle({
       detailEmptyTraceHint: "正在等待子 Agent 输出或暂无轨迹记录。",
       detailUnavailableTitle: "子 Agent 记录已不可用",
       detailUnavailableDescription:
-        "当前会话窗口未找到该子 Agent 项，可能已切换到其他会话或历史窗口。",
+        "当前线程窗口未找到该子 Agent 项，可能已切换到其他线程或历史窗口。",
     },
   },
   "en-US": {
@@ -366,7 +373,7 @@ export const threadsLocale = defineLocaleBundle({
     },
     thread: {
       untitled: "New thread",
-      backToHome: "New task",
+      backToHome: "New thread",
       workspaceMissingTitle: "Workspace folder moved or unavailable",
       workspaceMissingDescription:
         "The original path {{path}} no longer exists. Relocate it to keep all threads and native session bindings intact.",
@@ -374,7 +381,7 @@ export const threadsLocale = defineLocaleBundle({
       instanceDeletedDescription:
         "History and export remain readable, but new messages can no longer be sent to {{instance}}.",
       instanceDeletedComposerNotice:
-        'Bound provider instance "{{instance}}" was deleted. This session is read-only and history remains preserved.',
+        'Bound provider instance "{{instance}}" was deleted. This thread is read-only and history remains preserved.',
       relocateAction: "Relocate folder",
       bindingHeading: "Thread binding",
       bindingSubtitle:
@@ -413,6 +420,13 @@ export const threadsLocale = defineLocaleBundle({
       copyMarkdownAction: "Copy Markdown",
       copiedMarkdownAction: "Copied",
       editAndResendAction: "Edit & resend",
+      editAndResendConfirmTitle: "Replace current draft?",
+      editAndResendConfirmDescription:
+        "Your composer currently has an unsent draft or staged attachments. Continuing will replace them without altering the thread timeline.",
+      editAndResendConfirmAction: "Replace draft",
+      editAndResendCancel: "Cancel",
+      editAndResendAttachmentsNotice:
+        "Attachments from the original turn were not re-attached automatically. Re-add them if needed.",
       expandUserMessage: "Expand full message",
       collapseUserMessage: "Collapse message",
       turnNavigatorAria: "Turn quick navigator",

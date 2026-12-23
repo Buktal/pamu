@@ -1,0 +1,32 @@
+id: rust-no-doc-code-fence
+valid:
+  - |
+    /// Computes the next sequence number.
+    pub fn next_seq(n: u64) -> u64 { n + 1 }
+  - |
+    //! Module-level documentation without code fences.
+invalid:
+  - |
+    /// Example:
+    /// ```rust
+    /// let x = 1;
+    /// ```
+    pub fn demo() {}
+  - |
+    //! ```
+    //! let y = 2;
+    //! ```
+  - |
+    /// ~~~rust
+    /// let z = 3;
+    /// ~~~
+    pub fn tilde_demo() {}
+  - |
+    /*! ~~~
+    let w = 4;
+    ~~~ */
+  - |
+    #[doc = "```rust\nlet a = 1;\n```"]
+    pub fn attr_demo() {}
+  - |
+    #![doc = "~~~rust\nlet b = 2;\n~~~"]

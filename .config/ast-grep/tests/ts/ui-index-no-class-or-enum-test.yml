@@ -1,20 +1,13 @@
-id: ui-index-no-class-or-enum-ts
+id: ui-index-no-class-or-enum
 valid:
   - |
-    export { buildState } from "./state";
-    export type { PanelProps } from "./Panel";
+    export { Button } from "./Button";
+  - |
+    export function mountShell() {
+      return <div />;
+    }
 invalid:
   - |
-    export class FeatureController {}
+    export class ShellRegistry {}
   - |
-    export enum FeatureMode { Idle = "idle" }
----
-id: ui-index-no-class-or-enum-tsx
-valid:
-  - |
-    export { FeatureView } from "./FeatureView";
-invalid:
-  - |
-    export class PanelHost {}
-  - |
-    export enum PanelState { Open = "open" }
+    export enum ShellMode { Ready = "ready" }

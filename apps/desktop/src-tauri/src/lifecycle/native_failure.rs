@@ -1,10 +1,7 @@
 //! Native failure dialogs, controlled data-directory actions, and startup storage classification.
 //! Failure handling remains independent of WebView creation and runtime startup assembly.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
 use pamu_agent_runtime::{
     CommandFailureCode, RuntimeError, StorageError, StorageFailureKind,
@@ -18,9 +15,10 @@ use tauri_plugin_dialog::{
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-use super::{exit, local_logs::LocalLogs, window::resolve_is_english};
-use crate::host_store::settings::{
-    LanguagePreference, SettingsError, SettingsStore, peek_persisted_language,
+use super::{exit, window::resolve_is_english};
+use crate::{
+    host::DesktopHost,
+    host_store::settings::{LanguagePreference, SettingsError, peek_persisted_language},
 };
 
 const OPEN_DATA_DIRECTORY: &str = "打开数据目录并退出";
@@ -76,8 +74,8 @@ struct NativeDialogLabels {
 /// and falling back to a read-only peek of persisted `settings.json` before `SettingsStore` commits.
 fn resolve_native_english(app: &AppHandle, data_dir: Option<&Path>) -> bool {
     let pref = app
-        .try_state::<Arc<SettingsStore>>()
-        .map(|store| store.current().language)
+        .try_state::<DesktopHost>()
+        .and_then(|host| host.services().map(|s| s.settings.current().language))
         .or_else(|| data_dir.and_then(peek_persisted_language))
         .or_else(|| {
             app.path()
@@ -183,11 +181,12 @@ impl StartupStorageFailure {
     }
 
     /// Returns whether the failed database may be quarantined before a fresh restart.
-    fn supports_rebuild(&self) -> bool {
+    /// Only `CorruptDatabase` permits quarantine/rebuild; `DatabaseLocked` never mutates files.
+    pub(super) fn supports_rebuild(&self) -> bool {
         matches!(
             self,
             Self::Database {
-                kind: StorageFailureKind::CorruptDatabase | StorageFailureKind::DatabaseLocked,
+                kind: StorageFailureKind::CorruptDatabase,
                 ..
             }
         )
@@ -236,6 +235,33 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
         CommandFailureCode::InvalidBackup => {
             "The selected database snapshot is invalid, incompatible, or failed integrity verification."
         }
+        CommandFailureCode::BackupFileUnreadable => {
+            "The selected snapshot file does not exist or cannot be read."
+        }
+        CommandFailureCode::BackupPathNotRegularFile => {
+            "The selected snapshot path is not a regular file."
+        }
+        CommandFailureCode::BackupFileTruncated => {
+            "The selected snapshot file is empty or truncated."
+        }
+        CommandFailureCode::BackupFileTooLarge => {
+            "The selected snapshot exceeds the 2 GiB restore limit."
+        }
+        CommandFailureCode::BackupInvalidMagic => {
+            "The selected snapshot does not have a valid SQLite database header."
+        }
+        CommandFailureCode::BackupSqliteOpenFailed => {
+            "Could not open the selected snapshot as a SQLite database."
+        }
+        CommandFailureCode::BackupIncompatibleVersion => {
+            "The selected snapshot schema version does not match the current database baseline."
+        }
+        CommandFailureCode::BackupIntegrityCheckFailed => {
+            "The selected snapshot failed SQLite integrity verification."
+        }
+        CommandFailureCode::BackupMissingBaselineTables => {
+            "The selected snapshot is missing required baseline tables."
+        }
         CommandFailureCode::SnapshotRetentionExceeded => {
             "Protected snapshots exceed the backup retention limit."
         }
@@ -243,7 +269,7 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
         CommandFailureCode::UnsupportedDataVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
-        CommandFailureCode::CorruptDatabase => "The session database is corrupted or unreadable.",
+        CommandFailureCode::CorruptDatabase => "The thread database is corrupted or unreadable.",
         CommandFailureCode::DiskFull => {
             "Not enough disk space to complete the local data operation."
         }
@@ -251,10 +277,38 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
     }
 }
 
+/// Maps a cold data-operation failure code to a controlled Simplified Chinese summary.
+fn cold_data_failure_summary_zh(code: CommandFailureCode, fallback: &str) -> &str {
+    match code {
+        CommandFailureCode::InvalidBackup => "数据库快照无效、版本不兼容或完整性校验失败。",
+        CommandFailureCode::BackupFileUnreadable => "指定的快照文件不存在或无法读取。",
+        CommandFailureCode::BackupPathNotRegularFile => "指定的路径不是有效的快照文件。",
+        CommandFailureCode::BackupFileTruncated => "快照文件为空或已截断。",
+        CommandFailureCode::BackupFileTooLarge => "快照文件超过 2 GiB 恢复上限。",
+        CommandFailureCode::BackupInvalidMagic => {
+            "快照文件头部校验失败，不是有效的 SQLite 数据库。"
+        }
+        CommandFailureCode::BackupSqliteOpenFailed => "无法以 SQLite 数据库打开该快照。",
+        CommandFailureCode::BackupIncompatibleVersion => "快照版本与当前数据库基线不一致。",
+        CommandFailureCode::BackupIntegrityCheckFailed => "快照数据库完整性校验失败。",
+        CommandFailureCode::BackupMissingBaselineTables => "快照数据库缺少必需的基础表。",
+        CommandFailureCode::SnapshotRetentionExceeded => {
+            "受保护快照超过备份保留上限，无法创建恢复安全点。"
+        }
+        CommandFailureCode::DatabaseInUse => "另一个 Pamu 进程正在使用该数据库。",
+        CommandFailureCode::UnsupportedDataVersion => {
+            "本地数据来自更高版本的 Pamu，请升级 Pamu 后再打开。"
+        }
+        CommandFailureCode::CorruptDatabase => "线程数据库已损坏或无法读取。",
+        CommandFailureCode::DiskFull => "磁盘可用空间不足，无法完成本地数据操作。",
+        _ => fallback,
+    }
+}
+
 /// Formats the localized body for a cold data-operation failure dialog.
 pub(super) fn format_cold_data_failure_message(
     code: CommandFailureCode,
-    summary_zh: &str,
+    summary_fallback: &str,
     data_dir: &Path,
     id: Uuid,
     english: bool,
@@ -263,7 +317,7 @@ pub(super) fn format_cold_data_failure_message(
     let summary = if english {
         cold_data_failure_summary_en(code)
     } else {
-        summary_zh
+        cold_data_failure_summary_zh(code, summary_fallback)
     };
     format_native_numbered_message(
         format_args!(
@@ -350,13 +404,11 @@ pub(super) fn handle_storage_open_failure(
         .expect("the database path has a parent");
     let english = resolve_native_english(app, Some(data_dir));
     let labels = native_dialog_labels(english);
-    let message = format_storage_open_failure_message(
-        &failure,
-        data_dir,
-        app.state::<LocalLogs>().directory.as_deref(),
-        id,
-        english,
-    );
+    let log_dir = app
+        .try_state::<DesktopHost>()
+        .and_then(|host| host.local_logs().and_then(|logs| logs.directory.clone()));
+    let message =
+        format_storage_open_failure_message(&failure, data_dir, log_dir.as_deref(), id, english);
     let buttons = if failure.supports_rebuild() {
         MessageDialogButtons::YesNoCancelCustom(
             labels.open_data_dir.into(),
@@ -408,10 +460,10 @@ fn perform_storage_failure_action(
             app.exit(1);
         }
         StorageFailureAction::Rebuild => {
-            let coordinator = app.state::<exit::ExitCoordinator>();
-            let shutdown = coordinator.shutdown_token();
+            let host_state = app.state::<DesktopHost>();
+            let shutdown = host_state.exit.shutdown_token();
             let host = app.clone();
-            coordinator.track_background_task(async move {
+            host_state.exit.track_background_task(async move {
                 let data_dir = database_path.parent().map(Path::to_path_buf);
                 let result = tokio::select! {
                     _ = shutdown.cancelled() => return,
@@ -421,7 +473,7 @@ fn perform_storage_failure_action(
                 };
                 match result {
                     Ok(Ok(_)) => {
-                        if !host.state::<exit::ExitCoordinator>().begin_shutdown() {
+                        if !host.state::<DesktopHost>().exit.begin_shutdown() {
                             return;
                         }
                         diagnostics::info(stage::STORAGE, "已隔离损坏数据库并准备重新启动");
@@ -537,13 +589,18 @@ fn show_issue_with_data_dir(
     let fatal = matches!(severity, IssueSeverity::Fatal);
     let english = resolve_native_english(app, data_dir);
     let labels = native_dialog_labels(english);
-    let logs = app.state::<LocalLogs>();
-    let directory = logs.directory.clone();
+    let (directory, logs_unwritable) = app
+        .try_state::<DesktopHost>()
+        .and_then(|host| {
+            host.local_logs()
+                .map(|logs| (logs.directory.clone(), logs.log_failure_id.is_some()))
+        })
+        .unwrap_or((None, false));
     let message = format_issue_message(
         notice,
         id,
         fatal,
-        logs.log_failure_id.is_some(),
+        logs_unwritable,
         directory.as_deref(),
         english,
     );
@@ -602,9 +659,6 @@ pub(super) fn classify_host_io_open_failure(
 /// Maps `SettingsError` to its controlled English native dialog summary.
 fn settings_error_summary_en(error: &SettingsError) -> &'static str {
     match error {
-        SettingsError::ObsoleteVersion => {
-            "Pamu settings use an obsolete version. Reset the settings file and try again."
-        }
         SettingsError::UnsupportedVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
@@ -636,12 +690,23 @@ fn storage_failure_kind_summary_en(kind: StorageFailureKind) -> &'static str {
         StorageFailureKind::HigherSchemaVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
-        StorageFailureKind::CorruptDatabase => "The session database is corrupted or unreadable.",
-        StorageFailureKind::DiskFull => "Not enough disk space to open the session database.",
+        StorageFailureKind::CorruptDatabase => "The thread database is corrupted or unreadable.",
+        StorageFailureKind::DiskFull => "Not enough disk space to open the thread database.",
         StorageFailureKind::DatabaseLocked => {
-            "The session database is locked by another process or inaccessible."
+            "The thread database is locked by another process or inaccessible."
         }
-        StorageFailureKind::DatabaseError => "Could not open the session database.",
+        StorageFailureKind::DatabaseError => "Could not open the thread database.",
+    }
+}
+
+/// Maps `StorageFailureKind` to its controlled Chinese native dialog summary.
+fn storage_failure_kind_summary_zh(kind: StorageFailureKind) -> &'static str {
+    match kind {
+        StorageFailureKind::HigherSchemaVersion => diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
+        StorageFailureKind::CorruptDatabase => "线程数据库已损坏或无法读取。",
+        StorageFailureKind::DiskFull => "磁盘空间不足，无法打开线程数据库。",
+        StorageFailureKind::DatabaseLocked => "线程数据库正被其他进程占用或无读写权限。",
+        StorageFailureKind::DatabaseError => "无法打开线程数据库。",
     }
 }
 
@@ -649,30 +714,30 @@ fn storage_failure_kind_summary_en(kind: StorageFailureKind) -> &'static str {
 pub(super) fn classify_runtime_open_failure(error: RuntimeError) -> StartupStorageFailure {
     match error {
         RuntimeError::Storage(StorageError::OpenFailed(failure)) => {
-            let summary_en = storage_failure_kind_summary_en(failure.kind).into();
             StartupStorageFailure::Database {
                 kind: failure.kind,
-                summary: failure.summary,
-                summary_en,
+                summary: storage_failure_kind_summary_zh(failure.kind).into(),
+                summary_en: storage_failure_kind_summary_en(failure.kind).into(),
             }
         }
         RuntimeError::Storage(StorageError::CorruptDatabase) => StartupStorageFailure::Database {
             kind: StorageFailureKind::CorruptDatabase,
-            summary: StorageError::CorruptDatabase.summary().into(),
+            summary: storage_failure_kind_summary_zh(StorageFailureKind::CorruptDatabase).into(),
             summary_en: storage_failure_kind_summary_en(StorageFailureKind::CorruptDatabase).into(),
         },
         RuntimeError::Storage(StorageError::UnsupportedDatabaseVersion) => {
             StartupStorageFailure::Database {
                 kind: StorageFailureKind::HigherSchemaVersion,
-                summary: StorageError::UnsupportedDatabaseVersion.summary().into(),
+                summary: storage_failure_kind_summary_zh(StorageFailureKind::HigherSchemaVersion)
+                    .into(),
                 summary_en: storage_failure_kind_summary_en(
                     StorageFailureKind::HigherSchemaVersion,
                 )
                 .into(),
             }
         }
-        error => StartupStorageFailure::Host {
-            summary: error.summary().into(),
+        _ => StartupStorageFailure::Host {
+            summary: "无法打开 Pamu 运行时存储。".into(),
             summary_en: "Could not open Pamu runtime storage.".into(),
         },
     }

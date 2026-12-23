@@ -1,19 +1,21 @@
 //! Pure helpers for `PullRequestService`: remote-forge classification, provider error mapping,
 //! suggested PR title/body drafting, and response builders for unavailable/prepared states.
 
+use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
+
 use crate::{
     GitError, PullRequestError, RuntimeError,
-    git::{GitUnavailableReason, remote::LocalPrGitContext},
+    git::GitUnavailableReason,
+    git_delivery::{GitPushCommitSummary, LocalPrGitContext, PullRequestForgeKind},
 };
 
 use super::{
     provider::{
         ParsedRemoteRepository, ProviderAuthProbe, build_compare_url, parse_remote_repository,
-        redact_remote_url_credentials,
     },
     types::{
-        BranchPullRequestStatus, GitPushCommitSummary, PreparePullRequestResult,
-        PullRequestForgeKind, PullRequestSnapshot, PullRequestUnavailableReason,
+        BranchPullRequestStatus, PreparePullRequestResult, PullRequestSnapshot,
+        PullRequestUnavailableReason,
     },
 };
 
@@ -147,11 +149,11 @@ pub(super) fn map_provider_error(error: &RuntimeError) -> (PullRequestUnavailabl
         ),
         RuntimeError::PullRequest(PullRequestError::CommandFailed(detail)) => (
             PullRequestUnavailableReason::GhFailed,
-            redact_remote_url_credentials(detail),
+            redact_url(detail, UrlRedactionPolicy::GitRemote),
         ),
         other => (
             PullRequestUnavailableReason::GhFailed,
-            redact_remote_url_credentials(other.summary()),
+            redact_url(other.summary(), UrlRedactionPolicy::GitRemote),
         ),
     }
 }

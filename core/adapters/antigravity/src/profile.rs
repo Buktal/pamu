@@ -9,13 +9,44 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use pamu_platform::fs_atomic;
 use pamu_provider_api::{
-    AntigravityAuthMethod, ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, util,
+    AntigravityAuthMethod, ProviderCatalog, ProviderConfig, ProviderLaunchSpec,
+    ResolvedProviderLaunch, util,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::discovery::current_home_dir;
+
+/// Maximum byte size accepted when reading per-profile JSON files (`settings.json`, `runtime-modes.json`).
+const MAX_PROFILE_JSON_BYTES: u64 = 256 * 1024;
+
+/// Maximum byte size accepted when reading `<profile_dir>/model-catalog-cache.json`.
+const MAX_MODEL_CATALOG_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Process-wide mutex serializing read-modify-write JSON updates across Antigravity profile and cache files.
+static ANTIGRAVITY_FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+/// Executes a read-modify-write file operation while holding the Antigravity in-process file lock.
+pub(crate) fn with_file_lock<T>(operation: impl FnOnce() -> T) -> T {
+    let _guard = ANTIGRAVITY_FILE_LOCK
+        .lock()
+        .expect("antigravity file lock poisoned");
+    operation()
+}
+
+/// Reads and parses a bounded regular JSON file without loading unbounded content into memory.
+pub(crate) fn read_json_file_bounded(path: &Path, max_bytes: u64) -> Option<Value> {
+    let bytes = fs_atomic::read_bounded_regular_file(path, max_bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Atomically writes pretty-printed JSON to `path` via `pamu_platform::fs_atomic::write_bytes_atomic`.
+pub(crate) fn write_json_file_atomic(path: &Path, value: &Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
+    fs_atomic::write_bytes_atomic(path, &bytes).map_err(|err| format!("无法写入缓存文件：{err}"))
+}
 
 /// Registry of currently active per-run temp directories so concurrent instances never sweep each other.
 static ACTIVE_RUN_TEMPS: LazyLock<Mutex<HashSet<PathBuf>>> =
@@ -123,17 +154,17 @@ pub fn auth_method_key(method: AntigravityAuthMethod) -> &'static str {
 }
 
 /// Extracts the configured `AntigravityAuthMethod`, defaulting to `OauthPersonal`.
-pub fn configured_auth_method(settings: &ProviderSettings) -> AntigravityAuthMethod {
-    match &settings.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.auth_method,
+pub fn configured_auth_method(spec: &ProviderLaunchSpec) -> AntigravityAuthMethod {
+    match &spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => cfg.auth_method,
         _ => AntigravityAuthMethod::OauthPersonal,
     }
 }
 
 /// Computes the deterministic per-instance isolated profile directory (`<data_dir>/providers/antigravity/<sha256>`).
-pub fn resolve_profile_dir(settings: &ProviderSettings) -> PathBuf {
-    let digest = util::sha256_hex(settings.effective_instance_id().as_bytes());
-    match settings.runtime.data_dir.as_deref() {
+pub fn resolve_profile_dir(launch: &ResolvedProviderLaunch) -> PathBuf {
+    let digest = util::sha256_hex(launch.effective_instance_id().as_bytes());
+    match launch.runtime.data_dir.as_deref() {
         Some(data_dir) => data_dir.join("providers").join("antigravity").join(digest),
         None => std::env::temp_dir()
             .join("pamu-antigravity-profiles")
@@ -143,8 +174,8 @@ pub fn resolve_profile_dir(settings: &ProviderSettings) -> PathBuf {
 
 /// Ensures the per-instance profile directory exists, links shared user `~/.gemini/skills`,
 /// and writes enterprise GCP settings into `settings.json` when using `oauth-business`.
-pub fn prepare_profile_dir(settings: &ProviderSettings) -> Result<PathBuf, String> {
-    let profile_dir = resolve_profile_dir(settings);
+pub fn prepare_profile_dir(launch: &ResolvedProviderLaunch) -> Result<PathBuf, String> {
+    let profile_dir = resolve_profile_dir(launch);
     fs::create_dir_all(&profile_dir)
         .map_err(|err| format!("无法创建 Antigravity 实例配置目录：{err}"))?;
 
@@ -153,7 +184,7 @@ pub fn prepare_profile_dir(settings: &ProviderSettings) -> Result<PathBuf, Strin
         let _ = link_user_skills_into_profile(&user_skills, &profile_dir);
     }
 
-    if let Some(ProviderDriverConfig::Antigravity(cfg)) = &settings.driver_config
+    if let Some(ProviderConfig::Antigravity(cfg)) = &launch.spec.provider_config
         && cfg.auth_method == AntigravityAuthMethod::OauthBusiness
     {
         write_business_profile_settings(
@@ -195,7 +226,7 @@ pub fn link_user_skills_into_profile(
     }
     #[cfg(windows)]
     {
-        pamu_adapter_support::process::create_windows_junction(&link, user_skills_dir)
+        pamu_platform::process::create_windows_junction(&link, user_skills_dir)
     }
 }
 
@@ -207,20 +238,20 @@ fn write_business_profile_settings(
     gcp_location: Option<&str>,
 ) -> Result<(), String> {
     let settings_path = profile_dir.join("settings.json");
-    let mut root = fs::read_to_string(&settings_path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|val| val.as_object().cloned())
-        .unwrap_or_default();
+    with_file_lock(|| {
+        let mut root = read_json_file_bounded(&settings_path, MAX_PROFILE_JSON_BYTES)
+            .and_then(|val| val.as_object().cloned())
+            .unwrap_or_default();
 
-    if let Some(project) = gcp_project.map(str::trim).filter(|s| !s.is_empty()) {
-        root.insert("gcpProject".into(), Value::String(project.to_string()));
-    }
-    if let Some(location) = gcp_location.map(str::trim).filter(|s| !s.is_empty()) {
-        root.insert("gcpLocation".into(), Value::String(location.to_string()));
-    }
+        if let Some(project) = gcp_project.map(str::trim).filter(|s| !s.is_empty()) {
+            root.insert("gcpProject".into(), Value::String(project.to_string()));
+        }
+        if let Some(location) = gcp_location.map(str::trim).filter(|s| !s.is_empty()) {
+            root.insert("gcpLocation".into(), Value::String(location.to_string()));
+        }
 
-    write_json_atomic(&settings_path, &Value::Object(root))
+        write_json_file_atomic(&settings_path, &Value::Object(root))
+    })
 }
 
 /// Persists observed ACP session mode IDs keyed by `auth_method` in `<profile_dir>/runtime-modes.json`.
@@ -233,33 +264,30 @@ pub fn save_runtime_modes(
         return Ok(());
     }
     let path = profile_dir.join("runtime-modes.json");
-    let mut root = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|val| val.as_object().cloned())
-        .unwrap_or_default();
+    with_file_lock(|| {
+        let mut root = read_json_file_bounded(&path, MAX_PROFILE_JSON_BYTES)
+            .and_then(|val| val.as_object().cloned())
+            .unwrap_or_default();
 
-    let mut deduped = Vec::new();
-    for mode in mode_ids {
-        let trimmed = mode.trim();
-        if !trimmed.is_empty() && !deduped.iter().any(|existing: &String| existing == trimmed) {
-            deduped.push(trimmed.to_string());
+        let mut deduped = Vec::new();
+        for mode in mode_ids {
+            let trimmed = mode.trim();
+            if !trimmed.is_empty() && !deduped.iter().any(|existing: &String| existing == trimmed) {
+                deduped.push(trimmed.to_string());
+            }
         }
-    }
-    root.insert(
-        auth_method_key(auth_method).to_string(),
-        Value::Array(deduped.into_iter().map(Value::String).collect()),
-    );
-    write_json_atomic(&path, &Value::Object(root))
+        root.insert(
+            auth_method_key(auth_method).to_string(),
+            Value::Array(deduped.into_iter().map(Value::String).collect()),
+        );
+        write_json_file_atomic(&path, &Value::Object(root))
+    })
 }
 
 /// Loads remembered ACP session mode IDs for `auth_method` from `<profile_dir>/runtime-modes.json`.
 pub fn load_runtime_modes(profile_dir: &Path, auth_method: AntigravityAuthMethod) -> Vec<String> {
     let path = profile_dir.join("runtime-modes.json");
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else {
+    let Some(Value::Object(root)) = read_json_file_bounded(&path, MAX_PROFILE_JSON_BYTES) else {
         return Vec::new();
     };
     root.get(auth_method_key(auth_method))
@@ -294,7 +322,7 @@ pub fn save_model_catalog_cache(
         "fetchedAtMs": now_ms,
         "catalog": catalog,
     });
-    write_json_atomic(&path, &payload)
+    with_file_lock(|| write_json_file_atomic(&path, &payload))
 }
 
 /// Merges a newly observed session catalog onto any existing disk cache without losing previously
@@ -354,8 +382,7 @@ pub fn load_model_catalog_cache(
     auth_method: AntigravityAuthMethod,
 ) -> Option<ProviderCatalog> {
     let path = profile_dir.join("model-catalog-cache.json");
-    let raw = fs::read_to_string(&path).ok()?;
-    let value: Value = serde_json::from_str(&raw).ok()?;
+    let value = read_json_file_bounded(&path, MAX_MODEL_CATALOG_CACHE_BYTES)?;
     if value.get("authMethod").and_then(Value::as_str) != Some(auth_method_key(auth_method)) {
         return None;
     }
@@ -364,7 +391,9 @@ pub fn load_model_catalog_cache(
 
 /// Removes the persisted Antigravity model catalog cache inside `profile_dir`.
 pub fn invalidate_model_catalog_cache(profile_dir: &Path) {
-    let _ = fs::remove_file(profile_dir.join("model-catalog-cache.json"));
+    with_file_lock(|| {
+        let _ = fs::remove_file(profile_dir.join("model-catalog-cache.json"));
+    });
 }
 
 /// Deletes known OAuth credential files inside `profile_dir` during logout and returns count removed.
@@ -377,47 +406,6 @@ pub fn clear_oauth_credentials(profile_dir: &Path) -> usize {
         }
     }
     removed
-}
-
-/// Appends user-configured `custom_models` onto discovered catalog models without duplicates.
-pub fn merge_custom_models(models: &mut Vec<ModelInfo>, custom: &[String]) {
-    for raw in custom {
-        let id = raw.trim();
-        if id.is_empty()
-            || models
-                .iter()
-                .any(|existing| existing.id.eq_ignore_ascii_case(id))
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: id.to_string(),
-            display_name: id.to_string(),
-            description: None,
-            supports_vision: true,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
-    }
-}
-
-/// Atomically writes a JSON value to `path` via a sibling temporary file and replace.
-pub(crate) fn write_json_atomic(path: &Path, value: &Value) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("无法创建缓存目录：{err}"))?;
-    }
-    let tmp = path.with_extension(format!("tmp-{}", Uuid::new_v4().simple()));
-    let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
-    fs::write(&tmp, bytes).map_err(|err| format!("无法写入缓存文件：{err}"))?;
-    #[cfg(windows)]
-    if path.exists() {
-        let _ = fs::remove_file(path);
-    }
-    fs::rename(&tmp, path).map_err(|err| {
-        let _ = fs::remove_file(&tmp);
-        format!("无法替换缓存文件：{err}")
-    })
 }
 
 /// Compares two paths canonically when possible.

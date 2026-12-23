@@ -1,7 +1,6 @@
 /**
  * Pure domain utilities for controlled Git remote push review, default-branch safety gates,
- * structured `GitPushFailureKind` classification and copy mapping, Commit & Push eligibility,
- * and the decoupled PR-dialog open event dispatched for cross-feature continuation.
+ * structured `GitPushFailureKind` classification and copy mapping, and Commit & Push eligibility.
  */
 import type {
   CommandFailureCode,
@@ -16,17 +15,6 @@ import {
   countUniqueChangedFiles,
   isGitWorkflowAvailable,
 } from "./gitWorkflowModel";
-
-/** Custom window event dispatched to open or focus the Pull Request dialog without circular feature imports. */
-export const OPEN_PULL_REQUEST_DIALOG_EVENT = "pamu:open-pull-request-dialog";
-
-/** Optional execution-root and branch metadata attached to `OPEN_PULL_REQUEST_DIALOG_EVENT`. */
-export interface OpenPullRequestDialogDetail {
-  workspaceId?: string | null;
-  worktreePath?: string | null;
-  branchName?: string | null;
-  preferStatusPopover?: boolean;
-}
 
 /** Structured push failure payload retained in workflow state for inline recovery and retry. */
 export interface GitPushFailureState {
@@ -61,19 +49,6 @@ export interface PushSubmitGuard {
 export interface PushFailureCopyKeys {
   titleKey: TranslationKey;
   guidanceKey: TranslationKey;
-}
-
-// Dispatches the decoupled window event requesting the Pull Request dialog to open for the active branch.
-export function dispatchOpenPullRequestDialog(
-  detail: OpenPullRequestDialogDetail = {},
-): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<OpenPullRequestDialogDetail>(
-      OPEN_PULL_REQUEST_DIALOG_EVENT,
-      { detail },
-    ),
-  );
 }
 
 // Checks whether a pull request snapshot is currently open or in draft state.

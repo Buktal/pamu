@@ -1,8 +1,8 @@
 //! Multi-instance provider configuration contracts, typed per-driver configs, semantic accent presets,
 //! secret-free patch DTOs, validation helpers, and the `ProviderInstanceResolver` runtime seam.
 //!
-//! Plaintext credentials NEVER appear in serialized `ProviderInstanceConfig` or `ProviderSettings`;
-//! they live strictly inside `ResolvedRuntimeContext` (skipped by serde/specta and redacted in Debug).
+//! Plaintext credentials NEVER appear in serialized `ProviderInstanceConfig` or `ProviderLaunchSpec`;
+//! they live strictly inside `ResolvedRuntimeContext` on in-memory `ResolvedProviderLaunch` (redacted in Debug).
 
 mod configs;
 mod patch;
@@ -16,11 +16,12 @@ use serde::{Deserialize, Serialize};
 use crate::{PermissionMode, ProviderCapabilities};
 
 pub use configs::{
-    AcpInstanceConfig, AntigravityInstanceConfig, ClaudeInstanceConfig, CodexInstanceConfig,
-    OpenCodeInstanceConfig, PiInstanceConfig, ProviderDriverConfig,
+    AcpInstanceConfig, AntigravityAuthEvent, AntigravityInstanceConfig, ClaudeInstanceConfig,
+    CodexInstanceConfig, OpenCodeInstanceConfig, PiInstanceConfig, ProviderConfig,
 };
 pub use patch::{
-    AcpRegistryLaunchHint, CreateProviderInstanceInput, ProviderEnvVarEntry, ProviderEnvVarPatch,
+    AcpRegistryLaunchHint, CreateProviderInstanceInput, InstanceResolveError,
+    ProviderConfigValidationError, ProviderEnvVarEntry, ProviderEnvVarPatch,
     ProviderInstanceDescriptor, ProviderInstanceResolver, ResolvedProviderInstance,
     ResolvedRuntimeContext, SecretFieldPatch, UpdateProviderInstanceInput,
     compute_config_fingerprint, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
@@ -54,31 +55,31 @@ pub const MAX_ACP_COMMAND_ARGS: usize = 128;
 /// Prefix shared by opaque 1:1 secret reference handles managed by `InstanceSecretStore`.
 pub const SECRET_REF_PREFIX: &str = "sec_";
 
-/// Ordered list of the five first-class built-in provider drivers that ship with default instances.
-pub const BUILTIN_DRIVER_KINDS: &[ProviderDriverKind] = &[
-    ProviderDriverKind::Claude,
-    ProviderDriverKind::Codex,
-    ProviderDriverKind::Antigravity,
-    ProviderDriverKind::OpenCode,
-    ProviderDriverKind::Pi,
+/// Ordered list of the five first-class built-in providers that ship with default instances.
+pub const BUILTIN_PROVIDER_KINDS: &[ProviderKind] = &[
+    ProviderKind::Claude,
+    ProviderKind::Codex,
+    ProviderKind::Antigravity,
+    ProviderKind::OpenCode,
+    ProviderKind::Pi,
 ];
 
-/// Exhaustive ordered list of all supported provider driver kinds (5 built-in + generic ACP).
-pub const ALL_DRIVER_KINDS: &[ProviderDriverKind] = &[
-    ProviderDriverKind::Claude,
-    ProviderDriverKind::Codex,
-    ProviderDriverKind::Antigravity,
-    ProviderDriverKind::OpenCode,
-    ProviderDriverKind::Pi,
-    ProviderDriverKind::Acp,
+/// Exhaustive ordered list of all supported provider kinds (5 built-in + generic ACP).
+pub const ALL_PROVIDER_KINDS: &[ProviderKind] = &[
+    ProviderKind::Claude,
+    ProviderKind::Codex,
+    ProviderKind::Antigravity,
+    ProviderKind::OpenCode,
+    ProviderKind::Pi,
+    ProviderKind::Acp,
 ];
 
-/// Supported provider driver kinds converged to 5 built-in first-class drivers + 1 generic ACP driver.
+/// Supported provider kinds converged to 5 built-in first-class providers + 1 generic ACP provider.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, specta::Type,
 )]
 #[serde(rename_all = "lowercase")]
-pub enum ProviderDriverKind {
+pub enum ProviderKind {
     Claude,
     Codex,
     Antigravity,
@@ -88,8 +89,8 @@ pub enum ProviderDriverKind {
     Acp,
 }
 
-impl ProviderDriverKind {
-    /// Returns the canonical lowercase driver identifier shared across settings, SQLite, and adapters.
+impl ProviderKind {
+    /// Returns the canonical lowercase provider identifier shared across settings, SQLite, and adapters.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -101,7 +102,7 @@ impl ProviderDriverKind {
         }
     }
 
-    /// Parses a driver identifier string into its strongly typed `ProviderDriverKind`.
+    /// Parses a provider identifier string into its strongly typed `ProviderKind`.
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "claude" => Some(Self::Claude),
@@ -114,12 +115,12 @@ impl ProviderDriverKind {
         }
     }
 
-    /// Returns whether this driver is one of the five built-in first-class providers.
+    /// Returns whether this kind is one of the five built-in first-class providers.
     pub const fn is_builtin(self) -> bool {
         !matches!(self, Self::Acp)
     }
 
-    /// Returns the canonical default instance ID for built-in drivers, or `None` for generic ACP.
+    /// Returns the canonical default instance ID for built-in providers, or `None` for generic ACP.
     pub const fn default_instance_id(self) -> Option<&'static str> {
         match self {
             Self::Claude => Some("claude"),
@@ -131,7 +132,7 @@ impl ProviderDriverKind {
         }
     }
 
-    /// Returns the default user-facing display name for this driver.
+    /// Returns the default user-facing display name for this provider kind.
     pub const fn default_display_name(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
@@ -314,8 +315,8 @@ const ACP_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
     dynamic_capabilities: true,
 };
 
-impl ProviderDriverKind {
-    /// Returns the authoritative static capability baseline for this driver kind before live handshake refinement.
+impl ProviderKind {
+    /// Returns the authoritative static capability baseline for this provider kind before live handshake refinement.
     pub const fn baseline_capabilities(self) -> ProviderCapabilities {
         match self {
             Self::Claude => CLAUDE_BASELINE_CAPABILITIES,
@@ -327,17 +328,15 @@ impl ProviderDriverKind {
         }
     }
 
-    /// Builds a default empty `ProviderDriverConfig` matching this driver kind.
-    pub fn default_config(self) -> ProviderDriverConfig {
+    /// Builds a default empty `ProviderConfig` matching this provider kind.
+    pub fn default_config(self) -> ProviderConfig {
         match self {
-            Self::Claude => ProviderDriverConfig::Claude(ClaudeInstanceConfig::default()),
-            Self::Codex => ProviderDriverConfig::Codex(CodexInstanceConfig::default()),
-            Self::Antigravity => {
-                ProviderDriverConfig::Antigravity(AntigravityInstanceConfig::default())
-            }
-            Self::OpenCode => ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig::default()),
-            Self::Pi => ProviderDriverConfig::Pi(PiInstanceConfig::default()),
-            Self::Acp => ProviderDriverConfig::Acp(AcpInstanceConfig::default()),
+            Self::Claude => ProviderConfig::Claude(ClaudeInstanceConfig::default()),
+            Self::Codex => ProviderConfig::Codex(CodexInstanceConfig::default()),
+            Self::Antigravity => ProviderConfig::Antigravity(AntigravityInstanceConfig::default()),
+            Self::OpenCode => ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
+            Self::Pi => ProviderConfig::Pi(PiInstanceConfig::default()),
+            Self::Acp => ProviderConfig::Acp(AcpInstanceConfig::default()),
         }
     }
 }
@@ -431,7 +430,7 @@ pub(super) const fn default_true() -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInstanceConfig {
     pub id: String,
-    pub driver: ProviderDriverKind,
+    pub provider_kind: ProviderKind,
     pub display_name: String,
     #[serde(default)]
     pub accent_color: Option<ProviderAccentColor>,
@@ -441,7 +440,7 @@ pub struct ProviderInstanceConfig {
     pub builtin_default: bool,
     #[serde(default)]
     pub environment: Vec<ProviderEnvVarEntry>,
-    pub config: ProviderDriverConfig,
+    pub config: ProviderConfig,
     #[serde(default)]
     pub last_permission_mode: Option<PermissionMode>,
     #[serde(default)]
@@ -484,22 +483,22 @@ impl ProviderInstanceConfig {
 /// Builds the five default built-in provider instances seeded on fresh initialization (never seeds `acp`).
 pub fn default_builtin_instances() -> BTreeMap<String, ProviderInstanceConfig> {
     let mut map = BTreeMap::new();
-    for &driver in BUILTIN_DRIVER_KINDS {
-        let id = driver
+    for &provider_kind in BUILTIN_PROVIDER_KINDS {
+        let id = provider_kind
             .default_instance_id()
-            .expect("built-in drivers always have a default instance ID")
+            .expect("built-in providers always have a default instance ID")
             .to_string();
         map.insert(
             id.clone(),
             ProviderInstanceConfig {
                 id,
-                driver,
-                display_name: driver.default_display_name().to_string(),
-                accent_color: Some(driver.default_accent_color()),
+                provider_kind,
+                display_name: provider_kind.default_display_name().to_string(),
+                accent_color: Some(provider_kind.default_accent_color()),
                 enabled: true,
                 builtin_default: true,
                 environment: Vec::new(),
-                config: driver.default_config(),
+                config: provider_kind.default_config(),
                 last_permission_mode: None,
                 last_model_id: None,
                 last_reasoning_effort: None,

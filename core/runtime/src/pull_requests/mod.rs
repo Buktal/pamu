@@ -4,7 +4,6 @@
 
 pub mod cache;
 pub mod checks;
-pub(crate) mod delivery_registry;
 pub mod github_cli;
 pub mod github_provider;
 mod prepare;
@@ -16,6 +15,14 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use crate::git::GitPushBranchResult;
+pub use crate::git_delivery::{
+    ActiveGitDeliverySummary, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
+    GIT_PUSH_TIMEOUT_MS, GitDeliveryKind, GitPushBranchRequest, GitPushCommitSummary,
+    GitPushFailureKind, GitPushPreview, GitPushPreviewRequest, ParsedRemoteRepository,
+    PullRequestBranchRef, PullRequestForgeKind, build_compare_url, infer_forge_kind,
+    parse_remote_repository,
+};
 pub use cache::{
     PR_FAILURE_BACKOFF_BASE_MS, PR_FAILURE_BACKOFF_MAX_MS, PullRequestCache, PullRequestCacheKey,
     PullRequestCacheLookup, compute_pr_failure_backoff_ms,
@@ -23,10 +30,6 @@ pub use cache::{
 pub use checks::{
     RawPullRequestCheck, check_group_for_status, dedupe_and_sort_checks, rollup_check_statuses,
     sort_checks,
-};
-pub(crate) use delivery_registry::{
-    ActiveGitDeliveryEntry, ActiveGitDeliveryGuard, ActiveGitDeliveryRegistry,
-    GitDeliveryExitSummaryProvider,
 };
 pub use github_cli::{
     GhAuthAccount, GhAuthStatus, GhBinaryPolicy, GhCliRunner, GhCommandOutput,
@@ -36,21 +39,17 @@ pub use github_cli::{
 };
 pub use github_provider::GitHubCliProvider;
 pub use provider::{
-    CreateProviderPullRequestParams, ParsedRemoteRepository, ProviderAuthProbe,
-    PullRequestBranchRef, PullRequestProvider, PullRequestProviderFuture, build_compare_url,
-    infer_forge_kind, parse_remote_repository, redact_remote_url_credentials,
+    CreateProviderPullRequestParams, ProviderAuthProbe, PullRequestProvider,
+    PullRequestProviderFuture,
 };
 pub use service::{PullRequestClock, PullRequestService};
 pub use types::{
-    ActiveGitDeliverySummary, BranchPullRequestStatus, BranchPullRequestStatusRequest,
-    CreatePullRequestOutcome, CreatePullRequestRequest, CreatePullRequestResult,
-    GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS, GIT_PUSH_MAX_OUTPUT_BYTES,
-    GIT_PUSH_PREVIEW_MAX_COMMITS, GIT_PUSH_TIMEOUT_MS, GitDeliveryKind, GitPushBranchRequest,
-    GitPushBranchResult, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
-    GitPushPreviewRequest, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PreparePullRequestRequest,
-    PreparePullRequestResult, PullRequestCheck, PullRequestCheckGroup, PullRequestCheckStatus,
-    PullRequestChecksState, PullRequestForgeKind, PullRequestLinkSource, PullRequestLinkedThread,
-    PullRequestLinkedThreadsRequest, PullRequestMergeability, PullRequestReviewDecision,
-    PullRequestReviewer, PullRequestReviewerState, PullRequestSnapshot, PullRequestState,
-    PullRequestUnavailableReason, ThreadPullRequestLink,
+    BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
+    CreatePullRequestRequest, CreatePullRequestResult, GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS,
+    PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PreparePullRequestRequest, PreparePullRequestResult,
+    PullRequestCheck, PullRequestCheckGroup, PullRequestCheckStatus, PullRequestChecksState,
+    PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
+    PullRequestMergeability, PullRequestReviewDecision, PullRequestReviewer,
+    PullRequestReviewerState, PullRequestSnapshot, PullRequestState, PullRequestUnavailableReason,
+    ThreadPullRequestLink,
 };

@@ -3,13 +3,17 @@
 
 use std::{
     collections::HashSet,
+    env,
     num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
 use lru::LruCache;
 
-use pamu_provider_api::util::is_within_canonical_root;
+use pamu_platform::{
+    paths::is_within_canonical_root,
+    process::{find_executable_in_path, strip_outer_quotes},
+};
 
 use crate::{
     RuntimeError,
@@ -21,6 +25,51 @@ use super::{
     cli::ResolvedRepository,
     types::{GitOperationInProgress, GitUnavailableReason},
 };
+
+/// Discovers the host `git` binary via `PATH` and platform-standard installation directories.
+pub(super) fn discover_git_binary() -> Option<PathBuf> {
+    if let Ok(override_path) = env::var("PAMU_GIT_BINARY") {
+        let trimmed = strip_outer_quotes(&override_path);
+        if trimmed.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(trimmed);
+        return path.is_file().then_some(path);
+    }
+
+    let binary_name = if cfg!(windows) { "git.exe" } else { "git" };
+    if let Some(found) = find_executable_in_path(binary_name) {
+        return Some(found);
+    }
+
+    fallback_git_paths()
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+}
+
+/// Returns platform-specific fallback locations where `git` is commonly installed outside minimal `PATH`s.
+fn fallback_git_paths() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut paths = vec![
+            PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
+            PathBuf::from(r"C:\Program Files\Git\bin\git.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+        ];
+        if let Some(local_app_data) = pamu_platform::paths::local_app_data_dir() {
+            paths.push(local_app_data.join(r"Programs\Git\cmd\git.exe"));
+        }
+        paths
+    }
+    #[cfg(not(windows))]
+    {
+        vec![
+            PathBuf::from("/usr/bin/git"),
+            PathBuf::from("/usr/local/bin/git"),
+            PathBuf::from("/opt/homebrew/bin/git"),
+        ]
+    }
+}
 
 /// Maximum number of resolved repository geometries retained in the in-memory LRU cache.
 pub(super) const MAX_CACHED_REPOSITORIES: usize = 64;

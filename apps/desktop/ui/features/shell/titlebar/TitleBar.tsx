@@ -140,7 +140,7 @@ export function TitleBar({
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
   const toggleSidePane = useLayoutStore((state) => state.toggleSidePane);
-  const startNewTask = useNavigationStore((state) => state.startNewTask);
+  const startNewThread = useNavigationStore((state) => state.startNewThread);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
 
   const isMac = platform === "macos";
@@ -197,8 +197,8 @@ export function TitleBar({
                       type="button"
                       variant="ghost"
                       size="icon-md"
-                      aria-label={t("sidebar.newTask")}
-                      onClick={() => startNewTask()}
+                      aria-label={t("sidebar.newThread")}
+                      onClick={() => startNewThread()}
                       className="text-foreground hover:bg-hover hover:text-foreground"
                     />
                   }
@@ -206,7 +206,7 @@ export function TitleBar({
                   <PlusCircle />
                 </TooltipTrigger>
                 <AppTooltipContent side="bottom">
-                  <span className="text-sm">{t("sidebar.newTask")}</span>
+                  <span className="text-sm">{t("sidebar.newThread")}</span>
                 </AppTooltipContent>
               </Tooltip>
             </motion.div>

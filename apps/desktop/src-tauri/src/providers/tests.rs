@@ -2,44 +2,33 @@
 
 #![allow(clippy::too_many_lines)]
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use super::instances::DesktopInstanceResolver;
 use crate::host_store::{secrets::InstanceSecretStore, settings::SettingsStore};
 
 impl DesktopInstanceResolver {
-    /// Creates an immediately ready resolver backed by a populated `OnceLock` for standalone tests.
+    /// Creates a ready resolver backed directly by `settings` and `secrets` for standalone tests.
     pub(crate) fn new_ready(
         data_dir: PathBuf,
         settings: Arc<SettingsStore>,
         secrets: Arc<InstanceSecretStore>,
     ) -> Self {
-        let slot = Arc::new(OnceLock::new());
-        let _ = slot.set(settings);
-        Self::new_deferred(data_dir, slot, secrets)
+        Self::new(data_dir, settings, secrets)
     }
 }
 
 mod instances_tests {
     use std::fs;
 
-    use pamu_agent_runtime::model::{
-        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
-        OpenCodeInstanceConfig, ProviderAccentColor, ProviderDriverKind, ProviderEnvVarPatch,
-        SecretFieldPatch,
-    };
-
     use std::sync::Arc;
 
-    use pamu_agent_runtime::{
-        CommandFailureCode,
-        model::{
-            CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, ProviderDriverConfig,
-            ProviderInstanceConfig, ProviderInstanceResolver, UpdateProviderInstanceInput,
-        },
+    use pamu_agent_runtime::CommandFailureCode;
+    use pamu_provider_api::{
+        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
+        CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, OpenCodeInstanceConfig,
+        ProviderAccentColor, ProviderConfig, ProviderEnvVarPatch, ProviderInstanceConfig,
+        ProviderInstanceResolver, ProviderKind, SecretFieldPatch, UpdateProviderInstanceInput,
     };
 
     use super::super::instances::*;
@@ -79,7 +68,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("opencode-remote".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "Remote OpenCode".into(),
                 accent_color: Some(ProviderAccentColor::Violet),
                 enabled: true,
@@ -99,7 +88,7 @@ mod instances_tests {
                         }),
                     },
                 ],
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                     binary_path: None,
                     server_url: Some("https://opencode.internal:4096".into()),
                     server_password_secret_ref: None,
@@ -128,28 +117,28 @@ mod instances_tests {
         // Resolver hydrates plaintext secrets in memory + data_dir + config fingerprint.
         let resolved = resolver.resolve("opencode-remote").unwrap();
         assert_eq!(
-            resolved.runtime_settings.runtime.server_password.as_deref(),
+            resolved.runtime_launch.runtime.server_password.as_deref(),
             Some("remote-server-pass-999")
         );
         assert_eq!(
-            resolved.runtime_settings.runtime.data_dir.as_deref(),
+            resolved.runtime_launch.runtime.data_dir.as_deref(),
             Some(dir.path())
         );
         assert!(
             resolved
-                .runtime_settings
+                .runtime_launch
                 .runtime
                 .environment
                 .contains(&("SECRET_TOKEN".into(), "tok-super-secret-env".into()))
         );
-        let sanitized_json = serde_json::to_string(&resolved.sanitized_settings).unwrap();
+        let sanitized_json = serde_json::to_string(&resolved.sanitized_spec).unwrap();
         assert!(!sanitized_json.contains("remote-server-pass-999"));
         assert!(!sanitized_json.contains("tok-super-secret-env"));
 
         // Built-in default instances cannot be deleted.
         assert!(delete_instance(&settings, &secrets, "claude").is_err());
 
-        // Deleting custom instance removes all owned secret files.
+        // Deleting custom instance removes all owned vault entries.
         let owned_refs = created.owned_secret_refs();
         assert_eq!(owned_refs.len(), 2);
         delete_instance(&settings, &secrets, "opencode-remote").unwrap();
@@ -178,12 +167,10 @@ mod instances_tests {
                 accent_color: None,
                 enabled: None,
                 environment: None,
-                config: Some(ProviderDriverConfig::Antigravity(
-                    AntigravityInstanceConfig {
-                        auth_method: AntigravityAuthMethod::GeminiApiKey,
-                        ..AntigravityInstanceConfig::default()
-                    },
-                )),
+                config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                })),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-first-key-1234567890".into(),
                 }),
@@ -260,7 +247,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-boundary".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Antigravity Boundary".into(),
                 accent_color: Some(ProviderAccentColor::Emerald),
                 enabled: true,
@@ -272,7 +259,7 @@ mod instances_tests {
                         value: env_secret.into(),
                     }),
                 }],
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
@@ -289,12 +276,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("oc-boundary".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "OpenCode Boundary".into(),
                 accent_color: Some(ProviderAccentColor::Violet),
                 enabled: true,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                     binary_path: None,
                     server_url: Some("https://remote.boundary.local:4096".into()),
                     server_password_secret_ref: None,
@@ -314,12 +301,12 @@ mod instances_tests {
                 &secrets,
                 CreateProviderInstanceInput {
                     id: Some(format!("acp-cap-{idx:02}")),
-                    driver: ProviderDriverKind::Acp,
+                    provider_kind: ProviderKind::Acp,
                     display_name: format!("ACP Cap {idx:02}"),
                     accent_color: Some(ProviderAccentColor::Slate),
                     enabled: true,
                     environment: Vec::new(),
-                    config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                    config: ProviderConfig::Acp(AcpInstanceConfig {
                         source: AcpSourceKind::Local,
                         command_path: Some("/usr/local/bin/my-acp".into()),
                         command_args: vec!["--acp".into()],
@@ -343,12 +330,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-overflow-65".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Overflow 65".into(),
                 accent_color: Some(ProviderAccentColor::Rose),
                 enabled: true,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig::default()),
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig::default()),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIzaOverflowShouldNeverPersist".into(),
                 }),
@@ -382,8 +369,8 @@ mod instances_tests {
         let oc_resolved = resolver.resolve(&oc_inst.id).unwrap();
         let sanitized_combined = format!(
             "{}\n{}",
-            serde_json::to_string(&agy_resolved.sanitized_settings).unwrap(),
-            serde_json::to_string(&oc_resolved.sanitized_settings).unwrap()
+            serde_json::to_string(&agy_resolved.sanitized_spec).unwrap(),
+            serde_json::to_string(&oc_resolved.sanitized_spec).unwrap()
         );
         for secret in [
             api_secret,
@@ -396,12 +383,12 @@ mod instances_tests {
             assert!(!sanitized_combined.contains(secret));
         }
         assert_eq!(
-            agy_resolved.runtime_settings.runtime.api_key.as_deref(),
+            agy_resolved.runtime_launch.runtime.api_key.as_deref(),
             Some(api_secret)
         );
         assert_eq!(
             oc_resolved
-                .runtime_settings
+                .runtime_launch
                 .runtime
                 .server_password
                 .as_deref(),
@@ -429,7 +416,7 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("oc-fail-closed".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "OpenCode Auth".into(),
                 accent_color: None,
                 enabled: true,
@@ -441,7 +428,7 @@ mod instances_tests {
                         value: "secret-env-val-111".into(),
                     }),
                 }],
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "secret-srv-pass-222".into(),
@@ -455,12 +442,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("agy-fail-closed".into()),
-                driver: ProviderDriverKind::Antigravity,
+                provider_kind: ProviderKind::Antigravity,
                 display_name: "Antigravity Key".into(),
                 accent_color: None,
                 enabled: true,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
@@ -475,7 +462,7 @@ mod instances_tests {
         // 1. Removing just the API Key secret ref must fail closed on `agy` resolution.
         let agy_refs = agy.owned_secret_refs();
         secrets.delete_many(&agy_refs).unwrap();
-        let err_agy = resolver.resolve(&agy.id).unwrap_err();
+        let err_agy = resolver.resolve(&agy.id).unwrap_err().to_string();
         assert!(err_agy.contains("API Key"), "got: {err_agy}");
         assert!(!err_agy.contains("secret-agy-key-333"));
 
@@ -487,7 +474,7 @@ mod instances_tests {
             .and_then(|e| e.secret_ref.clone())
             .unwrap();
         secrets.delete_many(&[env_ref]).unwrap();
-        let err_oc_single = resolver.resolve(&oc.id).unwrap_err();
+        let err_oc_single = resolver.resolve(&oc.id).unwrap_err().to_string();
         assert!(
             err_oc_single.contains("UPSTREAM_ENV_TOKEN"),
             "got: {err_oc_single}"
@@ -496,7 +483,7 @@ mod instances_tests {
 
         // 3. Deleting `secrets.enc` completely must fail closed on remaining server_password ref too.
         fs::remove_file(dir.path().join("secrets.enc")).unwrap();
-        let err_oc_vault = resolver.resolve(&oc.id).unwrap_err();
+        let err_oc_vault = resolver.resolve(&oc.id).unwrap_err().to_string();
         assert!(
             err_oc_vault.contains("UPSTREAM_ENV_TOKEN"),
             "got: {err_oc_vault}"
@@ -520,7 +507,7 @@ mod instances_tests {
 
         fn probe(
             &self,
-            _settings: pamu_provider_api::ProviderSettings,
+            _settings: pamu_provider_api::ResolvedProviderLaunch,
         ) -> pamu_provider_api::ProviderFuture<pamu_provider_api::ProviderStatus> {
             Box::pin(async {
                 pamu_provider_api::ProviderStatus::available(
@@ -534,8 +521,9 @@ mod instances_tests {
         fn connect(
             &self,
             _context: pamu_provider_api::SessionContext,
-        ) -> pamu_provider_api::ProviderFuture<Result<pamu_provider_api::ProviderSession, String>>
-        {
+        ) -> pamu_provider_api::ProviderFuture<
+            Result<pamu_provider_api::ProviderSession, pamu_provider_api::ProviderError>,
+        > {
             Box::pin(async {
                 let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(8);
                 let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(8);
@@ -579,12 +567,12 @@ mod instances_tests {
             &secrets,
             CreateProviderInstanceInput {
                 id: Some("oc-auth-e2e".into()),
-                driver: ProviderDriverKind::OpenCode,
+                provider_kind: ProviderKind::OpenCode,
                 display_name: "OpenCode E2E".into(),
                 accent_color: None,
                 enabled: true,
                 environment: vec![],
-                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "pw-e2e-secret-999".into(),
@@ -595,11 +583,12 @@ mod instances_tests {
 
         let ws_dir = dir.join("ws");
         fs::create_dir_all(&ws_dir).unwrap();
-        let services = pamu_agent_runtime::RuntimeServices::open_with_resolver(
-            &dir.join("agent.sqlite3"),
+        let services = pamu_agent_runtime::RuntimeBuilder::new(
+            dir.join("agent.sqlite3"),
             [Arc::new(NoopOpenCodeAdapter) as Arc<dyn pamu_provider_api::ProviderAdapter>],
-            resolver,
         )
+        .instance_resolver(resolver)
+        .build_services()
         .unwrap();
         let runtime = services.runtime;
         runtime.register_workspace(ws_dir.clone()).await.unwrap();
@@ -611,7 +600,7 @@ mod instances_tests {
     async fn runtime_thread_and_turn_surface_provider_auth_failed_on_missing_secret() {
         use crate::commands::HostCommandError;
         use pamu_agent_runtime::{CommandFailureCode, model::CreateThread};
-        use pamu_provider_api::{PermissionMode, ProviderSettings, TurnInput};
+        use pamu_provider_api::{PermissionMode, ProviderLaunchSpec, TurnInput};
 
         let dir = tempfile::tempdir().unwrap();
         let (runtime, secrets, oc, ws_dir) = setup_e2e_opencode_runtime(dir.path()).await;
@@ -621,7 +610,7 @@ mod instances_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("opencode"),
+                provider: ProviderLaunchSpec::new("opencode"),
                 instance_id: Some(oc.id.clone()),
                 permission_mode: None,
                 model_id: None,
@@ -638,7 +627,7 @@ mod instances_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("opencode"),
+                provider: ProviderLaunchSpec::new("opencode"),
                 instance_id: Some(oc.id.clone()),
                 permission_mode: None,
                 model_id: None,
@@ -695,9 +684,13 @@ mod instances_tests {
             keyring.clone(),
         ));
 
-        // Seed secrets.enc then drop the master key from the OS keyring.
+        // Seed secrets.enc then drop the master key from the OS keyring and reopen a cold store.
         let _ = secrets.put_new("existing-secret").unwrap();
         keyring.clear_key();
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            keyring.clone(),
+        ));
 
         let err = update_instance(
             &settings,
@@ -708,12 +701,10 @@ mod instances_tests {
                 accent_color: None,
                 enabled: None,
                 environment: None,
-                config: Some(ProviderDriverConfig::Antigravity(
-                    AntigravityInstanceConfig {
-                        auth_method: AntigravityAuthMethod::GeminiApiKey,
-                        ..AntigravityInstanceConfig::default()
-                    },
-                )),
+                config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                })),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-new-key-after-loss".into(),
                 }),
@@ -723,26 +714,207 @@ mod instances_tests {
         .unwrap_err();
         assert_eq!(err.code, CommandFailureCode::CredentialVaultUnreadable);
     }
+
+    /// Verifies 5-secret provider create hits keyring & `secrets.enc` once, case-only env rename
+    /// (`api_key` -> `API_KEY`) with `Keep` preserves the existing `sec_*` ref, and settings write
+    /// failure rolls back all 5 newly minted vault entries cleanly.
+    #[test]
+    fn batch_create_case_rename_keep_and_settings_failure_rollback_work_atomically() {
+        use crate::host_store::{secrets::MasterKeyProvider, tests::CountingMasterKeyProvider};
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let counter = CountingMasterKeyProvider::wrapping(keyring);
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            counter.clone() as Arc<dyn MasterKeyProvider>,
+        ));
+
+        let created = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("agy-five-secrets".into()),
+                provider_kind: ProviderKind::Antigravity,
+                display_name: "Antigravity Five".into(),
+                accent_color: None,
+                enabled: true,
+                environment: vec![
+                    ProviderEnvVarPatch {
+                        name: "api_key".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-case-rename-secret".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_2".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-secret-2".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_3".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-secret-3".into(),
+                        }),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_4".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "env-secret-4".into(),
+                        }),
+                    },
+                ],
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                }),
+                api_key: Some(SecretFieldPatch::Set {
+                    value: "AIza-primary-key-5".into(),
+                }),
+                server_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(created.owned_secret_refs().len(), 5);
+        assert_eq!(counter.load_count(), 1);
+        assert_eq!(counter.store_count(), 1);
+        assert_eq!(secrets.vault_write_count(), 1);
+
+        let original_case_ref = created
+            .environment
+            .iter()
+            .find(|e| e.name == "api_key")
+            .and_then(|e| e.secret_ref.clone())
+            .expect("api_key secret_ref must exist");
+
+        // Renaming `api_key` -> `API_KEY` with `Keep` must preserve the existing `sec_*` ref.
+        let renamed = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: created.id.clone(),
+                display_name: None,
+                accent_color: None,
+                enabled: None,
+                environment: Some(vec![
+                    ProviderEnvVarPatch {
+                        name: "API_KEY".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_2".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_3".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                    ProviderEnvVarPatch {
+                        name: "EXTRA_SECRET_4".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Keep),
+                    },
+                ]),
+                config: None,
+                api_key: Some(SecretFieldPatch::Keep),
+                server_password: None,
+            },
+        )
+        .unwrap();
+        let preserved_entry = renamed
+            .environment
+            .iter()
+            .find(|e| e.name == "API_KEY")
+            .expect("API_KEY entry must exist");
+        assert_eq!(
+            preserved_entry.secret_ref.as_deref(),
+            Some(original_case_ref.as_str())
+        );
+        assert_eq!(
+            secrets.get(&original_case_ref).unwrap().as_deref(),
+            Some("env-case-rename-secret")
+        );
+        // Zero new vault writes occurred because every slot was `Keep`.
+        assert_eq!(secrets.vault_write_count(), 1);
+
+        // Simulate settings.json persistence failure and confirm all 5 minted refs roll back.
+        let settings_path = dir.path().join("settings.json");
+        fs::remove_file(&settings_path).unwrap();
+        fs::create_dir(&settings_path).unwrap();
+        let failed = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("agy-must-rollback".into()),
+                provider_kind: ProviderKind::Antigravity,
+                display_name: "Rollback".into(),
+                accent_color: None,
+                enabled: true,
+                environment: (1..=4)
+                    .map(|idx| ProviderEnvVarPatch {
+                        name: format!("ROLLBACK_ENV_{idx}"),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: format!("rollback-secret-{idx}"),
+                        }),
+                    })
+                    .collect(),
+                config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                }),
+                api_key: Some(SecretFieldPatch::Set {
+                    value: "AIza-rollback-5".into(),
+                }),
+                server_password: None,
+            },
+        );
+        assert!(failed.is_err());
+        assert_eq!(
+            secrets.collect_all_secret_values().len(),
+            5,
+            "all 5 minted refs from failed create_instance must be rolled back"
+        );
+        fs::remove_dir(&settings_path).unwrap();
+    }
 }
 
 mod antigravity_auth_tests {
     use std::sync::Arc;
 
     use pamu_adapters::antigravity::AntigravityAuthEvent;
-    use pamu_agent_runtime::model::ProviderAuthStatus;
+    use pamu_provider_api::ProviderAuthStatus;
 
     use super::super::{antigravity_auth::*, instances::DesktopInstanceResolver};
     use crate::host_store::{
         secrets::InstanceSecretStore, settings::SettingsStore, tests::InMemoryMasterKeyProvider,
     };
 
-    /// Verifies AntigravityAuthEventPayload serializes to the exact camelCase tagged JSON mirrored by TS.
+    /// Verifies AntigravityAuthEvent serializes to the exact camelCase tagged JSON mirrored by TS.
     #[test]
     fn serializes_auth_event_payload_variants() {
-        let url_event = map_antigravity_auth_event(AntigravityAuthEvent::AuthUrl {
+        let url_event = AntigravityAuthEvent::AuthUrl {
             instance_id: "antigravity".into(),
             url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
-        });
+        };
         let url_json = serde_json::to_value(&url_event).unwrap();
         assert_eq!(url_json["type"], "authUrl");
         assert_eq!(url_json["instanceId"], "antigravity");
@@ -751,13 +923,13 @@ mod antigravity_auth_tests {
             "https://accounts.google.com/o/oauth2/v2/auth"
         );
 
-        let done_event = map_antigravity_auth_event(AntigravityAuthEvent::Completed {
+        let done_event = AntigravityAuthEvent::Completed {
             instance_id: "antigravity".into(),
             auth: ProviderAuthStatus::Authenticated {
                 label: Some("Google Account".into()),
                 account: Some("dev@example.com".into()),
             },
-        });
+        };
         let done_json = serde_json::to_value(&done_event).unwrap();
         assert_eq!(done_json["type"], "completed");
         assert_eq!(done_json["auth"]["status"], "authenticated");
@@ -776,21 +948,33 @@ mod antigravity_auth_tests {
         let resolver =
             DesktopInstanceResolver::new_ready(dir.path().to_path_buf(), settings, secrets);
 
-        assert!(resolve_antigravity_settings(&resolver, "antigravity").is_ok());
-        let err = resolve_antigravity_settings(&resolver, "claude").unwrap_err();
-        assert!(err.contains("Google Antigravity"));
+        assert!(resolve_antigravity_launch(&resolver, "antigravity").is_ok());
+        let err = resolve_antigravity_launch(&resolver, "claude").unwrap_err();
+        assert!(err.to_string().contains("Google Antigravity"));
 
         assert_eq!(
-            map_antigravity_resolve_error(&resolver, "antigravity", "missing secret".into())
-                .envelope()
-                .code,
+            map_antigravity_resolve_error(pamu_provider_api::InstanceResolveError::Invalid(
+                "missing secret".into()
+            ))
+            .envelope()
+            .code,
             pamu_agent_runtime::CommandFailureCode::ProviderAuthFailed
         );
         assert_eq!(
-            map_antigravity_resolve_error(&resolver, "missing-id", "not found".into())
-                .envelope()
-                .code,
+            map_antigravity_resolve_error(pamu_provider_api::InstanceResolveError::NotFound(
+                "not found".into()
+            ))
+            .envelope()
+            .code,
             pamu_agent_runtime::CommandFailureCode::ProviderInstanceNotFound
+        );
+        assert_eq!(
+            map_antigravity_resolve_error(pamu_provider_api::InstanceResolveError::Disabled(
+                "disabled".into()
+            ))
+            .envelope()
+            .code,
+            pamu_agent_runtime::CommandFailureCode::ProviderInstanceDisabled
         );
     }
 }

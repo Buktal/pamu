@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use crate::RuntimeError;
 
+pub(crate) use self::claim::ClaimedBatch;
 pub use self::service::{AttachmentGateFuture, AttachmentService, AttachmentWriteGate};
 pub use self::types::{AttachmentSweepReport, StageAttachmentInput, StagedAttachment};
 
@@ -157,7 +158,7 @@ impl AttachmentManager {
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(RuntimeError::Storage(crate::error::StorageError::Io(err))),
         };
-        if crate::support::fs_atomic::is_symlink_or_reparse_point(&sym_meta)
+        if pamu_platform::paths::is_symlink_or_reparse_point(&sym_meta)
             || !sym_meta.file_type().is_file()
         {
             return Ok(None);

@@ -68,7 +68,7 @@ fn has_non_empty_json_value(value: &Value) -> bool {
 /// Returns `None` if the file cannot be read or is not a JSON object, or `Some(providers)` when parsed.
 pub fn read_auth_json_providers(path: &Path) -> Option<Vec<String>> {
     let bytes =
-        pamu_provider_api::util::read_bounded_regular_file(path, MAX_AUTH_JSON_BYTES).ok()?;
+        pamu_platform::fs_atomic::read_bounded_regular_file(path, MAX_AUTH_JSON_BYTES).ok()?;
     let raw = String::from_utf8(bytes).ok()?;
     let parsed: Value = serde_json::from_str(&raw).ok()?;
     let object = parsed.as_object()?;

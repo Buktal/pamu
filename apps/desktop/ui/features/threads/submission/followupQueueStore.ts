@@ -11,6 +11,7 @@ import type {
 import { create } from "zustand";
 import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
 import type { ComposerRichDraftPayload } from "@/features/threads/composer-editor/WorkspaceReferenceNode";
+import { upsertLruRecord } from "@/lib/utils";
 import type { DirectPromptSendExtras } from "./submissionRecovery";
 
 /** Maximum queued follow-up messages buffered per thread while a turn is streaming. */
@@ -61,26 +62,27 @@ export interface ThreadFollowupQueueControls {
 
 export const EMPTY_FOLLOWUP_QUEUE: QueuedFollowupItem[] = [];
 
-// Updates one thread-keyed record while pruning cleared (`undefined`) entries and enforcing FIFO bounds.
+// Updates one thread-keyed record while pruning cleared (`undefined`) entries and enforcing LRU bounds.
 function setBoundedThreadEntry<T>(
   current: Readonly<Record<string, T>>,
   threadId: string,
   value: NoInfer<T> | undefined,
   maxThreads: number = MAX_QUEUED_THREADS,
 ): Record<string, T> {
-  const next: Record<string, T> = { ...current };
-  delete next[threadId];
-  if (value !== undefined) {
-    next[threadId] = value;
+  if (value === undefined) {
+    if (!(threadId in current)) return { ...current };
+    const next: Record<string, T> = { ...current };
+    delete next[threadId];
+    return next;
   }
-  const keys = Object.keys(next);
-  while (keys.length > maxThreads) {
-    const oldest = keys.shift();
-    if (oldest !== undefined) {
-      delete next[oldest];
-    }
-  }
-  return next;
+  return upsertLruRecord(
+    current,
+    Object.keys(current),
+    threadId,
+    value,
+    threadId,
+    maxThreads,
+  ).record;
 }
 
 // Updates one thread's follow-up queue, pruning empty entries and enforcing `MAX_QUEUED_THREADS` FIFO eviction.
@@ -240,6 +242,7 @@ interface FollowupQueueState {
   setThreadBusy: (threadId: string, busy: boolean) => void;
   beginDispatch: (threadId: string) => boolean;
   endDispatch: (threadId: string) => void;
+  clearThread: (threadId: string) => string[];
   reset: () => void;
 }
 
@@ -506,6 +509,23 @@ function createFollowupDispatchActions(
   };
 }
 
+// Collects deduplicated staged attachment IDs held by one thread's queued follow-ups and active edit session.
+function collectThreadFollowupStagedIds(
+  queue: readonly QueuedFollowupItem[] | undefined,
+  editSession: QueuedFollowupEditSession | undefined,
+): string[] {
+  const stagedIds = new Set<string>();
+  for (const item of queue ?? []) {
+    for (const att of item.attachments ?? []) {
+      if (att.stagedId) stagedIds.add(att.stagedId);
+    }
+  }
+  for (const att of editSession?.originalAttachments ?? []) {
+    if (att.stagedId) stagedIds.add(att.stagedId);
+  }
+  return [...stagedIds];
+}
+
 /** Persistent in-memory Zustand store retaining bounded per-thread follow-up queues, edit slots, and busy state. */
 export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
   queuesByThread: {},
@@ -516,6 +536,42 @@ export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
   ...createFollowupQueueItemActions(set, get),
   ...createFollowupEditSessionActions(set, get),
   ...createFollowupDispatchActions(set, get),
+  // Purges one thread's queued follow-ups, edit slot, and dispatch flags, returning orphaned staged attachment IDs.
+  clearThread(threadId) {
+    const state = get();
+    const stagedIds = collectThreadFollowupStagedIds(
+      state.queuesByThread[threadId],
+      state.editingByThread[threadId],
+    );
+    set((current) => ({
+      queuesByThread: setBoundedThreadEntry(
+        current.queuesByThread,
+        threadId,
+        undefined,
+      ),
+      editingByThread: setBoundedThreadEntry(
+        current.editingByThread,
+        threadId,
+        undefined,
+      ),
+      pausedOnInvalidRefByThread: setBoundedThreadEntry(
+        current.pausedOnInvalidRefByThread,
+        threadId,
+        undefined,
+      ),
+      wasBusyByThread: setBoundedThreadEntry(
+        current.wasBusyByThread,
+        threadId,
+        undefined,
+      ),
+      dispatchingThreads: setBoundedThreadEntry(
+        current.dispatchingThreads,
+        threadId,
+        undefined,
+      ),
+    }));
+    return stagedIds;
+  },
   reset() {
     set({
       queuesByThread: {},

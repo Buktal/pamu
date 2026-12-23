@@ -13,26 +13,24 @@ use std::{
 use serde_json::Value;
 use tokio::time::{Instant, timeout};
 
-use pamu_adapter_support::{
-    process,
-    sessions::{
-        self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
-        DEFAULT_TOTAL_SCAN_TIMEOUT, MAX_LOCAL_HISTORY_LINES, TurnPairAccumulator,
-    },
+use pamu_adapter_support::sessions::{
+    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
+    DEFAULT_TOTAL_SCAN_TIMEOUT, MAX_LOCAL_HISTORY_LINES, TurnPairAccumulator,
 };
+use pamu_platform::{fs_atomic::read_bounded_regular_file, paths::user_home_dir, process};
 use pamu_provider_api::{
     ExternalSessionLockStatus, ImportedToolSummary, NativeSessionHistory, NativeSessionOpError,
-    NativeSessionSummary, PermissionMode, ProviderSettings,
+    NativeSessionSummary, PermissionMode, ResolvedProviderLaunch,
 };
 
 use crate::env;
 
 /// Resolves the effective Claude configuration directory (`CLAUDE_CONFIG_DIR` or `~/.claude`).
-pub(super) fn resolve_claude_config_dir(settings: &ProviderSettings) -> Option<PathBuf> {
-    if let Some(configured) = env::configured_home_path(settings) {
+pub(super) fn resolve_claude_config_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
+    if let Some(configured) = env::configured_home_path(launch) {
         return Some(configured);
     }
-    if let Some((_, raw)) = settings
+    if let Some((_, raw)) = launch
         .runtime
         .environment
         .iter()
@@ -48,12 +46,8 @@ pub(super) fn resolve_claude_config_dir(settings: &ProviderSettings) -> Option<P
     {
         return Some(PathBuf::from(raw));
     }
-    let home = if cfg!(windows) {
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
-    } else {
-        std::env::var_os("HOME")
-    }?;
-    Some(PathBuf::from(home).join(".claude"))
+    let home = user_home_dir()?;
+    Some(home.join(".claude"))
 }
 
 const MAX_LOCK_FILE_BYTES: u64 = 64 * 1024;
@@ -72,9 +66,7 @@ pub(super) fn scan_active_external_locks(
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let Ok(bytes) =
-            pamu_provider_api::util::read_bounded_regular_file(&path, MAX_LOCK_FILE_BYTES)
-        else {
+        let Ok(bytes) = read_bounded_regular_file(&path, MAX_LOCK_FILE_BYTES) else {
             continue;
         };
         let Ok(raw) = String::from_utf8(bytes) else {
@@ -123,13 +115,13 @@ pub(super) fn scan_active_external_locks(
 /// Checks whether a specific Claude native session is currently locked by a live external CLI process.
 pub(crate) fn check_native_session_external_lock(
     native_session: &str,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> ExternalSessionLockStatus {
     let trimmed = native_session.trim();
     if trimmed.is_empty() {
         return ExternalSessionLockStatus::Free;
     }
-    let Some(config_dir) = resolve_claude_config_dir(settings) else {
+    let Some(config_dir) = resolve_claude_config_dir(launch) else {
         return ExternalSessionLockStatus::Free;
     };
     let locks = scan_active_external_locks(&config_dir);
@@ -417,12 +409,12 @@ fn is_safe_native_session_id(native_session: &str) -> bool {
 /// Locates `<config_dir>/projects/*/<native_session>.jsonl` on disk if present.
 pub(crate) fn resolve_local_session_file(
     native_session: &str,
-    settings: &ProviderSettings,
+    launch: &ResolvedProviderLaunch,
 ) -> Option<PathBuf> {
     if !is_safe_native_session_id(native_session) {
         return None;
     }
-    let config_dir = resolve_claude_config_dir(settings)?;
+    let config_dir = resolve_claude_config_dir(launch)?;
     let projects_dir = config_dir.join("projects");
     let entries = fs::read_dir(&projects_dir).ok()?;
     let target_name = format!("{native_session}.jsonl");

@@ -1,21 +1,19 @@
 //! Primary window construction, pre-paint theme injection, navigation guard, native macOS menu,
 //! and multi-monitor window bounds restoration and debounced persistence.
 
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use tauri::{
     AppHandle, Manager, Theme, WebviewWindow, WebviewWindowBuilder, WindowEvent, window::Color,
 };
+use tokio::sync::Notify;
 
-use super::exit::{ExitCoordinator, WindowCloseBehavior, classify_window_close, request_exit};
-use crate::host_store::settings::{
-    DesktopSettings, LanguagePreference, SettingsStore, ThemePreference, WindowState,
+use super::exit::{WindowCloseBehavior, classify_window_close, request_exit};
+use crate::{
+    host::DesktopHost,
+    host_store::settings::{
+        DesktopSettings, LanguagePreference, SettingsStore, ThemePreference, WindowState,
+    },
 };
 
 /// Resolves whether native host chrome (tray menu, macOS menu bar) should render in English.
@@ -326,7 +324,12 @@ pub(super) fn install_macos_menu(app: &AppHandle) {
 
     use crate::ipc::events::MenuActionEvent;
 
-    let english = resolve_is_english(app.state::<Arc<SettingsStore>>().current().language);
+    let language = app
+        .state::<DesktopHost>()
+        .services()
+        .map(|services| services.settings.current().language)
+        .unwrap_or_default();
+    let english = resolve_is_english(language);
     let Ok(menu) = build_macos_menu(app, english) else {
         return;
     };
@@ -418,49 +421,17 @@ pub fn resolve_window_placement(
     saved: Option<WindowState>,
     monitors: &[MonitorRect],
 ) -> WindowPlacement {
-    let mut placement = match saved {
-        Some(state) => WindowPlacement {
-            width: state.width.max(MIN_WIDTH),
-            height: state.height.max(MIN_HEIGHT),
-            position: Some((state.x, state.y)),
-            maximized: state.maximized,
-        },
-        None => WindowPlacement {
-            width: DEFAULT_WIDTH,
-            height: DEFAULT_HEIGHT,
-            position: None,
-            maximized: false,
-        },
-    };
-    let saved_monitor = placement.position.and_then(|(x, y)| {
-        monitors
-            .iter()
-            .filter(|monitor| monitor.width > 0 && monitor.height > 0)
-            .find(|monitor| is_titlebar_reachable(x, y, monitor))
-    });
-    let Some(monitor) = saved_monitor.or_else(|| {
-        monitors
-            .iter()
-            .find(|monitor| monitor.width > 0 && monitor.height > 0)
-    }) else {
-        placement.position = None;
-        return placement;
-    };
-    placement.width = placement.width.min(monitor.width);
-    placement.height = placement.height.min(monitor.height);
-    let free_width = i32::try_from(monitor.width - placement.width).unwrap_or(i32::MAX);
-    let free_height = i32::try_from(monitor.height - placement.height).unwrap_or(i32::MAX);
-    placement.position = Some(match (saved_monitor, placement.position) {
-        (Some(_), Some((x, y))) => (
-            x.clamp(monitor.x, monitor.x.saturating_add(free_width)),
-            y.clamp(monitor.y, monitor.y.saturating_add(free_height)),
-        ),
-        _ => (
-            monitor.x.saturating_add(free_width / 2),
-            monitor.y.saturating_add(free_height / 2),
-        ),
-    });
-    placement
+    let physical: Vec<PhysicalMonitorRect> = monitors
+        .iter()
+        .map(|m| PhysicalMonitorRect {
+            x: m.x,
+            y: m.y,
+            width: m.width,
+            height: m.height,
+            scale_factor: 1.0,
+        })
+        .collect();
+    resolve_physical_window_placement(saved, &physical)
 }
 
 /// Fits the full window inside a mixed-DPI physical work area on Windows without cross-monitor overlap,
@@ -625,22 +596,63 @@ pub fn available_monitor_rects(app: &AppHandle) -> Vec<MonitorRect> {
     order_monitor_rects(primary, available)
 }
 
-/// Persists debounced window geometry on move/resize and routes close requests through the exit barrier.
+/// Persists debounced window geometry on move/resize via a single resettable timer task and
+/// routes close requests through the unified exit barrier.
 pub fn attach_window_state_listener(window: &WebviewWindow) {
-    let generation = Arc::new(AtomicU64::new(0));
+    let debounce_notify = Arc::new(Notify::new());
+    let worker_notify = Arc::clone(&debounce_notify);
+    let worker_win = window.clone();
+    let host = window.app_handle().state::<DesktopHost>();
+    let shutdown = host.exit.shutdown_token();
+    host.exit.track_background_task(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => return,
+                _ = worker_notify.notified() => {}
+            }
+            // Coalesce rapid pixel-by-pixel move/resize bursts on a single resettable timer.
+            let deadline = tokio::time::sleep(SAVE_DEBOUNCE);
+            tokio::pin!(deadline);
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => return,
+                    _ = worker_notify.notified() => {
+                        deadline.as_mut().reset(tokio::time::Instant::now() + SAVE_DEBOUNCE);
+                    }
+                    _ = &mut deadline => break,
+                }
+            }
+            let store = worker_win
+                .app_handle()
+                .state::<DesktopHost>()
+                .services()
+                .map(|services| services.settings.clone());
+            if let (Some(snapshot), Some(store)) =
+                (capture_window_state_snapshot(&worker_win), store)
+            {
+                let _ = tokio::task::spawn_blocking(move || {
+                    persist_window_state_snapshot(&store, snapshot);
+                })
+                .await;
+            }
+        }
+    });
+
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
-            generation.fetch_add(1, Ordering::AcqRel);
             persist_current_window_state(&handle);
             let app = handle.app_handle();
-            if app.state::<ExitCoordinator>().is_ready_to_exit() {
+            let host = app.state::<DesktopHost>();
+            if host.exit.is_ready_to_exit() {
                 return;
             }
             api.prevent_close();
             let is_fullscreen = handle.is_fullscreen().unwrap_or(false);
-            let close_to_tray = app.state::<Arc<SettingsStore>>().current().close_to_tray;
-            let tray_available = app.state::<super::tray::TrayState>().is_available();
+            let close_to_tray = host
+                .services()
+                .is_some_and(|services| services.settings.current().close_to_tray);
+            let tray_available = host.tray.is_available();
             match classify_window_close(
                 cfg!(target_os = "macos"),
                 is_fullscreen,
@@ -650,10 +662,9 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
                 WindowCloseBehavior::LeaveFullScreen => {
                     let _ = handle.set_fullscreen(false);
                     // Track fullscreen-exit completion via ExitCoordinator instead of an untracked fixed sleep.
-                    let coordinator = app.state::<ExitCoordinator>();
-                    let shutdown = coordinator.shutdown_token();
+                    let shutdown = host.exit.shutdown_token();
                     let win = handle.clone();
-                    coordinator.track_background_task(async move {
+                    host.exit.track_background_task(async move {
                         for _ in 0..24 {
                             if !win.is_fullscreen().unwrap_or(false) {
                                 let _ = win.hide();
@@ -678,31 +689,7 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             }
         }
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            let next = generation.fetch_add(1, Ordering::AcqRel) + 1;
-            let current_gen = Arc::clone(&generation);
-            let win = handle.clone();
-            let coordinator = handle.app_handle().state::<ExitCoordinator>();
-            let shutdown = coordinator.shutdown_token();
-            coordinator.track_background_task(async move {
-                tokio::select! {
-                    _ = shutdown.cancelled() => return,
-                    _ = tokio::time::sleep(SAVE_DEBOUNCE) => {}
-                }
-                if current_gen.load(Ordering::Acquire) != next {
-                    return;
-                }
-                if let Some(snapshot) = capture_window_state_snapshot(&win) {
-                    let store = win
-                        .app_handle()
-                        .state::<Arc<SettingsStore>>()
-                        .inner()
-                        .clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        persist_window_state_snapshot(&store, snapshot);
-                    })
-                    .await;
-                }
-            });
+            debounce_notify.notify_one();
         }
         _ => {}
     });
@@ -762,9 +749,10 @@ fn persist_window_state_snapshot(store: &SettingsStore, snapshot: WindowState) {
 
 /// Snapshots the window's bounds and maximized state into `SettingsStore` synchronously during exit.
 pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
-    if let Some(snapshot) = capture_window_state_snapshot(window) {
-        let store = window.app_handle().state::<Arc<SettingsStore>>();
-        persist_window_state_snapshot(&store, snapshot);
+    if let Some(snapshot) = capture_window_state_snapshot(window)
+        && let Some(services) = window.app_handle().state::<DesktopHost>().services()
+    {
+        persist_window_state_snapshot(&services.settings, snapshot);
     }
 }
 
@@ -773,26 +761,10 @@ fn is_physical_titlebar_reachable(x: i32, y: i32, monitor: &PhysicalMonitorRect)
     let scale = monitor.scale_factor.max(1.0);
     let probe_w = (f64::from(TITLEBAR_PROBE_WIDTH) * scale).round() as i64;
     let probe_h = (f64::from(TITLEBAR_PROBE_HEIGHT) * scale).round() as i64;
-    let x = i64::from(x);
-    let y = i64::from(y);
-    let right = x + probe_w;
-    let bottom = y + probe_h;
-    let mon_x = i64::from(monitor.x);
-    let mon_y = i64::from(monitor.y);
-    let mon_right = mon_x + i64::from(monitor.width);
-    let mon_bottom = mon_y + i64::from(monitor.height);
-    x < mon_right && right > mon_x && y < mon_bottom && bottom > mon_y
-}
-
-/// Checks whether a draggable strip near the top-left of the saved window sits on any monitor.
-fn is_titlebar_reachable(x: i32, y: i32, monitor: &MonitorRect) -> bool {
-    let x = i64::from(x);
-    let y = i64::from(y);
-    let right = x + i64::from(TITLEBAR_PROBE_WIDTH);
-    let bottom = y + i64::from(TITLEBAR_PROBE_HEIGHT);
-    let mon_x = i64::from(monitor.x);
-    let mon_y = i64::from(monitor.y);
-    let mon_right = mon_x + i64::from(monitor.width);
-    let mon_bottom = mon_y + i64::from(monitor.height);
-    x < mon_right && right > mon_x && y < mon_bottom && bottom > mon_y
+    let (x, y) = (i64::from(x), i64::from(y));
+    let (mon_x, mon_y) = (i64::from(monitor.x), i64::from(monitor.y));
+    x < mon_x + i64::from(monitor.width)
+        && x + probe_w > mon_x
+        && y < mon_y + i64::from(monitor.height)
+        && y + probe_h > mon_y
 }

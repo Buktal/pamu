@@ -3,6 +3,7 @@
  * Tracks idle, exporting, saved, cancelled, and controlled error states without any preview cache.
  */
 import type { DiagnosticBundleExportResult } from "@pamu/contracts";
+import { exportDiagnosticBundle } from "@/agent/shell";
 import { extractErrorMessage } from "@/i18n";
 
 /** Export completion phase displayed inside the diagnostic bundle dialog. */
@@ -18,11 +19,6 @@ export interface DiagnosticBundleDialogState {
   exportPhase: DiagnosticBundleExportPhase;
 }
 
-/** Injectable host operation for the diagnostic bundle controller. */
-export interface DiagnosticBundleControllerDeps {
-  exportBundle: () => Promise<DiagnosticBundleExportResult>;
-}
-
 // Returns the initial idle state before an export is triggered.
 export function createInitialDiagnosticBundleState(): DiagnosticBundleDialogState {
   return { exportPhase: { kind: "idle" } };
@@ -30,7 +26,6 @@ export function createInitialDiagnosticBundleState(): DiagnosticBundleDialogStat
 
 // Creates a stateful controller coordinating direct offline `.zip` export, cancellation, and error feedback.
 export function createDiagnosticBundleController(
-  deps: DiagnosticBundleControllerDeps,
   onChange?: (state: DiagnosticBundleDialogState) => void,
 ) {
   let state = createInitialDiagnosticBundleState();
@@ -59,7 +54,7 @@ export function createDiagnosticBundleController(
       const runGeneration = generation;
       update({ exportPhase: { kind: "exporting" } });
       try {
-        const result = await deps.exportBundle();
+        const result = await exportDiagnosticBundle();
         if (runGeneration !== generation) return null;
         update({
           exportPhase: result.saved

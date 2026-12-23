@@ -37,7 +37,7 @@ import { ToolCallRow } from "@/features/threads/turn/ToolCallRow";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { executeSubagentCancellation } from "@/features/threads/useThreadActions";
-import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/lib/providerDescriptors";
 import { MAX_DISMISSED_PROVIDER_NOTICE_KEYS, useLifecycleStore } from "@/state";
 
 afterEach(() => {
@@ -517,7 +517,7 @@ describe("History Paging & Mod+F Scope UI", () => {
     const supportedHtml = renderWithTooltip(
       createElement(SubagentSummaryRow, {
         item: runningCancellable,
-        canCancel: DEFAULT_DRIVER_CAPABILITIES.claude.subagentCancel,
+        canCancel: DEFAULT_PROVIDER_CAPABILITIES.claude.subagentCancel,
         onCancel: () => {},
       }),
     );
@@ -544,7 +544,7 @@ describe("History Paging & Mod+F Scope UI", () => {
       const roHtml = renderWithTooltip(
         createElement(SubagentSummaryRow, {
           item: runningCancellable,
-          canCancel: DEFAULT_DRIVER_CAPABILITIES[driver].subagentCancel,
+          canCancel: DEFAULT_PROVIDER_CAPABILITIES[driver].subagentCancel,
           onCancel: () => {},
         }),
       );
@@ -601,7 +601,7 @@ describe("History Paging & Mod+F Scope UI", () => {
         matches: [],
         activeMatchIndex: -1,
         subagentControls: {
-          canCancel: DEFAULT_DRIVER_CAPABILITIES.opencode.subagentCancel,
+          canCancel: DEFAULT_PROVIDER_CAPABILITIES.opencode.subagentCancel,
           cancellingIds: new Set(["sa-stop"]),
           onCancel: () => {},
         },

@@ -36,6 +36,7 @@ import {
   createTerminal,
   createThread,
   deleteArchivedThreads,
+  deleteComposerDraft,
   deleteThread,
   discardGitFiles,
   fetchGitRemote,
@@ -74,7 +75,7 @@ import {
   restoreCheckpoint,
   restoreThread,
   searchThreads,
-  setThreadPermissionMode,
+  setThreadExecutionSettings,
   stageAttachment,
   stageGitFiles,
   stashPopGitChanges,
@@ -106,7 +107,6 @@ import {
   pickDatabaseSnapshot,
   pickTerminalShell,
   pickWorkspaceDirectory,
-  pickWorktreesDirectory,
   resetLocalData,
   restoreDatabaseSnapshot,
   updateDesktopSettings,
@@ -149,13 +149,12 @@ describe("generated IPC bindings dispatch coverage", () => {
     });
     await pickTerminalShell();
     await pickWorkspaceDirectory();
-    await pickWorktreesDirectory();
     await pickAttachments();
     await createProviderInstance({
-      driver: "claude",
+      providerKind: "claude",
       displayName: "Claude Custom",
       config: {
-        driver: "claude",
+        providerKind: "claude",
         binaryPath: null,
         homePath: null,
         customModels: [],
@@ -188,7 +187,6 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_open_in_external_editor",
         "shell_pick_terminal_shell",
         "shell_pick_workspace_directory",
-        "shell_pick_worktrees_directory",
         "shell_pick_attachments",
         "shell_create_provider_instance",
         "shell_update_provider_instance",
@@ -306,13 +304,13 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_git_list_branches",
       "agent_git_switch_branch",
       "agent_git_create_branch",
-      "git_preview_push",
-      "git_push_branch",
-      "git_cancel_push",
-      "pr_get_branch_status",
-      "pr_prepare_create",
-      "pr_create",
-      "pr_list_linked_threads",
+      "agent_git_preview_push",
+      "agent_git_push_branch",
+      "agent_git_cancel_push",
+      "agent_pr_get_branch_status",
+      "agent_pr_prepare_create",
+      "agent_pr_create",
+      "agent_pr_list_linked_threads",
     ]);
   });
 
@@ -378,13 +376,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     restoreBridge = fake.restore;
 
     await listProviderCatalog({
-      settings: {
-        provider: "claude",
-        instanceId: "claude",
-        executablePath: null,
-        serverUrl: null,
-        driverConfig: null,
-      },
+      instanceId: "claude",
       workspacePath: "/repo/pamu",
     });
     await searchThreads({ query: "needle" });
@@ -395,11 +387,11 @@ describe("generated IPC bindings dispatch coverage", () => {
         instanceId: "claude",
         executablePath: null,
         serverUrl: null,
-        driverConfig: null,
+        providerConfig: null,
       },
       permissionMode: "ask",
     });
-    await setThreadPermissionMode({
+    await setThreadExecutionSettings({
       threadId: "th-1",
       permissionMode: "auto_edit",
     });
@@ -412,6 +404,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       threadId: "th-1",
       text: "Draft prompt",
     });
+    await deleteComposerDraft("th-1");
     await fetchThreadSnapshot("th-1");
     await getThreadHistoryAroundTurn({ threadId: "th-1", turnId: "turn-1" });
     await getTurnItemDetail({
@@ -447,13 +440,14 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_list_provider_catalog",
       "agent_search_threads",
       "agent_create_thread",
-      "agent_set_thread_permission_mode",
+      "agent_set_thread_execution_settings",
       "agent_archive_thread",
       "agent_restore_thread",
       "agent_delete_archived_threads",
       "agent_delete_thread",
       "agent_get_composer_draft",
       "agent_upsert_composer_draft",
+      "agent_delete_composer_draft",
       "agent_snapshot",
       "agent_get_thread_history_around_turn",
       "agent_get_turn_item_detail",
@@ -489,7 +483,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       },
       {
         name: PROVIDER_AUTH_CHANGED_EVENT,
-        payload: { instanceId: "codex", driver: "codex" },
+        payload: { instanceId: "codex", providerKind: "codex" },
       },
       {
         name: RUNTIME_QUOTA_UPDATED_EVENT,

@@ -1,13 +1,17 @@
-//! Repository automation crate (`cargo xtask`) for release signature verification
-//! and runtime-backed smoke database fixture generation.
+//! Repository automation crate (`cargo xtask`) for release preflight, packaging collection,
+//! updater manifest generation, release notes, signature verification, and smoke database fixtures.
 //!
 //! Kept isolated from desktop app crates so development tooling never ships in release bundles.
 
 #![forbid(unsafe_code)]
 
 mod cli;
+pub mod collect_package;
+pub mod release_notes;
+pub mod release_signing;
 #[cfg(feature = "seed-smoke-db")]
 pub mod seed_smoke_db;
+pub mod update_manifest;
 pub mod verify_sig;
 
 #[cfg(test)]

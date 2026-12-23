@@ -29,7 +29,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useModalScope } from "@/state";
 import {
   RestoreFileGroupSection,
   RestorePreviewFileRow,
@@ -570,7 +569,6 @@ export function CheckpointRestoreDialogBody(
 export function CheckpointRestoreDialog() {
   const { t } = useTranslation();
   const state = useCheckpointRestoreDialogStore((store) => store);
-  useModalScope("checkpoint-restore-dialog", state.open);
 
   const threadId = state.request?.threadId ?? null;
   const turnId = state.request?.turnId ?? null;

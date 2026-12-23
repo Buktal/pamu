@@ -283,10 +283,8 @@ mod entry_tests {
 }
 
 mod shell_tests {
-    use pamu_agent_runtime::{
-        host_contracts::{DesktopSettingsPatch, ProviderPathPatch},
-        model::PermissionMode,
-    };
+    use pamu_agent_runtime::host_contracts::DesktopSettingsPatch;
+    use pamu_provider_api::PermissionMode;
 
     #[cfg(windows)]
     use super::super::shell::external_editor::{
@@ -298,47 +296,10 @@ mod shell_tests {
             resolve_allowlisted_user_extension_path, resolve_external_editor,
             resolve_macos_app_bundle_cli,
         },
-        settings_ops::{
-            apply_desktop_settings_patch, apply_provider_defaults_patch, apply_provider_path_patch,
-        },
+        settings_ops::{apply_desktop_settings_patch, apply_provider_defaults_patch},
         system_ops::{allowlisted_provider_docs_url, validate_external_url},
     };
     use crate::host_store::settings::DesktopSettings;
-
-    /// Verifies provider path patches strip quotes, persist non-empty paths, and clear paths on the instance.
-    #[test]
-    fn normalizes_and_clears_provider_path_patches() {
-        let mut settings = DesktopSettings::default();
-        apply_provider_path_patch(
-            &mut settings,
-            ProviderPathPatch {
-                provider: " codex ".into(),
-                executable_path: Some(r#"  "C:\Tools\codex.exe"  "#.into()),
-            },
-        );
-        assert_eq!(
-            settings
-                .provider_instances
-                .get("codex")
-                .and_then(|instance| instance.config.binary_or_command_path()),
-            Some(r"C:\Tools\codex.exe")
-        );
-
-        apply_provider_path_patch(
-            &mut settings,
-            ProviderPathPatch {
-                provider: "codex".into(),
-                executable_path: Some("   ".into()),
-            },
-        );
-        assert_eq!(
-            settings
-                .provider_instances
-                .get("codex")
-                .and_then(|instance| instance.config.binary_or_command_path()),
-            None
-        );
-    }
 
     /// Verifies saving model/effort defaults and resetting them to `null` (Default) persists `None` across JSON patches.
     #[test]
@@ -347,10 +308,11 @@ mod shell_tests {
 
         // 1. Persist permission mode, model, and effort seed.
         let save_patch: DesktopSettingsPatch = serde_json::from_str(
-            r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"auto_edit","lastModelId":"o3","lastReasoningEffort":"high"}}"#,
+            r#"{"providerDefaults":{"instanceId":"codex","lastPermissionMode":"auto_edit","lastModelId":"o3","lastReasoningEffort":"high"}}"#,
         )
         .unwrap();
-        apply_provider_defaults_patch(&mut settings, save_patch.provider_defaults.unwrap());
+        apply_provider_defaults_patch(&mut settings, save_patch.provider_defaults.unwrap())
+            .unwrap();
         let saved = settings.provider_instances.get("codex").unwrap();
         assert_eq!(saved.last_permission_mode, Some(PermissionMode::AutoEdit));
         assert_eq!(saved.last_model_id.as_deref(), Some("o3"));
@@ -358,10 +320,11 @@ mod shell_tests {
 
         // 2. Omitting model/effort fields preserves existing saved values.
         let partial_patch: DesktopSettingsPatch = serde_json::from_str(
-            r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"ask"}}"#,
+            r#"{"providerDefaults":{"instanceId":"codex","lastPermissionMode":"ask"}}"#,
         )
         .unwrap();
-        apply_provider_defaults_patch(&mut settings, partial_patch.provider_defaults.unwrap());
+        apply_provider_defaults_patch(&mut settings, partial_patch.provider_defaults.unwrap())
+            .unwrap();
         let preserved = settings.provider_instances.get("codex").unwrap();
         assert_eq!(preserved.last_permission_mode, Some(PermissionMode::Ask));
         assert_eq!(preserved.last_model_id.as_deref(), Some("o3"));
@@ -369,10 +332,11 @@ mod shell_tests {
 
         // 3. Explicit JSON `null` clears model/effort back to `None` (Default) without requiring `clear*` flags.
         let reset_patch: DesktopSettingsPatch = serde_json::from_str(
-            r#"{"providerDefaults":{"provider":"codex","lastPermissionMode":"ask","lastModelId":null,"lastReasoningEffort":null}}"#,
+            r#"{"providerDefaults":{"instanceId":"codex","lastPermissionMode":"ask","lastModelId":null,"lastReasoningEffort":null}}"#,
         )
         .unwrap();
-        apply_provider_defaults_patch(&mut settings, reset_patch.provider_defaults.unwrap());
+        apply_provider_defaults_patch(&mut settings, reset_patch.provider_defaults.unwrap())
+            .unwrap();
         let cleared = settings.provider_instances.get("codex").unwrap();
         assert_eq!(cleared.last_permission_mode, Some(PermissionMode::Ask));
         assert_eq!(cleared.last_model_id, None);
@@ -491,6 +455,35 @@ mod shell_tests {
             let orphan_shim = dir.path().join("unknown-tool.cmd");
             std::fs::write(&orphan_shim, "@echo off\r\n").unwrap();
             assert!(build_external_editor_command(&orphan_shim, &[]).is_err());
+
+            // Unknown `.cmd` invoking `.exe` with a trailing `.js` entrypoint resolves the `.exe`.
+            let custom_dir = dir.path().join("custom-ide");
+            std::fs::create_dir_all(&custom_dir).unwrap();
+            let custom_exe = custom_dir.join("CustomIde.exe");
+            let custom_cli = custom_dir.join("cli.js");
+            std::fs::write(&custom_exe, b"MZ").unwrap();
+            std::fs::write(&custom_cli, b"// js").unwrap();
+            let custom_shim = custom_dir.join("custom-ide.cmd");
+            std::fs::write(
+                &custom_shim,
+                "@echo off\r\n\"%~dp0\\CustomIde.exe\" \"%~dp0\\cli.js\" %*\r\n",
+            )
+            .unwrap();
+            let custom_cmd = build_external_editor_command(&custom_shim, &[])
+                .expect("custom-ide.cmd must resolve CustomIde.exe instead of cli.js");
+            assert_eq!(
+                custom_cmd.get_program(),
+                std::path::absolute(&custom_exe).unwrap().as_os_str()
+            );
+
+            // Node-only `.cmd` shim with no native `.exe` refuses direct spawn.
+            let node_shim = custom_dir.join("node-ide.cmd");
+            std::fs::write(
+                &node_shim,
+                "@echo off\r\n\"%~dp0\\node.exe\" \"%~dp0\\cli.js\" %*\r\n",
+            )
+            .unwrap();
+            assert!(build_external_editor_command(&node_shim, &[]).is_err());
         }
         #[cfg(not(windows))]
         {
@@ -673,6 +666,149 @@ mod shell_tests {
         apply_desktop_settings_patch(&mut settings, enable_patch).unwrap();
         assert!(settings.auto_check_updates);
     }
+
+    /// Verifies `commit_desktop_settings_patch_with_proxy` validates and builds any outbound proxy
+    /// BEFORE touching `settings.json`, never echoing raw proxy URLs on failure.
+    #[test]
+    fn commit_settings_patch_aborts_before_disk_write_when_proxy_build_fails() {
+        use std::fs;
+
+        use pamu_agent_runtime::{
+            CommandFailureCode,
+            host_contracts::{OutboundProxyMode, OutboundProxySettings},
+        };
+
+        use super::super::shell::settings_ops::{
+            commit_desktop_settings_patch, commit_desktop_settings_patch_with_proxy,
+        };
+        use crate::host_store::settings::{SETTINGS_FILE_NAME, SettingsStore};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        store
+            .update(|s| s.theme = crate::host_store::settings::ThemePreference::Light)
+            .unwrap();
+        let settings_path = dir.path().join(SETTINGS_FILE_NAME);
+        let original_bytes = fs::read(&settings_path).unwrap();
+
+        // 1. Embedded credentials in proxy URL are rejected before disk write and never echoed.
+        let cred_url = "http://alice:supersecret@127.0.0.1:8080";
+        let cred_err = commit_desktop_settings_patch(
+            &store,
+            DesktopSettingsPatch {
+                theme: Some(crate::host_store::settings::ThemePreference::Dark),
+                outbound_proxy: Some(OutboundProxySettings {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some(cred_url.into()),
+                    no_proxy: None,
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .err()
+        .expect("credential-embedded proxy URL must fail");
+        assert_eq!(
+            cred_err.envelope().code,
+            CommandFailureCode::InvalidSettings
+        );
+        assert!(!cred_err.envelope().message.contains("supersecret"));
+        assert!(!cred_err.envelope().message.contains("127.0.0.1:8080"));
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+        assert_eq!(
+            store.current().theme,
+            crate::host_store::settings::ThemePreference::Light
+        );
+
+        // 2. Simulated HTTP client builder failure aborts BEFORE modifying settings.json or memory.
+        let build_err = commit_desktop_settings_patch_with_proxy(
+            &store,
+            DesktopSettingsPatch {
+                theme: Some(crate::host_store::settings::ThemePreference::Dark),
+                outbound_proxy: Some(OutboundProxySettings {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some("http://127.0.0.1:7890".into()),
+                    no_proxy: Some("localhost".into()),
+                }),
+                ..DesktopSettingsPatch::default()
+            },
+            |_| Err("simulated reqwest proxy client build failure".into()),
+        )
+        .err()
+        .expect("proxy build failure must abort settings commit");
+        assert_eq!(
+            build_err.envelope().code,
+            CommandFailureCode::InvalidSettings
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+        assert_eq!(
+            store.current().outbound_proxy.mode,
+            OutboundProxyMode::System
+        );
+        assert_eq!(
+            store.current().theme,
+            crate::host_store::settings::ThemePreference::Light
+        );
+    }
+
+    /// Verifies `commit_desktop_settings_patch` rejects unknown `defaultProviderInstanceId` and
+    /// `providerDefaults` targets under `lock_mutation()` and reports catalog invalidation scope.
+    #[test]
+    fn commit_settings_patch_validates_provider_targets_and_reports_invalidation() {
+        use std::fs;
+
+        use pamu_agent_runtime::CommandFailureCode;
+
+        use super::super::shell::settings_ops::commit_desktop_settings_patch;
+        use crate::host_store::settings::{SETTINGS_FILE_NAME, SettingsStore};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        store.update(|_| {}).unwrap();
+        let settings_path = dir.path().join(SETTINGS_FILE_NAME);
+        let original_bytes = fs::read(&settings_path).unwrap();
+
+        let unknown_default = commit_desktop_settings_patch(
+            &store,
+            DesktopSettingsPatch {
+                default_provider_instance_id: Some("does-not-exist".into()),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .err()
+        .expect("unknown default provider instance must be rejected");
+        assert_eq!(
+            unknown_default.envelope().code,
+            CommandFailureCode::ProviderInstanceNotFound
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+
+        let unknown_defaults_patch: DesktopSettingsPatch = serde_json::from_str(
+            r#"{"providerDefaults":{"instanceId":"missing-instance","lastModelId":"o3"}}"#,
+        )
+        .unwrap();
+        let unknown_defaults = commit_desktop_settings_patch(&store, unknown_defaults_patch)
+            .err()
+            .expect("unknown providerDefaults target must be rejected");
+        assert_eq!(
+            unknown_defaults.envelope().code,
+            CommandFailureCode::ProviderInstanceNotFound
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+
+        let ok_commit = commit_desktop_settings_patch(
+            &store,
+            DesktopSettingsPatch {
+                default_provider_instance_id: Some("codex".into()),
+                ..DesktopSettingsPatch::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ok_commit.updated.default_provider_instance_id.as_deref(),
+            Some("codex")
+        );
+        assert_eq!(ok_commit.catalog_invalidation, Some(Some("codex".into())));
+    }
 }
 
 mod dialogs_tests {
@@ -700,10 +836,15 @@ mod terminal_tests {
         CommandFailureCode, TerminalManager, TerminalPolicy, WorkspaceRoots,
         terminal::{CreateTerminalInput, TerminalStreamEvent},
     };
-    use tokio::sync::{mpsc, oneshot};
+    use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
     use uuid::Uuid;
 
     use super::super::terminal::*;
+    use crate::lifecycle::{
+        exit::ExitCoordinator,
+        subscriptions::{TerminalSubscriptionMeta, TerminalSubscriptions, ThreadSubscriptions},
+    };
 
     /// Returns a fast deterministic local shell for terminal IPC unit tests.
     fn test_shell() -> String {
@@ -722,22 +863,48 @@ mod terminal_tests {
     /// Verifies `TerminalSubscriptions` rejects duplicate IDs and cancels all active streams on shutdown.
     #[test]
     fn terminal_subscriptions_rejects_duplicates_and_cancels_all() {
-        let registry = TerminalSubscriptions::default();
+        let exit = ExitCoordinator::default();
+        let registry = TerminalSubscriptions::for_terminals();
         let sub_a = Uuid::new_v4();
         let sub_b = Uuid::new_v4();
         let term_id = Uuid::new_v4();
         let hub_a = Uuid::new_v4();
         let hub_b = Uuid::new_v4();
 
-        let (cancel_a_tx, mut cancel_a_rx) = oneshot::channel();
-        let (cancel_b_tx, mut cancel_b_rx) = oneshot::channel();
-        registry.insert(sub_a, cancel_a_tx, term_id, hub_a).unwrap();
-        registry.insert(sub_b, cancel_b_tx, term_id, hub_b).unwrap();
+        let mut cancel_a_rx = registry
+            .try_register(
+                &exit,
+                sub_a,
+                TerminalSubscriptionMeta {
+                    terminal_id: term_id,
+                    hub_subscription_id: hub_a,
+                },
+                || Ok(()),
+            )
+            .unwrap();
+        let mut cancel_b_rx = registry
+            .try_register(
+                &exit,
+                sub_b,
+                TerminalSubscriptionMeta {
+                    terminal_id: term_id,
+                    hub_subscription_id: hub_b,
+                },
+                || Ok(()),
+            )
+            .unwrap();
 
         // Duplicate client subscription ID must fail with a numbered `HostCommandError`.
-        let (dup_tx, _dup_rx) = oneshot::channel();
         let dup_err = registry
-            .insert(sub_a, dup_tx, term_id, Uuid::new_v4())
+            .try_register(
+                &exit,
+                sub_a,
+                TerminalSubscriptionMeta {
+                    terminal_id: term_id,
+                    hub_subscription_id: Uuid::new_v4(),
+                },
+                || Ok(()),
+            )
             .expect_err("duplicate subscription ID must fail");
         assert_eq!(
             dup_err.envelope().code,
@@ -751,12 +918,13 @@ mod terminal_tests {
         assert!(cancel_b_rx.try_recv().is_ok());
     }
 
-    /// Verifies both IPC and terminal registries enforce the 128 cap while still surfacing
+    /// Verifies both thread and terminal registries enforce the 128 cap while still surfacing
     /// `SubscriptionConflict` for duplicate IDs registered at capacity.
     #[test]
     fn subscription_registries_enforce_128_cap_and_prioritize_duplicate_conflict() {
-        let terminal_registry = TerminalSubscriptions::default();
-        let ipc_registry = super::super::runtime::IpcSubscriptions::default();
+        let exit = ExitCoordinator::default();
+        let terminal_registry = TerminalSubscriptions::for_terminals();
+        let ipc_registry = ThreadSubscriptions::for_threads();
         let term_id = Uuid::new_v4();
         let mut first_id = None;
 
@@ -765,49 +933,67 @@ mod terminal_tests {
             if idx == 0 {
                 first_id = Some(id);
             }
-            let (t_tx, _t_rx) = oneshot::channel();
-            terminal_registry
-                .insert(id, t_tx, term_id, Uuid::new_v4())
+            let _t_rx = terminal_registry
+                .try_register(
+                    &exit,
+                    id,
+                    TerminalSubscriptionMeta {
+                        terminal_id: term_id,
+                        hub_subscription_id: Uuid::new_v4(),
+                    },
+                    || Ok(()),
+                )
                 .expect("terminal registration within 128 cap must succeed");
-            let (i_tx, _i_rx) = oneshot::channel();
-            ipc_registry
-                .try_register(id, i_tx, || Ok(()))
+            let _i_rx = ipc_registry
+                .try_register(&exit, id, (), || Ok(()))
                 .expect("ipc registration within 128 cap must succeed");
         }
 
         let dup_id = first_id.unwrap();
-        let (t_dup, _t_dup_rx) = oneshot::channel();
         assert_eq!(
             terminal_registry
-                .insert(dup_id, t_dup, term_id, Uuid::new_v4())
+                .try_register(
+                    &exit,
+                    dup_id,
+                    TerminalSubscriptionMeta {
+                        terminal_id: term_id,
+                        hub_subscription_id: Uuid::new_v4(),
+                    },
+                    || Ok(()),
+                )
                 .unwrap_err()
                 .envelope()
                 .code,
             CommandFailureCode::SubscriptionConflict
         );
-        let (i_dup, _i_dup_rx) = oneshot::channel();
         assert_eq!(
             ipc_registry
-                .try_register(dup_id, i_dup, || Ok(()))
+                .try_register(&exit, dup_id, (), || Ok(()))
                 .unwrap_err()
                 .envelope()
                 .code,
             CommandFailureCode::SubscriptionConflict
         );
 
-        let (t_over, _t_over_rx) = oneshot::channel();
         assert_eq!(
             terminal_registry
-                .insert(Uuid::new_v4(), t_over, term_id, Uuid::new_v4())
+                .try_register(
+                    &exit,
+                    Uuid::new_v4(),
+                    TerminalSubscriptionMeta {
+                        terminal_id: term_id,
+                        hub_subscription_id: Uuid::new_v4(),
+                    },
+                    || Ok(()),
+                )
                 .unwrap_err()
                 .envelope()
                 .code,
             CommandFailureCode::HostCommandFailed
         );
-        let (i_over, _i_over_rx) = oneshot::channel();
         assert_eq!(
             ipc_registry
-                .try_register(Uuid::new_v4(), i_over, || Ok(()))
+                .try_register(&exit, Uuid::new_v4(), (), || Ok(()))
                 .unwrap_err()
                 .envelope()
                 .code,
@@ -848,14 +1034,17 @@ mod terminal_tests {
         let client_subscription_id = Uuid::new_v4();
         assert_ne!(client_subscription_id, hub_subscription_id);
 
-        let subscriptions = TerminalSubscriptions::default();
-        let (cancel_tx, mut cancel_rx) = oneshot::channel();
-        subscriptions
-            .insert(
+        let exit = ExitCoordinator::default();
+        let subscriptions = TerminalSubscriptions::for_terminals();
+        let mut cancel_rx = subscriptions
+            .try_register(
+                &exit,
                 client_subscription_id,
-                cancel_tx,
-                session.terminal_id,
-                hub_subscription_id,
+                TerminalSubscriptionMeta {
+                    terminal_id: session.terminal_id,
+                    hub_subscription_id,
+                },
+                || Ok(()),
             )
             .unwrap();
 
@@ -897,12 +1086,13 @@ mod terminal_tests {
             .unwrap();
 
         let subscription = terminals.attach(session.terminal_id).unwrap();
-        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
         let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
 
         let forward_task = tokio::spawn(forward_terminal_stream(
             subscription,
             cancel_rx,
+            CancellationToken::new(),
             move |frame| frame_tx.send(frame).map_err(|_| ()),
         ));
 
@@ -948,8 +1138,7 @@ mod ipc_glue_and_state_injection_tests {
     use std::{fs, future::Future, path::Path, sync::Arc};
 
     use pamu_agent_runtime::{
-        AgentRuntime, AttachmentService, CommandFailureCode, ExecutionRoot, ManagedWorktreeService,
-        PullRequestService, RuntimeServices, WorkspaceFilesService,
+        CommandFailureCode, ExecutionRoot,
         attachments::StageAttachmentInput,
         export::{ThreadExportFormat, ThreadExportResult},
         model::{CreateThread, ReconciledTurn},
@@ -958,8 +1147,8 @@ mod ipc_glue_and_state_injection_tests {
     };
     use pamu_provider_api::{
         ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-        ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
-        TurnAttachmentSource,
+        ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext, TurnAttachmentSource,
     };
     use tauri::State;
     use uuid::Uuid;
@@ -970,7 +1159,8 @@ mod ipc_glue_and_state_injection_tests {
         lifecycle::{
             shell_cancel_exit, shell_confirm_exit, shell_request_exit, shell_startup_recovery,
         },
-        pull_requests::pr_list_thread_links,
+        providers::instances::shell_set_default_provider_instance,
+        pull_requests::agent_pr_list_thread_links,
         runtime::{attachments::agent_get_attachment_preview, threads::agent_export_thread},
         shell::{
             settings_ops::{resolve_openable_log_dir, shell_open_log_dir},
@@ -984,7 +1174,7 @@ mod ipc_glue_and_state_injection_tests {
     use crate::{
         host_store::settings::{DesktopSettings, SettingsStore},
         lifecycle::{exit::ExitCoordinator, local_logs::LocalLogs},
-        providers::instances::{set_default_instance, shell_set_default_provider_instance},
+        providers::instances::set_default_instance,
     };
 
     /// Minimal stub adapter for host IPC glue tests that optionally hangs on `connect` to test crash recovery.
@@ -1018,7 +1208,7 @@ mod ipc_glue_and_state_injection_tests {
         }
 
         /// Reports the stub provider as immediately available with unknown auth status.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -1032,11 +1222,15 @@ mod ipc_glue_and_state_injection_tests {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             if self.hang_connect {
                 Box::pin(std::future::pending())
             } else {
-                Box::pin(async { Err("stub adapter does not spawn".into()) })
+                Box::pin(async {
+                    Err(ProviderError::ConnectionFailed(
+                        "stub adapter does not spawn".into(),
+                    ))
+                })
             }
         }
     }
@@ -1046,8 +1240,19 @@ mod ipc_glue_and_state_injection_tests {
     /// PR thread links, and managed worktree start refs.
     #[test]
     fn ipc_glue_command_signatures_match_expected_extractors_and_contracts() {
+        use crate::host::DesktopHost;
+
         fn check_sync<Args, F: Fn(MainWindow) -> HostResult<Args>>(_f: F) {}
         fn check_sync_1<A, R, F: Fn(MainWindow, A) -> HostResult<R>>(_f: F) {}
+        fn check_sync_state_0<
+            'a,
+            S: Send + Sync + 'static,
+            R,
+            F: Fn(MainWindow, State<'a, S>) -> HostResult<R>,
+        >(
+            _f: F,
+        ) {
+        }
         fn check_sync_5<A, B, C, D, E, R, F: Fn(MainWindow, A, B, C, D, E) -> HostResult<R>>(
             _f: F,
         ) {
@@ -1078,29 +1283,35 @@ mod ipc_glue_and_state_injection_tests {
         }
 
         check_sync::<(), _>(shell_request_exit);
-        check_sync::<(), _>(shell_cancel_exit);
+        check_sync_state_0::<DesktopHost, (), _>(shell_cancel_exit);
         check_sync::<(), _>(shell_confirm_exit);
-        check_sync::<Vec<ReconciledTurn>, _>(shell_startup_recovery);
-        check_sync::<(), _>(shell_open_log_dir);
+        check_sync_state_0::<
+            DesktopHost,
+            pamu_agent_runtime::host_contracts::StartupRecoveryState,
+            _,
+        >(shell_startup_recovery);
+        check_sync_state_0::<DesktopHost, (), _>(shell_open_log_dir);
         check_sync_1::<String, (), _>(shell_open_provider_docs);
-        check_sync_1::<Option<String>, DesktopSettings, _>(shell_set_default_provider_instance);
+        check_async_state_1::<DesktopHost, Option<String>, DesktopSettings, _, _>(
+            shell_set_default_provider_instance,
+        );
         check_sync_5::<bool, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>, bool, _>(
             shell_request_unfocused_attention,
         );
         check_async_0::<Option<String>, _, _>(shell_pick_provider_executable);
-        check_async_state_2::<WorkspaceFilesService, Uuid, String, (), _, _>(
-            |main, files, ws, rel| shell_reveal_workspace_path(main, files, ws, rel, None),
-        );
-        check_async_state_2::<AgentRuntime, Uuid, ThreadExportFormat, ThreadExportResult, _, _>(
+        check_async_state_2::<DesktopHost, Uuid, String, (), _, _>(|main, host, ws, rel| {
+            shell_reveal_workspace_path(main, host, ws, rel, None)
+        });
+        check_async_state_2::<DesktopHost, Uuid, ThreadExportFormat, ThreadExportResult, _, _>(
             agent_export_thread,
         );
-        check_async_state_2::<AttachmentService, Option<Uuid>, String, Option<String>, _, _>(
+        check_async_state_2::<DesktopHost, Option<Uuid>, String, Option<String>, _, _>(
             agent_get_attachment_preview,
         );
-        check_async_state_1::<PullRequestService, Uuid, Vec<ThreadPullRequestLink>, _, _>(
-            pr_list_thread_links,
+        check_async_state_1::<DesktopHost, Uuid, Vec<ThreadPullRequestLink>, _, _>(
+            agent_pr_list_thread_links,
         );
-        check_async_state_1::<ManagedWorktreeService, Uuid, WorktreeStartRefsResult, _, _>(
+        check_async_state_1::<DesktopHost, Uuid, WorktreeStartRefsResult, _, _>(
             agent_list_worktree_start_refs,
         );
     }
@@ -1215,10 +1426,11 @@ mod ipc_glue_and_state_injection_tests {
 
         // 1. `shell_startup_recovery`: cold-start reopen after an unclean exit reconciles unfinished turns.
         let (crashed_thread_id, crashed_turn_id) = {
-            let crash_services = RuntimeServices::open(
+            let crash_services = pamu_agent_runtime::RuntimeBuilder::new(
                 &db_path,
                 [Arc::new(StubAdapter::hanging()) as Arc<dyn ProviderAdapter>],
             )
+            .build_services()
             .unwrap();
             assert!(crash_services.runtime.reconciled_turns().is_empty());
             let crashed_thread = crash_services
@@ -1228,7 +1440,7 @@ mod ipc_glue_and_state_injection_tests {
                     worktree_path: None,
                     worktree_branch: None,
                     worktree_strategy: None,
-                    provider: ProviderSettings::new("claude"),
+                    provider: ProviderLaunchSpec::new("claude"),
                     instance_id: None,
                     permission_mode: None,
                     model_id: None,
@@ -1246,10 +1458,11 @@ mod ipc_glue_and_state_injection_tests {
             (crashed_thread.id, turn_id)
         };
 
-        let services = RuntimeServices::open(
+        let services = pamu_agent_runtime::RuntimeBuilder::new(
             &db_path,
             [Arc::new(StubAdapter::failing()) as Arc<dyn ProviderAdapter>],
         )
+        .build_services()
         .unwrap();
         assert_eq!(
             services.runtime.reconciled_turns(),
@@ -1279,7 +1492,7 @@ mod ipc_glue_and_state_injection_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("claude"),
+                provider: ProviderLaunchSpec::new("claude"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,

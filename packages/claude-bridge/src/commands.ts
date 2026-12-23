@@ -18,7 +18,6 @@ import type {
 import { z } from "zod";
 import { buildClaudeUserContent } from "./attachments";
 import { probeStandaloneClaudeCatalog } from "./catalog";
-import { buildProviderFailure } from "./classify";
 import { buildClaudeCompactPrompt } from "./compaction";
 import {
   ClaudeForkError,
@@ -94,10 +93,8 @@ async function handleCompactCommand(
       turnId: command.turnId,
       status: "failed",
       error: message,
-      failure: buildProviderFailure({
-        code: "internal_error",
-        summary: message,
-      }),
+      rawErrorCode: "internal_error",
+      rawErrorMessage: message,
     });
     return;
   }
@@ -145,7 +142,7 @@ async function handleCompactCommand(
     finish({
       status: "failed",
       error: message,
-      failure: buildProviderFailure({ summary: message }),
+      failure: { rawErrorMessage: message },
     });
   }
 }
@@ -161,10 +158,8 @@ async function handleStartCommand(
       turnId: command.turnId,
       status: "failed",
       error: message,
-      failure: buildProviderFailure({
-        code: "internal_error",
-        summary: message,
-      }),
+      rawErrorCode: "internal_error",
+      rawErrorMessage: message,
     });
     return;
   }
@@ -214,7 +209,7 @@ async function handleStartCommand(
     finish({
       status: "failed",
       error: message,
-      failure: buildProviderFailure({ summary: message }),
+      failure: { rawErrorMessage: message },
     });
   }
 }

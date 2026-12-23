@@ -36,8 +36,10 @@ import { useWorkspaceFileTree } from "@/features/workspace/file-tree/useWorkspac
 import { WorkspaceFileSearchBar } from "@/features/workspace/file-tree/WorkspaceFileSearchBar";
 import { WorkspaceFileTree } from "@/features/workspace/file-tree/WorkspaceFileTree";
 import { WorkspaceGrepPanel } from "@/features/workspace/file-tree/WorkspaceGrepPanel";
-import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
-import type { ExecutionRootContext } from "@/lib/executionRoot";
+import type {
+  ExecutionRootContext,
+  GitFileStatusKind,
+} from "@/lib/executionRoot";
 import { appToast, useDraftStore, useWorkbenchSyncStore } from "@/state";
 import { useWideSplitPane } from "./useWideSplitPane";
 import { useWorkspacePathActions } from "./useWorkspacePathActions";
@@ -307,10 +309,13 @@ export function WorkspaceFilesPane({
   // Inserts a structured `@` workspace reference into whichever Lexical composer is active.
   const handleInsertMention = useCallback(
     (entry: WorkspaceDirectoryEntry) => {
-      const inserted = useDraftStore.getState().requestReferenceInsert({
-        relativePath: entry.relativePath,
-        label: entry.name,
-        kind: entry.kind,
+      const inserted = useDraftStore.getState().enqueueComposerInsert({
+        kind: "reference",
+        reference: {
+          relativePath: entry.relativePath,
+          label: entry.name,
+          kind: entry.kind,
+        },
       });
       if (inserted) {
         appToast.info(

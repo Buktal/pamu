@@ -8,26 +8,28 @@ import type {
   ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { listProviders, probeProviderInstance } from "@/agent/client";
 import {
-  getInstanceExecutablePath,
   isDesktopHost,
   openProviderDocs,
   pickProviderExecutable,
   pickWorkspaceDirectory,
-  subscribeProviderAuthChanged,
 } from "@/agent/shell";
 import {
   groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
-  PROVIDER_DRIVER_CATALOG,
-  type ProviderDriverMeta,
-} from "@/features/providers/providerDrivers";
+  PROVIDER_UI_CATALOG,
+  type ProviderUiMeta,
+} from "@/features/providers/providerDescriptorUi";
+import { extractErrorMessage } from "@/i18n";
 import { resolveWorkspaceMainExecutionRoot } from "@/lib/executionRoot";
+import { getInstanceExecutablePath } from "@/lib/providerDescriptors";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   appToast,
+  PROVIDER_DESCRIPTIONS_QUERY_KEY,
+  providerProbeQueryKey,
   type TerminalExecutionRootRef,
   useNavigationStore,
   useSettingsStore,
@@ -49,7 +51,7 @@ const PROBE_CACHE_STALE_MS = 60_000;
 
 export interface ProviderInstanceState {
   instance: ProviderInstanceConfig;
-  meta: ProviderDriverMeta;
+  meta: ProviderUiMeta;
   configuredPath: string | null;
   readiness: ProviderReadiness;
   capabilities: ProviderCapabilities;
@@ -69,7 +71,7 @@ function computeInstanceProbeFingerprint(
         `${entry.name}:${entry.sensitive ? (entry.secretRef ?? "") : (entry.value ?? "")}`,
     )
     .join(";");
-  switch (config.driver) {
+  switch (config.providerKind) {
     case "claude":
       return `claude|${config.binaryPath ?? ""}|${config.homePath ?? ""}|${envSig}`;
     case "codex":
@@ -85,8 +87,8 @@ function computeInstanceProbeFingerprint(
   }
 }
 
-// Derives one UI-ready provider instance snapshot from its config, probe result, and driver baseline.
-function buildProviderInstanceState(params: {
+// Derives one UI-ready provider instance snapshot from its config, probe result, and provider baseline.
+export function buildProviderInstanceState(params: {
   instance: ProviderInstanceConfig;
   query:
     | {
@@ -95,18 +97,18 @@ function buildProviderInstanceState(params: {
         isFetching?: boolean;
       }
     | undefined;
-  driverBaselines: Record<string, ProviderCapabilities>;
+  providerBaselines: Record<string, ProviderCapabilities>;
   defaultProviderInstanceId: string | null;
 }): ProviderInstanceState {
-  const { instance, query, driverBaselines, defaultProviderInstanceId } =
+  const { instance, query, providerBaselines, defaultProviderInstanceId } =
     params;
   const configuredPath = getInstanceExecutablePath(instance);
-  const probeError =
-    query?.error instanceof Error
-      ? query.error.message
-      : query?.error
-        ? String(query.error)
-        : null;
+  const probeError = query?.error
+    ? (extractErrorMessage(query.error) ??
+      (query.error instanceof Error
+        ? query.error.message
+        : String(query.error)))
+    : null;
   const readiness = instance.enabled
     ? deriveProviderReadiness({
         status: query?.data,
@@ -120,13 +122,13 @@ function buildProviderInstanceState(params: {
         errorReason: null,
       };
   const resolvedCaps = resolveEffectiveCapabilities({
-    driver: instance.driver,
+    providerKind: instance.providerKind,
     negotiated: readiness.negotiatedCapabilities,
-    driverBaseline: driverBaselines[instance.driver] ?? null,
+    providerBaseline: providerBaselines[instance.providerKind] ?? null,
   });
   return {
     instance,
-    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
+    meta: PROVIDER_UI_CATALOG[instance.providerKind],
     configuredPath,
     readiness,
     capabilities: resolvedCaps.capabilities,
@@ -137,31 +139,33 @@ function buildProviderInstanceState(params: {
 }
 
 // Opens the native executable file picker and surfaces a toast on host failure.
-async function browseProviderExecutable(): Promise<string | null> {
+export async function browseProviderExecutable(): Promise<string | null> {
   try {
     return await pickProviderExecutable();
-  } catch {
-    appToast.errorKey("errors.pickExecutableFailed");
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.pickExecutableFailed");
     return null;
   }
 }
 
 // Opens the native directory picker and surfaces a toast on host failure.
-async function browseProviderDirectory(): Promise<string | null> {
+export async function browseProviderDirectory(): Promise<string | null> {
   try {
     return await pickWorkspaceDirectory();
-  } catch {
-    appToast.errorKey("errors.pickWorkspaceFailed");
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.pickWorkspaceFailed");
     return null;
   }
 }
 
-// Opens documentation for a provider driver and surfaces a toast on host failure.
-async function openProviderDocsWithToast(driverId: string): Promise<void> {
+// Opens documentation for a provider and surfaces a toast on host failure.
+export async function openProviderDocsWithToast(
+  providerId: string,
+): Promise<void> {
   try {
-    await openProviderDocs(driverId);
-  } catch {
-    appToast.errorKey("errors.openDocsFailed");
+    await openProviderDocs(providerId);
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.openDocsFailed");
   }
 }
 
@@ -173,7 +177,7 @@ function useProviderProbeSync(
 ) {
   const descriptionsQuery = useQuery(
     {
-      queryKey: ["agent-provider-descriptions"] as const,
+      queryKey: PROVIDER_DESCRIPTIONS_QUERY_KEY,
       queryFn: listProviders,
       staleTime: Number.POSITIVE_INFINITY,
       retry: false,
@@ -182,7 +186,7 @@ function useProviderProbeSync(
     queryClient,
   );
 
-  const driverBaselines = useMemo(() => {
+  const providerBaselines = useMemo(() => {
     const map: Record<string, ProviderCapabilities> = {};
     for (const desc of descriptionsQuery.data ?? []) {
       map[desc.id] = desc.capabilities;
@@ -195,7 +199,7 @@ function useProviderProbeSync(
       queries: orderedConfigs.map((instance) => {
         const fingerprint = computeInstanceProbeFingerprint(instance);
         return {
-          queryKey: ["agent-probe-instance", instance.id, fingerprint] as const,
+          queryKey: providerProbeQueryKey(instance.id, fingerprint),
           queryFn: () => probeProviderInstance(instance.id),
           enabled: hydrated && instance.enabled,
           staleTime: PROBE_CACHE_STALE_MS,
@@ -206,27 +210,6 @@ function useProviderProbeSync(
     },
     queryClient,
   );
-
-  useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | null = null;
-    void subscribeProviderAuthChanged((event) => {
-      if (!active) return;
-      void queryClient.invalidateQueries({
-        queryKey: ["agent-probe-instance", event.instanceId],
-      });
-    }).then((dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
-      }
-    });
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [queryClient]);
 
   const recheckInstance = useCallback(
     async (instanceId: string) => {
@@ -248,7 +231,7 @@ function useProviderProbeSync(
     );
   }, [orderedConfigs, probeQueries]);
 
-  return { driverBaselines, probeQueries, recheckInstance, recheckAll };
+  return { providerBaselines, probeQueries, recheckInstance, recheckAll };
 }
 
 // Derives grouped views, readiness lookup, active selection, and aggregate flags from instance states.
@@ -263,8 +246,8 @@ function deriveProviderCollectionView(
   }
   const enabledInstances = instances.filter((entry) => entry.instance.enabled);
   const grouped = {
-    builtin: instances.filter((entry) => entry.instance.driver !== "acp"),
-    acp: instances.filter((entry) => entry.instance.driver === "acp"),
+    builtin: instances.filter((entry) => entry.instance.providerKind !== "acp"),
+    acp: instances.filter((entry) => entry.instance.providerKind === "acp"),
   };
   const activeInstanceId = resolveActiveInstanceId(
     defaultProviderInstanceId,
@@ -320,7 +303,7 @@ export function useProviderInstances() {
     () => [...groupedConfigs.builtin, ...groupedConfigs.acp],
     [groupedConfigs],
   );
-  const { driverBaselines, probeQueries, recheckInstance, recheckAll } =
+  const { providerBaselines, probeQueries, recheckInstance, recheckAll } =
     useProviderProbeSync(orderedConfigs, hydrated, queryClient);
 
   const instances: ProviderInstanceState[] = useMemo(
@@ -329,11 +312,16 @@ export function useProviderInstances() {
         buildProviderInstanceState({
           instance,
           query: probeQueries[index],
-          driverBaselines,
+          providerBaselines,
           defaultProviderInstanceId,
         }),
       ),
-    [defaultProviderInstanceId, driverBaselines, orderedConfigs, probeQueries],
+    [
+      defaultProviderInstanceId,
+      providerBaselines,
+      orderedConfigs,
+      probeQueries,
+    ],
   );
 
   const collectionView = useMemo(

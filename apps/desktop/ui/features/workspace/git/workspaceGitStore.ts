@@ -37,7 +37,6 @@ import {
   INITIAL_WORKSPACE_GIT_STATE,
   reconcileSelection,
   type WorkspaceGitStoreState,
-  type WorkspaceGitTransport,
 } from "./workspaceGitStoreHelpers";
 import {
   createWorkspaceWriteLeaseStore,
@@ -48,20 +47,7 @@ import {
 export type {
   GitDiffViewStyle,
   WorkspaceGitStoreState,
-  WorkspaceGitTransport,
 } from "./workspaceGitStoreHelpers";
-
-const defaultTransport: WorkspaceGitTransport = {
-  getGitStatus,
-  getGitDiff,
-  stageGitFiles,
-  unstageGitFiles,
-  discardGitFiles,
-  stashPushGitChanges,
-  stashPopGitChanges,
-  fetchGitRemote,
-  pullGitRemote,
-};
 
 type BoundGitRoot = Pick<
   ExecutionRootTarget,
@@ -71,7 +57,6 @@ type BoundGitRoot = Pick<
 interface GitStoreRuntimeContext {
   set: StoreApi<WorkspaceGitStoreState>["setState"];
   get: StoreApi<WorkspaceGitStoreState>["getState"];
-  transport: WorkspaceGitTransport;
   maxCachedDiffs: number;
   writeLeaseStore: StoreApi<WorkspaceWriteLeaseStoreState>;
   gens: {
@@ -155,7 +140,7 @@ function createDiffLoader(ctx: GitStoreRuntimeContext): DiffLoader {
     ctx.set({ diffLoading: true, diffError: null });
 
     try {
-      const diff = await ctx.transport.getGitDiff({
+      const diff = await getGitDiff({
         workspaceId: targetRoot.workspaceId,
         worktreePath: targetRoot.worktreePath,
         path,
@@ -319,7 +304,7 @@ function createGitLifecycleActions(
       if (!executionRoot) return;
 
       try {
-        const snapshot = await ctx.transport.getGitStatus(
+        const snapshot = await getGitStatus(
           executionRoot.workspaceId,
           executionRoot.worktreePath,
         );
@@ -367,7 +352,7 @@ function createGitLifecycleActions(
       }
 
       try {
-        const snapshot = await ctx.transport.getGitStatus(
+        const snapshot = await getGitStatus(
           targetRoot.workspaceId,
           targetRoot.worktreePath,
         );
@@ -505,7 +490,7 @@ function createGitMutationActions(
       paths.length === 0
         ? Promise.resolve(false)
         : runStatusMutation((root) =>
-            ctx.transport.stageGitFiles({
+            stageGitFiles({
               workspaceId: root.workspaceId,
               worktreePath: root.worktreePath,
               paths,
@@ -517,7 +502,7 @@ function createGitMutationActions(
       paths.length === 0
         ? Promise.resolve(false)
         : runStatusMutation((root) =>
-            ctx.transport.unstageGitFiles({
+            unstageGitFiles({
               workspaceId: root.workspaceId,
               worktreePath: root.worktreePath,
               paths,
@@ -529,7 +514,7 @@ function createGitMutationActions(
       paths.length === 0
         ? Promise.resolve(false)
         : runStatusMutation((root) =>
-            (ctx.transport.discardGitFiles ?? discardGitFiles)({
+            discardGitFiles({
               workspaceId: root.workspaceId,
               worktreePath: root.worktreePath,
               paths,
@@ -542,7 +527,7 @@ function createGitMutationActions(
       includeUntracked?: boolean;
     }) =>
       runStatusMutation((root) =>
-        (ctx.transport.stashPushGitChanges ?? stashPushGitChanges)({
+        stashPushGitChanges({
           workspaceId: root.workspaceId,
           worktreePath: root.worktreePath,
           message: options?.message ?? null,
@@ -553,7 +538,7 @@ function createGitMutationActions(
     // Pops the latest Git stash entry onto the bound execution root.
     stashPop: () =>
       runStatusMutation((root) =>
-        (ctx.transport.stashPopGitChanges ?? stashPopGitChanges)({
+        stashPopGitChanges({
           workspaceId: root.workspaceId,
           worktreePath: root.worktreePath,
         }),
@@ -562,7 +547,7 @@ function createGitMutationActions(
     // Fetches remote refs with `--prune` for the bound execution root.
     fetchRemote: () =>
       runStatusMutation((root) =>
-        (ctx.transport.fetchGitRemote ?? fetchGitRemote)({
+        fetchGitRemote({
           workspaceId: root.workspaceId,
           worktreePath: root.worktreePath,
         }),
@@ -571,7 +556,7 @@ function createGitMutationActions(
     // Fast-forward pulls (`git pull --ff-only`) the current branch for the bound execution root.
     pullRemote: () =>
       runStatusMutation((root) =>
-        (ctx.transport.pullGitRemote ?? pullGitRemote)({
+        pullGitRemote({
           workspaceId: root.workspaceId,
           worktreePath: root.worktreePath,
         }),
@@ -593,9 +578,8 @@ function createGitMutationActions(
   };
 }
 
-// Creates an isolated execution-root Git store backed by the given transport, LRU diff cache, and write-lease store.
+// Creates an isolated execution-root Git store with a bounded LRU diff cache and write-lease store.
 export function createWorkspaceGitStore(
-  transport: WorkspaceGitTransport = defaultTransport,
   maxCachedDiffs: number = MAX_CACHED_GIT_DIFFS,
   writeLeaseStore: StoreApi<WorkspaceWriteLeaseStoreState> = createWorkspaceWriteLeaseStore(),
 ) {
@@ -605,7 +589,6 @@ export function createWorkspaceGitStore(
     const ctx: GitStoreRuntimeContext = {
       set,
       get,
-      transport,
       maxCachedDiffs,
       writeLeaseStore,
       gens,
@@ -625,7 +608,6 @@ export function createWorkspaceGitStore(
 
 /** Singleton execution-root Git store shared across Changes pane, Files tree, Branch Switcher, and Commit dialog. */
 export const workspaceGitStore = createWorkspaceGitStore(
-  defaultTransport,
   MAX_CACHED_GIT_DIFFS,
   workspaceWriteLeaseStore,
 );

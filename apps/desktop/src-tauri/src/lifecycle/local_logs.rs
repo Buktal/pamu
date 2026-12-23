@@ -70,6 +70,72 @@ fn prepare_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Collects every structured key-value field attached to a `log::Record` into a JSON object map.
+struct JsonKvVisitor<'a> {
+    map: &'a mut serde_json::Map<String, serde_json::Value>,
+}
+
+impl<'kvs> log::kv::VisitSource<'kvs> for JsonKvVisitor<'_> {
+    fn visit_pair(
+        &mut self,
+        key: log::kv::Key<'kvs>,
+        value: log::kv::Value<'kvs>,
+    ) -> Result<(), log::kv::Error> {
+        let json_value = if let Some(s) = value.to_borrowed_str() {
+            serde_json::Value::String(s.to_string())
+        } else if let Some(b) = value.to_bool() {
+            serde_json::Value::Bool(b)
+        } else if let Some(u) = value.to_u64() {
+            serde_json::Value::from(u)
+        } else if let Some(i) = value.to_i64() {
+            serde_json::Value::from(i)
+        } else if let Some(f) = value.to_f64() {
+            serde_json::Value::from(f)
+        } else {
+            serde_json::Value::String(value.to_string())
+        };
+        self.map.insert(key.as_str().to_string(), json_value);
+        Ok(())
+    }
+}
+
+/// Serializes one diagnostic `log::Record` and all of its structured `key_values()` into JSON.
+pub(super) fn format_log_record_json(
+    version: &str,
+    run_id: Uuid,
+    timestamp_ms: u64,
+    record: &log::Record<'_>,
+    message: &std::fmt::Arguments<'_>,
+) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "timestamp_ms".to_string(),
+        serde_json::Value::from(timestamp_ms),
+    );
+    map.insert(
+        "version".to_string(),
+        serde_json::Value::String(version.to_string()),
+    );
+    map.insert(
+        "run_id".to_string(),
+        serde_json::Value::String(run_id.to_string()),
+    );
+    map.insert("stage".to_string(), serde_json::Value::Null);
+    map.insert(
+        "level".to_string(),
+        serde_json::Value::String(record.level().as_str().to_string()),
+    );
+    map.insert("error_id".to_string(), serde_json::Value::Null);
+    map.insert("previous_run_id".to_string(), serde_json::Value::Null);
+    map.insert(
+        "summary".to_string(),
+        serde_json::Value::String(message.to_string()),
+    );
+    let mut visitor = JsonKvVisitor { map: &mut map };
+    let _ = record.key_values().visit(&mut visitor);
+    serde_json::Value::Object(map)
+}
+
 // Configures JSON lines and caps the active file plus nine archives at 50 MiB.
 fn build_logger(
     app: &AppHandle,
@@ -82,18 +148,17 @@ fn build_logger(
         .level(LevelFilter::Info)
         .filter(|metadata| metadata.target() == LOG_TARGET)
         .format(move |out, message, record| {
-            let fields = record.key_values();
-            let string = |key| fields.get(log::kv::Key::from_str(key)).and_then(|v| v.to_borrowed_str());
-            let entry = serde_json::json!({
-                "timestamp_ms": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
-                "version": context.version,
-                "run_id": context.run_id,
-                "stage": string("stage"),
-                "level": record.level().as_str(),
-                "error_id": string("error_id"),
-                "previous_run_id": string("previous_run_id"),
-                "summary": message.to_string(),
-            });
+            let timestamp_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let entry = format_log_record_json(
+                &context.version,
+                context.run_id,
+                timestamp_ms,
+                record,
+                message,
+            );
             out.finish(format_args!("{entry}"));
         });
     if persist {

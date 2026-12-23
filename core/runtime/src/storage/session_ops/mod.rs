@@ -5,15 +5,15 @@
 mod fork;
 pub(in crate::storage) mod handoffs;
 mod import;
-mod schema;
 
+use pamu_provider_api::{ContextUsage, ProviderAccentColor, ProviderLaunchSpec};
 use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::RuntimeCoreError,
-    model::{ContextUsage, ProviderAccentColor, ProviderSettings, Thread},
+    model::Thread,
     session_ops::{ContextHandoffStrategy, ThreadContextHandoffRecord},
     storage::{Store, advance_thread_seq_preserving_recency},
 };
@@ -21,7 +21,6 @@ use crate::{
 pub(crate) use self::fork::PersistForkedThreadInput;
 pub(crate) use self::handoffs::NewContextHandoffInput;
 pub(crate) use self::import::{PersistImportedThreadInput, PersistImportedThreadOutcome};
-pub(crate) use self::schema::reconcile_interrupted_subagents;
 
 /// Ownership match returned by querying `(instance_id, native_session)` across persisted threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +35,7 @@ pub(crate) struct ApplyProviderSwitchInput<'a> {
     pub target_instance_id: &'a str,
     pub target_display_name: &'a str,
     pub target_accent_color: Option<ProviderAccentColor>,
-    pub target_settings: &'a ProviderSettings,
+    pub target_settings: &'a ProviderLaunchSpec,
     pub target_model_id: Option<&'a str>,
     pub target_reasoning_effort: Option<&'a str>,
     pub strategy: ContextHandoffStrategy,
@@ -104,7 +103,7 @@ impl Store {
         let tx = self.write_tx()?;
         let sanitized_snapshot = input
             .target_settings
-            .driver_config
+            .provider_config
             .as_ref()
             .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
             .transpose()

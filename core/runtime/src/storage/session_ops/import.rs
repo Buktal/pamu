@@ -3,15 +3,17 @@
 //! truncation (recent turns + cumulative UTF-8 byte cap), `TurnKind::Imported` turns with compact
 //! `TurnItem::ToolCall` summaries and zero checkpoints, and FTS5 search indexing.
 
-use pamu_adapter_support::tools::classify_tool_kind;
-use pamu_provider_api::{ImportedToolSummary, ImportedTurnRecord, ToolCallStatus};
+use pamu_provider_api::{
+    ImportedToolSummary, ImportedTurnRecord, ProviderAccentColor, ToolCallStatus, TurnStatus,
+    classify_tool_kind,
+};
 use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::{RuntimeCoreError, SessionOpsError},
-    model::{ProviderAccentColor, Thread, TurnItem, TurnStatus},
+    model::{Thread, TurnItem},
     session_ops::TurnKind,
     storage::{
         Store,
@@ -231,7 +233,7 @@ fn insert_imported_thread_row(
 ) -> Result<(), RuntimeError> {
     let sanitized_snapshot = thread
         .provider
-        .driver_config
+        .provider_config
         .as_ref()
         .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
         .transpose()
@@ -348,8 +350,7 @@ fn insert_imported_turns_in_tx(
         }
 
         upsert_turn_doc_index(tx, thread.id, turn_id, DOC_KIND_PROMPT, &imported.prompt)?;
-        let assistant_text =
-            extract_assistant_text_for_turn(tx, thread.id, turn_id, &imported.response)?;
+        let assistant_text = extract_assistant_text_for_turn(tx, thread.id, turn_id)?;
         upsert_turn_doc_index(tx, thread.id, turn_id, DOC_KIND_ASSISTANT, &assistant_text)?;
     }
     Ok(())
@@ -367,7 +368,7 @@ impl Store {
         let thread = &input.thread;
         let native_session = thread.native_session.as_deref().ok_or_else(|| {
             RuntimeError::SessionOps(SessionOpsError::NativeSessionImportFailed(
-                "导入会话缺少有效的原生会话标识".into(),
+                "导入线程缺少有效的原生会话标识".into(),
             ))
         })?;
 

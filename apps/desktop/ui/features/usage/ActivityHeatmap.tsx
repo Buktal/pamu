@@ -8,12 +8,12 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { AppTooltipContent } from "@/components/Overlays";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
+import { formatCompactTokens, formatUsageUsd } from "@/lib/usageFormat";
 import {
   buildHeatmapGrid,
   buildHeatmapMonthSpans,
   type HeatmapCell,
-} from "./format";
+} from "./heatmapModel";
 
 export interface ActivityHeatmapProps {
   days: readonly UsageHeatmapDay[];

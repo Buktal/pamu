@@ -1,0 +1,579 @@
+/**
+ * Headless integration tests for managed worktree thread creation, progress streaming,
+ * cancellation, 3-way failure recovery (retry / continue in main workspace / discard),
+ * and missing-worktree rebuild recovery through the injectable `DesktopTransport` seam.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import type {
+  CreateThreadInput,
+  RebuildThreadWorktreeResult,
+  StagedAttachment,
+  Thread,
+  TurnAttachmentMeta,
+  Workspace,
+  WorktreeCreationProgressEvent,
+} from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+} from "#test/support/transportHarness";
+import {
+  HOME_ATTACHMENT_SCOPE,
+  useComposerAttachmentStore,
+} from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnSubmission";
+import {
+  continuePendingCreationInMainWorkspace,
+  executeNewWorktreeThreadLaunch,
+  rebuildMissingThreadWorktree,
+  requestCancelWorktreeCreation,
+} from "@/features/workspace/worktree-creation/worktreeCreationFlow";
+import i18n from "@/i18n";
+import { useDraftStore, useNavigationStore } from "@/state";
+
+// Builds a minimal Git Workspace fixture for launch flow tests.
+function makeWorkspace(): Workspace {
+  return {
+    id: "ws-1",
+    path: "/repos/pamu",
+    name: "pamu",
+    available: true,
+    isGitRepo: true,
+    gitBranch: "main",
+    lastOpenedAt: 1_000,
+    defaultInstanceId: null,
+    defaultModelId: null,
+    defaultPermissionMode: null,
+  };
+}
+
+// Builds a persisted Thread fixture with optional worktree overrides.
+function makeThread(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: "thread-wt-1",
+    workspaceId: "ws-1",
+    workspace: "/repos/pamu",
+    worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+    worktreeBranch: "pamu/a1b2c3d4",
+    executionRootAvailable: true,
+    provider: {
+      provider: "claude",
+      instanceId: "claude",
+      executablePath: null,
+      serverUrl: null,
+      providerConfig: null,
+    },
+    instanceId: "claude",
+    instanceDisplayName: "Claude Code",
+    instanceAccentColor: null,
+    instanceDeleted: false,
+    title: null,
+    titleLocked: false,
+    nativeSession: null,
+    forkedFromThreadId: null,
+    forkedFromTurnId: null,
+    forkedFromTurnOrdinal: null,
+    importSourceProvider: null,
+    importHistoryTruncated: false,
+    importedAt: null,
+    contextUsage: null,
+    contextUsagePending: false,
+    permissionMode: "read_only",
+    modelId: null,
+    reasoningEffort: null,
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt: 1_000,
+    updatedAt: 2_000,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  useComposerAttachmentStore.getState().resetAll();
+  resetAppStateForTests();
+});
+
+describe("worktreeCreationFlow", () => {
+  test("streams progress events, creates new-worktree thread, sends first turn, and selects thread", async () => {
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+    const capturedCreateInputs: CreateThreadInput[] = [];
+    const capturedSentPrompts: string[] = [];
+    const createdThread = makeThread();
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => [],
+        createThread: async (input) => {
+          capturedCreateInputs.push(input);
+          progressChannel.emit({
+            record: {
+              operationId: "op-1",
+              workspaceId: "ws-1",
+              phase: "creating",
+              startRef: "main",
+              branchName: "feat/my-wt",
+              worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+              executionPath: "/data/worktrees/a1b2c3d4/pamu",
+              copiedIncludeFiles: [],
+              setupHook: null,
+              output: "Preparing worktree (new branch 'feat/my-wt')\n",
+              failureCode: null,
+              errorDetail: null,
+              startedAt: 100,
+              updatedAt: 200,
+            },
+          });
+          return createdThread;
+        },
+        sendTurn: async (params) => {
+          capturedSentPrompts.push(params.input.prompt);
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => ({ ...patch }) as never,
+      },
+    });
+
+    const queryClient = new QueryClient();
+    const seenOutputs: string[] = [];
+    const seenPhases: string[] = [];
+
+    try {
+      const outcome = await executeNewWorktreeThreadLaunch({
+        operationId: "op-1",
+        workspace: makeWorkspace(),
+        startRef: "main",
+        branchName: "feat/my-wt",
+        promptText: "Build worktree UI",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        onProgress: (record) => seenOutputs.push(record.output),
+        onPhaseChange: (phase) => seenPhases.push(phase),
+        queryClient,
+      });
+
+      expect(outcome.status).toBe("completed");
+      expect(capturedCreateInputs[0]?.worktreeStrategy).toEqual({
+        mode: "new_worktree",
+        operationId: "op-1",
+        startRef: "main",
+        branchName: "feat/my-wt",
+      });
+      expect(seenOutputs).toEqual([
+        "Preparing worktree (new branch 'feat/my-wt')\n",
+      ]);
+      expect(seenPhases).toEqual(["starting_session"]);
+      expect(capturedSentPrompts[0]).toBe("Build worktree UI");
+      expect(useNavigationStore.getState().activeThreadId).toBe("thread-wt-1");
+      // Subscription must be cleaned up after completion.
+      expect(progressChannel.listenerCount()).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+
+  test("returns structured failure with Pamu Error ID on timeout/failure and supports cancellation", async () => {
+    await i18n.changeLanguage("en-US");
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+    const cancelledOps: string[] = [];
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        cancelWorktreeCreation: async (opId) => {
+          cancelledOps.push(opId);
+          return true;
+        },
+        createThread: async () => {
+          throw createCommandFailure(
+            "worktree_create_timeout",
+            "timed out",
+            "ERR-WT-TIMEOUT-01",
+          );
+        },
+      },
+    });
+
+    try {
+      const cancelOk = await requestCancelWorktreeCreation("op-cancel-1");
+      expect(cancelOk).toBe(true);
+      expect(cancelledOps).toEqual(["op-cancel-1"]);
+
+      const outcome = await executeNewWorktreeThreadLaunch({
+        operationId: "op-timeout",
+        workspace: makeWorkspace(),
+        startRef: null,
+        branchName: null,
+        promptText: "Run task",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        queryClient: new QueryClient(),
+      });
+
+      expect(outcome.status).toBe("failed");
+      if (outcome.status !== "completed") {
+        expect(outcome.failureCode).toBe("worktree_create_timeout");
+        expect(outcome.errorId).toBe("ERR-WT-TIMEOUT-01");
+        expect(outcome.errorMessage).toContain("120 seconds");
+      }
+      expect(progressChannel.listenerCount()).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+
+  test("continues in main workspace root cleanly when recovering from failed worktree creation", async () => {
+    const capturedStrategies: unknown[] = [];
+    const sentThreadIds: string[] = [];
+    const mainThread = makeThread({
+      id: "thread-main-1",
+      worktreePath: null,
+      worktreeBranch: null,
+    });
+
+    const restore = installTestTransports({
+      agent: {
+        createThread: async (input) => {
+          capturedStrategies.push(input.worktreeStrategy);
+          return mainThread;
+        },
+        sendTurn: async (params) => {
+          sentThreadIds.push(params.threadId);
+        },
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => ({ ...patch }) as never,
+      },
+    });
+
+    try {
+      const outcome = await continuePendingCreationInMainWorkspace({
+        workspace: makeWorkspace(),
+        promptText: "Continue locally",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        queryClient: new QueryClient(),
+      });
+
+      expect(outcome.status).toBe("completed");
+      expect(capturedStrategies[0]).toEqual({ mode: "workspace_root" });
+      expect(sentThreadIds[0]).toBe("thread-main-1");
+      expect(useNavigationStore.getState().activeThreadId).toBe(
+        "thread-main-1",
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  test("hands off draft and send error to the created thread if first turn fails after worktree creation", async () => {
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+    const createdThread = makeThread({ id: "thread-wt-handoff" });
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => [],
+        createThread: async () => createdThread,
+        sendTurn: async () => {
+          throw createCommandFailure(
+            "connection_unavailable",
+            "offline",
+            "ERR-CONN-1",
+          );
+        },
+      },
+    });
+
+    try {
+      const outcome = await executeNewWorktreeThreadLaunch({
+        operationId: "op-handoff",
+        workspace: makeWorkspace(),
+        startRef: null,
+        branchName: null,
+        promptText: "Keep my prompt",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        queryClient: new QueryClient(),
+      });
+
+      // Thread creation succeeded and navigated; turn error was handed off to thread draft store.
+      expect(outcome.status).toBe("completed");
+      expect(useNavigationStore.getState().activeThreadId).toBe(
+        "thread-wt-handoff",
+      );
+      expect(useDraftStore.getState().threadDrafts["thread-wt-handoff"]).toBe(
+        "Keep my prompt",
+      );
+      expect(
+        useDraftStore.getState().threadSendErrors["thread-wt-handoff"],
+      ).toContain("ERR-CONN-1");
+    } finally {
+      restore();
+    }
+  });
+
+  test("rebuilds missing worktree from branch on success and returns localized error with Pamu Error ID on failure", async () => {
+    await i18n.changeLanguage("en-US");
+    const rebuiltThread = makeThread({
+      id: "thread-rebuild-1",
+      worktreePath: "/data/worktrees/99999999/pamu",
+      worktreeBranch: "pamu/a1b2c3d4",
+      executionRootAvailable: true,
+    });
+    const rebuildResult: RebuildThreadWorktreeResult = {
+      thread: rebuiltThread,
+      worktree: {
+        workspaceId: "ws-1",
+        path: "/data/worktrees/99999999/pamu",
+        executionPath: "/data/worktrees/99999999/pamu",
+        executionRootKey: "/data/worktrees/99999999/pamu",
+        bucket: "99999999",
+        repoName: "pamu",
+        branch: "pamu/a1b2c3d4",
+        headOid: "abcdef123456",
+        mergeBase: "main",
+        health: "ready",
+        locked: false,
+        lockReason: null,
+        prunable: false,
+        prunableReason: null,
+        hasSubmodules: false,
+        dirty: null,
+        threads: [],
+        activeOperationId: null,
+      },
+    };
+
+    let shouldFail = false;
+    const restore = installTestTransports({
+      agent: {
+        rebuildThreadWorktree: async () => {
+          if (shouldFail) {
+            throw createCommandFailure(
+              "worktree_branch_not_found",
+              "branch missing",
+              "ERR-REBUILD-404",
+            );
+          }
+          return rebuildResult;
+        },
+      },
+    });
+
+    try {
+      const ok = await rebuildMissingThreadWorktree("thread-rebuild-1", {
+        queryClient: new QueryClient(),
+      });
+      expect(ok.ok).toBe(true);
+      if (ok.ok) {
+        expect(ok.result.thread.executionRootAvailable).toBe(true);
+        expect(ok.result.thread.worktreePath).toBe(
+          "/data/worktrees/99999999/pamu",
+        );
+      }
+
+      shouldFail = true;
+      const err = await rebuildMissingThreadWorktree("thread-rebuild-1", {
+        queryClient: new QueryClient(),
+      });
+      expect(err.ok).toBe(false);
+      if (!err.ok) {
+        expect(err.failureCode).toBe("worktree_branch_not_found");
+        expect(err.errorId).toBe("ERR-REBUILD-404");
+        expect(err.errorMessage).toContain("ERR-REBUILD-404");
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  test("preserves Home attachments for lossless thread handoff on first-turn failure and clears only after sendTurn succeeds", async () => {
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+    const createdThread = makeThread({ id: "thread-wt-attach-handoff" });
+    let shouldFailSend = true;
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => [],
+        createThread: async () => createdThread,
+        sendTurn: async () => {
+          if (shouldFailSend) {
+            throw createCommandFailure(
+              "connection_unavailable",
+              "offline",
+              "ERR-CONN-ATTACH",
+            );
+          }
+        },
+        stageAttachment: async ({ input, stagingId }) =>
+          ({
+            id: stagingId ?? "staged-1",
+            fileName: input.kind === "localFile" ? "spec.pdf" : "file.txt",
+            mimeType: "application/pdf",
+            sizeBytes: 2048,
+            source: input.source ?? "picker",
+            thumbnailDataUrl: null,
+          }) satisfies StagedAttachment,
+        cancelStagedAttachment: async () => {},
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => ({ ...patch }) as never,
+      },
+    });
+
+    const flushAsync = () => new Promise<void>((r) => setTimeout(r, 20));
+    try {
+      const store = useComposerAttachmentStore.getState();
+      store.enqueueLocalPaths(
+        HOME_ATTACHMENT_SCOPE,
+        ["/tmp/spec.pdf"],
+        "picker",
+      );
+      await flushAsync();
+      const stagedHome =
+        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ??
+        [];
+      expect(stagedHome).toHaveLength(1);
+      const metas: TurnAttachmentMeta[] = stagedHome.map((item) => ({
+        id: item.stagedId || item.id,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        source: item.source,
+        delivery: "inline_pdf",
+        claimedPath: null,
+        thumbnailDataUrl: item.thumbnailDataUrl,
+      }));
+
+      let clearedDraftCalls = 0;
+      let clearedAttachmentCalls = 0;
+      await executeNewWorktreeThreadLaunch({
+        operationId: "op-attach-fail",
+        workspace: makeWorkspace(),
+        startRef: null,
+        branchName: null,
+        promptText: "Send with attachment",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: metas,
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        onThreadCreatedAndCleared: () => {
+          clearedDraftCalls += 1;
+        },
+        onFirstTurnSucceeded: (_thread, hasAttachments) => {
+          if (hasAttachments) {
+            clearedAttachmentCalls += 1;
+            useComposerAttachmentStore
+              .getState()
+              .clearScope(HOME_ATTACHMENT_SCOPE, { cancelRemote: false });
+          }
+        },
+        onHandoffFailedSubmission: handoffFailedHomeSubmission,
+        queryClient: new QueryClient(),
+      });
+
+      expect(clearedDraftCalls).toBe(1);
+      expect(clearedAttachmentCalls).toBe(0);
+      expect(
+        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+      ).toBeUndefined();
+      expect(
+        useComposerAttachmentStore.getState().scopes[createdThread.id],
+      ).toHaveLength(1);
+      expect(
+        useComposerAttachmentStore.getState().scopes[createdThread.id]?.[0]
+          ?.fileName,
+      ).toBe("spec.pdf");
+
+      // Succeeding first turn triggers onFirstTurnSucceeded to clear Home attachments.
+      shouldFailSend = false;
+      useComposerAttachmentStore.getState().resetAll();
+      useComposerAttachmentStore
+        .getState()
+        .enqueueLocalPaths(HOME_ATTACHMENT_SCOPE, ["/tmp/spec.pdf"], "picker");
+      await flushAsync();
+      await continuePendingCreationInMainWorkspace({
+        workspace: makeWorkspace(),
+        promptText: "Send succeeded",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: metas,
+        references: [],
+        onFirstTurnSucceeded: (_thread, hasAttachments) => {
+          if (hasAttachments) {
+            clearedAttachmentCalls += 1;
+            useComposerAttachmentStore
+              .getState()
+              .clearScope(HOME_ATTACHMENT_SCOPE, { cancelRemote: false });
+          }
+        },
+        onHandoffFailedSubmission: handoffFailedHomeSubmission,
+        queryClient: new QueryClient(),
+      });
+      expect(clearedAttachmentCalls).toBe(1);
+      expect(
+        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+      ).toBeUndefined();
+    } finally {
+      restore();
+    }
+  });
+});

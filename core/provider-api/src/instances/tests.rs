@@ -3,7 +3,7 @@
 #![allow(clippy::too_many_lines)]
 
 use super::*;
-use crate::ProviderSettings;
+use crate::ProviderLaunchSpec;
 
 /// Verifies fresh default built-in instances seed exactly the 5 first-class providers and never seed `acp`.
 #[test]
@@ -51,23 +51,21 @@ fn validates_instance_identifiers_env_vars_and_secret_safety() {
     assert!(validate_provider_instance_config(&bad).is_err());
 }
 
-/// Verifies runtime secrets never appear in `ProviderSettings` `Debug` output or sanitized copies.
+/// Verifies runtime secrets never appear in `ResolvedProviderLaunch` `Debug` output or sanitized `ProviderLaunchSpec`.
 #[test]
-fn provider_settings_never_exposes_runtime_secrets_in_debug_or_sanitized() {
-    let mut settings = ProviderSettings::new("opencode");
-    settings.instance_id = Some("opencode-remote".into());
-    settings.runtime.server_password = Some("ultra-secret-password".into());
-    settings.runtime.api_key = Some("AIza-ultra-secret-key".into());
-    settings
-        .runtime
-        .environment
-        .push(("MY_TOKEN".into(), "tok-super-secret".into()));
-    settings
-        .runtime
-        .secret_values
-        .push("tok-super-secret".into());
+fn resolved_provider_launch_never_exposes_runtime_secrets_in_debug_or_spec() {
+    let mut spec = ProviderLaunchSpec::new("opencode");
+    spec.instance_id = Some("opencode-remote".into());
+    let runtime = ResolvedRuntimeContext {
+        server_password: Some("ultra-secret-password".into()),
+        api_key: Some("AIza-ultra-secret-key".into()),
+        environment: vec![("MY_TOKEN".into(), "tok-super-secret".into())],
+        secret_values: vec!["tok-super-secret".into()],
+        ..ResolvedRuntimeContext::default()
+    };
+    let launch = spec.with_runtime(runtime);
 
-    let debug = format!("{settings:?}");
+    let debug = format!("{launch:?}");
     for secret in [
         "ultra-secret-password",
         "AIza-ultra-secret-key",
@@ -79,36 +77,34 @@ fn provider_settings_never_exposes_runtime_secrets_in_debug_or_sanitized() {
         );
     }
 
-    let sanitized = settings.sanitized();
-    assert!(sanitized.runtime.server_password.is_none());
-    assert!(sanitized.runtime.api_key.is_none());
-    assert!(sanitized.runtime.environment.is_empty());
-    assert!(sanitized.runtime.secret_values.is_empty());
+    let sanitized = launch.spec.sanitized();
+    assert_eq!(sanitized.provider, "opencode");
+    assert_eq!(sanitized.instance_id.as_deref(), Some("opencode-remote"));
 }
 
 /// Verifies config fingerprint changes when driver config or secretRef changes.
 #[test]
 fn config_fingerprint_distinguishes_distinct_configs() {
-    let cfg1 = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    let cfg1 = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: None,
         home_path: Some("/home/personal/.claude".into()),
         custom_models: vec![],
     });
-    let cfg2 = ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+    let cfg2 = ProviderConfig::Claude(ClaudeInstanceConfig {
         binary_path: None,
         home_path: Some("/home/work/.claude".into()),
         custom_models: vec![],
     });
-    let fp1 = compute_config_fingerprint(ProviderDriverKind::Claude, &cfg1, &[]);
-    let fp2 = compute_config_fingerprint(ProviderDriverKind::Claude, &cfg2, &[]);
+    let fp1 = compute_config_fingerprint(ProviderKind::Claude, &cfg1, &[]);
+    let fp2 = compute_config_fingerprint(ProviderKind::Claude, &cfg2, &[]);
     assert_ne!(fp1, fp2);
 }
 
-/// Verifies every driver in `ALL_DRIVER_KINDS` has a deterministic accent color and baseline capabilities.
+/// Verifies every driver in `ALL_PROVIDER_KINDS` has a deterministic accent color and baseline capabilities.
 #[test]
 fn driver_baseline_capabilities_and_accents_cover_all_six_drivers() {
-    assert_eq!(ALL_DRIVER_KINDS.len(), 6);
-    for &driver in ALL_DRIVER_KINDS {
+    assert_eq!(ALL_PROVIDER_KINDS.len(), 6);
+    for &driver in ALL_PROVIDER_KINDS {
         let caps = driver.baseline_capabilities();
         assert!(caps.text_streaming, "{driver:?} must stream text");
         assert!(caps.interrupt, "{driver:?} must support interrupt");
@@ -117,23 +113,15 @@ fn driver_baseline_capabilities_and_accents_cover_all_six_drivers() {
     }
 
     assert_eq!(
-        ProviderDriverKind::Pi.default_accent_color(),
+        ProviderKind::Pi.default_accent_color(),
         ProviderAccentColor::Amber
     );
     assert!(
-        ProviderDriverKind::OpenCode
+        ProviderKind::OpenCode
             .baseline_capabilities()
             .subagent_cancel
     );
-    assert!(
-        ProviderDriverKind::Antigravity
-            .baseline_capabilities()
-            .question
-    );
-    assert!(ProviderDriverKind::Acp.baseline_capabilities().question);
-    assert!(
-        !ProviderDriverKind::Pi
-            .baseline_capabilities()
-            .subagent_cancel
-    );
+    assert!(ProviderKind::Antigravity.baseline_capabilities().question);
+    assert!(ProviderKind::Acp.baseline_capabilities().question);
+    assert!(!ProviderKind::Pi.baseline_capabilities().subagent_cancel);
 }

@@ -8,6 +8,7 @@ import type {
   PermissionMode,
 } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
+import { fuzzyFilter, fuzzyMatchText } from "@/lib/fuzzyFilter";
 
 export interface ProviderExecutionSeed {
   permissionMode: PermissionMode;
@@ -23,18 +24,15 @@ const EFFORT_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   max: "composer.effortLevelMax",
 };
 
-// Filters cached catalog models by case-insensitive substring match across display name, id, and description.
+// Filters cached catalog models by fuzzy match across display name, id, and description.
 export function filterCatalogModels(
   models: readonly ModelInfo[],
   rawQuery: string,
 ): ModelInfo[] {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return [...models];
-  return models.filter(
-    (model) =>
-      model.displayName.toLowerCase().includes(query) ||
-      model.id.toLowerCase().includes(query) ||
-      (model.description?.toLowerCase().includes(query) ?? false),
+  return fuzzyFilter(
+    models,
+    rawQuery,
+    (model) => `${model.displayName} ${model.id} ${model.description ?? ""}`,
   );
 }
 
@@ -43,14 +41,7 @@ export function matchesDefaultModelOption(
   rawQuery: string,
   localizedDefaultTitle: string,
 ): boolean {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return true;
-  return (
-    "default".includes(query) ||
-    "cli".includes(query) ||
-    "默认".includes(query) ||
-    localizedDefaultTitle.toLowerCase().includes(query)
-  );
+  return fuzzyMatchText(`default cli 默认 ${localizedDefaultTitle}`, rawQuery);
 }
 
 // Finds the currently selected model entry in the catalog by exact or case-insensitive ID match.

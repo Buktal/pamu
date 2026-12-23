@@ -10,6 +10,7 @@ export { ExternalMcpFormDialogBody } from "./ExternalMcpFormDialog";
 export { McpToolsListPanel } from "./ExternalMcpRow";
 export { ExternalMcpSection } from "./ExternalMcpSection";
 export { ExternalMcpSectionBody } from "./ExternalMcpSectionBody";
+export { useExtensionUnreadStore } from "./extensionUnreadStore";
 export { McpFailureDiagnosticBody } from "./McpFailureDiagnosticPopover";
 export {
   buildCreateExternalMcpInput,
@@ -20,7 +21,6 @@ export {
   draftFromExternalMcpConfig,
   groupMcpServers,
   runMcpBusyMutation,
-  useExtensionUnreadStore,
   validateExternalMcpDraft,
 } from "./mcpHelpers";
 export {

@@ -1,6 +1,6 @@
 /**
  * Section 3 of the Provider Instance detail panel: driver-specific strongly typed configuration form.
- * Composes schema-driven executable path input, `ProviderDriverFields`, custom models list,
+ * Composes schema-driven executable path input, `ProviderConfigFields`, custom models list,
  * `ProviderEnvVarsEditor`, dirty-state indicator, and Save/Reset controls.
  */
 
@@ -20,14 +20,14 @@ import { Spinner } from "@/components/ui/spinner";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { isImeComposing } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
+import { ProviderApiCredentialsPanel } from "./ProviderApiCredentialsPanel";
+import { ProviderConfigFields } from "./ProviderConfigFields";
+import { ProviderEnvVarsEditor } from "./ProviderEnvVarsEditor";
 import {
-  getDriverExecutableField,
+  getProviderExecutableField,
   type ProviderInstanceFormDraft,
   validateEditInstanceDraft,
-} from "./driverFieldSchema";
-import { ProviderApiCredentialsPanel } from "./ProviderApiCredentialsPanel";
-import { ProviderDriverFields } from "./ProviderDriverFields";
-import { ProviderEnvVarsEditor } from "./ProviderEnvVarsEditor";
+} from "./providerFieldSchema";
 import { isInstanceDraftDirty } from "./providerFormModel";
 
 export interface ProviderConfigFormProps {
@@ -61,15 +61,15 @@ export function ProviderConfigForm({
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const [newModelInput, setNewModelInput] = useState("");
-  const driver = active.instance.driver;
+  const providerKind = active.instance.providerKind;
 
   const dirty = isDirty ?? isInstanceDraftDirty(active.instance, draft);
-  const executableField = getDriverExecutableField(driver);
-  const validationError = validateEditInstanceDraft(driver, draft);
+  const executableField = getProviderExecutableField(providerKind);
+  const validationError = validateEditInstanceDraft(providerKind, draft);
   const urlInvalid = validationError === "provider.invalidServerUrl";
   const commandPathInvalid = validationError === "provider.acpCommandRequired";
 
-  // Opens the native file picker and populates the driver's executable or ACP command path.
+  // Opens the native file picker and populates the provider's executable or ACP command path.
   const handleBrowseBinary = async () => {
     const picked = await onBrowseExecutable();
     if (!picked) return;
@@ -174,9 +174,9 @@ export function ProviderConfigForm({
         )}
       </FormField>
 
-      {/* Driver-specific configuration fields */}
-      <ProviderDriverFields
-        driver={driver}
+      {/* Provider-specific configuration fields */}
+      <ProviderConfigFields
+        providerKind={providerKind}
         draft={draft}
         hostActionsAvailable={hostActionsAvailable}
         saving={saving}
@@ -188,7 +188,7 @@ export function ProviderConfigForm({
       {/* First-class API Key, Base URL, and endpoint presets synced to encrypted environment rows */}
       <ProviderApiCredentialsPanel
         key={active.instance.id}
-        driver={driver}
+        providerKind={providerKind}
         rows={draft.environment}
         disabled={saving}
         onChange={(nextEnv) =>

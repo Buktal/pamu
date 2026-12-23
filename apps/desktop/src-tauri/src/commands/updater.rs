@@ -6,66 +6,59 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     updater::{DesktopUpdateInstallOutcome, DesktopUpdateState},
 };
-use tauri::Manager;
+use tauri::State;
 
 use super::{HostCommandError, HostResult, MainWindow};
-use crate::updater::UpdateManager;
+use crate::{host::DesktopHost, updater::UpdateManager};
 
 const UPDATER_UNINITIALIZED_SUMMARY: &str = "更新服务尚未初始化";
 
-/// Returns the current host-owned desktop auto-updater state snapshot.
-#[tauri::command]
-pub fn shell_get_update_state(main: MainWindow) -> HostResult<DesktopUpdateState> {
-    let Some(manager) = main.app_handle().try_state::<UpdateManager>() else {
-        return Err(HostCommandError::host(
+/// Returns the initialized `UpdateManager` from `DesktopHost` or a controlled unavailable error.
+fn require_updater(host: &DesktopHost) -> HostResult<&UpdateManager> {
+    host.updater().ok_or_else(|| {
+        HostCommandError::host(
             CommandFailureCode::UpdaterUnavailable,
             stage::UPDATER,
             UPDATER_UNINITIALIZED_SUMMARY,
-        ));
-    };
-    Ok(manager.get_state())
+        )
+    })
+}
+
+/// Returns the current host-owned desktop auto-updater state snapshot.
+#[tauri::command]
+pub fn shell_get_update_state(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<DesktopUpdateState> {
+    Ok(require_updater(&host)?.get_state())
 }
 
 /// Checks the configured update manifest endpoint for a newer signed Pamu release.
 #[tauri::command]
-pub async fn shell_check_for_updates(main: MainWindow) -> HostResult<DesktopUpdateState> {
-    let Some(manager) = main.app_handle().try_state::<UpdateManager>() else {
-        return Err(HostCommandError::host(
-            CommandFailureCode::UpdaterUnavailable,
-            stage::UPDATER,
-            UPDATER_UNINITIALIZED_SUMMARY,
-        ));
-    };
-    Ok(manager.check_for_updates().await)
+pub async fn shell_check_for_updates(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<DesktopUpdateState> {
+    Ok(require_updater(&host)?.check_for_updates().await)
 }
 
 /// Downloads the discovered update artifact and verifies its Ed25519 signature before marking it ready.
 #[tauri::command]
-pub async fn shell_download_update(main: MainWindow) -> HostResult<DesktopUpdateState> {
-    let Some(manager) = main.app_handle().try_state::<UpdateManager>() else {
-        return Err(HostCommandError::host(
-            CommandFailureCode::UpdaterUnavailable,
-            stage::UPDATER,
-            UPDATER_UNINITIALIZED_SUMMARY,
-        ));
-    };
-    Ok(manager.download_update().await)
+pub async fn shell_download_update(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<DesktopUpdateState> {
+    Ok(require_updater(&host)?.download_update().await)
 }
 
 /// Runs safe-exit confirmation/settlement and installs a verified update before restarting Pamu.
 #[tauri::command]
 pub async fn shell_install_update_and_restart(
-    main: MainWindow,
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
     confirmed: Option<bool>,
 ) -> HostResult<DesktopUpdateInstallOutcome> {
-    let Some(manager) = main.app_handle().try_state::<UpdateManager>() else {
-        return Err(HostCommandError::host(
-            CommandFailureCode::UpdaterUnavailable,
-            stage::UPDATER,
-            UPDATER_UNINITIALIZED_SUMMARY,
-        ));
-    };
-    Ok(manager
+    Ok(require_updater(&host)?
         .install_update_and_restart(confirmed.unwrap_or(false))
         .await)
 }

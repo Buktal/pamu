@@ -28,21 +28,19 @@ use std::{
 
 use common::{next_change, wait_turn_terminal};
 use pamu_agent_runtime::{
-    AgentRuntime, INTERRUPTED_BY_RESTART_REASON, RuntimeError,
+    INTERRUPTED_BY_RESTART_REASON, RuntimeError,
     export::ThreadExportFormat,
-    model::{
-        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
-        BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig, CreateThread, MAX_PROVIDER_INSTANCES,
-        ModelInfo, OpenCodeInstanceConfig, ProviderAccentColor, ProviderAuthStatus,
-        ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderDriverConfig,
-        ProviderDriverKind, ProviderInstanceConfig, ProviderInstanceResolver, ProviderSettings,
-        ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX,
-        ThreadChange, TurnStatus, compute_config_fingerprint, default_builtin_instances,
-    },
+    model::{CreateThread, ThreadChange},
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
+    BUILTIN_PROVIDER_KINDS, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES, ModelInfo,
+    OpenCodeInstanceConfig, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderConfig, ProviderDescription,
+    ProviderEvent, ProviderFuture, ProviderInstanceConfig, ProviderInstanceResolver, ProviderKind,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
+    ResolvedRuntimeContext, SECRET_REF_PREFIX, SessionContext, TurnStatus,
+    compute_config_fingerprint, default_builtin_instances,
 };
 use rusqlite::Connection;
 use tokio::sync::{mpsc, oneshot};
@@ -87,20 +85,27 @@ impl InstanceFixtureResolver {
 
 impl ProviderInstanceResolver for InstanceFixtureResolver {
     /// Resolves `instance_id` into secret-free persisted settings and hydrated in-memory runtime settings.
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
         let guard = self.entries.lock().unwrap();
-        let (instance, secrets) = guard
-            .get(instance_id)
-            .ok_or_else(|| format!("Provider instance '{instance_id}' not found"))?;
-        let fingerprint =
-            compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
-        let sanitized_settings = ProviderSettings {
-            provider: instance.driver.as_str().to_string(),
+        let (instance, secrets) = guard.get(instance_id).ok_or_else(|| {
+            pamu_provider_api::InstanceResolveError::NotFound(format!(
+                "Provider instance '{instance_id}' not found"
+            ))
+        })?;
+        let fingerprint = compute_config_fingerprint(
+            instance.provider_kind,
+            &instance.config,
+            &instance.environment,
+        );
+        let sanitized_spec = ProviderLaunchSpec {
+            provider: instance.provider_kind.as_str().to_string(),
             instance_id: Some(instance.id.clone()),
             executable_path: instance.config.binary_or_command_path().map(PathBuf::from),
             server_url: instance.config.server_url().map(ToOwned::to_owned),
-            driver_config: Some(instance.config.without_secret_refs()),
-            runtime: ResolvedRuntimeContext::default(),
+            provider_config: Some(instance.config.without_secret_refs()),
         };
 
         let mut env = Vec::new();
@@ -116,15 +121,17 @@ impl ProviderInstanceResolver for InstanceFixtureResolver {
             secret_values.push(tok.clone());
         }
 
-        let mut runtime_settings = sanitized_settings.clone();
-        runtime_settings.runtime = ResolvedRuntimeContext {
-            environment: env,
-            server_password: secrets.server_password.clone(),
-            api_key: secrets.api_key.clone(),
-            data_dir: Some(self.data_dir.clone()),
-            config_fingerprint: Some(fingerprint),
-            secret_values,
-            acp_registry_launch: None,
+        let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
+            spec: sanitized_spec.clone(),
+            runtime: ResolvedRuntimeContext {
+                environment: env,
+                server_password: secrets.server_password.clone(),
+                api_key: secrets.api_key.clone(),
+                data_dir: Some(self.data_dir.clone()),
+                config_fingerprint: Some(fingerprint),
+                secret_values,
+                acp_registry_launch: None,
+            },
         };
 
         Ok(ResolvedProviderInstance {
@@ -132,8 +139,8 @@ impl ProviderInstanceResolver for InstanceFixtureResolver {
             display_name: instance.display_name.clone(),
             accent_color: instance.accent_color,
             enabled: instance.enabled,
-            sanitized_settings,
-            runtime_settings,
+            sanitized_spec,
+            runtime_launch,
         })
     }
 
@@ -182,7 +189,10 @@ impl ProviderAdapter for ProviderFixtureAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "2.0.0",
@@ -198,8 +208,8 @@ impl ProviderAdapter for ProviderFixtureAdapter {
     fn list_catalog(
         &self,
         _workspace: PathBuf,
-        settings: ProviderSettings,
-    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, pamu_provider_api::ProviderError>> {
         let call = self.catalog_calls.fetch_add(1, Ordering::SeqCst) + 1;
         let id = settings.effective_instance_id().to_string();
         Box::pin(async move {
@@ -218,11 +228,14 @@ impl ProviderAdapter for ProviderFixtureAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let started_tx = self.started_tx.clone();
         let gates = Arc::clone(&self.gates);
-        let runtime_ctx = context.settings.runtime.clone();
-        let instance_id = context.settings.effective_instance_id().to_string();
+        let runtime_ctx = context.launch.runtime.clone();
+        let instance_id = context.launch.effective_instance_id().to_string();
         Box::pin(async move {
             let (commands, mut rx) = mpsc::channel(16);
             let (tx, events) = mpsc::channel(32);
@@ -380,20 +393,20 @@ fn db_files_contain_bytes(db_path: &Path, needle: &str) -> bool {
 fn verifies_provider_production_capacity_and_driver_constants() {
     assert_eq!(MAX_PROVIDER_INSTANCES, 64);
     assert_eq!(SECRET_REF_PREFIX, "sec_");
-    assert_eq!(BUILTIN_DRIVER_KINDS.len(), 5);
+    assert_eq!(BUILTIN_PROVIDER_KINDS.len(), 5);
     assert_eq!(
-        BUILTIN_DRIVER_KINDS
+        BUILTIN_PROVIDER_KINDS
             .iter()
             .map(|d| d.as_str())
             .collect::<Vec<_>>(),
         vec!["claude", "codex", "antigravity", "opencode", "pi"]
     );
-    for builtin in BUILTIN_DRIVER_KINDS {
+    for builtin in BUILTIN_PROVIDER_KINDS {
         assert!(builtin.is_builtin());
         assert_eq!(builtin.default_instance_id(), Some(builtin.as_str()));
     }
-    assert!(!ProviderDriverKind::Acp.is_builtin());
-    assert_eq!(ProviderDriverKind::Acp.default_instance_id(), None);
+    assert!(!ProviderKind::Acp.is_builtin());
+    assert_eq!(ProviderKind::Acp.default_instance_id(), None);
 
     let defaults = default_builtin_instances();
     assert_eq!(defaults.len(), 5);
@@ -425,13 +438,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     resolver.upsert(
         ProviderInstanceConfig {
             id: "opencode-secure".into(),
-            driver: ProviderDriverKind::OpenCode,
+            provider_kind: ProviderKind::OpenCode,
             display_name: "OpenCode Secure".into(),
             accent_color: Some(ProviderAccentColor::Violet),
             enabled: true,
             builtin_default: false,
             environment: Vec::new(),
-            config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+            config: ProviderConfig::OpenCode(OpenCodeInstanceConfig {
                 binary_path: None,
                 server_url: Some("https://secure.internal:4096".into()),
                 server_password_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
@@ -454,13 +467,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
         resolver.upsert(
             ProviderInstanceConfig {
                 id: id.clone(),
-                driver: ProviderDriverKind::Acp,
+                provider_kind: ProviderKind::Acp,
                 display_name: format!("Local ACP #{idx:02}"),
                 accent_color: Some(ProviderAccentColor::Cyan),
                 enabled: true,
                 builtin_default: false,
                 environment: Vec::new(),
-                config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                config: ProviderConfig::Acp(AcpInstanceConfig {
                     source: AcpSourceKind::Local,
                     command_path: Some("/usr/local/bin/local-acp".into()),
                     command_args: vec!["--acp".into(), format!("--slot={idx}")],
@@ -489,7 +502,10 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
         claude_adapter.clone(),
         agy_adapter.clone(),
     ];
-    let runtime = AgentRuntime::open_with_resolver(&db_path, adapters, resolver.clone()).unwrap();
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(&db_path, adapters)
+        .instance_resolver(resolver.clone())
+        .build()
+        .unwrap();
 
     // 1. Normal: create thread on `opencode-secure`, verify dynamic capabilities and clean turn completion.
     let secure_thread = runtime
@@ -498,7 +514,7 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("opencode"),
+            provider: ProviderLaunchSpec::new("opencode"),
             instance_id: Some("opencode-secure".into()),
             permission_mode: None,
             model_id: None,
@@ -591,7 +607,7 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new("acp"),
+            provider: ProviderLaunchSpec::new("acp"),
             instance_id: Some("acp-local-57".into()),
             permission_mode: None,
             model_id: None,
@@ -662,12 +678,11 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
 
     // Reopen runtime: unfinished turn reconciles cleanly while preserving instance binding & display snapshot.
     let (oc_reopen, _) = ProviderFixtureAdapter::new("opencode");
-    let reopened = AgentRuntime::open_with_resolver(
-        &db_path,
-        [oc_reopen as Arc<dyn ProviderAdapter>],
-        resolver.clone(),
-    )
-    .unwrap();
+    let reopened =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [oc_reopen as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver.clone())
+            .build()
+            .unwrap();
     let reopened_snap = reopened.snapshot(secure_thread.id).await.unwrap();
     assert_eq!(reopened_snap.thread.instance_id, "opencode-secure");
     assert_eq!(
@@ -751,9 +766,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     }
     let before_bytes = fs::read(&future_db).unwrap();
     let (dummy_adapter, _) = ProviderFixtureAdapter::new("claude");
-    let open_err = AgentRuntime::open(&future_db, [dummy_adapter as Arc<dyn ProviderAdapter>])
-        .err()
-        .expect("future SQLite schema version must be rejected");
+    let open_err = pamu_agent_runtime::RuntimeBuilder::new(
+        &future_db,
+        [dummy_adapter as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .err()
+    .expect("future SQLite schema version must be rejected");
     assert!(
         matches!(
             open_err,
@@ -775,13 +794,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     // Confirm Antigravity / Claude instance configs validate cleanly through the shared contract.
     let agy_cfg = ProviderInstanceConfig {
         id: "agy-corp".into(),
-        driver: ProviderDriverKind::Antigravity,
+        provider_kind: ProviderKind::Antigravity,
         display_name: "Antigravity Corp".into(),
         accent_color: Some(ProviderAccentColor::Emerald),
         enabled: true,
         builtin_default: false,
         environment: Vec::new(),
-        config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+        config: ProviderConfig::Antigravity(AntigravityInstanceConfig {
             auth_method: AntigravityAuthMethod::OauthBusiness,
             gcp_project: Some("corp-proj".into()),
             gcp_location: Some("us-central1".into()),
@@ -793,13 +812,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     };
     let claude_cfg = ProviderInstanceConfig {
         id: "claude-personal".into(),
-        driver: ProviderDriverKind::Claude,
+        provider_kind: ProviderKind::Claude,
         display_name: "Claude Personal".into(),
         accent_color: Some(ProviderAccentColor::Amber),
         enabled: true,
         builtin_default: false,
         environment: Vec::new(),
-        config: ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+        config: ProviderConfig::Claude(ClaudeInstanceConfig {
             home_path: Some("/tmp/claude-personal".into()),
             ..ClaudeInstanceConfig::default()
         }),
@@ -807,6 +826,6 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
         last_model_id: None,
         last_reasoning_effort: None,
     };
-    assert_eq!(agy_cfg.driver, ProviderDriverKind::Antigravity);
-    assert_eq!(claude_cfg.driver, ProviderDriverKind::Claude);
+    assert_eq!(agy_cfg.provider_kind, ProviderKind::Antigravity);
+    assert_eq!(claude_cfg.provider_kind, ProviderKind::Claude);
 }

@@ -1,4 +1,4 @@
-//! Manages versioned desktop shell settings persisted in `settings.json` (schema v5).
+//! Manages versioned desktop shell settings persisted in `settings.json` (schema v1).
 //! Loading splits into read-only inspection and commit so startup can gate both stores before mutating disk.
 //! Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
 
@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pamu_agent_runtime::fs_atomic::{rename_with_retry, write_bytes_atomic};
+use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
     CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,
@@ -23,13 +23,12 @@ use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
     diagnostics::{self, UNSUPPORTED_DATA_VERSION_SUMMARY, stage},
     is_valid_terminal_shell, is_valid_worktrees_directory, managed_worktree_roots_union,
-    model::{
-        MAX_PROVIDER_INSTANCES, default_builtin_instances, is_valid_instance_id,
-        validate_provider_instance_config,
-    },
     normalize_and_validate_worktrees_directory, normalize_identity_key,
 };
-use pamu_provider_api::validate_external_mcp_config;
+use pamu_provider_api::{
+    MAX_PROVIDER_INSTANCES, default_builtin_instances, is_valid_instance_id,
+    validate_external_mcp_config, validate_provider_instance_config,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -44,7 +43,6 @@ pub(super) const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 /// All variants expose controlled summaries without dynamic filesystem payloads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SettingsError {
-    ObsoleteVersion,
     UnsupportedVersion,
     InstanceLimitReached,
     ExternalMcpLimitReached,
@@ -57,7 +55,7 @@ impl SettingsError {
     /// Maps this settings failure exhaustively to its stable `CommandFailureCode`.
     pub const fn code(&self) -> pamu_agent_runtime::CommandFailureCode {
         match self {
-            Self::ObsoleteVersion | Self::UnsupportedVersion => {
+            Self::UnsupportedVersion => {
                 pamu_agent_runtime::CommandFailureCode::UnsupportedDataVersion
             }
             Self::InstanceLimitReached => {
@@ -77,7 +75,6 @@ impl SettingsError {
     /// Returns a controlled summary suitable for diagnostics and native startup prompts.
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::ObsoleteVersion => "Pamu 设置版本已停用，请先重置设置文件后重试",
             Self::UnsupportedVersion => UNSUPPORTED_DATA_VERSION_SUMMARY,
             Self::InstanceLimitReached => "Provider 实例数量已达上限（最多 64 个）",
             Self::ExternalMcpLimitReached => "用户级外部 MCP 数量已达上限（最多 64 个）",
@@ -107,7 +104,6 @@ enum ReadOutcome {
 /// Produced without side effects so callers can gate startup before mutating disk.
 enum ParsedSettings {
     Ready(Box<DesktopSettings>),
-    ObsoleteVersion,
     UnsupportedVersion,
     Corrupt,
 }
@@ -117,6 +113,22 @@ enum ParsedSettings {
 enum PendingAction {
     Ready(Box<DesktopSettings>),
     QuarantineCorrupt,
+}
+
+/// Deferred corrupt-file quarantine token produced by `PendingSettings::into_uncommitted_store`.
+/// Dropping without calling `commit` leaves any corrupt `settings.json` untouched on disk.
+pub struct PendingSettingsCommit {
+    quarantine_path: Option<PathBuf>,
+}
+
+impl PendingSettingsCommit {
+    /// Quarantines a corrupt `settings.json` on disk once all startup version gates have passed.
+    pub fn commit(self) -> Result<(), SettingsError> {
+        if let Some(path) = self.quarantine_path {
+            quarantine_corrupt(&path)?;
+        }
+        Ok(())
+    }
 }
 
 /// Holds a read-only inspection result for `settings.json` awaiting startup commit.
@@ -134,20 +146,21 @@ impl PendingSettings {
         Ok(Self { path, action })
     }
 
-    /// Commits pending corrupt-file quarantine and opens the live settings store.
-    pub fn commit(self) -> Result<SettingsStore, SettingsError> {
-        let settings = match self.action {
-            PendingAction::Ready(settings) => *settings,
+    /// Splits the inspected settings into an immediately usable in-memory `SettingsStore` and a
+    /// deferred disk quarantine commit so startup can assemble services without `OnceLock` cycles.
+    pub fn into_uncommitted_store(self) -> (SettingsStore, PendingSettingsCommit) {
+        let (settings, quarantine_path) = match self.action {
+            PendingAction::Ready(settings) => (*settings, None),
             PendingAction::QuarantineCorrupt => {
-                quarantine_corrupt(&self.path)?;
-                DesktopSettings::default()
+                (DesktopSettings::default(), Some(self.path.clone()))
             }
         };
-        Ok(SettingsStore {
+        let store = SettingsStore {
             path: self.path,
             current: Mutex::new(settings),
             mutation_lock: Mutex::new(()),
-        })
+        };
+        (store, PendingSettingsCommit { quarantine_path })
     }
 }
 
@@ -208,6 +221,12 @@ impl SettingsStore {
         self.current.lock().expect("lock poisoned").clone()
     }
 
+    /// Projects a slice of the current settings under the in-memory lock without cloning all fields.
+    pub fn with_current<R>(&self, project: impl FnOnce(&DesktopSettings) -> R) -> R {
+        let guard = self.current.lock().expect("lock poisoned");
+        project(&guard)
+    }
+
     /// Validates an update, persists it atomically, and commits it to memory only on success.
     pub fn update(
         &self,
@@ -251,7 +270,6 @@ fn inspect_path(path: &Path) -> Result<PendingAction, SettingsError> {
     };
     match parse_current_settings(value) {
         ParsedSettings::Ready(settings) => Ok(PendingAction::Ready(settings)),
-        ParsedSettings::ObsoleteVersion => Err(SettingsError::ObsoleteVersion),
         ParsedSettings::UnsupportedVersion => Err(SettingsError::UnsupportedVersion),
         ParsedSettings::Corrupt => Ok(PendingAction::QuarantineCorrupt),
     }
@@ -298,10 +316,6 @@ fn parse_current_settings(value: Value) -> ParsedSettings {
     }
     if version > u64::from(CURRENT_SETTINGS_VERSION) {
         return ParsedSettings::UnsupportedVersion;
-    }
-
-    if version < u64::from(CURRENT_SETTINGS_VERSION) {
-        return ParsedSettings::ObsoleteVersion;
     }
 
     let Ok(mut settings) = serde_json::from_value::<DesktopSettings>(value) else {

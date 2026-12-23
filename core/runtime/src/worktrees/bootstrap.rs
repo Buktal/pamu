@@ -8,12 +8,12 @@ use std::{
 };
 
 use ignore::{WalkBuilder, overrides::OverrideBuilder};
+use pamu_platform::{
+    fs_atomic::has_symlink_or_reparse_ancestor, paths::is_symlink_or_reparse_point,
+};
 use serde::Deserialize;
 
-use crate::{
-    support::fs_atomic::{has_symlink_or_reparse_ancestor, is_symlink_or_reparse_point},
-    workspace_files::validate::is_git_metadata_name,
-};
+use crate::workspace_files::validate::is_git_metadata_name;
 
 /// Maximum `.worktreeinclude` file size read from the source repository root (64 KiB).
 const MAX_WORKTREE_INCLUDE_SPEC_BYTES: u64 = 64 * 1024;

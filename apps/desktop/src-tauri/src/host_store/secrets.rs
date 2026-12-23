@@ -1,17 +1,21 @@
 //! Envelope-encrypted single-file secret vault at `<data_dir>/secrets.enc` (ADR 0003).
 //!
-//! Stores a single 32-byte master key inside the OS credential store (`keyring`) and
-//! encrypts all instance/MCP secrets atomically with `XChaCha20Poly1305` (192-bit random nonce).
-//! Fails closed whenever the OS keyring is unavailable or the master key is missing for an
-//! existing vault file.
+//! Stores a single 32-byte master key inside the OS credential store (`keyring`), caches it
+//! in memory inside a `Zeroizing` buffer (cleared on `reset_vault`), and applies multi-slot
+//! mutations in a single atomic batch transaction (`SecretBatchPatch`) using `XChaCha20Poly1305`
+//! (192-bit random nonce) and `fs_atomic::write_bytes_atomic`. Fails closed whenever the OS
+//! keyring is unavailable or the master key is missing for an existing vault file.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use chacha20poly1305::{
@@ -21,9 +25,9 @@ use chacha20poly1305::{
 use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::{self, stage},
-    fs_atomic::rename_with_retry,
-    model::{SECRET_REF_PREFIX, is_valid_secret_ref},
 };
+use pamu_platform::fs_atomic::write_bytes_atomic;
+use pamu_provider_api::{SECRET_REF_PREFIX, is_valid_secret_ref};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -52,7 +56,6 @@ const KEYRING_SERVICE: &str = crate::APP_IDENTIFIER;
 /// OS keyring account label for the 32-byte v1 vault master key.
 const KEYRING_USER: &str = "master-key-v1";
 
-/// Serialized plaintext vault payload encrypted inside `secrets.enc`.
 /// Appends a non-empty unique secret value to `values` using zeroizing deduplication tracking.
 pub(crate) fn push_unique_secret(
     seen: &mut Vec<Zeroizing<String>>,
@@ -65,6 +68,7 @@ pub(crate) fn push_unique_secret(
     }
 }
 
+/// Serialized plaintext vault payload encrypted inside `secrets.enc`.
 #[derive(Default, Deserialize, Serialize)]
 struct SecretVaultPayload {
     v: u32,
@@ -132,6 +136,64 @@ impl fmt::Display for SecretStoreError {
 }
 
 impl std::error::Error for SecretStoreError {}
+
+/// Zeroizing 32-byte vault master key cached in memory.
+type MasterKey = Zeroizing<[u8; 32]>;
+
+/// Decrypted vault payload paired with the active cached master key.
+type LoadedVault = (MasterKey, SecretVaultPayload);
+
+/// Staged batch of puts, in-vault clones, and deletes applied in one atomic vault transaction.
+#[derive(Default)]
+pub struct SecretBatchPatch {
+    pub(super) puts: Vec<(String, Zeroizing<String>)>,
+    clones: Vec<(String, String)>,
+    deletes: Vec<String>,
+}
+
+impl SecretBatchPatch {
+    /// Allocates a fresh unique `sec_*` reference and stages `value` for atomic vault insertion.
+    pub fn stage_put(&mut self, value: &str) -> Result<String, SecretStoreError> {
+        if value.len() > MAX_SECRET_VALUE_BYTES {
+            return Err(SecretStoreError::ValueTooLarge);
+        }
+        let secret_ref = format!("{SECRET_REF_PREFIX}{}", Uuid::new_v4().simple());
+        self.puts
+            .push((secret_ref.clone(), Zeroizing::new(value.to_string())));
+        Ok(secret_ref)
+    }
+
+    /// Allocates a fresh `sec_*` reference and stages an in-memory copy from `source_ref`.
+    pub fn stage_clone(&mut self, source_ref: &str) -> Result<String, SecretStoreError> {
+        if !is_valid_secret_ref(source_ref) {
+            return Err(SecretStoreError::InvalidRef);
+        }
+        let dest_ref = format!("{SECRET_REF_PREFIX}{}", Uuid::new_v4().simple());
+        self.clones.push((source_ref.to_string(), dest_ref.clone()));
+        Ok(dest_ref)
+    }
+
+    /// Stages a validated `sec_*` reference for removal inside the batch transaction.
+    pub fn stage_delete(&mut self, secret_ref: String) -> Result<(), SecretStoreError> {
+        if !is_valid_secret_ref(&secret_ref) {
+            return Err(SecretStoreError::InvalidRef);
+        }
+        self.deletes.push(secret_ref);
+        Ok(())
+    }
+
+    /// Returns `true` when no puts, clones, or deletes are staged.
+    pub fn is_empty(&self) -> bool {
+        self.puts.is_empty() && self.clones.is_empty() && self.deletes.is_empty()
+    }
+}
+
+/// Outcome returned by [`InstanceSecretStore::apply_batch`] for rollback and missing-clone cleanup.
+#[derive(Debug, Default)]
+pub struct SecretBatchCommit {
+    pub minted_refs: Vec<String>,
+    pub missing_clone_dests: HashSet<String>,
+}
 
 /// Abstraction over OS credential storage for loading and storing the 32-byte master key.
 pub trait MasterKeyProvider: Send + Sync {
@@ -224,11 +286,18 @@ impl MasterKeyProvider for OsKeyringMasterKeyProvider {
     }
 }
 
+/// Serialized vault state holding the cached in-memory master key (zeroized on drop or reset).
+#[derive(Default)]
+struct VaultState {
+    cached_key: Option<Zeroizing<[u8; 32]>>,
+}
+
 /// Envelope-encrypted vault storing sensitive provider and external MCP credentials in `<data_dir>/secrets.enc`.
 pub struct InstanceSecretStore {
     vault_path: PathBuf,
     key_provider: Arc<dyn MasterKeyProvider>,
-    lock: Mutex<()>,
+    state: Mutex<VaultState>,
+    pub(super) vault_writes: AtomicU64,
 }
 
 impl fmt::Debug for InstanceSecretStore {
@@ -250,46 +319,75 @@ impl InstanceSecretStore {
         Self {
             vault_path: data_dir.join(SECRETS_FILE_NAME),
             key_provider,
-            lock: Mutex::new(()),
+            state: Mutex::new(VaultState::default()),
+            vault_writes: AtomicU64::new(0),
         }
     }
 
-    /// Allocates a fresh unique `sec_*` reference and writes `value` into `secrets.enc`.
-    pub fn put_new(&self, value: &str) -> Result<String, SecretStoreError> {
-        let secret_ref = format!("{SECRET_REF_PREFIX}{}", Uuid::new_v4().simple());
-        self.put_ref(&secret_ref, value)?;
-        Ok(secret_ref)
+    /// Executes a staged batch of puts, clones, and deletes in one lock, one decrypt, and one atomic write.
+    pub fn apply_batch(
+        &self,
+        patch: SecretBatchPatch,
+    ) -> Result<SecretBatchCommit, SecretStoreError> {
+        if patch.is_empty() {
+            return Ok(SecretBatchCommit::default());
+        }
+        let mut state = self.state.lock().expect("secret store lock poisoned");
+        let writes_new_entries = !patch.puts.is_empty() || !patch.clones.is_empty();
+        if !writes_new_entries {
+            if !self.vault_path.is_file() {
+                return Ok(SecretBatchCommit::default());
+            }
+            let (key, mut vault) = self
+                .read_existing_vault_locked(&mut state)?
+                .ok_or(SecretStoreError::Io)?;
+            let mut removed = false;
+            for secret_ref in &patch.deletes {
+                if vault.secrets.remove(secret_ref).is_some() {
+                    removed = true;
+                }
+            }
+            if removed {
+                self.write_vault(&key, &vault)?;
+            }
+            return Ok(SecretBatchCommit::default());
+        }
+
+        let (key, mut vault) = self.load_or_init_for_write_locked(&mut state)?;
+        let mut commit = SecretBatchCommit::default();
+        let mut dirty = false;
+
+        for (source_ref, dest_ref) in patch.clones {
+            if let Some(existing_value) = vault.secrets.get(&source_ref).cloned() {
+                vault.secrets.insert(dest_ref.clone(), existing_value);
+                commit.minted_refs.push(dest_ref);
+                dirty = true;
+            } else {
+                commit.missing_clone_dests.insert(dest_ref);
+            }
+        }
+        for (secret_ref, value) in patch.puts {
+            vault.secrets.insert(secret_ref.clone(), (*value).clone());
+            commit.minted_refs.push(secret_ref);
+            dirty = true;
+        }
+        for secret_ref in &patch.deletes {
+            if vault.secrets.remove(secret_ref).is_some() {
+                dirty = true;
+            }
+        }
+        if dirty {
+            self.write_vault(&key, &vault)?;
+        }
+        Ok(commit)
     }
 
-    /// Encrypts and persists `value` for an existing validated `secret_ref` atomically.
-    pub fn put_ref(&self, secret_ref: &str, value: &str) -> Result<(), SecretStoreError> {
-        if !is_valid_secret_ref(secret_ref) {
-            return Err(SecretStoreError::InvalidRef);
-        }
-        if value.len() > MAX_SECRET_VALUE_BYTES {
-            return Err(SecretStoreError::ValueTooLarge);
-        }
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
-        let (key, mut vault) = self.load_or_init_for_write()?;
-        vault
-            .secrets
-            .insert(secret_ref.to_string(), value.to_string());
-        self.write_vault(&key, &vault)
+    /// Rolls back all `sec_*` entries newly minted by a prior `apply_batch` in one atomic batch.
+    pub fn rollback_minted(&self, commit: &SecretBatchCommit) -> Result<(), SecretStoreError> {
+        self.delete_many(&commit.minted_refs)
     }
 
-    /// Decrypts and returns the secret for `secret_ref`, or `Ok(None)` when absent.
-    pub fn get(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
-        if !is_valid_secret_ref(secret_ref) {
-            return Err(SecretStoreError::InvalidRef);
-        }
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
-        let Some(vault) = self.read_existing_vault()? else {
-            return Ok(None);
-        };
-        Ok(vault.secrets.get(secret_ref).cloned())
-    }
-
-    /// Decrypts and returns all found secrets for `refs` using a single keyring read and vault decrypt.
+    /// Decrypts and returns all found secrets for `refs` using the cached master key and one decrypt.
     pub fn get_many(
         &self,
         refs: &[String],
@@ -302,8 +400,8 @@ impl InstanceSecretStore {
         if refs.is_empty() {
             return Ok(HashMap::new());
         }
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
-        let Some(vault) = self.read_existing_vault()? else {
+        let mut state = self.state.lock().expect("secret store lock poisoned");
+        let Some((_, vault)) = self.read_existing_vault_locked(&mut state)? else {
             return Ok(HashMap::new());
         };
         let mut out = HashMap::with_capacity(refs.len());
@@ -315,36 +413,22 @@ impl InstanceSecretStore {
         Ok(out)
     }
 
-    /// Deletes every secret referenced by `refs`, continuing on absent entries.
+    /// Deletes every secret referenced by `refs` in one atomic batch, ignoring absent entries.
     pub fn delete_many(&self, refs: &[String]) -> Result<(), SecretStoreError> {
+        let mut batch = SecretBatchPatch::default();
         for secret_ref in refs {
-            if !is_valid_secret_ref(secret_ref) {
-                return Err(SecretStoreError::InvalidRef);
-            }
+            batch.stage_delete(secret_ref.clone())?;
         }
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
-        if refs.is_empty() || !self.vault_path.is_file() {
-            return Ok(());
-        }
-        let key = self.require_existing_master_key()?;
-        let mut vault = self.decrypt_vault(&key)?;
-        let mut removed = false;
-        for secret_ref in refs {
-            if vault.secrets.remove(secret_ref).is_some() {
-                removed = true;
-            }
-        }
-        if removed {
-            self.write_vault(&key, &vault)?;
-        }
+        self.apply_batch(batch)?;
         Ok(())
     }
 
-    /// Removes `<data_dir>/secrets.enc` (if present) and clears any stale OS keyring master key
-    /// so the user can recover from a lost master key or corrupted vault without deleting history.
+    /// Removes `<data_dir>/secrets.enc` (if present), clears the in-memory cached master key, and
+    /// best-effort clears any stale OS keyring entry so the user can recover without deleting history.
     /// Returns `true` if `secrets.enc` existed and was removed.
     pub fn reset_vault(&self) -> Result<bool, SecretStoreError> {
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        let mut state = self.state.lock().expect("secret store lock poisoned");
+        state.cached_key = None;
         let removed = match fs::remove_file(&self.vault_path) {
             Ok(()) => true,
             Err(err) if err.kind() == io::ErrorKind::NotFound => false,
@@ -359,38 +443,46 @@ impl InstanceSecretStore {
         Ok(removed)
     }
 
-    /// Transiently collects all non-empty stored secret values exclusively for diagnostic scrubbing.
-    pub fn collect_all_secret_values(&self) -> Vec<String> {
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
-        let Ok(Some(mut vault)) = self.read_existing_vault() else {
-            return Vec::new();
+    /// Transiently collects all non-empty stored secret values for diagnostic scrubbing, failing
+    /// closed whenever `secrets.enc` exists on disk but cannot be decrypted.
+    pub fn try_collect_all_secret_values(&self) -> Result<Vec<String>, SecretStoreError> {
+        let mut state = self.state.lock().expect("secret store lock poisoned");
+        let Some((_, mut vault)) = self.read_existing_vault_locked(&mut state)? else {
+            return Ok(Vec::new());
         };
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
         let mut values = Vec::new();
         for value in std::mem::take(&mut vault.secrets).into_values() {
             push_unique_secret(&mut seen, &mut values, Zeroizing::new(value));
         }
-        values
+        Ok(values)
     }
 
-    /// Loads an existing vault (failing closed if the master key is missing) or creates a new master key.
-    fn load_or_init_for_write(
+    /// Loads an existing vault (failing closed if the master key is missing) or creates and caches a new key.
+    fn load_or_init_for_write_locked(
         &self,
+        state: &mut VaultState,
     ) -> Result<(Zeroizing<[u8; 32]>, SecretVaultPayload), SecretStoreError> {
         if self.vault_path.exists() {
-            let key = self.require_existing_master_key()?;
-            let vault = self.decrypt_vault(&key)?;
+            let key = self.require_existing_master_key_locked(state)?;
+            let vault = self.decrypt_vault_with_cache_guard(state, &key)?;
             return Ok((key, vault));
         }
-        let key = match self.key_provider.load_key()? {
-            Some(existing) => Zeroizing::new(existing),
-            None => {
-                let generated = XChaCha20Poly1305::generate_key(&mut OsRng);
-                let mut raw = Zeroizing::new([0u8; 32]);
-                raw.copy_from_slice(generated.as_slice());
-                self.key_provider.store_key(&raw)?;
-                raw
-            }
+        let key = if let Some(cached) = &state.cached_key {
+            cached.clone()
+        } else {
+            let loaded = match self.key_provider.load_key()? {
+                Some(existing) => Zeroizing::new(existing),
+                None => {
+                    let generated = XChaCha20Poly1305::generate_key(&mut OsRng);
+                    let mut raw = Zeroizing::new([0u8; 32]);
+                    raw.copy_from_slice(generated.as_slice());
+                    self.key_provider.store_key(&raw)?;
+                    raw
+                }
+            };
+            state.cached_key = Some(loaded.clone());
+            loaded
         };
         Ok((
             key,
@@ -402,21 +494,47 @@ impl InstanceSecretStore {
     }
 
     /// Reads and decrypts `secrets.enc` when present on disk, returning `Ok(None)` if absent.
-    fn read_existing_vault(&self) -> Result<Option<SecretVaultPayload>, SecretStoreError> {
+    fn read_existing_vault_locked(
+        &self,
+        state: &mut VaultState,
+    ) -> Result<Option<LoadedVault>, SecretStoreError> {
         if !self.vault_path.exists() {
             return Ok(None);
         }
-        let key = self.require_existing_master_key()?;
-        let vault = self.decrypt_vault(&key)?;
-        Ok(Some(vault))
+        let key = self.require_existing_master_key_locked(state)?;
+        let vault = self.decrypt_vault_with_cache_guard(state, &key)?;
+        Ok(Some((key, vault)))
     }
 
-    /// Loads the master key for an existing `secrets.enc`, failing closed when absent.
-    fn require_existing_master_key(&self) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
+    /// Returns the cached master key or loads it once from `MasterKeyProvider`, failing closed when absent.
+    fn require_existing_master_key_locked(
+        &self,
+        state: &mut VaultState,
+    ) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
+        if let Some(cached) = &state.cached_key {
+            return Ok(cached.clone());
+        }
         match self.key_provider.load_key()? {
-            Some(key) => Ok(Zeroizing::new(key)),
+            Some(key) => {
+                let zeroized = Zeroizing::new(key);
+                state.cached_key = Some(zeroized.clone());
+                Ok(zeroized)
+            }
             None => Err(SecretStoreError::MissingMasterKey),
         }
+    }
+
+    /// Decrypts `secrets.enc`, evicting the cached key on authentication failure so stale keys never stick.
+    fn decrypt_vault_with_cache_guard(
+        &self,
+        state: &mut VaultState,
+        key: &[u8; 32],
+    ) -> Result<SecretVaultPayload, SecretStoreError> {
+        let result = self.decrypt_vault(key);
+        if matches!(result, Err(SecretStoreError::DecryptionFailed)) {
+            state.cached_key = None;
+        }
+        result
     }
 
     /// Reads and AEAD-decrypts `<data_dir>/secrets.enc` under strict header and size validation.
@@ -455,19 +573,12 @@ impl InstanceSecretStore {
         Ok(payload)
     }
 
-    /// Encrypts `vault` with a fresh 192-bit random nonce and atomically writes `secrets.enc`.
+    /// Encrypts `vault` with a fresh 192-bit random nonce and atomically replaces `secrets.enc`.
     fn write_vault(
         &self,
         key: &[u8; 32],
         vault: &SecretVaultPayload,
     ) -> Result<(), SecretStoreError> {
-        let parent = self
-            .vault_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .ok_or(SecretStoreError::Io)?;
-        fs::create_dir_all(parent).map_err(|_| SecretStoreError::Io)?;
-
         let payload = Zeroizing::new(serde_json::to_vec(vault).map_err(|_| SecretStoreError::Io)?);
         let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
         let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
@@ -489,22 +600,17 @@ impl InstanceSecretStore {
             return Err(SecretStoreError::ValueTooLarge);
         }
 
-        let mut tmp = tempfile::Builder::new()
-            .prefix(&format!(".{SECRETS_FILE_NAME}."))
-            .suffix(".tmp")
-            .tempfile_in(parent)
-            .map_err(|_| SecretStoreError::Io)?;
-        harden_file_permissions(tmp.path())?;
-        tmp.write_all(&frame).map_err(|_| SecretStoreError::Io)?;
-        tmp.as_file().sync_all().map_err(|_| SecretStoreError::Io)?;
-        let temp_path = tmp.into_temp_path();
-        if let Err(err) = rename_with_retry(&temp_path, &self.vault_path) {
-            return Err(match err.kind() {
-                io::ErrorKind::PermissionDenied => SecretStoreError::PermissionDenied,
-                _ => SecretStoreError::Io,
-            });
-        }
-        let _ = temp_path.keep();
+        write_bytes_atomic(&self.vault_path, &frame).map_err(|err| match err.kind() {
+            io::ErrorKind::PermissionDenied => SecretStoreError::PermissionDenied,
+            _ => SecretStoreError::Io,
+        })?;
+        let write_seq = self.vault_writes.fetch_add(1, Ordering::AcqRel) + 1;
+        log::debug!(
+            target: diagnostics::LOG_TARGET,
+            stage = stage::STORAGE,
+            vault_writes = write_seq;
+            "updated encrypted secret vault"
+        );
         Ok(())
     }
 }
@@ -560,19 +666,4 @@ pub(crate) fn decode_hex_key(raw: &str) -> Result<Zeroizing<[u8; 32]>, SecretSto
     hex::decode_to_slice(raw.as_bytes(), key.as_mut())
         .map_err(|_| SecretStoreError::DecryptionFailed)?;
     Ok(key)
-}
-
-/// Applies strict `0600` permissions on Unix (`secrets.enc` relies on AEAD encryption on all platforms).
-fn harden_file_permissions(path: &Path) -> Result<(), SecretStoreError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .map_err(|_| SecretStoreError::PermissionDenied)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
 }

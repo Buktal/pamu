@@ -2,10 +2,7 @@
 
 #![allow(clippy::too_many_lines)]
 
-use std::{
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::{path::Path, sync::Arc};
 
 use super::{
     external_mcp::DesktopExternalMcpResolver,
@@ -16,19 +13,19 @@ use super::{
 impl SettingsStore {
     /// Inspects and commits `settings.json` in one step for crate-internal unit tests.
     pub(crate) fn load(data_directory: &Path) -> Result<Self, SettingsError> {
-        PendingSettings::inspect(data_directory)?.commit()
+        let (store, commit) = PendingSettings::inspect(data_directory)?.into_uncommitted_store();
+        commit.commit()?;
+        Ok(store)
     }
 }
 
 impl DesktopExternalMcpResolver {
-    /// Creates an immediately ready resolver backed by a populated `OnceLock` for unit tests.
+    /// Creates a ready resolver backed directly by `settings` and `secrets` for unit tests.
     pub(crate) fn new_ready(
         settings: Arc<SettingsStore>,
         secrets: Arc<InstanceSecretStore>,
     ) -> Self {
-        let slot = Arc::new(OnceLock::new());
-        let _ = slot.set(settings);
-        Self::new_deferred(slot, secrets)
+        Self::new(settings, secrets)
     }
 }
 
@@ -109,20 +106,11 @@ mod data_reset_tests {
     }
 
     // Creates an actual OS directory link for the no-follow ownership acceptance case.
-    #[allow(clippy::disallowed_methods)]
     fn create_directory_link(target: &std::path::Path, link: &std::path::Path) {
         #[cfg(windows)]
         {
-            let result = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(link)
-                .arg(target)
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "junction creation failed: {result:?}"
-            );
+            pamu_platform::process::create_windows_junction(link, target)
+                .expect("junction creation failed");
         }
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link).unwrap();
@@ -155,12 +143,10 @@ mod data_reset_tests {
 mod settings_tests {
     use std::fs;
 
-    use pamu_agent_runtime::{
-        host_contracts::{OutboundProxyMode, OutboundProxySettings},
-        model::{
-            AcpInstanceConfig, AcpSourceKind, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES,
-            ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
-        },
+    use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
+    use pamu_provider_api::{
+        AcpInstanceConfig, AcpSourceKind, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES,
+        ProviderAccentColor, ProviderConfig, ProviderInstanceConfig, ProviderKind,
     };
 
     use super::super::settings::*;
@@ -199,13 +185,13 @@ mod settings_tests {
                     "claude-work".into(),
                     ProviderInstanceConfig {
                         id: "claude-work".into(),
-                        driver: ProviderDriverKind::Claude,
+                        provider_kind: ProviderKind::Claude,
                         display_name: "Claude Work".into(),
                         accent_color: Some(ProviderAccentColor::Cyan),
                         enabled: true,
                         builtin_default: false,
                         environment: Vec::new(),
-                        config: ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                        config: ProviderConfig::Claude(ClaudeInstanceConfig {
                             binary_path: Some(r"C:\Tools\claude.exe".into()),
                             home_path: Some(r"C:\Users\dev\.claude-work".into()),
                             custom_models: vec!["claude-opus-4-6".into()],
@@ -219,13 +205,13 @@ mod settings_tests {
                     "acp-custom".into(),
                     ProviderInstanceConfig {
                         id: "acp-custom".into(),
-                        driver: ProviderDriverKind::Acp,
+                        provider_kind: ProviderKind::Acp,
                         display_name: "Custom Local ACP".into(),
                         accent_color: Some(ProviderAccentColor::Slate),
                         enabled: true,
                         builtin_default: false,
                         environment: Vec::new(),
-                        config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                        config: ProviderConfig::Acp(AcpInstanceConfig {
                             source: AcpSourceKind::Local,
                             agent_id: None,
                             command_path: Some("my-acp".into()),
@@ -269,13 +255,13 @@ mod settings_tests {
                         id.clone(),
                         ProviderInstanceConfig {
                             id,
-                            driver: ProviderDriverKind::Acp,
+                            provider_kind: ProviderKind::Acp,
                             display_name: format!("ACP {index}"),
                             accent_color: Some(ProviderAccentColor::Blue),
                             enabled: true,
                             builtin_default: false,
                             environment: Vec::new(),
-                            config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                            config: ProviderConfig::Acp(AcpInstanceConfig {
                                 source: AcpSourceKind::Local,
                                 command_path: Some("/usr/local/bin/my-acp".into()),
                                 ..AcpInstanceConfig::default()
@@ -297,13 +283,13 @@ mod settings_tests {
                     "acp-overflow-65".into(),
                     ProviderInstanceConfig {
                         id: "acp-overflow-65".into(),
-                        driver: ProviderDriverKind::Acp,
+                        provider_kind: ProviderKind::Acp,
                         display_name: "Overflow 65".into(),
                         accent_color: None,
                         enabled: true,
                         builtin_default: false,
                         environment: Vec::new(),
-                        config: ProviderDriverConfig::Acp(AcpInstanceConfig::default()),
+                        config: ProviderConfig::Acp(AcpInstanceConfig::default()),
                         last_permission_mode: None,
                         last_model_id: None,
                         last_reasoning_effort: None,
@@ -339,10 +325,10 @@ mod settings_tests {
         }
     }
 
-    /// Rejects every retired settings version without rewriting or quarantining the original file.
+    /// Rejects every higher settings version (including retired pre-1.0 v5 files) without modifying originals.
     #[test]
-    fn rejects_retired_settings_versions_without_modifying_originals() {
-        for version in 1..CURRENT_SETTINGS_VERSION {
+    fn rejects_higher_settings_versions_without_modifying_originals() {
+        for version in [2u32, 5, 99] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(SETTINGS_FILE_NAME);
             let settings = DesktopSettings {
@@ -353,9 +339,10 @@ mod settings_tests {
             fs::write(&path, &original).unwrap();
 
             let error = match SettingsStore::load(dir.path()) {
-                Ok(_) => panic!("retired settings version {version} must be rejected"),
+                Ok(_) => panic!("unsupported settings version {version} must be rejected"),
                 Err(error) => error,
             };
+            assert_eq!(error, SettingsError::UnsupportedVersion);
             assert_eq!(
                 error.code(),
                 pamu_agent_runtime::CommandFailureCode::UnsupportedDataVersion
@@ -422,13 +409,19 @@ mod settings_tests {
         assert!(path.exists());
     }
 
-    /// Quarantines current settings missing required fields while preserving the original bytes.
+    /// Quarantines current v1 settings missing required non-nullable fields while preserving original bytes.
     #[test]
     fn quarantines_current_settings_with_missing_required_fields() {
         for field in [
             "autoCheckUpdates",
             "previousWorktreesDirectories",
             "externalMcpServers",
+            "closeToTray",
+            "uiZoomPercent",
+            "uiFontSize",
+            "codeFontSize",
+            "outboundProxy",
+            "disabledUserSkills",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(SETTINGS_FILE_NAME);
@@ -608,13 +601,13 @@ mod settings_tests {
                         id.clone(),
                         ProviderInstanceConfig {
                             id,
-                            driver: ProviderDriverKind::Acp,
+                            provider_kind: ProviderKind::Acp,
                             display_name: format!("ACP {index}"),
                             accent_color: None,
                             enabled: true,
                             builtin_default: false,
                             environment: Vec::new(),
-                            config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                            config: ProviderConfig::Acp(AcpInstanceConfig {
                                 source: AcpSourceKind::Local,
                                 command_path: Some("/usr/local/bin/acp".into()),
                                 command_args: vec![arg.clone()],
@@ -743,7 +736,7 @@ mod secrets_tests {
         sync::{Arc, Mutex},
     };
 
-    use pamu_agent_runtime::model::is_valid_secret_ref;
+    use pamu_provider_api::is_valid_secret_ref;
 
     use super::super::secrets::*;
 
@@ -768,6 +761,95 @@ mod secrets_tests {
                 .unavailable
                 .lock()
                 .expect("test unavailable lock poisoned") = unavailable;
+        }
+    }
+
+    /// Test-only counting wrapper over `InMemoryMasterKeyProvider` recording keyring calls.
+    pub(crate) struct CountingMasterKeyProvider {
+        inner: Arc<InMemoryMasterKeyProvider>,
+        loads: std::sync::atomic::AtomicUsize,
+        stores: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CountingMasterKeyProvider {
+        pub(crate) fn wrapping(inner: Arc<InMemoryMasterKeyProvider>) -> Arc<Self> {
+            Arc::new(Self {
+                inner,
+                loads: std::sync::atomic::AtomicUsize::new(0),
+                stores: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+
+        pub(crate) fn load_count(&self) -> usize {
+            self.loads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        pub(crate) fn store_count(&self) -> usize {
+            self.stores.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl MasterKeyProvider for CountingMasterKeyProvider {
+        fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+            self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.load_key()
+        }
+
+        fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
+            self.stores
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.store_key(key)
+        }
+
+        fn delete_key(&self) -> Result<(), SecretStoreError> {
+            self.inner.delete_key()
+        }
+    }
+
+    impl InstanceSecretStore {
+        /// Returns the exact number of atomic `secrets.enc` disk writes executed by this handle.
+        pub(crate) fn vault_write_count(&self) -> u64 {
+            self.vault_writes.load(std::sync::atomic::Ordering::Acquire)
+        }
+
+        /// Test convenience wrapper allocating a fresh `sec_*` ref via `apply_batch`.
+        pub(crate) fn put_new(&self, value: &str) -> Result<String, SecretStoreError> {
+            let mut batch = SecretBatchPatch::default();
+            let secret_ref = batch.stage_put(value)?;
+            self.apply_batch(batch)?;
+            Ok(secret_ref)
+        }
+
+        /// Test convenience wrapper overwriting a validated `sec_*` ref via `apply_batch`.
+        pub(crate) fn put_ref(
+            &self,
+            secret_ref: &str,
+            value: &str,
+        ) -> Result<(), SecretStoreError> {
+            if !is_valid_secret_ref(secret_ref) {
+                return Err(SecretStoreError::InvalidRef);
+            }
+            if value.len() > MAX_SECRET_VALUE_BYTES {
+                return Err(SecretStoreError::ValueTooLarge);
+            }
+            let mut batch = SecretBatchPatch::default();
+            batch.puts.push((
+                secret_ref.to_string(),
+                zeroize::Zeroizing::new(value.to_string()),
+            ));
+            self.apply_batch(batch)?;
+            Ok(())
+        }
+
+        /// Test convenience wrapper decrypting a single `sec_*` ref via `get_many`.
+        pub(crate) fn get(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
+            let map = self.get_many(&[secret_ref.to_string()])?;
+            Ok(map.get(secret_ref).map(|v| (**v).clone()))
+        }
+
+        /// Test convenience wrapper collecting decrypted secrets when the vault is readable.
+        pub(crate) fn collect_all_secret_values(&self) -> Vec<String> {
+            self.try_collect_all_secret_values().unwrap_or_default()
         }
     }
 
@@ -967,12 +1049,14 @@ mod secrets_tests {
         let original_bytes = fs::read(&vault_path).unwrap();
 
         keyring.clear_key();
+        // A reopened cold store (process restart) must fail closed when the master key is absent.
+        let reopened = InstanceSecretStore::with_key_provider(dir.path(), keyring.clone());
         assert_eq!(
-            store.get(&secret_ref),
+            reopened.get(&secret_ref),
             Err(SecretStoreError::MissingMasterKey)
         );
         assert_eq!(
-            store.put_ref(&secret_ref, "overwrite-attempt"),
+            reopened.put_ref(&secret_ref, "overwrite-attempt"),
             Err(SecretStoreError::MissingMasterKey)
         );
         assert_eq!(fs::read(&vault_path).unwrap(), original_bytes);
@@ -982,20 +1066,22 @@ mod secrets_tests {
         // `CredentialVaultUnreadable` so the frontend renders vault-reset recovery guidance.
         let mcp_err = crate::host_store::external_mcp::create_user_external_mcp_server(
             &settings,
-            &store,
+            &reopened,
             pamu_provider_api::CreateExternalMcpServerInput {
                 id: Some("locked-mcp".into()),
                 name: "Locked MCP".into(),
                 enabled: true,
-                transport: pamu_provider_api::ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com".into(),
-                    headers: Vec::new(),
-                    auth: pamu_provider_api::ExternalMcpAuthPatch::Bearer {
-                        token: pamu_provider_api::SecretFieldPatch::Set {
-                            value: "tok-cannot-write".into(),
+                transport: pamu_provider_api::ExternalMcpTransportInput::StreamableHttp(
+                    pamu_provider_api::ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com".into(),
+                        headers: Vec::new(),
+                        auth: pamu_provider_api::ExternalMcpAuthPatch::Bearer {
+                            token: pamu_provider_api::SecretFieldPatch::Set {
+                                value: "tok-cannot-write".into(),
+                            },
                         },
                     },
-                },
+                ),
             },
         )
         .unwrap_err();
@@ -1011,7 +1097,7 @@ mod secrets_tests {
                 if let Some(instance) = cfg.provider_instances.get_mut("claude") {
                     instance
                         .environment
-                        .push(pamu_agent_runtime::model::ProviderEnvVarEntry {
+                        .push(pamu_provider_api::ProviderEnvVarEntry {
                             name: "ANTHROPIC_API_KEY".to_string(),
                             sensitive: true,
                             value: None,
@@ -1024,15 +1110,17 @@ mod secrets_tests {
                         id: "docs".to_string(),
                         name: "Docs".to_string(),
                         enabled: true,
-                        transport: pamu_provider_api::ExternalMcpTransportConfig::StreamableHttp {
-                            url: "https://mcp.example.com".to_string(),
-                            headers: Vec::new(),
-                            auth: pamu_provider_api::ExternalMcpAuthConfig::Bearer {
-                                token_secret_ref: Some(
-                                    "sec_0123456789abcdef0123456789abcdef".to_string(),
-                                ),
+                        transport: pamu_provider_api::ExternalMcpTransportConfig::StreamableHttp(
+                            pamu_provider_api::ExternalMcpRemoteTransportConfig {
+                                url: "https://mcp.example.com".to_string(),
+                                headers: Vec::new(),
+                                auth: pamu_provider_api::ExternalMcpAuthConfig::Bearer {
+                                    token_secret_ref: Some(
+                                        "sec_0123456789abcdef0123456789abcdef".to_string(),
+                                    ),
+                                },
                             },
-                        },
+                        ),
                     },
                 );
             })
@@ -1186,7 +1274,7 @@ mod secrets_tests {
     }
 }
 
-pub(crate) use self::secrets_tests::InMemoryMasterKeyProvider;
+pub(crate) use self::secrets_tests::{CountingMasterKeyProvider, InMemoryMasterKeyProvider};
 
 mod external_mcp_store_tests {
     use std::{fs, sync::Arc};
@@ -1197,9 +1285,9 @@ mod external_mcp_store_tests {
     };
     use pamu_provider_api::{
         CreateExternalMcpServerInput, ExternalMcpAuthConfig, ExternalMcpAuthPatch,
-        ExternalMcpHeaderPatch, ExternalMcpResolver, ExternalMcpTransportConfig,
-        ExternalMcpTransportInput, HydratedExternalMcpTransport, ProviderEnvVarPatch,
-        SecretFieldPatch, UpdateExternalMcpServerInput,
+        ExternalMcpHeaderPatch, ExternalMcpRemoteTransportInput, ExternalMcpResolver,
+        ExternalMcpTransportConfig, ExternalMcpTransportInput, HydratedExternalMcpTransport,
+        ProviderEnvVarPatch, SecretFieldPatch, UpdateExternalMcpServerInput,
     };
 
     use super::super::{
@@ -1259,22 +1347,24 @@ mod external_mcp_store_tests {
                 id: Some("srv-overflow-65".into()),
                 name: "Overflow 65".into(),
                 enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com/overflow".into(),
-                    headers: vec![ExternalMcpHeaderPatch {
-                        name: "X-Overflow-Secret".into(),
-                        sensitive: true,
-                        value: None,
-                        secret: SecretFieldPatch::Set {
-                            value: "overflow-header-secret-value".into(),
-                        },
-                    }],
-                    auth: ExternalMcpAuthPatch::Bearer {
-                        token: SecretFieldPatch::Set {
-                            value: "overflow-bearer-secret-value".into(),
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com/overflow".into(),
+                        headers: vec![ExternalMcpHeaderPatch {
+                            name: "X-Overflow-Secret".into(),
+                            sensitive: true,
+                            value: None,
+                            secret: Some(SecretFieldPatch::Set {
+                                value: "overflow-header-secret-value".into(),
+                            }),
+                        }],
+                        auth: ExternalMcpAuthPatch::Bearer {
+                            token: SecretFieldPatch::Set {
+                                value: "overflow-bearer-secret-value".into(),
+                            },
                         },
                     },
-                },
+                ),
             },
         )
         .unwrap_err();
@@ -1304,30 +1394,32 @@ mod external_mcp_store_tests {
                 id: Some("corp-remote".into()),
                 name: "Corp Remote".into(),
                 enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.corp.local/v1".into(),
-                    headers: vec![
-                        ExternalMcpHeaderPatch {
-                            name: "X-Api-Key".into(),
-                            sensitive: true,
-                            value: None,
-                            secret: SecretFieldPatch::Set {
-                                value: "secret-header-alpha-9911".into(),
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.corp.local/v1".into(),
+                        headers: vec![
+                            ExternalMcpHeaderPatch {
+                                name: "X-Api-Key".into(),
+                                sensitive: true,
+                                value: None,
+                                secret: Some(SecretFieldPatch::Set {
+                                    value: "secret-header-alpha-9911".into(),
+                                }),
+                            },
+                            ExternalMcpHeaderPatch {
+                                name: "X-Env".into(),
+                                sensitive: false,
+                                value: Some("prod".into()),
+                                secret: Some(SecretFieldPatch::Keep),
+                            },
+                        ],
+                        auth: ExternalMcpAuthPatch::Bearer {
+                            token: SecretFieldPatch::Set {
+                                value: "secret-bearer-beta-8822".into(),
                             },
                         },
-                        ExternalMcpHeaderPatch {
-                            name: "X-Env".into(),
-                            sensitive: false,
-                            value: Some("prod".into()),
-                            secret: SecretFieldPatch::Keep,
-                        },
-                    ],
-                    auth: ExternalMcpAuthPatch::Bearer {
-                        token: SecretFieldPatch::Set {
-                            value: "secret-bearer-beta-8822".into(),
-                        },
                     },
-                },
+                ),
             },
         )
         .unwrap();
@@ -1344,14 +1436,14 @@ mod external_mcp_store_tests {
         let resolver = DesktopExternalMcpResolver::new_ready(settings.clone(), secrets.clone());
         let resolved = resolver.resolve_for_connection("corp-remote").unwrap();
         match &resolved.transport {
-            HydratedExternalMcpTransport::StreamableHttp {
-                headers,
-                bearer_token,
-                ..
-            } => {
-                assert_eq!(bearer_token.as_deref(), Some("secret-bearer-beta-8822"));
+            HydratedExternalMcpTransport::StreamableHttp(remote) => {
+                assert_eq!(
+                    remote.bearer_token.as_deref(),
+                    Some("secret-bearer-beta-8822")
+                );
                 assert!(
-                    headers
+                    remote
+                        .headers
                         .iter()
                         .any(|(k, v)| k == "X-Api-Key" && v == "secret-header-alpha-9911")
                 );
@@ -1424,36 +1516,21 @@ mod external_mcp_store_tests {
         // Verify cloned auth config retained Bearer shape before deletion.
         assert!(matches!(
             cloned.transport,
-            ExternalMcpTransportConfig::StreamableHttp {
-                auth: ExternalMcpAuthConfig::Bearer {
-                    token_secret_ref: Some(_)
-                },
-                ..
-            }
+            ExternalMcpTransportConfig::StreamableHttp(ref remote)
+                if matches!(
+                    remote.auth,
+                    ExternalMcpAuthConfig::Bearer {
+                        token_secret_ref: Some(_)
+                    }
+                )
         ));
 
-        // Unimplemented OAuth2 MCP auth fails closed on write rather than silently dropping credentials.
-        let oauth_err = create_user_external_mcp_server(
-            &settings,
-            &secrets,
-            CreateExternalMcpServerInput {
-                id: Some("oauth-unsupported".into()),
-                name: "OAuth Unsupported".into(),
-                enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com/oauth".into(),
-                    headers: vec![],
-                    auth: ExternalMcpAuthPatch::OAuth2 {
-                        client_id: Some("cid".into()),
-                        authorization_url: Some("https://auth.example.com/authorize".into()),
-                        token_url: Some("https://auth.example.com/token".into()),
-                        scopes: vec!["read".into()],
-                    },
-                },
-            },
-        )
-        .unwrap_err();
-        assert_eq!(oauth_err.code, CommandFailureCode::ExternalMcpInvalidConfig);
+        // OAuth2 variant is intentionally removed from `ExternalMcpAuthPatch` and rejected at
+        // deserialization boundaries rather than accepted and silently dropped.
+        assert!(
+            serde_json::from_str::<ExternalMcpAuthPatch>(r#"{"kind":"oauth2"}"#).is_err(),
+            "retired oauth2 external MCP auth kind must be rejected at deserialization"
+        );
     }
 
     /// Verifies `DesktopExternalMcpResolver` fails closed when `secrets.enc` or a `sec_*` ref is missing.
@@ -1473,22 +1550,24 @@ mod external_mcp_store_tests {
                 id: Some("broken-http".into()),
                 name: "Broken HTTP".into(),
                 enabled: true,
-                transport: ExternalMcpTransportInput::StreamableHttp {
-                    url: "https://mcp.example.com/v1".into(),
-                    headers: vec![ExternalMcpHeaderPatch {
-                        name: "X-Api-Key".into(),
-                        sensitive: true,
-                        value: None,
-                        secret: SecretFieldPatch::Set {
-                            value: "http-hdr-secret-999".into(),
-                        },
-                    }],
-                    auth: ExternalMcpAuthPatch::Bearer {
-                        token: SecretFieldPatch::Set {
-                            value: "http-bearer-secret-888".into(),
+                transport: ExternalMcpTransportInput::StreamableHttp(
+                    ExternalMcpRemoteTransportInput {
+                        url: "https://mcp.example.com/v1".into(),
+                        headers: vec![ExternalMcpHeaderPatch {
+                            name: "X-Api-Key".into(),
+                            sensitive: true,
+                            value: None,
+                            secret: Some(SecretFieldPatch::Set {
+                                value: "http-hdr-secret-999".into(),
+                            }),
+                        }],
+                        auth: ExternalMcpAuthPatch::Bearer {
+                            token: SecretFieldPatch::Set {
+                                value: "http-bearer-secret-888".into(),
+                            },
                         },
                     },
-                },
+                ),
             },
         )
         .unwrap();
@@ -1531,8 +1610,8 @@ mod external_mcp_store_tests {
 
         // 2. Delete only header secret from HTTP MCP -> fail closed naming header.
         let hdr_ref = match &http.transport {
-            ExternalMcpTransportConfig::StreamableHttp { headers, .. } => {
-                headers[0].secret_ref.clone().unwrap()
+            ExternalMcpTransportConfig::StreamableHttp(remote) => {
+                remote.headers[0].secret_ref.clone().unwrap()
             }
             _ => unreachable!(),
         };
@@ -1676,5 +1755,124 @@ mod external_mcp_store_tests {
         let raw_settings = fs::read_to_string(dir.path().join("settings.json")).unwrap();
         assert!(!raw_settings.contains("secret-v2"));
         assert!(!raw_settings.contains("secret-v3"));
+    }
+
+    /// Verifies creating and cloning a 5-secret external MCP server each hit `MasterKeyProvider::load_key`
+    /// and `secrets.enc` atomic write strictly once, `reset_vault` evicts the cached key, and a simulated
+    /// `settings.json` persistence failure rolls back all 5 newly minted `sec_*` entries cleanly.
+    #[test]
+    fn batch_create_clone_and_rollback_with_five_secrets_hit_keyring_and_vault_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let create_counter = super::CountingMasterKeyProvider::wrapping(keyring.clone());
+        let create_secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            create_counter.clone() as Arc<dyn super::super::secrets::MasterKeyProvider>,
+        );
+
+        let five_slot_input = |id: &str, name: &str, prefix: &str| CreateExternalMcpServerInput {
+            id: Some(id.into()),
+            name: name.into(),
+            enabled: true,
+            transport: ExternalMcpTransportInput::StreamableHttp(ExternalMcpRemoteTransportInput {
+                url: "https://mcp.example.com/v1".into(),
+                headers: (1..=4)
+                    .map(|idx| ExternalMcpHeaderPatch {
+                        name: format!("X-Secret-{idx}"),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: format!("{prefix}-hdr-secret-val-{idx}"),
+                        }),
+                    })
+                    .collect(),
+                auth: ExternalMcpAuthPatch::Bearer {
+                    token: SecretFieldPatch::Set {
+                        value: format!("{prefix}-bearer-secret-val-5"),
+                    },
+                },
+            }),
+        };
+
+        // 1. Create with 5 sensitive slots -> strictly 1 load_key, 1 store_key, 1 secrets.enc write.
+        let created = create_user_external_mcp_server(
+            &settings,
+            &create_secrets,
+            five_slot_input("five-slot-mcp", "Five Slot MCP", "orig"),
+        )
+        .unwrap();
+        assert_eq!(created.owned_secret_refs().len(), 5);
+        assert_eq!(create_counter.load_count(), 1);
+        assert_eq!(create_counter.store_count(), 1);
+        assert_eq!(create_secrets.vault_write_count(), 1);
+        assert_eq!(count_secret_entries(&create_secrets), 5);
+
+        // Subsequent reads reuse the in-memory cached master key without touching keyring again.
+        assert_eq!(create_counter.load_count(), 1);
+
+        // 2. Clone on a fresh cold InstanceSecretStore -> strictly 1 load_key, 0 store_key, 1 secrets.enc write.
+        let clone_counter = super::CountingMasterKeyProvider::wrapping(keyring.clone());
+        let clone_secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            clone_counter.clone() as Arc<dyn super::super::secrets::MasterKeyProvider>,
+        );
+        let cloned = clone_user_external_mcp_server(
+            &settings,
+            &clone_secrets,
+            &created.id,
+            Some("Five Slot Cloned".into()),
+        )
+        .unwrap();
+        assert_eq!(cloned.owned_secret_refs().len(), 5);
+        assert_eq!(clone_counter.load_count(), 1);
+        assert_eq!(clone_counter.store_count(), 0);
+        assert_eq!(clone_secrets.vault_write_count(), 1);
+        // `collect_all_secret_values` deduplicates identical secret strings, while all 10 refs are distinct.
+        let all_ten_refs: Vec<String> = created
+            .owned_secret_refs()
+            .into_iter()
+            .chain(cloned.owned_secret_refs())
+            .collect();
+        assert_eq!(clone_secrets.get_many(&all_ten_refs).unwrap().len(), 10);
+        assert_eq!(count_secret_entries(&clone_secrets), 5);
+        for (orig_ref, cloned_ref) in created
+            .owned_secret_refs()
+            .iter()
+            .zip(cloned.owned_secret_refs().iter())
+        {
+            assert_ne!(orig_ref, cloned_ref);
+            assert_eq!(
+                clone_secrets.get(orig_ref).unwrap(),
+                clone_secrets.get(cloned_ref).unwrap()
+            );
+        }
+
+        // 3. Simulate settings.json write failure by replacing settings.json with a directory.
+        let settings_path = dir.path().join("settings.json");
+        fs::remove_file(&settings_path).unwrap();
+        fs::create_dir(&settings_path).unwrap();
+        let failed = create_user_external_mcp_server(
+            &settings,
+            &clone_secrets,
+            five_slot_input("must-rollback", "Must Rollback", "rollback"),
+        );
+        assert!(failed.is_err());
+        assert_eq!(
+            count_secret_entries(&clone_secrets),
+            5,
+            "all 5 minted sec_* refs must be rolled back on settings.json write failure"
+        );
+        fs::remove_dir(&settings_path).unwrap();
+
+        // 4. reset_vault must clear the in-memory cached master key so next write generates & stores a new key.
+        assert!(clone_secrets.reset_vault().unwrap());
+        let after_reset_ref = clone_secrets.put_new("post-reset-secret").unwrap();
+        assert_eq!(clone_counter.load_count(), 2);
+        assert_eq!(clone_counter.store_count(), 1);
+        assert_eq!(
+            clone_secrets.get(&after_reset_ref).unwrap().as_deref(),
+            Some("post-reset-secret")
+        );
     }
 }

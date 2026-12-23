@@ -9,17 +9,20 @@ use std::{
     time::Duration,
 };
 
+use pamu_platform::{
+    fs_atomic::has_symlink_or_reparse_ancestor, paths::is_symlink_or_reparse_point,
+};
+
 use crate::{
     RuntimeError,
     error::{CheckpointError, GitError},
-    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
-    support::fs_atomic::is_symlink_or_reparse_point,
+    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, batch_literal_pathspecs},
     workspace::normalize_identity_key,
 };
 
 use super::{
     classify::{TreeEntry, is_safe_repo_relative_path, normalize_rel_path},
-    git_capture::{MAX_PATHSPEC_CHARS, batch_literal_paths, run_git_owned_timed, run_git_timed},
+    git_capture::{TimedGitSpec, run_git_owned_timed, run_git_timed},
 };
 
 /// Reads `git ls-tree -r -z` `(mode, blob_oid)` entries for `paths` inside `commit_oid`.
@@ -34,7 +37,7 @@ pub(super) fn read_tree_entries_for_paths(
     if paths.is_empty() {
         return Ok(map);
     }
-    for batch in batch_literal_paths(paths, MAX_PATHSPEC_CHARS) {
+    for batch in batch_literal_pathspecs(paths) {
         let mut args = vec![
             "ls-tree".to_string(),
             "-r".to_string(),
@@ -42,17 +45,18 @@ pub(super) fn read_tree_entries_for_paths(
             commit_oid.to_string(),
             "--".to_string(),
         ];
-        for path in batch {
-            args.push(format!(":(top,literal){path}"));
-        }
+        args.extend(batch);
         let out = run_git_owned_timed(
             cli,
-            repo_root,
             &args,
-            None,
-            &[],
-            timeout,
-            DEFAULT_GIT_METADATA_MAX_BYTES,
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+                cancel: None,
+            },
         )?;
         if !out.succeeded() {
             return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -102,12 +106,15 @@ pub(super) fn hash_worktree_files_batch(
         }
         let out = run_git_timed(
             cli,
-            repo_root,
             &["hash-object", "--stdin-paths"],
-            Some(stdin.as_bytes()),
-            &[],
-            timeout,
-            simple_paths.len().saturating_mul(128).max(4_096),
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: Some(stdin.as_bytes()),
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: simple_paths.len().saturating_mul(128).max(4_096),
+                cancel: None,
+            },
         )?;
         let stdout = out.stdout_lossy();
         let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
@@ -122,12 +129,15 @@ pub(super) fn hash_worktree_files_batch(
             for path in simple_paths {
                 let single = run_git_timed(
                     cli,
-                    repo_root,
                     &["hash-object", "--", path],
-                    None,
-                    &[],
-                    timeout,
-                    256,
+                    TimedGitSpec {
+                        cwd: repo_root,
+                        stdin: None,
+                        extra_env: &[],
+                        timeout,
+                        max_stdout_bytes: 256,
+                        cancel: None,
+                    },
                 )?;
                 if single.succeeded() {
                     let oid = single.stdout_lossy().trim().to_string();
@@ -142,12 +152,15 @@ pub(super) fn hash_worktree_files_batch(
     for path in special_paths {
         let out = run_git_timed(
             cli,
-            repo_root,
             &["hash-object", "--", path],
-            None,
-            &[],
-            timeout,
-            256,
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: 256,
+                cancel: None,
+            },
         )?;
         if out.succeeded() {
             let oid = out.stdout_lossy().trim().to_string();
@@ -170,12 +183,15 @@ pub(super) fn hash_symlink_target(
     let target_str = target.to_string_lossy().replace('\\', "/");
     let out = run_git_timed(
         cli,
-        repo_root,
         &["hash-object", "--stdin"],
-        Some(target_str.as_bytes()),
-        &[],
-        timeout,
-        256,
+        TimedGitSpec {
+            cwd: repo_root,
+            stdin: Some(target_str.as_bytes()),
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: 256,
+            cancel: None,
+        },
     )
     .ok()?;
     out.succeeded()
@@ -197,24 +213,33 @@ pub(super) fn run_git_restore_worktree(
     for rel_path in paths {
         if let Some(parent) = Path::new(rel_path).parent()
             && !parent.as_os_str().is_empty()
-            && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(repo_root, parent)
+            && has_symlink_or_reparse_ancestor(repo_root, parent)
         {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                 format!("Refused to restore through symlink or junction ancestor: {rel_path}"),
             )));
         }
     }
-    for batch in batch_literal_paths(paths, MAX_PATHSPEC_CHARS) {
+    for batch in batch_literal_pathspecs(paths) {
         let mut args = vec![
             "restore".to_string(),
             format!("--source={source_commit}"),
             "--worktree".to_string(),
             "--".to_string(),
         ];
-        for path in batch {
-            args.push(format!(":(top,literal){path}"));
-        }
-        let out = run_git_owned_timed(cli, repo_root, &args, None, &[], timeout, 64 * 1024)?;
+        args.extend(batch);
+        let out = run_git_owned_timed(
+            cli,
+            &args,
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: 64 * 1024,
+                cancel: None,
+            },
+        )?;
         if !out.succeeded() {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                 out.stderr.trim().to_string(),

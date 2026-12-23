@@ -13,7 +13,12 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { useStatusCapsuleOpen } from "@/components/status-capsule";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
-  dispatchOpenPullRequestDialog,
+  openCommitDialog,
+  openPullRequestAction,
+  openPushDialog,
+  useActiveBranchPullRequest,
+} from "@/features/workspace/delivery/executionRootDelivery";
+import {
   isOpenPullRequest,
   shouldShowComposerGitPill,
 } from "@/features/workspace/git-workflow/gitPushModel";
@@ -21,10 +26,7 @@ import {
   buildCombinedChangedFiles,
   resolveGitBranchLabel,
 } from "@/features/workspace/git-workflow/gitWorkflowModel";
-import {
-  gitWorkflowStore,
-  useGitWorkflowStore,
-} from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { useLayoutStore } from "@/state";
 import {
   ComposerGitChangesPopoverBody,
@@ -211,12 +213,8 @@ export function ComposerGitChangesPill() {
   const [view, setView] = useState<PillPopoverView>("summary");
 
   const status = useWorkspaceGitStore((state) => state.status);
-  const workspaceId = useWorkspaceGitStore((state) => state.workspaceId);
-  const worktreePath = useWorkspaceGitStore((state) => state.worktreePath);
   const writeLeaseBusy = useWriteLeaseBusy();
-  const activeBranchPullRequest = useGitWorkflowStore(
-    (state) => state.activeBranchPullRequest,
-  );
+  const activeBranchPullRequest = useActiveBranchPullRequest();
 
   useClosePopoverOnWorkflowDialog(setOpen);
 
@@ -274,18 +272,15 @@ export function ComposerGitChangesPill() {
             }}
             onOpenCommitDialog={() => {
               setOpen(false);
-              gitWorkflowStore.getState().openCommitDialog();
+              openCommitDialog();
             }}
             onOpenPushDialog={() => {
               setOpen(false);
-              void gitWorkflowStore.getState().openPushDialog();
+              void openPushDialog();
             }}
             onOpenPullRequest={() => {
               setOpen(false);
-              dispatchOpenPullRequestDialog({
-                workspaceId,
-                worktreePath,
-                branchName: status.summary.currentBranch,
+              void openPullRequestAction({
                 preferStatusPopover: isOpenPullRequest(activeBranchPullRequest),
               });
             }}

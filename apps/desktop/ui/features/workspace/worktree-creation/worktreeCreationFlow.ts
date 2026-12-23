@@ -5,7 +5,7 @@
 
 import type {
   CommandFailureCode,
-  ProviderSettings,
+  ProviderLaunchSpec,
   RebuildThreadWorktreeResult,
   Thread,
   ThreadWorktreeStrategy,
@@ -25,10 +25,12 @@ import {
 } from "@/agent/client";
 import { grantWorkspaceExtensionTrust } from "@/agent/extensions";
 import { threadProjectionStore } from "@/agent/projection";
-import { getInstanceExecutablePath } from "@/agent/shell";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { buildInstanceProviderSettings } from "@/lib/providerDrivers";
+import {
+  buildInstanceProviderSettings,
+  getInstanceExecutablePath,
+} from "@/lib/providerDescriptors";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
@@ -107,10 +109,10 @@ export type RebuildWorktreeOutcome =
       failureCode: CommandFailureCode | null;
     };
 
-// Resolves `ProviderSettings` from the hydrated desktop settings store for `instanceId`.
+// Resolves `ProviderLaunchSpec` from the hydrated desktop settings store for `instanceId`.
 function buildProviderSettingsForInstance(
   instanceId: string,
-): ProviderSettings {
+): ProviderLaunchSpec {
   const providerInstance =
     useSettingsStore.getState().settings.providerInstances[instanceId];
   if (providerInstance) {
@@ -121,7 +123,7 @@ function buildProviderSettingsForInstance(
     instanceId,
     executablePath: getInstanceExecutablePath(providerInstance),
     serverUrl: null,
-    driverConfig: null,
+    providerConfig: null,
   };
 }
 
@@ -165,7 +167,6 @@ async function finishCreatedThreadHandoff(params: {
     await sendTurn({
       threadId: thread.id,
       turnId,
-      prompt: params.promptText,
       input: {
         prompt: params.promptText,
         attachments,

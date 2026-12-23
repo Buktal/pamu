@@ -3,32 +3,24 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use agent_client_protocol::{
-    Client,
-    v1::{
-        self,
-        schema::{
-            SessionConfigOptionValue, SessionNotification, SessionUpdate,
-            SetSessionConfigOptionRequest,
-        },
-    },
+use agent_client_protocol::v1::{
+    self,
+    schema::{SessionConfigOptionValue, SetSessionConfigOptionRequest},
 };
-use pamu_adapter_support::{process, stdio::StderrCapture};
+use pamu_adapter_acp::{
+    HANDSHAKE,
+    catalog::{AcpConfigCatalog, collect_settle_updates, extract_catalog_from_config_options},
+    ephemeral::{AcpEphemeralClient, AcpEphemeralError},
+    flavor::{AcpFlavor, build_initialize_request},
+};
+use pamu_adapter_support::models::merge_custom_models;
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
+    ModelInfo, ProviderCatalog, ProviderConfig, ProviderError, ResolvedProviderLaunch,
 };
 use tokio::time::timeout;
 
-use pamu_adapter_acp::{
-    HANDSHAKE,
-    catalog::{AcpConfigCatalog, extract_catalog_from_config_options, extract_slash_commands},
-    flavor::{AcpFlavor, build_initialize_request, build_spawn_command},
-    transport,
-};
-
 use crate::profile::{
-    configured_auth_method, merge_custom_models, resolve_profile_dir, save_model_catalog_cache,
-    save_runtime_modes,
+    configured_auth_method, resolve_profile_dir, save_model_catalog_cache, save_runtime_modes,
 };
 
 /// Upper bound on total time spent refreshing Antigravity models across per-model thought probes.
@@ -42,49 +34,6 @@ const MAX_PROBED_MODELS: usize = 32;
 
 /// Quiet window after `session/new` to collect immediate `available_commands_update` pushes.
 const SETTLE_WINDOW: Duration = Duration::from_millis(250);
-
-/// Collects immediate `available_commands_update` and `config_option_update` pushes within the settle window.
-async fn collect_settle_updates(
-    active: &mut v1::ActiveSession<'_, agent_client_protocol::Agent>,
-    supports_vision: bool,
-    parsed: &mut AcpConfigCatalog,
-) -> Vec<SlashCommandInfo> {
-    let mut slash_commands = Vec::new();
-    let deadline = tokio::time::Instant::now() + SETTLE_WINDOW;
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        let Ok(Ok(message)) = timeout(remaining, active.read_update()).await else {
-            break;
-        };
-        if let v1::SessionMessage::Message(dispatch) = message {
-            let _ = agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
-                .if_notification(async |notification: SessionNotification| {
-                    match notification.update {
-                        SessionUpdate::AvailableCommandsUpdate(upd) => {
-                            slash_commands = extract_slash_commands(&upd);
-                        }
-                        SessionUpdate::ConfigOptionUpdate(upd) => {
-                            let updated = extract_catalog_from_config_options(
-                                Some(&upd.config_options),
-                                supports_vision,
-                            );
-                            if !updated.models.is_empty() {
-                                *parsed = updated;
-                            }
-                        }
-                        _ => {}
-                    }
-                    Ok(())
-                })
-                .await
-                .otherwise_ignore();
-        }
-    }
-    slash_commands
-}
 
 /// Persists advertised ACP runtime modes into the profile directory when present.
 fn persist_setup_modes(
@@ -150,26 +99,28 @@ async fn probe_per_model_efforts(
 pub(crate) async fn probe_antigravity_catalog(
     flavor: &dyn AcpFlavor,
     workspace: PathBuf,
-    settings: ProviderSettings,
-) -> Result<ProviderCatalog, String> {
-    let resolved = flavor.resolve_command(&settings)?;
-    let _temp_guard = resolved.temp_guard.clone();
-    let command = build_spawn_command(&resolved, Some(&workspace))?;
-    let (mut child, stdin, stdout, stderr) = process::spawn_piped(command)?;
-    let peer = transport::bridge(stdin, stdout);
-
-    let auth_method = configured_auth_method(&settings);
-    let profile_dir = resolve_profile_dir(&settings);
-    let custom_models: Vec<String> = match &settings.driver_config {
-        Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let resolved = flavor.resolve_command(&launch)?;
+    let auth_method = configured_auth_method(&launch.spec);
+    let profile_dir = resolve_profile_dir(&launch);
+    let custom_models: Vec<String> = match &launch.spec.provider_config {
+        Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
         _ => Vec::new(),
     };
 
-    let probe = timeout(ANTIGRAVITY_CATALOG_TIMEOUT, async {
-        Client
-            .v1()
-            .name("Pamu")
-            .connect_with(peer, async |cx| {
+    let client = AcpEphemeralClient::new(
+        &resolved,
+        Some(&workspace),
+        ANTIGRAVITY_CATALOG_TIMEOUT,
+        &launch.runtime.secret_values,
+    );
+
+    client
+        .run(
+            "Antigravity 模型目录查询失败",
+            "Antigravity 模型目录查询超时",
+            async |cx| {
                 let initialize = timeout(HANDSHAKE, async {
                     cx.send_request(build_initialize_request())
                         .block_task()
@@ -195,8 +146,13 @@ pub(crate) async fn probe_antigravity_catalog(
                     supports_vision,
                 );
                 let mut active = setup.session;
-                let slash_commands =
-                    collect_settle_updates(&mut active, supports_vision, &mut parsed).await;
+                let slash_commands = collect_settle_updates(
+                    &mut active,
+                    supports_vision,
+                    &mut parsed,
+                    SETTLE_WINDOW,
+                )
+                .await;
 
                 let mut refined_models = probe_per_model_efforts(
                     &cx,
@@ -212,38 +168,17 @@ pub(crate) async fn probe_antigravity_catalog(
                 };
                 let _ = save_model_catalog_cache(&profile_dir, auth_method, &discovered_catalog);
                 merge_custom_models(&mut refined_models, &custom_models);
-                Ok::<ProviderCatalog, agent_client_protocol::Error>(ProviderCatalog {
+                Ok(ProviderCatalog {
                     models: refined_models,
                     slash_commands,
                 })
-            })
-            .await
-    })
-    .await;
-
-    if timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
-
-    format_catalog_probe_outcome(probe, &stderr, &settings.runtime.secret_values).await
-}
-
-/// Converts a bounded Antigravity ACP catalog probe outcome into a user-facing error with stderr tail.
-async fn format_catalog_probe_outcome(
-    probe: Result<
-        Result<ProviderCatalog, agent_client_protocol::Error>,
-        tokio::time::error::Elapsed,
-    >,
-    stderr: &StderrCapture,
-    secrets: &[String],
-) -> Result<ProviderCatalog, String> {
-    match probe {
-        Ok(Ok(catalog)) => Ok(catalog),
-        Ok(Err(error)) => Err(stderr
-            .format_error(format!("Antigravity 模型目录查询失败：{error}"), secrets)
-            .await),
-        Err(_) => Err(stderr
-            .format_error("Antigravity 模型目录查询超时", secrets)
-            .await),
-    }
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            AcpEphemeralError::Spawn(msg) | AcpEphemeralError::TimedOut(msg) => {
+                ProviderError::ConnectionFailed(msg)
+            }
+            AcpEphemeralError::Protocol(msg) => ProviderError::Protocol(msg),
+        })
 }

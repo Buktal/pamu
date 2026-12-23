@@ -14,8 +14,12 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { gitWorkflowStore, workspaceGitStore } from "@/features/workspace/git";
-import { pullRequestStore } from "@/features/workspace/pull-requests";
+import {
+  openCommitDialog,
+  openPullRequestAction,
+  openPushDialog,
+} from "@/features/workspace/delivery/executionRootDelivery";
+import { workspaceGitStore } from "@/features/workspace/git";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { GitChangeList } from "./GitChangeList";
 import { GitDiffViewerPane } from "./GitDiffViewerPane";
@@ -216,14 +220,10 @@ export function WorkspaceChangesPane({
         displayedMutationError={displayedMutationError}
         onSourceChange={vm.handleSourceChange}
         onBatchStageAction={vm.handleBatchStageAction}
-        onOpenCommitDialog={() =>
-          gitWorkflowStore.getState().openCommitDialog()
-        }
-        onOpenPushDialog={() =>
-          void gitWorkflowStore.getState().openPushDialog()
-        }
+        onOpenCommitDialog={openCommitDialog}
+        onOpenPushDialog={() => void openPushDialog()}
         onOpenCreatePullRequest={() =>
-          void pullRequestStore.getState().openCreatePullRequestDialog()
+          void openPullRequestAction({ preferStatusPopover: false })
         }
         onFetchRemote={vm.handleFetchRemote}
         onPullRemote={vm.handlePullRemote}

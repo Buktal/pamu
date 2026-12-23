@@ -2,7 +2,11 @@
  * Authoritative desktop exit prompt, settlement state, and bounded startup recovery acknowledgements.
  * Lives in `ui/state/` so shell, threads, and updater share lifecycle state without cross-feature imports.
  */
-import type { ReconciledTurn, RuntimeExitSummary } from "@pamu/contracts";
+import type {
+  ReconciledTurn,
+  RuntimeExitSummary,
+  UncleanExitInfo,
+} from "@pamu/contracts";
 import { create } from "zustand";
 import {
   cancelAppExit,
@@ -11,7 +15,7 @@ import {
   subscribeExitPrompt,
   subscribeExitSettling,
 } from "@/agent/shell";
-import { useDialogStore } from "./dialogStore";
+import { upsertLruRecord } from "@/lib/utils";
 import { useDraftStore } from "./draftStore";
 import { appToast } from "./toast";
 
@@ -26,7 +30,7 @@ export function providerNoticeDismissKey(
   return `${threadId}\0${noticeKey}`;
 }
 
-// Appends one key to a bounded FIFO dismissal set, evicting the oldest entry once `limit` is exceeded.
+// Appends one key to a bounded dismissal set via `upsertLruRecord`, evicting the oldest entry once `limit` is exceeded.
 function recordBoundedDismissal(
   order: readonly string[],
   entries: Record<string, true>,
@@ -34,26 +38,16 @@ function recordBoundedDismissal(
   limit: number,
 ): { order: string[]; entries: Record<string, true> } | null {
   if (entries[key]) return null;
-  const nextOrder = [...order, key];
-  const nextEntries: Record<string, true> = { ...entries, [key]: true };
-  if (nextOrder.length > limit) {
-    const oldest = nextOrder.shift();
-    if (oldest !== undefined) {
-      delete nextEntries[oldest];
-    }
-  }
-  return { order: nextOrder, entries: nextEntries };
-}
-
-export interface ExitActionOverrides {
-  confirmHostExitFn?: () => Promise<void>;
-  cancelHostExitFn?: () => Promise<void>;
+  const next = upsertLruRecord(entries, order, key, true, key, limit);
+  return { order: next.order, entries: next.record };
 }
 
 interface LifecycleStoreState {
   exitPrompt: RuntimeExitSummary | null;
   exitSettling: boolean;
   reconciledTurns: ReconciledTurn[];
+  uncleanExit: UncleanExitInfo | null;
+  uncleanExitDismissed: boolean;
   dismissedRecoveryOrder: string[];
   dismissedRecoveryTurnIds: Record<string, true>;
   dismissedProviderNoticeOrder: string[];
@@ -63,8 +57,9 @@ interface LifecycleStoreState {
   openExitPrompt: (summary: RuntimeExitSummary) => void;
   markExitSettling: () => void;
   clearExitSettling: () => void;
-  cancelExit: (overrides?: ExitActionOverrides) => Promise<void>;
-  confirmExit: (overrides?: ExitActionOverrides) => Promise<void>;
+  cancelExit: () => Promise<void>;
+  confirmExit: () => Promise<void>;
+  dismissUncleanExit: () => void;
   dismissRecoveryTurn: (turnId: string) => void;
   dismissProviderNotice: (threadId: string, noticeKey: string) => void;
 }
@@ -73,20 +68,27 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
   exitSettling: false,
   reconciledTurns: [],
+  uncleanExit: null,
+  uncleanExitDismissed: false,
   dismissedRecoveryOrder: [],
   dismissedRecoveryTurnIds: {},
   dismissedProviderNoticeOrder: [],
   dismissedProviderNoticeKeys: {},
   loadStartupRecovery: async () => {
     try {
-      set({ reconciledTurns: await getStartupRecovery() });
+      const recovery = await getStartupRecovery();
+      set({
+        reconciledTurns: recovery.reconciledTurns,
+        uncleanExit: recovery.uncleanExit,
+        uncleanExitDismissed: false,
+      });
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }
   },
   subscribe: async () => {
     let active = true;
-    const unlisteners = await Promise.all([
+    const results = await Promise.allSettled([
       subscribeExitPrompt((summary) => {
         if (active) get().openExitPrompt(summary);
       }),
@@ -94,6 +96,22 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
         if (active) get().markExitSettling();
       }),
     ]);
+    const unlisteners: Array<() => void> = [];
+    let firstError: unknown = null;
+    let failed = false;
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        unlisteners.push(result.value);
+      } else if (!failed) {
+        failed = true;
+        firstError = result.reason;
+      }
+    }
+    if (failed) {
+      active = false;
+      for (const dispose of unlisteners) dispose();
+      throw firstError;
+    }
     return () => {
       active = false;
       for (const dispose of unlisteners) dispose();
@@ -119,16 +137,16 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
         ? { ...state.exitPrompt, shuttingDown: false }
         : null,
     })),
-  cancelExit: async (overrides) => {
+  cancelExit: async () => {
     if (get().exitSettling) return;
     try {
-      await (overrides?.cancelHostExitFn ?? cancelAppExit)();
+      await cancelAppExit();
       set({ exitPrompt: null });
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
   },
-  confirmExit: async (overrides) => {
+  confirmExit: async () => {
     if (get().exitSettling) return;
     set((state) => ({
       exitSettling: true,
@@ -138,12 +156,13 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
     }));
     try {
       await useDraftStore.getState().flushAllPendingDrafts();
-      await (overrides?.confirmHostExitFn ?? confirmAppExit)();
+      await confirmAppExit();
     } catch (error) {
       get().clearExitSettling();
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
   },
+  dismissUncleanExit: () => set({ uncleanExitDismissed: true }),
   dismissRecoveryTurn: (turnId) =>
     set((state) => {
       const next = recordBoundedDismissal(
@@ -173,9 +192,3 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
       };
     }),
 }));
-
-useLifecycleStore.subscribe((state) => {
-  useDialogStore
-    .getState()
-    .setModalScope("exit-confirm-dialog", state.exitPrompt !== null);
-});

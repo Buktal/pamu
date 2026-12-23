@@ -6,14 +6,20 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS, ThreadSubscription,
-    model::{CreateThread, ProviderSettings, ThreadChange, Turn, TurnItem, TurnStatus},
+    AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS,
+    ManagedWorktreeRootsProvider, StaticManagedWorktreeRoots, ThreadSubscription,
+    model::{CreateThread, ThreadChange, Turn, TurnItem},
 };
 use pamu_provider_api::ProviderCapabilities;
+use pamu_provider_api::{
+    DefaultExternalMcpResolver, ExternalMcpResolver, ExternalMcpServerConfig, ProviderLaunchSpec,
+    ResolvedExternalMcpServer, TurnStatus,
+};
 use rusqlite::{Connection, params};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -68,7 +74,7 @@ pub async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider),
+            provider: ProviderLaunchSpec::new(provider),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -227,9 +233,9 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) {
     }
 }
 
-/// Runs `git` inside `cwd` with deterministic test author/committer identity for template seeding.
+/// Runs `git` inside `cwd` with deterministic test author/committer identity and returns raw stdout.
 #[allow(clippy::disallowed_methods)]
-fn run_template_git(cwd: &Path, args: &[&str]) {
+pub fn run_git_raw(cwd: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(cwd)
         .args(args)
@@ -241,15 +247,26 @@ fn run_template_git(cwd: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_NAME", "Pamu Test")
         .env("GIT_COMMITTER_EMAIL", "test@pamu.local")
         .output()
-        .expect("git executable must be available for integration test templates");
+        .expect("git executable must be available for integration tests");
     assert!(
         output.status.success(),
-        "template git {:?} failed in {}: stdout={} stderr={}",
+        "git {:?} failed in {}: stdout={} stderr={}",
         args,
         cwd.display(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Runs `git` inside `cwd` with deterministic test author/committer identity and returns trimmed stdout.
+pub fn run_git(cwd: &Path, args: &[&str]) -> String {
+    run_git_raw(cwd, args).trim().to_string()
+}
+
+/// Runs `git` inside `cwd` with deterministic test author/committer identity for template seeding.
+fn run_template_git(cwd: &Path, args: &[&str]) {
+    let _ = run_git_raw(cwd, args);
 }
 
 /// Removes unused `.git/hooks` sample scripts from a template repository to minimize per-test file copies.
@@ -402,4 +419,94 @@ pub fn clone_template_repo_with_bare_remote(
     };
     fs::write(&config_path, updated).unwrap();
     (bare, work)
+}
+
+/// Test-only dynamic `ManagedWorktreeRootsProvider` supporting mid-test root migration via `replace`.
+pub struct MutableWorktreeRoots {
+    inner: RwLock<StaticManagedWorktreeRoots>,
+}
+
+impl MutableWorktreeRoots {
+    /// Creates a dynamic worktree roots provider initialized with `initial`.
+    pub fn new(initial: StaticManagedWorktreeRoots) -> Arc<Self> {
+        Arc::new(Self {
+            inner: RwLock::new(initial),
+        })
+    }
+
+    /// Replaces the active managed worktree roots snapshot in place.
+    pub fn replace(&self, next: StaticManagedWorktreeRoots) {
+        *self.inner.write().expect("lock poisoned") = next;
+    }
+}
+
+impl ManagedWorktreeRootsProvider for MutableWorktreeRoots {
+    fn managed_worktree_roots(&self) -> Vec<PathBuf> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .managed_worktree_roots()
+    }
+
+    fn active_worktree_root(&self) -> Option<PathBuf> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .active_worktree_root()
+    }
+}
+
+/// Test-only dynamic `ExternalMcpResolver` allowing a test to swap resolver state mid-test.
+pub struct MutableExternalMcpResolver {
+    inner: RwLock<Arc<dyn ExternalMcpResolver>>,
+}
+
+impl MutableExternalMcpResolver {
+    /// Creates a dynamic external MCP resolver initialized with `DefaultExternalMcpResolver`.
+    pub fn new_default() -> Arc<Self> {
+        Arc::new(Self {
+            inner: RwLock::new(Arc::new(DefaultExternalMcpResolver)),
+        })
+    }
+
+    /// Replaces the backing `ExternalMcpResolver` in place.
+    pub fn replace(&self, next: Arc<dyn ExternalMcpResolver>) {
+        *self.inner.write().expect("lock poisoned") = next;
+    }
+}
+
+impl ExternalMcpResolver for MutableExternalMcpResolver {
+    fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+        self.inner.read().expect("lock poisoned").list_configs()
+    }
+
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, pamu_provider_api::ExternalMcpResolveError> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .resolve_for_connection(server_id)
+    }
+
+    fn collect_active_secret_values(&self) -> Vec<String> {
+        self.inner
+            .read()
+            .expect("lock poisoned")
+            .collect_active_secret_values()
+    }
+}
+
+/// Creates a directory symlink (Unix) or Windows NTFS junction at `link` pointing to `target`.
+pub fn create_dir_link(link: &Path, target: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        pamu_platform::process::create_windows_junction(link, target)
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+            .map_err(|err| format!("Failed to create directory symlink: {err}"))
+    }
 }

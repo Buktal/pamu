@@ -7,13 +7,7 @@
 import type { TurnItemDetail } from "@pamu/contracts";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import {
-  fetchThreadSnapshot,
-  getThreadHistoryAroundTurn,
-  getThreadHistoryPage,
-  getTurnItemDetail,
-  subscribeThread,
-} from "@/agent/client";
+import { subscribeThread } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
 import { upsertLruRecord } from "@/lib/utils";
 import {
@@ -21,6 +15,10 @@ import {
   createProjectionHistoryActions,
   type ProjectionHistoryActions,
 } from "./historyActions";
+import {
+  type ActiveMutatingExecutionRoot,
+  reconcileActiveMutatingExecutionRoots,
+} from "./mutatingRoots";
 import {
   MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   MAX_CACHED_THREAD_PROJECTIONS,
@@ -36,15 +34,12 @@ import {
   loadCachedTurnItemDetail,
   type ProjectionStoreSession,
   type ProjectionStreamContext,
-  type ThreadStreamTransport,
 } from "./snapshotSync";
 import {
   createStreamDeltaBatcher,
   defaultStreamFrameScheduler,
   type StreamFrameScheduler,
 } from "./streamBatcher";
-
-export type { ThreadStreamTransport };
 
 export interface ActivateThreadOptions {
   anchorTurnId?: string | null;
@@ -58,11 +53,15 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   activeThreadId: string | null;
   projections: Record<string, ThreadProjection>;
   projectionOrder: string[];
+  activeMutatingExecutionRoots: Readonly<
+    Record<string, ActiveMutatingExecutionRoot>
+  >;
   activateThread: (
     threadId: string | null,
     options?: ActivateThreadOptions,
   ) => Promise<void>;
   evictThread: (threadId: string) => Promise<void>;
+  clearActiveMutatingRoot: (threadId: string) => void;
   retryActiveSubscription: () => Promise<void>;
   syncActiveThreadSnapshot: () => Promise<void>;
   loadTurnItemDetail: (
@@ -110,7 +109,20 @@ function createProjectionWriters(
         state.activeThreadId,
         maxCachedThreads,
       );
-      return { projections: record, projectionOrder: order };
+      const nextActiveMutatingRoots = reconcileActiveMutatingExecutionRoots(
+        state.activeMutatingExecutionRoots,
+        state.projections,
+        record,
+        threadId,
+      );
+      if (nextActiveMutatingRoots === state.activeMutatingExecutionRoots) {
+        return { projections: record, projectionOrder: order };
+      }
+      return {
+        projections: record,
+        projectionOrder: order,
+        activeMutatingExecutionRoots: nextActiveMutatingRoots,
+      };
     });
   };
 
@@ -161,7 +173,7 @@ async function openThreadSubscription(
   );
 
   try {
-    const handle = await ctx.transport.subscribeThread(threadId, (message) =>
+    const handle = await subscribeThread(threadId, (message) =>
       handleIncomingStreamMessage(ctx, threadId, expectedGen, message),
     );
     if (ctx.session.generation !== expectedGen) {
@@ -222,16 +234,25 @@ async function evictThreadProjection(
     if (!(threadId in state.projections)) return state;
     const nextProjections = { ...state.projections };
     delete nextProjections[threadId];
+    const nextOrder = state.projectionOrder.filter((id) => id !== threadId);
+    if (!(threadId in state.activeMutatingExecutionRoots)) {
+      return {
+        projections: nextProjections,
+        projectionOrder: nextOrder,
+      };
+    }
+    const nextActiveMutatingRoots = { ...state.activeMutatingExecutionRoots };
+    delete nextActiveMutatingRoots[threadId];
     return {
       projections: nextProjections,
-      projectionOrder: state.projectionOrder.filter((id) => id !== threadId),
+      projectionOrder: nextOrder,
+      activeMutatingExecutionRoots: nextActiveMutatingRoots,
     };
   });
 }
 
 // Assembles the Zustand state slice and actions bound to one projection store session.
 function buildProjectionStoreState(params: {
-  transport: ThreadStreamTransport;
   session: ProjectionStoreSession;
   maxCachedThreads: number;
   maxCachedItemDetailsPerThread: number;
@@ -240,7 +261,6 @@ function buildProjectionStoreState(params: {
   get: ProjectionStoreGet;
 }): ThreadProjectionStoreState {
   const {
-    transport,
     session,
     maxCachedThreads,
     maxCachedItemDetailsPerThread,
@@ -263,7 +283,6 @@ function buildProjectionStoreState(params: {
   });
 
   streamCtx = {
-    transport,
     session,
     deltaBatcher,
     getProjection: (threadId) => get().projections[threadId],
@@ -291,7 +310,6 @@ function buildProjectionStoreState(params: {
   };
 
   const historyActions = createProjectionHistoryActions({
-    transport,
     getGeneration: () => session.generation,
     getActiveThreadId: () => get().activeThreadId,
     getProjection: (threadId) => get().projections[threadId],
@@ -319,6 +337,7 @@ function buildProjectionStoreState(params: {
     activeThreadId: null,
     projections: {},
     projectionOrder: [],
+    activeMutatingExecutionRoots: {},
     activateThread: async (threadId, options) => {
       const anchorTurnId = options?.anchorTurnId ?? null;
       if (
@@ -336,6 +355,17 @@ function buildProjectionStoreState(params: {
     },
     evictThread: (threadId) =>
       evictThreadProjection(streamCtx, set, get, threadId),
+    clearActiveMutatingRoot: (threadId) =>
+      set((state) => {
+        if (!(threadId in state.activeMutatingExecutionRoots)) {
+          return state;
+        }
+        const nextActiveMutatingRoots = {
+          ...state.activeMutatingExecutionRoots,
+        };
+        delete nextActiveMutatingRoots[threadId];
+        return { activeMutatingExecutionRoots: nextActiveMutatingRoots };
+      }),
     retryActiveSubscription: async () => {
       const threadId = get().activeThreadId;
       if (!threadId) return;
@@ -354,9 +384,8 @@ function buildProjectionStoreState(params: {
   };
 }
 
-// Creates an isolated read-only thread projection store bound to the given stream transport.
+// Creates an isolated read-only thread projection store backed by the active desktop transport.
 export function createThreadProjectionStore(
-  transport: ThreadStreamTransport,
   maxCachedThreads: number = MAX_CACHED_THREAD_PROJECTIONS,
   maxCachedItemDetailsPerThread: number = MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   options?: CreateThreadProjectionStoreOptions,
@@ -372,7 +401,6 @@ export function createThreadProjectionStore(
 
   return createStore<ThreadProjectionStoreState>((set, get) =>
     buildProjectionStoreState({
-      transport,
       session,
       maxCachedThreads,
       maxCachedItemDetailsPerThread,
@@ -383,17 +411,8 @@ export function createThreadProjectionStore(
   );
 }
 
-const defaultTransport: ThreadStreamTransport = {
-  subscribeThread,
-  fetchThreadSnapshot,
-  getThreadHistoryPage,
-  getThreadHistoryAroundTurn,
-  getTurnItemDetail,
-};
-
 /** Singleton read-only thread projection store shared across the desktop renderer. */
 export const threadProjectionStore = createThreadProjectionStore(
-  defaultTransport,
   MAX_CACHED_THREAD_PROJECTIONS,
 );
 

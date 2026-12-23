@@ -1,0 +1,17 @@
+id: ts-no-double-assertion
+language: tsx
+severity: error
+message: "Double type assertions (`as unknown as T` / `as any as T`) are forbidden in production TS/TSX; use standard type declarations or runtime guards."
+files:
+  - "apps/desktop/ui/**/*.{ts,tsx}"
+  - "packages/*/src/**/*.{ts,tsx}"
+  - "scripts/**/*.ts"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+  - "scripts/test/**"
+rule:
+  any:
+    - pattern: "$EXPR as unknown as $TYPE"
+    - pattern: "$EXPR as any as $TYPE"
+    - pattern: "($EXPR as unknown) as $TYPE"
+    - pattern: "($EXPR as any) as $TYPE"

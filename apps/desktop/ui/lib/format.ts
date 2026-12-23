@@ -1,8 +1,7 @@
 /**
- * Shared human-readable formatting and token/cost/countdown helpers for renderer UI.
+ * Shared human-readable byte-size and date/time formatting helpers for renderer UI.
  * Pure, host-independent helpers without business-feature or i18n imports.
  */
-import type { CostConfidence } from "@pamu/contracts";
 
 export type ByteUnitStandard = "iec" | "jedec";
 export type ByteUnitTier = "B" | "K" | "M" | "G";
@@ -88,34 +87,50 @@ export function formatByteSize(
   return `${scaled.toFixed(places)} ${label}`;
 }
 
-// Formats a compact relative timestamp (e.g. "now", "5m", "2h", "3d").
+const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+
+// Returns a cached Intl.RelativeTimeFormat configured for compact auto-labeled relative timestamps.
+function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
+  const key = locale.trim() || "en-US";
+  let formatter = relativeTimeFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(key, {
+      numeric: "auto",
+      style: "narrow",
+    });
+    relativeTimeFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+// Formats a compact relative timestamp using Web Standard `Intl.RelativeTimeFormat`.
 export function formatRelativeTime(
   timestampMs: number,
   locale: string,
   nowMs: number = Date.now(),
 ): string {
-  const isChinese = locale.toLowerCase().startsWith("zh");
+  const formatter = getRelativeTimeFormatter(locale);
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
-    return isChinese ? "刚刚" : "now";
+    return formatter.format(0, "second");
   }
   const diffSeconds = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
   if (diffSeconds < 60) {
-    return isChinese ? "刚刚" : "now";
+    return formatter.format(0, "second");
   }
   const minutes = Math.floor(diffSeconds / 60);
   if (minutes < 60) {
-    return isChinese ? `${minutes}分` : `${minutes}m`;
+    return formatter.format(-minutes, "minute");
   }
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
-    return isChinese ? `${hours}小时` : `${hours}h`;
+    return formatter.format(-hours, "hour");
   }
   const days = Math.floor(hours / 24);
   if (days < 30) {
-    return isChinese ? `${days}天` : `${days}d`;
+    return formatter.format(-days, "day");
   }
   const months = Math.floor(days / 30);
-  return isChinese ? `${months}月` : `${months}mo`;
+  return formatter.format(-months, "month");
 }
 
 // Formats an archive list timestamp for display using Intl.DateTimeFormat with safe fallback.
@@ -133,99 +148,4 @@ export function formatArchiveTimestamp(
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date(timestampMs));
-}
-
-// Formats a token integer into compact human-readable form (e.g. 1.24M, 48.5K, 920).
-export function formatCompactTokens(tokens: number): string {
-  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
-  if (tokens >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(2)}B`;
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
-  return Math.trunc(tokens).toLocaleString();
-}
-
-const NANODOLLARS_PER_USD = 1_000_000_000;
-
-// Formats integer nanodollars strictly respecting three-state cost confidence (never faking $0 for unknown).
-export function formatUsageUsd(
-  nanodollars: number | null | undefined,
-  confidence: CostConfidence,
-  unknownLabel: string,
-): string {
-  if (
-    confidence === "unknown" ||
-    nanodollars === null ||
-    nanodollars === undefined
-  ) {
-    return unknownLabel;
-  }
-  if (!Number.isFinite(nanodollars) || nanodollars < 0) return unknownLabel;
-  if (nanodollars === 0) return "$0.00";
-  const amount = nanodollars / NANODOLLARS_PER_USD;
-  if (amount < 0.01) return `$${amount.toFixed(4)}`;
-  return `$${amount.toFixed(2)}`;
-}
-
-// Formats a positive nanodollar cache-savings amount as USD.
-export function formatSavingsUsd(nanodollars: number): string {
-  if (!Number.isFinite(nanodollars) || nanodollars <= 0) return "$0.00";
-  const amount = nanodollars / NANODOLLARS_PER_USD;
-  if (amount < 0.01) return `$${amount.toFixed(4)}`;
-  return `$${amount.toFixed(2)}`;
-}
-
-// Formats an optional [0..1] ratio into a whole-percentage string.
-export function formatPercent(ratio: number | null | undefined): string {
-  if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
-    return "—";
-  }
-  return `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`;
-}
-
-// Formats a remaining countdown duration in milliseconds into a compact string (e.g. "2m 15s", "1h 10m").
-export function formatCountdownMs(remainingMs: number): string {
-  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return "0s";
-  const totalSecs = Math.ceil(remainingMs / 1_000);
-  const hours = Math.floor(totalSecs / 3_600);
-  const minutes = Math.floor((totalSecs % 3_600) / 60);
-  const seconds = totalSecs % 60;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0)
-    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
-  return `${seconds}s`;
-}
-
-// Computes remaining milliseconds until `resetAtMs`, falling back to `anchorAtMs + retryAfterMs` when unset.
-export function resolveRemainingRateLimitMs(
-  resetAtMs: number | null | undefined,
-  retryAfterMs: number | null | undefined,
-  nowMs: number,
-  anchorAtMs?: number | null,
-): number | null {
-  if (typeof resetAtMs === "number" && Number.isFinite(resetAtMs)) {
-    return Math.max(0, resetAtMs - nowMs);
-  }
-  if (
-    typeof retryAfterMs === "number" &&
-    Number.isFinite(retryAfterMs) &&
-    retryAfterMs > 0
-  ) {
-    if (typeof anchorAtMs === "number" && Number.isFinite(anchorAtMs)) {
-      return Math.max(0, anchorAtMs + retryAfterMs - nowMs);
-    }
-    return retryAfterMs;
-  }
-  return null;
-}
-
-// Returns DESIGN.md semantic badge classes for each three-state CostConfidence level.
-export function confidenceBadgeClass(confidence: CostConfidence): string {
-  switch (confidence) {
-    case "known":
-      return "bg-success-surface text-success-surface-foreground";
-    case "estimated":
-      return "bg-info-surface text-info-surface-foreground";
-    case "unknown":
-      return "bg-warning-surface text-warning-surface-foreground";
-  }
 }

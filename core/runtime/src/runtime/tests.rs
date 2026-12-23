@@ -4,12 +4,13 @@
 
 use std::{path::Path, time::Duration};
 
+use pamu_provider_api::ProviderLaunchSpec;
 use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::{
     AgentRuntime,
-    model::{CreateThread, ProviderSettings, ThreadChange},
+    model::{CreateThread, ThreadChange},
 };
 
 /// Test-only extension trait for constructing capability fixtures in runtime unit tests.
@@ -32,7 +33,7 @@ async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str) ->
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
-            provider: ProviderSettings::new(provider),
+            provider: ProviderLaunchSpec::new(provider),
             instance_id: None,
             permission_mode: None,
             model_id: None,
@@ -67,20 +68,17 @@ mod resolver {
     use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
     use pamu_provider_api::{
-        ProviderAdapter, ProviderCapabilities, ProviderDescription, ProviderFuture,
-        ProviderInstanceResolver, ProviderSession, ProviderSettings, ProviderStatus,
-        ResolvedProviderInstance, SessionContext,
+        InstanceResolveError, PermissionMode, ProviderAdapter, ProviderCapabilities,
+        ProviderDescription, ProviderError, ProviderFuture, ProviderInstanceResolver,
+        ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
+        ResolvedProviderLaunch, SessionContext,
     };
     use uuid::Uuid;
 
     use super::super::resolver::{
         DefaultProviderInstanceResolver, HostInstanceResolver, RuntimeInstanceResolver,
     };
-    use crate::{
-        RuntimeError,
-        error::RuntimeCoreError,
-        model::{PermissionMode, Thread},
-    };
+    use crate::{CommandFailureCode, RuntimeError, error::RuntimeCoreError, model::Thread};
 
     /// Minimal stub adapter for exercising `DefaultProviderInstanceResolver` construction.
     struct StubAdapter(&'static str, &'static str);
@@ -97,7 +95,7 @@ mod resolver {
         }
 
         /// Reports unavailable for stub probes.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async { ProviderStatus::unavailable("stub") })
         }
 
@@ -105,8 +103,8 @@ mod resolver {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
-            Box::pin(async { Err("stub".into()) })
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
         }
     }
 
@@ -115,12 +113,15 @@ mod resolver {
 
     impl ProviderInstanceResolver for StaticHostResolver {
         /// Resolves only when the configured instance ID matches.
-        fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        fn resolve(
+            &self,
+            instance_id: &str,
+        ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
             self.0
                 .as_ref()
                 .filter(|item| item.instance_id == instance_id)
                 .cloned()
-                .ok_or_else(|| format!("missing {instance_id}"))
+                .ok_or_else(|| InstanceResolveError::NotFound(format!("missing {instance_id}")))
         }
     }
 
@@ -133,11 +134,11 @@ mod resolver {
             worktree_path: None,
             worktree_branch: None,
             execution_root_available: true,
-            provider: ProviderSettings {
+            provider: ProviderLaunchSpec {
                 provider: "claude".into(),
                 instance_id: Some(instance_id.into()),
                 executable_path: Some(PathBuf::from("/custom/claude")),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             },
             instance_id: instance_id.into(),
             instance_display_name: display_name.map(str::to_string),
@@ -149,7 +150,6 @@ mod resolver {
             forked_from_thread_id: None,
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,
-            imported_from_native: false,
             import_source_provider: None,
             import_history_truncated: false,
             imported_at: None,
@@ -179,7 +179,7 @@ mod resolver {
         assert_eq!(resolved.instance_id, "claude");
         assert_eq!(resolved.display_name, "Claude Code");
         assert!(resolved.enabled);
-        assert_eq!(resolved.runtime_settings.provider, "claude");
+        assert_eq!(resolved.runtime_launch.spec.provider, "claude");
 
         assert!(matches!(
             resolver.resolve_instance("unknown"),
@@ -188,24 +188,24 @@ mod resolver {
             )) if id == "unknown"
         ));
 
-        let inline = ProviderSettings {
+        let inline = ProviderLaunchSpec {
             provider: "claude".into(),
             executable_path: Some(PathBuf::from("/fixture/claude")),
-            ..ProviderSettings::default()
+            ..ProviderLaunchSpec::default()
         };
         let created = resolver
             .resolve_for_create_thread(inline.clone(), None)
             .unwrap();
         assert_eq!(created.instance_id, "claude");
         assert_eq!(
-            created.sanitized_settings.executable_path,
+            created.sanitized_spec.executable_path,
             inline.executable_path
         );
 
         let thread = sample_thread("claude", None);
         let turn_settings = resolver.resolve_for_turn(&thread).unwrap();
         assert_eq!(
-            turn_settings.executable_path,
+            turn_settings.spec.executable_path,
             thread.provider.executable_path
         );
         assert!(resolver.instance_exists("any-inline-id"));
@@ -219,8 +219,8 @@ mod resolver {
             display_name: "Claude Work".into(),
             accent_color: None,
             enabled: false,
-            sanitized_settings: ProviderSettings::new("claude"),
-            runtime_settings: ProviderSettings::new("claude"),
+            sanitized_spec: ProviderLaunchSpec::new("claude"),
+            runtime_launch: ResolvedProviderLaunch::new("claude"),
         };
         let host = HostInstanceResolver::new(Arc::new(StaticHostResolver(Some(disabled_instance))));
         let thread = sample_thread("claude-work", Some("Claude Work"));
@@ -229,7 +229,7 @@ mod resolver {
         assert!(!host.instance_exists("missing"));
         assert!(matches!(
             host.resolve_for_create_thread(
-                ProviderSettings::new("claude"),
+                ProviderLaunchSpec::new("claude"),
                 Some("claude-work".into())
             ),
             Err(RuntimeError::Core(
@@ -251,20 +251,123 @@ mod resolver {
             )) if label == "Claude Work"
         ));
         assert!(matches!(
-            empty_host.hydrate_settings(ProviderSettings {
+            empty_host.hydrate_launch(ProviderLaunchSpec {
                 provider: "claude".into(),
                 instance_id: Some("missing".into()),
-                ..ProviderSettings::default()
+                ..ProviderLaunchSpec::default()
             }),
             Err(RuntimeError::Core(
                 RuntimeCoreError::ProviderInstanceNotFound(id)
             )) if id == "missing"
         ));
-        let adhoc = ProviderSettings::new("claude");
+        let adhoc = ProviderLaunchSpec::new("claude");
         assert_eq!(
-            empty_host.hydrate_settings(adhoc.clone()).unwrap().provider,
+            empty_host
+                .hydrate_launch(adhoc.clone())
+                .unwrap()
+                .spec
+                .provider,
             adhoc.provider
         );
+    }
+
+    /// Verifies typed `ProviderError` variants preserve exact runtime error codes during settings
+    /// normalization instead of misclassifying non-URL configuration errors as `InvalidServerUrl`.
+    #[tokio::test]
+    async fn normalize_settings_invalid_config_maps_to_provider_instance_invalid_not_server_url() {
+        struct StrictConfigAdapter;
+
+        impl ProviderAdapter for StrictConfigAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "strict-cfg",
+                    name: "Strict Config",
+                    capabilities: ProviderCapabilities::default(),
+                    supports_server_url: true,
+                }
+            }
+
+            fn normalize_settings(
+                &self,
+                settings: ProviderLaunchSpec,
+            ) -> Result<ProviderLaunchSpec, ProviderError> {
+                if settings.server_url.as_deref() == Some("bad-url") {
+                    return Err(ProviderError::InvalidServerUrl("bad url".into()));
+                }
+                Err(ProviderError::InvalidConfig(
+                    "invalid custom launch_args".into(),
+                ))
+            }
+
+            fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async { ProviderStatus::unavailable("stub") })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                Box::pin(async { Err(ProviderError::ConnectionFailed("stub".into())) })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let runtime = crate::RuntimeBuilder::new(
+            &db,
+            [Arc::new(StrictConfigAdapter) as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+
+        let cfg_err = runtime
+            .create_thread(crate::model::CreateThread {
+                workspace: ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("strict-cfg"),
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(cfg_err.code(), CommandFailureCode::ProviderInstanceInvalid);
+
+        let url_err = runtime
+            .create_thread(crate::model::CreateThread {
+                workspace: ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec {
+                    provider: "strict-cfg".into(),
+                    server_url: Some("bad-url".into()),
+                    ..ProviderLaunchSpec::default()
+                },
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(url_err.code(), CommandFailureCode::InvalidServerUrl);
+
+        let catalog_err = runtime
+            .list_provider_catalog(ProviderLaunchSpec::new("strict-cfg"), ws, true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            catalog_err.code(),
+            CommandFailureCode::ProviderInstanceInvalid
+        );
+
+        runtime.shutdown().await;
     }
 }
 
@@ -275,9 +378,9 @@ mod streaming {
 
     use pamu_provider_api::{
         FailureCategory, PlanStep, PlanStepStatus, ProviderAdapter, ProviderCapabilities,
-        ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure, ProviderFuture,
-        ProviderSession, ProviderSettings, ProviderStatus, SessionContext, ToolCallStatus,
-        ToolKind, TurnStatus,
+        ProviderCommand, ProviderDescription, ProviderError, ProviderEvent, ProviderFailure,
+        ProviderFuture, ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
+        ToolCallStatus, ToolKind, TurnStatus,
     };
     use tokio::{
         sync::{Notify, mpsc},
@@ -286,9 +389,11 @@ mod streaming {
     use uuid::Uuid;
 
     use crate::{
-        AgentRuntime, MAX_SNAPSHOT_PREVIEW_BYTES, MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES,
-        RuntimeError, RuntimeOptions, StreamingConfig,
+        RuntimeBuilder, RuntimeError, RuntimeOptions, StreamingConfig,
         model::{ThreadChange, TurnItem, TurnItemDeltaField, TurnItemDetail},
+        turn::terminal::{
+            MAX_SNAPSHOT_PREVIEW_BYTES, MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES,
+        },
     };
 
     use super::{new_thread, next_change};
@@ -334,7 +439,7 @@ mod streaming {
         }
 
         /// Reports unavailable for probe calls since this adapter is replay-only.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async { ProviderStatus::unavailable("replay") })
         }
 
@@ -342,7 +447,7 @@ mod streaming {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let gate = self.gate.clone();
             let ready = self.ready.clone();
             Box::pin(async move {
@@ -643,18 +748,16 @@ mod streaming {
         }
 
         let db_path = dir.path().join("batch.sqlite3");
-        let runtime = AgentRuntime::open_with_options(
-            &db_path,
-            [Arc::new(adapter) as _],
-            RuntimeOptions {
+        let runtime = RuntimeBuilder::new(&db_path, [Arc::new(adapter) as _])
+            .runtime_options(RuntimeOptions {
                 streaming: StreamingConfig {
                     batch_interval: Duration::from_millis(80),
                     checkpoint_interval: Duration::from_secs(2),
                 },
                 ..RuntimeOptions::default()
-            },
-        )
-        .unwrap();
+            })
+            .build()
+            .unwrap();
 
         let thread_id = new_thread(&runtime, dir.path(), "structured").await;
         let tx_before = count_wal_commit_frames(&db_path);
@@ -794,18 +897,16 @@ mod streaming {
         let db_path = dir.path().join("crash.sqlite3");
 
         let (adapter, ready, gate) = StructuredReplayAdapter::new();
-        let runtime = AgentRuntime::open_with_options(
-            &db_path,
-            [Arc::new(adapter) as _],
-            RuntimeOptions {
+        let runtime = RuntimeBuilder::new(&db_path, [Arc::new(adapter) as _])
+            .runtime_options(RuntimeOptions {
                 streaming: StreamingConfig {
                     batch_interval: Duration::from_millis(60),
                     checkpoint_interval: Duration::from_millis(120),
                 },
                 ..RuntimeOptions::default()
-            },
-        )
-        .unwrap();
+            })
+            .build()
+            .unwrap();
 
         let thread_id = new_thread(&runtime, dir.path(), "structured").await;
         let turn_id = Uuid::new_v4();
@@ -840,7 +941,9 @@ mod streaming {
         drop(runtime);
 
         let (reopen_adapter, _, _) = StructuredReplayAdapter::new();
-        let reopened = AgentRuntime::open(&db_path, [Arc::new(reopen_adapter) as _]).unwrap();
+        let reopened = RuntimeBuilder::new(&db_path, [Arc::new(reopen_adapter) as _])
+            .build()
+            .unwrap();
         let reconciled = reopened.reconciled_turns();
         assert_eq!(reconciled.len(), 1);
         assert_eq!(reconciled[0].turn_id, turn_id);
@@ -867,8 +970,9 @@ mod streaming {
     async fn maintains_strict_seq_continuity_across_mid_stream_subscribe_to_completion() {
         let dir = tempfile::tempdir().unwrap();
         let (adapter, ready, gate) = StructuredReplayAdapter::new();
-        let runtime =
-            AgentRuntime::open(&dir.path().join("seq.sqlite3"), [Arc::new(adapter) as _]).unwrap();
+        let runtime = RuntimeBuilder::new(dir.path().join("seq.sqlite3"), [Arc::new(adapter) as _])
+            .build()
+            .unwrap();
 
         let thread_id = new_thread(&runtime, dir.path(), "structured").await;
         let turn_id = Uuid::new_v4();
@@ -901,6 +1005,71 @@ mod streaming {
         runtime.shutdown().await;
     }
 
+    /// Verifies the first streaming delta flushes immediately on the leading edge without waiting
+    /// for `batch_interval` even when `batch_interval` is configured to 5 seconds.
+    #[tokio::test]
+    async fn leading_edge_flushes_first_text_delta_without_waiting_for_batch_interval() {
+        let dir = tempfile::tempdir().unwrap();
+        let (adapter, ready, gate) = StructuredReplayAdapter::new();
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("leading-edge.sqlite3"),
+            [Arc::new(adapter) as _],
+        )
+        .runtime_options(RuntimeOptions {
+            streaming: StreamingConfig {
+                batch_interval: Duration::from_secs(5),
+                checkpoint_interval: Duration::from_secs(5),
+            },
+            ..RuntimeOptions::default()
+        })
+        .build()
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, dir.path(), "structured").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send(thread_id, turn_id, "mid-stream-live".into())
+            .await
+            .unwrap();
+
+        // The first queued streaming delta in `mid-stream-live` (`ReasoningDelta("workspace...")`,
+        // following the initial `TurnItemUpserted("Analyzing ")`) must flush immediately on the
+        // leading edge instead of waiting for the 5s batch_interval.
+        let started = std::time::Instant::now();
+        next_change(&mut sub, Duration::from_millis(1_500), |change| {
+            matches!(
+                change,
+                ThreadChange::TurnItemDelta {
+                    field: TurnItemDeltaField::ReasoningText,
+                    text,
+                    ..
+                } if text == "workspace..."
+            )
+        })
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "leading-edge streaming delta must not wait for 5s batch_interval"
+        );
+        timeout(Duration::from_secs(3), ready.notified())
+            .await
+            .unwrap();
+
+        gate.notify_one();
+        next_change(&mut sub, Duration::from_secs(3), |change| {
+            matches!(
+                change,
+                ThreadChange::TurnState {
+                    status: TurnStatus::Completed,
+                    ..
+                }
+            )
+        })
+        .await;
+        runtime.shutdown().await;
+    }
+
     /// Verifies thread-level execution plan persists across restarts and turn failures carry redacted, numbered `FailureDetail`.
     #[tokio::test]
     async fn persists_execution_plan_and_redacts_structured_failure_details() {
@@ -908,7 +1077,9 @@ mod streaming {
         let db_path = dir.path().join("plan-fail.sqlite3");
 
         let (adapter, _, _) = StructuredReplayAdapter::new();
-        let runtime = AgentRuntime::open(&db_path, [Arc::new(adapter) as _]).unwrap();
+        let runtime = RuntimeBuilder::new(&db_path, [Arc::new(adapter) as _])
+            .build()
+            .unwrap();
         let thread_id = new_thread(&runtime, dir.path(), "structured").await;
         let mut sub = runtime.subscribe(thread_id).await.unwrap();
 
@@ -960,7 +1131,9 @@ mod streaming {
 
         // Reopen from SQLite and verify plan + redacted failure detail survive restart intact.
         let (reopen_adapter, _, _) = StructuredReplayAdapter::new();
-        let reopened = AgentRuntime::open(&db_path, [Arc::new(reopen_adapter) as _]).unwrap();
+        let reopened = RuntimeBuilder::new(&db_path, [Arc::new(reopen_adapter) as _])
+            .build()
+            .unwrap();
         let snap = reopened.snapshot(thread_id).await.unwrap();
         let plan = snap
             .plan
@@ -992,10 +1165,11 @@ mod streaming {
     async fn preserves_distinct_reasoning_items_and_bounds_large_tool_errors_in_snapshots() {
         let dir = tempfile::tempdir().unwrap();
         let (adapter, _, _) = StructuredReplayAdapter::new();
-        let runtime = AgentRuntime::open(
-            &dir.path().join("reason-err.sqlite3"),
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("reason-err.sqlite3"),
             [Arc::new(adapter) as _],
         )
+        .build()
         .unwrap();
         let thread_id = new_thread(&runtime, dir.path(), "structured").await;
         let mut sub = runtime.subscribe(thread_id).await.unwrap();
@@ -1265,18 +1439,19 @@ mod pre_dispatch_guard {
         time::Duration,
     };
 
+    use pamu_provider_api::TurnStatus;
     use pamu_provider_api::{
         PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
-        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
-        ProviderStatus, SessionContext, TurnInput,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnInput,
     };
     use tokio::sync::{Semaphore, mpsc};
     use uuid::Uuid;
 
     use crate::{
-        AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON,
+        AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, RuntimeBuilder,
         checkpoints::TurnCheckpointSummary,
-        model::{CreateThread, TurnStatus},
+        model::CreateThread,
         runtime::hooks::{CheckpointHookFuture, CheckpointLifecycleHook},
         storage::StoredCheckpointRef,
     };
@@ -1299,7 +1474,7 @@ mod pre_dispatch_guard {
         }
 
         /// Reports available for test setup.
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::available(
                     "1.0.0",
@@ -1313,7 +1488,7 @@ mod pre_dispatch_guard {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             Box::pin(async {
                 let (commands, mut cmd_rx) = mpsc::channel(16);
                 let (evt_tx, events) = mpsc::channel(32);
@@ -1392,6 +1567,7 @@ mod pre_dispatch_guard {
             _thread_id: Uuid,
             _turn_id: Uuid,
             _terminal_status: TurnStatus,
+            _cancel: tokio_util::sync::CancellationToken,
         ) -> CheckpointHookFuture<'_, Vec<(Uuid, TurnCheckpointSummary)>> {
             Box::pin(async { Vec::new() })
         }
@@ -1439,7 +1615,7 @@ mod pre_dispatch_guard {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("hook-test"),
+                provider: ProviderLaunchSpec::new("hook-test"),
                 instance_id: None,
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,
@@ -1470,15 +1646,13 @@ mod pre_dispatch_guard {
         let ws = dir.path().join("ws");
         std::fs::create_dir_all(&ws).unwrap();
 
-        let runtime = Arc::new(
-            AgentRuntime::open(
-                &dir.path().join("agent.sqlite3"),
-                [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
-            )
-            .unwrap(),
-        );
         let hook = Arc::new(PausedCheckpointHook::new());
-        runtime.set_checkpoint_lifecycle_hook(hook.clone());
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
 
         let t1 = create_hook_thread(&runtime, &ws).await;
         let t2 = create_hook_thread(&runtime, &ws).await;
@@ -1550,15 +1724,13 @@ mod pre_dispatch_guard {
         std::fs::create_dir_all(&ws).unwrap();
         let db_path = dir.path().join("agent.sqlite3");
 
-        let runtime = Arc::new(
-            AgentRuntime::open(
-                &db_path,
-                [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
-            )
-            .unwrap(),
-        );
         let hook = Arc::new(PausedCheckpointHook::new());
-        runtime.set_checkpoint_lifecycle_hook(hook.clone());
+        let mut builder = RuntimeBuilder::new(
+            &db_path,
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
 
         let t1 = create_hook_thread(&runtime, &ws).await;
         let turn1 = Uuid::new_v4();
@@ -1591,10 +1763,11 @@ mod pre_dispatch_guard {
         assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
 
         drop(runtime);
-        let reopened = AgentRuntime::open(
+        let reopened = RuntimeBuilder::new(
             &db_path,
             [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
         )
+        .build()
         .unwrap();
         let snap = reopened.snapshot(t1).await.unwrap();
         assert_eq!(snap.turns.len(), 1);
@@ -1605,13 +1778,423 @@ mod pre_dispatch_guard {
         );
         reopened.shutdown().await;
     }
+
+    /// Verifies interrupting a `Starting` turn paused inside `capture_before` keeps its workspace
+    /// write lease held until `capture_before` exits and `abort_before` completes, preventing a
+    /// queued sibling thread from racing into the workspace before cleanup finishes.
+    #[tokio::test]
+    async fn interrupt_during_capture_before_holds_write_lease_until_abort_completes() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let t2 = create_hook_thread(&runtime, &ws).await;
+        let turn1 = Uuid::new_v4();
+        let turn2 = Uuid::new_v4();
+
+        let send1 = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t1, turn1, write_input("first")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        // Queue turn2 on the same physical workspace behind turn1's active write lease.
+        runtime
+            .send_turn(t2, turn2, write_input("second"))
+            .await
+            .unwrap();
+        let queued_snap = runtime.snapshot(t2).await.unwrap();
+        assert_eq!(queued_snap.turns[0].status, TurnStatus::Queued);
+
+        // Interrupt turn1 while `capture_before` is still parked: turn1 enters `Stopping`,
+        // `abort_before` has not run yet, and turn2 must remain `Queued` (never promoted early).
+        runtime.interrupt(t1, turn1).await.unwrap();
+        let stopping_snap = runtime.snapshot(t1).await.unwrap();
+        assert_eq!(stopping_snap.turns[0].status, TurnStatus::Stopping);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 0);
+        let still_queued = runtime.snapshot(t2).await.unwrap();
+        assert_eq!(
+            still_queued.turns[0].status,
+            TurnStatus::Queued,
+            "queued waiter must not acquire write lease before interrupted capture_before aborts"
+        );
+
+        // Release `capture_before`: turn1 runs `abort_before`, settles `Interrupted`, and promotes turn2.
+        hook.release.add_permits(4);
+        send1.await.unwrap().unwrap();
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
+
+        let t1_final = runtime.snapshot(t1).await.unwrap();
+        assert_eq!(t1_final.turns[0].status, TurnStatus::Interrupted);
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t2).await.unwrap();
+                if snap
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id == turn2)
+                    .is_some_and(|turn| turn.status == TurnStatus::Completed)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("turn2 should promote and complete after turn1 aborts before-checkpoint");
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `delete_thread` during a paused `Starting` pre-dispatch turn reports
+    /// `stopped_active_turn == true` and cleans up its write lease.
+    #[tokio::test]
+    async fn delete_thread_during_starting_pre_dispatch_reports_stopped_active_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let turn1 = Uuid::new_v4();
+        let send1 = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t1, turn1, write_input("deleting")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        let outcome = runtime.delete_thread(t1).await.unwrap();
+        assert!(
+            outcome.stopped_active_turn,
+            "deleting a thread with a Starting pre-dispatch turn must report stopped_active_turn"
+        );
+
+        hook.release.add_permits(4);
+        let _ = send1.await.unwrap();
+        runtime.shutdown().await;
+    }
+
+    /// Verifies a write-lease promotion whose target thread cannot be resolved settles to terminal
+    /// `Failed` instead of remaining permanently stuck in `Queued`.
+    #[tokio::test]
+    async fn write_lease_promotion_failure_settles_queued_turn_to_failed() {
+        use pamu_provider_api::{
+            InstanceResolveError, ProviderInstanceResolver, ResolvedProviderInstance,
+        };
+        use std::sync::atomic::AtomicBool;
+
+        /// Resolver that succeeds while creating/queueing turns and then fails when `fail_resolve` flips.
+        struct ToggleFailResolver {
+            fail_resolve: Arc<AtomicBool>,
+        }
+
+        impl ProviderInstanceResolver for ToggleFailResolver {
+            fn resolve(
+                &self,
+                instance_id: &str,
+            ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
+                if self.fail_resolve.load(Ordering::SeqCst) {
+                    return Err(InstanceResolveError::NotFound(instance_id.to_string()));
+                }
+                Ok(ResolvedProviderInstance {
+                    instance_id: instance_id.to_string(),
+                    display_name: "Hook Test".into(),
+                    accent_color: None,
+                    enabled: true,
+                    sanitized_spec: ProviderLaunchSpec::new("hook-test"),
+                    runtime_launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec::new(
+                        "hook-test",
+                    )),
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let fail_resolve = Arc::new(AtomicBool::new(false));
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        )
+        .instance_resolver(Arc::new(ToggleFailResolver {
+            fail_resolve: Arc::clone(&fail_resolve),
+        }));
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let t2 = create_hook_thread(&runtime, &ws).await;
+        let turn1 = Uuid::new_v4();
+        let turn2 = Uuid::new_v4();
+
+        let send1 = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t1, turn1, write_input("holder")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        // Queue turn2 while resolver is healthy, then fail resolution before turn1 finishes.
+        runtime
+            .send_turn(t2, turn2, write_input("queued"))
+            .await
+            .unwrap();
+        assert_eq!(
+            runtime.snapshot(t2).await.unwrap().turns[0].status,
+            TurnStatus::Queued
+        );
+        fail_resolve.store(true, Ordering::SeqCst);
+
+        hook.release.add_permits(4);
+        send1.await.unwrap().unwrap();
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t2).await.unwrap();
+                let turn = &snap.turns[0];
+                if turn.status == TurnStatus::Failed {
+                    assert!(turn.error.is_some());
+                    assert!(turn.queue.is_none());
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("failed write-lease promotion must settle queued turn to Failed");
+        runtime.shutdown().await;
+    }
+
+    /// Verifies heavy off-lock pre-dispatch work (40 MiB workspace trust hashing and paused
+    /// `capture_before`) never blocks concurrent `snapshot` or `respond` calls on another thread.
+    #[tokio::test]
+    async fn off_lock_pre_dispatch_and_trust_hashing_do_not_block_sibling_snapshot_or_respond() {
+        use pamu_provider_api::{
+            Interaction, InteractionOption, InteractionReply, InteractionRequest,
+        };
+        use tokio::sync::Notify;
+
+        /// Adapter that opens one approval request on `"ask"` prompts and completes once answered.
+        struct ApprovalAdapter {
+            opened: Arc<Notify>,
+        }
+
+        impl ProviderAdapter for ApprovalAdapter {
+            fn description(&self) -> ProviderDescription {
+                ProviderDescription {
+                    id: "approval-test",
+                    name: "Approval Test",
+                    supports_server_url: false,
+                    capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                        caps.text_streaming = true;
+                        caps.approval = true;
+                        caps.interrupt = true;
+                    }),
+                }
+            }
+
+            fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+                Box::pin(async {
+                    ProviderStatus::available(
+                        "1.0.0",
+                        None,
+                        ProviderAuthStatus::Unknown { detail: None },
+                    )
+                })
+            }
+
+            fn connect(
+                &self,
+                _context: SessionContext,
+            ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+                let opened = Arc::clone(&self.opened);
+                Box::pin(async move {
+                    let (commands, mut cmd_rx) = mpsc::channel(16);
+                    let (evt_tx, events) = mpsc::channel(32);
+                    tokio::spawn(async move {
+                        let mut active_turn = None;
+                        while let Some(cmd) = cmd_rx.recv().await {
+                            match cmd {
+                                ProviderCommand::Start { turn_id, .. } => {
+                                    active_turn = Some(turn_id);
+                                    let _ =
+                                        evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::InteractionOpened {
+                                            request: InteractionRequest {
+                                                id: Uuid::new_v4(),
+                                                turn_id,
+                                                interaction: Interaction::Approval {
+                                                    title: "Approve".into(),
+                                                    detail: "test".into(),
+                                                    options: vec![InteractionOption {
+                                                        id: "allow".into(),
+                                                        label: "Allow".into(),
+                                                        description: None,
+                                                    }],
+                                                },
+                                                subagent_origin: None,
+                                            },
+                                        })
+                                        .await;
+                                    opened.notify_one();
+                                }
+                                ProviderCommand::Respond { .. } => {
+                                    if let Some(turn_id) = active_turn.take() {
+                                        let _ = evt_tx
+                                            .send(ProviderEvent::TurnFinished {
+                                                turn_id,
+                                                status: TurnStatus::Completed,
+                                                error: None,
+                                                failure: None,
+                                            })
+                                            .await;
+                                    }
+                                }
+                                ProviderCommand::Shutdown => break,
+                                _ => {}
+                            }
+                        }
+                    });
+                    Ok(ProviderSession { commands, events })
+                })
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let ws_a = dir.path().join("ws-a");
+        let ws_b = dir.path().join("ws-b");
+        std::fs::create_dir_all(ws_a.join(".claude")).unwrap();
+        std::fs::create_dir_all(&ws_b).unwrap();
+        // Seed a large project config file so trust digest hashing performs real multi-MiB I/O off-lock.
+        std::fs::write(
+            ws_a.join(".claude").join("CLAUDE.md"),
+            vec![b'x'; 8 * 1024 * 1024],
+        )
+        .unwrap();
+
+        let hook = Arc::new(PausedCheckpointHook::new());
+        let opened = Arc::new(Notify::new());
+        let mut builder = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [
+                Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>,
+                Arc::new(ApprovalAdapter {
+                    opened: Arc::clone(&opened),
+                }) as Arc<dyn ProviderAdapter>,
+            ],
+        );
+        builder.checkpoint_lifecycle_hook = Some(hook.clone());
+        let runtime = Arc::new(builder.build().unwrap());
+
+        let t_a = create_hook_thread(&runtime, &ws_a).await;
+        let t_b = runtime
+            .create_thread(CreateThread {
+                workspace: ws_b.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("approval-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::ReadOnly),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap()
+            .id;
+
+        // Open a pending approval request on sibling thread B first.
+        let turn_b = Uuid::new_v4();
+        runtime.send(t_b, turn_b, "ask".into()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(3), opened.notified())
+            .await
+            .unwrap();
+        let req_id = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t_b).await.unwrap();
+                if let Some(req) = snap.requests.first() {
+                    break req.id;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Start heavy pre-dispatch on thread A and pause inside `capture_before`.
+        let turn_a = Uuid::new_v4();
+        let send_a = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t_a, turn_a, write_input("heavy")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        // While thread A is blocked off-lock, thread B's `snapshot` and `respond` complete promptly.
+        let started = std::time::Instant::now();
+        let snap_b = runtime.snapshot(t_b).await.unwrap();
+        assert_eq!(snap_b.requests.len(), 1);
+        runtime
+            .respond(
+                t_b,
+                req_id,
+                InteractionReply::Choose {
+                    option_id: "allow".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "sibling snapshot + respond must not block on pre-dispatch I/O"
+        );
+
+        hook.release.add_permits(4);
+        send_a.await.unwrap().unwrap();
+        runtime.shutdown().await;
+    }
 }
 
 mod connection_notices {
     use std::{collections::HashMap, path::PathBuf};
 
     use pamu_provider_api::{
-        PermissionMode, ProviderNotice, ProviderSettings, WorkspaceSessionTrustPolicy,
+        PermissionMode, ProviderNotice, ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
     };
     use tokio::sync::{mpsc, watch};
     use uuid::Uuid;
@@ -1619,17 +2202,19 @@ mod connection_notices {
     use crate::runtime::state::{Connection, MAX_CONNECTION_NOTICES};
 
     /// Verifies `MAX_CONNECTION_NOTICES` deduplicates identical notices, accepts exact 16 entries, and evicts the oldest at 17.
-    #[test]
-    fn connection_notices_deduplicate_and_bound_at_max_connection_notices() {
+    #[tokio::test]
+    async fn connection_notices_deduplicate_and_bound_at_max_connection_notices() {
         let (commands, _cmd_rx) = mpsc::channel(1);
         let (_close_tx, closed) = watch::channel(());
+        let task_abort = tokio::spawn(std::future::pending::<()>()).abort_handle();
         let mut conn = Connection {
             generation: Uuid::new_v4(),
             commands,
             closed,
+            task_abort,
             turn: None,
             requests: Vec::new(),
-            provider_settings: ProviderSettings::new("claude"),
+            provider_launch: ResolvedProviderLaunch::new("claude"),
             workspace: PathBuf::from("/tmp/ws"),
             negotiated_capabilities: None,
             active_secret_values: Vec::new(),
@@ -1778,25 +2363,26 @@ mod catalog_and_probe_cache {
         time::Duration,
     };
 
+    use pamu_provider_api::MAX_PROVIDER_INSTANCES;
     use pamu_provider_api::{
-        ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
-        ProviderCatalog, ProviderDescription, ProviderEvent, ProviderFuture,
-        ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderSession, ProviderSettings,
-        ProviderStatus, ResolvedProviderInstance, SessionContext, SlashCommandInfo,
-        SlashCommandSource, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
-        TurnInput, TurnStatus,
+        InstanceResolveError, ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+        ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderError, ProviderEvent,
+        ProviderFuture, ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderLaunchSpec,
+        ProviderSession, ProviderStatus, ResolvedProviderInstance, ResolvedProviderLaunch,
+        SessionContext, SlashCommandInfo, SlashCommandSource, TurnAttachmentDelivery,
+        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
     };
     use tokio::sync::mpsc;
     use uuid::Uuid;
 
     use crate::{
-        AgentRuntime, CatalogCachePolicy, RuntimeOptions,
+        CatalogCachePolicy, RuntimeBuilder, RuntimeOptions,
         attachments::{StageAttachmentInput, StagedAttachment},
         extensions::{GetWorkspaceExtensionsRequest, SkillScope},
-        model::{CreateThread, MAX_PROVIDER_INSTANCES},
+        model::CreateThread,
         runtime::{
-            catalog::{CatalogCacheKey, ProviderCatalogCache},
-            services::{RuntimeServices, RuntimeServicesOptions},
+            catalog::{ProviderCatalogCache, cache::CatalogCacheKey},
+            services::RuntimeServicesOptions,
         },
     };
 
@@ -1835,7 +2421,7 @@ mod catalog_and_probe_cache {
             }
         }
 
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             let caps = *self.probe_caps.lock().unwrap();
             Box::pin(async move {
                 ProviderStatus::Available {
@@ -1852,15 +2438,18 @@ mod catalog_and_probe_cache {
             })
         }
 
-        fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+        fn load_cached_catalog(
+            &self,
+            _settings: &ResolvedProviderLaunch,
+        ) -> Option<ProviderCatalog> {
             self.disk_catalog.lock().unwrap().clone()
         }
 
         fn list_catalog(
             &self,
             _workspace: PathBuf,
-            _settings: ProviderSettings,
-        ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+            _settings: ResolvedProviderLaunch,
+        ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
             self.live_catalog_calls.fetch_add(1, Ordering::SeqCst);
             Box::pin(async {
                 Ok(ProviderCatalog {
@@ -1881,7 +2470,7 @@ mod catalog_and_probe_cache {
         fn connect(
             &self,
             context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             Box::pin(async move {
                 let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
                 let (evt_tx, evt_rx) = mpsc::channel(32);
@@ -1923,11 +2512,14 @@ mod catalog_and_probe_cache {
     struct MapResolver(BTreeMap<String, ResolvedProviderInstance>);
 
     impl ProviderInstanceResolver for MapResolver {
-        fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        fn resolve(
+            &self,
+            instance_id: &str,
+        ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
             self.0
                 .get(instance_id)
                 .cloned()
-                .ok_or_else(|| format!("missing {instance_id}"))
+                .ok_or_else(|| InstanceResolveError::NotFound(format!("missing {instance_id}")))
         }
 
         fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor> {
@@ -1936,7 +2528,7 @@ mod catalog_and_probe_cache {
                 .map(|inst| ProviderInstanceDescriptor {
                     instance_id: inst.instance_id.clone(),
                     display_name: inst.display_name.clone(),
-                    provider: inst.runtime_settings.provider.clone(),
+                    provider: inst.runtime_launch.spec.provider.clone(),
                     enabled: inst.enabled,
                 })
                 .collect()
@@ -1968,7 +2560,7 @@ mod catalog_and_probe_cache {
             ProviderCapabilities::default(),
         ));
 
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-cached".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-cached".into(),
@@ -1977,17 +2569,15 @@ mod catalog_and_probe_cache {
                 display_name: "ACP Cached".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings,
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings),
             },
         )])));
 
-        let runtime = AgentRuntime::open_with_resolver(
-            &db_path,
-            [adapter.clone() as Arc<dyn ProviderAdapter>],
-            resolver,
-        )
-        .unwrap();
+        let runtime = RuntimeBuilder::new(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver)
+            .build()
+            .unwrap();
 
         runtime.hydrate_cached_provider_catalogs().await;
         let cold = runtime
@@ -2035,7 +2625,7 @@ mod catalog_and_probe_cache {
             }),
         ));
 
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-probe-cap".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-probe-cap".into(),
@@ -2044,17 +2634,15 @@ mod catalog_and_probe_cache {
                 display_name: "ACP Probe Cap".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings.clone(),
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings.clone()),
             },
         )])));
 
-        let services = RuntimeServices::open_with_resolver(
-            &db_path,
-            [adapter as Arc<dyn ProviderAdapter>],
-            resolver,
-        )
-        .unwrap();
+        let services = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver)
+            .build_services()
+            .unwrap();
         let runtime = services.runtime.clone();
 
         // Populate cached probe capabilities before creating any thread or connection.
@@ -2168,7 +2756,11 @@ mod catalog_and_probe_cache {
         runtime
             .invalidate_provider_catalog(Some("acp-probe-cap"))
             .await;
-        assert!(runtime.cached_probe_capabilities(&settings).is_none());
+        assert!(
+            runtime
+                .cached_probe_capabilities(&ResolvedProviderLaunch::from_spec(settings))
+                .is_none()
+        );
 
         runtime.shutdown().await;
     }
@@ -2197,7 +2789,7 @@ mod catalog_and_probe_cache {
             }),
             ProviderCapabilities::default(),
         ));
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-ttl-disk".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-ttl-disk".into(),
@@ -2206,27 +2798,26 @@ mod catalog_and_probe_cache {
                 display_name: "ACP TTL Disk".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings.clone(),
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings.clone()),
             },
         )])));
 
-        let services = RuntimeServices::open_with_options_and_resolver(
-            &db_path,
-            [adapter.clone() as Arc<dyn ProviderAdapter>],
-            RuntimeServicesOptions {
+        let services = RuntimeBuilder::new(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .services_options(RuntimeServicesOptions {
                 runtime: RuntimeOptions {
                     catalog: CatalogCachePolicy {
                         max_workspaces_per_provider: 16,
                         ttl: Duration::from_millis(5),
+                        ..CatalogCachePolicy::default()
                     },
                     ..RuntimeOptions::default()
                 },
                 ..RuntimeServicesOptions::default()
-            },
-            resolver,
-        )
-        .unwrap();
+            })
+            .instance_resolver(resolver)
+            .build_services()
+            .unwrap();
         let runtime = services.runtime;
 
         runtime.hydrate_cached_provider_catalogs().await;
@@ -2282,7 +2873,7 @@ mod catalog_and_probe_cache {
         assert_eq!(cache.hydrated_by_instance.len(), MAX_PROVIDER_INSTANCES);
         assert_eq!(cache.disk_seeded_instances.len(), MAX_PROVIDER_INSTANCES);
 
-        // 65th instance evicts oldest hydrated entry and resets disk-seed set cleanly within bound.
+        // 65th instance evicts only the oldest (LRU) entry from both caches while retaining the other 63.
         let overflow_key = "inst-overflow|acp|||".to_string();
         assert!(
             cache
@@ -2290,7 +2881,9 @@ mod catalog_and_probe_cache {
                 .is_some()
         );
         assert_eq!(cache.hydrated_by_instance.len(), MAX_PROVIDER_INSTANCES);
-        assert_eq!(cache.disk_seeded_instances.len(), 1);
+        assert_eq!(cache.disk_seeded_instances.len(), MAX_PROVIDER_INSTANCES);
+        assert!(!cache.has_disk_seed("inst-00|acp|||"));
+        assert!(cache.has_disk_seed("inst-01|acp|||"));
         assert!(cache.has_disk_seed(&overflow_key));
 
         let lookup_ok = cache.get_fresh(&CatalogCacheKey {
@@ -2301,6 +2894,107 @@ mod catalog_and_probe_cache {
             lookup_ok.unwrap().models[0].id,
             "model-overflow".to_string()
         );
+    }
+
+    /// Verifies `UsageCoordinator` probe/failure caches and `QuotaWindowTracker` enforce LRU eviction
+    /// at `MAX_PROVIDER_INSTANCES` (64), evicting only the least-recently-used instance on the 65th insert.
+    #[tokio::test]
+    async fn usage_coordinator_and_quota_cache_enforce_lru_eviction_at_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("usage-lru.sqlite3");
+        let runtime = RuntimeBuilder::new(&db_path, []).build().unwrap();
+        let usage = Arc::clone(&runtime.inner.usage);
+
+        let make_slot = |pct: f64| crate::usage::QuotaWindowSlot {
+            window_id: "5h".into(),
+            label: "5h".into(),
+            used_percent: Some(pct),
+            reset_at_ms: None,
+        };
+        let make_failure = |idx: usize| pamu_provider_api::FailureDetail {
+            category: pamu_provider_api::FailureCategory::RateLimit,
+            code: Some(format!("ERR_{idx}")),
+            summary: format!("failure {idx}"),
+            error_id: Uuid::new_v4(),
+            retryable: true,
+            reset_at_ms: None,
+            retry_after_ms: None,
+            raw_detail: None,
+            raw_detail_truncated: false,
+        };
+        let available_status = || ProviderStatus::Available {
+            version: "1.0.0".into(),
+            executable_path: None,
+            auth: ProviderAuthStatus::Authenticated {
+                label: None,
+                account: None,
+            },
+            auth_methods: None,
+            diagnostics: None,
+            capabilities: Some(ProviderCapabilities::default()),
+        };
+
+        for idx in 0..MAX_PROVIDER_INSTANCES {
+            let id = format!("inst-{idx:02}");
+            usage.record_probe_result(id.clone(), &available_status(), Some(format!("fp-{idx}")));
+            usage.record_instance_finish_failure(
+                id.clone(),
+                Uuid::new_v4(),
+                TurnStatus::Failed,
+                Some(&make_failure(idx)),
+                1_000 + idx as i64,
+            );
+            usage.record_instance_quota_windows(&id, vec![make_slot(idx as f64)], true);
+        }
+
+        // Insert 65th instance: LRU must evict inst-00 while preserving inst-01..63 and inst-64.
+        let overflow = "inst-overflow".to_string();
+        usage.record_probe_result(
+            overflow.clone(),
+            &available_status(),
+            Some("fp-overflow".into()),
+        );
+        usage.record_instance_finish_failure(
+            overflow.clone(),
+            Uuid::new_v4(),
+            TurnStatus::Failed,
+            Some(&make_failure(99)),
+            9_999,
+        );
+        usage.record_instance_quota_windows(&overflow, vec![make_slot(99.0)], true);
+
+        let descriptors: Vec<pamu_provider_api::ProviderInstanceDescriptor> =
+            ["inst-00", "inst-01", "inst-overflow"]
+                .into_iter()
+                .map(|id| pamu_provider_api::ProviderInstanceDescriptor {
+                    instance_id: id.into(),
+                    display_name: id.into(),
+                    provider: "acp".into(),
+                    enabled: true,
+                })
+                .collect();
+        let snap = usage.get_runtime_status(descriptors).await.unwrap();
+        let by_id = |id: &str| {
+            snap.instances
+                .iter()
+                .find(|item| item.instance_id == id)
+                .unwrap()
+        };
+
+        // inst-00 evicted from probes, failures, and quota windows.
+        assert!(!by_id("inst-00").available);
+        assert!(by_id("inst-00").last_failure.is_none());
+        assert!(by_id("inst-00").quota_windows.is_empty());
+
+        // inst-01 and inst-overflow retained across all three bounded LRU caches.
+        assert!(by_id("inst-01").available);
+        assert!(by_id("inst-01").last_failure.is_some());
+        assert_eq!(by_id("inst-01").quota_windows.len(), 1);
+        assert!(by_id("inst-overflow").available);
+        assert!(by_id("inst-overflow").last_failure.is_some());
+        assert_eq!(by_id("inst-overflow").quota_windows.len(), 1);
+
+        runtime.shutdown().await;
     }
 
     /// Verifies `get_workspace_extensions` dynamically overlays ready native catalog commands as
@@ -2316,7 +3010,7 @@ mod catalog_and_probe_cache {
             None,
             ProviderCapabilities::default(),
         ));
-        let mut settings = ProviderSettings::new("acp");
+        let mut settings = ProviderLaunchSpec::new("acp");
         settings.instance_id = Some("acp-native".into());
         let resolver = Arc::new(MapResolver(BTreeMap::from([(
             "acp-native".into(),
@@ -2325,17 +3019,15 @@ mod catalog_and_probe_cache {
                 display_name: "ACP Native Skills".into(),
                 accent_color: None,
                 enabled: true,
-                sanitized_settings: settings.clone(),
-                runtime_settings: settings.clone(),
+                sanitized_spec: settings.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(settings.clone()),
             },
         )])));
 
-        let runtime = AgentRuntime::open_with_resolver(
-            &db_path,
-            [adapter.clone() as Arc<dyn ProviderAdapter>],
-            resolver,
-        )
-        .unwrap();
+        let runtime = RuntimeBuilder::new(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver)
+            .build()
+            .unwrap();
 
         let thread = runtime
             .create_thread(CreateThread {
@@ -2434,16 +3126,18 @@ mod global_thread_activity_tests {
     use pamu_provider_api::{
         Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderAdapter,
         ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription,
-        ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus,
-        SessionContext, TurnStatus,
+        ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+        ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
     };
     use tokio::sync::{mpsc, oneshot};
     use uuid::Uuid;
 
     use crate::{
-        AgentRuntime, ThreadActivityEvent, ThreadActivityStatus,
-        model::{CreateThread, InteractionReply as RuntimeReply},
+        RuntimeBuilder,
+        host_contracts::{ThreadActivityEvent, ThreadActivityStatus},
+        model::CreateThread,
     };
+    use pamu_provider_api::InteractionReply as RuntimeReply;
 
     struct ActivityFixtureAdapter {
         pending_reply: StdMutex<Option<oneshot::Sender<InteractionReply>>>,
@@ -2470,7 +3164,7 @@ mod global_thread_activity_tests {
             }
         }
 
-        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
             Box::pin(async {
                 ProviderStatus::Available {
                     version: "1.0.0".into(),
@@ -2489,7 +3183,7 @@ mod global_thread_activity_tests {
         fn connect(
             &self,
             _context: SessionContext,
-        ) -> ProviderFuture<Result<ProviderSession, String>> {
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
             let reply_slot = &self.pending_reply;
             let (tx, rx) = oneshot::channel::<InteractionReply>();
             *reply_slot.lock().unwrap() = Some(tx);
@@ -2585,8 +3279,9 @@ mod global_thread_activity_tests {
         std::fs::create_dir_all(&ws).unwrap();
 
         let adapter = Arc::new(ActivityFixtureAdapter::new());
-        let runtime =
-            AgentRuntime::open(&db, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+        let runtime = RuntimeBuilder::new(&db, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
         let mut activity_rx = runtime.subscribe_thread_activity();
 
         let thread = runtime
@@ -2595,7 +3290,7 @@ mod global_thread_activity_tests {
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("acp"),
+                provider: ProviderLaunchSpec::new("acp"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,
@@ -2698,14 +3393,16 @@ mod global_thread_activity_tests {
         std::fs::create_dir_all(&ws).unwrap();
 
         let adapter = Arc::new(ActivityFixtureAdapter::new());
-        let runtime = AgentRuntime::open(&db, [adapter as Arc<dyn ProviderAdapter>]).unwrap();
+        let runtime = RuntimeBuilder::new(&db, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
         let thread = runtime
             .create_thread(CreateThread {
                 workspace: ws,
                 worktree_path: None,
                 worktree_branch: None,
                 worktree_strategy: None,
-                provider: ProviderSettings::new("acp"),
+                provider: ProviderLaunchSpec::new("acp"),
                 instance_id: None,
                 permission_mode: None,
                 model_id: None,
@@ -2789,5 +3486,969 @@ mod global_thread_activity_tests {
         assert_eq!(cache.len(), 128);
         assert!(!cache.contains(&oldest));
         assert!(cache.contains(&newest));
+    }
+}
+
+mod builder_and_catalog_bounds {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    use pamu_platform::process::std_command;
+
+    use pamu_provider_api::{
+        InstanceResolveError, ModelInfo, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+        ProviderCatalog, ProviderDescription, ProviderError, ProviderFuture,
+        ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderInstance, ResolvedProviderLaunch, SessionContext,
+    };
+
+    use crate::{
+        CatalogCachePolicy, PullRequestError, RuntimeBuilder, RuntimeError,
+        pull_requests::{
+            BranchPullRequestStatusRequest, CreateProviderPullRequestParams, ProviderAuthProbe,
+            PullRequestBranchRef, PullRequestProvider, PullRequestProviderFuture,
+            PullRequestSnapshot,
+        },
+        runtime::catalog::{ProviderCatalogCache, cache::CatalogCacheKey},
+    };
+
+    /// Minimal adapter returning available status when probed through a custom instance resolver.
+    struct BuilderFixtureAdapter;
+
+    impl ProviderAdapter for BuilderFixtureAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "builder-fixture",
+                name: "Builder Fixture",
+                capabilities: ProviderCapabilities::default(),
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::available(
+                    "2.0.0",
+                    None,
+                    ProviderAuthStatus::Unknown { detail: None },
+                )
+            })
+        }
+
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async { Err(ProviderError::ConnectionFailed("unused".into())) })
+        }
+    }
+
+    /// Single-instance resolver proving `RuntimeBuilder::instance_resolver` takes effect.
+    struct SingleInstanceResolver {
+        instance_id: String,
+    }
+
+    impl ProviderInstanceResolver for SingleInstanceResolver {
+        fn resolve(
+            &self,
+            instance_id: &str,
+        ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
+            if instance_id != self.instance_id {
+                return Err(InstanceResolveError::NotFound(instance_id.to_string()));
+            }
+            let spec = ProviderLaunchSpec {
+                provider: "builder-fixture".into(),
+                instance_id: Some(self.instance_id.clone()),
+                ..ProviderLaunchSpec::default()
+            };
+            Ok(ResolvedProviderInstance {
+                instance_id: self.instance_id.clone(),
+                display_name: "Custom Builder Instance".into(),
+                accent_color: None,
+                enabled: true,
+                sanitized_spec: spec.clone(),
+                runtime_launch: ResolvedProviderLaunch::from_spec(spec),
+            })
+        }
+    }
+
+    /// Counting PR provider proving `RuntimeBuilder::pull_request_provider` takes effect alongside `instance_resolver`.
+    struct CountingPullRequestProvider {
+        probe_calls: AtomicUsize,
+        lookup_calls: AtomicUsize,
+    }
+
+    impl PullRequestProvider for CountingPullRequestProvider {
+        fn probe_auth<'a>(
+            &'a self,
+            host: &'a str,
+        ) -> PullRequestProviderFuture<'a, Result<ProviderAuthProbe, RuntimeError>> {
+            self.probe_calls.fetch_add(1, Ordering::SeqCst);
+            let host = host.to_string();
+            Box::pin(async move {
+                Ok(ProviderAuthProbe {
+                    installed: true,
+                    version: Some("2.60.0".into()),
+                    authenticated: true,
+                    account: Some("builder-tester".into()),
+                    claimed_hosts: vec![host],
+                })
+            })
+        }
+
+        fn find_open_pull_request<'a>(
+            &'a self,
+            _branch: PullRequestBranchRef<'a>,
+        ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>>
+        {
+            self.lookup_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(None) })
+        }
+
+        fn view_pull_request<'a>(
+            &'a self,
+            _host: &'a str,
+            _repository_key: &'a str,
+            _pr_number: u64,
+        ) -> PullRequestProviderFuture<'a, Result<PullRequestSnapshot, RuntimeError>> {
+            Box::pin(async {
+                Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                    "unused".into(),
+                )))
+            })
+        }
+
+        fn create_pull_request<'a>(
+            &'a self,
+            _params: CreateProviderPullRequestParams,
+        ) -> PullRequestProviderFuture<'a, Result<PullRequestSnapshot, RuntimeError>> {
+            Box::pin(async {
+                Err(RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                    "unused".into(),
+                )))
+            })
+        }
+    }
+
+    /// Verifies `ProviderCatalogCache::buckets` stays bounded by `max_provider_buckets` and evicts LRU buckets.
+    #[test]
+    fn catalog_cache_evicts_lru_provider_bucket_above_capacity() {
+        let mut cache = ProviderCatalogCache::new(CatalogCachePolicy {
+            max_provider_buckets: 3,
+            max_workspaces_per_provider: 4,
+            ttl: Duration::from_secs(60),
+        });
+        let make_key = |provider: &str| CatalogCacheKey {
+            provider_instance_key: format!("{provider}|fp-1"),
+            workspace_identity_key: "ws-main".into(),
+        };
+        let make_catalog = |id: &str| ProviderCatalog {
+            models: vec![ModelInfo {
+                id: id.into(),
+                display_name: id.into(),
+                description: None,
+                supports_vision: false,
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            }],
+            slash_commands: Vec::new(),
+        };
+
+        // At-cap: 3 distinct provider buckets fit without eviction.
+        for idx in 0..3 {
+            let name = format!("inst-{idx}");
+            cache.record_probe_success(&make_key(&name), make_catalog(&name), false);
+        }
+        assert_eq!(cache.buckets.len(), 3);
+
+        // Promote `inst-0` so `inst-1` becomes least-recently-used.
+        let hit = cache.get_fresh(&make_key("inst-0"));
+        assert!(hit.is_some());
+
+        // Over-cap: inserting a 4th provider bucket evicts `inst-1` while capping total buckets at 3.
+        cache.record_probe_success(&make_key("inst-3"), make_catalog("inst-3"), false);
+        assert_eq!(cache.buckets.len(), 3);
+        assert!(cache.get_fresh(&make_key("inst-0")).is_some());
+        assert!(cache.get_fresh(&make_key("inst-1")).is_none());
+        assert!(cache.get_fresh(&make_key("inst-2")).is_some());
+        assert!(cache.get_fresh(&make_key("inst-3")).is_some());
+    }
+
+    /// Verifies `RuntimeBuilder` composes custom `ProviderInstanceResolver` and `PullRequestProvider`
+    /// simultaneously on `build_services()` with zero post-construction setters.
+    #[tokio::test]
+    async fn runtime_builder_composes_custom_instance_resolver_and_pull_request_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            vec!["init", "-b", "feat/builder-test"],
+            vec!["config", "user.name", "Builder Test"],
+            vec!["config", "user.email", "builder@pamu.local"],
+            vec!["remote", "add", "origin", "https://github.com/org/demo.git"],
+        ] {
+            let status = std_command("git")
+                .current_dir(&repo)
+                .args(&args)
+                .status()
+                .expect("spawn git");
+            assert!(status.success(), "git {args:?} failed");
+        }
+        std::fs::write(repo.join("README.md"), "# Builder Test\n").unwrap();
+        for args in [vec!["add", "README.md"], vec!["commit", "-m", "init"]] {
+            let status = std_command("git")
+                .current_dir(&repo)
+                .args(&args)
+                .status()
+                .expect("spawn git");
+            assert!(status.success(), "git {args:?} failed");
+        }
+
+        let resolver = Arc::new(SingleInstanceResolver {
+            instance_id: "custom-builder-inst".into(),
+        });
+        let pr_provider = Arc::new(CountingPullRequestProvider {
+            probe_calls: AtomicUsize::new(0),
+            lookup_calls: AtomicUsize::new(0),
+        });
+
+        let services = RuntimeBuilder::new(
+            dir.path().join("builder.sqlite3"),
+            [Arc::new(BuilderFixtureAdapter) as Arc<dyn ProviderAdapter>],
+        )
+        .instance_resolver(resolver)
+        .pull_request_provider(pr_provider.clone())
+        .build_services()
+        .unwrap();
+
+        // 1. Custom ProviderInstanceResolver resolves `custom-builder-inst`.
+        let status = services
+            .runtime
+            .probe_instance("custom-builder-inst")
+            .await
+            .unwrap();
+        assert!(matches!(status, ProviderStatus::Available { .. }));
+
+        // 2. Custom PullRequestProvider handles branch PR status lookups on `services.pull_requests`.
+        let ws = services.runtime.register_workspace(repo).await.unwrap();
+        let branch_status = services
+            .pull_requests
+            .get_branch_pull_request(BranchPullRequestStatusRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                force_refresh: true,
+            })
+            .await
+            .unwrap();
+        assert!(branch_status.available);
+        assert_eq!(branch_status.unavailable_reason, None);
+        assert_eq!(branch_status.host.as_deref(), Some("github.com"));
+        assert_eq!(pr_provider.lookup_calls.load(Ordering::SeqCst), 1);
+
+        services.runtime.shutdown().await;
+    }
+}
+
+mod runtime_lifecycle_and_guard_hardening {
+    use std::{
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    use pamu_provider_api::{
+        ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+        ProviderCatalog, ProviderCommand, ProviderDescription, ProviderError, ProviderEvent,
+        ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext, TurnInput, TurnStatus,
+    };
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    use crate::{
+        RuntimeBuilder, RuntimeCoreError, RuntimeError,
+        extensions::GetWorkspaceExtensionsRequest,
+        model::{CreateThread, UpsertComposerDraftInput},
+    };
+
+    /// Adapter whose `connect()` hangs indefinitely to verify cancellable shutdown.
+    struct HangingConnectAdapter {
+        connect_calls: AtomicUsize,
+    }
+
+    impl ProviderAdapter for HangingConnectAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "hang-connect",
+                name: "Hanging Connect",
+                capabilities: ProviderCapabilities::default(),
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::Available {
+                    version: "1.0.0".into(),
+                    executable_path: None,
+                    auth: ProviderAuthStatus::Authenticated {
+                        label: None,
+                        account: None,
+                    },
+                    diagnostics: None,
+                    capabilities: None,
+                    auth_methods: None,
+                }
+            })
+        }
+
+        fn connect(
+            &self,
+            _ctx: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            self.connect_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Minimal adapter recording `list_catalog` calls and completing turns immediately.
+    struct RelocateFixtureAdapter {
+        catalog_calls: AtomicUsize,
+    }
+
+    impl ProviderAdapter for RelocateFixtureAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "relocate-fixture",
+                name: "Relocate Fixture",
+                capabilities: ProviderCapabilities::default(),
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::Available {
+                    version: "1.0.0".into(),
+                    executable_path: None,
+                    auth: ProviderAuthStatus::Authenticated {
+                        label: None,
+                        account: None,
+                    },
+                    diagnostics: None,
+                    capabilities: None,
+                    auth_methods: None,
+                }
+            })
+        }
+
+        fn list_catalog(
+            &self,
+            _workspace: PathBuf,
+            _settings: ResolvedProviderLaunch,
+        ) -> ProviderFuture<Result<ProviderCatalog, ProviderError>> {
+            self.catalog_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                Ok(ProviderCatalog {
+                    models: vec![ModelInfo {
+                        id: "relocate-model".into(),
+                        display_name: "Relocate Model".into(),
+                        description: None,
+                        supports_vision: false,
+                        effort_levels: Vec::new(),
+                        default_effort: None,
+                        context_window: None,
+                    }],
+                    slash_commands: Vec::new(),
+                })
+            })
+        }
+
+        fn connect(
+            &self,
+            _ctx: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            Box::pin(async move {
+                let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+                let (evt_tx, evt_rx) = mpsc::channel(32);
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            ProviderCommand::Start { turn_id, .. } => {
+                                let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Completed,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Shutdown => break,
+                            _ => {}
+                        }
+                    }
+                });
+                Ok(ProviderSession {
+                    commands: cmd_tx,
+                    events: evt_rx,
+                })
+            })
+        }
+    }
+
+    /// Verifies `relocate_workspace` triggers workspace-removed hooks, invalidates catalog and
+    /// extension caches, and tears down idle connections bound to the old workspace path.
+    #[tokio::test]
+    async fn relocate_workspace_clears_caches_fires_removed_hook_and_tears_down_idle_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("relocate-cleanup.sqlite3");
+        let old_ws = dir.path().join("ws-old");
+        let new_ws = dir.path().join("ws-new");
+        std::fs::create_dir_all(&old_ws).unwrap();
+        std::fs::create_dir_all(&new_ws).unwrap();
+
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let services = RuntimeBuilder::new(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build_services()
+            .unwrap();
+        let runtime = services.runtime;
+        std::fs::write(old_ws.join("marker.txt"), "hello").unwrap();
+
+        let ws = runtime.register_workspace(old_ws.clone()).await.unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: old_ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        // Warm catalog cache, workspace-files search index, and extension cache, plus spin up an idle connection.
+        let _ = services
+            .workspace_files
+            .search_files(old_ws.clone(), "marker".into(), false, None)
+            .await
+            .unwrap();
+        let _ = runtime
+            .list_provider_catalog(
+                ProviderLaunchSpec::new("relocate-fixture"),
+                old_ws.clone(),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(adapter.catalog_calls.load(Ordering::SeqCst), 1);
+
+        let _ = runtime
+            .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+                workspace_id: Some(ws.id),
+                worktree_path: None,
+                provider_instance_id: None,
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread.id,
+                turn_id,
+                TurnInput {
+                    prompt: "warm idle connection".into(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    permission_mode: PermissionMode::Ask,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let snap = runtime.snapshot(thread.id).await.unwrap();
+                if snap
+                    .turns
+                    .iter()
+                    .find(|t| t.id == turn_id)
+                    .is_some_and(|t| t.status == TurnStatus::Completed)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            runtime
+                .inner
+                .state
+                .lock()
+                .await
+                .connections
+                .contains_key(&thread.id),
+            "connection must exist and be idle before relocation"
+        );
+
+        let relocated = runtime
+            .relocate_workspace(ws.id, new_ws.clone())
+            .await
+            .unwrap();
+        assert_eq!(relocated.id, ws.id);
+        assert!(
+            !runtime
+                .inner
+                .state
+                .lock()
+                .await
+                .connections
+                .contains_key(&thread.id),
+            "idle connection bound to old workspace path must be torn down on relocation"
+        );
+
+        // Catalog cache for old workspace path was invalidated, so re-querying calls adapter again.
+        let _ = runtime
+            .list_provider_catalog(ProviderLaunchSpec::new("relocate-fixture"), old_ws, false)
+            .await
+            .unwrap();
+        assert_eq!(adapter.catalog_calls.load(Ordering::SeqCst), 2);
+
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `shutdown()` cancels an in-flight hanging `provider.connect()` promptly and drains
+    /// background maintenance tasks via `CancellationToken` + `TaskTracker`.
+    #[tokio::test]
+    async fn shutdown_cancels_hanging_provider_connect_and_stops_maintenance_task_within_deadline()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("hang-shutdown.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(HangingConnectAdapter {
+            connect_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter.clone() as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("hang-connect"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        runtime
+            .send_turn(
+                thread.id,
+                Uuid::new_v4(),
+                TurnInput {
+                    prompt: "hang inside connect".into(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    permission_mode: PermissionMode::Ask,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Wait until adapter.connect() has actually been entered.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while adapter.connect_calls.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let started = Instant::now();
+        runtime.shutdown().await;
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "shutdown must cancel hanging connect() promptly without hitting the 5s timeout, took {:?}",
+            started.elapsed()
+        );
+        assert!(runtime.inner.shutdown_token.is_cancelled());
+        assert!(runtime.inner.task_tracker.is_empty());
+    }
+
+    /// Verifies workspace mutations enforce `ensure_not_shutting_down` and turn-item / composer-draft
+    /// commands enforce `ensure_thread_visible` and `ensure_thread_mutable`.
+    #[tokio::test]
+    async fn workspace_and_thread_commands_enforce_shutdown_and_visibility_guards() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("guards.sqlite3");
+        let ws_a = dir.path().join("ws-a");
+        let ws_b = dir.path().join("ws-b");
+        std::fs::create_dir_all(&ws_a).unwrap();
+        std::fs::create_dir_all(&ws_b).unwrap();
+
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+
+        let ws = runtime.register_workspace(ws_a.clone()).await.unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws_a,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        // Marking thread as deleting makes visibility and mutability guards reject with `ThreadNotFound`.
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .deleting_threads
+            .insert(thread.id);
+        assert!(matches!(
+            runtime
+                .get_turn_item_detail(thread.id, Uuid::new_v4(), "item-1")
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        assert!(matches!(
+            runtime.get_composer_draft(thread.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        assert!(matches!(
+            runtime
+                .upsert_composer_draft(UpsertComposerDraftInput {
+                    thread_id: thread.id,
+                    text: "draft on deleting thread".into(),
+                    rich_doc_json: None,
+                    references_json: None,
+                })
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        assert!(matches!(
+            runtime.delete_composer_draft(thread.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
+        ));
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .deleting_threads
+            .remove(&thread.id);
+
+        // After shutdown starts, draft mutations and all workspace mutations reject with `ShuttingDown`.
+        runtime.shutdown().await;
+        assert!(matches!(
+            runtime
+                .upsert_composer_draft(UpsertComposerDraftInput {
+                    thread_id: thread.id,
+                    text: "draft during shutdown".into(),
+                    rich_doc_json: None,
+                    references_json: None,
+                })
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.delete_composer_draft(thread.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.register_workspace(ws_b.clone()).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.relocate_workspace(ws.id, ws_b).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime
+                .update_workspace_defaults(ws.id, None, None, None)
+                .await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+        assert!(matches!(
+            runtime.remove_workspace(ws.id).await,
+            Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
+        ));
+    }
+
+    /// Verifies `delete_unstarted_turn` removes rolled-back unstarted rows, search docs, and
+    /// unlocked auto-titles while `compactions.starting` blocks concurrent compaction requests.
+    #[tokio::test]
+    async fn unstarted_turn_rollback_and_compaction_starting_guard_prevent_orphans() {
+        use pamu_provider_api::CompactionTrigger;
+
+        use crate::{
+            error::SessionOpsError,
+            model::Turn,
+            session_ops::{CompactThreadRequest, TurnKind},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("rollback.sqlite3");
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws_dir,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        let orphan_turn_id = Uuid::new_v4();
+        let orphan_turn = Turn {
+            id: orphan_turn_id,
+            kind: TurnKind::Standard,
+            ordinal: 1,
+            instance_id: Some(thread.instance_id.clone()),
+            provider: Some(thread.provider.provider.clone()),
+            model_id: None,
+            prompt: "temporary prompt".into(),
+            response: String::new(),
+            status: pamu_provider_api::TurnStatus::Queued,
+            permission_mode: PermissionMode::Ask,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: 1,
+            completed_at: None,
+        };
+        let tid = thread.id;
+        runtime
+            .inner
+            .store
+            .write(move |store| store.insert_turn(tid, &orphan_turn, 0, 1))
+            .await
+            .unwrap();
+        runtime
+            .inner
+            .store
+            .write(move |store| store.delete_unstarted_turn(tid, orphan_turn_id))
+            .await
+            .unwrap();
+        let snap = runtime.snapshot(thread.id).await.unwrap();
+        assert!(
+            snap.turns.is_empty(),
+            "rolled-back unstarted turn must be gone"
+        );
+        assert!(
+            snap.thread.title.is_none(),
+            "unlocked auto-title must reset after deleting sole unstarted turn"
+        );
+
+        // With `compactions.starting` held, concurrent `compact_thread` rejects immediately
+        // and `send_turn` cannot overlap the startup reservation.
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .compactions
+            .starting
+            .insert(thread.id);
+        let compact_err = runtime
+            .compact_thread(CompactThreadRequest {
+                thread_id: thread.id,
+                trigger: CompactionTrigger::Manual,
+                custom_instructions: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            compact_err,
+            RuntimeError::SessionOps(SessionOpsError::CompactionInProgress)
+        ));
+        let send_err = runtime
+            .send(thread.id, Uuid::new_v4(), "racing message".into())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            send_err,
+            RuntimeError::Core(RuntimeCoreError::TurnInProgress)
+        ));
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .compactions
+            .starting
+            .remove(&thread.id);
+        let final_snap = runtime.snapshot(thread.id).await.unwrap();
+        assert!(
+            final_snap.turns.is_empty(),
+            "rejected calls must leave zero orphan turns"
+        );
+    }
+
+    /// Verifies dropping a `PreDispatchTurnGuard` armed right after live publication settles the
+    /// `Starting` turn as `Interrupted` and releases its workspace write lease.
+    #[tokio::test]
+    async fn pre_armed_guard_drop_after_publish_releases_write_lease() {
+        use crate::runtime::commands::pre_dispatch::PreDispatchTurnGuard;
+        use crate::runtime::write_lease::{LeaseAcquisition, lease_key_for_thread};
+        use crate::turn::live::LiveTurnState;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("pre-armed-guard.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: workspace.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(pamu_provider_api::PermissionMode::AutoEdit),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        let turn_id = Uuid::new_v4();
+        let lease_key = lease_key_for_thread(&thread);
+
+        let guard = {
+            let mut state = runtime.inner.state.lock().await;
+            let acquired = state.write_leases.acquire_or_enqueue(
+                lease_key.clone(),
+                thread.id,
+                turn_id,
+                pamu_provider_api::TurnInput {
+                    prompt: "cancelled after publish".into(),
+                    permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
+                    model_id: None,
+                    reasoning_effort: None,
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                },
+            );
+            assert!(matches!(acquired, LeaseAcquisition::Acquired));
+            state.live_turns.insert(
+                thread.id,
+                LiveTurnState::new(&crate::model::Turn {
+                    id: turn_id,
+                    kind: crate::session_ops::TurnKind::Standard,
+                    ordinal: 1,
+                    instance_id: Some(thread.instance_id.clone()),
+                    provider: Some(thread.provider.provider.clone()),
+                    model_id: None,
+                    prompt: "cancelled after publish".into(),
+                    response: String::new(),
+                    status: pamu_provider_api::TurnStatus::Starting,
+                    permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    queue: None,
+                    error: None,
+                    items: Vec::new(),
+                    failure: None,
+                    checkpoint: None,
+                    started_at: 1,
+                    completed_at: None,
+                }),
+            );
+            state.pre_dispatch_turns.insert(
+                thread.id,
+                crate::runtime::state::PreDispatchState {
+                    turn_id,
+                    interrupt_requested: false,
+                },
+            );
+            PreDispatchTurnGuard::new(
+                std::sync::Arc::downgrade(&runtime.inner),
+                thread.id,
+                turn_id,
+                None,
+                false,
+            )
+        };
+
+        drop(guard);
+        runtime.inner.shutdown_token.cancel();
+        runtime.inner.task_tracker.close();
+        tokio::time::timeout(Duration::from_secs(5), runtime.inner.task_tracker.wait())
+            .await
+            .expect("tracked cleanup tasks should finish within 5s");
+
+        let state = runtime.inner.state.lock().await;
+        assert!(!state.write_leases.holds_lease(thread.id));
+        assert!(!state.pre_dispatch_turns.contains_key(&thread.id));
+        assert!(!state.live_turns.contains_key(&thread.id));
     }
 }

@@ -11,14 +11,12 @@
 //!    and verifying zero leftover managed directories / branches after cancellation and timeout rollback.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 
 use std::{
     collections::HashMap,
     fs,
     path::Path,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -27,13 +25,10 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, ExecutionRoot, RuntimeServices, RuntimeServicesOptions,
-    StaticManagedWorktreeRoots, WorktreePolicy,
+    CommandFailureCode, ExecutionRoot, RuntimeServicesOptions, StaticManagedWorktreeRoots,
+    WorktreePolicy,
     git::GitCommitRequest,
-    model::{
-        CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
-    },
+    model::CreateThread,
     worktrees::{
         CreateManagedWorktreeRequest, DeleteThreadOptions, ManagedWorktreeHealth,
         RemoveManagedWorktreeRequest, RemoveManagedWorktreeStatus, ThreadWorktreeStrategy,
@@ -41,35 +36,14 @@ use pamu_agent_runtime::{
     },
 };
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
-    SessionContext,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, SessionContext, TurnStatus,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
 use common::wait_turn_terminal;
-
-/// Runs a local `git` command in `cwd` and asserts exit status 0.
-fn run_git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "Pamu Test")
-        .env("GIT_AUTHOR_EMAIL", "test@pamu.local")
-        .env("GIT_COMMITTER_NAME", "Pamu Test")
-        .env("GIT_COMMITTER_EMAIL", "test@pamu.local")
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {}: stdout={} stderr={}",
-        args,
-        cwd.display(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 /// Initializes a real local Git repository with one initial commit on `main`.
 fn init_git_repo(repo: &Path) {
@@ -161,7 +135,10 @@ impl ProviderAdapter for BoundaryAdapter {
         }
     }
 
-    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
         Box::pin(async {
             ProviderStatus::available(
                 "1.0.0",
@@ -174,7 +151,10 @@ impl ProviderAdapter for BoundaryAdapter {
         })
     }
 
-    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let active_count = Arc::clone(&self.active_count);
         let max_concurrent = Arc::clone(&self.max_concurrent);
         let gates = Arc::clone(&self.gates);
@@ -251,7 +231,7 @@ fn make_thread_input(workspace: &Path, strategy: Option<ThreadWorktreeStrategy>)
         worktree_path: None,
         worktree_branch: None,
         worktree_strategy: strategy,
-        provider: ProviderSettings::new("wt-boundary-provider"),
+        provider: ProviderLaunchSpec::new("wt-boundary-provider"),
         instance_id: None,
         permission_mode: Some(PermissionMode::AutoEdit),
         model_id: None,
@@ -270,16 +250,15 @@ async fn parallel_worktree_writes_and_concurrent_local_git_commits_without_block
     let managed_root = dir.path().join("managed");
 
     let (adapter, mut started_rx) = BoundaryAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     let thread_a = services
         .worktrees
@@ -419,16 +398,15 @@ async fn orphan_transition_after_thread_deletion_and_missing_branch_rebuild_erro
     let managed_root = dir.path().join("managed");
 
     let (adapter, _) = BoundaryAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
 
     // 1. Thread created in new managed worktree starts as `Ready` with 1 linked thread.
     let thread_orphan = services
@@ -546,16 +524,16 @@ async fn root_migration_recognizes_old_and_new_roots_past_16_entries() {
     let new_root = dir.path().join("new-root");
 
     let (adapter, _) = BoundaryAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("agent.sqlite3"),
+    let roots = crate::common::MutableWorktreeRoots::new(StaticManagedWorktreeRoots::new([
+        old_root.clone(),
+    ]));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
     )
+    .worktree_roots_provider(roots.clone())
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new(
-            [old_root.clone()],
-        )));
     let ws = services
         .runtime
         .register_workspace(repo.clone())
@@ -585,8 +563,9 @@ async fn root_migration_recognizes_old_and_new_roots_past_16_entries() {
         .unwrap();
 
     // Migrate active worktreesDirectory to `new_root` keeping `old_root` in `previousWorktreesDirectories`.
-    services.runtime.set_worktree_roots_provider(Arc::new(
-        StaticManagedWorktreeRoots::with_active_and_previous(new_root.clone(), [old_root.clone()]),
+    roots.replace(StaticManagedWorktreeRoots::with_active_and_previous(
+        new_root.clone(),
+        [old_root.clone()],
     ));
 
     // Reuse `old_1` in a brand-new thread after root migration -> succeeds seamlessly.
@@ -678,22 +657,21 @@ async fn inflight_creation_blocks_removal_and_leaves_zero_partial_dirs_after_can
     let managed_root = dir.path().join("managed");
 
     let (adapter, _) = BoundaryAdapter::new();
-    let services = RuntimeServices::open_with_options(
-        &dir.path().join("agent.sqlite3"),
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
         [adapter as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions {
-            worktree: WorktreePolicy {
-                create_timeout: Duration::from_secs(30),
-            },
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        worktree: WorktreePolicy {
+            create_timeout: Duration::from_secs(30),
+        },
+        ..RuntimeServicesOptions::default()
+    })
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
     let ws = services
         .runtime
         .register_workspace(repo.clone())
@@ -770,22 +748,21 @@ async fn inflight_creation_blocks_removal_and_leaves_zero_partial_dirs_after_can
 
     // Now verify injectable timeout rollback also leaves zero partial directories & branches.
     let (adapter2, _) = BoundaryAdapter::new();
-    let timeout_services = RuntimeServices::open_with_options(
-        &dir.path().join("agent-timeout.sqlite3"),
+    let timeout_services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent-timeout.sqlite3"),
         [adapter2 as Arc<dyn ProviderAdapter>],
-        RuntimeServicesOptions {
-            worktree: WorktreePolicy {
-                create_timeout: Duration::from_millis(400),
-            },
-            ..RuntimeServicesOptions::default()
-        },
     )
+    .services_options(RuntimeServicesOptions {
+        worktree: WorktreePolicy {
+            create_timeout: Duration::from_millis(400),
+        },
+        ..RuntimeServicesOptions::default()
+    })
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
     .unwrap();
-    timeout_services
-        .runtime
-        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
-            managed_root.clone()
-        ])));
     let ws2 = timeout_services
         .runtime
         .register_workspace(repo.clone())

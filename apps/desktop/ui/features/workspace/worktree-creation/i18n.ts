@@ -9,7 +9,7 @@ export const worktreeFlowLocale = defineLocaleBundle({
   "zh-CN": {
     worktreeFlow: {
       toggleLabel: "Worktree",
-      toggleTooltip: "在隔离的受管 Worktree 中运行此会话",
+      toggleTooltip: "在隔离的受管 Worktree 中运行此线程",
       pickerAria: "选择 Worktree 模式与起点分支",
       modeNew: "新建独立 Worktree",
       modeExisting: "复用已有 Worktree",
@@ -35,12 +35,12 @@ export const worktreeFlowLocale = defineLocaleBundle({
       existingEmptyAction: "改为新建独立 Worktree",
       existingSelectPlaceholder: "选择受管 Worktree",
       existingWorktreeNote:
-        "复用同一受管 Worktree 的多个会话共享该目录，写入轮次将自动按写租约串行排队。",
+        "复用同一受管 Worktree 的多个线程共享该目录，写入轮次将自动按写租约串行排队。",
       existingDirtyBadge: "{{count}} 处改动",
       existingRequiredError:
         "请先选择要复用的受管 Worktree，或切换为新建独立 Worktree。",
       creationCreatingTitle: "正在创建受管 Worktree…",
-      creationStartingSessionTitle: "Worktree 已就绪，正在启动会话…",
+      creationStartingSessionTitle: "Worktree 已就绪，正在启动线程…",
       creationFailedTitle: "创建受管 Worktree 失败",
       creationCancelledTitle: "已取消创建受管 Worktree",
       creationStartRefMeta: "起点：{{ref}}",
@@ -53,8 +53,8 @@ export const worktreeFlowLocale = defineLocaleBundle({
       creationRetryAction: "重试",
       creationContinueMainAction: "不使用 Worktree，在主目录继续",
       creationDiscardDraftAction: "放弃并恢复草稿",
-      sidebarIndicatorAria: "此会话运行在受管 Worktree 中",
-      sidebarMissingIndicatorAria: "此会话关联的受管 Worktree 目录已丢失",
+      sidebarIndicatorAria: "此线程运行在受管 Worktree 中",
+      sidebarMissingIndicatorAria: "此线程关联的受管 Worktree 目录已丢失",
       popoverWorktreeBadge: "受管 Worktree",
       popoverMainBadge: "工作区主目录",
       popoverMissingBadge: "目录已丢失",
@@ -68,11 +68,11 @@ export const worktreeFlowLocale = defineLocaleBundle({
       titlebarWorkspaceAria: "查看当前执行根目录与 Worktree 详情",
       missingBannerTitle: "关联的受管 Worktree 已移除或不可用",
       missingBannerDescriptionWithBranch:
-        "原目录 {{path}} 当前不存在，此会话已切换为只读模式（仍可浏览和导出历史）。本地分支 {{branch}} 仍记录在案，可显式从该分支重建受管 Worktree 恢复工作。",
+        "原目录 {{path}} 当前不存在，此线程已切换为只读模式（仍可浏览和导出历史）。本地分支 {{branch}} 仍记录在案，可显式从该分支重建受管 Worktree 恢复工作。",
       missingBannerDescriptionNoBranch:
-        "原目录 {{path}} 当前不存在，且未记录可重建的本地分支。此会话保持只读，历史记录与导出功能均正常保留。",
+        "原目录 {{path}} 当前不存在，且未记录可重建的本地分支。此线程保持只读，历史记录与导出功能均正常保留。",
       missingComposerNotice:
-        "关联的受管 Worktree 目录已移除，当前会话为只读模式，完整历史可正常浏览与导出。",
+        "关联的受管 Worktree 目录已移除，当前线程为只读模式，完整历史可正常浏览与导出。",
       rebuildAction: "从分支重建 Worktree",
       rebuildingAction: "正在重建 Worktree…",
       rebuildFailedTitle: "重建受管 Worktree 失败",

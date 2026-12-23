@@ -18,7 +18,7 @@ import {
   Copy,
   GitBranch,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -34,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import {
   formatPushFailureDetails,
   type GitPushFailureState,
@@ -385,40 +386,14 @@ export function GitPushFailureSection({
   failure: GitPushFailureState;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
+  const [copied, copyDetails] = useCopyFeedback(1_500);
   const copyKeys = resolvePushFailureCopyKeys(failure.kind);
   const details = useMemo(() => formatPushFailureDetails(failure), [failure]);
 
-  // Clears any pending clipboard-copied indicator timer on unmount.
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null && typeof window !== "undefined") {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
-  // Copies sanitized push error diagnostics to the system clipboard when available.
+  // Copies sanitized push error diagnostics to the system clipboard via the shared copy hook.
   const handleCopyDetails = () => {
-    if (!details || typeof navigator === "undefined") return;
-    const writeText = navigator.clipboard?.writeText;
-    if (!writeText) return;
-    void writeText.call(navigator.clipboard, details).then(
-      () => {
-        setCopied(true);
-        if (typeof window !== "undefined") {
-          if (copyTimerRef.current !== null) {
-            window.clearTimeout(copyTimerRef.current);
-          }
-          copyTimerRef.current = window.setTimeout(() => {
-            setCopied(false);
-            copyTimerRef.current = null;
-          }, 1500);
-        }
-      },
-      () => {},
-    );
+    if (!details) return;
+    void copyDetails(details);
   };
 
   return (

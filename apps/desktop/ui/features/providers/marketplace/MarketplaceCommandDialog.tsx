@@ -25,6 +25,10 @@ import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  getCliGuidanceChannelKey,
+  getCliGuidanceTemplateKey,
+} from "@/features/providers/cliGuidanceFormat";
 import { extractErrorMessage } from "@/i18n";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
@@ -108,7 +112,7 @@ export function MarketplaceCommandDialogBody({
         <h2 className="text-base font-semibold text-foreground">{title}</h2>
         {guidance && (
           <p className="text-xs text-muted-foreground">
-            {guidance.channelLabel}
+            {t(getCliGuidanceChannelKey(guidance.channelKind))}
           </p>
         )}
       </div>
@@ -171,7 +175,7 @@ export function MarketplaceCommandDialogBody({
           <p className="text-sm text-muted-foreground">
             {launchedInTerminal
               ? t("provider.commandSentToTerminal")
-              : guidance.note}
+              : t(getCliGuidanceTemplateKey(guidance.templateKind))}
           </p>
         </div>
       )}

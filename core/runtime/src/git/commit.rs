@@ -15,43 +15,13 @@ use crate::RuntimeError;
 use super::{
     cli::{
         DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, GitRunOptions, ResolvedRepository,
-        map_git_command_error, normalize_git_posix_path, validate_and_dedup_repo_paths,
+        batch_literal_pathspecs, map_git_command_error, normalize_git_posix_path,
+        validate_and_dedup_repo_paths,
     },
     diff::unavailable_reason_to_error,
     status::{collect_status_for_resolved, parse_status_porcelain_v2, read_optional_git_config},
     types::{GitCommitResult, GitStatusSnapshot},
 };
-
-/// Maximum literal pathspec argument character budget per `git` invocation (safe below Windows 32K argv cap).
-const MAX_GIT_PATHSPEC_BATCH_CHARS: usize = 16_384;
-
-/// Wraps one validated repo-relative path in Git's `:(top,literal)` pathspec so brackets/wildcards stay literal.
-pub(super) fn literal_pathspec(path: &str) -> String {
-    format!(":(top,literal){path}")
-}
-
-/// Wraps each validated repo-relative path in `:(top,literal)` and splits into argv-safe batches.
-pub(super) fn batch_literal_pathspecs(paths: &[String]) -> Vec<Vec<String>> {
-    let mut batches = Vec::new();
-    let mut current = Vec::new();
-    let mut current_chars = 0usize;
-    for path in paths {
-        let spec = literal_pathspec(path);
-        let entry_chars = spec.len().saturating_add(1);
-        if !current.is_empty()
-            && current_chars.saturating_add(entry_chars) > MAX_GIT_PATHSPEC_BATCH_CHARS
-        {
-            batches.push(std::mem::take(&mut current));
-            current_chars = 0;
-        }
-        current_chars = current_chars.saturating_add(entry_chars);
-        current.push(spec);
-    }
-    if !current.is_empty() {
-        batches.push(current);
-    }
-    batches
-}
 
 /// RAII temporary directory guard that deletes its isolated `GIT_INDEX_FILE` directory on drop.
 struct TempIndexDir {

@@ -1,0 +1,803 @@
+/**
+ * Unit tests for `shellRuntime` (global shell shortcut registration, store-driven modal predicates,
+ * native menu action routing) and `useLifecycleStore.subscribe()` disposal safety.
+ */
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type {
+  ProviderAuthChangedEvent,
+  RuntimeExitSummary,
+  StreamMessage,
+  Thread,
+} from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
+import {
+  resetAppStateForTests,
+  resetPullRequestStoreForTests,
+  resetTerminalStoreForTests,
+  resetUpdaterStoreForTesting,
+  startShellLifecycleForTests,
+  stopShellLifecycleForTests,
+} from "#test/support/resetAppState";
+import {
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
+import { threadProjectionStore } from "@/agent/projection";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
+import {
+  registerGlobalShellShortcuts,
+  subscribeHostMenuActions,
+  subscribeProviderAuthInvalidation,
+  subscribeSettingsLanguageSync,
+  subscribeThreadMetadataInvalidation,
+} from "@/features/shell/lifecycle/shellRuntime";
+import { useTerminalStore } from "@/features/terminal/terminalStore";
+import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
+import { useProviderSwitchStore } from "@/features/threads/provider-switch";
+import {
+  followupEditAttachmentScope,
+  useFollowupQueueStore,
+} from "@/features/threads/submission";
+import {
+  archiveWorkspaceThread,
+  deleteWorkspaceThread,
+} from "@/features/workspace";
+import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
+import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { pullRequestStore } from "@/features/workspace/pull-requests";
+import i18n from "@/i18n";
+import { createExecutionRootTarget } from "@/lib/executionRoot";
+import { appQueryClient } from "@/lib/queryClient";
+import { createShortcutRegistry } from "@/lib/shortcuts";
+import {
+  ARCHIVED_THREADS_QUERY_KEY,
+  isBlockingModalOpen,
+  providerProbeQueryKey,
+  THREADS_QUERY_KEY,
+  useDialogStore,
+  useDraftStore,
+  useLayoutStore,
+  useLifecycleStore,
+  useNavigationStore,
+  useSettingsStore,
+  useThreadActivityStore,
+  useWorkbenchSyncStore,
+} from "@/state";
+import { activateModalScope } from "@/state/dialogStore";
+
+// Builds a minimal KeyboardEvent-like object tracking `preventDefault()` calls.
+function keyEvent(
+  overrides: Partial<KeyboardEvent>,
+): KeyboardEvent & { prevented: boolean } {
+  const event = {
+    key: "",
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    isComposing: false,
+    keyCode: 0,
+    prevented: false,
+    preventDefault() {
+      event.prevented = true;
+    },
+    ...overrides,
+  };
+  return event as unknown as KeyboardEvent & { prevented: boolean };
+}
+
+afterEach(() => {
+  stopShellLifecycleForTests();
+  resetTestTransports();
+  resetUpdaterStoreForTesting();
+  useDialogStore.setState(useDialogStore.getInitialState(), true);
+  useDraftStore.getState().reset();
+  useWorkbenchSyncStore.getState().reset();
+  useThreadActivityStore.getState().reset();
+  useComposerAttachmentStore.getState().resetAll();
+  useFollowupQueueStore.getState().reset();
+  useProviderSwitchStore.getState().reset();
+  workspaceWriteLeaseStore.setState(
+    workspaceWriteLeaseStore.getInitialState(),
+    true,
+  );
+  threadProjectionStore.setState({ projections: {} });
+  resetTerminalStoreForTests();
+  gitWorkflowStore.setState({
+    createBranchOpen: false,
+    commitDialogOpen: false,
+    pushDialogOpen: false,
+    switchAssistStep: null,
+  });
+  resetPullRequestStoreForTests();
+  useLifecycleStore.setState({
+    exitPrompt: null,
+    exitSettling: false,
+  });
+  useNavigationStore.setState({
+    activeView: "home",
+    activeWorkspaceId: null,
+    activeThreadId: null,
+  });
+  useLayoutStore.setState({
+    sidebarOpen: true,
+    sidePaneOpen: false,
+    sidePaneTab: "files",
+  });
+});
+
+describe("registerGlobalShellShortcuts", () => {
+  test("dispatches global shell shortcuts, gates close-view on Settings & modal state, and respects canShowTerminal", async () => {
+    const registry = createShortcutRegistry();
+    let canShowTerminal = false;
+    let exitCalls = 0;
+    const dispose = registerGlobalShellShortcuts({
+      registry,
+      canShowTerminal: () => canShowTerminal,
+      getActiveExecutionRoot: () => null,
+      onRequestExit: async () => {
+        exitCalls += 1;
+      },
+    });
+
+    try {
+      // Mod+K toggles search dialog.
+      expect(
+        registry.dispatch(keyEvent({ key: "k", ctrlKey: true }), {
+          platform: "windows",
+          modalOpen: false,
+        }),
+      ).toBe("search-threads");
+      expect(useDialogStore.getState().commandPaletteOpen).toBe(true);
+
+      // Mod+B toggles sidebar; Mod+Shift+E toggles side pane.
+      registry.dispatch(keyEvent({ key: "b", ctrlKey: true }), {
+        platform: "windows",
+        modalOpen: false,
+      });
+      expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+      registry.dispatch(keyEvent({ key: "e", ctrlKey: true, shiftKey: true }), {
+        platform: "windows",
+        modalOpen: false,
+      });
+      expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
+
+      // Mod+J yields false when terminal cannot be shown (e.g., Settings/Onboarding).
+      const blockedTerminalEvent = keyEvent({ key: "j", ctrlKey: true });
+      expect(
+        registry.dispatch(blockedTerminalEvent, {
+          platform: "windows",
+          modalOpen: false,
+        }),
+      ).toBeNull();
+      expect(blockedTerminalEvent.prevented).toBe(false);
+
+      // Mod+, opens Settings; Esc closes Settings only when no modal is open.
+      registry.dispatch(keyEvent({ key: ",", ctrlKey: true }), {
+        platform: "windows",
+        modalOpen: false,
+      });
+      expect(useNavigationStore.getState().activeView).toBe("settings");
+
+      const blockedEsc = keyEvent({ key: "Escape" });
+      expect(
+        registry.dispatch(blockedEsc, {
+          platform: "windows",
+          modalOpen: true,
+        }),
+      ).toBeNull();
+      expect(useNavigationStore.getState().activeView).toBe("settings");
+
+      const clearEsc = keyEvent({ key: "Escape" });
+      expect(
+        registry.dispatch(clearEsc, {
+          platform: "windows",
+          modalOpen: false,
+        }),
+      ).toBe("close-view");
+      expect(useNavigationStore.getState().activeView).toBe("home");
+
+      // Esc on home view returns false so no global handler swallows it.
+      const homeEsc = keyEvent({ key: "Escape" });
+      expect(
+        registry.dispatch(homeEsc, {
+          platform: "windows",
+          modalOpen: false,
+        }),
+      ).toBeNull();
+      expect(homeEsc.prevented).toBe(false);
+
+      // Mod+Q flushes drafts and triggers host exit request.
+      registry.dispatch(keyEvent({ key: "q", ctrlKey: true }), {
+        platform: "windows",
+        modalOpen: false,
+      });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(exitCalls).toBe(1);
+
+      // Mod+J executes when terminal is permitted.
+      canShowTerminal = true;
+      expect(
+        registry.dispatch(keyEvent({ key: "j", ctrlKey: true }), {
+          platform: "windows",
+          modalOpen: false,
+        }),
+      ).toBe("toggle-terminal");
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuActions", () => {
+  test("feature stores do not duplicate modal scopes at import time; OverlayModalScope owns modal blocking", () => {
+    expect(isBlockingModalOpen()).toBe(false);
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
+
+    // Toggling headless feature dialog flags must not register duplicate store-layer modal scopes.
+    useUpdaterStore.setState({ dialogOpen: true });
+    gitWorkflowStore.setState({ commitDialogOpen: true, pushDialogOpen: true });
+    pullRequestStore.setState({ dialogOpen: true });
+    useLifecycleStore.getState().openExitPrompt({
+      shuttingDown: false,
+      activeTurns: [],
+      pendingInteractions: [],
+      activeGitDeliveries: [],
+      activeCompactions: [],
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+    });
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
+    expect(isBlockingModalOpen()).toBe(false);
+
+    // Single OverlayModalScope registration controls blocking state cleanly (including nested dialogs).
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
+    const closeOuter = activateModalScope("overlay-dialog:checkpoint-restore");
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(1);
+    expect(isBlockingModalOpen()).toBe(true);
+    const closeInner = activateModalScope("overlay-dialog:managed-worktrees");
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(2);
+    closeInner();
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(1);
+    closeOuter();
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
+    expect(isBlockingModalOpen()).toBe(false);
+
+    // Neither CheckpointRestoreDialog nor ManagedWorktreesDialog registers a duplicate direct modal scope.
+    const checkpointSrc = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/threads/checkpoints/CheckpointRestoreDialog.tsx",
+      ),
+      "utf8",
+    );
+    const worktreesSrc = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/workspace/worktree-manage/ManagedWorktreesDialog.tsx",
+      ),
+      "utf8",
+    );
+    for (const src of [checkpointSrc, worktreesSrc]) {
+      expect(src).toContain("<AppDialogContent");
+      expect(src).not.toContain("useModalScope");
+      expect(src).not.toContain("enterModalScope");
+    }
+  });
+
+  test("resetAppStateForTests clears activeMutatingExecutionRoots and projectionOrder", () => {
+    threadProjectionStore.setState({
+      activeMutatingExecutionRoots: {
+        "thread-1": {
+          workspaceId: "ws-1",
+          worktreePath: null,
+          executionRootKey: "ws-1::root",
+        },
+      },
+      projectionOrder: ["thread-1"],
+    });
+    resetAppStateForTests();
+    const state = threadProjectionStore.getState();
+    expect(state.activeMutatingExecutionRoots).toEqual({});
+    expect(state.projectionOrder).toEqual([]);
+  });
+
+  test("bootShellLifecycle wires cross-store bridges cleanly and stops all reactions after dispose", () => {
+    // 1. Before bootShellLifecycle(), store mutations cause zero cross-store side effects.
+    useUpdaterStore.setState((prev) => ({
+      state: {
+        ...prev.state,
+        currentVersion: "1.2.3",
+        packagingKind: "nsis",
+      },
+    }));
+    expect(useWorkbenchSyncStore.getState().hostUpdateMetadata).toEqual({
+      currentVersion: null,
+      packagingKind: null,
+    });
+
+    useQuestionDraftStore.getState().setQuestionDraft("t-pre", "req-pre", {
+      q1: { mode: "choices", optionIds: ["a"], text: "" },
+    });
+    useDraftStore.getState().clearThreadEphemeralState("t-pre");
+    expect(useQuestionDraftStore.getState().drafts["req-pre"]).toBeDefined();
+
+    // 2. Booting the coordinator syncs initial updater metadata and wires all cross-store bridges.
+    const dispose = startShellLifecycleForTests();
+    expect(useWorkbenchSyncStore.getState().hostUpdateMetadata).toEqual({
+      currentVersion: "1.2.3",
+      packagingKind: "nsis",
+    });
+
+    // Draft clear fans out to thread UI state, composer attachments, and thread activity.
+    useThreadActivityStore.setState({
+      unreadOutcomeByThreadId: { "t-boot": "completed" },
+      unreadOrder: ["t-boot"],
+    });
+    useDraftStore.getState().clearThreadEphemeralState("t-pre");
+    expect(useQuestionDraftStore.getState().drafts["req-pre"]).toBeUndefined();
+    useDraftStore.getState().clearThreadEphemeralState("t-boot");
+    expect(
+      useThreadActivityStore.getState().unreadOutcomeByThreadId["t-boot"],
+    ).toBeUndefined();
+
+    // Execution-root removal signal prunes terminal slices cleanly.
+    const root = createExecutionRootTarget({
+      workspaceId: "ws-life",
+      workspacePath: "/repos/life",
+    });
+    useTerminalStore.setState({
+      byRoot: {
+        [root.rootKey]: {
+          tabs: [],
+          activeTerminalId: null,
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+      },
+    });
+    useWorkbenchSyncStore
+      .getState()
+      .notifyExecutionRootRemoved({ workspaceId: "ws-life" });
+    expect(useTerminalStore.getState().byRoot[root.rootKey]).toBeUndefined();
+
+    // 3. After dispose(), subsequent mutations no longer trigger cross-store reactions.
+    dispose();
+    useUpdaterStore.setState((prev) => ({
+      state: {
+        ...prev.state,
+        currentVersion: "9.9.9",
+        packagingKind: "dmg",
+      },
+    }));
+    expect(useWorkbenchSyncStore.getState().hostUpdateMetadata).toEqual({
+      currentVersion: "1.2.3",
+      packagingKind: "nsis",
+    });
+  });
+
+  test("routes native menu actions to navigation, dialog, and layout stores and stops after dispose", async () => {
+    const menuChannel = createEventChannel<
+      "open-settings" | "open-about" | "toggle-sidebar"
+    >();
+    installTestTransports({
+      shell: {
+        subscribeMenuActions: menuChannel.subscribe,
+      },
+    });
+
+    const dispose = subscribeHostMenuActions();
+    await Promise.resolve();
+
+    menuChannel.emit("open-settings");
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+
+    menuChannel.emit("open-about");
+    expect(useDialogStore.getState().aboutOpen).toBe(true);
+
+    menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+
+    dispose();
+    menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+  });
+});
+
+describe("useLifecycleStore.subscribe disposal safety", () => {
+  test("subscribes to exit prompt & settling events and ignores events after disposal", async () => {
+    const promptChannel = createEventChannel<RuntimeExitSummary>();
+    const settlingChannel = createEventChannel<void>();
+    installTestTransports({
+      shell: {
+        subscribeExitPrompt: promptChannel.subscribe,
+        subscribeExitSettling: settlingChannel.subscribe,
+      },
+    });
+
+    const dispose = await useLifecycleStore.getState().subscribe();
+    promptChannel.emit({
+      shuttingDown: false,
+      activeTurns: [],
+      pendingInteractions: [],
+      activeGitDeliveries: [],
+      activeCompactions: [],
+
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+    });
+    expect(useLifecycleStore.getState().exitPrompt).not.toBeNull();
+
+    settlingChannel.emit(undefined);
+    expect(useLifecycleStore.getState().exitSettling).toBe(true);
+
+    dispose();
+    useLifecycleStore.setState({ exitPrompt: null, exitSettling: false });
+    promptChannel.emit({
+      shuttingDown: false,
+      activeTurns: [],
+      pendingInteractions: [],
+      activeGitDeliveries: [],
+      activeCompactions: [],
+
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+    });
+    settlingChannel.emit(undefined);
+    expect(useLifecycleStore.getState().exitPrompt).toBeNull();
+    expect(useLifecycleStore.getState().exitSettling).toBe(false);
+  });
+
+  test("rolls back fulfilled exit-prompt listener and disables active guard when subscribeExitSettling rejects", async () => {
+    const promptChannel = createEventChannel<RuntimeExitSummary>();
+    let promptUnlistenCalls = 0;
+    installTestTransports({
+      shell: {
+        subscribeExitPrompt: async (listener) => {
+          const unlisten = await promptChannel.subscribe(listener);
+          return () => {
+            promptUnlistenCalls += 1;
+            unlisten();
+          };
+        },
+        subscribeExitSettling: async () => {
+          throw new Error("exit settling channel unavailable");
+        },
+      },
+    });
+
+    await expect(useLifecycleStore.getState().subscribe()).rejects.toThrow(
+      "exit settling channel unavailable",
+    );
+    expect(promptUnlistenCalls).toBe(1);
+
+    // Even if a late event fires after rollback, the deactivated listener ignores it.
+    promptChannel.emit({
+      shuttingDown: false,
+      activeTurns: [],
+      pendingInteractions: [],
+      activeGitDeliveries: [],
+      activeCompactions: [],
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+    });
+    expect(useLifecycleStore.getState().exitPrompt).toBeNull();
+  });
+});
+
+describe("subscribeSettingsLanguageSync", () => {
+  test("syncs i18next locale from useSettingsStore.settings.language and stops after dispose", async () => {
+    const previousSettings = useSettingsStore.getState().settings;
+    const dispose = subscribeSettingsLanguageSync();
+    try {
+      useSettingsStore.setState({
+        settings: { ...previousSettings, language: "en-us" },
+      });
+      await Promise.resolve();
+      expect(i18n.language).toBe("en-US");
+
+      useSettingsStore.setState({
+        settings: { ...previousSettings, language: "zh-cn" },
+      });
+      await Promise.resolve();
+      expect(i18n.language).toBe("zh-CN");
+
+      dispose();
+      useSettingsStore.setState({
+        settings: { ...previousSettings, language: "en-us" },
+      });
+      await Promise.resolve();
+      expect(i18n.language).toBe("zh-CN");
+    } finally {
+      dispose();
+      useSettingsStore.setState({ settings: previousSettings });
+      await i18n.changeLanguage("zh-CN");
+    }
+  });
+});
+
+// Builds a minimal staged attachment fixture for thread cleanup leak tests.
+function makeReadyAttachment(
+  id: string,
+  stagedId: string,
+): ComposerAttachmentItem {
+  return {
+    id,
+    stagedId,
+    fileName: `${stagedId}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 64,
+    source: "picker",
+    status: "ready",
+    error: null,
+    thumbnailDataUrl: null,
+    retryInput: {
+      kind: "localFile",
+      path: `/tmp/${stagedId}.txt`,
+      source: "picker",
+    },
+    order: 1,
+  };
+}
+
+// Builds a minimal Thread fixture for delete/archive cleanup tests.
+function makeCleanupThread(id: string): Thread {
+  return {
+    id,
+    workspaceId: "ws-clean",
+    workspace: "/repos/clean",
+    worktreePath: null,
+    worktreeBranch: null,
+    executionRootAvailable: true,
+    provider: {
+      provider: "claude",
+      executablePath: null,
+      serverUrl: null,
+    },
+    instanceId: "claude",
+    instanceDisplayName: "Claude",
+    instanceAccentColor: null,
+    instanceDeleted: false,
+    title: "Cleanup target",
+    titleLocked: false,
+    nativeSession: null,
+    forkedFromThreadId: null,
+    forkedFromTurnId: null,
+    forkedFromTurnOrdinal: null,
+    importSourceProvider: null,
+    importHistoryTruncated: false,
+    importedAt: null,
+    contextUsage: null,
+    contextUsagePending: false,
+    permissionMode: "read_only",
+    modelId: null,
+    reasoningEffort: null,
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+}
+
+describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
+  test("purges follow-up queue, follow-up edit attachments, provider switch draft, and cancels all staged files on delete and archive", async () => {
+    for (const mode of ["delete", "archive"] as const) {
+      const threadId = `thread-${mode}-leak`;
+      const thread = makeCleanupThread(threadId);
+      const editScope = followupEditAttachmentScope(threadId);
+      const cancelledIds: string[] = [];
+
+      installTestTransports({
+        agent: {
+          cancelStagedAttachment: async (stagedId) => {
+            cancelledIds.push(stagedId);
+          },
+          deleteThread: async () => ({
+            threadId,
+            stoppedActiveTurn: false,
+            closedPendingInteractions: 0,
+            reclaimedPages: 1,
+            worktreeRemoval: null,
+          }),
+          archiveThread: async () => ({ ...thread, archivedAt: 2_000 }),
+        },
+      });
+
+      const dispose = startShellLifecycleForTests();
+      try {
+        // Seed main composer attachment + follow-up edit scope attachment.
+        useComposerAttachmentStore
+          .getState()
+          .replaceScopeItems(threadId, [
+            makeReadyAttachment("att-main", "staged-main-1"),
+          ]);
+        useComposerAttachmentStore
+          .getState()
+          .replaceScopeItems(editScope, [
+            makeReadyAttachment("att-edit", "staged-edit-1"),
+          ]);
+
+        // Seed queued follow-ups with staged attachments AND an active edit session with originalAttachments.
+        useFollowupQueueStore.getState().enqueue(threadId, "queued msg 1", [], {
+          attachments: [makeReadyAttachment("att-q1", "staged-queued-1")],
+        });
+        useFollowupQueueStore.getState().enqueue(threadId, "queued msg 2", [], {
+          attachments: [makeReadyAttachment("att-q2", "staged-queued-2")],
+        });
+        const firstId =
+          useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id ??
+          "";
+        useFollowupQueueStore.getState().startEditing(threadId, firstId);
+        useFollowupQueueStore.setState((prev) => ({
+          editingByThread: {
+            ...prev.editingByThread,
+            [threadId]: {
+              ...prev.editingByThread[threadId],
+              originalAttachments: [
+                makeReadyAttachment("att-orig", "staged-orig-1"),
+                makeReadyAttachment("att-edit-dup", "staged-edit-1"),
+              ],
+            },
+          },
+        }));
+
+        // Seed pending provider switch draft.
+        useProviderSwitchStore.setState({
+          draftsByThread: {
+            [threadId]: {
+              targetInstanceId: "codex",
+              targetDisplayName: "Codex",
+              targetProvider: "codex",
+              targetModelId: null,
+              targetReasoningEffort: null,
+              carryContext: true,
+              isRepairMode: false,
+              preview: null,
+              loadingPreview: false,
+              previewError: null,
+              committing: false,
+              commitError: null,
+            },
+          },
+        });
+
+        const queryClient = new QueryClient();
+        if (mode === "delete") {
+          await deleteWorkspaceThread(thread, { queryClient });
+        } else {
+          await archiveWorkspaceThread(thread, { queryClient });
+        }
+        await Promise.resolve();
+
+        expect(
+          useFollowupQueueStore.getState().queuesByThread[threadId],
+        ).toBeUndefined();
+        expect(
+          useFollowupQueueStore.getState().editingByThread[threadId],
+        ).toBeUndefined();
+        expect(
+          useComposerAttachmentStore.getState().scopes[threadId],
+        ).toBeUndefined();
+        expect(
+          useComposerAttachmentStore.getState().scopes[editScope],
+        ).toBeUndefined();
+        expect(
+          useProviderSwitchStore.getState().draftsByThread[threadId],
+        ).toBeUndefined();
+        expect([...cancelledIds].sort()).toEqual([
+          "staged-edit-1",
+          "staged-main-1",
+          "staged-orig-1",
+          "staged-queued-1",
+          "staged-queued-2",
+        ]);
+      } finally {
+        dispose();
+      }
+    }
+  });
+
+  test("registers a single global provider auth listener in shellRuntime and skips archived-thread invalidation on turn metadata changes", async () => {
+    const authChannel = createEventChannel<ProviderAuthChangedEvent>();
+    let subscribeAuthCalls = 0;
+    installTestTransports({
+      shell: {
+        subscribeProviderAuthChanged: async (listener) => {
+          subscribeAuthCalls += 1;
+          return authChannel.subscribe(listener);
+        },
+      },
+    });
+
+    const invalidateSpy = spyOn(appQueryClient, "invalidateQueries");
+    const dispose = subscribeProviderAuthInvalidation(appQueryClient);
+    try {
+      await Promise.resolve();
+      expect(subscribeAuthCalls).toBe(1);
+
+      authChannel.emit({ instanceId: "claude", providerKind: "claude" });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: providerProbeQueryKey("claude"),
+      });
+
+      invalidateSpy.mockClear();
+      dispose();
+      authChannel.emit({ instanceId: "codex", providerKind: "codex" });
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    } finally {
+      invalidateSpy.mockRestore();
+      dispose();
+    }
+
+    // Turn metadata changes invalidate active threads only, never archived threads.
+    let emitStream: ((message: StreamMessage) => void) | null = null;
+    installTestTransports({
+      agent: {
+        subscribeThread: async (_threadId, onMessage) => {
+          emitStream = onMessage;
+          return { subscriptionId: "sub-meta", unsubscribe: async () => {} };
+        },
+      },
+    });
+    const invalidatedKeys: unknown[] = [];
+    const fakeClient = {
+      invalidateQueries: async (filters?: { queryKey?: unknown }) => {
+        invalidatedKeys.push(filters?.queryKey);
+      },
+    };
+    const stopMeta = subscribeThreadMetadataInvalidation(fakeClient);
+    try {
+      await threadProjectionStore.getState().activateThread("thread-meta-1");
+      if (!emitStream) throw new Error("expected active stream listener");
+      const emit: (message: StreamMessage) => void = emitStream;
+      emit({
+        type: "snapshot",
+        snapshot: {
+          thread: makeCleanupThread("thread-meta-1"),
+          seq: 1,
+          turns: [],
+          requests: [],
+          plan: null,
+          capabilities: null,
+          notices: [],
+          olderCursor: null,
+          hasMoreHistory: false,
+          totalTurnCount: 0,
+        },
+      });
+      emit({
+        type: "event",
+        seq: 2,
+        change: {
+          type: "threadMetadataUpdated",
+          title: "Updated title",
+          titleLocked: true,
+          pinnedAt: null,
+          archivedAt: null,
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+      });
+      expect(invalidatedKeys).toContainEqual(THREADS_QUERY_KEY);
+      expect(invalidatedKeys).not.toContainEqual(ARCHIVED_THREADS_QUERY_KEY);
+    } finally {
+      stopMeta();
+      await threadProjectionStore.getState().evictThread("thread-meta-1");
+    }
+  });
+});

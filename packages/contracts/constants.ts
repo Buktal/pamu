@@ -3,10 +3,10 @@
 import type {
   ProviderAccentColor,
   ProviderCapabilities,
-  ProviderDriverKind,
+  ProviderKind,
 } from "./bindings";
 
-export const CURRENT_SETTINGS_VERSION = 5;
+export const CURRENT_SETTINGS_VERSION = 1;
 export const DEFAULT_UI_ZOOM_PERCENT = 100;
 export const MIN_UI_ZOOM_PERCENT = 80;
 export const MAX_UI_ZOOM_PERCENT = 150;
@@ -190,6 +190,15 @@ export const COMMAND_FAILURE_CODES = [
   "disk_full",
   "corrupt_database",
   "invalid_backup",
+  "backup_file_unreadable",
+  "backup_path_not_regular_file",
+  "backup_file_truncated",
+  "backup_file_too_large",
+  "backup_invalid_magic",
+  "backup_sqlite_open_failed",
+  "backup_incompatible_version",
+  "backup_integrity_check_failed",
+  "backup_missing_baseline_tables",
   "unsafe_snapshot_target",
   "snapshot_retention_exceeded",
   "invalid_history_cursor",
@@ -301,8 +310,8 @@ export const COMMAND_FAILURE_CODES = [
   "host_command_failed",
   "unknown_failure",
 ] as const;
-export const DEFAULT_DRIVER_ACCENT_COLOR: Readonly<
-  Record<ProviderDriverKind, ProviderAccentColor>
+export const DEFAULT_PROVIDER_ACCENT_COLOR: Readonly<
+  Record<ProviderKind, ProviderAccentColor>
 > = {
   claude: "orange",
   codex: "emerald",
@@ -311,8 +320,8 @@ export const DEFAULT_DRIVER_ACCENT_COLOR: Readonly<
   pi: "amber",
   acp: "slate",
 };
-export const DEFAULT_DRIVER_CAPABILITIES: Readonly<
-  Record<ProviderDriverKind, ProviderCapabilities>
+export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
+  Record<ProviderKind, ProviderCapabilities>
 > = {
   claude: {
     textStreaming: true,

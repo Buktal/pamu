@@ -1,19 +1,20 @@
 /**
  * Single source of truth for execution-root write-lease occupancy across Git stores and UI views.
- * Combines live mutating Agent turn projections (matched strictly by physical execution root),
- * backend Git status snapshots, and transient write-lease mutation rejections so sibling worktrees
- * in the same workspace never falsely block each other's local Git actions.
+ * Combines live active mutating execution roots (updated only when turns enter or leave active
+ * mutating state, never during 60fps streaming deltas), backend Git status snapshots, and transient
+ * write-lease mutation rejections so sibling worktrees in the same workspace never falsely block
+ * each other's local Git actions.
  */
 
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
-  type ThreadProjection,
+  type ActiveMutatingExecutionRoot,
+  matchesActiveMutatingExecutionRoot,
   type ThreadProjectionStoreState,
   threadProjectionStore,
 } from "@/agent/projection";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
-import { hasActiveMutatingTurnForExecutionRoot } from "./gitModel";
 
 export interface WorkspaceWriteLeaseDataState {
   executionRoot: ExecutionRootTarget | null;
@@ -26,26 +27,29 @@ export interface WorkspaceWriteLeaseDataState {
 export interface WorkspaceWriteLeaseStoreState
   extends WorkspaceWriteLeaseDataState {
   bindExecutionRoot: (executionRoot: ExecutionRootTarget | null) => void;
-  syncProjections: (
-    projections: Readonly<Record<string, ThreadProjection>>,
+  syncActiveMutatingRoots: (
+    activeRoots: Readonly<Record<string, ActiveMutatingExecutionRoot>>,
   ) => void;
   syncFromSnapshot: (snapshotBusy: boolean) => void;
   markMutationBlocked: (blocked: boolean) => void;
   resetWorkspaceSnapshot: () => void;
   dispose: () => void;
-  reset: () => void;
 }
 
 export interface CreateWorkspaceWriteLeaseStoreOptions {
-  /** Optional projection store subscribed for live mutating-turn updates (omit in isolated unit tests). */
+  /** Optional projection store subscribed solely to active mutating execution-root transitions. */
   projectionStore?: StoreApi<
-    Pick<ThreadProjectionStoreState, "projections">
+    Pick<ThreadProjectionStoreState, "activeMutatingExecutionRoots">
   > | null;
+  /** Optional lazy reader used on `bindExecutionRoot` when live subscriptions are coordinated externally. */
+  getActiveMutatingRoots?: () => Readonly<
+    Record<string, ActiveMutatingExecutionRoot>
+  >;
 }
 
-type ProjectionStoreRef = StoreApi<
-  Pick<ThreadProjectionStoreState, "projections">
-> | null;
+type ActiveMutatingRootsReader =
+  | (() => Readonly<Record<string, ActiveMutatingExecutionRoot>>)
+  | null;
 
 const INITIAL_WRITE_LEASE_STATE: WorkspaceWriteLeaseDataState = {
   executionRoot: null,
@@ -72,7 +76,7 @@ function computeBusy(state: {
 function createBindExecutionRootAction(
   set: StoreApi<WorkspaceWriteLeaseStoreState>["setState"],
   get: StoreApi<WorkspaceWriteLeaseStoreState>["getState"],
-  projectionStore: ProjectionStoreRef,
+  readActiveMutatingRoots: ActiveMutatingRootsReader,
 ): WorkspaceWriteLeaseStoreState["bindExecutionRoot"] {
   return (executionRoot) => {
     const current = get();
@@ -84,9 +88,9 @@ function createBindExecutionRootAction(
     const nextMutationBlocked = rootChanged
       ? false
       : current.mutationWriteLeaseBlocked;
-    const nextActiveTurn = projectionStore
-      ? hasActiveMutatingTurnForExecutionRoot(
-          projectionStore.getState().projections,
+    const nextActiveTurn = readActiveMutatingRoots
+      ? matchesActiveMutatingExecutionRoot(
+          readActiveMutatingRoots(),
           executionRoot,
         )
       : rootChanged
@@ -119,19 +123,19 @@ function createBindExecutionRootAction(
   };
 }
 
-// Builds projection, snapshot, rejection-latch, and snapshot-reset sync actions for write-lease state.
+// Builds active-root, snapshot, rejection-latch, and snapshot-reset sync actions for write-lease state.
 function createLeaseSyncActions(
   set: StoreApi<WorkspaceWriteLeaseStoreState>["setState"],
   get: StoreApi<WorkspaceWriteLeaseStoreState>["getState"],
 ) {
   return {
-    // Recomputes active mutating turn occupancy from an explicit projection snapshot.
-    syncProjections: (
-      projections: Readonly<Record<string, ThreadProjection>>,
+    // Recomputes active mutating turn occupancy from the pre-normalized active mutating root set.
+    syncActiveMutatingRoots: (
+      activeRoots: Readonly<Record<string, ActiveMutatingExecutionRoot>>,
     ) => {
       const current = get();
-      const nextActiveTurn = hasActiveMutatingTurnForExecutionRoot(
-        projections,
+      const nextActiveTurn = matchesActiveMutatingExecutionRoot(
+        activeRoots,
         current.executionRoot,
       );
       // Clear stale mutation-blocked latch once an active mutating turn finishes.
@@ -227,32 +231,42 @@ function createLeaseSyncActions(
   };
 }
 
-// Creates a reactive write-lease store optionally subscribed to `threadProjectionStore`.
+// Creates a reactive write-lease store optionally subscribed to `activeMutatingExecutionRoots` changes.
 export function createWorkspaceWriteLeaseStore(
   options: CreateWorkspaceWriteLeaseStoreOptions = {},
 ) {
   const projectionStore = options.projectionStore ?? null;
+  const readActiveMutatingRoots: ActiveMutatingRootsReader =
+    options.getActiveMutatingRoots ??
+    (projectionStore
+      ? () => projectionStore.getState().activeMutatingExecutionRoots
+      : null);
   let unsubscribeProjections: (() => void) | null = null;
 
   const store = createStore<WorkspaceWriteLeaseStoreState>((set, get) => ({
     ...INITIAL_WRITE_LEASE_STATE,
-    bindExecutionRoot: createBindExecutionRootAction(set, get, projectionStore),
+    bindExecutionRoot: createBindExecutionRootAction(
+      set,
+      get,
+      readActiveMutatingRoots,
+    ),
     ...createLeaseSyncActions(set, get),
 
-    // Detaches the live projection subscription (primarily for test cleanup).
+    // Detaches the live projection subscription owned by this store instance.
     dispose: () => {
       unsubscribeProjections?.();
       unsubscribeProjections = null;
     },
-
-    // Resets all write-lease state cleanly without detaching the projection listener.
-    reset: () => set({ ...INITIAL_WRITE_LEASE_STATE }),
   }));
 
   if (projectionStore) {
     unsubscribeProjections = projectionStore.subscribe((next, prev) => {
-      if (next.projections !== prev.projections) {
-        store.getState().syncProjections(next.projections);
+      if (
+        next.activeMutatingExecutionRoots !== prev.activeMutatingExecutionRoots
+      ) {
+        store
+          .getState()
+          .syncActiveMutatingRoots(next.activeMutatingExecutionRoots);
       }
     });
   }
@@ -260,9 +274,10 @@ export function createWorkspaceWriteLeaseStore(
   return store;
 }
 
-/** Singleton reactive write-lease store subscribed to live Agent thread projections. */
+/** Singleton reactive write-lease store synced to live active mutating roots by `ShellLifecycleCoordinator`. */
 export const workspaceWriteLeaseStore = createWorkspaceWriteLeaseStore({
-  projectionStore: threadProjectionStore,
+  getActiveMutatingRoots: () =>
+    threadProjectionStore.getState().activeMutatingExecutionRoots,
 });
 
 // React selector hook bound to the shared singleton `workspaceWriteLeaseStore`.

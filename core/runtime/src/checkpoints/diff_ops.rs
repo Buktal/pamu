@@ -1,24 +1,24 @@
 //! Direct `before -> after` turn file change summaries, bounded 8 MiB checkpoint unified diffs
 //! (`turn` and `restore_preview` modes), literal pathspec batching, and atomic hidden Git ref cleanup.
 
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    path::Path,
-    time::Duration,
-};
+use std::{collections::HashSet, fs, path::Path, time::Duration};
+
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     RuntimeError,
     error::GitError,
-    git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, decode_utf8_prefix_tolerant},
+    git::{
+        cli::{
+            DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, batch_literal_pathspecs,
+            decode_utf8_prefix_tolerant,
+        },
+        status::parse_numstat_z,
+    },
 };
 
 use super::{
-    git_capture::{
-        MAX_PATHSPEC_CHARS, batch_literal_paths, durable_write_args, run_git_owned_timed,
-        run_git_timed,
-    },
+    git_capture::{TimedGitSpec, durable_write_args, run_git_owned_timed, run_git_timed},
     types::{
         CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind,
         CheckpointFileSummary, MAX_CHECKPOINT_FILES_SUMMARY,
@@ -45,14 +45,6 @@ struct RawDiffEntry {
     kind: CheckpointFileChangeKind,
     before_blob: Option<String>,
     after_blob: Option<String>,
-}
-
-/// Intermediate line-stat entry parsed from `git diff --numstat -z --find-renames`.
-#[derive(Clone, Copy, Default)]
-struct NumstatCounts {
-    additions: u32,
-    deletions: u32,
-    is_binary: bool,
 }
 
 /// Bounded unified diff output produced by `compute_turn_diff` or `compute_restore_preview_diff`.
@@ -110,6 +102,17 @@ pub(crate) fn compute_unbounded_turn_files(
     before_commit: &str,
     after_commit: &str,
 ) -> Result<Vec<CheckpointFileSummary>, RuntimeError> {
+    compute_unbounded_turn_files_cancellable(cli, cwd, before_commit, after_commit, None)
+}
+
+/// Computes the complete unbounded list of changed files with optional subprocess cancellation.
+pub(crate) fn compute_unbounded_turn_files_cancellable(
+    cli: &GitCli,
+    cwd: &Path,
+    before_commit: &str,
+    after_commit: &str,
+    cancel: Option<&CancellationToken>,
+) -> Result<Vec<CheckpointFileSummary>, RuntimeError> {
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
     let raw_text = run_turn_diff_summary(
         cli,
@@ -118,6 +121,7 @@ pub(crate) fn compute_unbounded_turn_files(
         before_commit,
         after_commit,
         timeout,
+        cancel,
     )?;
     let numstat_text = run_turn_diff_summary(
         cli,
@@ -126,10 +130,11 @@ pub(crate) fn compute_unbounded_turn_files(
         before_commit,
         after_commit,
         timeout,
+        cancel,
     )?;
 
     let raw_entries = parse_raw_diff_entries(&raw_text);
-    let numstats = parse_numstat_entries(&numstat_text);
+    let numstats = parse_numstat_z(&numstat_text);
 
     Ok(raw_entries
         .into_iter()
@@ -139,8 +144,8 @@ pub(crate) fn compute_unbounded_turn_files(
                 path: entry.path,
                 old_path: entry.old_path,
                 kind: entry.kind,
-                additions: stat.additions,
-                deletions: stat.deletions,
+                additions: stat.additions.min(u32::MAX as u64) as u32,
+                deletions: stat.deletions.min(u32::MAX as u64) as u32,
                 is_binary: stat.is_binary,
                 before_blob: entry.before_blob,
                 after_blob: entry.after_blob,
@@ -150,14 +155,16 @@ pub(crate) fn compute_unbounded_turn_files(
 }
 
 /// Computes per-file changes (capped at `MAX_CHECKPOINT_FILES_SUMMARY` for DB persistence)
-/// alongside complete totals directly between `before_commit` and `after_commit`.
-pub(crate) fn compute_turn_changes(
+/// alongside complete totals directly between `before_commit` and `after_commit` with optional cancellation.
+pub(crate) fn compute_turn_changes_cancellable(
     cli: &GitCli,
     cwd: &Path,
     before_commit: &str,
     after_commit: &str,
+    cancel: Option<&CancellationToken>,
 ) -> Result<ComputedTurnChanges, RuntimeError> {
-    let mut all_files = compute_unbounded_turn_files(cli, cwd, before_commit, after_commit)?;
+    let mut all_files =
+        compute_unbounded_turn_files_cancellable(cli, cwd, before_commit, after_commit, cancel)?;
     let total_files = all_files.len() as u32;
     let total_additions = all_files
         .iter()
@@ -187,6 +194,7 @@ fn run_turn_diff_summary(
     before_commit: &str,
     after_commit: &str,
     timeout: Duration,
+    cancel: Option<&CancellationToken>,
 ) -> Result<String, RuntimeError> {
     let mut args = vec![
         "-c",
@@ -203,12 +211,15 @@ fn run_turn_diff_summary(
     args.push(after_commit);
     let out = run_git_timed(
         cli,
-        cwd,
         &args,
-        None,
-        &[],
-        timeout,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
+        TimedGitSpec {
+            cwd,
+            stdin: None,
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            cancel,
+        },
     )?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -293,52 +304,6 @@ fn non_zero_oid(oid: &str) -> Option<String> {
     }
 }
 
-/// Parses NUL-delimited `git diff --numstat -z --find-renames` records keyed by destination path.
-fn parse_numstat_entries(raw: &str) -> HashMap<String, NumstatCounts> {
-    let fields: Vec<&str> = raw.split('\0').collect();
-    let mut map = HashMap::new();
-    let mut idx = 0;
-
-    while idx < fields.len() {
-        let field = fields[idx];
-        idx += 1;
-        if field.is_empty() {
-            continue;
-        }
-        let mut tab_parts = field.splitn(3, '\t');
-        let added_raw = tab_parts.next().unwrap_or("");
-        let deleted_raw = tab_parts.next().unwrap_or("");
-        let path_part = tab_parts.next().unwrap_or("");
-
-        let is_binary = added_raw == "-" || deleted_raw == "-";
-        let additions = added_raw.parse::<u32>().unwrap_or(0);
-        let deletions = deleted_raw.parse::<u32>().unwrap_or(0);
-
-        let final_path = if path_part.is_empty() {
-            if idx + 1 >= fields.len() {
-                break;
-            }
-            let new_path = fields[idx + 1];
-            idx += 2;
-            new_path.to_string()
-        } else {
-            path_part.to_string()
-        };
-
-        if !final_path.is_empty() {
-            map.insert(
-                final_path,
-                NumstatCounts {
-                    additions,
-                    deletions,
-                    is_binary,
-                },
-            );
-        }
-    }
-    map
-}
-
 /// Computes a bounded unified diff between `before_commit` and `after_commit` (optionally scoped to `paths`),
 /// truncating cleanly on UTF-8 boundaries and appending `\n\n[truncated]` when output exceeds `max_bytes`.
 pub(crate) fn compute_turn_diff(
@@ -361,7 +326,7 @@ pub(crate) fn compute_turn_diff(
 
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
     let batches: Vec<Option<Vec<String>>> = match paths {
-        Some(list) => batch_literal_paths(list, MAX_PATHSPEC_CHARS)
+        Some(list) => batch_literal_pathspecs(list)
             .into_iter()
             .map(Some)
             .collect(),
@@ -387,22 +352,23 @@ pub(crate) fn compute_turn_diff(
             format!("{before_commit}^{{commit}}"),
             format!("{after_commit}^{{commit}}"),
         ];
-        if let Some(batch_paths) = batch {
+        if let Some(batch_specs) = batch {
             args.push("--".to_string());
-            for path in batch_paths {
-                args.push(format!(":(top,literal){path}"));
-            }
+            args.extend(batch_specs);
         }
 
         // Request `remaining + 1` bytes so an exact `max_bytes` diff never trips truncation.
         let out = run_git_owned_timed(
             cli,
-            cwd,
             &args,
-            None,
-            &[],
-            timeout,
-            remaining.saturating_add(1),
+            TimedGitSpec {
+                cwd,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: remaining.saturating_add(1),
+                cancel: None,
+            },
         )?;
         if out.exit_code != Some(0) && !out.truncated {
             return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -450,7 +416,7 @@ pub(crate) fn compute_restore_preview_diff(
 
     let mut acc = BoundedDiffAccumulator::new(max_bytes);
 
-    for batch in batch_literal_paths(&tracked_in_before, MAX_PATHSPEC_CHARS) {
+    for batch in batch_literal_pathspecs(&tracked_in_before) {
         let remaining = acc.remaining();
         let mut args = vec![
             "-c".to_string(),
@@ -464,17 +430,18 @@ pub(crate) fn compute_restore_preview_diff(
             format!("{before_commit}^{{commit}}"),
             "--".to_string(),
         ];
-        for path in batch {
-            args.push(format!(":(top,literal){path}"));
-        }
+        args.extend(batch);
         let out = run_git_owned_timed(
             cli,
-            cwd,
             &args,
-            None,
-            &[],
-            timeout,
-            remaining.saturating_add(1),
+            TimedGitSpec {
+                cwd,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: remaining.saturating_add(1),
+                cancel: None,
+            },
         )?;
         if out.exit_code != Some(0) && !out.truncated {
             return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -516,12 +483,15 @@ pub(crate) fn delete_checkpoint_refs(
         args.extend(chunk.iter().cloned());
         let out = run_git_owned_timed(
             cli,
-            cwd,
             &args,
-            None,
-            &[],
-            timeout,
-            DEFAULT_GIT_METADATA_MAX_BYTES,
+            TimedGitSpec {
+                cwd,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+                cancel: None,
+            },
         )?;
         if !out.succeeded() {
             return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -550,7 +520,18 @@ pub(crate) fn delete_checkpoint_refs(
 
     let mut args: Vec<&str> = durable_write_args().to_vec();
     args.extend(["update-ref", "--no-deref", "-z", "--stdin"]);
-    let out = run_git_timed(cli, cwd, &args, Some(&stdin_buf), &[], timeout, 4_096)?;
+    let out = run_git_timed(
+        cli,
+        &args,
+        TimedGitSpec {
+            cwd,
+            stdin: Some(&stdin_buf),
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: 4_096,
+            cancel: None,
+        },
+    )?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),
@@ -568,12 +549,15 @@ pub(crate) fn list_checkpoint_refs(
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
     let out = run_git_timed(
         cli,
-        cwd,
         &["for-each-ref", "--format=%(refname)", prefix],
-        None,
-        &[],
-        timeout,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
+        TimedGitSpec {
+            cwd,
+            stdin: None,
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            cancel: None,
+        },
     )?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -599,12 +583,15 @@ pub(crate) fn resolve_checkpoint_ref(
     let target = format!("{ref_name}^{{commit}}");
     let out = run_git_timed(
         cli,
-        cwd,
         &["rev-parse", "--verify", "--quiet", &target],
-        None,
-        &[],
-        timeout,
-        4_096,
+        TimedGitSpec {
+            cwd,
+            stdin: None,
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: 4_096,
+            cancel: None,
+        },
     )?;
     if out.exit_code != Some(0) {
         return Ok(None);
@@ -635,7 +622,7 @@ fn append_deleted_untracked_diffs(
     for rel_path in paths {
         if let Some(parent) = Path::new(rel_path).parent()
             && !parent.as_os_str().is_empty()
-            && crate::support::fs_atomic::has_symlink_or_reparse_ancestor(&repo_root, parent)
+            && pamu_platform::fs_atomic::has_symlink_or_reparse_ancestor(&repo_root, parent)
         {
             continue;
         }
@@ -644,9 +631,7 @@ fn append_deleted_untracked_diffs(
         let Ok(meta) = fs::symlink_metadata(&disk_path) else {
             continue;
         };
-        if crate::support::fs_atomic::is_symlink_or_reparse_point(&meta)
-            || !meta.file_type().is_file()
-        {
+        if pamu_platform::paths::is_symlink_or_reparse_point(&meta) || !meta.file_type().is_file() {
             continue;
         }
         let remaining = acc.remaining();
@@ -661,12 +646,15 @@ fn append_deleted_untracked_diffs(
         ];
         let out = run_git_owned_timed(
             cli,
-            &repo_root,
             &args,
-            None,
-            &[],
-            timeout,
-            remaining.saturating_add(1),
+            TimedGitSpec {
+                cwd: &repo_root,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: remaining.saturating_add(1),
+                cancel: None,
+            },
         )?;
         let normalized = rewrite_deleted_no_index_header(&out.stdout_lossy(), rel_path);
         if acc.push(
@@ -749,12 +737,15 @@ fn list_tree_paths(
 ) -> Result<HashSet<String>, RuntimeError> {
     let out = run_git_timed(
         cli,
-        cwd,
         &["ls-tree", "-r", "-z", "--name-only", commit_oid],
-        None,
-        &[],
-        timeout,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
+        TimedGitSpec {
+            cwd,
+            stdin: None,
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            cancel: None,
+        },
     )?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(

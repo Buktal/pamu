@@ -7,7 +7,7 @@
  */
 
 import { MAX_COMPOSER_DRAFTS, type WorkspaceReference } from "@pamu/contracts";
-import { debounce } from "es-toolkit";
+import { debounce, Mutex } from "es-toolkit";
 import { LRUCache } from "lru-cache";
 import { z } from "zod";
 import { create, type StoreApi } from "zustand";
@@ -45,7 +45,7 @@ type DebouncedDraftPersister = ReturnType<typeof debounce<DraftPersistTask>>;
 
 export const DRAFT_PERSIST_DEBOUNCE_MS = 300;
 const pendingDraftPersisters = new Map<string, DebouncedDraftPersister>();
-const inFlightDraftWriteChains = new Map<string, Promise<void>>();
+const draftWriteMutexes = new Map<string, { mutex: Mutex; pending: number }>();
 const hydratedDraftThreads = new LRUCache<string, true>({
   max: MAX_COMPOSER_DRAFTS,
 });
@@ -109,21 +109,27 @@ function recordDraftPersistenceFailure(
   }
 }
 
-// Serializes SQLite draft writes per `threadId` in FIFO order so clear and upsert never reorder on disk.
-function enqueueDraftWrite(
+// Serializes SQLite draft writes per `threadId` in FIFO order via `es-toolkit` `Mutex`.
+async function enqueueDraftWrite(
   threadId: string,
   task: () => Promise<void>,
 ): Promise<void> {
-  const prev = inFlightDraftWriteChains.get(threadId) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(task);
-  let guarded: Promise<void>;
-  guarded = next.finally(() => {
-    if (inFlightDraftWriteChains.get(threadId) === guarded) {
-      inFlightDraftWriteChains.delete(threadId);
+  let entry = draftWriteMutexes.get(threadId);
+  if (!entry) {
+    entry = { mutex: new Mutex(), pending: 0 };
+    draftWriteMutexes.set(threadId, entry);
+  }
+  entry.pending += 1;
+  await entry.mutex.acquire();
+  try {
+    await task();
+  } finally {
+    entry.mutex.release();
+    entry.pending -= 1;
+    if (entry.pending === 0 && draftWriteMutexes.get(threadId) === entry) {
+      draftWriteMutexes.delete(threadId);
     }
-  });
-  inFlightDraftWriteChains.set(threadId, guarded);
-  return guarded;
+  }
 }
 
 // Persists one non-empty draft to SQLite and surfaces real storage failures to the UI.
@@ -221,10 +227,23 @@ function scheduleDraftPersistence(
   persister(text, richDraft);
 }
 
-export interface PendingReferenceInsert {
+/** Maximum queued composer insert commands buffered before dropping oldest entries FIFO. */
+export const MAX_PENDING_COMPOSER_INSERTS = 32;
+
+export type ComposerInsertRequest =
+  | {
+      kind: "reference";
+      reference: WorkspaceReference;
+    }
+  | {
+      kind: "text";
+      text: string;
+      source: "terminal";
+    };
+
+export type ComposerInsertItem = ComposerInsertRequest & {
   seq: number;
-  reference: WorkspaceReference;
-}
+};
 
 export interface ClearedThreadSignal {
   seq: number;
@@ -246,7 +265,7 @@ export interface DraftStoreState {
   threadSendErrors: Record<string, string>;
   threadSendErrorOrder: string[];
   composerReferenceTargetCount: number;
-  pendingReferenceInsert: PendingReferenceInsert | null;
+  pendingComposerInserts: ComposerInsertItem[];
   lastClearedThread: ClearedThreadSignal | null;
   setThreadDraft: (
     threadId: string,
@@ -260,13 +279,15 @@ export interface DraftStoreState {
   dismissThreadDraftTruncated: (threadId: string) => void;
   setThreadSendError: (threadId: string, error: string | null) => void;
   attachComposerReferenceTarget: () => () => void;
-  requestReferenceInsert: (reference: WorkspaceReference) => boolean;
-  consumePendingReferenceInsert: (seq: number) => void;
+  enqueueComposerInsert: (request: ComposerInsertRequest) => boolean;
+  consumeComposerInsert: (seq: number) => void;
   clearThreadEphemeralState: (threadId: string) => void;
   reset: () => void;
 }
 
 type DraftStoreSet = StoreApi<DraftStoreState>["setState"];
+
+let nextComposerInsertSeq = 0;
 
 const INITIAL_DRAFT_STATE = {
   threadDrafts: {} as Record<string, string>,
@@ -278,7 +299,7 @@ const INITIAL_DRAFT_STATE = {
   threadSendErrors: {} as Record<string, string>,
   threadSendErrorOrder: [] as string[],
   composerReferenceTargetCount: 0,
-  pendingReferenceInsert: null as PendingReferenceInsert | null,
+  pendingComposerInserts: [] as ComposerInsertItem[],
   lastClearedThread: null as ClearedThreadSignal | null,
 };
 
@@ -377,12 +398,18 @@ async function hydratePersistedThreadDraft(
   if (threadId in latest.threadDrafts || threadId in latest.threadRichDrafts) {
     return;
   }
+  const parsedRefs = parseStoredReferences(stored.referencesJson);
   const richDraft: ComposerRichDraft | null = stored.richDocJson
     ? {
         editorStateJson: stored.richDocJson,
-        references: parseStoredReferences(stored.referencesJson),
+        references: parsedRefs,
       }
-    : null;
+    : parsedRefs.length > 0
+      ? {
+          editorStateJson: "",
+          references: parsedRefs,
+        }
+      : null;
   set((state) => {
     const next = upsertBoundedDraft(
       {
@@ -417,9 +444,8 @@ async function flushSingleThreadDraft(threadId: string): Promise<void> {
     persister.cancel();
     pendingDraftPersisters.delete(threadId);
   }
-  const chain = inFlightDraftWriteChains.get(threadId);
-  if (chain) {
-    await chain.catch(() => {});
+  if (draftWriteMutexes.has(threadId)) {
+    await enqueueDraftWrite(threadId, async () => {});
   }
 }
 
@@ -430,9 +456,13 @@ async function flushEveryPendingDraft(): Promise<void> {
     persister.cancel();
     pendingDraftPersisters.delete(threadId);
   }
-  const chains = [...inFlightDraftWriteChains.values()];
-  if (chains.length > 0) {
-    await Promise.allSettled(chains);
+  const activeThreadIds = [...draftWriteMutexes.keys()];
+  if (activeThreadIds.length > 0) {
+    await Promise.allSettled(
+      activeThreadIds.map((threadId) =>
+        enqueueDraftWrite(threadId, async () => {}),
+      ),
+    );
   }
 }
 
@@ -489,17 +519,17 @@ function purgeThreadEphemeralState(set: DraftStoreSet, threadId: string): void {
   });
 }
 
-// Resets all ephemeral drafts and send errors cleanly (primarily for test isolation).
+// Cancels pending draft persisters, clears write mutexes and hydration caches, and resets draft state.
 function resetDraftStoreState(set: DraftStoreSet): void {
   for (const persister of pendingDraftPersisters.values()) {
     persister.cancel();
   }
   pendingDraftPersisters.clear();
-  inFlightDraftWriteChains.clear();
+  draftWriteMutexes.clear();
   hydratedDraftThreads.clear();
   inFlightDraftHydrations.clear();
   draftMutationEpochs.clear();
-  set({ ...INITIAL_DRAFT_STATE });
+  set({ ...INITIAL_DRAFT_STATE, pendingComposerInserts: [] });
 }
 
 // Zustand store owning bounded per-thread composer drafts synced with SQLite and ephemeral send errors.
@@ -575,24 +605,34 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
     };
   },
 
-  // Queues one workspace reference for the active editable composer; returns false when no composer is mounted.
-  requestReferenceInsert: (reference) => {
+  // Queues one typed reference or text insert for the active editable composer; returns false when no composer is mounted.
+  enqueueComposerInsert: (request) => {
     const state = useDraftStore.getState();
     if (state.composerReferenceTargetCount <= 0) {
       return false;
     }
-    const nextSeq = (state.pendingReferenceInsert?.seq ?? 0) + 1;
-    set({ pendingReferenceInsert: { seq: nextSeq, reference } });
+    nextComposerInsertSeq += 1;
+    const item: ComposerInsertItem = { ...request, seq: nextComposerInsertSeq };
+    set((current) => {
+      const next = [...current.pendingComposerInserts, item];
+      if (next.length > MAX_PENDING_COMPOSER_INSERTS) {
+        next.splice(0, next.length - MAX_PENDING_COMPOSER_INSERTS);
+      }
+      return { pendingComposerInserts: next };
+    });
     return true;
   },
 
-  // Clears a queued reference insert once the active composer has applied it.
-  consumePendingReferenceInsert: (seq) =>
-    set((state) =>
-      state.pendingReferenceInsert?.seq === seq
-        ? { pendingReferenceInsert: null }
-        : state,
-    ),
+  // Removes one queued composer insert once the active composer editor has applied it.
+  consumeComposerInsert: (seq) =>
+    set((state) => {
+      const next = state.pendingComposerInserts.filter(
+        (item) => item.seq !== seq,
+      );
+      return next.length === state.pendingComposerInserts.length
+        ? state
+        : { pendingComposerInserts: next };
+    }),
 
   clearThreadEphemeralState: (threadId) =>
     purgeThreadEphemeralState(set, threadId),

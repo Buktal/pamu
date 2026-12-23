@@ -1,18 +1,14 @@
 // Turn state machine: start/finish events, text/reasoning block accumulation, tool tracking,
 // delta deduplication, and per-turn usage/rate-limit extraction.
-import type {
-  ProviderFailure,
-  QuotaWindowSlot,
-  TurnUsageReport,
-} from "@pamu/contracts";
-import { asRecord } from "./classify";
-import { dismissRequests, emit, runtime } from "./state";
+import type { QuotaWindowSlot, TurnUsageReport } from "@pamu/contracts";
+import { type BridgeRawFailure, dismissRequests, emit, runtime } from "./state";
 import type { StreamBlockState, TrackedToolCall } from "./structured";
+import { asRecord } from "./util";
 
 export type Outcome = {
   status: "completed" | "interrupted" | "failed";
   error?: string;
-  failure?: ProviderFailure | null;
+  failure?: BridgeRawFailure | null;
 };
 
 export type ReasoningBlockTrack = {
@@ -70,12 +66,17 @@ export function finish(outcome: Outcome) {
   runtime.compaction.clearTurn();
   runtime.subagents.clearTurn();
   dismissRequests();
+  const rawFailure = outcome.status === "failed" ? outcome.failure : null;
   emit({
     type: "turnFinished",
     turnId: turn.id,
     status: outcome.status,
     error: outcome.error ?? null,
-    failure: outcome.status === "failed" ? (outcome.failure ?? null) : null,
+    rawErrorCode: rawFailure?.rawErrorCode ?? null,
+    rawErrorMessage: rawFailure?.rawErrorMessage ?? outcome.error ?? null,
+    rawErrorDetail: rawFailure?.rawErrorDetail ?? null,
+    resetAtMs: rawFailure?.resetAtMs ?? null,
+    retryAfterMs: rawFailure?.retryAfterMs ?? null,
   });
 }
 

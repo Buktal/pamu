@@ -2,13 +2,13 @@
 //! execution settings, and native file export.
 
 use pamu_agent_runtime::{
-    AgentRuntime, ManagedWorktreeService, RuntimeError, ThreadSearchQuery, ThreadSearchResponse,
+    RuntimeError, ThreadSearchQuery, ThreadSearchResponse,
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
         ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview,
-        ComposerDraftRecord, CreateThread, DeleteThreadResult, PermissionMode, Thread,
-        ThreadDeletePreview, UpsertComposerDraftInput,
+        ComposerDraftRecord, CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview,
+        UpsertComposerDraftInput,
     },
     worktrees::DeleteThreadOptions,
 };
@@ -17,25 +17,33 @@ use uuid::Uuid;
 
 pub use pamu_agent_runtime::model::ThreadExecutionSettingsPatch;
 
-use crate::commands::{HostCommandError, HostResult, MainWindow, dialogs::pick_save_file_path};
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow, dialogs::pick_save_file_path},
+    host::DesktopHost,
+};
 
 /// Lists all active threads persisted in the local runtime store.
 #[tauri::command]
 pub async fn agent_threads(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
 ) -> HostResult<Vec<Thread>> {
-    runtime.threads().await.map_err(HostCommandError::from)
+    host.require_services()?
+        .runtime
+        .threads()
+        .await
+        .map_err(HostCommandError::from)
 }
 
 /// Loads the persisted bounded composer draft for one thread, if present.
 #[tauri::command]
 pub async fn agent_get_composer_draft(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<Option<ComposerDraftRecord>> {
-    runtime
+    host.require_services()?
+        .runtime
         .get_composer_draft(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -45,10 +53,11 @@ pub async fn agent_get_composer_draft(
 #[tauri::command]
 pub async fn agent_upsert_composer_draft(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     input: UpsertComposerDraftInput,
 ) -> HostResult<ComposerDraftRecord> {
-    runtime
+    host.require_services()?
+        .runtime
         .upsert_composer_draft(input)
         .await
         .map_err(HostCommandError::from)
@@ -58,10 +67,11 @@ pub async fn agent_upsert_composer_draft(
 #[tauri::command]
 pub async fn agent_delete_composer_draft(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<bool> {
-    runtime
+    host.require_services()?
+        .runtime
         .delete_composer_draft(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -71,10 +81,11 @@ pub async fn agent_delete_composer_draft(
 #[tauri::command]
 pub async fn agent_search_threads(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     query: ThreadSearchQuery,
 ) -> HostResult<ThreadSearchResponse> {
-    runtime
+    host.require_services()?
+        .runtime
         .search_threads(query)
         .await
         .map_err(HostCommandError::from)
@@ -85,10 +96,11 @@ pub async fn agent_search_threads(
 #[tauri::command]
 pub async fn agent_create_thread(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     input: CreateThread,
 ) -> HostResult<Thread> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .create_thread(input)
         .await
         .map_err(HostCommandError::from)
@@ -98,11 +110,12 @@ pub async fn agent_create_thread(
 #[tauri::command]
 pub async fn agent_rename_thread(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     title: String,
 ) -> HostResult<Thread> {
-    runtime
+    host.require_services()?
+        .runtime
         .rename_thread(thread_id, title)
         .await
         .map_err(HostCommandError::from)
@@ -112,11 +125,12 @@ pub async fn agent_rename_thread(
 #[tauri::command]
 pub async fn agent_set_thread_pinned(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     pinned: bool,
 ) -> HostResult<Thread> {
-    runtime
+    host.require_services()?
+        .runtime
         .set_thread_pinned(thread_id, pinned)
         .await
         .map_err(HostCommandError::from)
@@ -126,10 +140,11 @@ pub async fn agent_set_thread_pinned(
 #[tauri::command]
 pub async fn agent_archive_thread(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<Thread> {
-    runtime
+    host.require_services()?
+        .runtime
         .archive_thread(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -139,10 +154,11 @@ pub async fn agent_archive_thread(
 #[tauri::command]
 pub async fn agent_restore_thread(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<Thread> {
-    runtime
+    host.require_services()?
+        .runtime
         .restore_thread(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -152,10 +168,11 @@ pub async fn agent_restore_thread(
 #[tauri::command]
 pub async fn agent_archived_threads(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     query: Option<ArchivedThreadsQuery>,
 ) -> HostResult<Vec<Thread>> {
-    runtime
+    host.require_services()?
+        .runtime
         .list_archived_threads(query.unwrap_or_default())
         .await
         .map_err(HostCommandError::from)
@@ -165,10 +182,11 @@ pub async fn agent_archived_threads(
 #[tauri::command]
 pub async fn agent_preview_batch_thread_delete(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_ids: Vec<Uuid>,
 ) -> HostResult<BatchThreadDeletePreview> {
-    runtime
+    host.require_services()?
+        .runtime
         .preview_batch_thread_delete(thread_ids)
         .await
         .map_err(HostCommandError::from)
@@ -178,10 +196,11 @@ pub async fn agent_preview_batch_thread_delete(
 #[tauri::command]
 pub async fn agent_delete_archived_threads(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_ids: Vec<Uuid>,
 ) -> HostResult<BatchDeleteThreadsResult> {
-    runtime
+    host.require_services()?
+        .runtime
         .delete_archived_threads(thread_ids)
         .await
         .map_err(HostCommandError::from)
@@ -192,10 +211,11 @@ pub async fn agent_delete_archived_threads(
 #[tauri::command]
 pub async fn agent_preview_thread_delete(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<ThreadDeletePreview> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .preview_thread_delete(thread_id)
         .await
         .map_err(HostCommandError::from)
@@ -206,11 +226,12 @@ pub async fn agent_preview_thread_delete(
 #[tauri::command]
 pub async fn agent_delete_thread(
     _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     options: Option<DeleteThreadOptions>,
 ) -> HostResult<DeleteThreadResult> {
-    worktrees
+    host.require_services()?
+        .worktrees
         .delete_thread(thread_id, options.unwrap_or_default())
         .await
         .map_err(HostCommandError::from)
@@ -221,11 +242,13 @@ pub async fn agent_delete_thread(
 #[tauri::command]
 pub async fn agent_export_thread(
     main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     format: ThreadExportFormat,
 ) -> HostResult<ThreadExportResult> {
-    let exported = runtime
+    let exported = host
+        .require_services()?
+        .runtime
         .export_thread_content(thread_id, format)
         .await
         .map_err(HostCommandError::from)?;
@@ -267,29 +290,16 @@ pub async fn agent_export_thread(
     })
 }
 
-/// Updates a thread's persisted permission mode (taking effect on the next submitted turn).
-#[tauri::command]
-pub async fn agent_set_thread_permission_mode(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    thread_id: Uuid,
-    permission_mode: PermissionMode,
-) -> HostResult<Thread> {
-    runtime
-        .set_thread_permission_mode(thread_id, permission_mode)
-        .await
-        .map_err(HostCommandError::from)
-}
-
 /// Updates a thread's persisted permission mode, model, and/or reasoning effort (`apply_on_next_turn`).
 #[tauri::command]
 pub async fn agent_set_thread_execution_settings(
     _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
+    host: State<'_, DesktopHost>,
     thread_id: Uuid,
     patch: ThreadExecutionSettingsPatch,
 ) -> HostResult<Thread> {
-    runtime
+    host.require_services()?
+        .runtime
         .set_thread_execution_settings(
             thread_id,
             patch.permission_mode,

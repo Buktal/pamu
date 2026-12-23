@@ -1,30 +1,20 @@
 /**
- * Unit tests for `useThreadNavigationStore`:
- * single-call `openSearchHit` atomic coordination (dialog close, Settings exit, thread selection,
- * projection turn anchoring, and primed search), `syncStageThread` no-clobber semantics,
- * and `setSearchOpen` / `toggleSearch` focus nonce behavior.
+ * Unit tests for unified `SessionStage` on `useNavigationStore`:
+ * atomic `openSearchHit` / `openThreadAtTurn` / `selectThread` / `startNewThread` transitions,
+ * Settings <-> Home projection pause/resume, and `setSearchOpen` / `toggleSearch` focus nonce behavior.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { resetTestTransports } from "#test/support/transportHarness";
 import { threadProjectionStore } from "@/agent/projection";
-import {
-  useDialogStore,
-  useNavigationStore,
-  useThreadNavigationStore,
-} from "@/state";
+import { useDialogStore, useNavigationStore } from "@/state";
 
 afterEach(() => {
   resetTestTransports();
-  useNavigationStore.setState({
-    activeView: "home",
-    activeWorkspaceId: null,
-    activeThreadId: null,
-  });
-  useDialogStore.getState().reset();
-  useThreadNavigationStore.getState().reset();
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+  useDialogStore.setState(useDialogStore.getInitialState(), true);
 });
 
-describe("useThreadNavigationStore", () => {
+describe("SessionStage on useNavigationStore", () => {
   test("openSearchHit atomically closes search dialog, exits Settings, primes search, and activates projection with anchorTurnId", () => {
     const activateCalls: Array<{
       threadId: string | null;
@@ -39,9 +29,9 @@ describe("useThreadNavigationStore", () => {
 
     try {
       useNavigationStore.getState().setActiveView("settings");
-      useDialogStore.getState().setSearchDialogOpen(true);
+      useDialogStore.getState().setCommandPaletteOpen(true);
 
-      useThreadNavigationStore.getState().openSearchHit({
+      useNavigationStore.getState().openSearchHit({
         threadId: "thread-9",
         workspaceId: "ws-2",
         turnId: "turn-42",
@@ -49,13 +39,11 @@ describe("useThreadNavigationStore", () => {
         matchKind: "assistant",
       });
 
-      expect(useDialogStore.getState().searchDialogOpen).toBe(false);
-      expect(useNavigationStore.getState().activeView).toBe("home");
-      expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-2");
-      expect(useNavigationStore.getState().activeThreadId).toBe("thread-9");
-
-      const navState = useThreadNavigationStore.getState();
-      expect(navState.subscribedThreadId).toBe("thread-9");
+      const navState = useNavigationStore.getState();
+      expect(useDialogStore.getState().commandPaletteOpen).toBe(false);
+      expect(navState.activeView).toBe("home");
+      expect(navState.activeWorkspaceId).toBe("ws-2");
+      expect(navState.activeThreadId).toBe("thread-9");
       expect(navState.searchOpen).toBe(true);
       expect(navState.primedSearch).toMatchObject({
         query: "OAuth token",
@@ -65,25 +53,25 @@ describe("useThreadNavigationStore", () => {
       const firstNonce = navState.primedSearch?.nonce ?? 0;
       expect(firstNonce).toBeGreaterThan(0);
       expect(activateCalls).toEqual([
+        { threadId: null, anchorTurnId: undefined },
         { threadId: "thread-9", anchorTurnId: "turn-42" },
       ]);
 
-      // Subsequent stage sync for the same thread must NOT clobber primed search or re-activate projection.
-      useThreadNavigationStore.getState().syncStageThread("thread-9");
-      expect(useThreadNavigationStore.getState().searchOpen).toBe(true);
-      expect(useThreadNavigationStore.getState().primedSearch?.nonce).toBe(
+      // Selecting the already-active thread is a no-op and preserves primed search.
+      useNavigationStore.getState().selectThread("thread-9");
+      expect(useNavigationStore.getState().searchOpen).toBe(true);
+      expect(useNavigationStore.getState().primedSearch?.nonce).toBe(
         firstNonce,
       );
-      expect(activateCalls).toHaveLength(1);
+      expect(activateCalls).toHaveLength(2);
 
       // Switching to a different thread clears primed search and activates the new thread cleanly.
-      useThreadNavigationStore.getState().syncStageThread("thread-10");
-      expect(useThreadNavigationStore.getState().subscribedThreadId).toBe(
-        "thread-10",
-      );
-      expect(useThreadNavigationStore.getState().searchOpen).toBe(false);
-      expect(useThreadNavigationStore.getState().primedSearch).toBeNull();
+      useNavigationStore.getState().selectThread("thread-10");
+      expect(useNavigationStore.getState().activeThreadId).toBe("thread-10");
+      expect(useNavigationStore.getState().searchOpen).toBe(false);
+      expect(useNavigationStore.getState().primedSearch).toBeNull();
       expect(activateCalls).toEqual([
+        { threadId: null, anchorTurnId: undefined },
         { threadId: "thread-9", anchorTurnId: "turn-42" },
         { threadId: "thread-10", anchorTurnId: undefined },
       ]);
@@ -105,15 +93,15 @@ describe("useThreadNavigationStore", () => {
     });
 
     try {
-      useThreadNavigationStore.getState().openSearchHit({
+      useNavigationStore.getState().openSearchHit({
         threadId: "thread-title",
         workspaceId: "ws-1",
         turnId: null,
         query: "Architecture",
       });
 
-      const navState = useThreadNavigationStore.getState();
-      expect(navState.subscribedThreadId).toBe("thread-title");
+      const navState = useNavigationStore.getState();
+      expect(navState.activeThreadId).toBe("thread-title");
       expect(navState.searchOpen).toBe(false);
       expect(navState.primedSearch).toBeNull();
       expect(activateCalls).toEqual([
@@ -131,23 +119,23 @@ describe("useThreadNavigationStore", () => {
     ).mockImplementation(async () => {});
 
     try {
-      useThreadNavigationStore.getState().openSearchHit({
+      useNavigationStore.getState().openSearchHit({
         threadId: "thread-9",
         workspaceId: "ws-2",
         turnId: "turn-42",
         query: "OAuth",
       });
-      expect(useThreadNavigationStore.getState().primedSearch).not.toBeNull();
+      expect(useNavigationStore.getState().primedSearch).not.toBeNull();
 
-      useThreadNavigationStore.getState().setSearchOpen(false);
-      expect(useThreadNavigationStore.getState().searchOpen).toBe(false);
-      expect(useThreadNavigationStore.getState().primedSearch).toBeNull();
+      useNavigationStore.getState().setSearchOpen(false);
+      expect(useNavigationStore.getState().searchOpen).toBe(false);
+      expect(useNavigationStore.getState().primedSearch).toBeNull();
     } finally {
       activateSpy.mockRestore();
     }
   });
 
-  test("preserves active openSearchHit across transient syncStageThread(null) while tearing down on forceClear", () => {
+  test("entering Settings pauses live thread projection while preserving activeThreadId, and returning to Home resumes it", () => {
     const activateCalls: Array<{
       threadId: string | null;
       anchorTurnId?: string | null;
@@ -160,33 +148,33 @@ describe("useThreadNavigationStore", () => {
     });
 
     try {
-      useThreadNavigationStore.getState().openSearchHit({
+      useNavigationStore.getState().openSearchHit({
         threadId: "thread-new",
         workspaceId: "ws-1",
         turnId: "turn-7",
         query: "needle",
       });
 
-      // Transient null while React Query resolves the newly selected thread must NOT clobber primedSearch.
-      useThreadNavigationStore.getState().syncStageThread(null);
-      expect(useThreadNavigationStore.getState().subscribedThreadId).toBe(
-        "thread-new",
-      );
-      expect(useThreadNavigationStore.getState().searchOpen).toBe(true);
-      expect(useThreadNavigationStore.getState().primedSearch?.turnId).toBe(
-        "turn-7",
-      );
-      expect(activateCalls).toHaveLength(1);
+      // Entering Settings tears down the live projection and clears in-thread search while keeping activeThreadId.
+      useNavigationStore.getState().setActiveView("settings");
+      expect(useNavigationStore.getState().activeView).toBe("settings");
+      expect(useNavigationStore.getState().activeThreadId).toBe("thread-new");
+      expect(useNavigationStore.getState().searchOpen).toBe(false);
+      expect(useNavigationStore.getState().primedSearch).toBeNull();
 
-      // Explicit forceClear (e.g., entering Settings or Onboarding) unsubscribes and resets cleanly.
-      useThreadNavigationStore
-        .getState()
-        .syncStageThread(null, { forceClear: true });
-      expect(useThreadNavigationStore.getState().subscribedThreadId).toBeNull();
-      expect(useThreadNavigationStore.getState().searchOpen).toBe(false);
-      expect(useThreadNavigationStore.getState().primedSearch).toBeNull();
+      // Returning to Home resumes the preserved active thread cleanly.
+      useNavigationStore.getState().setActiveView("home");
+      expect(useNavigationStore.getState().activeView).toBe("home");
+      expect(useNavigationStore.getState().activeThreadId).toBe("thread-new");
+
+      // Starting a new thread clears activeThreadId and tears down the projection stream.
+      useNavigationStore.getState().startNewThread();
+      expect(useNavigationStore.getState().activeThreadId).toBeNull();
+
       expect(activateCalls).toEqual([
         { threadId: "thread-new", anchorTurnId: "turn-7" },
+        { threadId: null, anchorTurnId: undefined },
+        { threadId: "thread-new", anchorTurnId: undefined },
         { threadId: null, anchorTurnId: undefined },
       ]);
     } finally {
@@ -195,18 +183,18 @@ describe("useThreadNavigationStore", () => {
   });
 
   test("setSearchOpen and toggleSearch bump searchFocusNonce only when opening", () => {
-    expect(useThreadNavigationStore.getState().searchOpen).toBe(false);
-    expect(useThreadNavigationStore.getState().searchFocusNonce).toBe(0);
+    expect(useNavigationStore.getState().searchOpen).toBe(false);
+    expect(useNavigationStore.getState().searchFocusNonce).toBe(0);
 
-    useThreadNavigationStore.getState().toggleSearch();
-    expect(useThreadNavigationStore.getState().searchOpen).toBe(true);
-    expect(useThreadNavigationStore.getState().searchFocusNonce).toBe(1);
+    useNavigationStore.getState().toggleSearch();
+    expect(useNavigationStore.getState().searchOpen).toBe(true);
+    expect(useNavigationStore.getState().searchFocusNonce).toBe(1);
 
-    useThreadNavigationStore.getState().setSearchOpen(true);
-    expect(useThreadNavigationStore.getState().searchFocusNonce).toBe(2);
+    useNavigationStore.getState().setSearchOpen(true);
+    expect(useNavigationStore.getState().searchFocusNonce).toBe(2);
 
-    useThreadNavigationStore.getState().toggleSearch();
-    expect(useThreadNavigationStore.getState().searchOpen).toBe(false);
-    expect(useThreadNavigationStore.getState().searchFocusNonce).toBe(2);
+    useNavigationStore.getState().toggleSearch();
+    expect(useNavigationStore.getState().searchOpen).toBe(false);
+    expect(useNavigationStore.getState().searchFocusNonce).toBe(2);
   });
 });

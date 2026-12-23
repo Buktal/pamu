@@ -4,11 +4,14 @@
 use serde_json::Value;
 use uuid::Uuid;
 
-use pamu_adapter_support::turn::{ToolCallCompletion, ToolCallStart};
+use pamu_adapter_support::turn::{ToolCallCompletion, ToolCallStart, append_bounded_utf8};
 use pamu_provider_api::{CompactionTrigger, Interaction, InteractionRequest, ProviderEvent};
 
 use super::{Session, dispatch::parse_opencode_context_usage};
 use crate::interaction::PendingRequest;
+
+/// Hard UTF-8 byte ceiling retained for an active turn's compaction summary buffer (64 KiB).
+pub(crate) const MAX_COMPACTION_SUMMARY_BYTES: usize = 64 * 1024;
 
 impl Session {
     /// Registers a pending interaction on the active turn and emits `InteractionOpened` once per native ID.
@@ -156,7 +159,11 @@ impl Session {
             .or_else(|| data["text"].as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            .map(|s| {
+                let mut bounded = String::new();
+                append_bounded_utf8(&mut bounded, s, MAX_COMPACTION_SUMMARY_BYTES);
+                bounded
+            });
         let summary = explicit_summary.or_else(|| {
             let trimmed = turn.compaction_summary.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -217,9 +224,18 @@ impl Session {
             && turn.is_compaction
         {
             if delta {
-                turn.compaction_summary.push_str(text);
+                append_bounded_utf8(
+                    &mut turn.compaction_summary,
+                    text,
+                    MAX_COMPACTION_SUMMARY_BYTES,
+                );
             } else if !text.trim().is_empty() {
-                turn.compaction_summary = text.to_string();
+                turn.compaction_summary.clear();
+                append_bounded_utf8(
+                    &mut turn.compaction_summary,
+                    text,
+                    MAX_COMPACTION_SUMMARY_BYTES,
+                );
             }
             return Ok(());
         }

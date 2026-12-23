@@ -20,6 +20,7 @@ use std::time::Duration;
 use crate::WORKTREE_CREATE_TIMEOUT_SECS;
 
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
+pub(crate) use self::service::ExecutionRootWatcherControl;
 pub use self::service::ManagedWorktreeService;
 pub use self::types::{
     ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
@@ -46,10 +47,4 @@ impl Default for WorktreePolicy {
             create_timeout: Duration::from_secs(WORKTREE_CREATE_TIMEOUT_SECS),
         }
     }
-}
-
-/// Runtime-internal provider supplying active worktree creation summaries to `AgentRuntime::exit_summary`.
-pub(crate) trait WorktreeExitSummaryProvider: Send + Sync {
-    /// Returns summaries of all currently active (`Creating`) managed worktree operations.
-    fn active_worktree_creations(&self) -> Vec<ActiveWorktreeCreationSummary>;
 }

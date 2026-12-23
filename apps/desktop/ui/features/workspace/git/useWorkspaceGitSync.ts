@@ -1,11 +1,13 @@
 /**
  * Synchronizes `workspaceGitStore` and the single-source `workspaceWriteLeaseStore` with the active
- * `ExecutionRoot`, backend `.git` watcher, and unified external-change signals (window focus, Agent turn metadata).
+ * `ExecutionRoot`, serialized backend `.git` watcher (`es-toolkit` `Mutex` + monotonic `watchSeq`),
+ * and unified external-change signals (window focus, Agent turn metadata).
  * Exposes a headless controller keyed strictly on `ExecutionRoot` for deterministic unit testing plus a thin React hook.
  */
 
 import type { GitChangedEvent } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
+import { Mutex } from "es-toolkit";
 import { useEffect, useMemo } from "react";
 import type { StoreApi } from "zustand/vanilla";
 import { onGitChanged, watchWorkspaceGit } from "@/agent/client";
@@ -17,10 +19,10 @@ import {
   createWorkspaceExternalChangeSubscription,
   type WorkspaceExternalSignalSources,
 } from "@/features/workspace/workspaceExternalChange";
-import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
 import {
   type ExecutionRootContext,
   type ExecutionRootTarget,
+  type GitFileStatusKind,
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
 import { appToast } from "@/state";
@@ -32,6 +34,24 @@ import {
 } from "./workspaceGitStore";
 import { workspaceWriteLeaseStore } from "./writeLeaseStore";
 
+export type GitWatchTarget = {
+  workspaceId: string;
+  worktreePath: string | null;
+} | null;
+
+export interface SerializedGitWatchOptions {
+  isCancelled?: () => boolean;
+  onError?: (error: unknown) => void;
+}
+
+export interface SerializedGitWatcher {
+  requestWatch: (
+    target: GitWatchTarget,
+    options?: SerializedGitWatchOptions,
+  ) => Promise<void>;
+  whenIdle: () => Promise<void>;
+}
+
 export interface WorkspaceGitSyncControllerParams {
   executionRoot: Pick<
     ExecutionRootTarget,
@@ -42,6 +62,7 @@ export interface WorkspaceGitSyncControllerParams {
     workspaceId: string | null,
     worktreePath?: string | null,
   ) => Promise<void>;
+  watchCoordinator?: SerializedGitWatcher;
   externalSources?: WorkspaceExternalSignalSources<GitChangedEvent>;
   onWorkspaceMetadataChanged?: () => void;
 }
@@ -55,6 +76,52 @@ export interface UseWorkspaceGitSyncResult {
   gitStatusByPath: ReadonlyMap<string, GitFileStatusKind>;
 }
 
+// Serializes backend `.git` watch transitions with `es-toolkit` `Mutex` and a monotonic `watchSeq` token.
+export function createSerializedGitWatcher(
+  watchGit: (
+    workspaceId: string | null,
+    worktreePath?: string | null,
+  ) => Promise<void> = (workspaceId, worktreePath) =>
+    watchWorkspaceGit(workspaceId, worktreePath),
+): SerializedGitWatcher {
+  const mutex = new Mutex();
+  let watchSeq = 0;
+
+  return {
+    requestWatch: async (target, options) => {
+      watchSeq += 1;
+      const mySeq = watchSeq;
+      await mutex.acquire();
+      try {
+        // Drop superseded watch targets overtaken by a newer root switch or StrictMode remount.
+        if (mySeq !== watchSeq) return;
+        await watchGit(
+          target?.workspaceId ?? null,
+          target?.worktreePath ?? null,
+        );
+      } catch (error) {
+        if (
+          mySeq === watchSeq &&
+          target !== null &&
+          !options?.isCancelled?.()
+        ) {
+          options?.onError?.(error);
+        }
+      } finally {
+        mutex.release();
+      }
+    },
+
+    whenIdle: async () => {
+      await mutex.acquire();
+      mutex.release();
+    },
+  };
+}
+
+/** Shared serialized `.git` watcher coordinating mount, fast root switches, StrictMode double-mounts, and unmount teardown. */
+const defaultSerializedGitWatcher = createSerializedGitWatcher();
+
 // Creates a lifecycle-managed controller binding one `ExecutionRoot` to Git status, `.git` watching, and external signals.
 export function createWorkspaceGitSyncController(
   params: WorkspaceGitSyncControllerParams,
@@ -62,7 +129,9 @@ export function createWorkspaceGitSyncController(
   const {
     executionRoot,
     gitStore = workspaceGitStore,
-    watchGit = watchWorkspaceGit,
+    watchCoordinator = params.watchGit
+      ? createSerializedGitWatcher(params.watchGit)
+      : defaultSerializedGitWatcher,
     onWorkspaceMetadataChanged,
   } = params;
 
@@ -95,18 +164,22 @@ export function createWorkspaceGitSyncController(
     : null;
 
   return {
-    // Idempotently binds the execution root to `gitStore`, starts OS `.git` watching, and attaches external signals.
+    // Idempotently binds the execution root to `gitStore`, queues serialized OS `.git` watching, and attaches external signals.
     start: async () => {
       if (disposed || started) return;
       started = true;
       void gitStore.getState().bindExecutionRoot(executionRoot);
-      void watchGit(
-        executionRoot?.workspaceId ?? null,
-        executionRoot?.worktreePath ?? null,
-      ).catch((error) => {
-        if (!disposed && executionRoot !== null) {
+      const watchTarget: GitWatchTarget = executionRoot
+        ? {
+            workspaceId: executionRoot.workspaceId,
+            worktreePath: executionRoot.worktreePath,
+          }
+        : null;
+      void watchCoordinator.requestWatch(watchTarget, {
+        isCancelled: () => disposed,
+        onError: (error) => {
           appToast.errorFromUnknown(error, "errors.gitWatchFailed");
-        }
+        },
       });
       if (externalSignals) {
         await externalSignals.start();
@@ -138,7 +211,7 @@ export function useWorkspaceGitSync(
     workspaceWriteLeaseStore.getState().bindExecutionRoot(executionRoot);
   }, [executionRoot]);
 
-  // Syncs Git status, OS `.git` watcher, and external refresh triggers strictly when execution root identity changes.
+  // Syncs Git status, serialized OS `.git` watcher, and external refresh triggers strictly when execution root identity changes.
   useEffect(() => {
     const boundRoot =
       workspaceId && rootKey
@@ -146,6 +219,7 @@ export function useWorkspaceGitSync(
         : null;
     const controller = createWorkspaceGitSyncController({
       executionRoot: boundRoot,
+      watchCoordinator: defaultSerializedGitWatcher,
       onWorkspaceMetadataChanged: () => {
         void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
         if (worktreePath) {
@@ -159,10 +233,10 @@ export function useWorkspaceGitSync(
     };
   }, [executionRootKey, queryClient, rootKey, workspaceId, worktreePath]);
 
-  // Releases the backend `.git` metadata watcher when the root shell unmounts.
+  // Releases the backend `.git` metadata watcher through the shared serializer when the root shell unmounts.
   useEffect(
     () => () => {
-      void watchWorkspaceGit(null, null).catch(() => {});
+      void defaultSerializedGitWatcher.requestWatch(null);
     },
     [],
   );
