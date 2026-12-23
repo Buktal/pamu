@@ -36,9 +36,44 @@ interface WorkflowJob {
   steps?: WorkflowStep[];
 }
 
+interface ParsedAction {
+  runs?: { steps?: WorkflowStep[] };
+}
+
 interface ParsedWorkflow {
   name?: string;
   jobs?: Record<string, WorkflowJob>;
+}
+
+const MOON_COMMAND_RE = /(?:^|[\s;&|])moon(?:\s|$)/m;
+
+function collectMoonUsingActions(actionDirs: string[]): Set<string> {
+  const actionSteps = new Map<string, WorkflowStep[]>();
+  const moonActions = new Set<string>();
+  for (const name of actionDirs) {
+    const parsed = Bun.YAML.parse(
+      readRepoUtf8(".github", "actions", name, "action.yml"),
+    ) as ParsedAction;
+    const steps = parsed.runs?.steps ?? [];
+    actionSteps.set(`./.github/actions/${name}`, steps);
+    if (steps.some((step) => MOON_COMMAND_RE.test(step.run ?? ""))) {
+      moonActions.add(`./.github/actions/${name}`);
+    }
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [actionRef, steps] of actionSteps) {
+      if (moonActions.has(actionRef)) {
+        continue;
+      }
+      if (steps.some((step) => step.uses && moonActions.has(step.uses))) {
+        moonActions.add(actionRef);
+        changed = true;
+      }
+    }
+  }
+  return moonActions;
 }
 
 describe("workflows, packaging config, and supply-chain invariants", () => {
@@ -119,6 +154,40 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
       assertLocalRefsAndCachePolicy(
         readRepoUtf8(".github", "actions", dirEntry.name, "action.yml"),
       );
+    }
+
+    const moonActions = collectMoonUsingActions(
+      actionDirs.map((entry) => entry.name),
+    );
+    for (const workflowName of [
+      "ci.yml",
+      "container-images.yml",
+      "desktop-packages.yml",
+      "release.yml",
+    ]) {
+      const parsed = Bun.YAML.parse(
+        readRepoUtf8(".github", "workflows", workflowName),
+      ) as ParsedWorkflow;
+      for (const [jobId, job] of Object.entries(parsed.jobs ?? {})) {
+        const steps = job.steps ?? [];
+        const usesMoon = steps.some(
+          (step) =>
+            MOON_COMMAND_RE.test(step.run ?? "") ||
+            (step.uses !== undefined && moonActions.has(step.uses)),
+        );
+        if (!usesMoon) {
+          continue;
+        }
+        const hasFullCheckout = steps.some(
+          (step) =>
+            step.uses?.startsWith("actions/checkout@") &&
+            step.with?.["fetch-depth"] === 0,
+        );
+        expect(
+          hasFullCheckout,
+          `${workflowName} job "${jobId}" invokes moon and must use actions/checkout with fetch-depth: 0`,
+        ).toBe(true);
+      }
     }
   });
 
