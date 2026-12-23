@@ -6,23 +6,55 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { FRONTEND_CI_TARGETS, planCiJobs } from "#scripts/ci-plan.ts";
+import {
+  type MoonTaskDescriptor,
+  parseMoonTasksPayload,
+  planCiJobs,
+} from "#scripts/ci-plan.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
-// Queries `moon query affected --downstream deep` with a synthetic list of changed POSIX paths.
+// Queries full task catalog with tags from `moon query tasks`.
+async function queryAllMoonTasks(): Promise<MoonTaskDescriptor[]> {
+  const proc = Bun.spawn(["moon", "query", "tasks"], {
+    cwd: REPO_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(
+      `moon query tasks failed (exit ${exitCode}): ${stderr || stdout}`,
+    );
+  }
+  return parseMoonTasksPayload(JSON.parse(stdout));
+}
+
+// Queries `moon query tasks --affected --downstream deep` with a synthetic list of changed POSIX paths.
 async function queryMoonAffected(
   changedFiles: string[],
-  extraEnv?: Record<string, string>,
+  extraEnv: Record<string, string | undefined> = { CI: "true" },
 ): Promise<{
-  projects: string[];
+  descriptors: MoonTaskDescriptor[];
   tasks: string[];
 }> {
+  const mergedEnv = { ...process.env };
+  for (const [key, value] of Object.entries(extraEnv)) {
+    if (value === undefined) {
+      delete mergedEnv[key];
+    } else {
+      mergedEnv[key] = value;
+    }
+  }
   const proc = Bun.spawn(
-    ["moon", "query", "affected", "--downstream", "deep"],
+    ["moon", "query", "tasks", "--affected", "--downstream", "deep"],
     {
       cwd: REPO_ROOT,
-      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+      env: mergedEnv,
       stdin: new Response(`${changedFiles.join("\n")}\n`),
       stdout: "pipe",
       stderr: "pipe",
@@ -35,16 +67,13 @@ async function queryMoonAffected(
   ]);
   if (exitCode !== 0) {
     throw new Error(
-      `moon query affected failed (exit ${exitCode}): ${stderr || stdout}`,
+      `moon query tasks --affected failed (exit ${exitCode}): ${stderr || stdout}`,
     );
   }
-  const parsed = JSON.parse(stdout) as {
-    projects?: Record<string, unknown>;
-    tasks?: Record<string, unknown>;
-  };
+  const descriptors = parseMoonTasksPayload(JSON.parse(stdout));
   return {
-    projects: Object.keys(parsed.projects ?? {}).sort(),
-    tasks: Object.keys(parsed.tasks ?? {}).sort(),
+    descriptors,
+    tasks: descriptors.map((d) => d.target),
   };
 }
 
@@ -142,14 +171,12 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     );
     expect(ciWorkflow).not.toContain("dorny/paths-filter");
     expect(ciWorkflow).toContain("uses: ./.github/actions/setup-toolchain");
-    expect(ciWorkflow).toContain("moon query affected --downstream deep");
     expect(ciWorkflow).toContain(
-      'moon ci --downstream none --base "$BASE_SHA"',
+      "moon query tasks --affected --downstream deep",
     );
+    expect(ciWorkflow).not.toContain("--downstream none");
     expect(ciWorkflow).toContain("node scripts/ci-plan.ts");
     expect(ciWorkflow).toContain("needs.plan.outputs.frontend_targets");
-    expect(FRONTEND_CI_TARGETS.length).toBeGreaterThan(0);
-    expect(FRONTEND_CI_TARGETS).toContain("workspace:js-audit");
 
     const tauriConf = JSON.parse(
       readFileSync(
@@ -186,6 +213,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "core/adapters/pi/src/lib.rs",
     ];
     const [
+      allTasks,
       adapterResults,
       bridgeAffected,
       docsAffected,
@@ -193,6 +221,8 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       piExtAffected,
       unmappedAffected,
       testFileAffected,
+      uiFileAffected,
+      denyTomlAffected,
       wfAffected,
       knipAffected,
       shellAffected,
@@ -202,6 +232,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       astRuleAffected,
       bunLockAffected,
     ] = await Promise.all([
+      queryAllMoonTasks(),
       Promise.all(adapterFiles.map((file) => queryMoonAffected([file]))),
       queryMoonAffected(["packages/claude-bridge/src/index.ts"]),
       queryMoonAffected(["docs/README.md"]),
@@ -209,12 +240,14 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       queryMoonAffected(["core/adapters/pi/src/extension.js"]),
       queryMoonAffected([".gitignore"]),
       queryMoonAffected(["apps/desktop/test/foo.test.ts"]),
+      queryMoonAffected(["apps/desktop/ui/App.tsx"]),
+      queryMoonAffected([".config/deny.toml"]),
       queryMoonAffected([".github/workflows/ci.yml"]),
       queryMoonAffected(["knip.json"]),
       queryMoonAffected(["scripts/release/build-macos-release.sh"]),
       queryMoonAffected(["scripts/release/build-windows-release.ps1"]),
-      queryMoonAffected(["apps/desktop/public/icon.png"], { CI: "true" }),
-      queryMoonAffected(["docs/README.md"], { CI: "true" }),
+      queryMoonAffected(["apps/desktop/public/icon.png"]),
+      queryMoonAffected(["docs/README.md"], { CI: undefined }),
       queryMoonAffected([
         ".config/ast-grep/rules/design/design-no-raw-palette-color.yml",
       ]),
@@ -229,10 +262,28 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       expect(affected.tasks).toContain("workspace:scripts-test");
     }
 
+    // Claude bridge edits run bridge build/test, scripts-test, and rust-test without pointless Rust Clippy/Win/macOS runs.
     expect(bridgeAffected.tasks).toContain("claude-bridge:build");
     expect(bridgeAffected.tasks).toContain("claude-bridge:test");
-    expect(bridgeAffected.tasks).toContain("workspace:rust-clippy");
+    expect(bridgeAffected.tasks).toContain("workspace:scripts-test");
+    expect(bridgeAffected.tasks).toContain("workspace:docs-test");
     expect(bridgeAffected.tasks).toContain("workspace:rust-test");
+    expect(bridgeAffected.tasks).not.toContain("workspace:rust-clippy");
+    const bridgePlan = planCiJobs(bridgeAffected.descriptors, allTasks, [
+      "packages/claude-bridge/src/index.ts",
+    ]);
+    expect(bridgePlan.frontend).toBe(true);
+    expect(bridgePlan.frontendTargets).toContain("workspace:scripts-test");
+    expect(bridgePlan.rustLint).toBe(false);
+    expect(bridgePlan.rustTest).toBe(true);
+
+    // Editing .config/deny.toml runs only cargo-deny, not full Clippy or Win/macOS platform checks.
+    const denyPlan = planCiJobs(denyTomlAffected.descriptors, allTasks, [
+      ".config/deny.toml",
+    ]);
+    expect(denyPlan.rustLint).toBe(true);
+    expect(denyPlan.rustLintTargets).toEqual(["workspace:cargo-deny"]);
+    expect(denyPlan.rustPlatform).toBe(false);
 
     // 1. Pure docs change takes the fast `docs` job without triggering `frontend`, `ast-grep-scan`, or Rust jobs.
     expect(docsAffected.tasks).toContain("workspace:lint");
@@ -244,102 +295,98 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(designMdAffected.tasks).not.toContain("workspace:ast-grep-scan");
     expect(piExtAffected.tasks).toContain("workspace:lint");
     expect(piExtAffected.tasks).toContain("workspace:ast-grep-scan");
-    const docsPlan = planCiJobs(
-      docsAffected.tasks,
-      ["docs/README.md"],
-      "deadbeef",
-    );
-    expect(docsPlan).toEqual({
-      baseSha: "deadbeef",
-      automationLint: false,
-      docs: true,
-      frontend: false,
-      desktopBuild: false,
-      rustLint: false,
-      rustTest: false,
-    });
+    const docsPlan = planCiJobs(docsAffected.descriptors, allTasks, [
+      "docs/README.md",
+    ]);
+    expect(docsPlan.docs).toBe(true);
+    expect(docsPlan.docsTargets).toContain("workspace:docs-test");
+    expect(docsPlan.docsTargets).toContain("workspace:docs-links");
+    expect(docsPlan.docsTargets).toContain("workspace:repo-invariants-docs");
+    expect(docsPlan.frontend).toBe(false);
+    expect(docsPlan.rustLint).toBe(false);
+    expect(docsPlan.rustTest).toBe(false);
+    expect(docsPlan.rustPlatform).toBe(false);
 
-    // 2. Unmapped file (`.gitignore`) triggers fail-safe `frontend=true` AND clears `baseSha` to prevent 0-task green pass.
-    const unmappedPlan = planCiJobs(
-      unmappedAffected.tasks,
-      [".gitignore"],
-      "deadbeef",
-    );
+    // 2. Unmapped file (`.gitignore`) triggers fail-safe `frontend=true` with all frontend targets.
+    const unmappedPlan = planCiJobs(unmappedAffected.descriptors, allTasks, [
+      ".gitignore",
+    ]);
     expect(unmappedPlan.frontend).toBe(true);
+    expect(unmappedPlan.frontendTargets).toContain("workspace:typecheck");
+    expect(unmappedPlan.frontendTargets).toContain("workspace:js-audit");
     expect(unmappedPlan.desktopBuild).toBe(false);
-    expect(unmappedPlan.baseSha).toBe("");
 
-    // 3. Desktop test edits affect `desktop:test`, `workspace:repo-invariants`, `workspace:typecheck` and route to `frontend`.
+    // 3. Desktop test and UI edits include `workspace:check-ipc-coverage` in exact `frontendTargets` (no downstream-none bypass).
     expect(testFileAffected.tasks).toContain("desktop:test");
+    expect(testFileAffected.tasks).toContain("workspace:check-ipc-coverage");
     expect(testFileAffected.tasks).toContain("workspace:repo-invariants");
     expect(testFileAffected.tasks).toContain("workspace:typecheck");
-    const testPlan = planCiJobs(
-      testFileAffected.tasks,
-      ["apps/desktop/test/foo.test.ts"],
-      "deadbeef",
-    );
-    expect(testPlan).toEqual({
-      baseSha: "deadbeef",
-      automationLint: false,
-      docs: false,
-      frontend: true,
-      desktopBuild: false,
-      rustLint: false,
-      rustTest: false,
-    });
+    const testPlan = planCiJobs(testFileAffected.descriptors, allTasks, [
+      "apps/desktop/test/foo.test.ts",
+    ]);
+    expect(testPlan.frontend).toBe(true);
+    expect(testPlan.frontendTargets).toContain("desktop:test");
+    expect(testPlan.frontendTargets).toContain("workspace:check-ipc-coverage");
+    expect(testPlan.desktopBuild).toBe(false);
+    expect(testPlan.rustLint).toBe(false);
+
+    const uiPlan = planCiJobs(uiFileAffected.descriptors, allTasks, [
+      "apps/desktop/ui/App.tsx",
+    ]);
+    expect(uiPlan.frontend).toBe(true);
+    expect(uiPlan.frontendTargets).toContain("workspace:check-ipc-coverage");
+    expect(uiPlan.frontendTargets).toContain("workspace:scripts-test");
+    expect(uiPlan.desktopBuild).toBe(true);
 
     // 4. Workflow and script edits trigger `automation_lint=true` without triggering Rust jobs, and unrelated config edits do not trigger `automation-lint`.
     expect(wfAffected.tasks).toContain("workspace:actionlint");
     expect(wfAffected.tasks).toContain("workspace:zizmor");
     expect(wfAffected.tasks).toContain("workspace:automation-lint");
-    expect(wfAffected.tasks).not.toContain("workspace:docs-test");
-    const wfPlan = planCiJobs(
-      wfAffected.tasks,
-      [".github/workflows/ci.yml"],
-      "deadbeef",
-    );
+    const wfPlan = planCiJobs(wfAffected.descriptors, allTasks, [
+      ".github/workflows/ci.yml",
+    ]);
     expect(wfPlan.automationLint).toBe(true);
+    expect(wfPlan.automationTargets).toContain("workspace:actionlint");
+    expect(wfPlan.automationTargets).toContain("workspace:zizmor");
     expect(wfPlan.rustLint).toBe(false);
     expect(wfPlan.rustTest).toBe(false);
 
     expect(knipAffected.tasks).not.toContain("workspace:automation-lint");
     expect(knipAffected.tasks).not.toContain("workspace:actionlint");
 
-    // Shell and PowerShell script edits trigger `automation_lint=true` via `workspace:automation-lint`.
+    // Shell and PowerShell script edits trigger exact automation targets without Rust jobs.
     expect(shellAffected.tasks).toContain("workspace:shellcheck");
     expect(shellAffected.tasks).toContain("workspace:automation-lint");
-    const shellPlan = planCiJobs(
-      shellAffected.tasks,
-      ["scripts/release/build-macos-release.sh"],
-      "deadbeef",
-    );
+    const shellPlan = planCiJobs(shellAffected.descriptors, allTasks, [
+      "scripts/release/build-macos-release.sh",
+    ]);
     expect(shellPlan.automationLint).toBe(true);
+    expect(shellPlan.automationTargets).toContain("workspace:shellcheck");
     expect(shellPlan.rustLint).toBe(false);
     expect(shellPlan.rustTest).toBe(false);
 
     expect(pwshAffected.tasks).toContain("workspace:pwsh-lint");
     expect(pwshAffected.tasks).toContain("workspace:automation-lint");
     expect(pwshAffected.tasks).toContain("workspace:automation-lint-test");
-    const pwshPlan = planCiJobs(
-      pwshAffected.tasks,
-      ["scripts/release/build-windows-release.ps1"],
-      "deadbeef",
-    );
+    const pwshPlan = planCiJobs(pwshAffected.descriptors, allTasks, [
+      "scripts/release/build-windows-release.ps1",
+    ]);
     expect(pwshPlan.automationLint).toBe(true);
+    expect(pwshPlan.automationTargets).toContain("workspace:pwsh-lint");
     expect(pwshPlan.rustLint).toBe(false);
     expect(pwshPlan.rustTest).toBe(false);
 
-    // 5. Public asset edit triggers `desktop:build` even when `CI=true`, and docs edits keep `repo-invariants-docs` enabled in CI.
+    // 5. Public asset edit triggers `desktop:build` in CI, while local (non-CI) affected queries skip CI-only fast-path duplicates.
     expect(publicAssetAffected.tasks).toContain("desktop:build");
-    expect(docsCiAffected.tasks).toContain("workspace:repo-invariants-docs");
-    const publicPlan = planCiJobs(
-      publicAssetAffected.tasks,
-      ["apps/desktop/public/icon.png"],
-      "deadbeef",
+    expect(docsCiAffected.tasks).not.toContain(
+      "workspace:repo-invariants-docs",
     );
-    expect(publicPlan.frontend).toBe(true);
+    expect(docsCiAffected.tasks).not.toContain("workspace:docs-test");
+    expect(docsCiAffected.tasks).toContain("workspace:scripts-test");
+    const publicPlan = planCiJobs(publicAssetAffected.descriptors, allTasks, [
+      "apps/desktop/public/icon.png",
+    ]);
     expect(publicPlan.desktopBuild).toBe(true);
-    expect(publicPlan.baseSha).toBe("deadbeef");
 
     // 6. AST rule edits invalidate both `ast-grep-test` and `ast-grep-scan`.
     expect(astRuleAffected.tasks).toContain("workspace:ast-grep-test");
@@ -348,11 +395,10 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
 
     // 7. Lockfile edits trigger `workspace:js-audit` and route to the `frontend` CI job.
     expect(bunLockAffected.tasks).toContain("workspace:js-audit");
-    const bunLockPlan = planCiJobs(
-      bunLockAffected.tasks,
-      ["bun.lock"],
-      "deadbeef",
-    );
+    const bunLockPlan = planCiJobs(bunLockAffected.descriptors, allTasks, [
+      "bun.lock",
+    ]);
     expect(bunLockPlan.frontend).toBe(true);
+    expect(bunLockPlan.frontendTargets).toContain("workspace:js-audit");
   }, 30_000);
 });

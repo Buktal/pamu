@@ -7,10 +7,15 @@ on:
       - ".cargo/config.toml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "core/**/Cargo.toml"
       - "package.json"
       - "bun.lock"
+      - "moon.yml"
+      - "apps/desktop/moon.yml"
       - "apps/desktop/package.json"
+      - "apps/desktop/tsconfig*.json"
       - "apps/desktop/vite.config.ts"
+      - "packages/tsconfig/**"
       - "packages/claude-bridge/**"
       - "mise.toml"
       - "mise.lock"
@@ -35,10 +40,15 @@ on:
       - ".cargo/config.toml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "core/**/Cargo.toml"
       - "package.json"
       - "bun.lock"
+      - "moon.yml"
+      - "apps/desktop/moon.yml"
       - "apps/desktop/package.json"
+      - "apps/desktop/tsconfig*.json"
       - "apps/desktop/vite.config.ts"
+      - "packages/tsconfig/**"
       - "packages/claude-bridge/**"
       - "mise.toml"
       - "mise.lock"
@@ -163,31 +173,28 @@ jobs:
           key: package-${{ matrix.target }}-v2
           cache-on-failure: false
       - name: Build and collect desktop package
+        id: pkg
         uses: ./.github/actions/package-desktop-app
         with:
           artifact-name: frontend-assets-${{ github.sha }}
           target: ${{ matrix.target }}
           formats: ${{ matrix.format }}
           host-xtask: ${{ matrix.host_xtask }}
-      - name: Build release xtask for smoke fixtures (Windows)
-        if: runner.os == 'Windows'
-        timeout-minutes: 5
-        run: cargo build --locked --release --target ${{ matrix.target }} --package xtask
       - name: Install and start on Windows
         if: runner.os == 'Windows'
         timeout-minutes: 10
         shell: pwsh
+        env:
+          XTASK_BIN: ${{ steps.pkg.outputs.xtask-bin }}
         run: |
           $build = Get-Content -LiteralPath desktop-package/build.json -Raw | ConvertFrom-Json
-          & scripts/packaging/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact) -XtaskBin "target/${{ matrix.target }}/release/xtask.exe"
-      - name: Build release xtask for smoke fixtures (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 5
-        run: cargo build --locked --release --package xtask
+          & scripts/packaging/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact) -XtaskBin $env:XTASK_BIN
       - name: Open the installed macOS app and verify target architecture
         if: runner.os == 'macOS'
         timeout-minutes: 10
-        run: bash scripts/packaging/smoke-macos-package.sh ${{ matrix.architecture }} --xtask-bin "${PWD}/target/release/xtask"
+        env:
+          XTASK_BIN: ${{ steps.pkg.outputs.xtask-bin }}
+        run: bash scripts/packaging/smoke-macos-package.sh ${{ matrix.architecture }} --xtask-bin "$XTASK_BIN"
       - name: Upload platform package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         timeout-minutes: 5
@@ -228,6 +235,7 @@ jobs:
           cache-bin: false
           cache-on-failure: false
       - name: Build and collect Ubuntu desktop packages
+        id: pkg
         uses: ./.github/actions/package-desktop-app
         with:
           artifact-name: frontend-assets-${{ github.sha }}
@@ -236,11 +244,12 @@ jobs:
           check-appimage-exec: "true"
       - name: Seed Ubuntu startup smoke fixtures
         timeout-minutes: 5
+        env:
+          XTASK_BIN: ${{ steps.pkg.outputs.xtask-bin }}
         run: |
           mkdir -p startup-fixtures
-          cargo build --locked --release --target x86_64-unknown-linux-gnu --package xtask
           for fixture in current higher-version corrupt; do
-            ./target/x86_64-unknown-linux-gnu/release/xtask seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture"
+            "$XTASK_BIN" seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture"
           done
       - name: Upload Ubuntu package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

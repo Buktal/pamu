@@ -17,6 +17,9 @@ test "${#appimages[@]}" -eq 1
 # Verify checksums for every collected Ubuntu package (.deb and .AppImage).
 sha256sum -c /package/SHA256SUMS
 
+app_identifier="$(sed -n 's/.*"identifier"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /package/build.json | head -n 1)"
+test -n "${app_identifier:?Missing application identifier in /package/build.json}"
+
 # Verify the AppImage payload is a non-empty ELF binary without requiring FUSE inside Docker
 # (POSIX execute bits are checked pre-upload before Actions zip artifact transfer).
 appimage_file="${appimages[0]}"
@@ -64,21 +67,33 @@ for executable in node claude codex opencode pi; do
   fi
 done
 
+# Runs a Pamu desktop smoke assertion script as a given user with guaranteed process teardown.
+run_as_smoke_user() {
+  local account="$1"
+  local body="$2"
+  shift 2
+  local runner
+  runner=$(cat <<'EOF'
+stop_pamu() {
+  local uid; uid="$(id -u)"
+  pkill -u "$uid" -x pamu 2>/dev/null || return 0
+  for _ in {1..20}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
+  pkill -9 -u "$uid" -x pamu 2>/dev/null || true
+  for _ in {1..8}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
+}
+trap stop_pamu EXIT
+EOF
+)
+  runuser -u "$account" -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c "${runner}"$'\n'"${body}" -- "$@"
+}
+
 useradd --create-home --shell /bin/bash pamu-smoke
 entry=$(basename "$desktop" .desktop)
 # shellcheck disable=SC2016
-runuser -u pamu-smoke -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
-  stop_pamu() {
-    local uid; uid="$(id -u)"
-    pkill -u "$uid" -x pamu 2>/dev/null || return 0
-    for _ in {1..20}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
-    pkill -9 -u "$uid" -x pamu 2>/dev/null || true
-    for _ in {1..8}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
-  }
-  trap stop_pamu EXIT
+run_as_smoke_user pamu-smoke '
   gtk-launch "$1"
-  database="$HOME/.local/share/win.buktal.pamu/agent.sqlite3"
-  startup_log="$HOME/.local/share/win.buktal.pamu/logs/pamu.log"
+  database="$HOME/.local/share/$2/agent.sqlite3"
+  startup_log="$HOME/.local/share/$2/logs/pamu.log"
   for attempt in {1..40}; do
     if test -s "$database" && xdotool search --onlyvisible --name "^Pamu$" >/dev/null &&
        grep -Fq "\"stage\":\"ready\"" "$startup_log" 2>/dev/null; then
@@ -102,49 +117,41 @@ runuser -u pamu-smoke -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
   done
   echo "The second launch did not activate the running Pamu window." >&2
   exit 1
-' -- "$entry"
+' "$entry" "$app_identifier"
 
 for fixture in current higher-version corrupt; do
   test -s "/fixtures/$fixture.sqlite3"
   account="pamu-$fixture"
-  data_dir="/home/$account/.local/share/win.buktal.pamu"
+  data_dir="/home/$account/.local/share/$app_identifier"
   database="$data_dir/agent.sqlite3"
   useradd --create-home --shell /bin/bash "$account"
   install -d -o "$account" -g "$account" -m 0700 "$data_dir"
   install -o "$account" -g "$account" -m 0600 "/fixtures/$fixture.sqlite3" "$database"
   before=$(sha256sum "$database")
   # shellcheck disable=SC2016
-  runuser -u "$account" -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
-    stop_pamu() {
-      local uid; uid="$(id -u)"
-      pkill -u "$uid" -x pamu 2>/dev/null || return 0
-      for _ in {1..20}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
-      pkill -9 -u "$uid" -x pamu 2>/dev/null || true
-      for _ in {1..8}; do pgrep -u "$uid" -x pamu >/dev/null || return 0; sleep 0.25; done
-    }
-    trap stop_pamu EXIT
+  run_as_smoke_user "$account" '
     gtk-launch "$1"
-    data_dir="$HOME/.local/share/win.buktal.pamu"
+    data_dir="$HOME/.local/share/$2"
     startup_log="$data_dir/logs/pamu.log"
     for attempt in {1..40}; do
       if grep -F "\"stage\":\"storage\"" "$startup_log" 2>/dev/null |
          grep -F "\"level\":\"ERROR\"" | grep -Eq "\"error_id\":\"[0-9a-f-]{36}\""; then
-        if [[ "$2" == current ]] || grep -Fq "\"stage\":\"ready\"" "$startup_log"; then
+        if [[ "$3" == current ]] || grep -Fq "\"stage\":\"ready\"" "$startup_log"; then
           echo "Pamu reached an unexpected storage failure or UI readiness." >&2
           exit 1
         fi
-        echo "Pamu recorded a numbered storage failure for $2 on Ubuntu."
+        echo "Pamu recorded a numbered storage failure for $3 on Ubuntu."
         exit 0
       fi
-      if [[ "$2" == current ]] && grep -Fq "\"stage\":\"ready\"" "$startup_log" 2>/dev/null; then
+      if [[ "$3" == current ]] && grep -Fq "\"stage\":\"ready\"" "$startup_log" 2>/dev/null; then
         echo "Pamu opened the complete current database baseline on Ubuntu."
         exit 0
       fi
       sleep 0.5
     done
-    echo "Pamu did not reach the expected $2 startup result within 20 seconds." >&2
+    echo "Pamu did not reach the expected $3 startup result within 20 seconds." >&2
     exit 1
-  ' -- "$entry" "$fixture"
+  ' "$entry" "$app_identifier" "$fixture"
   if [[ "$fixture" != current ]]; then
     test "$(sha256sum "$database")" = "$before"
     test ! -e "$database-wal"

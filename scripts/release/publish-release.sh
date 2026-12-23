@@ -2,6 +2,7 @@
 # Release workflow publish helper (`prepare` and `publish` subcommands).
 # Verifies per-platform checksums, builds release notes + latest.json, and publishes the GitHub Release.
 set -euo pipefail
+shopt -s nullglob
 
 mode="${1:-}"
 
@@ -22,6 +23,7 @@ case "$mode" in
       --tag "$tag" \
       --output release-notes.md
 
+    rm -rf -- release-publish
     mkdir -p release-publish
     "$xtask_bin" build-update-manifest \
       --version "$version" \

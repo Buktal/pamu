@@ -41,13 +41,28 @@ fileGroups:
     - "docs/**/*.md"
     - "*.md"
     - ".config/cliff.toml"
+  docsSyncSources:
+    - "core/**/*.rs"
+    - "!core/**/tests/**"
+    - "!core/**/tests.rs"
+    - "core/adapters/pi/src/extension.js"
+    - "apps/desktop/src-tauri/**/*.rs"
+    - "!apps/desktop/src-tauri/**/tests.rs"
+    - "apps/desktop/ui/**/*.{ts,tsx,css}"
+    - "packages/claude-bridge/src/**/*.ts"
+    - "packages/contracts/*.ts"
+    - "scripts/**/*.{ts,sh,ps1}"
+    - "!scripts/test/**/*"
+    - "xtask/src/**/*.rs"
+    - "!xtask/src/tests.rs"
+    - ".github/workflows/*.yml"
+    - ".github/ISSUE_TEMPLATE/**/*"
+    - ".cargo/config.toml"
+    - "package.json"
   rustSources:
     - "Cargo.toml"
     - "Cargo.lock"
-    - ".config/deny.toml"
-    - ".config/nextest.toml"
     - "rust-toolchain.toml"
-    - "clippy.toml"
     - ".cargo/**/*"
     - "core/**/*"
     - "apps/desktop/src-tauri/**/*"
@@ -56,6 +71,10 @@ fileGroups:
 tasks:
   lint:
     description: "Run Biome formatting, linting, and import rules across the workspace."
+    tags:
+      - "ci-frontend"
+      - "ci-docs"
+      - "ci-docs-shared"
     command: "bunx --no-install biome ci --error-on-warnings"
     inputs:
       - "biome.json"
@@ -76,6 +95,8 @@ tasks:
 
   ast-grep-test:
     description: "Run ast-grep rule self-tests across all positive/negative cases."
+    tags:
+      - "ci-frontend"
     command: "ast-grep test --skip-snapshot-tests"
     inputs:
       - "sgconfig.yml"
@@ -86,6 +107,8 @@ tasks:
 
   ast-grep-scan:
     description: "Run full-workspace ast-grep design, structural, and anti-slop scan."
+    tags:
+      - "ci-frontend"
     command: "ast-grep scan"
     inputs:
       - "sgconfig.yml"
@@ -116,6 +139,8 @@ tasks:
 
   depcruise:
     description: "Enforce frontend module layering, feature-domain isolation, and acyclicity via dependency-cruiser."
+    tags:
+      - "ci-frontend"
     command: "bunx --no-install depcruise --config .dependency-cruiser.cjs --cache .cache/depcruise apps/desktop/ui"
     inputs:
       - ".dependency-cruiser.cjs"
@@ -128,6 +153,8 @@ tasks:
 
   knip:
     description: "Detect unused exports, orphan files, and unused npm dependencies via knip."
+    tags:
+      - "ci-frontend"
     command: "bunx --no-install knip --cache --cache-location .cache/knip --no-progress"
     inputs:
       - "knip.json"
@@ -137,7 +164,6 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
-      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       runFromWorkspaceRoot: true
@@ -145,6 +171,10 @@ tasks:
 
   docs-links:
     description: "Validate offline relative Markdown links and heading anchors via remark."
+    tags:
+      - "ci-frontend"
+      - "ci-docs"
+      - "ci-docs-shared"
     command: "bunx --no-install remark --frail --no-stdout README.md README.zh-CN.md AGENTS.md CLAUDE.md DESIGN.md GLOSSARY.md docs"
     inputs:
       - ".remarkrc.mjs"
@@ -155,6 +185,8 @@ tasks:
 
   js-audit:
     description: "Audit npm/Bun dependencies for high or critical security advisories."
+    tags:
+      - "ci-frontend"
     command: "bun audit --audit-level=high"
     inputs:
       - "package.json"
@@ -164,11 +196,15 @@ tasks:
       - "packages/tsconfig/package.json"
       - "bun.lock"
     options:
+      cache: false
       runFromWorkspaceRoot: true
       inferInputs: false
 
   repo-invariants:
     description: "Run repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
+    tags:
+      - "ci-frontend"
+      - "ci-docs-shared"
     command: "bun scripts/check-repo-invariants.ts"
     inputs:
       - "scripts/check-repo-invariants.ts"
@@ -189,16 +225,21 @@ tasks:
 
   repo-invariants-docs:
     description: "Run repository meta-invariant checks without Cargo for docs-only CI fast path."
+    tags:
+      - "ci-docs"
     command: "bun scripts/check-repo-invariants.ts --no-cargo"
     inputs:
       - "scripts/check-repo-invariants.ts"
       - "@group(docs)"
     options:
+      runInCI: "only"
       runFromWorkspaceRoot: true
       inferInputs: false
 
   cargo-deny:
     description: "Audit Rust supply-chain advisories, licenses, bans, and sources via cargo-deny."
+    tags:
+      - "ci-rust-lint"
     command: "cargo deny check"
     inputs:
       - ".config/deny.toml"
@@ -208,12 +249,15 @@ tasks:
       - "apps/desktop/src-tauri/Cargo.toml"
       - "xtask/Cargo.toml"
     options:
+      cache: false
       mutex: "cargo"
       runFromWorkspaceRoot: true
       inferInputs: false
 
   cargo-shear:
     description: "Detect unused Rust workspace dependencies via cargo-shear."
+    tags:
+      - "ci-rust-lint"
     command: "cargo shear"
     inputs:
       - "Cargo.toml"
@@ -243,6 +287,8 @@ tasks:
 
   check-ipc-coverage:
     description: "Verify runtime lcov coverage for every generated IPC command wrapper and host event listener."
+    tags:
+      - "ci-frontend"
     command: "bun scripts/check-ipc-coverage.ts --lcov apps/desktop/.cache/coverage/lcov.info --base apps/desktop"
     deps:
       - "desktop:test"
@@ -250,7 +296,6 @@ tasks:
       - "scripts/check-ipc-coverage.ts"
       - "packages/contracts/bindings.ts"
       - "apps/desktop/ui/agent/bridge.ts"
-      - "apps/desktop/.cache/coverage/lcov.info"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false
@@ -270,6 +315,8 @@ tasks:
 
   typecheck:
     description: "Run unified 7-project TypeScript project-reference build (`tsc -b`)."
+    tags:
+      - "ci-frontend"
     command: "bunx --no-install tsc -b"
     inputs:
       - "@group(tsConfigs)"
@@ -278,7 +325,6 @@ tasks:
       - "apps/desktop/test/**/*"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/test/**/*"
-      - "core/adapters/pi/src/extension.js"
       - "scripts/**/*"
     options:
       mutex: "tsc"
@@ -287,43 +333,25 @@ tasks:
 
   docs-test:
     description: "Verify documentation links, reference sync, and release note templates."
+    tags:
+      - "ci-docs"
     command: "bun run test:docs"
     inputs:
       - "@group(docs)"
-      - "package.json"
-      - "packages/contracts/constants.ts"
-      - "packages/contracts/bindings.ts"
-      - "apps/desktop/ui/lib/shortcuts.ts"
-      - "apps/desktop/ui/lib/feedbackLinks.ts"
-      - "core/runtime/src/host_contracts/settings.rs"
-      - "core/runtime/src/diagnostics.rs"
-      - "core/provider-api/src/usage.rs"
-      - "core/runtime/src/git/cli.rs"
-      - "core/runtime/src/pull_requests/github_cli.rs"
-      - "core/runtime/src/terminal/model.rs"
-      - "apps/desktop/src-tauri/src/updater/service.rs"
-      - "packages/claude-bridge/src/policy.ts"
-      - ".cargo/config.toml"
-      - "xtask/src/release_signing.rs"
-      - "scripts/release/build-windows-release.ps1"
-      - "scripts/release/build-macos-release.sh"
-      - "scripts/packaging/smoke-ubuntu-package.sh"
-      - "scripts/packaging/smoke-macos-package.sh"
-      - "scripts/packaging/smoke-windows-package.ps1"
-      - "xtask/src/release_notes.rs"
-      - "scripts/release/publish-release.sh"
+      - "@group(docsSyncSources)"
       - "scripts/test/markdown-ast.ts"
       - "scripts/test/docs-invariants.test.ts"
       - "scripts/test/docs-reference-sync.test.ts"
       - "scripts/test/release-notes-and-templates.test.ts"
-      - ".github/ISSUE_TEMPLATE/**/*"
-      - ".github/workflows/release.yml"
     options:
+      runInCI: "only"
       runFromWorkspaceRoot: true
       inferInputs: false
 
   actionlint:
     description: "Lint GitHub Actions workflow syntax and shell expressions via actionlint."
+    tags:
+      - "ci-automation"
     command: "actionlint"
     inputs:
       - ".github/**/*"
@@ -336,6 +364,8 @@ tasks:
 
   zizmor:
     description: "Run offline GitHub Actions security audit via zizmor."
+    tags:
+      - "ci-automation"
     command: "zizmor --offline .github"
     inputs:
       - ".github/**/*"
@@ -348,6 +378,8 @@ tasks:
 
   shellcheck:
     description: "Lint shell scripts under scripts/ via shellcheck."
+    tags:
+      - "ci-automation"
     command: "bun scripts/lint-shell.ts"
     inputs:
       - "scripts/**/*.sh"
@@ -360,6 +392,8 @@ tasks:
 
   pwsh-lint:
     description: "Lint PowerShell scripts under scripts/ via PSScriptAnalyzer."
+    tags:
+      - "ci-automation"
     command: "pwsh -NoProfile -File scripts/lint-powershell.ps1"
     inputs:
       - "scripts/**/*.ps1"
@@ -370,6 +404,8 @@ tasks:
 
   automation-lint-test:
     description: "Verify shell and PowerShell linter runners (including PS5.1 syntax compatibility)."
+    tags:
+      - "ci-automation"
     command: "bun test scripts/test/automation-linters.test.ts"
     inputs:
       - "scripts/test/automation-linters.test.ts"
@@ -400,6 +436,8 @@ tasks:
 
   rust-fmt:
     description: "Verify Rust workspace formatting with rustfmt."
+    tags:
+      - "ci-rust-lint"
     command: "cargo fmt --all --check"
     inputs:
       - "rust-toolchain.toml"
@@ -417,11 +455,15 @@ tasks:
     inputs: []
     options:
       cache: false
+      runInCI: "skip"
       runFromWorkspaceRoot: true
       inferInputs: false
 
   rust-check-prod:
     description: "Verify production Rust library and binary targets compile without dev-dependency feature unification."
+    tags:
+      - "ci-rust-lint"
+      - "ci-rust-platform"
     command: "cargo check --locked --workspace --lib --bins --keep-going"
     deps:
       - "tauri-resource-stubs"
@@ -430,8 +472,6 @@ tasks:
       - "moon.yml"
       - ".moon/**/*"
       - "docker/ci.Dockerfile"
-      - "packages/claude-bridge/src/**/*"
-      - "packages/claude-bridge/package.json"
     options:
       mutex: "cargo"
       runFromWorkspaceRoot: true
@@ -439,16 +479,18 @@ tasks:
 
   rust-clippy:
     description: "Run single-pass workspace Clippy across all targets with warnings denied."
+    tags:
+      - "ci-rust-lint"
+      - "ci-rust-platform"
     command: "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings"
     deps:
       - "tauri-resource-stubs"
     inputs:
       - "@group(rustSources)"
+      - "clippy.toml"
       - "moon.yml"
       - ".moon/**/*"
       - "docker/ci.Dockerfile"
-      - "packages/claude-bridge/src/**/*"
-      - "packages/claude-bridge/package.json"
     options:
       mutex: "cargo"
       runFromWorkspaceRoot: true
@@ -456,19 +498,21 @@ tasks:
 
   rust-test:
     description: "Run Rust workspace test suite via cargo-nextest (no cargo test fallback)."
+    tags:
+      - "ci-rust-test"
+      - "ci-rust-platform"
     command: "cargo nextest run --locked --workspace --no-fail-fast"
     deps:
       - "claude-bridge:build"
     inputs:
       - "@group(rustSources)"
+      - ".config/nextest.toml"
       - ".config/cliff.toml"
       - "moon.yml"
       - ".moon/**/*"
       - "docker/ci.Dockerfile"
       - "packages/claude-bridge/src/**/*"
       - "packages/claude-bridge/package.json"
-      - "packages/claude-bridge/dist/claude-bridge.mjs"
-      - "apps/desktop/.stage/providers/claude-bridge.mjs"
     options:
       mutex: "cargo"
       runFromWorkspaceRoot: true
@@ -483,17 +527,23 @@ tasks:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - "core/platform/**/*"
       - "core/provider-api/**/*"
       - "core/runtime/**/*"
+      - "core/adapters/**/*"
       - "apps/desktop/src-tauri/**/*"
     options:
       mutex: "cargo"
       cache: false
+      runInCI: "skip"
       runFromWorkspaceRoot: true
       inferInputs: false
 
   contracts-check:
     description: "Export Rust bindings and assert generated TypeScript contracts have zero Git drift."
+    tags:
+      - "ci-rust-test"
     command: "node -e \"import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts/*.ts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\\n' + dirty); process.exit(1); }\""
     deps:
       - "contracts-build"
@@ -501,8 +551,11 @@ tasks:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+      - "core/platform/**/*"
       - "core/provider-api/**/*"
       - "core/runtime/**/*"
+      - "core/adapters/**/*"
       - "apps/desktop/src-tauri/**/*"
       - "@group(contracts)"
     options:
@@ -513,6 +566,9 @@ tasks:
 
   scripts-test:
     description: "Run repository automation, release, structure, and path-anchoring tests."
+    tags:
+      - "ci-frontend"
+      - "ci-docs-shared"
     command: 'bun test --path-ignore-patterns "**/automation-linters.test.ts" scripts/test'
     deps:
       - "claude-bridge:build"
@@ -522,14 +578,13 @@ tasks:
       - "@group(tsConfigs)"
       - "@group(rustSources)"
       - "@group(docs)"
+      - "@group(docsSyncSources)"
       - "@group(contracts)"
       - "biome.json"
       - ".config/cliff.toml"
       - ".github/**/*"
       - "apps/desktop/components.json"
       - "apps/desktop/src-tauri/tauri*.conf.json"
-      - "apps/desktop/ui/lib/shortcuts.ts"
-      - "apps/desktop/ui/lib/feedbackLinks.ts"
     options:
       runFromWorkspaceRoot: true
       inferInputs: false

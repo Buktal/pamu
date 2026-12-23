@@ -478,6 +478,7 @@ describe("workflows, packaging config, and release docs invariants", () => {
             if?: string;
             uses?: string;
             run?: string;
+            env?: Record<string, string>;
             with?: Record<string, unknown>;
           }>;
         }
@@ -528,13 +529,11 @@ describe("workflows, packaging config, and release docs invariants", () => {
       );
       expect(rustCacheStep?.with?.["cache-bin"]).toBe(false);
     }
-    const contractsStep = ciWorkflow.jobs["rust-test"]?.steps?.find(
-      (step) => step.id === "contracts",
+    const rustTestRunStep = ciWorkflow.jobs["rust-test"]?.steps?.find(
+      (step) =>
+        step.run?.includes("moon run") && Boolean(step.env?.RUST_TEST_TARGETS),
     );
-    expect(contractsStep?.if).toContain("steps.nextest.outcome != 'skipped'");
-    expect(contractsStep?.if).not.toContain(
-      "steps.nextest.outcome == 'success'",
-    );
+    expect(rustTestRunStep).toBeDefined();
     const platformTestsStep = ciWorkflow.jobs[
       "rust-platform-checks"
     ]?.steps?.find((step) => step.run?.includes("cargo test --locked --lib"));

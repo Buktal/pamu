@@ -13,11 +13,22 @@ version="${RELEASE_VERSION:?RELEASE_VERSION is required}"
 test -s apps/desktop/dist/index.html
 test -s apps/desktop/.stage/providers/claude-bridge.mjs
 
-mac_sign_enabled="$(printf '%s' "${PAMU_ENABLE_MAC_SIGN:-}" | tr -d '[:space:]')"
-api_key_file=""
+raw_mac_sign="${PAMU_ENABLE_MAC_SIGN:-}"
+trimmed_mac_sign="${raw_mac_sign#"${raw_mac_sign%%[![:space:]]*}"}"
+trimmed_mac_sign="${trimmed_mac_sign%"${trimmed_mac_sign##*[![:space:]]}"}"
+case "$trimmed_mac_sign" in
+  ""|"0") mac_sign_enabled="0" ;;
+  "1") mac_sign_enabled="1" ;;
+  *)
+    echo "Invalid PAMU_ENABLE_MAC_SIGN value \"$raw_mac_sign\"; expected unset, empty, 0, or 1." >&2
+    exit 1
+    ;;
+esac
+
+api_key_dir=""
 cleanup_mac_secrets() {
-  if [[ -n "$api_key_file" ]]; then
-    rm -f -- "$api_key_file"
+  if [[ -n "$api_key_dir" ]]; then
+    rm -rf -- "$api_key_dir"
   fi
 }
 trap cleanup_mac_secrets EXIT
@@ -38,10 +49,13 @@ else
   done
   # Map App Store Connect API secrets (PEM in APPLE_API_KEY + key ID in APPLE_API_KEY_ID)
   # to Tauri v2 bundler's expected APPLE_API_KEY_PATH + APPLE_API_KEY (key ID).
+  # Use a private mktemp -d directory so trailing X characters randomize cleanly on BSD macOS.
   if [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
-    api_key_file="$(mktemp "${RUNNER_TEMP}/pamu-asc-key.XXXXXX.p8")"
-    chmod 600 "$api_key_file"
-    printf '%s\n' "$APPLE_API_KEY" > "$api_key_file"
+    temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+    api_key_dir="$(mktemp -d "${temp_root%/}/pamu-asc-key.XXXXXX")"
+    chmod 700 "$api_key_dir"
+    api_key_file="${api_key_dir}/AuthKey.p8"
+    (umask 077 && printf '%s\n' "$APPLE_API_KEY" > "$api_key_file")
     export APPLE_API_KEY_PATH="$api_key_file"
     export APPLE_API_KEY="$APPLE_API_KEY_ID"
     unset APPLE_API_KEY_ID APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
@@ -72,6 +86,7 @@ bash scripts/packaging/doctor-macos-release.sh \
   "${dmgs[0]}"
 
 stage_dir="release-bundle/${updater_platform}"
+rm -rf -- "$stage_dir"
 mkdir -p "$stage_dir"
 tarball_name="Pamu_${version}_${arch_label}.app.tar.gz"
 dmg_name="$(basename "${dmgs[0]}")"

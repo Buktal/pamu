@@ -25,14 +25,18 @@ jobs:
         shell: bash
     timeout-minutes: 5
     outputs:
-      base_sha: ${{ steps.affected.outputs.base_sha }}
       automation_lint: ${{ steps.affected.outputs.automation_lint }}
+      automation_targets: ${{ steps.affected.outputs.automation_targets }}
       docs: ${{ steps.affected.outputs.docs }}
+      docs_targets: ${{ steps.affected.outputs.docs_targets }}
       frontend: ${{ steps.affected.outputs.frontend }}
       frontend_targets: ${{ steps.affected.outputs.frontend_targets }}
       desktop_build: ${{ steps.affected.outputs.desktop_build }}
       rust_lint: ${{ steps.affected.outputs.rust_lint }}
+      rust_lint_targets: ${{ steps.affected.outputs.rust_lint_targets }}
       rust_test: ${{ steps.affected.outputs.rust_test }}
+      rust_test_targets: ${{ steps.affected.outputs.rust_test_targets }}
+      rust_platform: ${{ steps.affected.outputs.rust_platform }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -51,6 +55,9 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          all_tasks_file="${RUNNER_TEMP}/moon-all-tasks.json"
+          moon query tasks > "$all_tasks_file"
+
           base_sha=""
           if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]]; then
             base_sha="$PR_BASE_SHA"
@@ -61,7 +68,7 @@ jobs:
           fi
 
           if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
-            node scripts/ci-plan.ts --fallback
+            node scripts/ci-plan.ts --fallback --all "$all_tasks_file"
             exit 0
           fi
 
@@ -71,8 +78,8 @@ jobs:
           fi
 
           changed_files="$(git diff --name-only "$diff_range")"
-          affected_json="$(printf '%s\n' "$changed_files" | moon query affected --downstream deep)"
-          printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" RESOLVED_BASE_SHA="$base_sha" node scripts/ci-plan.ts
+          affected_json="$(printf '%s\n' "$changed_files" | moon query tasks --affected --downstream deep)"
+          printf '%s' "$affected_json" | CHANGED_FILES="$changed_files" node scripts/ci-plan.ts --all "$all_tasks_file"
 
   automation-lint:
     name: Automation Syntax & Security
@@ -92,9 +99,15 @@ jobs:
           mise-tools: "bun moon actionlint shellcheck zizmor"
       - name: Install SHA-256-verified PSScriptAnalyzer module
         uses: ./.github/actions/install-psscriptanalyzer
-      - name: Run workflow syntax, security, and script lint audits via moon
+      - name: Run affected workflow syntax, security, and script lint audits via moon
         timeout-minutes: 3
-        run: moon run workspace:automation-lint
+        env:
+          AUTOMATION_TARGETS: ${{ needs.plan.outputs.automation_targets }}
+        run: |
+          set -euo pipefail
+          read -r -a targets <<< "$AUTOMATION_TARGETS"
+          test "${#targets[@]}" -gt 0
+          moon run "${targets[@]}"
 
   docs:
     name: Docs & Release Invariants
@@ -121,13 +134,19 @@ jobs:
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
         run: bun install --frozen-lockfile
-      - name: Run docs lint, link checks, and invariant tests via moon
-        run: moon run workspace:lint workspace:docs-links workspace:docs-test workspace:repo-invariants-docs
+      - name: Run affected docs lint, link checks, and invariant tests via moon
+        env:
+          DOCS_TARGETS: ${{ needs.plan.outputs.docs_targets }}
+        run: |
+          set -euo pipefail
+          read -r -a targets <<< "$DOCS_TARGETS"
+          test "${#targets[@]}" -gt 0
+          moon run "${targets[@]}"
 
   frontend:
     name: Frontend & Static Checks
     needs: plan
-    if: needs.plan.outputs.frontend == 'true' || needs.plan.outputs.rust_lint == 'true' || needs.plan.outputs.rust_test == 'true'
+    if: needs.plan.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -136,7 +155,6 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
@@ -155,32 +173,31 @@ jobs:
         with:
           path: |
             .moon/cache/outputs
-            .moon/cache/hashes
             .cache
             packages/contracts/.cache
-            apps/desktop/.cache
+            apps/desktop/.cache/tsc
+            apps/desktop/.cache/tsc-node
+            apps/desktop/.cache/tsc-test
             packages/claude-bridge/.cache
             scripts/.cache
-          key: tsc-moon-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
+          key: tsc-moon-v3-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'moon.yml', 'apps/desktop/moon.yml', 'packages/claude-bridge/moon.yml', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
-            tsc-moon-v2-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
-            tsc-moon-v2-${{ runner.os }}-
+            tsc-moon-v3-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'moon.yml', 'apps/desktop/moon.yml', 'packages/claude-bridge/moon.yml', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
+            tsc-moon-v3-${{ runner.os }}-
       - name: Run affected frontend, static, and script verification via moon
         env:
-          BASE_SHA: ${{ needs.plan.outputs.base_sha }}
           FRONTEND_TARGETS: ${{ needs.plan.outputs.frontend_targets }}
         run: |
           set -euo pipefail
           read -r -a targets <<< "$FRONTEND_TARGETS"
           test "${#targets[@]}" -gt 0
-          if [[ -n "$BASE_SHA" ]]; then
-            moon ci --downstream none --base "$BASE_SHA" "${targets[@]}"
-          else
-            moon run "${targets[@]}"
-          fi
+          moon run "${targets[@]}"
       - name: Build desktop Vite bundle when desktop inputs changed
         if: needs.plan.outputs.desktop_build == 'true'
         run: moon run desktop:build
+      - name: Prune stale Moon cache entries before cache save
+        if: always()
+        run: moon clean --lifetime "3 days"
 
   rust-lint:
     name: Rust Format & Clippy
@@ -212,8 +229,14 @@ jobs:
           key: ci-rust-lint-v3
           cache-bin: false
           cache-on-failure: false
-      - name: Run Rust formatting, dependency audit, and Clippy via moon
-        run: moon run workspace:rust-fmt workspace:rust-deps workspace:rust-check-prod workspace:rust-clippy
+      - name: Run affected Rust formatting, dependency audit, and Clippy via moon
+        env:
+          RUST_LINT_TARGETS: ${{ needs.plan.outputs.rust_lint_targets }}
+        run: |
+          set -euo pipefail
+          read -r -a targets <<< "$RUST_LINT_TARGETS"
+          test "${#targets[@]}" -gt 0
+          moon run "${targets[@]}"
 
   rust-test:
     name: Rust Workspace Tests & Contracts
@@ -254,38 +277,19 @@ jobs:
           key: ci-rust-test-v3
           cache-bin: false
           cache-on-failure: false
-      - name: Run Rust workspace tests via moon (cargo-nextest)
-        id: nextest
-        continue-on-error: true
-        run: moon run workspace:rust-test
-      - name: Verify generated TypeScript contracts are clean
-        id: contracts
-        if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
-        continue-on-error: true
+      - name: Run affected Rust workspace tests and contract checks via moon
+        env:
+          RUST_TEST_TARGETS: ${{ needs.plan.outputs.rust_test_targets }}
         run: |
-          if [[ -n "$(git status --porcelain -- 'packages/contracts/*.ts')" ]]; then
-            git status --short -- 'packages/contracts/*.ts'
-            git diff -- 'packages/contracts/*.ts'
-            exit 1
-          fi
-      - name: Summarize Rust test checks
-        if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
-        run: |
-          failed=0
-          if [[ "${{ steps.nextest.outcome }}" != "success" ]]; then
-            echo "::error::Rust workspace tests failed"
-            failed=1
-          fi
-          if [[ "${{ steps.contracts.outcome }}" != "success" ]]; then
-            echo "::error::Generated TypeScript contracts out of sync with Rust single source (outcome: ${{ steps.contracts.outcome }})"
-            failed=1
-          fi
-          exit "$failed"
+          set -euo pipefail
+          read -r -a targets <<< "$RUST_TEST_TARGETS"
+          test "${#targets[@]}" -gt 0
+          moon run "${targets[@]}"
 
   rust-platform-checks:
     name: Cross-Platform Checks (${{ matrix.platform }})
     needs: plan
-    if: needs.plan.outputs.rust_lint == 'true' || needs.plan.outputs.rust_test == 'true'
+    if: needs.plan.outputs.rust_platform == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:

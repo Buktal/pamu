@@ -25,6 +25,7 @@ test -x "${appimages[0]}"
 test -f "${appimages[0]}.sig"
 
 stage_dir="release-bundle/linux-x86_64"
+rm -rf -- "$stage_dir"
 mkdir -p "$stage_dir"
 deb_name="$(basename "${debs[0]}")"
 appimage_name="$(basename "${appimages[0]}")"

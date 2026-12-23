@@ -11,6 +11,8 @@ dependsOn:
 tasks:
   build:
     description: "Bundle Claude SDK bridge and stage copy for Tauri packaging."
+    tags:
+      - "ci-frontend"
     command: "bun scripts/build-claude-bridge.ts"
     inputs:
       - "package.json"
@@ -29,6 +31,8 @@ tasks:
 
   test:
     description: "Run Claude bridge unit tests."
+    tags:
+      - "ci-frontend"
     command: "bun test test"
     inputs:
       - "package.json"

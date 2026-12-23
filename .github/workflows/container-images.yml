@@ -37,8 +37,71 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  detect:
+    name: Detect affected container images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build_ci: ${{ steps.scope.outputs.build_ci }}
+      build_smoke: ${{ steps.scope.outputs.build_smoke }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine which image targets need rebuilding
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "build_ci=true" >> "$GITHUB_OUTPUT"
+            echo "build_smoke=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base_sha=""
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$PR_BASE_SHA" ]]; then
+            base_sha="$PR_BASE_SHA"
+          elif [[ -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            echo "build_ci=true" >> "$GITHUB_OUTPUT"
+            echo "build_smoke=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          diff_range="${base_sha}...${HEAD_SHA}"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            diff_range="${base_sha}..${HEAD_SHA}"
+          fi
+          changed="$(git diff --name-only "$diff_range")"
+          build_ci="false"
+          build_smoke="false"
+          while IFS= read -r file; do
+            case "$file" in
+              docker/ci.Dockerfile|docker/ci.Dockerfile.dockerignore|mise.toml|mise.lock|rust-toolchain.toml|scripts/packaging/install-ubuntu-build-dependencies.sh)
+                build_ci="true"
+                ;;
+              docker/smoke.Dockerfile|docker/smoke.Dockerfile.dockerignore)
+                build_smoke="true"
+                ;;
+              .github/workflows/container-images.yml)
+                build_ci="true"
+                build_smoke="true"
+                ;;
+            esac
+          done <<< "$changed"
+          echo "build_ci=$build_ci" >> "$GITHUB_OUTPUT"
+          echo "build_smoke=$build_smoke" >> "$GITHUB_OUTPUT"
+
   build-and-push:
     name: Build & publish GHCR CI image
+    needs: detect
+    if: needs.detect.outputs.build_ci == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -80,6 +143,8 @@ jobs:
 
   build-and-push-smoke:
     name: Build & publish GHCR Ubuntu ${{ matrix.ubuntu }} smoke image
+    needs: detect
+    if: needs.detect.outputs.build_smoke == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

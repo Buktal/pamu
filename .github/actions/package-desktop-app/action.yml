@@ -1,5 +1,5 @@
 name: Package desktop app
-description: Downloads prebuilt frontend/bridge assets, runs `cargo tauri build`, verifies lockfiles, and collects installers via release xtask.
+description: Downloads prebuilt frontend/bridge assets, runs `cargo tauri build`, verifies lockfiles, and collects installers via single-build xtask.
 inputs:
   artifact-name:
     description: Shared frontend/bridge artifact name to download.
@@ -22,6 +22,10 @@ inputs:
     description: Build and run xtask on the host target instead of `inputs.target` (for cross-compiled macOS x64).
     required: false
     default: "false"
+outputs:
+  xtask-bin:
+    description: Path to the built xtask binary (with smoke-db seeding enabled) reused by downstream smoke steps.
+    value: ${{ steps.collect.outputs.xtask_bin }}
 runs:
   using: composite
   steps:
@@ -53,6 +57,7 @@ runs:
       shell: bash
       run: git diff --exit-code -- Cargo.lock bun.lock
     - name: Record package and checksum
+      id: collect
       shell: bash
       env:
         RUST_TARGET: ${{ inputs.target }}
@@ -61,13 +66,21 @@ runs:
         HOST_XTASK: ${{ inputs.host-xtask }}
       run: |
         set -euo pipefail
-        if [[ "$HOST_XTASK" == "true" ]]; then
-          cargo build --locked --release --package xtask --no-default-features
-          ./target/release/xtask collect-desktop-package "$RUST_TARGET" "$BUNDLE_FORMATS"
-        else
-          cargo build --locked --release --target "$RUST_TARGET" --package xtask --no-default-features
-          "./target/${RUST_TARGET}/release/xtask" collect-desktop-package "$RUST_TARGET" "$BUNDLE_FORMATS"
+        ext=""
+        if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+          ext=".exe"
         fi
+        # Build xtask once with default features (including smoke-db seeding): reuse `--target`
+        # release artifacts on native runners and use fast debug host builds on cross-compiled macOS x64.
+        if [[ "$HOST_XTASK" == "true" ]]; then
+          cargo build --locked --package xtask
+          xtask_bin="${PWD}/target/debug/xtask${ext}"
+        else
+          cargo build --locked --release --target "$RUST_TARGET" --package xtask
+          xtask_bin="${PWD}/target/${RUST_TARGET}/release/xtask${ext}"
+        fi
+        "$xtask_bin" collect-desktop-package "$RUST_TARGET" "$BUNDLE_FORMATS"
+        echo "xtask_bin=$xtask_bin" >> "$GITHUB_OUTPUT"
         if [[ "$CHECK_APPIMAGE_EXEC" == "true" ]]; then
           shopt -s nullglob
           appimages=(desktop-package/*.AppImage)

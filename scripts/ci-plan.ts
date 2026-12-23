@@ -1,107 +1,93 @@
-// Computes GitHub Actions CI job flags from Moon's affected-task graph and changed file list.
+// Computes GitHub Actions CI job flags and exact target lists from Moon task tags.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export interface CiJobPlan {
-  baseSha: string;
-  automationLint: boolean;
-  docs: boolean;
-  frontend: boolean;
-  desktopBuild: boolean;
-  rustLint: boolean;
-  rustTest: boolean;
+export interface MoonTaskDescriptor {
+  target: string;
+  tags: readonly string[];
 }
 
-export const FRONTEND_CI_TARGETS: readonly string[] = [
-  "workspace:lint",
-  "workspace:ast-grep-test",
-  "workspace:ast-grep-scan",
-  "workspace:depcruise",
-  "workspace:knip",
-  "workspace:docs-links",
-  "workspace:js-audit",
-  "workspace:repo-invariants",
-  "workspace:check-ipc-coverage",
-  "claude-bridge:build",
-  "workspace:typecheck",
-  "claude-bridge:test",
-  "desktop:test",
-  "workspace:scripts-test",
-];
+export interface CiJobPlan {
+  automationLint: boolean;
+  automationTargets: string[];
+  docs: boolean;
+  docsTargets: string[];
+  frontend: boolean;
+  frontendTargets: string[];
+  desktopBuild: boolean;
+  rustLint: boolean;
+  rustLintTargets: string[];
+  rustTest: boolean;
+  rustTestTargets: string[];
+  rustPlatform: boolean;
+}
 
-const CORE_FRONTEND_TASKS: readonly string[] = [
-  "workspace:ast-grep-test",
-  "workspace:ast-grep-scan",
-  "workspace:ast-grep",
-  "workspace:depcruise",
-  "workspace:knip",
-  "workspace:js-audit",
-  "workspace:check-ipc-coverage",
-  "workspace:typecheck",
-  "claude-bridge:build",
-  "claude-bridge:test",
-  "desktop:typecheck",
-  "desktop:build",
-  "desktop:test",
-];
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
-const RUST_LINT_TASKS: readonly string[] = [
-  "workspace:rust-fmt",
-  "workspace:cargo-deny",
-  "workspace:cargo-shear",
-  "workspace:rust-deps",
-  "workspace:rust-check-prod",
-  "workspace:rust-clippy",
-];
-
-const RUST_TEST_TASKS: readonly string[] = [
-  "workspace:rust-test",
-  "workspace:contracts-check",
-];
-const AUTOMATION_LINT_TASKS: readonly string[] = [
-  "workspace:actionlint",
-  "workspace:zizmor",
-  "workspace:shellcheck",
-  "workspace:pwsh-lint",
-  "workspace:automation-lint-test",
-  "workspace:automation-lint",
-];
-const DOCS_TASKS: readonly string[] = [
-  "workspace:docs-test",
-  "workspace:docs-links",
-  "workspace:repo-invariants-docs",
-];
+// Extracts sorted `{ target, tags }` descriptors from `moon query tasks` JSON output.
+export function parseMoonTasksPayload(payload: unknown): MoonTaskDescriptor[] {
+  const root =
+    isRecord(payload) && isRecord(payload.tasks) ? payload.tasks : {};
+  const tasks: MoonTaskDescriptor[] = [];
+  for (const [projectId, projectTasks] of Object.entries(root)) {
+    if (!isRecord(projectTasks)) continue;
+    for (const [taskId, taskConfig] of Object.entries(projectTasks)) {
+      if (!isRecord(taskConfig)) continue;
+      const rawTags = Array.isArray(taskConfig.tags) ? taskConfig.tags : [];
+      const tags = rawTags.filter((t): t is string => typeof t === "string");
+      tasks.push({ target: `${projectId}:${taskId}`, tags });
+    }
+  }
+  return tasks.sort((a, b) => a.target.localeCompare(b.target));
+}
 
 // Returns true when a POSIX path belongs solely to documentation or release changelog config.
 const isDocsOnlyFile = (filePath: string): boolean =>
-  filePath.startsWith("docs/") ||
-  filePath.endsWith(".md") ||
+  (filePath.startsWith("docs/") && filePath.endsWith(".md")) ||
+  (!filePath.includes("/") && filePath.endsWith(".md")) ||
   filePath === ".config/cliff.toml";
 
-// Maps Moon affected task IDs and changed files to CI job flags with fail-safe base_sha clearing.
+const targetsWithTag = (
+  tasks: readonly MoonTaskDescriptor[],
+  tag: string,
+): string[] => tasks.filter((t) => t.tags.includes(tag)).map((t) => t.target);
+
+// Maps affected Moon tasks (with native tags) and changed files into exact CI job plans.
 export function planCiJobs(
-  affectedTaskIds: readonly string[],
+  affectedTasks: readonly MoonTaskDescriptor[],
+  allTasks: readonly MoonTaskDescriptor[],
   changedFiles: readonly string[],
-  resolvedBaseSha: string | undefined,
 ): CiJobPlan {
-  const tasks = new Set(affectedTaskIds);
   const changed = changedFiles.map((line) => line.trim()).filter(Boolean);
-  const hasAny = (list: readonly string[]): boolean =>
-    list.some((task) => tasks.has(task));
   const allDocsOnly = changed.length > 0 && changed.every(isDocsOnlyFile);
 
-  const automationLint = hasAny(AUTOMATION_LINT_TASKS);
-  const docs = hasAny(DOCS_TASKS);
-  const rustLint = hasAny(RUST_LINT_TASKS);
-  const rustTest = hasAny(RUST_TEST_TASKS);
-  const desktopBuild = tasks.has("desktop:build");
-  let frontend =
-    hasAny(CORE_FRONTEND_TASKS) ||
-    ((tasks.has("workspace:lint") ||
-      tasks.has("workspace:repo-invariants") ||
-      tasks.has("workspace:scripts-test")) &&
-      !allDocsOnly);
+  const automationTargets = targetsWithTag(affectedTasks, "ci-automation");
+  const docsTargets = targetsWithTag(affectedTasks, "ci-docs");
+  const rustLintTargets = targetsWithTag(affectedTasks, "ci-rust-lint");
+  const rustTestTargets = targetsWithTag(affectedTasks, "ci-rust-test");
+  const rustPlatform =
+    targetsWithTag(affectedTasks, "ci-rust-platform").length > 0;
+  const desktopBuild =
+    targetsWithTag(affectedTasks, "ci-desktop-build").length > 0;
+
+  const affectedFrontend = affectedTasks.filter((t) =>
+    t.tags.includes("ci-frontend"),
+  );
+  const hasCoreFrontend = affectedFrontend.some(
+    (t) => !t.tags.includes("ci-docs-shared"),
+  );
+  let frontendTargets =
+    hasCoreFrontend || (affectedFrontend.length > 0 && !allDocsOnly)
+      ? affectedFrontend.map((t) => t.target)
+      : [];
+
+  const automationLint = automationTargets.length > 0;
+  const docs = docsTargets.length > 0;
+  const rustLint = rustLintTargets.length > 0;
+  const rustTest = rustTestTargets.length > 0;
+  let frontend = frontendTargets.length > 0;
 
   // Fail-safe: a non-empty diff must never skip every verification job.
   if (
@@ -113,67 +99,89 @@ export function planCiJobs(
     !rustTest
   ) {
     frontend = true;
+    frontendTargets = targetsWithTag(allTasks, "ci-frontend");
   }
 
-  // Clear base_sha when frontend runs without any directly affected target (and not via desktopBuild).
-  const hasAffectedFrontendTarget = FRONTEND_CI_TARGETS.some((t) =>
-    tasks.has(t),
-  );
-  const baseSha =
-    frontend && !hasAffectedFrontendTarget && !desktopBuild
-      ? ""
-      : (resolvedBaseSha ?? "");
-
   return {
-    baseSha,
     automationLint,
+    automationTargets,
     docs,
+    docsTargets,
     frontend,
+    frontendTargets,
     desktopBuild,
     rustLint,
+    rustLintTargets,
     rustTest,
+    rustTestTargets,
+    rustPlatform,
   };
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+// Builds a full-scope fallback plan from all tagged Moon tasks when diff base is unavailable.
+export function buildFallbackCiPlan(
+  allTasks: readonly MoonTaskDescriptor[],
+): CiJobPlan {
+  return {
+    automationLint: true,
+    automationTargets: targetsWithTag(allTasks, "ci-automation"),
+    docs: true,
+    docsTargets: targetsWithTag(allTasks, "ci-docs"),
+    frontend: true,
+    frontendTargets: targetsWithTag(allTasks, "ci-frontend"),
+    desktopBuild: true,
+    rustLint: true,
+    rustLintTargets: targetsWithTag(allTasks, "ci-rust-lint"),
+    rustTest: true,
+    rustTestTargets: targetsWithTag(allTasks, "ci-rust-test"),
+    rustPlatform: true,
+  };
+}
+
+function readAllTasksArg(argv: readonly string[]): MoonTaskDescriptor[] {
+  const idx = argv.indexOf("--all");
+  const filePath = idx >= 0 ? argv[idx + 1] : undefined;
+  if (!filePath) {
+    throw new Error("Missing required --all <moon-query-tasks.json> argument");
+  }
+  return parseMoonTasksPayload(JSON.parse(fs.readFileSync(filePath, "utf8")));
+}
 
 const selfPath = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
-  const isFallback = process.argv.includes("--fallback");
-  const rawParsed: unknown = isFallback
-    ? null
-    : JSON.parse(fs.readFileSync(0, "utf8"));
-  const tasksField = isRecord(rawParsed) ? rawParsed.tasks : undefined;
-  const taskIds = isRecord(tasksField) ? Object.keys(tasksField) : [];
-  const plan: CiJobPlan = isFallback
-    ? {
-        baseSha: "",
-        automationLint: true,
-        docs: true,
-        frontend: true,
-        desktopBuild: true,
-        rustLint: true,
-        rustTest: true,
-      }
+  const args = process.argv.slice(2);
+  const allTasks = readAllTasksArg(args);
+  const isFallback = args.includes("--fallback");
+  const affectedTasks = isFallback
+    ? allTasks
+    : parseMoonTasksPayload(JSON.parse(fs.readFileSync(0, "utf8")));
+  const plan = isFallback
+    ? buildFallbackCiPlan(allTasks)
     : planCiJobs(
-        taskIds,
+        affectedTasks,
+        allTasks,
         (process.env.CHANGED_FILES ?? "").split(/\r?\n/),
-        process.env.RESOLVED_BASE_SHA ?? "",
       );
   const lines = [
-    `base_sha=${plan.baseSha}`,
     `automation_lint=${plan.automationLint}`,
+    `automation_targets=${plan.automationTargets.join(" ")}`,
     `docs=${plan.docs}`,
+    `docs_targets=${plan.docsTargets.join(" ")}`,
     `frontend=${plan.frontend}`,
-    `frontend_targets=${FRONTEND_CI_TARGETS.join(" ")}`,
+    `frontend_targets=${plan.frontendTargets.join(" ")}`,
     `desktop_build=${plan.desktopBuild}`,
     `rust_lint=${plan.rustLint}`,
+    `rust_lint_targets=${plan.rustLintTargets.join(" ")}`,
     `rust_test=${plan.rustTest}`,
+    `rust_test_targets=${plan.rustTestTargets.join(" ")}`,
+    `rust_platform=${plan.rustPlatform}`,
   ];
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);
   }
-  console.log("Affected moon tasks:", taskIds.sort());
+  console.log(
+    "Affected moon tasks:",
+    affectedTasks.map((t) => t.target),
+  );
   console.log("Planned CI jobs:", plan);
 }

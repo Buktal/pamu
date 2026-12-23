@@ -32,7 +32,35 @@ function Import-ReleaseSigningCertificate {
     return Import-PfxCertificate -FilePath $PfxFilePath -CertStoreLocation 'Cert:\CurrentUser\My' -Password $securePassword
 }
 
-$signEnabled = (([string]$env:PAMU_ENABLE_WINDOWS_SIGN).Trim()) -eq '1'
+# Validates a required Trusted Signing parameter and rejects shell metacharacters before command interpolation.
+function Get-SafeTrustedSigningParam {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Name,
+        [AllowNull()]
+        [string]$Value
+    )
+
+    $trimmed = ([string]$Value).Trim()
+    if (-not $trimmed) {
+        throw "Missing required Azure Trusted Signing environment variable: $Name"
+    }
+    if ($trimmed -match '["`$&|<>%;\r\n]') {
+        throw "Invalid characters in Azure Trusted Signing environment variable: $Name"
+    }
+    return $trimmed
+}
+
+$rawSignFlag = ([string]$env:PAMU_ENABLE_WINDOWS_SIGN).Trim()
+if ($rawSignFlag -eq '' -or $rawSignFlag -eq '0') {
+    $signEnabled = $false
+} elseif ($rawSignFlag -eq '1') {
+    $signEnabled = $true
+} else {
+    throw "Invalid PAMU_ENABLE_WINDOWS_SIGN value '$rawSignFlag'; expected unset, empty, 0, or 1."
+}
+
+$tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
 $pfxPath = $null
 $importedThumbprint = $null
 $signConfigPath = $null
@@ -48,7 +76,7 @@ try {
         }
 
         if ($env:WINDOWS_CERTIFICATE -and $env:WINDOWS_CERTIFICATE_PASSWORD) {
-            $pfxPath = Join-Path $env:RUNNER_TEMP 'pamu-codesign.pfx'
+            $pfxPath = Join-Path $tempRoot 'pamu-codesign.pfx'
             [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
             $cert = Import-ReleaseSigningCertificate -PfxFilePath $pfxPath
             $importedThumbprint = $cert.Thumbprint
@@ -56,19 +84,23 @@ try {
         } elseif ($env:WINDOWS_CERT_THUMBPRINT) {
             $windowsConfig.certificateThumbprint = $env:WINDOWS_CERT_THUMBPRINT.Trim()
         } else {
+            $endpoint = Get-SafeTrustedSigningParam -Name 'AZURE_TRUSTED_SIGNING_ENDPOINT' -Value $env:AZURE_TRUSTED_SIGNING_ENDPOINT
+            $accountName = Get-SafeTrustedSigningParam -Name 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME' -Value $env:AZURE_TRUSTED_SIGNING_ACCOUNT_NAME
+            $profileName = Get-SafeTrustedSigningParam -Name 'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME' -Value $env:AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME
+
             $signingCliVersion = '0.12.0'
             $signingCliSha256 = 'dd6fa95a0367cbd32ea520037c3df72d1ed8f523a5b07883b0c2a4034e918a53'
-            $signingCliPath = Join-Path $env:RUNNER_TEMP 'artifact-signing-cli.exe'
+            $signingCliPath = Join-Path $tempRoot 'artifact-signing-cli.exe'
             $signingCliUrl = "https://github.com/Levminer/artifact-signing-cli/releases/download/${signingCliVersion}/artifact-signing-cli.exe"
             Invoke-WebRequest -Uri $signingCliUrl -OutFile $signingCliPath -UseBasicParsing
             $actualSha256 = (Get-FileHash -LiteralPath $signingCliPath -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($actualSha256 -ne $signingCliSha256) {
                 throw "artifact-signing-cli SHA-256 mismatch: expected $signingCliSha256, got $actualSha256"
             }
-            $windowsConfig.signCommand = "`"$signingCliPath`" -e `"$($env:AZURE_TRUSTED_SIGNING_ENDPOINT)`" -a `"$($env:AZURE_TRUSTED_SIGNING_ACCOUNT_NAME)`" -c `"$($env:AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME)`" %1"
+            $windowsConfig.signCommand = "`"$signingCliPath`" -e `"$endpoint`" -a `"$accountName`" -c `"$profileName`" %1"
         }
 
-        $signConfigPath = Join-Path $env:RUNNER_TEMP 'tauri-windows-sign.json'
+        $signConfigPath = Join-Path $tempRoot 'tauri-windows-sign.json'
         $signConfigJson = @{ bundle = @{ windows = $windowsConfig } } | ConvertTo-Json -Depth 5
         [IO.File]::WriteAllText($signConfigPath, "$signConfigJson`n", [Text.UTF8Encoding]::new($false))
         $tauriArgs += @('--config', $signConfigPath)
@@ -116,6 +148,9 @@ try {
     }
 
     $stageDir = 'release-bundle/windows-x86_64'
+    if (Test-Path -LiteralPath $stageDir) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force
+    }
     New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
     Copy-Item -LiteralPath $setupFile.FullName -Destination (Join-Path $stageDir $setupFile.Name)
     Copy-Item -LiteralPath $sigFile -Destination (Join-Path $stageDir "$($setupFile.Name).sig")
