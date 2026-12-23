@@ -303,7 +303,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.rust_platform == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
