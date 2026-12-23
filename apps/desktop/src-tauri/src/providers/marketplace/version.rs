@@ -130,8 +130,14 @@ pub async fn probe_local_cli_version(
         return classify_version_stdout(&cached);
     }
 
+    let launch_target =
+        process::cmd_shim_entry(executable).unwrap_or_else(|| executable.to_path_buf());
+    let command = match process::cli_command(&launch_target) {
+        Ok(cmd) => cmd,
+        Err(err) => return LocalVersionProbe::InstalledButBroken(err),
+    };
     let combined = match process::read_version_combined_within(
-        process::command(executable),
+        command,
         "CLI",
         Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS),
     )

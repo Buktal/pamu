@@ -640,7 +640,7 @@ mod sessions {
         let mut oversized_cmd = pamu_platform::process::command(&node);
         oversized_cmd.args([
             "-e",
-            "const chunk = 'x'.repeat(65536); for (let i = 0; i < 120; i++) { if (!process.stdout.write(chunk)) break; } setTimeout(() => {}, 15000);",
+            "const chunk = 'x'.repeat(65536); let i = 0; process.stdout.on('error', () => {}); function pump() { while (i < 120) { i++; if (!process.stdout.write(chunk)) { process.stdout.once('drain', pump); return; } } setTimeout(() => {}, 15000); } pump();",
         ]);
         let started = Instant::now();
         let err = crate::sessions::run_bridge_json_command_with_timeout(

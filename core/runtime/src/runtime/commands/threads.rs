@@ -41,6 +41,7 @@ struct SnapshotMemoryOverlay {
     live_plan: Option<pamu_provider_api::ExecutionPlan>,
     capabilities: Option<pamu_provider_api::ProviderCapabilities>,
     notices: Vec<pamu_provider_api::ProviderNotice>,
+    native_session: Option<String>,
     events: Option<broadcast::Receiver<crate::model::ThreadEvent>>,
 }
 
@@ -74,6 +75,10 @@ fn capture_snapshot_memory_overlay(
         .map(|entry| entry.turn)
         .collect();
     let mem_seq = Some(state.current_seq(thread_id));
+    let native_session = state
+        .thread_meta
+        .peek(&thread_id)
+        .and_then(|meta| meta.native_session.clone());
     let events = register_subscription.then(|| {
         state
             .subscriptions
@@ -89,6 +94,7 @@ fn capture_snapshot_memory_overlay(
         live_plan,
         capabilities,
         notices,
+        native_session,
         events,
     })
 }
@@ -122,6 +128,12 @@ fn merge_snapshot_overlay(snapshot: &mut ThreadSnapshot, overlay: &SnapshotMemor
     });
     if overlay.capabilities.is_some() {
         snapshot.capabilities = overlay.capabilities;
+    }
+    if snapshot.thread.native_session.is_none()
+        && (overlay.live_turn.is_some() || !overlay.committing_turns.is_empty())
+        && let Some(native_session) = overlay.native_session.as_ref()
+    {
+        snapshot.thread.native_session = Some(native_session.clone());
     }
     snapshot.notices = overlay.notices.clone();
 }
@@ -348,6 +360,7 @@ impl AgentRuntime {
             let state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
         }
+        self.flush_committing_turns(thread_id).await?;
         self.inner.ensure_thread_seq(thread_id).await?;
         let mut overlay = {
             let mut state = self.inner.state.lock().await;
@@ -381,6 +394,22 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
+    /// Drains the FIFO SQLite writer lane when `thread_id` has a terminal turn still committing
+    /// so WAL readers never observe a stale pre-finish turn or item row.
+    async fn flush_committing_turns(&self, thread_id: Uuid) -> Result<(), RuntimeError> {
+        let has_committing = self
+            .inner
+            .state
+            .lock()
+            .await
+            .committing_turns
+            .contains_key(&thread_id);
+        if has_committing {
+            self.inner.store.write(|_| Ok(())).await?;
+        }
+        Ok(())
+    }
+
     /// Loads one bounded historical turn page strictly older or newer than `cursor`.
     pub async fn get_thread_history_page(
         &self,
@@ -392,6 +421,7 @@ impl AgentRuntime {
             let state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
         }
+        self.flush_committing_turns(thread_id).await?;
         self.inner.ensure_thread_seq(thread_id).await?;
         let (seq, live_turn) = {
             let mut state = self.inner.state.lock().await;
@@ -429,6 +459,7 @@ impl AgentRuntime {
             let state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
         }
+        self.flush_committing_turns(thread_id).await?;
         self.inner.ensure_thread_seq(thread_id).await?;
         let (seq, live_turn) = {
             let mut state = self.inner.state.lock().await;
@@ -482,6 +513,7 @@ impl AgentRuntime {
                 return Ok(detail);
             }
         }
+        self.flush_committing_turns(thread_id).await?;
         let item_id = item_id.to_string();
         self.inner
             .store
@@ -498,6 +530,7 @@ impl AgentRuntime {
         thread_id: Uuid,
         format: ThreadExportFormat,
     ) -> Result<ExportedThreadContent, RuntimeError> {
+        self.flush_committing_turns(thread_id).await?;
         let live_overlay = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;

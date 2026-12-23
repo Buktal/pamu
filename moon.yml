@@ -481,7 +481,6 @@ tasks:
     inputs: []
     options:
       cache: false
-      runInCI: "skip"
       runFromWorkspaceRoot: true
       inferInputs: false
 

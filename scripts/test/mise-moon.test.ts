@@ -130,13 +130,22 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "packages/claude-bridge/moon.yml",
     ]) {
       const parsed = Bun.YAML.parse(readRepoUtf8(...moonFile.split("/"))) as {
-        tasks?: Record<string, { script?: unknown }>;
+        tasks?: Record<
+          string,
+          { script?: unknown; options?: { runInCI?: unknown } }
+        >;
       };
       for (const [taskName, task] of Object.entries(parsed.tasks ?? {})) {
         expect(
           task.script,
           `${moonFile} task "${taskName}" must use atomic single-command tasks instead of script:`,
         ).toBeUndefined();
+      }
+      if (moonFile === "moon.yml") {
+        const stubsRunInCI =
+          parsed.tasks?.["tauri-resource-stubs"]?.options?.runInCI;
+        expect(stubsRunInCI).not.toBe("skip");
+        expect(stubsRunInCI).not.toBe(false);
       }
     }
 
@@ -246,6 +255,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     expect(docsAffected.tasks).toContain("workspace:docs-test");
     expect(docsAffected.tasks).toContain("workspace:docs-links");
     expect(docsAffected.tasks).not.toContain("workspace:rust-test");
+    expect(docsAffected.tasks).not.toContain("workspace:tauri-resource-stubs");
     expect(designMdAffected.tasks).not.toContain("workspace:ast-grep-scan");
     expect(piExtAffected.tasks).toContain("workspace:ast-grep-scan");
     const docsPlan = planCiJobs(docsAffected.descriptors, allTasks, [

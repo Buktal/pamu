@@ -273,6 +273,13 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
         step.uses?.startsWith("Swatinem/rust-cache@"),
       )?.with?.["cache-bin"],
     ).toBe(false);
+    const packageAction = readRepoUtf8(
+      ".github",
+      "actions",
+      "package-desktop-app",
+      "action.yml",
+    );
+    expect(packageAction).toContain('cygpath -w "$xtask_bin"');
     const smokeMatrix =
       pkgJobs["smoke-ubuntu"]?.strategy?.matrix?.include ?? [];
     expect(smokeMatrix.map((entry) => entry.ubuntu)).toEqual([

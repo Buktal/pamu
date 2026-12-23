@@ -522,9 +522,14 @@ process.stderr.write("y".repeat(96 * 1024));
         r#"
 const fs = require("node:fs");
 const {{ spawn }} = require("node:child_process");
+function writeAtomic(target, value) {{
+  const tmp = target + ".tmp";
+  fs.writeFileSync(tmp, String(value));
+  fs.renameSync(tmp, target);
+}}
 const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 15000);"], {{ stdio: "ignore" }});
-fs.writeFileSync({child_pid_json}, String(process.pid));
-fs.writeFileSync({grand_pid_json}, String(grand.pid));
+writeAtomic({child_pid_json}, process.pid);
+writeAtomic({grand_pid_json}, grand.pid);
 setTimeout(() => process.exit(0), 15000);
 "#
     );

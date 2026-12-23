@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use pamu_platform::{paths, process};
+use pamu_platform::process;
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use serde::Deserialize;
 use tokio::{
@@ -206,7 +206,7 @@ fn fallback_gh_paths() -> Vec<PathBuf> {
             PathBuf::from(r"C:\Program Files\GitHub CLI\gh.exe"),
             PathBuf::from(r"C:\Program Files (x86)\GitHub CLI\gh.exe"),
         ];
-        if let Some(local_app_data) = paths::local_app_data_dir() {
+        if let Some(local_app_data) = pamu_platform::paths::local_app_data_dir() {
             paths.push(local_app_data.join(r"Programs\GitHub CLI\gh.exe"));
         }
         paths

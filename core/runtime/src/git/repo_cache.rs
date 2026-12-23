@@ -11,7 +11,7 @@ use std::{
 use lru::LruCache;
 
 use pamu_platform::{
-    paths::{is_within_canonical_root, local_app_data_dir},
+    paths::is_within_canonical_root,
     process::{find_executable_in_path, strip_outer_quotes},
 };
 
@@ -56,7 +56,7 @@ fn fallback_git_paths() -> Vec<PathBuf> {
             PathBuf::from(r"C:\Program Files\Git\bin\git.exe"),
             PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
         ];
-        if let Some(local_app_data) = local_app_data_dir() {
+        if let Some(local_app_data) = pamu_platform::paths::local_app_data_dir() {
             paths.push(local_app_data.join(r"Programs\Git\cmd\git.exe"));
         }
         paths
