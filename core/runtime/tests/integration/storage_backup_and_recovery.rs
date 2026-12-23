@@ -187,27 +187,12 @@ async fn snapshot_export_rejects_shutdown_and_released_handles() {
 
 /// Rejects directory aliases into owned data before a snapshot can replace settings.
 #[tokio::test]
-#[allow(clippy::disallowed_methods)]
 async fn snapshot_export_rejects_directory_aliases_into_owned_data() {
     let root = tempdir().unwrap();
     let data_dir = root.path().join("data with spaces");
     let alias = root.path().join("alias");
     fs::create_dir_all(&data_dir).unwrap();
-    #[cfg(windows)]
-    {
-        let result = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(&alias)
-            .arg(&data_dir)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "junction creation failed: {result:?}"
-        );
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&data_dir, &alias).unwrap();
+    crate::common::create_dir_link(&alias, &data_dir).expect("create directory alias");
     let runtime = pamu_agent_runtime::RuntimeBuilder::new(data_dir.join("agent.sqlite3"), [])
         .build()
         .unwrap();

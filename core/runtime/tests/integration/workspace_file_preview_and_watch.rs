@@ -550,6 +550,6 @@ fn create_dir_link(target: &Path, link: &Path) -> bool {
         if std::os::windows::fs::symlink_dir(target, link).is_ok() {
             return true;
         }
-        junction::create(target, link).is_ok()
+        pamu_platform::process::create_windows_junction(link, target).is_ok()
     }
 }

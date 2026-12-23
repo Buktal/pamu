@@ -23,7 +23,6 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicUsize, Ordering},
@@ -362,24 +361,7 @@ fn list_hidden_refs(repo: &Path, prefix: &str) -> Vec<String> {
 
 /// Creates a directory symlink (Unix) or NTFS directory junction (Windows) at `link` pointing to `target`.
 fn create_dir_link_or_junction(link: &Path, target: &Path) {
-    #[cfg(windows)]
-    {
-        let status = Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                link.to_str().unwrap(),
-                target.to_str().unwrap(),
-            ])
-            .status()
-            .expect("spawn cmd mklink /J");
-        assert!(status.success(), "mklink /J failed");
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).expect("create symlink");
-    }
+    common::create_dir_link(link, target).expect("create directory link");
 }
 
 /// Verifies the core three-way coexistence scenario: existing staged + unstaged user edits,

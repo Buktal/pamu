@@ -269,7 +269,8 @@ fn remove_entry_no_follow_preserves_junction_or_symlink_target_contents() {
 
     #[cfg(windows)]
     {
-        junction::create(&target_dir, &link_path).expect("create NTFS junction");
+        pamu_platform::process::create_windows_junction(&link_path, &target_dir)
+            .expect("create NTFS junction");
     }
     #[cfg(unix)]
     {
@@ -328,7 +329,8 @@ fn worktreeinclude_skips_git_metadata_and_symlink_or_junction_targets() {
     let dst_link = dst.join("linked_dir");
     #[cfg(windows)]
     {
-        junction::create(&ext, &dst_link).expect("create destination junction");
+        pamu_platform::process::create_windows_junction(&dst_link, &ext)
+            .expect("create destination junction");
     }
     #[cfg(unix)]
     {

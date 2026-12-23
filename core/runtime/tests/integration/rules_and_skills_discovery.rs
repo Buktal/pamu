@@ -8,7 +8,6 @@
 use std::{
     fs,
     path::Path,
-    process::Command,
     sync::{Arc, Mutex},
 };
 
@@ -33,28 +32,7 @@ use uuid::Uuid;
 
 /// Creates a directory symlink (Unix) or NTFS directory junction (Windows) from `link` to `target`.
 fn create_dir_link(link: &Path, target: &Path) {
-    #[cfg(windows)]
-    {
-        let output = Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                &link.to_string_lossy(),
-                &target.to_string_lossy(),
-            ])
-            .output()
-            .expect("mklink /J");
-        assert!(
-            output.status.success(),
-            "mklink failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).expect("unix symlink");
-    }
+    crate::common::create_dir_link(link, target).expect("create directory link");
 }
 
 /// Recording fake provider adapter verifying Pamu NEVER concatenates project rules into turn prompts.

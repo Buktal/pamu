@@ -266,8 +266,10 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
     if !link_created {
         #[cfg(windows)]
         {
-            let status = junction::create(&outside_dir, &escape_dir_link);
-            let cycle_status = junction::create(&workspace, &cycle_link);
+            let status =
+                pamu_platform::process::create_windows_junction(&escape_dir_link, &outside_dir);
+            let cycle_status =
+                pamu_platform::process::create_windows_junction(&cycle_link, &workspace);
             if status.is_ok() && cycle_status.is_ok() {
                 let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
                 let found = search_cache::search_workspace_files_unlocked(
@@ -307,7 +309,9 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
                     Some(WorkspaceReferenceIssue::OutOfWorkspace)
                 );
             } else {
-                panic!("expected Windows mklink /J to succeed for boundary/cycle test");
+                panic!(
+                    "expected Windows directory junction creation to succeed for boundary/cycle test"
+                );
             }
         }
         return;

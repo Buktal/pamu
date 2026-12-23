@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, env, fs};
 use pamu_agent_runtime::host_contracts::{
     AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryPackageDist,
     BuiltinProvider, CliGuidanceAction, CliGuidanceChannelKind, CliGuidanceTemplateKind,
-    MarketplaceVersionState,
+    MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS, MarketplaceVersionState,
 };
 use pamu_provider_api::AcpDistributionKind;
 use tempfile::tempdir;
@@ -489,15 +489,13 @@ fn write_node_wrapper_cli(
 /// Verifies `probe_local_cli_version` bounds >64 KiB output and reaps hanging child+grandchild trees.
 #[tokio::test]
 async fn probe_local_cli_version_reaps_timed_out_tree_and_bounds_output() {
-    if pamu_platform::process::resolve_executable(
+    let Ok(node_path) = pamu_platform::process::resolve_executable(
         "node",
         None,
         pamu_platform::process::native_entry,
-    )
-    .is_err()
-    {
+    ) else {
         return;
-    }
+    };
     let dir = tempdir().unwrap();
 
     // 1. Bounded >64 KiB stdout + >64 KiB stderr must still parse the early semver cleanly.
@@ -510,8 +508,26 @@ process.stdout.write("x".repeat(96 * 1024));
 process.stderr.write("y".repeat(96 * 1024));
 "#,
     );
+    #[cfg(windows)]
+    {
+        let unwrapped = pamu_platform::process::cmd_shim_entry(&loud_cli);
+        assert_eq!(
+            unwrapped.as_deref().and_then(|p| p.extension()),
+            Some(std::ffi::OsStr::new("cjs")),
+            "expected cmd_shim_entry to unwrap {} to loud-version.cjs, got {unwrapped:?}",
+            loud_cli.display()
+        );
+    }
+    let loud_started = std::time::Instant::now();
     let loud_res = probe_local_cli_version(&loud_cli, None, None).await;
-    assert_eq!(loud_res, LocalVersionProbe::FoundSemver("2.4.6".into()));
+    assert_eq!(
+        loud_res,
+        LocalVersionProbe::FoundSemver("2.4.6".into()),
+        "loud probe failed after {:?} (node={}, cli={})",
+        loud_started.elapsed(),
+        node_path.display(),
+        loud_cli.display()
+    );
 
     // 2. Hanging probe must register in global process table while live and kill child+grandchild on timeout.
     let child_pid_path = dir.path().join("child.pid");
@@ -537,20 +553,34 @@ setTimeout(() => process.exit(0), 15000);
     let probe_task =
         tokio::spawn(async move { probe_local_cli_version(&hang_cli, None, None).await });
 
-    let wait_pids = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let wait_pids = tokio::time::Instant::now()
+        + std::time::Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS);
     while (!child_pid_path.exists() || !grand_pid_path.exists())
         && !probe_task.is_finished()
         && tokio::time::Instant::now() < wait_pids
     {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    let child_exists = child_pid_path.exists();
+    let grand_exists = grand_pid_path.exists();
+    let finished = probe_task.is_finished();
     let child_pid: u32 = fs::read_to_string(&child_pid_path)
-        .unwrap()
+        .unwrap_or_else(|e| {
+            panic!(
+                "missing child.pid (child_exists={child_exists}, grand_exists={grand_exists}, finished={finished}, node={}): {e}",
+                node_path.display()
+            )
+        })
         .trim()
         .parse()
         .unwrap();
     let grand_pid: u32 = fs::read_to_string(&grand_pid_path)
-        .unwrap()
+        .unwrap_or_else(|e| {
+            panic!(
+                "missing grand.pid (child_exists={child_exists}, grand_exists={grand_exists}, finished={finished}, node={}): {e}",
+                node_path.display()
+            )
+        })
         .trim()
         .parse()
         .unwrap();

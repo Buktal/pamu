@@ -427,17 +427,25 @@ pub async fn read_version(command: Command, name: &str) -> Result<String, Proces
     read_version_within(command, name, Duration::from_secs(6)).await
 }
 
-/// Reads up to `limit` bytes from `reader`, draining any remainder into `sink` to avoid EPIPE.
+/// Reads up to `limit` bytes from `reader`, draining any remainder to EOF to avoid EPIPE or pipe stalls.
 async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
-    mut reader: R,
+    reader: &mut R,
     limit: u64,
 ) -> std::io::Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    {
-        let mut capped = (&mut reader).take(limit);
-        capped.read_to_end(&mut buf).await?;
+    const CHUNK_SIZE: usize = 8 * 1024;
+    let cap = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut buf = Vec::with_capacity(cap.min(CHUNK_SIZE));
+    let mut chunk = [0u8; CHUNK_SIZE];
+    loop {
+        let n = reader.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        if buf.len() < cap {
+            let take = (cap - buf.len()).min(n);
+            buf.extend_from_slice(&chunk[..take]);
+        }
     }
-    let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await?;
     Ok(buf)
 }
 
@@ -464,26 +472,22 @@ async fn read_bounded_output_labeled(
         ManagedSpawnError::CapReached(msg) => ProcessProbeError::other(msg),
     })?;
 
-    let stdout_pipe = child
+    let mut stdout_pipe = child
         .take_stdout()
         .ok_or_else(|| ProcessProbeError::other(format!("{name} 缺少 stdout")))?;
     let mut stderr_pipe = child
         .take_stderr()
         .ok_or_else(|| ProcessProbeError::other(format!("{name} 缺少 stderr")))?;
+    let stderr_limit = if capture_stderr { max_bytes } else { 0 };
 
     let wait_outcome = timeout(deadline, async {
-        let read_stdout = read_bounded_stream(stdout_pipe, max_bytes);
-        let read_stderr = async {
-            if capture_stderr {
-                read_bounded_stream(&mut stderr_pipe, max_bytes).await
-            } else {
-                let _ = tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await?;
-                Ok(Vec::new())
-            }
-        };
+        let read_stdout = read_bounded_stream(&mut stdout_pipe, max_bytes);
+        let read_stderr = read_bounded_stream(&mut stderr_pipe, stderr_limit);
         tokio::try_join!(read_stdout, read_stderr, child.wait())
     })
     .await;
+    drop(stdout_pipe);
+    drop(stderr_pipe);
 
     match wait_outcome {
         Ok(Ok(parts)) => Ok(parts),

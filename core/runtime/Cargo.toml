@@ -58,6 +58,3 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-junction = { workspace = true }

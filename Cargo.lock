@@ -3761,7 +3761,6 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "futures-util",
- "junction",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
@@ -3782,7 +3781,6 @@ name = "pamu-adapter-pi"
 version = "0.1.0"
 dependencies = [
  "dunce",
- "junction",
  "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
@@ -3845,7 +3843,6 @@ dependencies = [
  "ignore",
  "infer",
  "jiff 1.0.3",
- "junction",
  "log",
  "lru",
  "mime_guess",

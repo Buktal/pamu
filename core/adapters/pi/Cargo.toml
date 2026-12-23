@@ -26,6 +26,3 @@ uuid = { workspace = true, features = ["serde"] }
 [dev-dependencies]
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
-
-[target.'cfg(windows)'.dev-dependencies]
-junction = { workspace = true }

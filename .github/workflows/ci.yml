@@ -318,6 +318,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
+          mise-tools: "node"
           rust: "true"
           rust-components: "clippy"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -335,6 +336,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${RUNNER_OS:-}" == "Windows" && -n "${RUNNER_TEMP:-}" ]]; then
+            win_temp="$(cygpath -w "$RUNNER_TEMP")"
+            export TEMP="$win_temp"
+            export TMP="$win_temp"
+          fi
           cargo test --locked --lib -p pamu-platform -p pamu-provider-api -p pamu-adapter-support -p pamu-adapter-acp -p pamu-adapter-antigravity -p pamu-adapter-opencode -p pamu-adapter-pi -p pamu -- --skip export_contracts
           cargo test --locked --lib -p pamu-agent-runtime -- terminal:: workspace:: workspace_files:: worktrees:: checkpoints:: git:: pull_requests:: storage:: support::
 

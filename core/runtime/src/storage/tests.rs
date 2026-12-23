@@ -72,7 +72,8 @@ fn export_snapshot_rejects_nonexistent_dotdot_symlink_into_data_dir() {
     #[cfg(windows)]
     {
         if std::os::windows::fs::symlink_dir(&data_dir, &link).is_err() {
-            junction::create(&data_dir, &link).expect("create junction for snapshot target test");
+            pamu_platform::process::create_windows_junction(&link, &data_dir)
+                .expect("create junction for snapshot target test");
         }
     }
     #[cfg(unix)]
@@ -3207,7 +3208,8 @@ fn worktree_lookup_matches_symlink_or_junction_alias_via_canonicalize() {
     #[cfg(windows)]
     {
         if std::os::windows::fs::symlink_dir(&real_wt, &alias_wt).is_err() {
-            junction::create(&real_wt, &alias_wt).expect("create junction for worktree alias test");
+            pamu_platform::process::create_windows_junction(&alias_wt, &real_wt)
+                .expect("create junction for worktree alias test");
         }
     }
     #[cfg(unix)]

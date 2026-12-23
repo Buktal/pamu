@@ -438,7 +438,8 @@ fn pi_extension_blocks_symlink_dotdot_escape_for_relative_and_absolute_paths() {
     #[cfg(windows)]
     {
         if std::os::windows::fs::symlink_dir(&outside_dir, &link).is_err() {
-            junction::create(&outside_dir, &link).expect("create junction for Pi extension test");
+            pamu_platform::process::create_windows_junction(&link, &outside_dir)
+                .expect("create junction for Pi extension test");
         }
     }
     #[cfg(unix)]

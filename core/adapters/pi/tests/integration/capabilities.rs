@@ -855,11 +855,9 @@ fn create_escape_link(workspace: &Path, outside_dir: &Path) -> Option<PathBuf> {
         if std::os::windows::fs::symlink_dir(outside_dir, &link).is_ok() {
             return Some(link);
         }
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", link.to_str()?, outside_dir.to_str()?])
-            .status()
-            .ok()?;
-        status.success().then_some(link)
+        pamu_platform::process::create_windows_junction(&link, outside_dir)
+            .ok()
+            .map(|()| link)
     }
 }
 

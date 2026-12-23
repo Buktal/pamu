@@ -11,7 +11,6 @@ use std::{
     collections::HashMap,
     fs,
     path::Path,
-    process::Command,
     sync::{
         Arc, Mutex as StdMutex,
         atomic::{AtomicUsize, Ordering},
@@ -1239,24 +1238,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
     let sentinel = external_target.join("precious.txt");
     fs::write(&sentinel, "do not delete").unwrap();
     let junction = wt_path.join("node_modules");
-    #[cfg(windows)]
-    {
-        let status = Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                &junction.to_string_lossy(),
-                &external_target.to_string_lossy(),
-            ])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&external_target, &junction).unwrap();
-    }
+    common::create_dir_link(&junction, &external_target).unwrap();
 
     let removed = services
         .worktrees

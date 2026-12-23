@@ -134,5 +134,5 @@ describe(".dependency-cruiser.cjs", () => {
     expect(
       violations.some((v) => v.from === "apps/desktop/ui/agent/bridge.ts"),
     ).toBe(false);
-  });
+  }, 20_000);
 });

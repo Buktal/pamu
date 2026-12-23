@@ -1591,7 +1591,8 @@ mod service_tests {
         let link_path = repo_dir.path().join("ext_link");
         #[cfg(windows)]
         {
-            junction::create(external_dir.path(), &link_path).expect("create NTFS junction");
+            pamu_platform::process::create_windows_junction(&link_path, external_dir.path())
+                .expect("create NTFS junction");
         }
         #[cfg(unix)]
         {

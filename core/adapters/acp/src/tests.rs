@@ -237,19 +237,7 @@ mod policy {
             // create a directory junction to an external directory and then delete the target so it dangles.
             let outside_dir = outside_missing.parent()?.join("dangling-target-dir");
             fs::create_dir_all(&outside_dir).ok()?;
-            let status = std::process::Command::new("cmd")
-                .args([
-                    "/C",
-                    "mklink",
-                    "/J",
-                    link_path.to_str()?,
-                    outside_dir.to_str()?,
-                ])
-                .status()
-                .ok()?;
-            if !status.success() {
-                return None;
-            }
+            pamu_platform::process::create_windows_junction(&link_path, &outside_dir).ok()?;
             fs::remove_dir(&outside_dir).ok()?;
             Some(link_path)
         }

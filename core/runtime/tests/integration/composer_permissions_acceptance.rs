@@ -1029,23 +1029,7 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
 
 /// Creates a directory junction (Windows) or symlink (Unix) pointing to `target`, returning whether creation succeeded.
 fn create_dir_link(link_path: &Path, target: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        std::process::Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                &link_path.to_string_lossy(),
-                &target.to_string_lossy(),
-            ])
-            .output()
-            .is_ok_and(|out| out.status.success())
-    }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link_path).is_ok()
-    }
+    crate::common::create_dir_link(link_path, target).is_ok()
 }
 
 /// Makes `path` temporarily unreadable to `fs::File::open` (exclusive share_mode=0 lock on Windows; mode 000 on Unix).

@@ -106,20 +106,11 @@ mod data_reset_tests {
     }
 
     // Creates an actual OS directory link for the no-follow ownership acceptance case.
-    #[allow(clippy::disallowed_methods)]
     fn create_directory_link(target: &std::path::Path, link: &std::path::Path) {
         #[cfg(windows)]
         {
-            let result = std::process::Command::new("cmd")
-                .args(["/C", "mklink", "/J"])
-                .arg(link)
-                .arg(target)
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "junction creation failed: {result:?}"
-            );
+            pamu_platform::process::create_windows_junction(link, target)
+                .expect("junction creation failed");
         }
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link).unwrap();

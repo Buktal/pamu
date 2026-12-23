@@ -17,7 +17,7 @@
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git_raw as run_git};
 
-use std::{collections::HashMap, fs, path::Path, process::Command, sync::Arc, time::Duration};
+use std::{collections::HashMap, fs, path::Path, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
     ExecutionRoot, GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBinaryPolicy,
@@ -63,19 +63,8 @@ fn create_dir_link(target: &Path, link: &Path) -> bool {
     }
     #[cfg(windows)]
     {
-        if std::os::windows::fs::symlink_dir(target, link).is_ok() {
-            return true;
-        }
-        Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                link.to_str().unwrap(),
-                target.to_str().unwrap(),
-            ])
-            .status()
-            .is_ok_and(|s| s.success())
+        std::os::windows::fs::symlink_dir(target, link).is_ok()
+            || pamu_platform::process::create_windows_junction(link, target).is_ok()
     }
 }
 

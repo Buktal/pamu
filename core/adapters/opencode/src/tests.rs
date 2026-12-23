@@ -304,7 +304,7 @@ fn create_dangling_escape_link(
         }
         let outside_dir = outside_missing.parent()?.join("dangling-target-dir");
         std::fs::create_dir_all(&outside_dir).ok()?;
-        junction::create(&outside_dir, &link_path).ok()?;
+        pamu_platform::process::create_windows_junction(&link_path, &outside_dir).ok()?;
         std::fs::remove_dir(&outside_dir).ok()?;
         Some(link_path)
     }

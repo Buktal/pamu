@@ -324,10 +324,17 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
         )?.with?.["cache-bin"],
       ).toBe(false);
     }
+    const platformToolchainStep = ciJobs["rust-platform-checks"]?.steps?.find(
+      (step) => step.uses === "./.github/actions/setup-toolchain",
+    );
+    expect(String(platformToolchainStep?.with?.["mise-tools"] ?? "")).toContain(
+      "node",
+    );
     const platformTestsStep = ciJobs["rust-platform-checks"]?.steps?.find(
       (step) => step.run?.includes("cargo test --locked --lib"),
     );
     expect(platformTestsStep?.if).toBeUndefined();
+    expect(platformTestsStep?.run).toContain("RUNNER_TEMP");
     for (const crateOrMod of [
       "pamu-platform",
       "pamu-provider-api",

@@ -497,3 +497,16 @@ impl ExternalMcpResolver for MutableExternalMcpResolver {
             .collect_active_secret_values()
     }
 }
+
+/// Creates a directory symlink (Unix) or Windows NTFS junction at `link` pointing to `target`.
+pub fn create_dir_link(link: &Path, target: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        pamu_platform::process::create_windows_junction(link, target)
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+            .map_err(|err| format!("Failed to create directory symlink: {err}"))
+    }
+}
