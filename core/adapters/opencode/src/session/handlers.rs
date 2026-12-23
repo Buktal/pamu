@@ -4,14 +4,13 @@
 use serde_json::Value;
 use uuid::Uuid;
 
-use pamu_adapter_support::turn::{ToolCallCompletion, ToolCallStart, append_bounded_utf8};
+use pamu_adapter_support::turn::{
+    MAX_COMPACTION_SUMMARY_BYTES, ToolCallCompletion, ToolCallStart, append_bounded_utf8,
+};
 use pamu_provider_api::{CompactionTrigger, Interaction, InteractionRequest, ProviderEvent};
 
 use super::{Session, dispatch::parse_opencode_context_usage};
 use crate::interaction::PendingRequest;
-
-/// Hard UTF-8 byte ceiling retained for an active turn's compaction summary buffer (64 KiB).
-pub(crate) const MAX_COMPACTION_SUMMARY_BYTES: usize = 64 * 1024;
 
 impl Session {
     /// Registers a pending interaction on the active turn and emits `InteractionOpened` once per native ID.

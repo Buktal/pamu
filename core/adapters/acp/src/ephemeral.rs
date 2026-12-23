@@ -54,22 +54,24 @@ impl<'a> AcpEphemeralClient<'a> {
         }
     }
 
-    /// Executes one bounded ACP v1 connection callback, reaps the child process tree, and formats
-    /// any protocol or timeout error with redacted stderr.
-    pub async fn run<T, F>(
+    /// Shared subprocess execution helper for ephemeral ACP operations: spawns, enforces `self.budget`,
+    /// reaps the child process tree cleanly, and returns the raw timeout/protocol outcome alongside stderr.
+    async fn execute_raw<R, F>(
         &self,
-        protocol_error_prefix: &str,
-        timeout_message: &str,
         operation: F,
-    ) -> Result<T, AcpEphemeralError>
+    ) -> Result<
+        (
+            Result<Result<R, agent_client_protocol::Error>, tokio::time::error::Elapsed>,
+            pamu_adapter_support::stdio::StderrCapture,
+        ),
+        String,
+    >
     where
-        F: AsyncFnOnce(v1::ConnectionTo<Agent>) -> Result<T, agent_client_protocol::Error>,
+        F: AsyncFnOnce(v1::ConnectionTo<Agent>) -> Result<R, agent_client_protocol::Error>,
     {
         let _temp_guard = self.resolved.temp_guard.clone();
-        let command =
-            build_spawn_command(self.resolved, self.cwd).map_err(AcpEphemeralError::Spawn)?;
-        let (mut child, stdin, stdout, stderr) =
-            spawn_piped(command).map_err(AcpEphemeralError::Spawn)?;
+        let command = build_spawn_command(self.resolved, self.cwd)?;
+        let (mut child, stdin, stdout, stderr) = spawn_piped(command)?;
         let peer = transport::bridge(stdin, stdout);
 
         let outcome = timeout(
@@ -81,6 +83,24 @@ impl<'a> AcpEphemeralClient<'a> {
         if timeout(CHILD_REAP_GRACE, child.wait()).await.is_err() {
             let _ = child.kill_tree().await;
         }
+        Ok((outcome, stderr))
+    }
+
+    /// Executes one bounded ACP v1 connection callback, reaps the child process tree, and formats
+    /// any protocol or timeout error with redacted stderr.
+    pub async fn run<T, F>(
+        &self,
+        protocol_error_prefix: &str,
+        timeout_message: &str,
+        operation: F,
+    ) -> Result<T, AcpEphemeralError>
+    where
+        F: AsyncFnOnce(v1::ConnectionTo<Agent>) -> Result<T, agent_client_protocol::Error>,
+    {
+        let (outcome, stderr) = self
+            .execute_raw(operation)
+            .await
+            .map_err(AcpEphemeralError::Spawn)?;
 
         match outcome {
             Ok(Ok(value)) => Ok(value),
@@ -113,22 +133,10 @@ impl<'a> AcpEphemeralClient<'a> {
         )
             -> Result<Result<T, NativeSessionOpError>, agent_client_protocol::Error>,
     {
-        let _temp_guard = self.resolved.temp_guard.clone();
-        let command =
-            build_spawn_command(self.resolved, self.cwd).map_err(NativeSessionOpError::Io)?;
-        let (mut child, stdin, stdout, stderr) =
-            spawn_piped(command).map_err(NativeSessionOpError::Io)?;
-        let peer = transport::bridge(stdin, stdout);
-
-        let outcome = timeout(
-            self.budget,
-            Client.v1().name("Pamu").connect_with(peer, operation),
-        )
-        .await;
-
-        if timeout(CHILD_REAP_GRACE, child.wait()).await.is_err() {
-            let _ = child.kill_tree().await;
-        }
+        let (outcome, stderr) = self
+            .execute_raw(operation)
+            .await
+            .map_err(NativeSessionOpError::Io)?;
 
         let err = match outcome {
             Ok(Ok(Ok(value))) => return Ok(value),

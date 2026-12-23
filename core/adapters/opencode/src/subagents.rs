@@ -2,8 +2,9 @@
 //! across `/api/event` SSE frames and translates child execution, text, reasoning, and tool events
 //! into Pamu `SubagentLifecycle` and `SubagentItemDelta` events.
 
-use std::collections::HashMap;
+use std::num::NonZeroUsize;
 
+use lru::LruCache;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -23,10 +24,24 @@ const MAX_TRACKED_CHILD_TOOLS: usize = 256;
 const MAX_TRACKED_CHILD_TEXT_BLOCKS: usize = 256;
 
 /// OpenCode-specific extra bookkeeping stored inside each [`SubagentEntry`].
-#[derive(Default)]
 struct OpenCodeChildExtra {
-    tool_kinds: HashMap<String, ToolKind>,
-    text_blocks: HashMap<String, TextTrack>,
+    tool_kinds: LruCache<String, ToolKind>,
+    text_blocks: LruCache<String, TextTrack>,
+}
+
+impl Default for OpenCodeChildExtra {
+    /// Initializes bounded LRU caches so active in-flight child tools and blocks are never mass-wiped.
+    fn default() -> Self {
+        Self {
+            tool_kinds: LruCache::new(
+                NonZeroUsize::new(MAX_TRACKED_CHILD_TOOLS).expect("non-zero child tool cap"),
+            ),
+            text_blocks: LruCache::new(
+                NonZeroUsize::new(MAX_TRACKED_CHILD_TEXT_BLOCKS)
+                    .expect("non-zero child text block cap"),
+            ),
+        }
+    }
 }
 
 type TrackedChildSession = SubagentEntry<OpenCodeChildExtra>;
@@ -244,19 +259,17 @@ fn push_opencode_child_text_delta(
     let raw_text = data[field].as_str().filter(|s| !s.is_empty());
     let text_delta = match raw_text {
         Some(text) => {
-            if !entry.extra.text_blocks.contains_key(&item_id)
-                && entry.extra.text_blocks.len() >= MAX_TRACKED_CHILD_TEXT_BLOCKS
-            {
-                entry.extra.text_blocks.clear();
-            }
-            let track = entry.extra.text_blocks.entry(item_id.clone()).or_default();
+            let track = entry
+                .extra
+                .text_blocks
+                .get_or_insert_mut(item_id.clone(), TextTrack::default);
             let addition = track.reconcile(text, is_delta);
             (!addition.is_empty()).then(|| addition.to_string())
         }
         None => None,
     };
     if !is_delta {
-        entry.extra.text_blocks.remove(&item_id);
+        entry.extra.text_blocks.pop(&item_id);
     }
     if text_delta.is_some() || !is_delta {
         out.push(ProviderEvent::SubagentItemDelta {
@@ -292,13 +305,7 @@ fn push_opencode_child_tool_event(
             let Some(desc) = events::parse_tool_descriptor(data, None) else {
                 return;
             };
-            if entry.extra.tool_kinds.len() >= MAX_TRACKED_CHILD_TOOLS {
-                entry.extra.tool_kinds.clear();
-            }
-            entry
-                .extra
-                .tool_kinds
-                .insert(desc.call_id.clone(), desc.kind);
+            entry.extra.tool_kinds.put(desc.call_id.clone(), desc.kind);
             let step = compact_title(&desc.title);
             if !step.is_empty() {
                 entry.current_step_summary = Some(step);
@@ -351,7 +358,7 @@ fn push_opencode_child_tool_event(
             let tracked_kind = data["id"]
                 .as_str()
                 .map(str::trim)
-                .and_then(|id| entry.extra.tool_kinds.remove(id))
+                .and_then(|id| entry.extra.tool_kinds.pop(id))
                 .unwrap_or(ToolKind::Other);
             let done = if kind == "session.tool.success" {
                 events::parse_tool_success(data, tracked_kind)

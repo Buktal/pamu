@@ -9,7 +9,7 @@ use std::{
 };
 
 use pamu_adapter_acp::AcpAdapter;
-use pamu_adapters::{ALL_DRIVERS, BUILTIN_DRIVERS, builtin_adapters};
+use pamu_adapters::{ALL_PROVIDERS, BUILTIN_PROVIDERS, builtin_adapters};
 use pamu_provider_api::{
     ALL_PROVIDER_KINDS, ProviderAdapter, ProviderKind, default_builtin_instances,
 };
@@ -23,9 +23,9 @@ fn catalog_converges_to_five_builtins_and_one_generic_acp_driver() {
         .iter()
         .map(|adapter| adapter.description().id)
         .collect();
-    assert_eq!(ids, ALL_DRIVERS);
+    assert_eq!(ids, ALL_PROVIDERS);
     assert_eq!(
-        BUILTIN_DRIVERS,
+        BUILTIN_PROVIDERS,
         &["claude", "codex", "antigravity", "opencode", "pi"]
     );
     assert_eq!(
@@ -33,7 +33,7 @@ fn catalog_converges_to_five_builtins_and_one_generic_acp_driver() {
             .iter()
             .map(|driver| driver.as_str())
             .collect::<Vec<_>>(),
-        ALL_DRIVERS
+        ALL_PROVIDERS
     );
 
     // Ensure deleted legacy 17-vendor ACP entries are completely gone from the runtime registry.
@@ -122,11 +122,11 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
         }
     }
 
-    // Built-in default instances match `BUILTIN_DRIVERS` 1:1 with matching accent colors and configs.
+    // Built-in default instances match `BUILTIN_PROVIDERS` 1:1 with matching accent colors and configs.
     let defaults = default_builtin_instances();
-    assert_eq!(defaults.len(), BUILTIN_DRIVERS.len());
+    assert_eq!(defaults.len(), BUILTIN_PROVIDERS.len());
     assert!(!defaults.contains_key("acp"));
-    for builtin_id in BUILTIN_DRIVERS {
+    for builtin_id in BUILTIN_PROVIDERS {
         let inst = defaults
             .get(*builtin_id)
             .unwrap_or_else(|| panic!("missing built-in instance {builtin_id}"));

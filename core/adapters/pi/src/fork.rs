@@ -69,12 +69,19 @@ pub(crate) async fn run_fork_native_session(
     let launch_args =
         resolve_settings_launch_args(&launch.spec).map_err(NativeSessionOpError::Protocol)?;
     let cli_path = locate(&launch.spec).map_err(|err| NativeSessionOpError::Io(err.message))?;
-    let extension = materialize_extension().map_err(NativeSessionOpError::Io)?;
 
-    // Copy the source session file to an independent sibling path first so the original is never mutated.
+    // Copy the source session file to an independent sibling path off the async worker first so the original is never mutated.
     let copied_path = build_fork_copy_path(&source_path);
-    fs::copy(&source_path, &copied_path)
-        .map_err(|error| NativeSessionOpError::Io(format!("复制 Pi 会话文件失败：{error}")))?;
+    let src_for_copy = source_path.clone();
+    let dst_for_copy = copied_path.clone();
+    let extension = tokio::task::spawn_blocking(move || {
+        let ext = materialize_extension().map_err(NativeSessionOpError::Io)?;
+        fs::copy(&src_for_copy, &dst_for_copy)
+            .map_err(|error| NativeSessionOpError::Io(format!("复制 Pi 会话文件失败：{error}")))?;
+        Ok::<_, NativeSessionOpError>(ext)
+    })
+    .await
+    .map_err(|err| NativeSessionOpError::Io(format!("Pi fork prep failed: {err}")))??;
 
     let target_workspace = request
         .target_workspace

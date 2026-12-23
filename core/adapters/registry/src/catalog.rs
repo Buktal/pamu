@@ -1,5 +1,5 @@
 //! Built-in adapter catalog converged per ADR 0002: five first-class built-in providers
-//! (`claude`, `codex`, `antigravity`, `opencode`, `pi`) plus one generic ACP (`acp`) driver.
+//! (`claude`, `codex`, `antigravity`, `opencode`, `pi`) plus one generic ACP (`acp`) provider.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -11,11 +11,11 @@ use pamu_adapter_opencode::OpenCodeAdapter;
 use pamu_adapter_pi::PiAdapter;
 use pamu_provider_api::ProviderAdapter;
 
-/// Canonical driver IDs for the five first-class built-in providers that ship with default instances.
-pub const BUILTIN_DRIVERS: &[&str] = &["claude", "codex", "antigravity", "opencode", "pi"];
+/// Canonical provider IDs for the five first-class built-in providers that ship with default instances.
+pub const BUILTIN_PROVIDERS: &[&str] = &["claude", "codex", "antigravity", "opencode", "pi"];
 
-/// Canonical driver IDs exposed by the converged runtime catalog (5 built-ins + 1 generic ACP).
-pub const ALL_DRIVERS: &[&str] = &["claude", "codex", "antigravity", "opencode", "pi", "acp"];
+/// Canonical provider IDs exposed by the converged runtime catalog (5 built-ins + 1 generic ACP).
+pub const ALL_PROVIDERS: &[&str] = &["claude", "codex", "antigravity", "opencode", "pi", "acp"];
 
 /// Assembles all six converged provider adapters; `claude_bridge` is the bundled SDK bridge resource path.
 pub fn builtin_adapters(claude_bridge: PathBuf) -> Vec<Arc<dyn ProviderAdapter>> {

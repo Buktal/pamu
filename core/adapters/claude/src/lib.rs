@@ -128,7 +128,12 @@ impl ProviderAdapter for ClaudeAdapter {
         &self,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
-        Box::pin(async move { probe::read_cached_quota_windows(&launch) })
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || probe::read_cached_quota_windows(&launch))
+                .await
+                .ok()
+                .flatten()
+        })
     }
 
     fn connect(

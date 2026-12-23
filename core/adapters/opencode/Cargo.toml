@@ -18,6 +18,7 @@ pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 futures-util = { workspace = true }
 log = { workspace = true }
+lru = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 sse-stream = { workspace = true }

@@ -401,9 +401,17 @@ async fn launch_local_v2_server(
             };
             return Err(ProbeError::message(detail));
         }
-        match api.probe_v2_version().await {
-            Ok(_) => return Ok((api, child, stderr_capture)),
-            Err(error)
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            let snippet = stderr_capture.redacted_snippet(&extra_secrets).await;
+            let detail = match snippet {
+                Some(text) => format!("OpenCode 服务启动超时：{text}"),
+                None => "OpenCode 服务启动超时".into(),
+            };
+            return Err(ProbeError::message(detail));
+        };
+        match tokio::time::timeout(remaining, api.probe_v2_version()).await {
+            Ok(Ok(_)) => return Ok((api, child, stderr_capture)),
+            Ok(Err(error))
                 if error.diagnostics.as_ref().is_some_and(|items| {
                     items
                         .iter()
@@ -412,15 +420,15 @@ async fn launch_local_v2_server(
             {
                 return Err(error);
             }
-            Err(_) => {}
-        }
-        if Instant::now() >= deadline {
-            let snippet = stderr_capture.redacted_snippet(&extra_secrets).await;
-            let detail = match snippet {
-                Some(text) => format!("OpenCode 服务启动超时：{text}"),
-                None => "OpenCode 服务启动超时".into(),
-            };
-            return Err(ProbeError::message(detail));
+            Ok(Err(_)) => {}
+            Err(_) => {
+                let snippet = stderr_capture.redacted_snippet(&extra_secrets).await;
+                let detail = match snippet {
+                    Some(text) => format!("OpenCode 服务启动超时：{text}"),
+                    None => "OpenCode 服务启动超时".into(),
+                };
+                return Err(ProbeError::message(detail));
+            }
         }
         sleep(Duration::from_millis(100)).await;
     }

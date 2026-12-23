@@ -11,7 +11,7 @@ mod catalog {
     fn catalog_exposes_only_five_builtins_and_generic_acp() {
         let adapters = builtin_adapters(PathBuf::from("claude-bridge.mjs"));
         let ids: Vec<&str> = adapters.iter().map(|a| a.description().id).collect();
-        assert_eq!(ids, ALL_DRIVERS);
+        assert_eq!(ids, ALL_PROVIDERS);
         for retired in [
             "gemini", "copilot", "qwen", "kimi", "cursor", "deepseek", "grok",
         ] {
