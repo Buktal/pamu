@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import * as contracts from "@pamu/contracts";
 import { APP_SHORTCUTS } from "@pamu/desktop/shortcuts";
@@ -19,13 +19,7 @@ import {
   extractH2SectionNodes,
   parseMarkdown,
 } from "./markdown-ast";
-
-const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-
-// Reads a repository file as UTF-8 regardless of host shell defaults.
-function readRepoUtf8(...segments: string[]): string {
-  return readFileSync(join(REPO_ROOT, ...segments), "utf8");
-}
+import { REPO_ROOT, readRepoUtf8 } from "./support";
 
 // Extracts top-level property names from an exported TypeScript object type alias via `oxc-parser`.
 function extractExportedTypeAliasKeys(
@@ -333,8 +327,7 @@ describe("docs/reference and docs/architecture single-source sync", () => {
         if (
           key.endsWith("_EVENT") ||
           key.startsWith("INTERRUPTED_") ||
-          key === "COMMAND_FAILURE_CODES" ||
-          key.startsWith("DEFAULT_DRIVER_")
+          key === "COMMAND_FAILURE_CODES"
         ) {
           return false;
         }

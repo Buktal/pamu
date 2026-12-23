@@ -12,6 +12,34 @@
   "imports": {
     "#scripts/*": "./scripts/*"
   },
+  "remarkConfig": {
+    "plugins": [
+      "remark-gfm",
+      "remark-validate-links"
+    ]
+  },
+  "commitlint": {
+    "extends": [
+      "@commitlint/config-conventional"
+    ],
+    "rules": {
+      "body-max-length": [
+        2,
+        "always",
+        0
+      ],
+      "footer-max-length": [
+        2,
+        "always",
+        0
+      ],
+      "header-max-length": [
+        2,
+        "always",
+        100
+      ]
+    }
+  },
   "scripts": {
     "dev": "bun run --cwd apps/desktop dev",
     "preview": "bun run --cwd apps/desktop preview",

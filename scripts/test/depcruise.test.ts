@@ -3,13 +3,13 @@
  * doNotFollow keeps forbidden boundary edges visible for test imports, UI primitives,
  * and `@tauri-apps/api/*` outside `apps/desktop/ui/agent/bridge.ts`.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
+import { REPO_ROOT, useTempDirFactory, writeFixture } from "./support";
+
 const DEPCRUISE_PKG_PATH = path.join(
   REPO_ROOT,
   "node_modules",
@@ -24,17 +24,13 @@ const DEPCRUISE_BIN = path.resolve(
   DEPCRUISE_PKG.bin.depcruise,
 );
 const DEPCRUISE_CONFIG = path.join(REPO_ROOT, ".dependency-cruiser.cjs");
-const tempDirs: string[] = [];
+const makeTempDir = useTempDirFactory("pamu-depcruise-");
 
 // Creates an isolated workspace root mirroring apps/desktop package imports and tsconfig aliases.
 function makeSyntheticWorkspace(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pamu-depcruise-"));
-  tempDirs.push(root);
-  const write = (rel: string, content: string) => {
-    const full = path.join(root, rel);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, content);
-  };
+  const root = makeTempDir();
+  const write = (rel: string, content: string) =>
+    writeFixture(root, rel, content);
   write(
     "apps/desktop/package.json",
     JSON.stringify({
@@ -64,13 +60,6 @@ function makeSyntheticWorkspace(): string {
   );
   return root;
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 describe(".dependency-cruiser.cjs", () => {
   test("blocks ui/lib imports from #test/*, @/components/ui/*, and @tauri-apps/api/* while allowing agent/bridge.ts", () => {

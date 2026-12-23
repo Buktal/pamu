@@ -59,3 +59,4 @@
 | `.worktreeinclude`          | 源仓库根目录 glob 规则（文件 ≤ `64 KiB`、规则 ≤ `256` 行）；新建受管 Worktree 时复制被 `.gitignore` 忽略的本地文件（上限 `64` 个 / `16 MiB`），不跟随符号链接、不覆盖已跟踪文件 |
 | `.pamu/worktree-setup.json` | `{ "setupCommand": "..." }`（文件 ≤ `16 KiB`、命令 ≤ `2048` 字符）；经 SHA-256 声明摘要信任确认后在内置终端透明执行                                                             |
 | `.mcp.json`                 | 工作区级外部 MCP 声明（上限 `64` 个服务）；默认未信任，经 SHA-256 声明摘要确认后按会话原生直传                                                                                  |
+| `skills-lock.json`          | 仓级开发技能版本锁定清单（如 `shadcn`），本地恢复可运行 `bunx skills experimental_install`                                                                                      |

@@ -4,11 +4,10 @@
 //! honest native config notices, and Fail-Closed `WorkspaceSessionTrustPolicy` delivery on turns.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{ProviderCapabilitiesTestExt, run_git};
 use std::{
     fs,
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -173,16 +172,6 @@ async fn send_and_wait(runtime: &AgentRuntime, thread_id: Uuid, prompt: &str) {
         }
         let _ = tokio::time::timeout(Duration::from_millis(200), sub.events.recv()).await;
     }
-}
-
-/// Runs a git command inside `dir` and asserts exit code 0.
-fn run_git(dir: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .status()
-        .expect("spawn git");
-    assert!(status.success(), "git {args:?} failed with {status}");
 }
 
 /// Verifies digest-anchored single/batch trust grant, `stale_digest` on any `.mcp.json` edit,

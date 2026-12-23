@@ -12,6 +12,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::common::run_git;
+
 use pamu_agent_runtime::{
     MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS, MAX_WORKSPACE_PROJECT_RULES,
     MAX_WORKSPACE_SKILLS,
@@ -28,20 +30,6 @@ use pamu_provider_api::{
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
-
-/// Runs a git subcommand inside `dir`, panicking with stderr on non-zero exit.
-fn run_git(dir: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
 
 /// Creates a directory symlink (Unix) or NTFS directory junction (Windows) from `link` to `target`.
 fn create_dir_link(link: &Path, target: &Path) {

@@ -15,8 +15,7 @@
 //! 7. Missing `git` binary graceful degradation (`git_unavailable`) with file browsing intact.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git_raw as run_git};
 
 use std::{collections::HashMap, fs, path::Path, process::Command, sync::Arc, time::Duration};
 
@@ -38,26 +37,6 @@ use uuid::Uuid;
 
 const EIGHT_MIB: u64 = 8 * 1024 * 1024;
 const TWO_FIFTY_SIX_KIB: usize = 256 * 1024;
-
-/// Runs a local `git` subprocess directly inside a test fixture directory and asserts exit code 0.
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LANGUAGE", "C")
-        .env("LC_ALL", "C")
-        .args(args)
-        .output()
-        .expect("git executable must be available for workspace-git acceptance tests");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {:?}: stderr={}",
-        args,
-        dir,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 /// Initializes a clean local Git repository with deterministic test identity and disabled autocrlf.
 fn init_repo(dir: &Path) {

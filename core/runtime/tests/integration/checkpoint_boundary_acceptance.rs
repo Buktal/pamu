@@ -17,8 +17,7 @@
 //!    & symlink safe deletion without ever following targets.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -227,28 +226,6 @@ impl ProviderAdapter for ScriptedCheckpointAdapter {
             Ok(ProviderSession { commands, events })
         })
     }
-}
-
-/// Runs a local `git` command in `cwd` and asserts exit status `0`, returning trimmed stdout.
-fn run_git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "User Dev")
-        .env("GIT_AUTHOR_EMAIL", "dev@example.com")
-        .env("GIT_COMMITTER_NAME", "User Dev")
-        .env("GIT_COMMITTER_EMAIL", "dev@example.com")
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {}:\nstdout={}\nstderr={}",
-        args,
-        cwd.display(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
 /// Initializes a fresh Git repository on `main` with deterministic LF line endings and one base commit.

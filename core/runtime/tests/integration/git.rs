@@ -3,8 +3,7 @@
 //! mutual exclusion, and debounced `.git` metadata watcher.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git_raw as run_git};
 
 use std::{collections::HashMap, fs, path::Path, process::Command, sync::Arc, time::Duration};
 
@@ -24,26 +23,6 @@ use pamu_provider_api::{
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
-
-/// Runs a local `git` helper command directly inside a test fixture directory and asserts exit 0.
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LANGUAGE", "C")
-        .env("LC_ALL", "C")
-        .args(args)
-        .output()
-        .expect("git executable must be available for integration tests");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {:?}: stderr={}",
-        args,
-        dir,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 /// Initializes a test Git repository with local `user.name`, `user.email`, and disabled autocrlf.
 fn init_repo(dir: &Path) {

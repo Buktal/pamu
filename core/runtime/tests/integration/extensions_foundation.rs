@@ -4,7 +4,9 @@
 //! Fail-Closed integrity verification, `ExternalMcpResolver` decoupling, and `activeMcpServers` exit seam.
 #![allow(clippy::disallowed_methods)]
 
-use std::{fs, path::Path, process::Command, sync::Arc};
+use std::{fs, sync::Arc};
+
+use crate::common::run_git;
 
 use pamu_agent_runtime::{
     CURRENT_SCHEMA_VERSION, CommandFailureCode, ExitBlockerSource,
@@ -78,20 +80,6 @@ impl ExitBlockerSource for FixedExitBlockerSource {
                 detail: None,
             });
     }
-}
-
-/// Runs a git subcommand inside `dir`, panicking with stderr on non-zero exit.
-fn run_git(dir: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// Verifies 256/257 workspace extension trust cap (never evicts), update-in-place at cap,

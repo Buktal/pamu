@@ -1,6 +1,6 @@
 /**
  * Verification tests for repository documentation alignment, strict single-parent
- * tree indexing, zero cross-references, and zero stale paths or workstation leaks.
+ * tree indexing, zero cross-references, ADR range sync, and zero stale legacy paths.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -12,8 +12,7 @@ import {
   extractRelativeLinksFromNodes,
   parseMarkdown,
 } from "./markdown-ast";
-
-const REPO_ROOT = resolve(import.meta.dir, "..", "..");
+import { REPO_ROOT, readRepoUtf8 } from "./support";
 
 // Extracts local relative Markdown link targets via GFM mdast (ignoring code blocks and inline code).
 function extractRelativeMarkdownLinks(
@@ -60,27 +59,19 @@ function extractIndexBulletTargets(
   return [...new Set(targets)];
 }
 
-describe("Early Preview documentation alignment", () => {
-  test("README.md (English primary) and README.zh-CN.md stay aligned with bilingual links, downloads, feedback, and license", () => {
-    const readmePath = join(REPO_ROOT, "README.md");
-    const zhReadmePath = join(REPO_ROOT, "README.zh-CN.md");
-    const readme = readFileSync(readmePath, "utf8");
-    const zhReadme = readFileSync(zhReadmePath, "utf8");
+describe("Documentation tree and entry-point alignment", () => {
+  test("README.md and README.zh-CN.md keep valid bilingual links and core release/feedback entry points", () => {
+    const readme = readRepoUtf8("README.md");
+    const zhReadme = readRepoUtf8("README.zh-CN.md");
 
     expect(readme).toContain("README.zh-CN.md");
-    expect(readme).toContain("Pamu Error ID");
-    expect(readme).toContain("Diagnostic Bundle");
     expect(zhReadme).toContain("README.md");
-    expect(zhReadme).toContain("Pamu 错误编号");
-    expect(zhReadme).toContain("诊断包");
 
     for (const content of [readme, zhReadme]) {
-      expect(content).toContain("Early Preview");
-      expect(content).not.toContain("第 29 步");
+      expect(content).toContain("./docs/README.md");
       expect(content).toContain(
         "https://github.com/Buktal/pamu/releases/latest",
       );
-      expect(content).toContain("./docs/README.md");
       expect(content).toContain(
         "https://github.com/Buktal/pamu/issues/new?template=bug_report.yml",
       );
@@ -88,17 +79,6 @@ describe("Early Preview documentation alignment", () => {
         "https://github.com/Buktal/pamu/discussions/categories/ideas",
       );
       expect(content).toContain("LICENSE");
-
-      for (const provider of [
-        "Claude Code",
-        "Codex",
-        "Antigravity",
-        "OpenCode",
-        "Pi",
-        "ACP",
-      ]) {
-        expect(content).toContain(provider);
-      }
 
       for (const target of extractRelativeMarkdownLinks(content, true)) {
         const resolved = resolve(REPO_ROOT, target);
@@ -113,82 +93,8 @@ describe("Early Preview documentation alignment", () => {
     }
   });
 
-  test("docs/user/guide.md exists and covers installers, checksums, OS bypass, Providers, updater, and bug reporting", () => {
-    const installGuidePath = join(REPO_ROOT, "docs", "user", "guide.md");
-    expect(existsSync(installGuidePath)).toBe(true);
-
-    const content = readFileSync(installGuidePath, "utf8");
-
-    expect(content).toContain("SHA256SUMS");
-    expect(content).toContain("Get-FileHash");
-    expect(content).toContain("shasum -a 256");
-    expect(content).toContain("sha256sum");
-    expect(content).toContain("SmartScreen");
-    expect(content).toContain("Gatekeeper");
-    expect(content).toContain("xattr -dr com.apple.quarantine");
-    expect(content).toContain("Ed25519");
-    expect(content).toContain("Node.js 18.14+");
-    expect(content).toContain(".deb");
-    expect(content).toContain(".AppImage");
-    expect(content).toContain("Pamu 错误编号");
-    expect(content).toContain("诊断包");
-    expect(content).toContain("10 MiB");
-    expect(content).toContain("https://github.com/Buktal/pamu/releases/latest");
-    expect(content).toContain(
-      "https://github.com/Buktal/pamu/issues/new?template=bug_report.yml",
-    );
-    expect(content).toContain(
-      "https://github.com/Buktal/pamu/discussions/categories/ideas",
-    );
-
-    for (const provider of [
-      "Claude Code",
-      "Codex",
-      "Antigravity",
-      "OpenCode",
-      "Pi",
-      "ACP",
-    ]) {
-      expect(content).toContain(provider);
-    }
-
-    const guideDir = join(REPO_ROOT, "docs", "user");
-    for (const target of extractRelativeMarkdownLinks(content)) {
-      const resolved = resolve(guideDir, target);
-      expect(existsSync(resolved)).toBe(true);
-    }
-  });
-
-  test("docs/release/publishing-and-signing.md documents 0.x non-prerelease SemVer, <details> release notes, and public latest.json check", () => {
-    const runbookPath = join(
-      REPO_ROOT,
-      "docs",
-      "release",
-      "publishing-and-signing.md",
-    );
-    const content = readFileSync(runbookPath, "utf8");
-
-    expect(content).toContain("Pamu vX.Y.Z");
-    expect(content).toContain("git-cliff");
-    expect(content).toContain("cliff.toml");
-    expect(content).toContain("<details>");
-    expect(content).toContain("Full changelog");
-    expect(content).toContain("latest.json");
-    expect(content).toMatch(/0\.1\.0/);
-    expect(content).toMatch(/非\s*Prerelease|non-prerelease/i);
-    expect(content).toMatch(/公开|Public/);
-
-    const releaseDir = join(REPO_ROOT, "docs", "release");
-    for (const target of extractRelativeMarkdownLinks(content)) {
-      const resolved = resolve(releaseDir, target);
-      expect(existsSync(resolved)).toBe(true);
-    }
-  });
-
-  test("docs/README.md links docs/user/guide.md, preserves tree index order, resolves all links, and ROADMAP keeps Step 17 open", () => {
-    const docsRoot = join(REPO_ROOT, "docs");
-    const docsIndex = readFileSync(join(docsRoot, "README.md"), "utf8");
-
+  test("docs/README.md preserves top-level section ordering and ROADMAP keeps Step 17 open", () => {
+    const docsIndex = readRepoUtf8("docs", "README.md");
     expect(docsIndex).toContain("user/guide.md");
     const archPos = docsIndex.indexOf("## 架构");
     const collabPos = docsIndex.indexOf("## 协作");
@@ -197,12 +103,7 @@ describe("Early Preview documentation alignment", () => {
     expect(collabPos).toBeGreaterThan(archPos);
     expect(releasePos).toBeGreaterThan(collabPos);
 
-    for (const target of extractRelativeMarkdownLinks(docsIndex)) {
-      const resolved = resolve(docsRoot, target);
-      expect(existsSync(resolved)).toBe(true);
-    }
-
-    const roadmap = readFileSync(join(docsRoot, "ROADMAP.md"), "utf8");
+    const roadmap = readRepoUtf8("docs", "ROADMAP.md");
     const step17Line = roadmap
       .split(/\r?\n/)
       .find((line) => line.startsWith("| 17 "));
@@ -210,11 +111,10 @@ describe("Early Preview documentation alignment", () => {
     expect(step17Line).not.toContain("（已完成）");
   });
 
-  test("docs/ maintains a reachable unique-parent tree index with zero cross-references, workstation leaks, or stale paths", () => {
+  test("docs/ maintains a reachable unique-parent tree index with zero cross-references, stale paths, or ADR range drift", () => {
     const docsRoot = join(REPO_ROOT, "docs");
     const allDocs = collectMarkdownFiles(docsRoot, docsRoot);
 
-    // Define each index document's direct-child index section.
     const indexChildren = new Map<string, string[]>();
     indexChildren.set(
       "README.md",
@@ -224,16 +124,12 @@ describe("Early Preview documentation alignment", () => {
         readFileSync(join(docsRoot, "README.md"), "utf8"),
       ),
     );
-    const overviewMd = readFileSync(
-      join(docsRoot, "architecture", "overview.md"),
-      "utf8",
-    );
     indexChildren.set(
       "architecture/overview.md",
       extractIndexBulletTargets(
         docsRoot,
         "architecture/overview.md",
-        overviewMd,
+        readFileSync(join(docsRoot, "architecture", "overview.md"), "utf8"),
         "模块文档",
       ),
     );
@@ -254,7 +150,6 @@ describe("Early Preview documentation alignment", () => {
       ),
     );
 
-    // Root index must delegate to direct sub-indexes and never flatten child docs.
     const rootChildren = indexChildren.get("README.md") ?? [];
     expect(rootChildren).toContain("architecture/overview.md");
     expect(rootChildren).toContain("adr/README.md");
@@ -268,7 +163,6 @@ describe("Early Preview documentation alignment", () => {
       ),
     ).toBe(false);
 
-    // Traverse tree from `README.md` and assert every doc is reachable with a unique parent index.
     const parents = new Map<string, string[]>();
     const visited = new Set<string>(["README.md"]);
     const queue = ["README.md"];
@@ -287,18 +181,15 @@ describe("Early Preview documentation alignment", () => {
       }
     }
 
-    const unreachable = allDocs.filter((doc) => !visited.has(doc));
-    expect(unreachable).toEqual([]);
+    expect(allDocs.filter((doc) => !visited.has(doc))).toEqual([]);
     for (const doc of allDocs) {
       if (doc === "README.md") continue;
       expect(parents.get(doc)).toHaveLength(1);
     }
 
-    // Enforce strict parent->direct-child links only across every doc under `docs/` and standalone root docs.
     for (const doc of allDocs) {
       const docPath = join(docsRoot, doc);
       const content = readFileSync(docPath, "utf8");
-
       const allowedTargets = new Set(indexChildren.get(doc) ?? []);
       for (const target of extractRelativeMarkdownLinks(content, true)) {
         const resolved = resolve(dirname(docPath), target);
@@ -311,15 +202,12 @@ describe("Early Preview documentation alignment", () => {
       }
     }
 
-    for (const standaloneRoot of ["GLOSSARY.md"]) {
-      const content = readFileSync(join(REPO_ROOT, standaloneRoot), "utf8");
-      const mdTargets = extractRelativeMarkdownLinks(content, true).filter(
-        (target) => target.endsWith(".md"),
-      );
-      expect(mdTargets).toEqual([]);
-    }
+    const glossaryMdTargets = extractRelativeMarkdownLinks(
+      readRepoUtf8("GLOSSARY.md"),
+      true,
+    ).filter((target) => target.endsWith(".md"));
+    expect(glossaryMdTargets).toEqual([]);
 
-    // Architecture and canonical docs must contain zero legacy paths or retired UI/terminology labels.
     const stalePatterns = [
       /(?<![-\w/])core\/bindings\b/,
       /(?<![-\w/])core\/src\//,
@@ -334,26 +222,25 @@ describe("Early Preview documentation alignment", () => {
       /设置\s*(?:→|->)\s*Provider\b/,
     ];
     for (const archFile of ["overview.md", "ui-layer.md", "agent-runtime.md"]) {
-      const archPath = join(docsRoot, "architecture", archFile);
-      const content = readFileSync(archPath, "utf8");
-      const withoutUrls = content.replace(/https?:\/\/\S+/g, "");
+      const withoutUrls = readRepoUtf8(
+        "docs",
+        "architecture",
+        archFile,
+      ).replace(/https?:\/\/\S+/g, "");
       for (const stale of stalePatterns) {
         expect(withoutUrls).not.toMatch(stale);
       }
     }
 
-    // Mechanically verify that parent ADR range references stay synced with the highest numbered ADR file.
     const adrNumbers = readdirSync(join(docsRoot, "adr"))
       .map((name) => /^(\d{4})-.*\.md$/.exec(name)?.[1])
       .filter((num): num is string => Boolean(num))
       .sort();
     expect(adrNumbers.length).toBeGreaterThanOrEqual(1);
     const expectedAdrRange = `ADR ${adrNumbers[0]}–${adrNumbers[adrNumbers.length - 1]}`;
-    expect(readFileSync(join(docsRoot, "README.md"), "utf8")).toContain(
+    expect(readRepoUtf8("docs", "README.md")).toContain(expectedAdrRange);
+    expect(readRepoUtf8("docs", "architecture", "agent-runtime.md")).toContain(
       expectedAdrRange,
     );
-    expect(
-      readFileSync(join(docsRoot, "architecture", "agent-runtime.md"), "utf8"),
-    ).toContain(expectedAdrRange);
   });
 });

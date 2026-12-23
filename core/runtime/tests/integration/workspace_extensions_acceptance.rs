@@ -9,13 +9,12 @@
 //! revocation & zero orphan PID -> failure diagnostics & redacted diagnostic bundle export.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{ProviderCapabilitiesTestExt, run_git as git};
 use std::{
     collections::BTreeMap,
     fs,
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    process::Command as StdCommand,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -200,21 +199,6 @@ rl.on("line", (line) => {{
     );
     fs::write(&path, script).unwrap();
     path
-}
-
-/// Runs a git command inside `cwd` asserting success.
-fn git(cwd: &Path, args: &[&str]) {
-    let out = StdCommand::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .output()
-        .expect("git command runs");
-    assert!(
-        out.status.success(),
-        "git {:?} failed: {}",
-        args,
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 /// Unzips every UTF-8 entry of a diagnostic bundle archive for secret-leak inspection.

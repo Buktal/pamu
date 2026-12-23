@@ -1,7 +1,7 @@
 # Prebuilt stable Linux OS-base image published to GHCR (`ghcr.io/buktal/pamu-ci`).
 # Bakes only slow-changing OS libraries (Tauri GTK/WebKit, clang, mold), the pinned mise binary,
 # and a toolchain-free rustup binary. Locked dev tools and the Rust compiler version are resolved
-# per-commit by `.github/actions/setup-toolchain` from `mise.lock` and `rust-toolchain.toml`.
+# per-commit by `.github/actions/setup-toolchain` from `.config/mise.lock` and `rust-toolchain.toml`.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 ARG DEBIAN_FRONTEND=noninteractive

@@ -2,9 +2,8 @@
  * Unit and synthetic fixture tests for `scripts/check-repo-invariants.ts` covering all 7
  * repository-level meta-invariants (positive and negative cases) plus self-cap enforcement.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   checkCargoGraph,
@@ -13,28 +12,9 @@ import {
   MAX_PROD_LINES,
   runRepoInvariantsCheck,
 } from "#scripts/check-repo-invariants.ts";
+import { REPO_ROOT, useTempDirFactory, writeFixture } from "./support";
 
-const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
-const tempDirs: string[] = [];
-
-// Creates a temporary workspace root cleaned up automatically after each test.
-function makeTempRoot(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pamu-repo-invariants-"));
-  tempDirs.push(dir);
-  return dir;
-}
-
-// Writes one synthetic fixture file under `rootDir` and returns its POSIX relative path.
-function writeFixture(
-  rootDir: string,
-  relPosix: string,
-  content: string | Buffer,
-): string {
-  const full = path.join(rootDir, relPosix);
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  fs.writeFileSync(full, content);
-  return relPosix;
-}
+const makeTempRoot = useTempDirFactory("pamu-repo-invariants-");
 
 // Builds a valid baseline Cargo workspace package list matching Pamu's architecture.
 function validCargoPackages() {
@@ -108,13 +88,6 @@ function validCargoPackages() {
     },
   ];
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 describe("check-repo-invariants.ts", () => {
   test("passes on the real repository and honors self-cap and zero-typescript constraints", () => {

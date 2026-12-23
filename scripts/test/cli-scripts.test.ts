@@ -1,27 +1,13 @@
 /**
  * CLI smoke and failure-mode tests for `scripts/ci-plan.ts` executed natively under Node.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
-const tempDirs: string[] = [];
+import { REPO_ROOT, useTempDirFactory } from "./support";
 
-// Creates a temporary directory cleaned up after each test case.
-function makeTempDir(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
+const makeTempDir = useTempDirFactory("pamu-ci-plan-");
 
 const SAMPLE_ALL_TASKS = {
   tasks: {

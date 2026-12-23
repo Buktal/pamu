@@ -2,7 +2,7 @@ name: Setup locked toolchain
 description: Installs locked mise tools and/or the pinned Rust toolchain without configuring Rust or Bun caches.
 inputs:
   mise-tools:
-    description: Space-separated mise tool names to install from mise.toml/mise.lock (empty skips mise).
+    description: Space-separated mise tool names to install from .config/mise.toml/.config/mise.lock (empty skips mise).
     required: false
     default: ""
   mise-cache:

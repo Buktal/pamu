@@ -19,7 +19,7 @@ pamu-provider-api = { workspace = true }
 dunce = { workspace = true }
 futures-util = { workspace = true }
 log = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
@@ -29,5 +29,3 @@ uuid = { workspace = true, features = ["serde"] }
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
-uuid = { workspace = true }

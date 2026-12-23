@@ -8,17 +8,15 @@ fileGroups:
   repoConfigs:
     - "moon.yml"
     - ".moon/**/*"
-    - "mise.toml"
-    - "mise.lock"
+    - ".config/mise.toml"
+    - ".config/mise.lock"
     - ".config/lefthook.yml"
-    - "commitlint.config.mjs"
     - "sgconfig.yml"
     - ".config/ast-grep/**/*"
     - ".dependency-cruiser.cjs"
     - "knip.json"
     - ".gitleaks.toml"
     - ".config/deny.toml"
-    - ".remarkrc.mjs"
     - "docker/ci.Dockerfile"
     - "docker/ci.Dockerfile.dockerignore"
     - "docker/smoke.Dockerfile"
@@ -180,7 +178,7 @@ tasks:
       - "ci-docs-shared"
     command: "bunx --no-install remark --frail --no-stdout README.md README.zh-CN.md AGENTS.md CLAUDE.md DESIGN.md GLOSSARY.md docs"
     inputs:
-      - ".remarkrc.mjs"
+      - "package.json"
       - "@group(docs)"
     options:
       runFromWorkspaceRoot: true
@@ -368,6 +366,7 @@ tasks:
       - "@group(docs)"
       - "@group(docsSyncSources)"
       - "scripts/test/markdown-ast.ts"
+      - "scripts/test/support.ts"
       - "scripts/test/docs-invariants.test.ts"
       - "scripts/test/docs-reference-sync.test.ts"
       - "scripts/test/release-notes-and-templates.test.ts"
@@ -383,8 +382,8 @@ tasks:
     command: "actionlint"
     inputs:
       - ".github/**/*"
-      - "mise.toml"
-      - "mise.lock"
+      - ".config/mise.toml"
+      - ".config/mise.lock"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true
@@ -397,8 +396,8 @@ tasks:
     command: "zizmor --offline .github"
     inputs:
       - ".github/**/*"
-      - "mise.toml"
-      - "mise.lock"
+      - ".config/mise.toml"
+      - ".config/mise.lock"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true
@@ -411,7 +410,7 @@ tasks:
     command: "shellcheck @files(shellScripts)"
     inputs:
       - "@group(shellScripts)"
-      - "mise.toml"
+      - ".config/mise.toml"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true
@@ -436,10 +435,11 @@ tasks:
     command: "bun test scripts/test/automation-linters.test.ts"
     inputs:
       - "scripts/test/automation-linters.test.ts"
+      - "scripts/test/support.ts"
       - "scripts/lint-powershell.ps1"
       - "@group(shellScripts)"
       - "scripts/**/*.ps1"
-      - "mise.toml"
+      - ".config/mise.toml"
       - "moon.yml"
     options:
       runFromWorkspaceRoot: true

@@ -27,5 +27,3 @@ uuid = { workspace = true }
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
-uuid = { workspace = true }

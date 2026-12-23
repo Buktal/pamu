@@ -20,20 +20,29 @@ threads-required = 2
 filter = """
   (package(pamu-agent-runtime) & binary(integration) & (
       test(/^checkpoint_boundary_acceptance::/)
+    | test(/^extensions_foundation::/)
     | test(/^git::/)
     | test(/^git_delivery_acceptance::/)
     | test(/^managed_worktrees::/)
+    | test(/^rules_and_skills_discovery::/)
     | test(/^worktree_boundary_acceptance::/)
     | test(/^execution_root_isolation::/)
+    | test(/^workspace_extensions_acceptance::/)
     | test(/^workspace_git_acceptance::/)
+    | test(/^workspace_trust_guard::/)
     | test(/^thread_fork::/)
     | test(/^session_ops_acceptance::/)
     | test(/^soak_and_regression::/)
     | test(/^terminal_lifecycle_acceptance::/)
     | test(/^terminal_pty_acceptance::/)
   ))
+  | (package(pamu-agent-runtime) & kind(lib) & (
+      test(/^pull_requests::tests::/)
+    | test(/^git::tests::/)
+    | test(/^checkpoints::tests::/)
+    | test(/^worktrees::tests::/)
+  ))
   | (package(pamu-agent-runtime) & binary(watchdog_reclamation))
-  | test(pull_requests::tests::)
   | package(pamu-adapter-acp)
 """
 test-group = "heavy-git-io"

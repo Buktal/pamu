@@ -5,13 +5,11 @@
 //! reconciliation, asserting zero leaked tasks and `PRAGMA integrity_check == "ok"`.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 
 use std::{
     fs,
     path::Path,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -191,25 +189,6 @@ impl ProviderAdapter for SoakProviderAdapter {
             Ok(ProviderSession { commands, events })
         })
     }
-}
-
-/// Runs a local git command and asserts zero exit status.
-fn run_git(cwd: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "Pamu Soak")
-        .env("GIT_AUTHOR_EMAIL", "soak@pamu.local")
-        .env("GIT_COMMITTER_NAME", "Pamu Soak")
-        .env("GIT_COMMITTER_EMAIL", "soak@pamu.local")
-        .output()
-        .expect("spawn git");
-    assert!(
-        output.status.success(),
-        "git {:?} failed: {}",
-        args,
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// Initializes a minimal Git repository with one commit on `main`.

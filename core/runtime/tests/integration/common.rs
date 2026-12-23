@@ -233,9 +233,9 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) {
     }
 }
 
-/// Runs `git` inside `cwd` with deterministic test author/committer identity for template seeding.
+/// Runs `git` inside `cwd` with deterministic test author/committer identity and returns raw stdout.
 #[allow(clippy::disallowed_methods)]
-fn run_template_git(cwd: &Path, args: &[&str]) {
+pub fn run_git_raw(cwd: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(cwd)
         .args(args)
@@ -247,15 +247,26 @@ fn run_template_git(cwd: &Path, args: &[&str]) {
         .env("GIT_COMMITTER_NAME", "Pamu Test")
         .env("GIT_COMMITTER_EMAIL", "test@pamu.local")
         .output()
-        .expect("git executable must be available for integration test templates");
+        .expect("git executable must be available for integration tests");
     assert!(
         output.status.success(),
-        "template git {:?} failed in {}: stdout={} stderr={}",
+        "git {:?} failed in {}: stdout={} stderr={}",
         args,
         cwd.display(),
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Runs `git` inside `cwd` with deterministic test author/committer identity and returns trimmed stdout.
+pub fn run_git(cwd: &Path, args: &[&str]) -> String {
+    run_git_raw(cwd, args).trim().to_string()
+}
+
+/// Runs `git` inside `cwd` with deterministic test author/committer identity for template seeding.
+fn run_template_git(cwd: &Path, args: &[&str]) {
+    let _ = run_git_raw(cwd, args);
 }
 
 /// Removes unused `.git/hooks` sample scripts from a template repository to minimize per-test file copies.

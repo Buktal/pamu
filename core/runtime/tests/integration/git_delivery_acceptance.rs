@@ -31,8 +31,7 @@
 //!    other.
 #![allow(clippy::disallowed_methods)]
 
-use crate::common;
-use crate::common::ProviderCapabilitiesTestExt;
+use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 
 use std::{
     collections::HashMap,
@@ -74,31 +73,6 @@ use pamu_provider_api::{
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
-
-/// Runs a local `git` subprocess inside `cwd` with deterministic identity and asserts exit code 0.
-fn run_git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LANGUAGE", "C")
-        .env("LC_ALL", "C")
-        .env("GIT_AUTHOR_NAME", "Pamu Acceptance")
-        .env("GIT_AUTHOR_EMAIL", "acceptance@pamu.local")
-        .env("GIT_COMMITTER_NAME", "Pamu Acceptance")
-        .env("GIT_COMMITTER_EMAIL", "acceptance@pamu.local")
-        .output()
-        .expect("git executable must be available for git delivery acceptance tests");
-    assert!(
-        output.status.success(),
-        "git {:?} failed in {}: stdout={} stderr={}",
-        args,
-        cwd.display(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
 
 /// Converts a filesystem path to forward slashes so Git hooks (`#!/bin/sh`) handle Windows paths cleanly.
 fn posix_path(path: &Path) -> String {
