@@ -201,6 +201,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       docsLocalAffected,
       astRuleAffected,
       bunLockAffected,
+      contractsOnlyAffected,
     ] = await Promise.all([
       queryAllMoonTasks(),
       Promise.all(adapterFiles.map((file) => queryMoonAffected([file]))),
@@ -222,6 +223,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
         ".config/ast-grep/rules/design/design-no-raw-palette-color.yml",
       ]),
       queryMoonAffected(["bun.lock"]),
+      queryMoonAffected(["packages/contracts/bindings.ts"]),
     ]);
 
     for (const affected of adapterResults) {
@@ -230,6 +232,13 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       expect(affected.tasks).toContain("workspace:rust-clippy");
       expect(affected.tasks).toContain("workspace:rust-test");
       expect(affected.tasks).toContain("workspace:scripts-test");
+      const adapterPlan = planCiJobs(affected.descriptors, allTasks, [
+        "core/adapters/claude/src/lib.rs",
+      ]);
+      expect(adapterPlan.rustTestTargets).toContain("workspace:rust-test");
+      expect(adapterPlan.rustTestTargets).not.toContain(
+        "workspace:contracts-check",
+      );
     }
 
     expect(bridgeAffected.tasks).toContain("claude-bridge:build");
@@ -332,5 +341,23 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
     ]);
     expect(bunLockPlan.frontend).toBe(true);
     expect(bunLockPlan.frontendTargets).toContain("workspace:js-audit");
+
+    const contractsPlan = planCiJobs(
+      contractsOnlyAffected.descriptors,
+      allTasks,
+      ["packages/contracts/bindings.ts"],
+    );
+    expect(contractsPlan.rustTest).toBe(true);
+    expect(contractsPlan.rustTestTargets).toEqual(["workspace:rust-test"]);
+
+    const contractsIsolatedPlan = planCiJobs(
+      [{ target: "workspace:contracts-check", tags: ["ci-rust-test"] }],
+      allTasks,
+      ["packages/contracts/bindings.ts"],
+    );
+    expect(contractsIsolatedPlan.rustTest).toBe(true);
+    expect(contractsIsolatedPlan.rustTestTargets).toEqual([
+      "workspace:contracts-check",
+    ]);
   }, 30_000);
 });

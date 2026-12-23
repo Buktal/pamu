@@ -66,7 +66,14 @@ export function planCiJobs(
   const automationTargets = targetsWithTag(affectedTasks, "ci-automation");
   const docsTargets = targetsWithTag(affectedTasks, "ci-docs");
   const rustLintTargets = targetsWithTag(affectedTasks, "ci-rust-lint");
-  const rustTestTargets = targetsWithTag(affectedTasks, "ci-rust-test");
+  const rawRustTestTargets = targetsWithTag(affectedTasks, "ci-rust-test");
+  // `workspace:rust-test` runs the full workspace nextest suite, which already executes
+  // `pamu::ipc::tests::export_contracts`; omit redundant `-p pamu` compilation when both trigger.
+  const rustTestTargets = rawRustTestTargets.includes("workspace:rust-test")
+    ? rawRustTestTargets.filter(
+        (target) => target !== "workspace:contracts-check",
+      )
+    : rawRustTestTargets;
   const rustPlatform =
     targetsWithTag(affectedTasks, "ci-rust-platform").length > 0;
   const desktopBuild =
@@ -122,6 +129,12 @@ export function planCiJobs(
 export function buildFallbackCiPlan(
   allTasks: readonly MoonTaskDescriptor[],
 ): CiJobPlan {
+  const rawRustTestTargets = targetsWithTag(allTasks, "ci-rust-test");
+  const rustTestTargets = rawRustTestTargets.includes("workspace:rust-test")
+    ? rawRustTestTargets.filter(
+        (target) => target !== "workspace:contracts-check",
+      )
+    : rawRustTestTargets;
   return {
     automationLint: true,
     automationTargets: targetsWithTag(allTasks, "ci-automation"),
@@ -133,7 +146,7 @@ export function buildFallbackCiPlan(
     rustLint: true,
     rustLintTargets: targetsWithTag(allTasks, "ci-rust-lint"),
     rustTest: true,
-    rustTestTargets: targetsWithTag(allTasks, "ci-rust-test"),
+    rustTestTargets,
     rustPlatform: true,
   };
 }

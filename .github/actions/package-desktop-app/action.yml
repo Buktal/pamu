@@ -1,9 +1,13 @@
 name: Package desktop app
-description: Downloads prebuilt frontend/bridge assets, runs `cargo tauri build`, verifies lockfiles, and collects installers via single-build xtask.
+description: Downloads prebuilt frontend/bridge assets, runs `cargo tauri build`, verifies lockfiles, and collects installers via a reusable host dev `xtask` build.
 inputs:
   artifact-name:
     description: Shared frontend/bridge artifact name to download.
     required: true
+  download-assets:
+    description: Whether to download shared frontend/bridge assets (set false on subsequent targets in the same job).
+    required: false
+    default: "true"
   target:
     description: Rust target triple to compile and collect.
     required: true
@@ -18,10 +22,10 @@ inputs:
     description: Assert collected AppImage carries POSIX executable bit before upload.
     required: false
     default: "false"
-  host-xtask:
-    description: Build and run xtask on the host target instead of `inputs.target` (for cross-compiled macOS x64).
+  xtask-bin:
+    description: Optional prebuilt host xtask binary path to reuse instead of rebuilding xtask.
     required: false
-    default: "false"
+    default: ""
 outputs:
   xtask-bin:
     description: Path to the built xtask binary (with smoke-db seeding enabled) reused by downstream smoke steps.
@@ -30,7 +34,8 @@ runs:
   using: composite
   steps:
     - name: Download shared frontend and bridge assets
-      uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+      if: inputs.download-assets == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: ${{ inputs.artifact-name }}
         path: apps/desktop
@@ -63,21 +68,21 @@ runs:
         RUST_TARGET: ${{ inputs.target }}
         BUNDLE_FORMATS: ${{ inputs.formats }}
         CHECK_APPIMAGE_EXEC: ${{ inputs.check-appimage-exec }}
-        HOST_XTASK: ${{ inputs.host-xtask }}
+        PREBUILT_XTASK_BIN: ${{ inputs.xtask-bin }}
       run: |
         set -euo pipefail
         ext=""
         if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
           ext=".exe"
         fi
-        # Build xtask once with default features (including smoke-db seeding): reuse `--target`
-        # release artifacts on native runners and use fast debug host builds on cross-compiled macOS x64.
-        if [[ "$HOST_XTASK" == "true" ]]; then
+        # Build host dev xtask once (avoiding ThinLTO release link overhead) and reuse it across
+        # targets in multi-arch jobs such as dual-architecture macOS packaging.
+        if [[ -n "$PREBUILT_XTASK_BIN" ]]; then
+          xtask_bin="$PREBUILT_XTASK_BIN"
+          test -x "$xtask_bin"
+        else
           cargo build --locked --package xtask
           xtask_bin="${PWD}/target/debug/xtask${ext}"
-        else
-          cargo build --locked --release --target "$RUST_TARGET" --package xtask
-          xtask_bin="${PWD}/target/${RUST_TARGET}/release/xtask${ext}"
         fi
         "$xtask_bin" collect-desktop-package "$RUST_TARGET" "$BUNDLE_FORMATS"
         xtask_bin_out="$xtask_bin"

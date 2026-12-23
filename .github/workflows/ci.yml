@@ -234,7 +234,7 @@ jobs:
           rust-components: "rustfmt,clippy"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-rust-lint-v3
+          key: ci-rust-lint-v4
           cache-bin: false
           cache-on-failure: false
       - name: Run affected Rust formatting, dependency audit, and Clippy via moon
@@ -286,7 +286,7 @@ jobs:
         run: bun install --frozen-lockfile
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-rust-test-v3
+          key: ci-rust-test-v4
           cache-bin: false
           cache-on-failure: false
       - name: Run affected Rust workspace tests and contract checks via moon
@@ -303,7 +303,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.rust_platform == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -318,12 +318,13 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
-          mise-tools: "node"
+          mise-tools: "node cargo-nextest"
           rust: "true"
           rust-components: "clippy"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-clippy-${{ matrix.platform }}-v3
+          key: ci-platform-${{ matrix.platform }}-v4
+          cache-bin: false
           cache-on-failure: false
       - name: Prepare Tauri resource stubs for Clippy
         shell: bash
@@ -341,8 +342,8 @@ jobs:
             export TEMP="$win_temp"
             export TMP="$win_temp"
           fi
-          cargo test --locked --lib -p pamu-platform -p pamu-provider-api -p pamu-adapter-support -p pamu-adapter-acp -p pamu-adapter-antigravity -p pamu-adapter-opencode -p pamu-adapter-pi -p pamu -- --skip export_contracts
-          cargo test --locked --lib -p pamu-agent-runtime -- terminal:: workspace:: workspace_files:: worktrees:: checkpoints:: git:: pull_requests:: storage:: support::
+          cargo nextest run --locked --workspace --lib --no-fail-fast \
+            -E '(package(pamu) & not test(=ipc::tests::export_contracts)) | (package(pamu-agent-runtime) & test(/(^|::)(terminal|workspace|workspace_files|worktrees|checkpoints|git|pull_requests|storage|support)::/)) | package(pamu-platform) | package(pamu-provider-api) | package(pamu-adapter-support) | package(pamu-adapter-acp) | package(pamu-adapter-antigravity) | package(pamu-adapter-opencode) | package(pamu-adapter-pi)'
 
   ci-gate:
     name: CI Gate

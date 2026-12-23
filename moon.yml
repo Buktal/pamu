@@ -631,7 +631,6 @@ tasks:
       - "automation-lint"
       - "rust-fmt"
       - "rust-deps"
-      - "contracts-check"
       - "typecheck"
       - "claude-bridge:test"
       - "desktop:test"

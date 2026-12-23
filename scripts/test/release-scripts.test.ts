@@ -19,6 +19,7 @@ interface WorkflowStep {
 }
 
 interface WorkflowJob {
+  "runs-on"?: string;
   permissions?: Record<string, string>;
   defaults?: { run?: { shell?: string } };
   container?: { image?: string; options?: string };
@@ -138,6 +139,7 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
         for (const step of job.steps ?? []) {
           if (step.uses?.startsWith("Swatinem/rust-cache@")) {
             expect(step.with?.["cache-on-failure"]).toBe(false);
+            expect(step.with?.["cache-bin"]).toBe(false);
           }
         }
       }
@@ -210,8 +212,15 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
       ),
     ).toBe(true);
 
-    for (const jobId of ["preflight", "build", "build-ubuntu", "publish"]) {
+    for (const jobId of [
+      "preflight",
+      "build-windows",
+      "build-macos",
+      "build-ubuntu",
+      "publish",
+    ]) {
       const job = jobs[jobId];
+      expect(job, `Missing release.yml job ${jobId}`).toBeDefined();
       expect(
         job?.steps?.some((step) => step.run?.includes("bun install")),
       ).toBe(false);
@@ -230,11 +239,21 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
       /^ghcr\.io\/buktal\/pamu-ci:latest@sha256:[0-9a-f]{64}$/,
     );
     expect(jobs["build-ubuntu"]?.container?.options).toContain("--init");
-    const macX64 = jobs.build?.strategy?.matrix?.include?.find(
-      (entry) => entry.platform === "macos-x64",
+    expect(jobs["build-macos"]?.["runs-on"]).toBe("macos-15");
+    const releaseMacToolchain = jobs["build-macos"]?.steps?.find(
+      (step) => step.uses === "./.github/actions/setup-toolchain",
     );
-    expect(macX64?.runner).toBe("macos-15");
-    expect(macX64?.target).toBe("x86_64-apple-darwin");
+    expect(String(releaseMacToolchain?.with?.["rust-targets"] ?? "")).toContain(
+      "aarch64-apple-darwin",
+    );
+    expect(String(releaseMacToolchain?.with?.["rust-targets"] ?? "")).toContain(
+      "x86_64-apple-darwin",
+    );
+    const releaseMacRuns = (jobs["build-macos"]?.steps ?? [])
+      .map((step) => step.run ?? "")
+      .join("\n");
+    expect(releaseMacRuns).toContain("aarch64-apple-darwin");
+    expect(releaseMacRuns).toContain("x86_64-apple-darwin");
   });
 
   test("ci.yml, desktop-packages.yml, and zizmor.yml uphold job isolation, digest pinning, and platform tests", () => {
@@ -253,7 +272,15 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
           step.with?.["use-cache"] === "true",
       ),
     ).toBe(true);
-    for (const jobId of ["package", "package-ubuntu"]) {
+    for (const jobId of [
+      "package-windows",
+      "package-macos",
+      "package-ubuntu",
+    ]) {
+      expect(
+        pkgJobs[jobId],
+        `Missing desktop-packages.yml job ${jobId}`,
+      ).toBeDefined();
       expect(
         pkgJobs[jobId]?.steps?.some((step) =>
           step.run?.includes("bun install"),
@@ -265,14 +292,30 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
         ),
       ).toBe(true);
     }
+    expect(pkgJobs["package-macos"]?.["runs-on"]).toBe("macos-15");
+    const pkgMacToolchain = pkgJobs["package-macos"]?.steps?.find(
+      (step) => step.uses === "./.github/actions/setup-toolchain",
+    );
+    expect(String(pkgMacToolchain?.with?.["rust-targets"] ?? "")).toContain(
+      "aarch64-apple-darwin",
+    );
+    expect(String(pkgMacToolchain?.with?.["rust-targets"] ?? "")).toContain(
+      "x86_64-apple-darwin",
+    );
+    const macPackageSteps = (pkgJobs["package-macos"]?.steps ?? []).filter(
+      (step) => step.uses === "./.github/actions/package-desktop-app",
+    );
+    expect(macPackageSteps.map((step) => step.with?.target)).toEqual([
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+    ]);
+    expect(macPackageSteps[1]?.with?.["download-assets"]).toBe("false");
+    expect(String(macPackageSteps[1]?.with?.["xtask-bin"] ?? "")).toContain(
+      "pkg-arm64.outputs.xtask-bin",
+    );
     expect(pkgJobs["package-ubuntu"]?.container?.image).toMatch(
       /^ghcr\.io\/buktal\/pamu-ci:latest@sha256:[0-9a-f]{64}$/,
     );
-    expect(
-      pkgJobs["package-ubuntu"]?.steps?.find((step) =>
-        step.uses?.startsWith("Swatinem/rust-cache@"),
-      )?.with?.["cache-bin"],
-    ).toBe(false);
     const packageAction = readRepoUtf8(
       ".github",
       "actions",
@@ -280,6 +323,7 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
       "action.yml",
     );
     expect(packageAction).toContain('cygpath -w "$xtask_bin"');
+    expect(packageAction).not.toContain("--release --target");
     const smokeMatrix =
       pkgJobs["smoke-ubuntu"]?.strategy?.matrix?.include ?? [];
     expect(smokeMatrix.map((entry) => entry.ubuntu)).toEqual([
@@ -318,36 +362,36 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
       const job = ciJobs[jobId];
       expect(job?.defaults?.run?.shell).toBe("bash");
       expect(job?.container?.options).toContain("--init");
-      expect(
-        job?.steps?.find((step) =>
-          step.uses?.startsWith("Swatinem/rust-cache@"),
-        )?.with?.["cache-bin"],
-      ).toBe(false);
     }
     const platformToolchainStep = ciJobs["rust-platform-checks"]?.steps?.find(
       (step) => step.uses === "./.github/actions/setup-toolchain",
     );
-    expect(String(platformToolchainStep?.with?.["mise-tools"] ?? "")).toContain(
-      "node",
+    const platformMiseTools = String(
+      platformToolchainStep?.with?.["mise-tools"] ?? "",
     );
+    expect(platformMiseTools).toContain("node");
+    expect(platformMiseTools).toContain("cargo-nextest");
     const platformTestsStep = ciJobs["rust-platform-checks"]?.steps?.find(
-      (step) => step.run?.includes("cargo test --locked --lib"),
+      (step) =>
+        step.run?.includes("cargo nextest run --locked --workspace --lib"),
     );
     expect(platformTestsStep?.if).toBeUndefined();
     expect(platformTestsStep?.run).toContain("RUNNER_TEMP");
     for (const crateOrMod of [
-      "pamu-platform",
-      "pamu-provider-api",
-      "pamu-adapter-support",
-      "pamu-adapter-acp",
-      "pamu-adapter-antigravity",
-      "pamu-adapter-opencode",
-      "pamu-adapter-pi",
-      "-p pamu",
-      "pamu-agent-runtime",
-      "git::",
-      "pull_requests::",
-      "storage::",
+      "package(pamu)",
+      "ipc::tests::export_contracts",
+      "package(pamu-platform)",
+      "package(pamu-provider-api)",
+      "package(pamu-adapter-support)",
+      "package(pamu-adapter-acp)",
+      "package(pamu-adapter-antigravity)",
+      "package(pamu-adapter-opencode)",
+      "package(pamu-adapter-pi)",
+      "package(pamu-agent-runtime)",
+      "terminal",
+      "git",
+      "pull_requests",
+      "storage",
     ]) {
       expect(platformTestsStep?.run).toContain(crateOrMod);
     }
