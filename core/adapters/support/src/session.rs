@@ -76,9 +76,10 @@ impl JsonFrameTransport for JsonProcess {
         self.send(value).await
     }
 
-    /// Reads and parses one newline-delimited JSON frame from subprocess stdout.
+    /// Reads and parses one newline-delimited JSON frame from subprocess stdout without awaiting stderr
+    /// so `NdjsonChannel::next_frame` remains strictly cancel-safe inside `tokio::select!`.
     async fn receive_json(&mut self) -> Result<Option<Value>, String> {
-        self.receive::<Value>().await
+        self.receive_raw::<Value>().await
     }
 
     /// Attaches redacted subprocess stderr tail to an unexpected EOF diagnostic.
@@ -193,8 +194,10 @@ impl<T: JsonFrameTransport> NdjsonChannel<T> {
         // queued arrived before `request` was sent and must retain its earlier FIFO position.
         let outcome = timeout(deadline, async {
             loop {
-                let Some(frame) = self.transport.receive_json().await? else {
-                    return Err(self.transport.format_eof_error(eof_message).await);
+                let frame = match self.transport.receive_json().await {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => return Err(self.transport.format_eof_error(eof_message).await),
+                    Err(err) => return Err(self.transport.format_eof_error(&err).await),
                 };
                 match classify(&frame) {
                     CorrelationAction::Matched(result) => return result,

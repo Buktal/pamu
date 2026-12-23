@@ -664,6 +664,7 @@ pub(crate) trait CheckpointLifecycleHook: Send + Sync {
         thread_id: Uuid,
         turn_id: Uuid,
         terminal_status: TurnStatus,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> CheckpointHookFuture<'_, Vec<(Uuid, TurnCheckpointSummary)>>;
 
     /// Cleans up an orphaned pre-turn baseline snapshot when a turn aborts before provider dispatch.

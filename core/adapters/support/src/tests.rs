@@ -496,6 +496,34 @@ mod stdio {
         );
         crash_proc.close().await;
     }
+
+    /// Verifies `JsonProcess::receive_raw` returns malformed-JSON decode errors immediately without
+    /// parking on stderr so sibling `tokio::select!` branches never swallow protocol errors.
+    #[tokio::test]
+    async fn receive_raw_returns_malformed_json_error_immediately_without_stderr_wait() {
+        let Ok(node) = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        ) else {
+            return;
+        };
+        let mut cmd = pamu_platform::process::command(&node);
+        cmd.args([
+            "-e",
+            "process.stdout.write('{not-json\\n'); setTimeout(() => {}, 5000);",
+        ]);
+        let mut proc = JsonProcess::spawn(cmd).unwrap();
+        let err = tokio::time::timeout(
+            Duration::from_secs(2),
+            proc.receive_raw::<serde_json::Value>(),
+        )
+        .await
+        .expect("receive_raw must not park waiting for live child stderr")
+        .unwrap_err();
+        assert!(err.contains("Provider 事件格式错误"), "got: {err}");
+        proc.close().await;
+    }
 }
 
 mod shared_deep_modules {

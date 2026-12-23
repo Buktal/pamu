@@ -187,16 +187,39 @@ fn has_other_active_or_queued_turn(state: &State, thread_id: Uuid) -> bool {
         || state.compactions.is_promoting(thread_id)
 }
 
-/// Placement chosen under `State` lock right before awaiting `store.insert_turn` off-lock.
+/// Placement chosen under `State` lock right before live publication.
 pub(super) enum TurnPlacement {
     PostCompaction,
-    ImmediateOrQueued {
-        initial_status: TurnStatus,
-        requires_write_lease: bool,
-    },
+    ImmediateOrQueued { initial_status: TurnStatus },
 }
 
-/// Stages lease/queue placement and builds the persisted `Turn` row under a brief `State` lock.
+/// Validates under `State` lock that `thread_id` is mutable and eligible to accept a new turn,
+/// without mutating `write_leases` or `compactions` before off-lock SQLite persistence succeeds.
+pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<(), RuntimeError> {
+    state.ensure_thread_mutable(thread_id)?;
+    let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id)
+        && !state.write_leases.has_queued_turn(thread_id);
+    if has_other_active_or_queued_turn(state, thread_id) && !queue_behind_compaction {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::TurnInProgress,
+        ));
+    }
+    if queue_behind_compaction
+        && state
+            .compactions
+            .post_compaction_turns
+            .get(&thread_id)
+            .is_some_and(|queue| queue.len() >= MAX_POST_COMPACTION_TURNS_PER_THREAD)
+    {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::TurnInProgress,
+        ));
+    }
+    Ok(())
+}
+
+/// Stages lease/queue placement and builds the published `Turn` row under the same `State` lock
+/// that immediately inserts `live_turns` / `post_compaction_turns` and broadcasts `TurnAdded`.
 pub(super) fn stage_turn_placement(
     state: &mut State,
     thread_id: Uuid,
@@ -206,25 +229,10 @@ pub(super) fn stage_turn_placement(
     input: &TurnInput,
     now_ms: i64,
 ) -> Result<(Turn, TurnPlacement), RuntimeError> {
-    state.ensure_thread_mutable(thread_id)?;
+    validate_turn_can_stage(state, thread_id)?;
     let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id)
         && !state.write_leases.has_queued_turn(thread_id);
-    if has_other_active_or_queued_turn(state, thread_id) && !queue_behind_compaction {
-        return Err(RuntimeError::Core(
-            crate::error::RuntimeCoreError::TurnInProgress,
-        ));
-    }
     if queue_behind_compaction {
-        if state
-            .compactions
-            .post_compaction_turns
-            .get(&thread_id)
-            .is_some_and(|queue| queue.len() >= MAX_POST_COMPACTION_TURNS_PER_THREAD)
-        {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::TurnInProgress,
-            ));
-        }
         let turn = build_standard_turn(
             turn_id,
             next_ordinal,
@@ -263,17 +271,11 @@ pub(super) fn stage_turn_placement(
         queue_summary,
         now_ms,
     );
-    Ok((
-        turn,
-        TurnPlacement::ImmediateOrQueued {
-            initial_status,
-            requires_write_lease: input.permission_mode.requires_write_lease(),
-        },
-    ))
+    Ok((turn, TurnPlacement::ImmediateOrQueued { initial_status }))
 }
 
-/// Constructs a `TurnKind::Standard` row prior to SQLite insertion.
-fn build_standard_turn(
+/// Constructs a `TurnKind::Standard` row prior to SQLite insertion or live publication.
+pub(super) fn build_standard_turn(
     turn_id: Uuid,
     ordinal: u32,
     record: &Thread,
@@ -302,27 +304,5 @@ fn build_standard_turn(
         checkpoint: None,
         started_at,
         completed_at: None,
-    }
-}
-
-/// Rolls back staged write-lease acquisition if off-lock `store.insert_turn` fails.
-pub(super) fn rollback_staged_placement(
-    state: &mut State,
-    thread_id: Uuid,
-    turn_id: Uuid,
-    placement: &TurnPlacement,
-) {
-    if let TurnPlacement::ImmediateOrQueued {
-        initial_status,
-        requires_write_lease,
-    } = placement
-    {
-        if *initial_status == TurnStatus::Queued {
-            if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, Some(turn_id)) {
-                state.publish_queue_updates(updates);
-            }
-        } else if *requires_write_lease {
-            state.release_write_lease_and_promote(thread_id, Some(turn_id));
-        }
     }
 }

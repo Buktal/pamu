@@ -1486,6 +1486,7 @@ mod remote_push_tests {
             truncated: false,
             total_stdout_bytes: 0,
             timed_out: false,
+            cancelled: false,
         };
         let err = crate::git::cli::map_git_command_error("git push", &fake_out);
         let msg = err.to_string();

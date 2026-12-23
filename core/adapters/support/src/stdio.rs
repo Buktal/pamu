@@ -426,27 +426,31 @@ impl JsonProcess {
         }
     }
 
-    /// Reads and deserializes one cancel-safe bounded stdout JSON frame, attaching redacted stderr on failure.
-    pub async fn receive<T: DeserializeOwned>(&mut self) -> Result<Option<T>, String> {
+    /// Reads and deserializes one cancel-safe bounded stdout JSON frame without awaiting stderr.
+    ///
+    /// Suitable for direct use inside `tokio::select!`; callers that want redacted stderr appended
+    /// should invoke `format_error()` after winning the `select!` branch.
+    pub async fn receive_raw<T: DeserializeOwned>(&mut self) -> Result<Option<T>, String> {
         let line = match self.stdout.next_line().await {
             Ok(Some(line)) => line,
             Ok(None) => return Ok(None),
             Err(BoundedLineError::LineTooLong { limit_bytes }) => {
-                return Err(self
-                    .format_error(format!("Provider 单行输出超过 {limit_bytes} 字节上限"))
-                    .await);
+                return Err(format!("Provider 单行输出超过 {limit_bytes} 字节上限"));
             }
             Err(BoundedLineError::Io(error)) => {
-                return Err(self
-                    .format_error(format!("无法读取 Provider 进程：{error}"))
-                    .await);
+                return Err(format!("无法读取 Provider 进程：{error}"));
             }
         };
-        match serde_json::from_str(&line) {
-            Ok(parsed) => Ok(Some(parsed)),
-            Err(error) => Err(self
-                .format_error(format!("Provider 事件格式错误：{error}"))
-                .await),
+        serde_json::from_str(&line)
+            .map(Some)
+            .map_err(|error| format!("Provider 事件格式错误：{error}"))
+    }
+
+    /// Reads and deserializes one bounded stdout JSON frame, attaching redacted stderr on failure.
+    pub async fn receive<T: DeserializeOwned>(&mut self) -> Result<Option<T>, String> {
+        match self.receive_raw().await {
+            Ok(frame) => Ok(frame),
+            Err(error) => Err(self.format_error(error).await),
         }
     }
 

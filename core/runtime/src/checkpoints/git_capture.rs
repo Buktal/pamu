@@ -3,12 +3,14 @@
 //! Never mutates the user's real Git index, `HEAD`, branches, or reflog.
 
 use std::{
+    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     RuntimeError,
@@ -48,7 +50,32 @@ pub enum CaptureOutcome {
     NonGit,
 }
 
-/// Executes one timed Git command via the shared `GitCli` process-tree runner, mapping timeouts to `CheckpointError::Timeout`.
+thread_local! {
+    static CAPTURE_CANCEL: RefCell<Option<CancellationToken>> = const { RefCell::new(None) };
+}
+
+/// RAII guard restoring the thread-local checkpoint cancellation token on scope exit.
+struct CaptureCancelScopeGuard {
+    previous: Option<CancellationToken>,
+}
+
+impl Drop for CaptureCancelScopeGuard {
+    fn drop(&mut self) {
+        CAPTURE_CANCEL.with(|slot| {
+            *slot.borrow_mut() = self.previous.take();
+        });
+    }
+}
+
+/// Runs `f` on the current blocking thread with `cancel` propagated into every `run_git_timed` call.
+pub(super) fn with_capture_cancel<T>(cancel: CancellationToken, f: impl FnOnce() -> T) -> T {
+    let previous = CAPTURE_CANCEL.with(|slot| slot.borrow_mut().replace(cancel));
+    let _guard = CaptureCancelScopeGuard { previous };
+    f()
+}
+
+/// Executes one timed Git command via the shared `GitCli` process-tree runner, mapping timeouts to
+/// `CheckpointError::Timeout` and honoring any thread-local `with_capture_cancel` token.
 pub(super) fn run_git_timed(
     cli: &GitCli,
     cwd: &Path,
@@ -58,15 +85,24 @@ pub(super) fn run_git_timed(
     timeout: Duration,
     max_stdout_bytes: usize,
 ) -> Result<GitOutput, RuntimeError> {
-    let out = cli.run_with_options(GitRunOptions {
-        cwd,
-        args,
-        stdin,
-        extra_env,
-        timeout: Some(timeout),
-        max_stdout_bytes,
-        truncate_prefix_bytes: None,
-    })?;
+    let cancel = CAPTURE_CANCEL.with(|slot| slot.borrow().clone());
+    let out = cli.run_with_options_cancellable(
+        GitRunOptions {
+            cwd,
+            args,
+            stdin,
+            extra_env,
+            timeout: Some(timeout),
+            max_stdout_bytes,
+            truncate_prefix_bytes: None,
+        },
+        cancel.as_ref(),
+    )?;
+    if out.cancelled {
+        return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+            "checkpoint git subprocess cancelled".into(),
+        )));
+    }
     if out.timed_out {
         return Err(RuntimeError::Checkpoint(CheckpointError::Timeout(
             "checkpoint git subprocess timed out".into(),

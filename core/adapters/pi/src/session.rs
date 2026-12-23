@@ -158,11 +158,10 @@ impl Session {
                     Some(ProviderCommand::CancelSubagent { .. }) => {}
                     Some(ProviderCommand::Shutdown) | None => return Ok(()),
                 },
-                event = self.channel.next_frame() => {
-                    let Some(event) = event? else {
-                        return Err(self.channel.format_error("Pi 进程已退出").await);
-                    };
-                    self.receive(event).await?;
+                event = self.channel.next_frame() => match event {
+                    Ok(Some(event)) => self.receive(event).await?,
+                    Ok(None) => return Err(self.channel.format_error("Pi 进程已退出").await),
+                    Err(error) => return Err(self.channel.format_error(&error).await),
                 },
             }
         }

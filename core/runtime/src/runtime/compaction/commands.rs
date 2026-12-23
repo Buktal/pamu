@@ -1,7 +1,7 @@
 //! Public compaction command entry points (`compact_thread`, `cancel_thread_compaction`),
 //! off-lock precondition validation, and compaction turn persistence helpers.
 
-use pamu_provider_api::{CompactionTrigger, TurnStatus};
+use pamu_provider_api::{CompactionTrigger, TurnStatus, WorkspaceBinding};
 use uuid::Uuid;
 
 use crate::{
@@ -64,44 +64,50 @@ struct CompactionTurnStaging<'a> {
     now_ms: i64,
 }
 
-/// Enqueues atomic SQLite insertion of a compaction turn plus its initial `TurnItem::Compaction`
-/// onto the FIFO writer lane, publishes `TurnAdded`, and emits `Running` thread activity.
-fn stage_compaction_turn(state: &mut State, staging: CompactionTurnStaging<'_>) -> Turn {
-    let CompactionTurnStaging {
-        thread_id,
-        turn_id,
-        next_ordinal,
-        record,
-        status,
-        item,
-        now_ms,
-    } = staging;
-    let turn = Turn {
-        id: turn_id,
+/// Builds a `TurnKind::Compaction` row with its initial `TurnItem::Compaction`.
+fn build_compaction_turn(staging: &CompactionTurnStaging<'_>) -> Turn {
+    Turn {
+        id: staging.turn_id,
         kind: TurnKind::Compaction,
-        ordinal: next_ordinal,
-        instance_id: Some(record.instance_id.clone()),
-        provider: Some(record.provider.provider.clone()),
-        model_id: record.model_id.clone(),
+        ordinal: staging.next_ordinal,
+        instance_id: Some(staging.record.instance_id.clone()),
+        provider: Some(staging.record.provider.provider.clone()),
+        model_id: staging.record.model_id.clone(),
         prompt: String::new(),
         response: String::new(),
-        status,
-        permission_mode: record.permission_mode,
+        status: staging.status,
+        permission_mode: staging.record.permission_mode,
         attachments: Vec::new(),
         references: Vec::new(),
         queue: None,
         error: None,
-        items: vec![item.clone()],
+        items: vec![staging.item.clone()],
         failure: None,
         checkpoint: None,
-        started_at: now_ms,
+        started_at: staging.now_ms,
         completed_at: None,
-    };
+    }
+}
+
+/// Publishes an already-persisted compaction turn, syncs its authoritative status/item + `seq`
+/// onto the FIFO writer lane, broadcasts `TurnAdded`, and emits `Running` thread activity.
+fn publish_persisted_compaction_turn(
+    state: &mut State,
+    staging: CompactionTurnStaging<'_>,
+) -> Turn {
+    let turn = build_compaction_turn(&staging);
+    let CompactionTurnStaging {
+        thread_id,
+        turn_id,
+        record,
+        status,
+        item,
+        now_ms,
+        ..
+    } = staging;
     let next_seq = state.current_seq(thread_id) + 1;
-    let turn_for_db = turn.clone();
     let persisted_items = vec![(0_i64, item)];
     state.enqueue_store_write(move |store| {
-        store.insert_turn(thread_id, &turn_for_db, next_seq, now_ms)?;
         let checkpoint = TurnFlushBatch {
             turn_id,
             status,
@@ -128,7 +134,7 @@ fn stage_compaction_turn(state: &mut State, staging: CompactionTurnStaging<'_>) 
     turn
 }
 
-/// Queues a compaction behind an active turn under `State` lock and returns the API response.
+/// Queues an already-persisted compaction behind an active turn under `State` lock.
 fn enqueue_compaction_turn(
     state: &mut State,
     thread_id: Uuid,
@@ -151,7 +157,7 @@ fn enqueue_compaction_turn(
         now_ms,
     );
     let item_id = item.id().to_string();
-    stage_compaction_turn(
+    publish_persisted_compaction_turn(
         state,
         CompactionTurnStaging {
             thread_id,
@@ -182,7 +188,7 @@ fn enqueue_compaction_turn(
     }
 }
 
-/// Starts a compaction immediately on an idle thread under `State` lock and returns the API response.
+/// Starts an already-persisted compaction immediately on an idle thread under `State` lock.
 fn start_compaction_turn_now(
     state: &mut State,
     turn_id: Uuid,
@@ -204,7 +210,7 @@ fn start_compaction_turn_now(
         ctx.custom_instructions.clone(),
         now_ms,
     );
-    let turn = stage_compaction_turn(
+    let turn = publish_persisted_compaction_turn(
         state,
         CompactionTurnStaging {
             thread_id,
@@ -286,6 +292,99 @@ impl AgentRuntime {
             .await
     }
 
+    /// Validates compaction preconditions under `State` lock and persists the compaction turn + item
+    /// off-lock before any in-memory compaction queue or broadcast state is mutated.
+    async fn persist_compaction_turn_off_lock(
+        &self,
+        request: &CompactThreadRequest,
+        fresh: &CompactStoreSnapshot,
+        runtime_launch: &pamu_provider_api::ResolvedProviderLaunch,
+        provider: &dyn pamu_provider_api::ProviderAdapter,
+    ) -> Result<(Uuid, i64, Option<String>), RuntimeError> {
+        let thread_id = request.thread_id;
+        let (turn_id, now_ms, custom_instructions, write) = {
+            let mut state = self.inner.state.lock().await;
+            validate_compact_state_gates(&state, thread_id)?;
+            state.seed_thread_seq(thread_id, fresh.db_seq);
+            state.cache_thread_meta(&fresh.record);
+
+            let effective_caps =
+                self.effective_thread_capabilities(&state, thread_id, runtime_launch, provider);
+            if !effective_caps.compact {
+                return Err(RuntimeError::SessionOps(
+                    SessionOpsError::CompactionUnsupported,
+                ));
+            }
+            let has_busy_turn = state.has_active_or_queued_turn(thread_id);
+            if !has_busy_turn && fresh.completed_turns == 0 {
+                return Err(RuntimeError::SessionOps(
+                    SessionOpsError::CompactionEmptyThread,
+                ));
+            }
+            if state.has_pending_handoff(thread_id, fresh.pending_handoff_id)
+                && fresh.record.native_session.is_none()
+            {
+                return Err(RuntimeError::SessionOps(
+                    SessionOpsError::CompactionEmptyThread,
+                ));
+            }
+            let custom_instructions = normalize_custom_instructions(
+                request.custom_instructions.clone(),
+                effective_caps.compact_custom_instructions,
+            );
+            let turn_id = Uuid::new_v4();
+            let now_ms = now_epoch_millis();
+            let tokens_before = fresh
+                .record
+                .context_usage
+                .and_then(|u| u32::try_from(u.used_tokens).ok());
+            let initial_status = if has_busy_turn {
+                TurnStatus::Queued
+            } else {
+                TurnStatus::Starting
+            };
+            let initial_compaction_status = if has_busy_turn {
+                CompactionStatus::Queued
+            } else {
+                CompactionStatus::Running
+            };
+            let initial_item = build_compaction_item(
+                turn_id,
+                request.trigger,
+                initial_compaction_status,
+                tokens_before,
+                custom_instructions.clone(),
+                now_ms,
+            );
+            let turn_for_db = build_compaction_turn(&CompactionTurnStaging {
+                thread_id,
+                turn_id,
+                next_ordinal: fresh.next_ordinal,
+                record: &fresh.record,
+                status: initial_status,
+                item: initial_item.clone(),
+                now_ms,
+            });
+            let persisted_items = vec![(0_i64, initial_item)];
+            let write = self.inner.store.enqueue_write(move |store| {
+                store.insert_turn(thread_id, &turn_for_db, 0, now_ms)?;
+                let checkpoint = TurnFlushBatch {
+                    turn_id,
+                    status: initial_status,
+                    error: None,
+                    failure: None,
+                    completed_at: None,
+                    items: &persisted_items,
+                    plan: None,
+                };
+                store.persist_turn_checkpoint(thread_id, &checkpoint, 0, now_ms)
+            });
+            (turn_id, now_ms, custom_instructions, write)
+        };
+        write.await?;
+        Ok((turn_id, now_ms, custom_instructions))
+    }
+
     /// Triggers manual or queued context compaction on an existing thread without blocking `State`.
     pub async fn compact_thread(
         &self,
@@ -300,6 +399,14 @@ impl AgentRuntime {
         let record = initial.record;
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
+        let binding = provider.workspace_binding(&runtime_launch.spec);
+        let _removal_guard = if binding == WorkspaceBinding::Local
+            && let Some(wt_path) = record.worktree_path.as_deref()
+        {
+            Some(self.worktree_removal_gate().enter_operation(wt_path)?)
+        } else {
+            None
+        };
         let mut prepared_mcps = self.prepare_session_mcp_servers(&record).await;
         let servers = std::mem::take(&mut prepared_mcps.servers);
         let fingerprint = std::mem::take(&mut prepared_mcps.fingerprint);
@@ -320,39 +427,14 @@ impl AgentRuntime {
             return Err(RuntimeError::Core(RuntimeCoreError::CommandConflict));
         }
 
+        let (turn_id, now_ms, custom_instructions) = self
+            .persist_compaction_turn_off_lock(&request, &fresh, &runtime_launch, &*provider)
+            .await?;
+
         let (result, persist) = {
             let mut state = self.inner.state.lock().await;
             validate_compact_state_gates(&state, thread_id)?;
-            state.seed_thread_seq(thread_id, fresh.db_seq);
-            state.cache_thread_meta(&fresh.record);
-
-            let effective_caps =
-                self.effective_thread_capabilities(&state, thread_id, &runtime_launch, &*provider);
-            if !effective_caps.compact {
-                return Err(RuntimeError::SessionOps(
-                    SessionOpsError::CompactionUnsupported,
-                ));
-            }
             let has_busy_turn = state.has_active_or_queued_turn(thread_id);
-            if !has_busy_turn && fresh.completed_turns == 0 {
-                return Err(RuntimeError::SessionOps(
-                    SessionOpsError::CompactionEmptyThread,
-                ));
-            }
-            if state.has_pending_handoff(thread_id, fresh.pending_handoff_id)
-                && fresh.record.native_session.is_none()
-            {
-                return Err(RuntimeError::SessionOps(
-                    SessionOpsError::CompactionEmptyThread,
-                ));
-            }
-            let custom_instructions = normalize_custom_instructions(
-                request.custom_instructions,
-                effective_caps.compact_custom_instructions,
-            );
-            let turn_id = Uuid::new_v4();
-            let now_ms = now_epoch_millis();
-
             let result = if has_busy_turn {
                 enqueue_compaction_turn(
                     &mut state,

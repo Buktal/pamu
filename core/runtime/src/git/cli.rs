@@ -2,7 +2,6 @@
 //! streaming bounded output capture, shared blocking/pathspec helpers, and cached repo resolution.
 
 use std::{
-    env,
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Stdio,
@@ -10,24 +9,22 @@ use std::{
     time::Duration,
 };
 
-use pamu_platform::{
-    paths::local_app_data_dir,
-    process::{
-        ManagedChild, command as build_tokio_process_command, find_executable_in_path,
-        strip_outer_quotes,
-    },
-};
+use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
     sync::Notify,
 };
+use tokio_util::sync::CancellationToken;
 
 use crate::RuntimeError;
 
 use super::{
-    repo_cache::{RepoResolutionCache, is_cached_repository_valid, parse_rev_parse_repository},
+    repo_cache::{
+        RepoResolutionCache, discover_git_binary, is_cached_repository_valid,
+        parse_rev_parse_repository,
+    },
     types::{GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitUnavailableReason},
 };
 
@@ -206,13 +203,27 @@ pub(crate) struct GitOutput {
     pub stderr: String,
     pub truncated: bool,
     pub timed_out: bool,
+    pub cancelled: bool,
     pub total_stdout_bytes: u64,
 }
 
 impl GitOutput {
-    /// Returns whether the command exited cleanly with status code `0`, untruncated stdout, and no timeout.
+    /// Returns a cancelled empty output produced when an external `CancellationToken` aborts execution.
+    fn cancelled() -> Self {
+        Self {
+            exit_code: None,
+            stdout: Vec::new(),
+            stderr: String::new(),
+            truncated: false,
+            timed_out: false,
+            cancelled: true,
+            total_stdout_bytes: 0,
+        }
+    }
+
+    /// Returns whether the command exited cleanly with status code `0`, untruncated stdout, and no timeout or cancellation.
     pub(crate) fn succeeded(&self) -> bool {
-        self.exit_code == Some(0) && !self.truncated && !self.timed_out
+        self.exit_code == Some(0) && !self.truncated && !self.timed_out && !self.cancelled
     }
 
     /// Decodes `stdout` as UTF-8 lossily for metadata parsers.
@@ -384,6 +395,19 @@ impl GitCli {
         &self,
         opts: GitRunOptions<'_>,
     ) -> Result<GitOutput, RuntimeError> {
+        self.run_with_options_cancellable_async(opts, None).await
+    }
+
+    /// Executes one `git` subprocess asynchronously with optional external cancellation that
+    /// immediately reclaims the managed subprocess tree.
+    pub(crate) async fn run_with_options_cancellable_async(
+        &self,
+        opts: GitRunOptions<'_>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<GitOutput, RuntimeError> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Ok(GitOutput::cancelled());
+        }
         let binary = self
             .resolve_binary()
             .ok_or(RuntimeError::Git(crate::error::GitError::Unavailable))?;
@@ -431,13 +455,16 @@ impl GitCli {
         });
         let stderr_task = tokio::spawn(async move { read_bounded_stderr_async(stderr_pipe).await });
 
-        let (exit_code, timed_out, overflowed) =
-            wait_managed_child(&mut child, opts.timeout, &overflow_notify).await?;
-
+        let wait_outcome =
+            wait_managed_child(&mut child, opts.timeout, &overflow_notify, cancel).await?;
         if let Some(task) = stdin_task {
             let _ = task.await;
         }
-        let (stdout, truncated, total_stdout_bytes) = if timed_out {
+        let timed_out = matches!(wait_outcome, ManagedWaitOutcome::TimedOut);
+        let cancelled = matches!(wait_outcome, ManagedWaitOutcome::Cancelled);
+        let overflowed = matches!(wait_outcome, ManagedWaitOutcome::Overflowed);
+        let aborted = timed_out || cancelled;
+        let (stdout, truncated, total_stdout_bytes) = if aborted {
             stdout_task.abort();
             (Vec::new(), false, 0)
         } else {
@@ -450,25 +477,43 @@ impl GitCli {
                 })?
                 .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
         };
-        let stderr = if timed_out {
+        let stderr = if aborted {
             stderr_task.abort();
             String::new()
         } else {
             stderr_task.await.unwrap_or_default()
         };
-
+        let exit_code = match wait_outcome {
+            ManagedWaitOutcome::Exited(code) if !truncated => code,
+            _ => None,
+        };
         Ok(GitOutput {
-            exit_code: if overflowed || truncated {
-                None
-            } else {
-                exit_code
-            },
+            exit_code,
             stdout,
             stderr,
             truncated: truncated || overflowed,
             timed_out,
+            cancelled,
             total_stdout_bytes,
         })
+    }
+
+    /// Executes one `git` subprocess synchronously with optional external cancellation.
+    pub(crate) fn run_with_options_cancellable(
+        &self,
+        opts: GitRunOptions<'_>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<GitOutput, RuntimeError> {
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => handle.block_on(self.run_with_options_cancellable_async(opts, cancel)),
+            Err(_) => {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
+                rt.block_on(self.run_with_options_cancellable_async(opts, cancel))
+            }
+        }
     }
 
     /// Executes one `git` subprocess synchronously by driving `run_with_options_async` on the
@@ -477,16 +522,7 @@ impl GitCli {
         &self,
         opts: GitRunOptions<'_>,
     ) -> Result<GitOutput, RuntimeError> {
-        match tokio::runtime::Handle::try_current() {
-            Ok(handle) => handle.block_on(self.run_with_options_async(opts)),
-            Err(_) => {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
-                rt.block_on(self.run_with_options_async(opts))
-            }
-        }
+        self.run_with_options_cancellable(opts, None)
     }
 
     /// Executes one `git` subprocess with standardized env isolation, config guardrails, and bounded streaming capture.
@@ -557,93 +593,57 @@ fn map_managed_spawn_error(detail: String) -> RuntimeError {
     }
 }
 
-/// Awaits `child` exit, stdout overflow notification, or optional wall-clock timeout,
-/// reclaiming the entire process tree via `child.kill_tree().await` on timeout or overflow.
+/// Outcome reported by `wait_managed_child` after child exit, overflow, timeout, or cancellation.
+enum ManagedWaitOutcome {
+    Exited(Option<i32>),
+    Overflowed,
+    Cancelled,
+    TimedOut,
+}
+
+/// Awaits `child` exit, stdout overflow notification, cancellation, or optional wall-clock timeout,
+/// reclaiming the entire process tree via `child.kill_tree().await` on timeout, overflow, or cancellation.
 async fn wait_managed_child(
     child: &mut ManagedChild,
     timeout: Option<Duration>,
     overflow_notify: &Notify,
-) -> Result<(Option<i32>, bool, bool), RuntimeError> {
+    cancel: Option<&CancellationToken>,
+) -> Result<ManagedWaitOutcome, RuntimeError> {
     let overflow_fut = overflow_notify.notified();
     tokio::pin!(overflow_fut);
     overflow_fut.as_mut().enable();
-
-    match timeout {
-        Some(limit) => {
-            let sleep = tokio::time::sleep(limit);
-            tokio::pin!(sleep);
-            tokio::select! {
-                status = child.wait() => {
-                    let status = status.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
-                    Ok((status.code(), false, false))
-                }
-                _ = &mut overflow_fut => {
-                    let _ = child.kill_tree().await;
-                    Ok((None, false, true))
-                }
-                _ = &mut sleep => {
-                    let _ = child.kill_tree().await;
-                    Ok((None, true, false))
-                }
-            }
+    let cancel_fut = async {
+        match cancel {
+            Some(token) => token.cancelled().await,
+            None => std::future::pending::<()>().await,
         }
-        None => {
-            tokio::select! {
-                status = child.wait() => {
-                    let status = status.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
-                    Ok((status.code(), false, false))
-                }
-                _ = &mut overflow_fut => {
-                    let _ = child.kill_tree().await;
-                    Ok((None, false, true))
-                }
-            }
+    };
+    tokio::pin!(cancel_fut);
+    let sleep_fut = async {
+        match timeout {
+            Some(limit) => tokio::time::sleep(limit).await,
+            None => std::future::pending::<()>().await,
         }
-    }
-}
+    };
+    tokio::pin!(sleep_fut);
 
-/// Discovers the host `git` binary via `PATH` and platform-standard installation directories.
-fn discover_git_binary() -> Option<PathBuf> {
-    if let Ok(override_path) = env::var("PAMU_GIT_BINARY") {
-        let trimmed = strip_outer_quotes(&override_path);
-        if trimmed.is_empty() {
-            return None;
+    tokio::select! {
+        status = child.wait() => {
+            let status = status.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
+            Ok(ManagedWaitOutcome::Exited(status.code()))
         }
-        let path = PathBuf::from(trimmed);
-        return path.is_file().then_some(path);
-    }
-
-    let binary_name = if cfg!(windows) { "git.exe" } else { "git" };
-    if let Some(found) = find_executable_in_path(binary_name) {
-        return Some(found);
-    }
-
-    fallback_git_paths()
-        .into_iter()
-        .find(|candidate| candidate.is_file())
-}
-
-/// Returns platform-specific fallback locations where `git` is commonly installed outside minimal `PATH`s.
-fn fallback_git_paths() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        let mut paths = vec![
-            PathBuf::from(r"C:\Program Files\Git\cmd\git.exe"),
-            PathBuf::from(r"C:\Program Files\Git\bin\git.exe"),
-            PathBuf::from(r"C:\Program Files (x86)\Git\cmd\git.exe"),
-        ];
-        if let Some(local_app_data) = local_app_data_dir() {
-            paths.push(local_app_data.join(r"Programs\Git\cmd\git.exe"));
+        _ = &mut overflow_fut => {
+            let _ = child.kill_tree().await;
+            Ok(ManagedWaitOutcome::Overflowed)
         }
-        paths
-    }
-    #[cfg(not(windows))]
-    {
-        vec![
-            PathBuf::from("/usr/bin/git"),
-            PathBuf::from("/usr/local/bin/git"),
-            PathBuf::from("/opt/homebrew/bin/git"),
-        ]
+        _ = &mut cancel_fut => {
+            let _ = child.kill_tree().await;
+            Ok(ManagedWaitOutcome::Cancelled)
+        }
+        _ = &mut sleep_fut => {
+            let _ = child.kill_tree().await;
+            Ok(ManagedWaitOutcome::TimedOut)
+        }
     }
 }
 
@@ -734,7 +734,9 @@ async fn read_bounded_stdout_async<R: AsyncRead + Unpin>(
                         }
                     }
                     truncated = true;
-                    overflow_notify.notify_waiters();
+                    // Use `notify_one()` so a stored permit is never lost if `stdout_task`
+                    // hits the cap before `wait_managed_child` calls `notified().enable()`.
+                    overflow_notify.notify_one();
                     break;
                 }
                 out.extend_from_slice(&chunk[..n]);

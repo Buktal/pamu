@@ -13,6 +13,7 @@ use crate::{
     host_contracts::ThreadActivityStatus,
     model::{Thread, ThreadChange, Turn},
     runtime::state::{PreDispatchState, State, TurnStatusUpdate},
+    storage::TurnFlushBatch,
     support::now_epoch_millis,
     turn::live::LiveTurnState,
 };
@@ -25,9 +26,10 @@ use crate::runtime::{
 };
 
 use super::turn_staging::{
-    SendTurnStoreSnapshot, StartingSendTurnGuard, TurnPlacement, check_snapshot_idempotency,
-    commit_claimed_off_lock, load_send_turn_snapshot, rollback_claimed_off_lock,
-    rollback_staged_placement, stage_turn_placement, validate_turn_execution_inputs_off_lock,
+    SendTurnStoreSnapshot, StartingSendTurnGuard, TurnPlacement, build_standard_turn,
+    check_snapshot_idempotency, commit_claimed_off_lock, load_send_turn_snapshot,
+    rollback_claimed_off_lock, stage_turn_placement, validate_turn_can_stage,
+    validate_turn_execution_inputs_off_lock,
 };
 
 impl AgentRuntime {
@@ -125,13 +127,29 @@ impl AgentRuntime {
         placement: TurnPlacement,
     ) -> bool {
         let turn_id = turn.id;
+        let final_status = turn.status;
+        let started_at = turn.started_at;
         let next_seq =
             state.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() });
-        self.inner
-            .store
-            .enqueue_write_detached("advance thread seq", move |store| {
-                store.advance_thread_seq(thread_id, next_seq)
-            });
+        self.inner.store.enqueue_write_detached(
+            "sync turn status and advance thread seq",
+            move |store| {
+                if final_status == TurnStatus::Queued {
+                    store.advance_thread_seq(thread_id, next_seq)
+                } else {
+                    let checkpoint = TurnFlushBatch {
+                        turn_id,
+                        status: final_status,
+                        error: None,
+                        failure: None,
+                        completed_at: None,
+                        items: &[],
+                        plan: None,
+                    };
+                    store.persist_turn_checkpoint(thread_id, &checkpoint, next_seq, started_at)
+                }
+            },
+        );
         state.emit_thread_activity(
             thread_id,
             crate::runtime::activity::WorkspaceHint::Known(record.workspace_id),
@@ -170,8 +188,9 @@ impl AgentRuntime {
         }
     }
 
-    /// Stages turn placement, inserts the turn row off-lock, commits/rolls back claimed attachments,
-    /// and publishes the live turn, returning whether immediate pre-dispatch is required.
+    /// Persists the turn row and commits claimed attachments off-lock BEFORE acquiring any
+    /// write lease or staging queue placement, then atomically acquires/enqueues and publishes
+    /// under a single `State` lock so no lease can leak on cancellation or strand a turn in `Queued`.
     async fn persist_and_publish_turn(
         &self,
         thread_id: Uuid,
@@ -182,61 +201,60 @@ impl AgentRuntime {
         starting_guard: &mut StartingSendTurnGuard,
     ) -> Result<bool, RuntimeError> {
         let now_ms = now_epoch_millis();
-        let (turn, placement, insert_write) = {
+        let insert_write = {
             let mut state = self.inner.state.lock().await;
             state.seed_thread_seq(thread_id, fresh_snapshot.db_seq);
             state.cache_thread_meta(&fresh_snapshot.record);
-            match stage_turn_placement(
-                &mut state,
-                thread_id,
-                turn_id,
-                &fresh_snapshot.record,
-                fresh_snapshot.next_ordinal,
-                input,
-                now_ms,
-            ) {
-                Ok((turn, placement)) => {
-                    let turn_for_db = turn.clone();
-                    let write = self.inner.store.enqueue_write(move |store| {
-                        store.insert_turn(thread_id, &turn_for_db, 0, now_ms)
-                    });
-                    (turn, placement, write)
-                }
-                Err(error) => {
-                    drop(state);
-                    rollback_claimed_off_lock(&self.inner, claimed_batch).await;
-                    return Err(error);
-                }
+            if let Err(error) = validate_turn_can_stage(&state, thread_id) {
+                drop(state);
+                rollback_claimed_off_lock(&self.inner, claimed_batch).await;
+                return Err(error);
             }
+            let initial_turn = build_standard_turn(
+                turn_id,
+                fresh_snapshot.next_ordinal,
+                &fresh_snapshot.record,
+                input,
+                TurnStatus::Queued,
+                None,
+                now_ms,
+            );
+            self.inner
+                .store
+                .enqueue_write(move |store| store.insert_turn(thread_id, &initial_turn, 0, now_ms))
         };
 
         if let Err(error) = insert_write.await {
-            let persist = {
+            {
                 let mut state = self.inner.state.lock().await;
-                rollback_staged_placement(&mut state, thread_id, turn_id, &placement);
                 state.starting_send_turns.remove(&thread_id);
                 starting_guard.disarm();
-                state.take_persist_batch()
-            };
-            let _ = persist.finish(&self.inner).await;
+            }
             rollback_claimed_off_lock(&self.inner, claimed_batch).await;
             return Err(error);
         }
 
         commit_claimed_off_lock(&self.inner, claimed_batch).await;
-        let should_dispatch = {
-            let mut state = self.inner.state.lock().await;
-            state.starting_send_turns.remove(&thread_id);
-            starting_guard.disarm();
-            self.publish_persisted_turn(
-                &mut state,
-                thread_id,
-                &turn,
-                &fresh_snapshot.record,
-                input,
-                placement,
-            )
-        };
+        let mut state = self.inner.state.lock().await;
+        state.starting_send_turns.remove(&thread_id);
+        starting_guard.disarm();
+        let (turn, placement) = stage_turn_placement(
+            &mut state,
+            thread_id,
+            turn_id,
+            &fresh_snapshot.record,
+            fresh_snapshot.next_ordinal,
+            input,
+            now_ms,
+        )?;
+        let should_dispatch = self.publish_persisted_turn(
+            &mut state,
+            thread_id,
+            &turn,
+            &fresh_snapshot.record,
+            input,
+            placement,
+        );
         Ok(should_dispatch)
     }
 

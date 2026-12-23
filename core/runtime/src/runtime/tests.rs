@@ -1567,6 +1567,7 @@ mod pre_dispatch_guard {
             _thread_id: Uuid,
             _turn_id: Uuid,
             _terminal_status: TurnStatus,
+            _cancel: tokio_util::sync::CancellationToken,
         ) -> CheckpointHookFuture<'_, Vec<(Uuid, TurnCheckpointSummary)>> {
             Box::pin(async { Vec::new() })
         }

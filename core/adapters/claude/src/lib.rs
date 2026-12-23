@@ -339,7 +339,7 @@ async fn run_bridge(
                     break error;
                 }
             }
-            event = bridge.receive::<serde_json::Value>() => match event {
+            event = bridge.receive_raw::<serde_json::Value>() => match event {
                 Ok(Some(raw_frame)) => {
                     match translator.translate(raw_frame) {
                         Ok(Some(event)) => {
@@ -352,7 +352,7 @@ async fn run_bridge(
                     }
                 }
                 Ok(None) => break bridge.format_error("Claude SDK 桥接进程已退出").await,
-                Err(error) => break error,
+                Err(error) => break bridge.format_error(error).await,
             },
             () = sleep_until(deadline), if closing => break "Claude SDK 桥接进程关闭超时".into(),
         }

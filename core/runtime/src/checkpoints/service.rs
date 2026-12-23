@@ -243,12 +243,13 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
         thread_id: Uuid,
         turn_id: Uuid,
         terminal_status: TurnStatus,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> CheckpointHookFuture<'_, Vec<(Uuid, super::types::TurnCheckpointSummary)>> {
         let weak = self.weak.clone();
         Box::pin(async move {
             if let Some(inner) = weak.upgrade() {
                 CheckpointService { inner }
-                    .handle_capture_after(thread_id, turn_id, terminal_status)
+                    .handle_capture_after(thread_id, turn_id, terminal_status, cancel)
                     .await
             } else {
                 Vec::new()
@@ -379,6 +380,38 @@ impl CheckpointService {
                 }
             })
         }
+    }
+
+    /// Returns whether `root_key` has hit the consecutive baseline timeout backoff threshold.
+    pub(super) fn is_in_timeout_backoff(&self, root_key: &str) -> bool {
+        self.inner
+            .consecutive_timeouts
+            .lock()
+            .expect("lock poisoned")
+            .get(root_key)
+            .copied()
+            .unwrap_or(0)
+            >= BASELINE_TIMEOUT_BACKOFF_THRESHOLD
+    }
+
+    /// Increments the consecutive baseline timeout count for `root_key`.
+    pub(super) fn record_timeout_increment(&self, root_key: &str) {
+        let mut map = self
+            .inner
+            .consecutive_timeouts
+            .lock()
+            .expect("lock poisoned");
+        let counter = map.entry(root_key.to_string()).or_insert(0);
+        *counter = counter.saturating_add(1);
+    }
+
+    /// Resets the consecutive baseline timeout backoff counter for `root_key`.
+    pub(super) fn record_timeout_reset(&self, root_key: &str) {
+        self.inner
+            .consecutive_timeouts
+            .lock()
+            .expect("lock poisoned")
+            .remove(root_key);
     }
 
     /// Runs a blocking Git/filesystem closure on Tokio's blocking thread pool with unified error mapping.

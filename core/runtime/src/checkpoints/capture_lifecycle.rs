@@ -26,7 +26,7 @@ use super::{
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, CapturedSnapshot, capture_checkpoint_snapshot,
     },
-    service::{BASELINE_TIMEOUT_BACKOFF_THRESHOLD, CheckpointService, collect_fifo_prune_batches},
+    service::{CheckpointService, collect_fifo_prune_batches},
     types::{
         CheckpointStatus, TurnCheckpointSummary, after_ref_name, before_ref_name, thread_ref_prefix,
     },
@@ -285,6 +285,7 @@ impl CheckpointService {
         thread_id: Uuid,
         turn_id: Uuid,
         _terminal_status: TurnStatus,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Vec<(Uuid, TurnCheckpointSummary)> {
         let Ok(Some(existing)) = self.inner.runtime.turn_checkpoint(thread_id, turn_id).await
         else {
@@ -293,8 +294,10 @@ impl CheckpointService {
         let root_key = normalize_identity_key(&existing.execution_root);
 
         if existing.status == CheckpointStatus::SkippedTimeout {
-            self.probe_timeout_backoff_recovery(&existing.execution_root, &root_key, thread_id)
-                .await;
+            if !cancel.is_cancelled() {
+                self.probe_timeout_backoff_recovery(&existing.execution_root, &root_key, thread_id)
+                    .await;
+            }
             return Vec::new();
         }
         if existing.status != CheckpointStatus::Capturing {
@@ -305,18 +308,25 @@ impl CheckpointService {
         };
         let after_ref = after_ref_name(thread_id, turn_id);
         let outcome = self
-            .capture_after_and_diff(&existing, &before_commit, &after_ref)
+            .capture_after_and_diff(&existing, &before_commit, &after_ref, cancel.clone())
             .await;
-        self.apply_after_capture_outcome(existing, &root_key, after_ref, outcome)
-            .await
+        self.apply_after_capture_outcome(
+            existing,
+            &root_key,
+            after_ref,
+            outcome,
+            cancel.is_cancelled(),
+        )
+        .await
     }
 
-    /// Executes blocking `after` snapshot capture and direct `before -> after` diff.
+    /// Executes blocking `after` snapshot capture and direct `before -> after` diff with cancellation propagation.
     async fn capture_after_and_diff(
         &self,
         existing: &StoredTurnCheckpoint,
         before_commit: &str,
         after_ref: &str,
+        cancel: tokio_util::sync::CancellationToken,
     ) -> Result<Option<(CapturedSnapshot, ComputedTurnChanges)>, RuntimeError> {
         let request = CaptureSnapshotRequest {
             cwd: PathBuf::from(&existing.execution_root),
@@ -327,20 +337,50 @@ impl CheckpointService {
         let before_commit = before_commit.to_string();
 
         self.run_blocking("checkpoint after capture failed", move || {
-            match capture_checkpoint_snapshot(&cli, &request)? {
-                CaptureOutcome::NonGit => Ok(None),
-                CaptureOutcome::Captured(snap) => {
-                    let changes = compute_turn_changes(
-                        &cli,
-                        &snap.repo_root,
-                        &before_commit,
-                        &snap.commit_oid,
-                    )?;
-                    Ok(Some((snap, changes)))
+            super::git_capture::with_capture_cancel(cancel, || {
+                match capture_checkpoint_snapshot(&cli, &request)? {
+                    CaptureOutcome::NonGit => Ok(None),
+                    CaptureOutcome::Captured(snap) => {
+                        let changes = compute_turn_changes(
+                            &cli,
+                            &snap.repo_root,
+                            &before_commit,
+                            &snap.commit_oid,
+                        )?;
+                        Ok(Some((snap, changes)))
+                    }
                 }
-            }
+            })
         })
         .await
+    }
+
+    /// Cleans hidden `before`/`after` refs for a cancelled capture and settles the record as `Empty`.
+    async fn apply_cancelled_after_outcome(
+        &self,
+        record: &mut StoredTurnCheckpoint,
+        after_ref: String,
+    ) {
+        let mut refs = vec![after_ref];
+        if let Some(b_ref) = record.before_ref.clone() {
+            refs.push(b_ref);
+        }
+        let refs_cleared = match record.repo_root.clone() {
+            Some(repo_root) => {
+                self.cleanup_orphan_checkpoint_refs(&repo_root, refs, "checkpoint cancel cleanup")
+                    .await
+            }
+            None => true,
+        };
+        record.status = CheckpointStatus::Empty;
+        if refs_cleared {
+            record.before_ref = None;
+            record.before_commit = None;
+            record.after_ref = None;
+            record.after_commit = None;
+        }
+        record.error_code = None;
+        record.error_message = None;
     }
 
     /// Persists the final post-turn checkpoint record (`ready`, `empty`, `non_git`, or `error`),
@@ -351,56 +391,62 @@ impl CheckpointService {
         root_key: &str,
         after_ref: String,
         outcome: Result<Option<(CapturedSnapshot, ComputedTurnChanges)>, RuntimeError>,
+        cancelled: bool,
     ) -> Vec<(Uuid, TurnCheckpointSummary)> {
         let thread_id = record.thread_id;
         let now_ms = now_epoch_millis();
         let mut should_prune = false;
 
-        match outcome {
-            Ok(None) => {
-                self.record_timeout_reset(root_key);
-                record.status = CheckpointStatus::NonGit;
-                record.before_ref = None;
-                record.before_commit = None;
-            }
-            Ok(Some((snap, changes))) if changes.total_files == 0 => {
-                self.record_timeout_reset(root_key);
-                self.apply_empty_after_outcome(&mut record, snap).await;
-            }
-            Ok(Some((snap, changes))) => {
-                self.record_timeout_reset(root_key);
-                record.repo_root = Some(snap.repo_root.to_string_lossy().into_owned());
-                record.status = CheckpointStatus::Ready;
-                record.after_ref = Some(snap.ref_name);
-                record.after_commit = Some(snap.commit_oid);
-                record.after_head = snap.head_oid;
-                record.files = changes.files;
-                record.total_files = changes.total_files;
-                record.total_additions = changes.total_additions;
-                record.total_deletions = changes.total_deletions;
-                record.error_code = None;
-                record.error_message = None;
-                should_prune = true;
-            }
-            Err(err) => {
-                let refs_cleared = match (record.repo_root.clone(), record.before_ref.clone()) {
-                    (Some(repo_root), Some(b_ref)) => {
-                        self.cleanup_orphan_checkpoint_refs(
-                            &repo_root,
-                            vec![b_ref, after_ref],
-                            "checkpoint error cleanup",
-                        )
-                        .await
-                    }
-                    _ => true,
-                };
-                record.status = CheckpointStatus::Error;
-                if refs_cleared {
+        if cancelled {
+            self.apply_cancelled_after_outcome(&mut record, after_ref)
+                .await;
+        } else {
+            match outcome {
+                Ok(None) => {
+                    self.record_timeout_reset(root_key);
+                    record.status = CheckpointStatus::NonGit;
                     record.before_ref = None;
-                    record.after_ref = None;
+                    record.before_commit = None;
                 }
-                record.error_code = Some(err.code().as_str().to_string());
-                record.error_message = Some(err.summary().to_string());
+                Ok(Some((snap, changes))) if changes.total_files == 0 => {
+                    self.record_timeout_reset(root_key);
+                    self.apply_empty_after_outcome(&mut record, snap).await;
+                }
+                Ok(Some((snap, changes))) => {
+                    self.record_timeout_reset(root_key);
+                    record.repo_root = Some(snap.repo_root.to_string_lossy().into_owned());
+                    record.status = CheckpointStatus::Ready;
+                    record.after_ref = Some(snap.ref_name);
+                    record.after_commit = Some(snap.commit_oid);
+                    record.after_head = snap.head_oid;
+                    record.files = changes.files;
+                    record.total_files = changes.total_files;
+                    record.total_additions = changes.total_additions;
+                    record.total_deletions = changes.total_deletions;
+                    record.error_code = None;
+                    record.error_message = None;
+                    should_prune = true;
+                }
+                Err(err) => {
+                    let refs_cleared = match (record.repo_root.clone(), record.before_ref.clone()) {
+                        (Some(repo_root), Some(b_ref)) => {
+                            self.cleanup_orphan_checkpoint_refs(
+                                &repo_root,
+                                vec![b_ref, after_ref],
+                                "checkpoint error cleanup",
+                            )
+                            .await
+                        }
+                        _ => true,
+                    };
+                    record.status = CheckpointStatus::Error;
+                    if refs_cleared {
+                        record.before_ref = None;
+                        record.after_ref = None;
+                    }
+                    record.error_code = Some(err.code().as_str().to_string());
+                    record.error_message = Some(err.summary().to_string());
+                }
             }
         }
         record.updated_at = now_ms;
@@ -513,16 +559,21 @@ impl CheckpointService {
         if existing.status != CheckpointStatus::Capturing {
             return;
         }
-        let refs_cleared = match (existing.repo_root.clone(), existing.before_ref.clone()) {
-            (Some(repo_root), Some(b_ref)) => {
+        let mut refs_to_clean = Vec::new();
+        if let Some(b_ref) = existing.before_ref.clone() {
+            refs_to_clean.push(b_ref);
+        }
+        refs_to_clean.push(after_ref_name(thread_id, turn_id));
+        let refs_cleared = match existing.repo_root.clone() {
+            Some(repo_root) => {
                 self.cleanup_orphan_checkpoint_refs(
                     &repo_root,
-                    vec![b_ref],
+                    refs_to_clean,
                     "checkpoint abort_before ref delete",
                 )
                 .await
             }
-            _ => true,
+            None => true,
         };
         if !refs_cleared {
             return;
@@ -530,11 +581,13 @@ impl CheckpointService {
         existing.status = CheckpointStatus::Empty;
         existing.before_ref = None;
         existing.before_commit = None;
+        existing.after_ref = None;
+        existing.after_commit = None;
         existing.updated_at = now_epoch_millis();
         if let Err(err) = self
             .inner
             .runtime
-            .upsert_turn_checkpoint_and_broadcast(&existing, false)
+            .upsert_turn_checkpoint_and_broadcast(&existing, true)
             .await
         {
             log::warn!(
@@ -729,38 +782,6 @@ impl CheckpointService {
                 Ok(())
             })
             .await;
-    }
-
-    /// Returns whether `root_key` has hit the consecutive baseline timeout backoff threshold.
-    fn is_in_timeout_backoff(&self, root_key: &str) -> bool {
-        self.inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned")
-            .get(root_key)
-            .copied()
-            .unwrap_or(0)
-            >= BASELINE_TIMEOUT_BACKOFF_THRESHOLD
-    }
-
-    /// Increments the consecutive baseline timeout count for `root_key`.
-    fn record_timeout_increment(&self, root_key: &str) {
-        let mut map = self
-            .inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned");
-        let counter = map.entry(root_key.to_string()).or_insert(0);
-        *counter = counter.saturating_add(1);
-    }
-
-    /// Resets the consecutive baseline timeout backoff counter for `root_key`.
-    fn record_timeout_reset(&self, root_key: &str) {
-        self.inner
-            .consecutive_timeouts
-            .lock()
-            .expect("lock poisoned")
-            .remove(root_key);
     }
 }
 

@@ -2299,7 +2299,12 @@ mod service_tests {
         );
         let broadcasts = services
             .checkpoints
-            .handle_capture_after(thread_id, turn_1, TurnStatus::Completed)
+            .handle_capture_after(
+                thread_id,
+                turn_1,
+                TurnStatus::Completed,
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await;
         assert!(broadcasts.is_empty());
         let refs_after =
@@ -2307,6 +2312,86 @@ mod service_tests {
         assert!(
             !refs_after.contains(&after_ref_name(thread_id, turn_1)),
             "orphan after ref must be compensated when DB upsert fails; refs={refs_after:?}"
+        );
+    }
+
+    /// Verifies cancelling post-turn checkpoint capture cleans both `before` and `after` refs,
+    /// settles the DB record to `Empty`, and emits a broadcast clearing `Capturing`.
+    #[tokio::test]
+    async fn cancelled_post_turn_capture_cleans_refs_and_broadcasts_empty() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("agent.sqlite3");
+        let provider = ScriptedCheckpointProvider::new();
+        let services =
+            open_test_services(&db_path, Arc::clone(&provider), CheckpointPolicy::default());
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let turn_id = Uuid::new_v4();
+        {
+            let (mut store, _) = crate::storage::Store::open(&db_path).unwrap();
+            let turn = crate::model::Turn {
+                id: turn_id,
+                kind: crate::session_ops::TurnKind::Standard,
+                ordinal: 1,
+                instance_id: None,
+                provider: None,
+                model_id: None,
+                prompt: "test".into(),
+                response: String::new(),
+                status: TurnStatus::Running,
+                permission_mode: PermissionMode::AutoEdit,
+                attachments: Vec::new(),
+                references: Vec::new(),
+                queue: None,
+                error: None,
+                items: Vec::new(),
+                failure: None,
+                checkpoint: None,
+                started_at: 1,
+                completed_at: None,
+            };
+            store.insert_turn(thread_id, &turn, 1, 1).unwrap();
+        }
+        services
+            .checkpoints
+            .handle_capture_before(thread_id, turn_id, repo_dir.path().to_path_buf())
+            .await;
+        let before_row = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_id)
+            .await
+            .unwrap()
+            .expect("before capture must persist Capturing record");
+        assert_eq!(before_row.status, CheckpointStatus::Capturing);
+
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        let broadcasts = services
+            .checkpoints
+            .handle_capture_after(thread_id, turn_id, TurnStatus::Interrupted, cancel)
+            .await;
+        assert_eq!(broadcasts.len(), 1);
+        assert_eq!(broadcasts[0].0, turn_id);
+        assert_eq!(broadcasts[0].1.status, CheckpointStatus::Empty);
+
+        let settled = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_id)
+            .await
+            .unwrap()
+            .expect("cancelled capture must persist Empty record");
+        assert_eq!(settled.status, CheckpointStatus::Empty);
+        assert!(settled.before_ref.is_none());
+        assert!(settled.after_ref.is_none());
+
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::default()));
+        let refs_after =
+            list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).await;
+        assert!(
+            refs_after.is_empty(),
+            "cancelled capture must clean both before and after refs; refs={refs_after:?}"
         );
     }
 

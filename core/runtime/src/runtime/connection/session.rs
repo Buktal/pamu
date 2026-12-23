@@ -14,6 +14,7 @@ use tokio::{
     sync::{mpsc, watch},
     time::{Instant, sleep_until},
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
@@ -76,6 +77,7 @@ async fn capture_post_turn_checkpoint_if_needed(
     generation: Uuid,
     turn_id: Uuid,
     status: TurnStatus,
+    cancel: CancellationToken,
 ) -> Vec<(Uuid, TurnCheckpointSummary)> {
     if !status.is_terminal() {
         return Vec::new();
@@ -113,7 +115,7 @@ async fn capture_post_turn_checkpoint_if_needed(
     if !should_run {
         return Vec::new();
     }
-    hook.capture_after(thread_id, turn_id, status).await
+    hook.capture_after(thread_id, turn_id, status, cancel).await
 }
 
 /// Executes any off-lock SQLite / `UsageCoordinator` side effect produced by `State::receive`.
@@ -260,7 +262,9 @@ struct PostTurnCheckpointTarget {
     status: TurnStatus,
 }
 
-/// Runs post-turn checkpoint capture while remaining immediately cancellable on `Shutdown`/`Interrupt`.
+/// Runs post-turn checkpoint capture while remaining cancellable on `Shutdown`/`Interrupt`,
+/// actively signalling the blocking Git capture to kill its child tree and waiting for it
+/// to exit cleanly before returning so the write lease is never released while Git still runs.
 async fn capture_post_turn_checkpoint_cancellable(
     runtime: &Arc<RuntimeInner>,
     target: PostTurnCheckpointTarget,
@@ -268,12 +272,14 @@ async fn capture_post_turn_checkpoint_cancellable(
     closing: &mut bool,
     pending_commands: &mut VecDeque<ProviderCommand>,
 ) -> Vec<(Uuid, TurnCheckpointSummary)> {
+    let capture_cancel = CancellationToken::new();
     let mut capture_fut = std::pin::pin!(capture_post_turn_checkpoint_if_needed(
         runtime,
         target.thread_id,
         target.generation,
         target.turn_id,
         target.status,
+        capture_cancel.clone(),
     ));
     let shutdown_token = runtime.shutdown_token.clone();
     loop {
@@ -281,16 +287,19 @@ async fn capture_post_turn_checkpoint_cancellable(
             biased;
             _ = shutdown_token.cancelled() => {
                 *closing = true;
-                return Vec::new();
+                capture_cancel.cancel();
+                return capture_fut.await;
             }
             command = input.recv(), if !*closing => match command {
                 Some(ProviderCommand::Shutdown) | None => {
                     *closing = true;
                     pending_commands.push_back(ProviderCommand::Shutdown);
-                    return Vec::new();
+                    capture_cancel.cancel();
+                    return capture_fut.await;
                 }
                 Some(ProviderCommand::Interrupt { .. }) => {
-                    return Vec::new();
+                    capture_cancel.cancel();
+                    return capture_fut.await;
                 }
                 Some(other) => pending_commands.push_back(other),
             },
@@ -545,6 +554,7 @@ pub(in crate::runtime) async fn stop_watchdog_after(
         generation,
         turn_id,
         TurnStatus::Interrupted,
+        inner.shutdown_token.clone(),
     )
     .await;
     let (persist, drained_subagents) = {
