@@ -100,8 +100,8 @@ pub(crate) async fn pick_save_file_path(
 /// Opens a native single-file dialog with optional Windows executable filters and returns the selected path.
 async fn pick_single_executable_file(
     main: &MainWindow,
-    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] filter_label: &str,
-    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] extensions: &[&str],
+    filter_label: &str,
+    extensions: &[&str],
 ) -> HostResult<Option<String>> {
     let (tx, rx) = oneshot::channel();
     let dialog = main
@@ -113,6 +113,8 @@ async fn pick_single_executable_file(
     let dialog = dialog
         .add_filter(filter_label, extensions)
         .add_filter("All Files", &["*"]);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (filter_label, extensions);
     dialog.pick_file(move |selection| {
         let _ = tx.send(selection);
     });
