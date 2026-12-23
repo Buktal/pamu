@@ -8,7 +8,7 @@ import type {
   ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { listProviders, probeProviderInstance } from "@/agent/client";
 import {
   getInstanceExecutablePath,
@@ -16,7 +16,6 @@ import {
   openProviderDocs,
   pickProviderExecutable,
   pickWorkspaceDirectory,
-  subscribeProviderAuthChanged,
 } from "@/agent/shell";
 import {
   groupProviderInstances,
@@ -208,27 +207,6 @@ function useProviderProbeSync(
     },
     queryClient,
   );
-
-  useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | null = null;
-    void subscribeProviderAuthChanged((event) => {
-      if (!active) return;
-      void queryClient.invalidateQueries({
-        queryKey: providerProbeQueryKey(event.instanceId),
-      });
-    }).then((dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
-      }
-    });
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [queryClient]);
 
   const recheckInstance = useCallback(
     async (instanceId: string) => {

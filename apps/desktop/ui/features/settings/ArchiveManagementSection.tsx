@@ -301,6 +301,7 @@ export function ArchiveManagementSection({
 
   const selectedWorkspaceId =
     effectiveWorkspaceFilter === "all" ? null : effectiveWorkspaceFilter;
+  const isFiltered = normalizedQuery.length > 0 || selectedWorkspaceId !== null;
 
   const filteredQuery = useQuery({
     queryKey: archivedThreadsFilteredQueryKey({
@@ -314,16 +315,17 @@ export function ArchiveManagementSection({
         query: normalizedQuery.length > 0 ? normalizedQuery : null,
         sort,
       }),
+    enabled: isFiltered,
     staleTime: 10_000,
   });
 
-  const filteredThreads = filteredQuery.data ?? [];
+  const filteredThreads = isFiltered
+    ? (filteredQuery.data ?? [])
+    : allArchivedThreads;
   const groups = useMemo(
     () => groupArchivedThreadsByWorkspace(workspaces, filteredThreads, sort),
     [filteredThreads, sort, workspaces],
   );
-
-  const isFiltered = normalizedQuery.length > 0 || selectedWorkspaceId !== null;
 
   // Opens the selected archived thread in its workspace canvas.
   const handleOpenThread = useCallback(

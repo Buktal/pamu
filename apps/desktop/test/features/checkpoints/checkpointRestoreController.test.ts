@@ -513,4 +513,63 @@ describe("checkpointRestoreDialogStore async controller", () => {
       "cumulative turn diff for src/turn2.ts",
     );
   });
+
+  test("discards stale submitRestore settlement when dialog is reopened for another thread while in flight", async () => {
+    let resolveRestoreA!: (res: RestoreCheckpointResult) => void;
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () =>
+          makePreview([
+            makeFile({ path: "src/app.ts", classification: "safe" }),
+          ]),
+        restoreCheckpoint: () =>
+          new Promise<RestoreCheckpointResult>((resolve) => {
+            resolveRestoreA = resolve;
+          }),
+        getCheckpointDiff: async () => {
+          throw new Error("unused");
+        },
+      },
+    });
+    const store = createCheckpointRestoreDialogStore();
+
+    store.getState().openDialog({
+      threadId: "thread-a",
+      turnId: "turn-a",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/a",
+    });
+    await store.getState().loadPreview();
+
+    const submitPromise = store.getState().submitRestore();
+    expect(store.getState().submitting).toBe(true);
+
+    // Reopen dialog for thread B while thread A's restore is still pending.
+    store.getState().openDialog({
+      threadId: "thread-b",
+      turnId: "turn-b",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/b",
+    });
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().request?.threadId).toBe("thread-b");
+    expect(store.getState().submitting).toBe(false);
+    expect(store.getState().restoreInProgress).toBe(false);
+
+    resolveRestoreA({
+      txId: "tx-stale",
+      threadId: "thread-a",
+      turnId: "turn-a",
+      scope: "turn",
+      status: "restored",
+      restoredPaths: ["src/app.ts"],
+      skippedPaths: [],
+      restoredAt: 3000,
+    });
+    const staleResult = await submitPromise;
+    expect(staleResult).toBeNull();
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().request?.threadId).toBe("thread-b");
+    expect(store.getState().submitError).toBeNull();
+  });
 });

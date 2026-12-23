@@ -2,8 +2,13 @@
  * Unit tests for `shellRuntime` (global shell shortcut registration, store-driven modal predicates,
  * native menu action routing) and `useLifecycleStore.subscribe()` disposal safety.
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import type { RuntimeExitSummary, Thread } from "@pamu/contracts";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type {
+  ProviderAuthChangedEvent,
+  RuntimeExitSummary,
+  StreamMessage,
+  Thread,
+} from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { resetUpdaterStoreForTesting } from "#test/features/updater/resetUpdaterStore";
 import {
@@ -22,7 +27,9 @@ import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   registerGlobalShellShortcuts,
   subscribeHostMenuActions,
+  subscribeProviderAuthInvalidation,
   subscribeSettingsLanguageSync,
+  subscribeThreadMetadataInvalidation,
 } from "@/features/shell/lifecycle/shellRuntime";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
@@ -42,9 +49,13 @@ import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowS
 import { pullRequestStore } from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
+import { appQueryClient } from "@/lib/queryClient";
 import { createShortcutRegistry } from "@/lib/shortcuts";
 import {
+  ARCHIVED_THREADS_QUERY_KEY,
   isBlockingModalOpen,
+  providerProbeQueryKey,
+  THREADS_QUERY_KEY,
   useDialogStore,
   useDraftStore,
   useLayoutStore,
@@ -647,6 +658,96 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
       } finally {
         dispose();
       }
+    }
+  });
+
+  test("registers a single global provider auth listener in shellRuntime and skips archived-thread invalidation on turn metadata changes", async () => {
+    const authChannel = createEventChannel<ProviderAuthChangedEvent>();
+    let subscribeAuthCalls = 0;
+    installTestTransports({
+      shell: {
+        subscribeProviderAuthChanged: async (listener) => {
+          subscribeAuthCalls += 1;
+          return authChannel.subscribe(listener);
+        },
+      },
+    });
+
+    const invalidateSpy = spyOn(appQueryClient, "invalidateQueries");
+    const dispose = subscribeProviderAuthInvalidation(appQueryClient);
+    try {
+      await Promise.resolve();
+      expect(subscribeAuthCalls).toBe(1);
+
+      authChannel.emit({ instanceId: "claude", providerKind: "claude" });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: providerProbeQueryKey("claude"),
+      });
+
+      invalidateSpy.mockClear();
+      dispose();
+      authChannel.emit({ instanceId: "codex", providerKind: "codex" });
+      expect(invalidateSpy).not.toHaveBeenCalled();
+    } finally {
+      invalidateSpy.mockRestore();
+      dispose();
+    }
+
+    // Turn metadata changes invalidate active threads only, never archived threads.
+    let emitStream: ((message: StreamMessage) => void) | null = null;
+    installTestTransports({
+      agent: {
+        subscribeThread: async (_threadId, onMessage) => {
+          emitStream = onMessage;
+          return { subscriptionId: "sub-meta", unsubscribe: async () => {} };
+        },
+      },
+    });
+    const invalidatedKeys: unknown[] = [];
+    const fakeClient = {
+      invalidateQueries: async (filters?: { queryKey?: unknown }) => {
+        invalidatedKeys.push(filters?.queryKey);
+      },
+    };
+    const stopMeta = subscribeThreadMetadataInvalidation(fakeClient);
+    try {
+      await threadProjectionStore.getState().activateThread("thread-meta-1");
+      if (!emitStream) throw new Error("expected active stream listener");
+      const emit: (message: StreamMessage) => void = emitStream;
+      emit({
+        type: "snapshot",
+        snapshot: {
+          thread: makeCleanupThread("thread-meta-1"),
+          seq: 1,
+          turns: [],
+          requests: [],
+          plan: null,
+          capabilities: null,
+          notices: [],
+          olderCursor: null,
+          hasMoreHistory: false,
+          totalTurnCount: 0,
+        },
+      });
+      emit({
+        type: "event",
+        seq: 2,
+        change: {
+          type: "threadMetadataUpdated",
+          title: "Updated title",
+          titleLocked: true,
+          pinnedAt: null,
+          archivedAt: null,
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+      });
+      expect(invalidatedKeys).toContainEqual(THREADS_QUERY_KEY);
+      expect(invalidatedKeys).not.toContainEqual(ARCHIVED_THREADS_QUERY_KEY);
+    } finally {
+      stopMeta();
+      await threadProjectionStore.getState().evictThread("thread-meta-1");
     }
   });
 });

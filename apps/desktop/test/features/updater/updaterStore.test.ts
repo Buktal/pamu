@@ -350,4 +350,43 @@ describe("updaterFormat helpers", () => {
     await useLifecycleStore.getState().cancelExit();
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();
   });
+
+  test("unlocks dialog dismissal by transitioning to error when installUpdateAndRestart rejects during preparing", async () => {
+    installTestTransports({
+      shell: {
+        installUpdateAndRestart: async () => {
+          throw new Error("installer binary vanished");
+        },
+      },
+    });
+
+    useUpdaterStore.setState({
+      dialogOpen: true,
+      state: makeUpdateState({
+        status: "preparing",
+        availableVersion: "0.2.0",
+        downloadedVersion: "0.2.0",
+      }),
+    });
+    // Locked while preparing.
+    useUpdaterStore.getState().setDialogOpen(false);
+    expect(useUpdaterStore.getState().dialogOpen).toBe(true);
+
+    const outcome = await useUpdaterStore
+      .getState()
+      .installUpdateAndRestart(true);
+    expect(outcome).toMatchObject({
+      kind: "failed",
+      state: {
+        status: "error",
+        errorContext: "install",
+      },
+    });
+    expect(useUpdaterStore.getState().state.status).toBe("error");
+    expect(useUpdaterStore.getState().state.errorContext).toBe("install");
+
+    // Once transitioned to error, user can dismiss the dialog cleanly.
+    useUpdaterStore.getState().setDialogOpen(false);
+    expect(useUpdaterStore.getState().dialogOpen).toBe(false);
+  });
 });

@@ -131,6 +131,9 @@ interface TerminalStoreContext {
     ) => ExecutionRootTerminalState,
   ) => void;
   setErrorNotice: (rootKey: string, error: unknown) => void;
+  bumpSyncGen: (rootKey: string) => number;
+  getSyncGen: (rootKey: string) => number;
+  bumpWorkspaceSyncGens: (workspaceId: string) => void;
 }
 
 // Updates one execution-root slice immutably without disturbing sibling worktrees or workspaces.
@@ -196,6 +199,8 @@ async function spawnTerminalSession(
       cols: null,
       rows: null,
     });
+    // Advance sync generation so any in-flight `listTerminals` started before `createTab` cannot wipe the new tab.
+    ctx.bumpSyncGen(target.rootKey);
     updateRoot(target.rootKey, (slice) =>
       options.splitOrientation
         ? applySplitCreatedTab(slice, created, options.splitOrientation)
@@ -245,6 +250,8 @@ function buildDrawerAndSyncActions(
       set({ drawerOpen: true });
       if (!target) return;
       const synced = await get().syncTerminalsForRoot(target);
+      // Abort lazy tab creation if the user collapsed the drawer while `syncTerminalsForRoot` was in flight.
+      if (!get().drawerOpen) return;
       const latest = getExecutionRootTerminalState(
         get().byRoot,
         target.rootKey,
@@ -257,7 +264,7 @@ function buildDrawerAndSyncActions(
     // Toggles the bottom terminal drawer open or collapsed for the active execution root.
     toggleDrawerForRoot: async (target) => {
       if (get().drawerOpen) {
-        set({ drawerOpen: false });
+        get().setDrawerOpen(false);
         return;
       }
       await get().openDrawerForRoot(target);
@@ -265,11 +272,16 @@ function buildDrawerAndSyncActions(
 
     // Pulls authoritative open terminal sessions for one execution root without auto-spawning.
     syncTerminalsForRoot: async (target) => {
+      const expectedGen = ctx.bumpSyncGen(target.rootKey);
       try {
         const rawSessions = await listTerminals(
           target.workspaceId,
           target.worktreePath,
         );
+        if (ctx.getSyncGen(target.rootKey) !== expectedGen) {
+          return getExecutionRootTerminalState(get().byRoot, target.rootKey)
+            .tabs;
+        }
         const sessions = rawSessions.filter(
           (session) =>
             buildExecutionRootKey(session.workspaceId, session.worktreePath) ===
@@ -426,6 +438,7 @@ function buildSessionStateActions(
 
     // Removes a closed terminal tab, collapses split if down to 1 pane, and collapses drawer when last tab closes.
     handleSessionClosed: (rootKey, terminalId) => {
+      ctx.bumpSyncGen(rootKey);
       set((state) => {
         const current = state.byRoot[rootKey];
         if (!current) return state;
@@ -464,6 +477,7 @@ function buildSessionStateActions(
 
     // Reclaims cached terminal slice state for a removed managed worktree execution root.
     pruneExecutionRoot: (rootKey) => {
+      ctx.bumpSyncGen(rootKey);
       set((state) => {
         const nextByRoot = omitRootsMatching(
           state.byRoot,
@@ -480,6 +494,7 @@ function buildSessionStateActions(
 
     // Reclaims cached terminal slices (main and worktree roots) belonging to a deleted workspace.
     pruneWorkspaceRoots: (workspaceId) => {
+      ctx.bumpWorkspaceSyncGens(workspaceId);
       const prefix = `${workspaceId}::`;
       set((state) => {
         const nextByRoot = omitRootsMatching(state.byRoot, (key) =>
@@ -524,6 +539,22 @@ export function createTerminalStore(
     persist(
       (set, get) => {
         const updateRoot = createUpdateRoot(set);
+        const syncGenByRoot = new Map<string, number>();
+        const bumpSyncGen = (rootKey: string): number => {
+          const next = (syncGenByRoot.get(rootKey) ?? 0) + 1;
+          syncGenByRoot.set(rootKey, next);
+          return next;
+        };
+        const getSyncGen = (rootKey: string): number =>
+          syncGenByRoot.get(rootKey) ?? 0;
+        const bumpWorkspaceSyncGens = (workspaceId: string): void => {
+          const prefix = `${workspaceId}::`;
+          for (const key of syncGenByRoot.keys()) {
+            if (key.startsWith(prefix)) {
+              bumpSyncGen(key);
+            }
+          }
+        };
         const ctx: TerminalStoreContext = {
           get,
           set,
@@ -534,6 +565,9 @@ export function createTerminalStore(
               notice: classifyTerminalError(error),
             }));
           },
+          bumpSyncGen,
+          getSyncGen,
+          bumpWorkspaceSyncGens,
         };
         return {
           drawerOpen: initialState?.drawerOpen ?? false,

@@ -42,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  providerProbeQueryKey,
   resolveExistingWorkspaceId,
   type UsageSettingsTab,
   usageQueryKey,
@@ -330,9 +331,14 @@ export function UsageStatsSection() {
     setActionError(null);
     try {
       await probeProviderInstance(instanceId);
-      await queryClient.invalidateQueries({
-        queryKey: usageQueryKey({ kind: "runtime-status" }),
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: usageQueryKey({ kind: "runtime-status" }),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: providerProbeQueryKey(instanceId),
+        }),
+      ]);
     } catch {
       setActionError(t("usage.actionError"));
     } finally {

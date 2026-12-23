@@ -15,6 +15,7 @@ import {
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { uniq } from "es-toolkit";
+import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
 import {
   BUILTIN_PROVIDER_IDS,
   createDefaultProviderConfig,
@@ -86,11 +87,6 @@ export function normalizePathInput(raw: string): string | null {
   return unquoted.length > 0 ? unquoted : null;
 }
 
-// Normalizes a managed worktree root path into a slash-normalized deduplication key.
-function normalizeWorktreeRootKey(path: string): string {
-  return path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-}
-
 // Applies a worktreesDirectory patch while maintaining bounded deduplicated history of prior directories.
 function patchWorktreesDirectory(
   currentDir: string | null,
@@ -107,20 +103,20 @@ function patchWorktreesDirectory(
   const nextDir = patchedDir !== null ? normalizePathInput(patchedDir) : null;
   const changed =
     currentDir !== null && nextDir !== null
-      ? normalizeWorktreeRootKey(currentDir) !==
-        normalizeWorktreeRootKey(nextDir)
+      ? normalizeExecutionRootPathKey(currentDir) !==
+        normalizeExecutionRootPathKey(nextDir)
       : currentDir !== nextDir;
   if (changed && currentDir !== null) {
-    const prevKey = normalizeWorktreeRootKey(currentDir);
+    const prevKey = normalizeExecutionRootPathKey(currentDir);
     previousWorktreesDirectories = previousWorktreesDirectories.filter(
-      (entry) => normalizeWorktreeRootKey(entry) !== prevKey,
+      (entry) => normalizeExecutionRootPathKey(entry) !== prevKey,
     );
     previousWorktreesDirectories.push(currentDir);
   }
   if (nextDir !== null) {
-    const nextKey = normalizeWorktreeRootKey(nextDir);
+    const nextKey = normalizeExecutionRootPathKey(nextDir);
     previousWorktreesDirectories = previousWorktreesDirectories.filter(
-      (entry) => normalizeWorktreeRootKey(entry) !== nextKey,
+      (entry) => normalizeExecutionRootPathKey(entry) !== nextKey,
     );
   }
   if (previousWorktreesDirectories.length > MAX_PREVIOUS_WORKTREE_DIRS) {

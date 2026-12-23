@@ -158,6 +158,7 @@ async function runInstallUpdateAndRestart(
     useLifecycleStore.getState().clearExitSettling();
     const state: DesktopUpdateState = {
       ...get().state,
+      status: "error",
       message: extractErrorMessage(error),
       errorContext: "install",
       canRetry: true,

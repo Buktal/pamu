@@ -163,6 +163,7 @@ function createConfirmTarget(
 async function executeConfirmRemove(
   get: () => ManagedWorktreesDialogState,
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
+  getSessionGen: () => number,
 ): Promise<boolean> {
   const state = get();
   const target = state.confirmTarget;
@@ -178,6 +179,7 @@ async function executeConfirmRemove(
   });
   if (needsForce && !target.forceConfirmed) return false;
 
+  const expectedSessionGen = getSessionGen();
   set({
     removing: true,
     rowErrors: clearRowError(state.rowErrors, target.worktree.path),
@@ -191,8 +193,17 @@ async function executeConfirmRemove(
       force: needsForce ? target.forceConfirmed : false,
       deleteMergedBranch: target.deleteMergedBranch,
     });
-    return await settleRemoveResult(get, set, workspaceId, target, result);
+    return await settleRemoveResult(
+      get,
+      set,
+      workspaceId,
+      target,
+      result,
+      expectedSessionGen,
+      getSessionGen,
+    );
   } catch (error) {
+    if (getSessionGen() !== expectedSessionGen) return false;
     const message =
       extractErrorMessage(error) ?? i18n.t("worktreeManage.removeFailed");
     return applyRemovalFailureState(set, target.worktree.path, message);
@@ -239,6 +250,8 @@ async function settleRemoveResult(
   workspaceId: string,
   target: RemoveWorktreeConfirmState,
   result: RemoveManagedWorktreeResult,
+  expectedSessionGen: number,
+  getSessionGen: () => number,
 ): Promise<boolean> {
   switch (result.status) {
     case "removed": {
@@ -247,6 +260,7 @@ async function settleRemoveResult(
         invalidateWorkspaceQueries(),
         syncActiveThreadIfMatchingWorktree(workspaceId, target.worktree.path),
       ]);
+      if (getSessionGen() !== expectedSessionGen) return true;
       set((prev) => ({
         removing: false,
         confirmTarget: null,
@@ -256,6 +270,7 @@ async function settleRemoveResult(
       return true;
     }
     case "requires_force": {
+      if (getSessionGen() !== expectedSessionGen) return false;
       set((prev) => ({
         removing: false,
         confirmTarget: prev.confirmTarget
@@ -275,6 +290,7 @@ async function settleRemoveResult(
       return false;
     }
     case "failed": {
+      if (getSessionGen() !== expectedSessionGen) return false;
       return applyRemovalFailureState(
         set,
         target.worktree.path,
@@ -282,6 +298,7 @@ async function settleRemoveResult(
       );
     }
     case "blocked": {
+      if (getSessionGen() !== expectedSessionGen) return false;
       const blockedMessage = i18n.t("worktreeManage.blockedSummary");
       set((prev) => ({
         removing: false,
@@ -310,12 +327,14 @@ async function executePruneWorktree(
   get: () => ManagedWorktreesDialogState,
   set: StoreApi<ManagedWorktreesDialogState>["setState"],
   worktree: ManagedWorktreeInfo,
+  getSessionGen: () => number,
 ): Promise<boolean> {
   const state = get();
   const workspaceId = state.workspaceId;
   if (!workspaceId || state.removing || state.pruningPath !== null) {
     return false;
   }
+  const expectedSessionGen = getSessionGen();
   set({
     pruningPath: worktree.path,
     rowErrors: clearRowError(state.rowErrors, worktree.path),
@@ -327,10 +346,12 @@ async function executePruneWorktree(
       invalidateWorkspaceQueries(),
       syncActiveThreadIfMatchingWorktree(workspaceId, worktree.path),
     ]);
+    if (getSessionGen() !== expectedSessionGen) return true;
     set({ pruningPath: null });
     await get().reload();
     return true;
   } catch (error) {
+    if (getSessionGen() !== expectedSessionGen) return false;
     const message =
       extractErrorMessage(error) ?? i18n.t("worktreeManage.pruneFailed");
     set((prev) => ({
@@ -349,12 +370,16 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
   StoreApi<ManagedWorktreesDialogState>
 > {
   let listSeq = 0;
+  let sessionGen = 0;
+  const getSessionGen = () => sessionGen;
 
   return create<ManagedWorktreesDialogState>((set, get) => ({
     ...createIdleDialogSlice(),
 
     // Opens the dialog for one workspace and triggers a live backend worktree reconciliation.
     openDialog: async (workspaceId) => {
+      sessionGen += 1;
+      listSeq += 1;
       set({
         ...createIdleDialogSlice(),
         open: true,
@@ -368,6 +393,7 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
     closeDialog: () => {
       const state = get();
       if (state.removing || state.pruningPath !== null) return;
+      sessionGen += 1;
       listSeq += 1;
       set(createIdleDialogSlice());
     },
@@ -433,13 +459,15 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
     },
 
     // Executes safe worktree removal through the backend removal gate with force and blocker handling.
-    confirmRemove: () => executeConfirmRemove(get, set),
+    confirmRemove: () => executeConfirmRemove(get, set, getSessionGen),
 
     // Prunes stale missing/prunable worktree metadata for the workspace and reloads the live list.
-    pruneWorktree: (worktree) => executePruneWorktree(get, set, worktree),
+    pruneWorktree: (worktree) =>
+      executePruneWorktree(get, set, worktree, getSessionGen),
 
     // Resets dialog state completely for clean isolation between unit tests.
     reset: () => {
+      sessionGen += 1;
       listSeq += 1;
       set(createIdleDialogSlice());
     },

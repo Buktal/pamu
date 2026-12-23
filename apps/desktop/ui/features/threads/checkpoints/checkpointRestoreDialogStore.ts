@@ -154,6 +154,7 @@ interface RestoreDialogRuntime {
         ) => Partial<CheckpointRestoreDialogState>),
   ) => void;
   get: () => CheckpointRestoreDialogState;
+  sessionGen: number;
   previewGen: number;
   diffGen: number;
 }
@@ -317,6 +318,7 @@ async function runSubmitRestore(
     state.selectedPaths,
   );
 
+  const expectedSessionGen = rt.sessionGen;
   rt.set({
     submitting: true,
     submitError: null,
@@ -344,6 +346,9 @@ async function runSubmitRestore(
       executionRoot: request.executionRoot,
       affectedPaths,
     });
+    if (rt.sessionGen !== expectedSessionGen) {
+      return null;
+    }
     rt.set({
       submitting: false,
       restoreInProgress: false,
@@ -353,6 +358,9 @@ async function runSubmitRestore(
     rt.get().closeDialog();
     return result;
   } catch (error) {
+    if (rt.sessionGen !== expectedSessionGen) {
+      return null;
+    }
     const parsed = parseCheckpointError(error);
     rt.set({
       submitting: false,
@@ -472,6 +480,7 @@ export function createCheckpointRestoreDialogStore() {
     const rt: RestoreDialogRuntime = {
       set,
       get,
+      sessionGen: 0,
       previewGen: 0,
       diffGen: 0,
     };
@@ -479,6 +488,7 @@ export function createCheckpointRestoreDialogStore() {
     return {
       ...INITIAL_STATE,
       openDialog: (input) => {
+        rt.sessionGen += 1;
         rt.previewGen += 1;
         rt.diffGen += 1;
         set({
@@ -490,10 +500,14 @@ export function createCheckpointRestoreDialogStore() {
             executionRoot: input.executionRoot,
             scope: input.scope ?? "turn",
           },
+          restoreInProgress: false,
+          activeRestoreThreadId: null,
+          activeRestoreTurnId: null,
           ...INITIAL_DIALOG_SESSION_STATE,
         });
       },
       closeDialog: () => {
+        rt.sessionGen += 1;
         rt.previewGen += 1;
         rt.diffGen += 1;
         set({ open: false, request: null, ...INITIAL_DIALOG_SESSION_STATE });
@@ -512,6 +526,7 @@ export function createCheckpointRestoreDialogStore() {
       ...createRestoreSelectionAndDiffActions(rt),
       submitRestore: () => runSubmitRestore(rt),
       reset: () => {
+        rt.sessionGen += 1;
         rt.previewGen += 1;
         rt.diffGen += 1;
         set({ ...INITIAL_STATE });

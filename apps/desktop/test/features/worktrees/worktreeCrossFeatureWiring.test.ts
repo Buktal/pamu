@@ -188,4 +188,44 @@ describe("Cross-feature Worktree UI wiring", () => {
       unsub();
     }
   });
+
+  test("discards stale removeManagedWorktree error/state when dialog is closed and reopened for another workspace", async () => {
+    const wtA = makeWorktree({ workspaceId: "ws-a", bucket: "aaaa1111" });
+    const wtB = makeWorktree({ workspaceId: "ws-b", bucket: "bbbb2222" });
+    let rejectRemoveA!: (err: Error) => void;
+
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async (workspaceId) =>
+          makeListResult(workspaceId, workspaceId === "ws-a" ? [wtA] : [wtB]),
+        removeManagedWorktree: () =>
+          new Promise((_resolve, reject) => {
+            rejectRemoveA = reject;
+          }),
+      },
+    });
+
+    await useManagedWorktreesDialogStore.getState().openDialog("ws-a");
+    useManagedWorktreesDialogStore.getState().requestRemove(wtA);
+    const removePromise = useManagedWorktreesDialogStore
+      .getState()
+      .confirmRemove();
+    expect(useManagedWorktreesDialogStore.getState().removing).toBe(true);
+
+    // Close and reopen for workspace B while workspace A removal is still in flight.
+    useManagedWorktreesDialogStore.getState().closeDialog();
+    await useManagedWorktreesDialogStore.getState().openDialog("ws-b");
+    expect(useManagedWorktreesDialogStore.getState().workspaceId).toBe("ws-b");
+
+    rejectRemoveA(new Error("ws-a removal failed"));
+    await removePromise;
+
+    const stateB = useManagedWorktreesDialogStore.getState();
+    expect(stateB.open).toBe(true);
+    expect(stateB.workspaceId).toBe("ws-b");
+    expect(stateB.removing).toBe(false);
+    expect(stateB.confirmTarget).toBeNull();
+    expect(stateB.rowErrors).toEqual({});
+    expect(stateB.list?.worktrees.map((w) => w.path)).toEqual([wtB.path]);
+  });
 });

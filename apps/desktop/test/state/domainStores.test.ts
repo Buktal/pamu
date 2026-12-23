@@ -468,6 +468,71 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
       toast.dispose();
     }
   });
+
+  test("serializes rapid 14 -> 15 -> 14 font size reversals and prevents bootstrap() from overwriting early zoom mutations", async () => {
+    let persisted: DesktopSettings = {
+      ...DEFAULT_DESKTOP_SETTINGS,
+      uiFontSize: 14,
+      codeFontSize: 13,
+      uiZoomPercent: 100,
+    };
+    const sentUiFontSizes: number[] = [];
+    const sentCodeFontSizes: number[] = [];
+    let releaseHostBootstrap!: (settings: DesktopSettings) => void;
+
+    installTestTransports({
+      shell: {
+        getDesktopSettings: () =>
+          new Promise<DesktopSettings>((resolve) => {
+            releaseHostBootstrap = resolve;
+          }),
+        getHostInfo: async () => ({
+          platform: "windows",
+          version: "0.1.0",
+          logDir: "/logs",
+        }),
+        updateDesktopSettings: async (patch) => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          if (patch.uiFontSize != null) {
+            sentUiFontSizes.push(patch.uiFontSize);
+          }
+          if (patch.codeFontSize != null) {
+            sentCodeFontSizes.push(patch.codeFontSize);
+          }
+          persisted = applySettingsPatch(persisted, patch);
+          return persisted;
+        },
+      },
+    });
+
+    // 1. Concurrent bootstrap() + early user zoom mutation must preserve the user's zoom.
+    useSettingsStore.setState({
+      settings: { ...persisted },
+      hydrated: false,
+    });
+    const bootstrapPromise = useSettingsStore.getState().bootstrap();
+    const zoomPromise = useSettingsStore.getState().adjustUiZoom(10);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    releaseHostBootstrap({ ...persisted, uiZoomPercent: 100 });
+    await Promise.all([bootstrapPromise, zoomPromise]);
+    expect(useSettingsStore.getState().hydrated).toBe(true);
+    expect(useSettingsStore.getState().settings.uiZoomPercent).toBe(110);
+
+    // 2. Rapid 14 -> 15 -> 14 reversal must NOT short-circuit the second call.
+    await Promise.all([
+      useSettingsStore.getState().setUiFontSize(15),
+      useSettingsStore.getState().setUiFontSize(14),
+    ]);
+    expect(sentUiFontSizes).toEqual([15, 14]);
+    expect(useSettingsStore.getState().settings.uiFontSize).toBe(14);
+
+    await Promise.all([
+      useSettingsStore.getState().setCodeFontSize(14),
+      useSettingsStore.getState().setCodeFontSize(13),
+    ]);
+    expect(sentCodeFontSizes).toEqual([14, 13]);
+    expect(useSettingsStore.getState().settings.codeFontSize).toBe(13);
+  });
 });
 
 describe("draftStore 300ms ADR alignment, forced flush, and persistence error surfacing", () => {
@@ -786,6 +851,49 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     } finally {
       detach();
       useDraftStore.getState().reset();
+    }
+  });
+
+  test("preserves persisted draft references when richDocJson is null during hydrateThreadDraft", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    installTestTransports({
+      agent: {
+        getComposerDraft: async (threadId) => ({
+          threadId,
+          text: "Inspect @app.ts",
+          richDocJson: null,
+          referencesJson: JSON.stringify([
+            {
+              relativePath: "src/app.ts",
+              label: "app.ts",
+              kind: "file",
+            },
+          ]),
+          truncated: false,
+          updatedAt: 500,
+        }),
+      },
+    });
+
+    try {
+      useDraftStore.getState().reset();
+      await useDraftStore.getState().hydrateThreadDraft("t-refs-only");
+      expect(useDraftStore.getState().threadDrafts["t-refs-only"]).toBe(
+        "Inspect @app.ts",
+      );
+      expect(useDraftStore.getState().threadRichDrafts["t-refs-only"]).toEqual({
+        editorStateJson: "",
+        references: [
+          {
+            relativePath: "src/app.ts",
+            label: "app.ts",
+            kind: "file",
+          },
+        ],
+      });
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
     }
   });
 });

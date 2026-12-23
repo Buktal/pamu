@@ -9,21 +9,23 @@ import type { Thread } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { threadProjectionStore } from "@/agent/projection";
-import { requestAppExit, subscribeMenuActions } from "@/agent/shell";
+import {
+  requestAppExit,
+  subscribeMenuActions,
+  subscribeProviderAuthChanged,
+} from "@/agent/shell";
 import { notifyMainWindowReady } from "@/agent/startup";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   type TerminalExecutionRootRef,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import {
-  ARCHIVED_THREADS_QUERY_KEY,
-  THREADS_QUERY_KEY,
-} from "@/features/workspace";
+import { THREADS_QUERY_KEY } from "@/features/workspace";
 import { applyLanguagePreference } from "@/i18n";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
+  providerProbeQueryKey,
   subscribeSettingsThemeSync,
   useDialogStore,
   useDraftStore,
@@ -142,6 +144,33 @@ export function subscribeHostMenuActions(): () => void {
   };
 }
 
+// Registers the single global provider-auth change listener that invalidates per-instance probe caches.
+export function subscribeProviderAuthInvalidation(
+  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
+): () => void {
+  let active = true;
+  let unlisten: (() => void) | null = null;
+  void subscribeProviderAuthChanged((event) => {
+    if (!active) return;
+    void queryClient.invalidateQueries({
+      queryKey: providerProbeQueryKey(event.instanceId),
+    });
+  }).then(
+    (dispose) => {
+      if (active) {
+        unlisten = dispose;
+      } else {
+        dispose();
+      }
+    },
+    () => {},
+  );
+  return () => {
+    active = false;
+    unlisten?.();
+  };
+}
+
 // Synchronizes i18next locale and document lang with `useSettingsStore.settings.language` and returns a disposer.
 export function subscribeSettingsLanguageSync(): () => void {
   applyLanguagePreference(useSettingsStore.getState().settings.language);
@@ -149,6 +178,15 @@ export function subscribeSettingsLanguageSync(): () => void {
     if (next.settings.language !== prev.settings.language) {
       applyLanguagePreference(next.settings.language);
     }
+  });
+}
+
+// Invalidates active sidebar thread queries without re-querying archived threads on turn metadata changes.
+export function subscribeThreadMetadataInvalidation(
+  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
+): () => void {
+  return threadProjectionStore.getState().subscribeMetadataChanges(() => {
+    void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
   });
 }
 
@@ -190,15 +228,15 @@ export function useShellRuntime(params: {
     const stopThemeSync = subscribeSettingsThemeSync();
     const stopLanguageSync = subscribeSettingsLanguageSync();
     const stopMenu = subscribeHostMenuActions();
+    const stopProviderAuth = subscribeProviderAuthInvalidation(
+      queryClientRef.current,
+    );
     const stopActivityCoordinator = startThreadActivityCoordinator({
       getCachedThreads: () =>
         queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
       onBackgroundThreadSettled: () => {
         void queryClientRef.current.invalidateQueries({
           queryKey: THREADS_QUERY_KEY,
-        });
-        void queryClientRef.current.invalidateQueries({
-          queryKey: ARCHIVED_THREADS_QUERY_KEY,
         });
       },
     });
@@ -223,6 +261,7 @@ export function useShellRuntime(params: {
       stopThemeSync();
       stopLanguageSync();
       stopMenu();
+      stopProviderAuth();
       stopActivityCoordinator();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);
@@ -233,11 +272,6 @@ export function useShellRuntime(params: {
 
   // Refreshes sidebar thread titles, recency order, and native session bindings when turns change.
   useEffect(() => {
-    return threadProjectionStore.getState().subscribeMetadataChanges(() => {
-      void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
-      void queryClient.invalidateQueries({
-        queryKey: ARCHIVED_THREADS_QUERY_KEY,
-      });
-    });
+    return subscribeThreadMetadataInvalidation(queryClient);
   }, [queryClient]);
 }

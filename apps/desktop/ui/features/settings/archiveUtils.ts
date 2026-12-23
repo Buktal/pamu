@@ -3,7 +3,10 @@
  * Kept React-free so workspace grouping, sorting, and option derivation stay directly unit-testable.
  */
 import type { ArchivedThreadSort, Thread, Workspace } from "@pamu/contracts";
-import { extractPathBasename } from "@/lib/executionRoot";
+import {
+  extractPathBasename,
+  normalizeExecutionRootPathKey,
+} from "@/lib/executionRoot";
 
 export { formatArchiveTimestamp } from "@/lib/format";
 
@@ -21,14 +24,6 @@ export interface ArchiveWorkspaceOption {
   name: string;
   available: boolean;
   count: number;
-}
-
-// Normalizes a workspace path for case-insensitive fallback matching across Windows and Unix paths.
-function normalizePathKey(rawPath: string): string {
-  return rawPath
-    .trim()
-    .replace(/[\\/]+$/, "")
-    .toLowerCase();
 }
 
 // Returns the comparison timestamp for an archived thread under the active sort mode.
@@ -57,7 +52,10 @@ export function groupArchivedThreadsByWorkspace(
   const workspaceByPath = new Map<string, Workspace>();
   for (const workspace of workspaces) {
     workspaceById.set(workspace.id, workspace);
-    workspaceByPath.set(normalizePathKey(workspace.path), workspace);
+    workspaceByPath.set(
+      normalizeExecutionRootPathKey(workspace.path),
+      workspace,
+    );
   }
 
   const groupsByKey = new Map<string, ArchiveWorkspaceGroup>();
@@ -65,11 +63,12 @@ export function groupArchivedThreadsByWorkspace(
     const matchedWorkspace =
       (thread.workspaceId
         ? workspaceById.get(thread.workspaceId)
-        : undefined) ?? workspaceByPath.get(normalizePathKey(thread.workspace));
+        : undefined) ??
+      workspaceByPath.get(normalizeExecutionRootPathKey(thread.workspace));
 
     const key = matchedWorkspace
       ? `ws:${matchedWorkspace.id}`
-      : `path:${normalizePathKey(thread.workspace)}`;
+      : `path:${normalizeExecutionRootPathKey(thread.workspace)}`;
 
     let group = groupsByKey.get(key);
     if (!group) {
@@ -110,13 +109,16 @@ export function buildArchiveWorkspaceOptions(
   const counts = new Map<string, number>();
   const workspaceByPath = new Map<string, string>();
   for (const workspace of workspaces) {
-    workspaceByPath.set(normalizePathKey(workspace.path), workspace.id);
+    workspaceByPath.set(
+      normalizeExecutionRootPathKey(workspace.path),
+      workspace.id,
+    );
   }
 
   for (const thread of archivedThreads) {
     const ownerId =
       thread.workspaceId ??
-      workspaceByPath.get(normalizePathKey(thread.workspace));
+      workspaceByPath.get(normalizeExecutionRootPathKey(thread.workspace));
     if (!ownerId) continue;
     counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
   }

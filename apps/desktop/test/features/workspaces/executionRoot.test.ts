@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Thread, Workspace } from "@pamu/contracts";
 import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/agent/desktopSettingsModel";
+import {
   buildExecutionRootKey,
   createExecutionRootTarget,
   deriveExecutionRootContext,
@@ -74,6 +78,7 @@ describe("executionRoot", () => {
   test("normalizes POSIX and Windows paths into deterministic comparable keys", () => {
     expect(normalizeExecutionRootPathKey("/repos/pamu/")).toBe("/repos/pamu");
     expect(normalizeExecutionRootPathKey("/")).toBe("/");
+    expect(normalizeExecutionRootPathKey("///")).toBe("/");
     expect(
       normalizeExecutionRootPathKey("C:\\Worktrees\\a1b2c3d4\\Pamu\\"),
     ).toBe("c:/worktrees/a1b2c3d4/pamu");
@@ -81,6 +86,21 @@ describe("executionRoot", () => {
       "c:/worktrees/a1b2c3d4/pamu",
     );
     expect(normalizeExecutionRootPathKey("D:\\")).toBe("d:/");
+    expect(normalizeExecutionRootPathKey("/Repos/Alpha/")).not.toBe(
+      normalizeExecutionRootPathKey("/repos/alpha/"),
+    );
+
+    const updated = applySettingsPatch(
+      {
+        ...DEFAULT_DESKTOP_SETTINGS,
+        worktreesDirectory: "C:\\Worktrees\\Demo\\",
+        previousWorktreesDirectories: ["c:/worktrees/demo"],
+      },
+      { worktreesDirectory: "C:\\Worktrees\\Next\\" },
+    );
+    expect(updated.previousWorktreesDirectories).toEqual([
+      "C:\\Worktrees\\Demo\\",
+    ]);
   });
 
   test("builds distinct deterministic rootKeys for main directory and worktrees", () => {

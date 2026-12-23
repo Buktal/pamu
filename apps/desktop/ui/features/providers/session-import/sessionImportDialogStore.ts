@@ -199,13 +199,15 @@ async function runImportItems(params: {
   set: StoreApi<SessionImportDialogState>["setState"];
   items: ImportNativeSessionItem[];
   copySessionId: string | null;
+  getSessionGen: () => number;
 }): Promise<ImportNativeSessionsResult | null> {
-  const { get, set, items, copySessionId } = params;
+  const { get, set, items, copySessionId, getSessionGen } = params;
   const state = get();
   if (!state.selectedInstanceId || items.length === 0 || state.importing) {
     return null;
   }
 
+  const expectedSessionGen = getSessionGen();
   set({
     importing: true,
     importingCount: items.length,
@@ -221,6 +223,7 @@ async function runImportItems(params: {
     if (hasImportedThreadsInReport(result)) {
       await invalidateWorkspaceQueries();
     }
+    if (getSessionGen() !== expectedSessionGen) return null;
     set({
       importing: false,
       importingCount: 0,
@@ -231,6 +234,7 @@ async function runImportItems(params: {
     });
     return result;
   } catch (error) {
+    if (getSessionGen() !== expectedSessionGen) return null;
     const message =
       extractErrorMessage(error) ??
       i18n.t("sessionImport.reportImportFailedFallback");
@@ -249,6 +253,8 @@ interface SessionImportStoreContext {
   set: StoreApi<SessionImportDialogState>["setState"];
   nextScanSeq: () => number;
   getLatestSeq: () => number;
+  nextSessionGen: () => number;
+  getSessionGen: () => number;
 }
 
 // Builds dialog open/close, instance/scope switching, and test reset actions.
@@ -258,10 +264,11 @@ function buildDialogLifecycleActions(
   SessionImportDialogState,
   "openDialog" | "closeDialog" | "selectInstance" | "setScope" | "reset"
 > {
-  const { get, set, nextScanSeq, getLatestSeq } = ctx;
+  const { get, set, nextScanSeq, getLatestSeq, nextSessionGen } = ctx;
   return {
     // Opens the wizard, pre-scoping to the requested workspace when launched from a workspace menu.
     openDialog: (options = {}) => {
+      nextSessionGen();
       nextScanSeq();
       const workspaceId = options.workspaceId ?? null;
       const workspacePath = options.workspacePath ?? null;
@@ -285,6 +292,7 @@ function buildDialogLifecycleActions(
     // Closes the wizard unless a batch import request is actively executing.
     closeDialog: () => {
       if (get().importing) return;
+      nextSessionGen();
       nextScanSeq();
       set(createIdleSlice());
     },
@@ -329,6 +337,7 @@ function buildDialogLifecycleActions(
 
     // Resets all dialog state for deterministic unit test isolation.
     reset: () => {
+      nextSessionGen();
       nextScanSeq();
       set(createIdleSlice());
     },
@@ -397,7 +406,7 @@ function buildScanAndImportActions(
   | "importCandidateAsCopy"
   | "returnToList"
 > {
-  const { get, set, nextScanSeq, getLatestSeq } = ctx;
+  const { get, set, nextScanSeq, getLatestSeq, getSessionGen } = ctx;
   return {
     // Re-runs the first page scan for the active Provider instance and workspace scope.
     reload: async () => {
@@ -451,6 +460,7 @@ function buildScanAndImportActions(
         set,
         items,
         copySessionId: null,
+        getSessionGen,
       });
     },
 
@@ -473,6 +483,7 @@ function buildScanAndImportActions(
         set,
         items: [item],
         copySessionId: candidate.nativeSession,
+        getSessionGen,
       });
     },
 
@@ -490,6 +501,7 @@ export function createSessionImportDialogStore(): UseBoundStore<
   StoreApi<SessionImportDialogState>
 > {
   let scanSeq = 0;
+  let sessionGen = 0;
 
   return create<SessionImportDialogState>((set, get) => {
     const ctx: SessionImportStoreContext = {
@@ -500,6 +512,11 @@ export function createSessionImportDialogStore(): UseBoundStore<
         return scanSeq;
       },
       getLatestSeq: () => scanSeq,
+      nextSessionGen: () => {
+        sessionGen += 1;
+        return sessionGen;
+      },
+      getSessionGen: () => sessionGen,
     };
     return {
       ...createIdleSlice(),

@@ -22,7 +22,10 @@ import {
 } from "@/features/workspace";
 import { useWorkspaceGitSync } from "@/features/workspace/git";
 import { useWorkspaceFileExternalSync } from "@/features/workspace/pane";
-import { deriveExecutionRootContext } from "@/lib/executionRoot";
+import {
+  deriveExecutionRootContext,
+  normalizeExecutionRootPathKey,
+} from "@/lib/executionRoot";
 import {
   computeShellPaneVisibility,
   useLayoutStore,
@@ -56,7 +59,8 @@ function resolveStageWorkspaces(
     ? (workspaces.find(
         (ws) =>
           ws.id === activeThread.workspaceId ||
-          ws.path === activeThread.workspace,
+          normalizeExecutionRootPathKey(ws.path) ===
+            normalizeExecutionRootPathKey(activeThread.workspace),
       ) ?? null)
     : null;
   const activeSidePaneWorkspace: Workspace | null =

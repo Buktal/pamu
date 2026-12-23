@@ -392,12 +392,18 @@ async function hydratePersistedThreadDraft(
   if (threadId in latest.threadDrafts || threadId in latest.threadRichDrafts) {
     return;
   }
+  const parsedRefs = parseStoredReferences(stored.referencesJson);
   const richDraft: ComposerRichDraft | null = stored.richDocJson
     ? {
         editorStateJson: stored.richDocJson,
-        references: parseStoredReferences(stored.referencesJson),
+        references: parsedRefs,
       }
-    : null;
+    : parsedRefs.length > 0
+      ? {
+          editorStateJson: "",
+          references: parsedRefs,
+        }
+      : null;
   set((state) => {
     const next = upsertBoundedDraft(
       {

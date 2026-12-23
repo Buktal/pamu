@@ -631,6 +631,62 @@ describe("Native Session Import dialog store lifecycle", () => {
       invalidateSpy.mockRestore();
     }
   });
+
+  test("discards stale importSelected settlement when dialog is closed and reopened mid-import", async () => {
+    let resolveSlowImport!: (res: ImportNativeSessionsResult) => void;
+    const candidateA = makeCandidate({
+      nativeSession: "sess-a",
+      title: "Session A",
+    });
+
+    installTestTransports({
+      agent: {
+        listNativeSessions: async () => ({
+          instanceId: "claude",
+          sessions: [candidateA],
+          nextCursor: null,
+          truncated: false,
+        }),
+        importNativeSessions: () =>
+          new Promise<ImportNativeSessionsResult>((resolve) => {
+            resolveSlowImport = resolve;
+          }),
+      },
+    });
+
+    const store = createSessionImportDialogStore();
+    store.getState().openDialog({
+      workspaceId: "ws-1",
+      workspacePath: "/repos/one",
+    });
+    await store.getState().selectInstance("claude");
+    store.getState().toggleSelectCandidate("sess-a");
+
+    const importPromise = store.getState().importSelected();
+    expect(store.getState().importing).toBe(true);
+
+    // Reopen dialog for workspace 2 while workspace 1 import is still pending.
+    store.getState().openDialog({
+      workspaceId: "ws-2",
+      workspacePath: "/repos/two",
+    });
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().scopedWorkspaceId).toBe("ws-2");
+    expect(store.getState().importing).toBe(false);
+    expect(store.getState().report).toBeNull();
+
+    resolveSlowImport({
+      outcomes: [],
+      importedCount: 1,
+      skippedCount: 0,
+      failedCount: 0,
+    });
+    const staleReport = await importPromise;
+    expect(staleReport).toBeNull();
+    expect(store.getState().scopedWorkspaceId).toBe("ws-2");
+    expect(store.getState().report).toBeNull();
+    expect(store.getState().importError).toBeNull();
+  });
 });
 
 describe("Native Session Import entry points & wizard UI rendering", () => {

@@ -19,6 +19,7 @@ import {
   type ThemePreference,
   type UpdateProviderInstanceInput,
 } from "@pamu/contracts";
+import { Mutex } from "es-toolkit";
 import { create, type StoreApi } from "zustand";
 import {
   applySettingsPatch,
@@ -113,17 +114,17 @@ export function subscribeSettingsThemeSync(): () => void {
   };
 }
 
-// Serializes every settings write (patch commits and provider instance mutations) in strict FIFO order.
-let settingsCommitChain: Promise<void> = Promise.resolve();
+// Serializes bootstrap, reloads, and every settings mutation in strict FIFO order via `es-toolkit` `Mutex`.
+const settingsMutex = new Mutex();
 
-// Runs one asynchronous settings write task inside the serialized commit chain.
-function enqueueSettingsMutation<T>(task: () => Promise<T>): Promise<T> {
-  const pending = settingsCommitChain.then(task, task);
-  settingsCommitChain = pending.then(
-    () => {},
-    () => {},
-  );
-  return pending;
+// Runs one asynchronous settings operation inside the serialized `es-toolkit` `Mutex` critical section.
+async function enqueueSettingsMutation<T>(task: () => Promise<T>): Promise<T> {
+  await settingsMutex.acquire();
+  try {
+    return await task();
+  } finally {
+    settingsMutex.release();
+  }
 }
 
 // Applies a single settings patch optimistically inside an already-queued slot and restores prior state on error.
@@ -165,22 +166,28 @@ function commitSettingsPatch(
 type SettingsStoreSet = StoreApi<SettingsStoreState>["setState"];
 type SettingsStoreGet = StoreApi<SettingsStoreState>["getState"];
 
-// Loads persisted settings and host metadata once on startup.
-async function bootstrapHostSettings(set: SettingsStoreSet): Promise<void> {
-  try {
-    const [settings, hostInfo] = await Promise.all([
-      getDesktopSettings(),
-      getHostInfo(),
-    ]);
-    applyThemePreference(settings.theme);
-    applyTypographyPreferences(settings);
-    set({ hydrated: true, settings, hostInfo });
-  } catch (error) {
-    applyThemePreference(DEFAULT_DESKTOP_SETTINGS.theme);
-    applyTypographyPreferences(DEFAULT_DESKTOP_SETTINGS);
-    set({ hydrated: true });
-    appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
-  }
+// Loads persisted settings and host metadata once on startup inside the serialized settings mutex.
+function bootstrapHostSettings(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+): Promise<void> {
+  return enqueueSettingsMutation(async () => {
+    if (get().hydrated) return;
+    try {
+      const [settings, hostInfo] = await Promise.all([
+        getDesktopSettings(),
+        getHostInfo(),
+      ]);
+      applyThemePreference(settings.theme);
+      applyTypographyPreferences(settings);
+      set({ hydrated: true, settings, hostInfo });
+    } catch (error) {
+      applyThemePreference(DEFAULT_DESKTOP_SETTINGS.theme);
+      applyTypographyPreferences(DEFAULT_DESKTOP_SETTINGS);
+      set({ hydrated: true });
+      appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
+    }
+  });
 }
 
 // Refreshes persisted desktop settings from the host inside the serialized commit chain.
@@ -224,6 +231,32 @@ function adjustSettingsUiZoom(
     );
     if (next === currentZoom) return true;
     return runSettingsPatch(get, set, { uiZoomPercent: next });
+  });
+}
+
+// Persists UI font size after checking equality inside the serialized mutex so rapid reversals never drop updates.
+function commitUiFontSize(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+  uiFontSize: number,
+): Promise<boolean> {
+  const clamped = normalizeUiFontSize(uiFontSize);
+  return enqueueSettingsMutation(async () => {
+    if (get().settings.uiFontSize === clamped) return true;
+    return runSettingsPatch(get, set, { uiFontSize: clamped });
+  });
+}
+
+// Persists code font size after checking equality inside the serialized mutex so rapid reversals never drop updates.
+function commitCodeFontSize(
+  get: SettingsStoreGet,
+  set: SettingsStoreSet,
+  codeFontSize: number,
+): Promise<boolean> {
+  const clamped = normalizeCodeFontSize(codeFontSize);
+  return enqueueSettingsMutation(async () => {
+    if (get().settings.codeFontSize === clamped) return true;
+    return runSettingsPatch(get, set, { codeFontSize: clamped });
   });
 }
 
@@ -371,7 +404,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   settings: DEFAULT_DESKTOP_SETTINGS,
   hostInfo: INITIAL_HOST_INFO,
 
-  bootstrap: () => bootstrapHostSettings(set),
+  bootstrap: () => bootstrapHostSettings(get, set),
   reloadSettings: () => reloadHostSettings(set),
   setTheme: async (theme) => {
     await commitSettingsPatch(get, set, { theme });
@@ -397,16 +430,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   },
   adjustUiZoom: (deltaPercent) => adjustSettingsUiZoom(get, set, deltaPercent),
   resetUiZoom: () => resetSettingsUiZoom(get, set),
-  setUiFontSize: async (uiFontSize) => {
-    const clamped = normalizeUiFontSize(uiFontSize);
-    if (get().settings.uiFontSize === clamped) return true;
-    return commitSettingsPatch(get, set, { uiFontSize: clamped });
-  },
-  setCodeFontSize: async (codeFontSize) => {
-    const clamped = normalizeCodeFontSize(codeFontSize);
-    if (get().settings.codeFontSize === clamped) return true;
-    return commitSettingsPatch(get, set, { codeFontSize: clamped });
-  },
+  setUiFontSize: (uiFontSize) => commitUiFontSize(get, set, uiFontSize),
+  setCodeFontSize: (codeFontSize) => commitCodeFontSize(get, set, codeFontSize),
   setPreferredExternalEditor: (preferredExternalEditor) =>
     commitSettingsPatch(get, set, { preferredExternalEditor }),
   setOutboundProxy: (outboundProxy) =>

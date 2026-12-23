@@ -555,6 +555,7 @@ describe("submitRetryTurn & submitRecoveryContinuation", () => {
     expect(ok).toBe(true);
     expect(latched).toEqual(["failed-1"]);
     expect(dismissed).toEqual(["rec-1"]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(persistedCount).toBe(1);
   });
 

@@ -61,6 +61,9 @@ interface FakeTerminalBackend {
       input: CreateTerminalInput,
     ) => Promise<TerminalSessionInfo>;
     closeTerminal?: (terminalId: string) => Promise<void>;
+    listTerminals?: (
+      workspaceId?: string | null,
+    ) => Promise<TerminalSessionInfo[]>;
   }) => void;
   defaultCreateTerminal: (
     input: CreateTerminalInput,
@@ -663,6 +666,62 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     expect(store.getState().commandTargetRoot).toBeNull();
     store.getState().setCommandTargetRoot(mainRoot);
     store.getState().pruneWorkspaceRoots(mainRoot.workspaceId);
+    expect(store.getState().commandTargetRoot).toBeNull();
+  });
+
+  test("guards against late listTerminals overwrites, mid-sync drawer close orphan spawns, and toggleDrawerForRoot override leaks", async () => {
+    const backend = createFakeTerminalBackend();
+    const store = createTerminalStore();
+    const root = mainRootRef("ws-race", "RaceRepo");
+
+    // 1. A slow listTerminals response resolving after createTab must NOT wipe the newly created tab.
+    let releaseSlowList!: (sessions: TerminalSessionInfo[]) => void;
+    backend.install({
+      listTerminals: () =>
+        new Promise<TerminalSessionInfo[]>((resolve) => {
+          releaseSlowList = resolve;
+        }),
+    });
+
+    const syncPromise = store.getState().syncTerminalsForRoot(root);
+    const created = await store.getState().createTab(root, { label: "Fresh" });
+    expect(created).not.toBeNull();
+    releaseSlowList([]);
+    await syncPromise;
+
+    const afterRace = getExecutionRootTerminalState(
+      store.getState().byRoot,
+      root.rootKey,
+    );
+    expect(afterRace.tabs).toHaveLength(1);
+    expect(afterRace.tabs[0]?.terminalId).toBe(created?.terminalId ?? "");
+
+    // 2. Closing the drawer while openDrawerForRoot awaits listTerminals must NOT spawn an orphan PTY.
+    const root2 = mainRootRef("ws-abort", "AbortRepo");
+    let releaseAbortList!: (sessions: TerminalSessionInfo[]) => void;
+    backend.install({
+      listTerminals: () =>
+        new Promise<TerminalSessionInfo[]>((resolve) => {
+          releaseAbortList = resolve;
+        }),
+    });
+
+    const createsBeforeAbort = backend.createCalls.length;
+    const openPromise = store.getState().openDrawerForRoot(root2);
+    expect(store.getState().drawerOpen).toBe(true);
+    store.getState().setDrawerOpen(false);
+    releaseAbortList([]);
+    await openPromise;
+
+    expect(store.getState().drawerOpen).toBe(false);
+    expect(backend.createCalls.length).toBe(createsBeforeAbort);
+
+    // 3. Closing via toggleDrawerForRoot clears commandTargetRoot just like setDrawerOpen(false).
+    backend.install();
+    store.getState().setDrawerOpen(true);
+    store.getState().setCommandTargetRoot(root);
+    await store.getState().toggleDrawerForRoot(root);
+    expect(store.getState().drawerOpen).toBe(false);
     expect(store.getState().commandTargetRoot).toBeNull();
   });
 });
