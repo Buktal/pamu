@@ -1,6 +1,9 @@
 //! White-box runtime tests that assert internal SQLite write-transaction coalescing counts.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{path::Path, time::Duration};
 

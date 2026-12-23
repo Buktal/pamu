@@ -1,8 +1,6 @@
 //! Unit tests for shared adapter failure classification, tool presentation, workspace containment,
 //! reasoning effort helpers, and bounded NDJSON stdio transport.
 
-#![allow(clippy::too_many_lines)]
-
 mod failure {
     use pamu_provider_api::FailureCategory;
 

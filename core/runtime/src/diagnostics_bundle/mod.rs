@@ -297,7 +297,10 @@ fn write_static_entries<W: Write + Seek>(
 }
 
 /// Streams newest log files first within the remaining ZIP byte budget, dropping oldest lines/files on overflow.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn stream_log_files<W: Write + Seek>(
     writer: &mut ZipWriter<CountingWriter<W>>,
     written_counter: &AtomicU64,

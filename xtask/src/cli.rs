@@ -17,6 +17,15 @@ pub enum SmokeDbKind {
     Corrupt,
 }
 
+/// Expected startup smoke-log outcome verified by `cargo xtask verify-smoke-log`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SmokeLogExpectation {
+    Ready,
+    Activation,
+    StorageFailure,
+    DbUnchanged,
+}
+
 /// Supported release signing preflight modes selectable on the CLI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ReleaseSigningMode {
@@ -61,6 +70,8 @@ pub enum Command {
     GenerateReleaseNotes(GenerateReleaseNotesCliArgs),
     /// Generate a startup smoke SQLite fixture via `pamu-agent-runtime` public APIs.
     SeedSmokeDb(SeedSmokeDbCliArgs),
+    /// Poll a startup `pamu.log` JSONL file and/or verify SQLite fixture immutability.
+    VerifySmokeLog(VerifySmokeLogCliArgs),
 }
 
 /// CLI flags for `cargo xtask verify-sig`.
@@ -183,6 +194,26 @@ pub struct SeedSmokeDbCliArgs {
     pub kind: SmokeDbKind,
 }
 
+/// CLI arguments for `cargo xtask verify-smoke-log`.
+#[derive(Debug, Args)]
+pub struct VerifySmokeLogCliArgs {
+    /// Expected milestone or immutability check.
+    #[arg(long, value_enum)]
+    pub expect: SmokeLogExpectation,
+    /// Path to `pamu.log` JSONL file (required except for `db-unchanged`).
+    #[arg(long, value_name = "PATH")]
+    pub log: Option<PathBuf>,
+    /// Optional path to `agent.sqlite3` checked for non-empty readiness or immutability.
+    #[arg(long, value_name = "PATH")]
+    pub database: Option<PathBuf>,
+    /// Expected hex SHA-256 of `database` when asserting fixture immutability.
+    #[arg(long = "expected-sha256", value_name = "HEX")]
+    pub expected_sha256: Option<String>,
+    /// Maximum wait time in milliseconds before timing out.
+    #[arg(long = "timeout-ms", default_value_t = 20_000, value_name = "MS")]
+    pub timeout_ms: u64,
+}
+
 /// Parses and dispatches `cargo xtask` arguments, treating `--help`/`--version` as success.
 pub fn run_cli<I, T>(args: I) -> Result<(), String>
 where
@@ -221,7 +252,20 @@ where
         Command::BuildUpdateManifest(flags) => update_manifest::run_build_update_manifest(&flags),
         Command::GenerateReleaseNotes(flags) => release_notes::run_generate_release_notes(&flags),
         Command::SeedSmokeDb(flags) => run_seed_smoke_db(flags),
+        Command::VerifySmokeLog(flags) => run_verify_smoke_log(&flags),
     }
+}
+
+/// Dispatches `verify-smoke-log` when compiled with the default `seed-smoke-db` feature.
+#[cfg(feature = "seed-smoke-db")]
+fn run_verify_smoke_log(flags: &VerifySmokeLogCliArgs) -> Result<(), String> {
+    crate::smoke_log::run_verify_smoke_log(flags)
+}
+
+/// Reports a clear build-feature hint when `verify-smoke-log` is invoked without `seed-smoke-db`.
+#[cfg(not(feature = "seed-smoke-db"))]
+fn run_verify_smoke_log(_flags: &VerifySmokeLogCliArgs) -> Result<(), String> {
+    Err("verify-smoke-log requires building xtask with default feature `seed-smoke-db`".to_string())
 }
 
 /// Dispatches `seed-smoke-db` when compiled with the default `seed-smoke-db` feature.

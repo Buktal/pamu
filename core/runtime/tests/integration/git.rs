@@ -1,7 +1,10 @@
 //! Black-box integration tests for Pamu's local Git CLI service, 8 MiB diff cap,
 //! mixed staged/unstaged commit semantics, branch conflict diagnostics, Write Lease
 //! mutual exclusion, and debounced `.git` metadata watcher.
-#![allow(clippy::disallowed_methods)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git_raw as run_git};
 

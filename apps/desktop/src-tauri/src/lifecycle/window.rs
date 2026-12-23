@@ -157,7 +157,7 @@ pub(super) fn build_main_window(
     {
         let host = app.clone();
         let attached = window.hwnd().ok().and_then(|hwnd| {
-            super::session_end::attach(hwnd.0 as _, move || {
+            pamu_platform::host::attach_window_session_end(hwnd.0 as isize, move || {
                 super::exit::settle_system_session_end(&host);
             })
             .ok()

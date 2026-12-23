@@ -9,7 +9,10 @@ use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
 // Houses the single declarative `collect_commands![]` registry for all 155 Tauri commands.
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 pub fn ipc_builder() -> Builder<Wry> {
     Builder::<Wry>::new()
         .error_handling(ErrorHandlingMode::Result)

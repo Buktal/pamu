@@ -4,7 +4,10 @@
 //! 155-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
 //! and all 12 typed events.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},

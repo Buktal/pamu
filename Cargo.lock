@@ -3642,7 +3642,6 @@ dependencies = [
  "hex",
  "keepawake",
  "keyring",
- "libc",
  "log",
  "lru",
  "minisign-verify",
@@ -3675,7 +3674,6 @@ dependencies = [
  "tokio-util",
  "uuid",
  "which",
- "windows-sys 0.61.2",
  "zbus 5.19.0",
  "zeroize",
 ]

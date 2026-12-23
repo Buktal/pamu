@@ -7,7 +7,6 @@
 //!    garbled replay, plus exact 64 KiB vs 64 KiB + 1 byte real-PTY write enforcement.
 //! 3. High-volume real-PTY flood triggering 256 KiB slow-subscriber `ResyncRequired` resync while
 //!    proving concurrent Agent conversation timeline projection events remain completely unblocked.
-#![allow(clippy::disallowed_methods)]
 
 use crate::common;
 use crate::common::ProviderCapabilitiesTestExt;

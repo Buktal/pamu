@@ -27,6 +27,7 @@ jobs:
     outputs:
       automation: ${{ steps.plan.outputs.automation }}
       docs_only: ${{ steps.plan.outputs.docs_only }}
+      repo_static: ${{ steps.plan.outputs.repo_static }}
       frontend: ${{ steps.plan.outputs.frontend }}
       desktop_build: ${{ steps.plan.outputs.desktop_build }}
       rust_lint: ${{ steps.plan.outputs.rust_lint }}
@@ -50,6 +51,15 @@ jobs:
               - "docs/**/*.md"
               - "*.md"
               - ".config/cliff.toml"
+            repo_static:
+              - "Cargo.toml"
+              - "Cargo.lock"
+              - "core/**"
+              - "apps/desktop/src-tauri/**"
+              - "xtask/**"
+              - "sgconfig.yml"
+              - ".gitleaks.toml"
+              - ".config/ast-grep/**"
             frontend:
               - "apps/desktop/ui/**"
               - "apps/desktop/test/**"
@@ -68,16 +78,10 @@ jobs:
               - "biome.json"
               - "tsconfig*.json"
               - "knip.json"
-              - ".dependency-cruiser.cjs"
               - "sgconfig.yml"
               - ".gitleaks.toml"
               - ".config/**"
               - ".github/**"
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "core/**"
-              - "apps/desktop/src-tauri/**"
-              - "xtask/**"
             desktop_build:
               - "apps/desktop/ui/**"
               - "apps/desktop/public/**"
@@ -132,7 +136,22 @@ jobs:
               - ".config/nextest.toml"
               - ".config/mise.toml"
               - ".config/mise.lock"
-              - "core/**"
+              - "core/platform/**"
+              - "core/provider-api/**"
+              - "core/adapters/support/**"
+              - "core/adapters/acp/**"
+              - "core/adapters/antigravity/**"
+              - "core/adapters/opencode/**"
+              - "core/adapters/pi/**"
+              - "core/runtime/src/terminal/**"
+              - "core/runtime/src/workspace/**"
+              - "core/runtime/src/workspace_files/**"
+              - "core/runtime/src/worktrees/**"
+              - "core/runtime/src/checkpoints/**"
+              - "core/runtime/src/git/**"
+              - "core/runtime/src/pull_requests/**"
+              - "core/runtime/src/storage/**"
+              - "core/runtime/src/support/**"
               - "apps/desktop/src-tauri/**"
               - "xtask/**"
       - name: Finalize CI execution flags
@@ -142,6 +161,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           F_AUTOMATION: ${{ steps.filter.outputs.automation || 'false' }}
           F_DOCS: ${{ steps.filter.outputs.docs || 'false' }}
+          F_REPO_STATIC: ${{ steps.filter.outputs.repo_static || 'false' }}
           F_FRONTEND: ${{ steps.filter.outputs.frontend || 'false' }}
           F_DESKTOP_BUILD: ${{ steps.filter.outputs.desktop_build || 'false' }}
           F_RUST_LINT: ${{ steps.filter.outputs.rust_lint || 'false' }}
@@ -154,6 +174,7 @@ jobs:
             {
               echo "automation=true"
               echo "docs_only=false"
+              echo "repo_static=true"
               echo "frontend=true"
               echo "desktop_build=true"
               echo "rust_lint=true"
@@ -165,6 +186,7 @@ jobs:
           fi
 
           automation="$F_AUTOMATION"
+          repo_static="$F_REPO_STATIC"
           frontend="$F_FRONTEND"
           desktop_build="$F_DESKTOP_BUILD"
           rust_lint="$F_RUST_LINT"
@@ -175,15 +197,16 @@ jobs:
             contracts_only="true"
           fi
           docs_only="false"
-          if [[ "$F_DOCS" == "true" && "$automation" != "true" && "$frontend" != "true" && "$rust_lint" != "true" && "$rust_test" != "true" && "$contracts_only" != "true" ]]; then
+          if [[ "$F_DOCS" == "true" && "$automation" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_lint" != "true" && "$rust_test" != "true" && "$contracts_only" != "true" ]]; then
             docs_only="true"
-          elif [[ "$automation" != "true" && "$frontend" != "true" && "$rust_lint" != "true" && "$rust_test" != "true" && "$contracts_only" != "true" ]]; then
+          elif [[ "$automation" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_lint" != "true" && "$rust_test" != "true" && "$contracts_only" != "true" ]]; then
             # Fail-safe: a non-matching PR diff must never skip every check.
             frontend="true"
           fi
           {
             echo "automation=$automation"
             echo "docs_only=$docs_only"
+            echo "repo_static=$repo_static"
             echo "frontend=$frontend"
             echo "desktop_build=$desktop_build"
             echo "rust_lint=$rust_lint"
@@ -195,7 +218,7 @@ jobs:
   fast-checks:
     name: Fast Checks (Static, Docs, Automation & Frontend)
     needs: changes
-    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -216,7 +239,7 @@ jobs:
         timeout-minutes: 3
         run: mise run automation-lint
       - name: Restore Bun package cache
-        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.frontend == 'true'
+        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -224,11 +247,14 @@ jobs:
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
-        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.frontend == 'true'
+        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true'
         run: bun install --frozen-lockfile
       - name: Run docs-only fast checks
         if: needs.changes.outputs.docs_only == 'true'
         run: mise run check:docs
+      - name: Run cross-language static checks for non-frontend changes
+        if: needs.changes.outputs.repo_static == 'true' && needs.changes.outputs.frontend != 'true'
+        run: mise run check:repo-static
       - name: Restore TypeScript, depcruise, and knip caches
         if: needs.changes.outputs.frontend == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

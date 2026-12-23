@@ -136,6 +136,27 @@ export const RUNTIME_THREAD_ACTIVITY_EVENT = "pamu://runtime-thread-activity";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
 export const WORKTREE_CREATION_PROGRESS_EVENT = "pamu://worktree-creation-progress";
+export const DESKTOP_SETTINGS_KEYS = [
+  "autoCheckUpdates",
+  "closeToTray",
+  "codeFontSize",
+  "defaultProviderInstanceId",
+  "disabledUserSkills",
+  "externalMcpServers",
+  "language",
+  "onboardingDismissed",
+  "outboundProxy",
+  "preferredExternalEditor",
+  "previousWorktreesDirectories",
+  "providerInstances",
+  "terminalShell",
+  "theme",
+  "uiFontSize",
+  "uiZoomPercent",
+  "version",
+  "window",
+  "worktreesDirectory",
+] as const;
 export const COMMAND_FAILURE_CODES = [
   "unknown_provider",
   "provider_instance_not_found",

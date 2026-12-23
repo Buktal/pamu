@@ -1,7 +1,5 @@
 //! Unit tests for host IPC contract wire serialization invariants.
 
-#![allow(clippy::too_many_lines)]
-
 use crate::model::RuntimeExitSummary;
 
 use super::updater::{

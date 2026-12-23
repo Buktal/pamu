@@ -4,7 +4,6 @@
 //! - turn-level fork truncation, `ForkNotice` divider persistence, capability honesty, and active-turn blocking
 //! - cross-provider historical segment gating when the active thread switched instances
 //! - `NewWorktree` managed worktree isolation + atomic zero-residue rollback on timeout and protocol error.
-#![allow(clippy::disallowed_methods)]
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 

@@ -1,7 +1,10 @@
 //! Unit tests for `pamu-provider-api` capability flags, subagent lifecycle invariants,
 //! inactive session adapter defaults, and interaction subagent origin metadata.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{
     path::PathBuf,

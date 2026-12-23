@@ -1,7 +1,5 @@
 //! Unit tests for external MCP config validation, secret-ref ownership, and Debug redaction.
 
-#![allow(clippy::too_many_lines)]
-
 use crate::{ProviderEnvVarEntry, external_mcp::*};
 
 /// Verifies valid stdio and remote external MCP configs pass validation and report owned secret refs.

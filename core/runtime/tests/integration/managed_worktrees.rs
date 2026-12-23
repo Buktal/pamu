@@ -3,7 +3,6 @@
 //! ceilings, timeout/cancellation rollback, exit-barrier integration, anomaly discovery
 //! (crash-leftover / missing / orphan / previous roots), synchronous removal gating,
 //! Windows NTFS junction-safe `.git`-last removal, branch rebuild recovery, and coupled thread deletion.
-#![allow(clippy::disallowed_methods)]
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 

@@ -411,7 +411,6 @@ fn seed_index_from_head(
 
 /// Stages all working-tree files into the scratch index, rebuilding once if a preheated index
 /// failed (e.g., split-index) and recovering from uncommitted nested Git repositories.
-#[allow(clippy::too_many_arguments)]
 fn stage_worktree_with_recovery(
     ctx: CaptureCtx<'_>,
     head_oid: Option<&str>,

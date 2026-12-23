@@ -9,7 +9,6 @@ use pamu_provider_api::AcpDistributionKind;
 
 /// Target operating system class for deterministic cross-platform command rendering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum TargetPlatform {
     Windows,
     MacOs,
@@ -17,20 +16,18 @@ pub enum TargetPlatform {
 }
 
 impl TargetPlatform {
+    /// Resolves a `std::env::consts::OS` identifier to its target platform class.
+    pub const fn from_os(os: &str) -> Self {
+        match os.as_bytes() {
+            b"windows" => Self::Windows,
+            b"macos" => Self::MacOs,
+            _ => Self::Linux,
+        }
+    }
+
     /// Returns the host compilation target platform.
     pub const fn current() -> Self {
-        #[cfg(target_os = "windows")]
-        {
-            Self::Windows
-        }
-        #[cfg(target_os = "macos")]
-        {
-            Self::MacOs
-        }
-        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-        {
-            Self::Linux
-        }
+        Self::from_os(std::env::consts::OS)
     }
 }
 

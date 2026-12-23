@@ -391,7 +391,10 @@ fn apply_outbound_proxy_std_env(command: &mut std::process::Command) {
 }
 
 /// Constructs the single sanctioned `tokio::process::Command` with Pamu's non-interactive defaults.
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 pub fn command(path: &Path) -> Command {
     let mut command = Command::new(path);
     command.kill_on_drop(true).env("MISE_OFFLINE", "1");
@@ -402,7 +405,10 @@ pub fn command(path: &Path) -> Command {
 }
 
 /// Constructs a sanitized `std::process::Command` with Windows hidden-console defaults.
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     apply_outbound_proxy_std_env(&mut command);

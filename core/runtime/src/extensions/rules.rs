@@ -208,7 +208,10 @@ fn scan_user_global_rules(
 }
 
 /// Scans `.claude/rules/*.md` with boundary verification and explicit unreadable-directory diagnostics.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn scan_claude_rules_dir(
     rules_dir: &Path,
     boundary_root: &Path,
@@ -308,7 +311,10 @@ fn scan_claude_rules_dir(
 }
 
 /// Validates workspace boundary for one rule file, reads up to 100 KiB preview, and pushes it to `out`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn record_workspace_rule(
     candidate: &Path,
     boundary_root: &Path,
@@ -390,7 +396,10 @@ fn record_workspace_rule(
 }
 
 /// Reads up to `MAX_PROJECT_RULE_PREVIEW_BYTES` (100 KiB) from `path` on valid UTF-8 boundaries.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn read_rule_entry(
     path: &Path,
     id: String,

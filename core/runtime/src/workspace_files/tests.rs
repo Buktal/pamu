@@ -1,6 +1,8 @@
 //! Unit tests for workspace file indexing, LRU cache eviction, and `realpath` reference validation.
-#![allow(clippy::disallowed_methods)]
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{fs, path::Path};
 
@@ -565,7 +567,10 @@ fn grep_workspace_files_honors_gitignore_hidden_configs_binary_skip_and_bounds()
 }
 
 /// Creates OS file/directory symlinks for boundary and cycle tests, returning `false` if OS privileges deny symlink creation.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn create_test_symlinks(
     outside_file: &Path,
     escape_file_link: &Path,

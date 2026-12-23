@@ -49,7 +49,7 @@ run = [
 
 [tasks.depcruise]
 description = "Enforce frontend module layering, feature-domain isolation, and acyclicity."
-run = "bunx --no-install depcruise --config .dependency-cruiser.cjs --cache .cache/depcruise apps/desktop/ui"
+run = "bunx --no-install depcruise --config .config/dependency-cruiser.cjs --cache .cache/depcruise apps/desktop/ui"
 
 [tasks.knip]
 description = "Detect unused exports, orphan files, and unused npm dependencies."
@@ -95,7 +95,7 @@ run = "bun test scripts/test"
 
 [tasks."test:docs"]
 description = "Verify documentation tree invariants, reference sync, and release note templates."
-run = "bun test scripts/test/docs-invariants.test.ts scripts/test/docs-reference-sync.test.ts scripts/test/release-notes-and-templates.test.ts"
+run = "bun test scripts/test/docs.test.ts scripts/test/release-notes-and-templates.test.ts"
 
 [tasks.actionlint]
 description = "Lint GitHub Actions workflow syntax and shell expressions."
@@ -174,6 +174,10 @@ run = [
 [tasks."check:fast"]
 description = "Run all sub-second static frontend and repository gates in parallel."
 depends = ["lint", "ast-grep", "secrets-scan", "repo-invariants"]
+
+[tasks."check:repo-static"]
+description = "Run cross-language repository static gates (ast-grep, gitleaks, repo invariants) without frontend suites."
+depends = ["ast-grep", "secrets-scan", "repo-invariants"]
 
 [tasks."check:docs"]
 description = "Run documentation-only verification gates in parallel."

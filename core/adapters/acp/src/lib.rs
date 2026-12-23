@@ -2,8 +2,6 @@
 //! (generic user-configured `GenericLocalFlavor` and external vendor flavor crates such as
 //! `pamu-adapter-antigravity`), with dynamic capability negotiation after `initialize` and session setup.
 
-#![forbid(unsafe_code)]
-
 pub mod catalog;
 mod elicitation;
 pub mod ephemeral;
@@ -183,7 +181,10 @@ impl ProviderAdapter for AcpAdapter {
 }
 
 /// Supervises the ACP subprocess lifetime alongside the protocol loop and emits `Disconnected` on exit.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 async fn run(
     mut child: process::ManagedChild,
     stdin: tokio::process::ChildStdin,

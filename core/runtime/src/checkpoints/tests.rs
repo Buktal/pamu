@@ -2,8 +2,14 @@
 //! zero-mutation hidden ref capture directly into shared `.git/objects`, temp `.git/index` preheat
 //! & `read-tree HEAD` fallback, `.gitignore` & uncommitted nested repo handling, direct `before -> after`
 //! diff summaries, bounded 8 MiB diff truncation, and atomic batch ref deletion.
-#![allow(clippy::disallowed_methods)]
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{
     fs,

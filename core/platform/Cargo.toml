@@ -8,8 +8,15 @@ publish = false
 [lib]
 doctest = false
 
-[lints]
-workspace = true
+# Sole workspace crate permitted to host audited platform FFI (`unsafe_code = "deny"`);
+# every other workspace crate inherits `unsafe_code = "forbid"` from the root manifest.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+too_many_lines = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 [dependencies]
 dirs = { workspace = true }
@@ -24,7 +31,7 @@ which = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 junction = { workspace = true }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

@@ -411,7 +411,10 @@ fn unlink_symlink_or_junction(path: &Path, meta: &fs::Metadata) -> io::Result<()
 }
 
 /// Removes one regular file, clearing the Windows read-only attribute first if required.
-#[allow(clippy::permissions_set_readonly_false)]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "clearing read-only attributes is required before deleting Windows worktree or checkpoint files"
+)]
 fn remove_file_clearing_readonly(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),

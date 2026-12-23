@@ -12,7 +12,10 @@ use std::{
 use crate::cli::GenerateReleaseNotesCliArgs;
 
 /// Runs a short-lived CLI tool inside `repo_dir` without pulling tokio/reqwest into `xtask`.
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 fn run_command<S: AsRef<OsStr>>(
     program: &str,
     args: &[S],

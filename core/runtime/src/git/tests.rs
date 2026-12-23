@@ -1,6 +1,12 @@
 //! Unit tests for local Git service coordination, repository geometry cache, and metadata watcher.
-#![allow(clippy::disallowed_methods)]
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 mod service {
     use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};
@@ -1120,11 +1126,16 @@ mod remote_push_tests {
         run_git(&work, &["checkout", "-b", "feat/slow-hook"]);
         run_git(&work, &["commit", "--allow-empty", "-m", "trigger hook"]);
 
-        // Install a slow `pre-push` hook that sleeps 20s unless killed.
+        // Install a slow `pre-push` hook that records readiness and sleeps 20s unless killed.
         let hooks_dir = work.join(".git").join("hooks");
         fs::create_dir_all(&hooks_dir).unwrap();
+        let hook_marker = work.join(".git").join("hook-started");
         let hook_path = hooks_dir.join("pre-push");
-        fs::write(&hook_path, "#!/bin/sh\necho hook-running >&2\nsleep 20\n").unwrap();
+        fs::write(
+            &hook_path,
+            "#!/bin/sh\necho ready > .git/hook-started\necho hook-running >&2\nsleep 20\n",
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1148,21 +1159,27 @@ mod remote_push_tests {
                 .await
         });
 
-        // Wait until `RuntimeExitSummary.active_git_deliveries` exposes the in-flight push.
+        // Wait until `RuntimeExitSummary.active_git_deliveries` exposes the in-flight push
+        // and the `pre-push` hook has actually started executing before cancelling.
         let mut saw_delivery = false;
-        for _ in 0..80 {
+        for _ in 0..120 {
             let summary = services.runtime.exit_summary().await;
             if let Some(active) = summary.active_git_deliveries.first() {
                 assert_eq!(active.operation_id, "op-slow-hook-cancel");
                 assert_eq!(active.kind, GitDeliveryKind::Push);
                 assert_eq!(active.branch_name.as_deref(), Some("feat/slow-hook"));
                 assert!(summary.has_pending_work());
-                saw_delivery = true;
-                break;
+                if hook_marker.exists() {
+                    saw_delivery = true;
+                    break;
+                }
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        assert!(saw_delivery, "expected active push in exit_summary()");
+        assert!(
+            saw_delivery,
+            "expected active push in exit_summary() and running pre-push hook"
+        );
 
         assert!(services.git.cancel_git_push("op-slow-hook-cancel"));
 

@@ -234,7 +234,10 @@ pub fn copy_dir_recursive(src: &Path, dst: &Path) {
 }
 
 /// Runs `git` inside `cwd` with deterministic test author/committer identity and returns raw stdout.
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 pub fn run_git_raw(cwd: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(cwd)

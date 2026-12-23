@@ -1,6 +1,9 @@
 //! Unit tests for desktop host IPC commands (`entry`, `shell`, `dialogs`, `terminal`, and `ipc_glue_and_state_injection_tests`).
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 mod entry_tests {
     use std::{
@@ -1133,7 +1136,10 @@ mod terminal_tests {
     }
 }
 
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 mod ipc_glue_and_state_injection_tests {
     use std::{fs, future::Future, path::Path, sync::Arc};
 

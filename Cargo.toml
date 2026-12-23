@@ -21,10 +21,12 @@ resolver = "3"
 license = "Apache-2.0"
 
 [workspace.lints.rust]
-unsafe_code = "deny"
+unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 too_many_lines = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 [workspace.dependencies]
 pamu-adapter-acp = { path = "core/adapters/acp" }

@@ -1,7 +1,10 @@
 //! Unit tests for marketplace primary CLI discovery, official-channel command guidance,
 //! and conservative semver comparison (ADR 0001).
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{collections::BTreeMap, env, fs};
 

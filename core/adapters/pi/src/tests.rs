@@ -1,7 +1,5 @@
 //! Unit tests for Pi lightweight read-only subagent card lifecycle translation.
 
-#![allow(clippy::too_many_lines)]
-
 use pamu_provider_api::{ProviderEvent, SubagentStatus};
 use serde_json::json;
 use uuid::Uuid;

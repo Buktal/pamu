@@ -225,7 +225,6 @@ pub fn is_same_origin(base_url: &str, target_url: &str) -> bool {
 }
 
 /// Probes a local stdio MCP server via `ManagedChild` and tears down the process tree after `tools/list`.
-#[allow(clippy::too_many_arguments)]
 async fn probe_stdio_rmcp(
     command: &str,
     args: &[String],
@@ -311,7 +310,10 @@ async fn probe_stdio_rmcp(
 }
 
 /// Spawns a `ManagedChild` stdio transport paired with a background stderr drain task.
-#[allow(clippy::type_complexity)]
+#[expect(
+    clippy::type_complexity,
+    reason = "probe helper returns structured diagnostic tuple internally"
+)]
 fn spawn_stdio_transport(
     command: &str,
     args: &[String],

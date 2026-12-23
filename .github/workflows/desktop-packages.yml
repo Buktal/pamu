@@ -261,6 +261,7 @@ jobs:
           XTASK_BIN: ${{ steps.pkg.outputs.xtask-bin }}
         run: |
           mkdir -p startup-fixtures
+          install -m 0755 "$XTASK_BIN" startup-fixtures/xtask
           for fixture in current higher-version corrupt; do
             "$XTASK_BIN" seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture"
           done
@@ -321,8 +322,9 @@ jobs:
           path: startup-fixtures
       - name: Run Ubuntu ${{ matrix.ubuntu }} package smoke test
         timeout-minutes: 10
-        run: >
-          bash scripts/packaging/run-ubuntu-smoke-container.sh
-          "${{ matrix.image }}"
-          "${PWD}/desktop-package"
-          "${PWD}/startup-fixtures"
+        run: |
+          chmod +x "${PWD}/startup-fixtures/xtask"
+          bash scripts/packaging/run-ubuntu-smoke-container.sh \
+            "${{ matrix.image }}" \
+            "${PWD}/desktop-package" \
+            "${PWD}/startup-fixtures"

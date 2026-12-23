@@ -1,7 +1,5 @@
 //! Top-level desktop host assembly tests (diagnostic bundle, NSIS hooks, and IPC permissions).
 
-#![allow(clippy::too_many_lines)]
-
 mod diagnostics_bundle_tests {
     use pamu_agent_runtime::host_contracts::{OutboundProxyMode, OutboundProxySettings};
     use pamu_provider_api::{
