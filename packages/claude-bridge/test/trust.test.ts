@@ -182,7 +182,7 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     expect(totalQueryCalls).toBeGreaterThanOrEqual(2);
   });
 
-  test("gates workspace settings bypass reads on PAMU_CLAUDE_SETTING_SOURCES", async () => {
+  test("enforces fail-closed workspace bypass/auto disable flags even when settingSources stays user-only", async () => {
     const tempRoot = mkdtempSync(join(tmpdir(), "pamu-claude-trust-"));
     const configDir = join(tempRoot, "user-config");
     const workspaceDir = join(tempRoot, "workspace");
@@ -204,27 +204,10 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     const prevDisableBypass = process.env.PAMU_CLAUDE_DISABLE_BYPASS;
     process.env.CLAUDE_CONFIG_DIR = configDir;
     delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
+    delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
 
     try {
-      delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
-      expect(await resolveClaudeBypassAvailability(workspaceDir)).toEqual({
-        bypassDisabled: false,
-        autoDisabled: false,
-      });
-
-      process.env.PAMU_CLAUDE_SETTING_SOURCES = "user";
-      expect(await resolveClaudeBypassAvailability(workspaceDir)).toEqual({
-        bypassDisabled: false,
-        autoDisabled: false,
-      });
-
-      process.env.PAMU_CLAUDE_SETTING_SOURCES = "user,project";
-      expect(await resolveClaudeBypassAvailability(workspaceDir)).toEqual({
-        bypassDisabled: true,
-        autoDisabled: false,
-      });
-
-      process.env.PAMU_CLAUDE_SETTING_SOURCES = "user,project,local";
+      expect(resolveBridgeSettingSources()).toEqual(["user"]);
       expect(await resolveClaudeBypassAvailability(workspaceDir)).toEqual({
         bypassDisabled: true,
         autoDisabled: true,

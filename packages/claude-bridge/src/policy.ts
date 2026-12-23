@@ -135,7 +135,9 @@ export function resolveBridgeSettingSources(
   return parsed.length > 0 ? parsed : ["user"];
 }
 
-// Inspects user settings plus any trusted workspace settings allowed by `PAMU_CLAUDE_SETTING_SOURCES`.
+// Inspects user and workspace Claude settings for fail-closed bypass/auto disable flags.
+// Workspace files are read strictly as bounded JSON for downward-only restrictions (never granting
+// permissions or loading hooks/MCPs, which remain gated by `resolveBridgeSettingSources()`).
 export async function resolveClaudeBypassAvailability(
   cwd: string,
 ): Promise<ClaudeBypassAvailability> {
@@ -154,17 +156,12 @@ export async function resolveClaudeBypassAvailability(
   }
   const configRoot =
     process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(homedir(), ".claude");
-  const sources = new Set(resolveBridgeSettingSources());
   const candidates = [
     path.join(configRoot, "settings.json"),
     path.join(configRoot, "remote-settings.json"),
+    path.join(cwd, ".claude", "settings.json"),
+    path.join(cwd, ".claude", "settings.local.json"),
   ];
-  if (sources.has("project")) {
-    candidates.push(path.join(cwd, ".claude", "settings.json"));
-  }
-  if (sources.has("local")) {
-    candidates.push(path.join(cwd, ".claude", "settings.local.json"));
-  }
   const results = await Promise.all(candidates.map(readBypassFile));
   return {
     bypassDisabled: results.some((item) => item.bypassDisabled),
