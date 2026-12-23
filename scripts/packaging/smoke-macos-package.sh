@@ -23,6 +23,9 @@ created_smoke_state=false
 pid=
 # Stops this disposable instance before replacing any fixture or removing the copied bundle.
 stop_application() {
+  if [[ -z "$pid" && "$created_smoke_state" == true && -n "${executable:-}" ]]; then
+    pid=$(pgrep -n -x "$executable" || true)
+  fi
   if [[ -z "$pid" ]]; then return; fi
   kill "$pid" 2>/dev/null || true
   for _ in {1..20}; do
@@ -107,11 +110,11 @@ launch_and_wait() {
   local expected="$1"
   rm -f -- "$startup_log"
   open -n --stdout "$stdout" --stderr "$stderr" "$application"
-  local extra_args=()
+  local verify_args=(verify-smoke-log --expect "$expected" --log "$startup_log" --timeout-ms 30000)
   if [[ "$expected" == ready ]]; then
-    extra_args=(--database "$database")
+    verify_args+=(--database "$database")
   fi
-  if ! run_xtask verify-smoke-log --expect "$expected" --log "$startup_log" "${extra_args[@]}" --timeout-ms 30000; then
+  if ! run_xtask "${verify_args[@]}"; then
     pid=$(pgrep -n -x "$executable" || true)
     echo "Detected process ${pid:-none}" >&2
     if [[ -s "$database" ]]; then echo "Pamu created its database at $database." >&2; fi
