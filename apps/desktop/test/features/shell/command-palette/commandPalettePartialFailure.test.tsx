@@ -1,19 +1,25 @@
 /**
  * Regression tests for Mod+K Command Palette partial failure resilience:
- * ensures `searchThreads` errors degrade strictly to an inline alert in the thread section
+ * ensures real `searchThreads` rejections degrade strictly to an inline alert in the thread section
  * while keeping local commands and workspace file hits visible and Enter-executable.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { WorkspaceFileEntry } from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { ThreadSearchResultsBody } from "@/features/shell/command-palette/CommandPaletteDialog";
-import type {
-  CommandPaletteEntry,
-  GroupedCommandPaletteEntries,
-  UnifiedPaletteRow,
+import {
+  buildUnifiedPaletteRows,
+  type CommandPaletteEntry,
+  type GroupedCommandPaletteEntries,
 } from "@/features/shell/command-palette/commandPaletteModel";
 import {
+  executeCommandPaletteSearch,
   handlePaletteKeyDown,
   type PaletteKeyboardEvent,
 } from "@/features/shell/command-palette/useThreadSearchDialogState";
@@ -34,13 +40,21 @@ function makeKeyEvent(
 }
 
 describe("Mod+K command palette partial failure resilience", () => {
-  test("renders local commands, workspace file hits, and inline thread error together when searchThreads fails", () => {
-    const commandEntry = {
-      kind: "action" as const,
+  afterEach(() => {
+    resetTestTransports();
+  });
+
+  test("real searchThreads rejection keeps local commands and workspace file hits rendered and Enter-executable", async () => {
+    let executedCommand = false;
+    const openedFiles: WorkspaceFileEntry[] = [];
+    const commandEntry: CommandPaletteEntry = {
+      kind: "action",
       id: "cmd-new-thread",
       label: "New Thread",
       keywords: ["thread", "create"],
-      execute: () => {},
+      execute: () => {
+        executedCommand = true;
+      },
     };
     const groupedCommands: GroupedCommandPaletteEntries = {
       actions: [commandEntry],
@@ -53,19 +67,51 @@ describe("Mod+K command palette partial failure resilience", () => {
       kind: "file",
     };
 
+    installTestTransports({
+      agent: {
+        searchThreads: async () => {
+          throw createCommandFailure(
+            "database_error",
+            "SQLite FTS index locked",
+            "err-fts-1",
+          );
+        },
+        searchWorkspaceFiles: async () => ({
+          query: "index",
+          entries: [fileEntry],
+          truncated: false,
+          rescanned: false,
+        }),
+      },
+    });
+
+    const result = await executeCommandPaletteSearch({
+      query: "index",
+      workspaceId: "ws-1",
+      includeArchived: false,
+      fileWorkspaceId: "ws-1",
+      worktreePath: null,
+      errorFallback: "Thread search failed",
+    });
+
+    expect(result.response).toBeNull();
+    expect(result.searchError).toContain("err-fts-1");
+    expect(result.fileHits).toEqual([fileEntry]);
+
+    const rows = buildUnifiedPaletteRows(groupedCommands, [], result.fileHits);
     const html = renderToStaticMarkup(
       <ThreadSearchResultsBody
         listboxId="palette-test"
-        searchError="SQLite FTS index locked"
+        searchError={result.searchError}
         loading={false}
-        unifiedRowCount={2}
+        unifiedRowCount={rows.length}
         hasQuery={true}
         trimmedQuery="index"
         shouldSearchThreads={true}
         effectiveScope="current"
         groupedCommands={groupedCommands}
         groupedHits={{ titleHits: [], messageHits: [], flatHits: [] }}
-        fileHits={[fileEntry]}
+        fileHits={result.fileHits}
         activeSelectedIndex={0}
         onSwitchToAllWorkspaces={() => {}}
         onHover={() => {}}
@@ -79,57 +125,7 @@ describe("Mod+K command palette partial failure resilience", () => {
     expect(html).toContain('data-testid="command-palette-group-files"');
     expect(html).toContain("src/index.ts");
     expect(html).toContain('data-testid="thread-search-inline-error"');
-    expect(html).toContain("SQLite FTS index locked");
-  });
-
-  test("renders standalone error alert only when zero local commands, threads, and files match", () => {
-    const html = renderToStaticMarkup(
-      <ThreadSearchResultsBody
-        listboxId="palette-empty-err"
-        searchError="Thread search failed"
-        loading={false}
-        unifiedRowCount={0}
-        hasQuery={true}
-        trimmedQuery="zzzz"
-        shouldSearchThreads={true}
-        effectiveScope="all"
-        groupedCommands={{ actions: [], workspaces: [], settings: [] }}
-        groupedHits={{ titleHits: [], messageHits: [], flatHits: [] }}
-        fileHits={[]}
-        activeSelectedIndex={-1}
-        onSwitchToAllWorkspaces={() => {}}
-        onHover={() => {}}
-        onSelectHit={() => {}}
-        onSelectFile={() => {}}
-      />,
-    );
-
-    expect(html).toContain('data-testid="thread-search-inline-error"');
-    expect(html).toContain("Thread search failed");
-    expect(html).not.toContain('data-testid="thread-search-empty"');
-  });
-
-  test("Enter key executes selected local command and opens selected file without being blocked by thread search failure", () => {
-    let executedCommand = false;
-    const openedFiles: WorkspaceFileEntry[] = [];
-    const commandEntry: CommandPaletteEntry = {
-      kind: "action",
-      id: "cmd-open-settings",
-      label: "Open Settings",
-      keywords: ["settings"],
-      execute: () => {
-        executedCommand = true;
-      },
-    };
-    const fileEntry: WorkspaceFileEntry = {
-      relativePath: "README.md",
-      label: "README.md",
-      kind: "file",
-    };
-    const rows: UnifiedPaletteRow[] = [
-      { kind: "command", entry: commandEntry },
-      { kind: "file", entry: fileEntry },
-    ];
+    expect(html).toContain("err-fts-1");
 
     const cmdEvent = makeKeyEvent("Enter");
     handlePaletteKeyDown(cmdEvent, {
@@ -158,5 +154,59 @@ describe("Mod+K command palette partial failure resilience", () => {
     });
     expect(fileEvent.prevented).toBe(true);
     expect(openedFiles).toEqual([fileEntry]);
+  });
+
+  test("renders standalone error alert only when zero local commands, threads, and files match", async () => {
+    installTestTransports({
+      agent: {
+        searchThreads: async () => {
+          throw createCommandFailure(
+            "database_error",
+            "Thread search failed",
+            "err-fts-2",
+          );
+        },
+        searchWorkspaceFiles: async () => ({
+          query: "zzzz",
+          entries: [],
+          truncated: false,
+          rescanned: false,
+        }),
+      },
+    });
+
+    const result = await executeCommandPaletteSearch({
+      query: "zzzz",
+      workspaceId: null,
+      includeArchived: false,
+      fileWorkspaceId: "ws-1",
+      worktreePath: null,
+      errorFallback: "Thread search failed",
+    });
+
+    const html = renderToStaticMarkup(
+      <ThreadSearchResultsBody
+        listboxId="palette-empty-err"
+        searchError={result.searchError}
+        loading={false}
+        unifiedRowCount={0}
+        hasQuery={true}
+        trimmedQuery="zzzz"
+        shouldSearchThreads={true}
+        effectiveScope="all"
+        groupedCommands={{ actions: [], workspaces: [], settings: [] }}
+        groupedHits={{ titleHits: [], messageHits: [], flatHits: [] }}
+        fileHits={result.fileHits}
+        activeSelectedIndex={-1}
+        onSwitchToAllWorkspaces={() => {}}
+        onHover={() => {}}
+        onSelectHit={() => {}}
+        onSelectFile={() => {}}
+      />,
+    );
+
+    expect(html).toContain('data-testid="thread-search-inline-error"');
+    expect(html).toContain("err-fts-2");
+    expect(html).not.toContain('data-testid="thread-search-empty"');
   });
 });

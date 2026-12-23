@@ -33,6 +33,55 @@ export function createClearedWorkspaceDefaultsDraft(): WorkspaceDefaultsDraft {
   };
 }
 
+// Resolves the provider instance backing the model catalog picker in Workspace Defaults,
+// preferring an explicit workspace override, then the global active default, then the first enabled entry.
+export function resolveEffectiveDefaultsModelInstance<
+  T extends { instance: { id: string; enabled: boolean } },
+>(params: {
+  instances: readonly T[];
+  defaultInstanceId: string | null;
+  globalActiveInstance: T | null;
+}): T | null {
+  const { instances, defaultInstanceId, globalActiveInstance } = params;
+  const selected = defaultInstanceId
+    ? (instances.find((entry) => entry.instance.id === defaultInstanceId) ??
+      null)
+    : null;
+  const firstEnabled =
+    instances.find((entry) => entry.instance.enabled) ?? null;
+  return selected ?? globalActiveInstance ?? firstEnabled;
+}
+
+// Resolves quick-new-thread instance, model, and permission overrides from persisted workspace defaults
+// without leaking a cross-provider `defaultModelId` when the preferred instance is missing or disabled.
+export function resolveWorkspaceQuickThreadOptions(params: {
+  workspace: Workspace;
+  fallbackInstanceId: string;
+  enabledInstanceIds: ReadonlySet<string>;
+}): {
+  instanceId: string;
+  modelId?: string;
+  permissionMode?: PermissionMode;
+} {
+  const { workspace, fallbackInstanceId, enabledInstanceIds } = params;
+  const preferredInstanceId = workspace.defaultInstanceId ?? null;
+  const instanceId =
+    preferredInstanceId && enabledInstanceIds.has(preferredInstanceId)
+      ? preferredInstanceId
+      : fallbackInstanceId;
+  const workspaceMatchesInstance =
+    !preferredInstanceId || preferredInstanceId === instanceId;
+  return {
+    instanceId,
+    ...(workspaceMatchesInstance && workspace.defaultModelId
+      ? { modelId: workspace.defaultModelId }
+      : {}),
+    ...(workspace.defaultPermissionMode
+      ? { permissionMode: workspace.defaultPermissionMode }
+      : {}),
+  };
+}
+
 // Commits updated workspace default presets via `agent_update_workspace_defaults`, invalidates cache, and notifies via toast.
 export async function saveWorkspaceDefaults(params: {
   workspaceId: string;

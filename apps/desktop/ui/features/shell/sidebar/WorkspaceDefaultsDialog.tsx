@@ -37,6 +37,7 @@ import { buildInstanceProviderSettings } from "@/lib/providerDescriptors";
 import {
   createClearedWorkspaceDefaultsDraft,
   createWorkspaceDefaultsDraft,
+  resolveEffectiveDefaultsModelInstance,
   saveWorkspaceDefaults,
   type WorkspaceDefaultsDraft,
 } from "./workspaceDefaultsModel";
@@ -44,6 +45,7 @@ import {
 export interface WorkspaceDefaultsDialogBodyProps {
   workspace: Workspace;
   instances: readonly ProviderInstanceState[];
+  defaultInstance?: ProviderInstanceState | null;
   draft: WorkspaceDefaultsDraft;
   saving?: boolean;
   onDraftChange: (next: WorkspaceDefaultsDraft) => void;
@@ -55,6 +57,7 @@ export interface WorkspaceDefaultsDialogBodyProps {
 export function WorkspaceDefaultsDialogBody({
   workspace,
   instances,
+  defaultInstance = null,
   draft,
   saving = false,
   onDraftChange,
@@ -75,8 +78,15 @@ export function WorkspaceDefaultsDialogBody({
         : null,
     [draft.defaultInstanceId, instances],
   );
-  const effectiveModelInstance =
-    selectedInstance ?? enabledInstances[0] ?? null;
+  const effectiveModelInstance = useMemo(
+    () =>
+      resolveEffectiveDefaultsModelInstance({
+        instances,
+        defaultInstanceId: draft.defaultInstanceId,
+        globalActiveInstance: defaultInstance,
+      }),
+    [defaultInstance, draft.defaultInstanceId, instances],
+  );
   const providerLaunchSpec = useMemo(
     () =>
       effectiveModelInstance
@@ -219,30 +229,15 @@ export function WorkspaceDefaultsDialogBody({
           {t("sidebar.workspaceDefaultsPermissionLabel")}
         </FormFieldLabel>
         <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5">
-          {draft.defaultPermissionMode !== null ? (
-            <PermissionModeSelector
-              value={draft.defaultPermissionMode}
-              disabled={saving}
-              shortcutEnabled={false}
-              onChange={(nextMode: PermissionMode) =>
-                onDraftChange({ ...draft, defaultPermissionMode: nextMode })
-              }
-            />
-          ) : (
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">
-                {t("sidebar.workspaceDefaultsFollowGlobal")}
-              </span>
-              <PermissionModeSelector
-                value="ask"
-                disabled={saving}
-                shortcutEnabled={false}
-                onChange={(nextMode: PermissionMode) =>
-                  onDraftChange({ ...draft, defaultPermissionMode: nextMode })
-                }
-              />
-            </div>
-          )}
+          <PermissionModeSelector
+            value={draft.defaultPermissionMode}
+            placeholderLabel={t("sidebar.workspaceDefaultsFollowGlobal")}
+            disabled={saving}
+            shortcutEnabled={false}
+            onChange={(nextMode: PermissionMode) =>
+              onDraftChange({ ...draft, defaultPermissionMode: nextMode })
+            }
+          />
           {draft.defaultPermissionMode !== null && (
             <Button
               type="button"
@@ -310,7 +305,7 @@ export function WorkspaceDefaultsDialog({
 }: WorkspaceDefaultsDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { instances } = useProviderInstances();
+  const { instances, activeInstance } = useProviderInstances();
   const [draft, setDraft] = useState<WorkspaceDefaultsDraft>(() =>
     workspace
       ? createWorkspaceDefaultsDraft(workspace)
@@ -356,6 +351,7 @@ export function WorkspaceDefaultsDialog({
           <WorkspaceDefaultsDialogBody
             workspace={workspace}
             instances={instances}
+            defaultInstance={activeInstance}
             draft={draft}
             saving={saving}
             onDraftChange={setDraft}

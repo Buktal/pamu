@@ -208,13 +208,15 @@ class FilePreviewActions {
                   preview: result.preview,
                   payloadBytes: previewPayloadBytes(result.preview),
                 }
-              : {
-                  kind: "error",
-                  error: sanitizePreviewErrorMessage(
-                    extractErrorMessage(result.error) ?? result.error,
-                    state.byRoot[request.rootKey].target.executionPath,
-                  ),
-                },
+              : result.kind === "evicted"
+                ? { kind: "evicted" }
+                : {
+                    kind: "error",
+                    error: sanitizePreviewErrorMessage(
+                      extractErrorMessage(result.error) ?? result.error,
+                      state.byRoot[request.rootKey].target.executionPath,
+                    ),
+                  },
         }),
       );
       this.store.set({ byRoot: trimPreviewPayloads({ ...state, byRoot }) });
@@ -405,16 +407,12 @@ class FilePreviewActions {
   }
 }
 
-// Creates the public preview state with an injectable transport boundary for independent verification.
-export function createWorkspaceFilePreviewStore(
-  options: {
-    readPreview?: (target: PreviewReadTarget) => Promise<WorkspaceFilePreview>;
-  } = {},
-) {
+// Creates the public preview state wired directly to the desktop transport facade.
+export function createWorkspaceFilePreviewStore() {
   return create<WorkspaceFilePreviewStoreState>((set, get) => {
     const actions = new FilePreviewActions(
       { get, set },
-      options.readPreview ?? readWorkspaceFilePreview,
+      readWorkspaceFilePreview,
     );
     return {
       byRoot: {},

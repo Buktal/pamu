@@ -265,7 +265,7 @@ describe("unified Mod+K Command Palette", () => {
 
   test("startNewThread switches to Home for a chosen workspace and clears activeThreadId", () => {
     const nav = useNavigationStore.getState();
-    nav.reset();
+    useNavigationStore.setState(useNavigationStore.getInitialState(), true);
     nav.selectThread("thread-old", "ws-alpha");
     nav.setActiveView("settings");
 
@@ -274,6 +274,6 @@ describe("unified Mod+K Command Palette", () => {
     expect(updated.activeView).toBe("home");
     expect(updated.activeWorkspaceId).toBe("ws-beta");
     expect(updated.activeThreadId).toBeNull();
-    nav.reset();
+    useNavigationStore.setState(useNavigationStore.getInitialState(), true);
   });
 });

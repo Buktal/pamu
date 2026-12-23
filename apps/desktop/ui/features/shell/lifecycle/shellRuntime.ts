@@ -136,7 +136,9 @@ export function subscribeHostMenuActions(): () => void {
         dispose();
       }
     },
-    () => {},
+    (error) => {
+      console.warn("[pamu] failed to attach menu action subscription:", error);
+    },
   );
   return () => {
     active = false;
@@ -163,7 +165,12 @@ export function subscribeProviderAuthInvalidation(
         dispose();
       }
     },
-    () => {},
+    (error) => {
+      console.warn(
+        "[pamu] failed to attach provider auth invalidation subscription:",
+        error,
+      );
+    },
   );
   return () => {
     active = false;

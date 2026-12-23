@@ -108,6 +108,20 @@ export function resetPullRequestStoreForTests(): void {
   pullRequestStore.setState(pullRequestStore.getInitialState(), true);
 }
 
+// Resets a Zustand store with no closure-scoped timers or subscriptions back to its initial state.
+function resetStoreState<T>(store: {
+  getInitialState: () => T;
+  setState: (state: T, replace: true) => void;
+}): void {
+  store.setState(store.getInitialState(), true);
+}
+
+// Resets `useNavigationStore` and clears the active thread projection cleanly for tests.
+export function resetNavigationStoreForTests(): void {
+  resetStoreState(useNavigationStore);
+  void threadProjectionStore.getState().activateThread(null);
+}
+
 // Clears transport/bridge overrides, React Query cache, and all 28 singleton application stores.
 export function resetAppStateForTests(): void {
   stopShellLifecycleForTests();
@@ -126,7 +140,7 @@ export function resetAppStateForTests(): void {
       providerInstances: createDefaultBuiltinInstances(),
     },
   });
-  useNavigationStore.getState().reset();
+  resetStoreState(useNavigationStore);
   useLayoutStore.setState({
     sidebarOpen: true,
     sidePaneOpen: false,
@@ -136,12 +150,12 @@ export function resetAppStateForTests(): void {
   unmountToastHost();
   appToast.dismissAll();
 
-  useDialogStore.getState().reset();
+  resetStoreState(useDialogStore);
   useDraftStore.getState().reset();
   useWorkbenchSyncStore.getState().reset();
   useWorkspaceTrustStore.getState().reset();
-  useWorkspaceCommandStore.getState().reset();
-  useExtensionUnreadStore.getState().reset();
+  resetStoreState(useWorkspaceCommandStore);
+  resetStoreState(useExtensionUnreadStore);
   useFollowupQueueStore.getState().reset();
   useComposerAttachmentStore.getState().resetAll();
   useProviderSwitchStore.getState().reset();
@@ -149,11 +163,11 @@ export function resetAppStateForTests(): void {
   checkpointRestoreDialogStore.getState().reset();
   fileTreeRevealStore.getState().reset();
   workspaceGitStore.getState().reset();
-  workspaceWriteLeaseStore.getState().reset();
+  resetStoreState(workspaceWriteLeaseStore);
   gitWorkflowStore.getState().reset();
   useManagedWorktreesDialogStore.getState().reset();
 
-  threadProjectionStore.setState({ activeThreadId: null, projections: {} });
+  resetStoreState(threadProjectionStore);
   useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);
   useQuestionDraftStore.setState(useQuestionDraftStore.getInitialState(), true);
   useThreadActivityStore.setState(

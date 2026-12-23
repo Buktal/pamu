@@ -305,7 +305,7 @@ async function renderInLocale(
 }
 
 afterEach(() => {
-  useNavigationStore.getState().reset();
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
 });
 
 describe("usage formatters and 3-state cost honesty", () => {

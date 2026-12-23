@@ -218,13 +218,16 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Previe
       },
     };
 
-    const store = createWorkspaceFilePreviewStore({
-      readPreview: async ({ relativePath }) => {
-        const hit = fixtures[relativePath];
-        if (!hit) throw new Error(`missing fixture ${relativePath}`);
-        return hit;
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async ({ relativePath }) => {
+          const hit = fixtures[relativePath];
+          if (!hit) throw new Error(`missing fixture ${relativePath}`);
+          return hit;
+        },
       },
     });
+    const store = createWorkspaceFilePreviewStore();
 
     const root1 = buildExecutionRootKey("ws-1", null);
     await store.getState().openFileTab({
@@ -315,9 +318,12 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Previe
       extension: "md",
       ...baseTextMeta,
     };
-    const store = createWorkspaceFilePreviewStore({
-      readPreview: async () => over8MText,
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async () => over8MText,
+      },
     });
+    const store = createWorkspaceFilePreviewStore();
     await store.getState().openFileTab({
       ...createExecutionRootTarget({ workspaceId: "ws-1" }),
       relativePath: "docs/over_8m_cjk.md",
@@ -606,6 +612,16 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
               currentBranch: null,
             },
           }),
+          readWorkspaceFilePreview: async ({ relativePath }) => ({
+            kind: "text",
+            relativePath,
+            content: "plain workspace readable\n",
+            byteLength: 25,
+            lineCount: 1,
+            truncated: false,
+            limitBytes: EIGHT_MIB,
+            extension: "txt",
+          }),
         },
       });
       const gitStore = createWorkspaceGitStore();
@@ -616,18 +632,7 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
       expect(isGitWorkflowAvailable(gitStore.getState().status)).toBe(false);
 
       // File preview still works cleanly on the exact same workspace.
-      const previewStore = createWorkspaceFilePreviewStore({
-        readPreview: async ({ relativePath }) => ({
-          kind: "text",
-          relativePath,
-          content: "plain workspace readable\n",
-          byteLength: 25,
-          lineCount: 1,
-          truncated: false,
-          limitBytes: EIGHT_MIB,
-          extension: "txt",
-        }),
-      });
+      const previewStore = createWorkspaceFilePreviewStore();
       await previewStore.getState().openFileTab({
         ...createExecutionRootTarget({ workspaceId: wsId }),
         relativePath: "notes.txt",

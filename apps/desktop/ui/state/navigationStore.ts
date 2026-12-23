@@ -102,7 +102,6 @@ export interface NavigationStoreState extends SessionStage {
     deletedInstanceId: string,
     remainingInstanceIds: readonly string[],
   ) => void;
-  reset: () => void;
 }
 
 type NavigationSet = StoreApi<NavigationStoreState>["setState"];
@@ -447,8 +446,4 @@ export const useNavigationStore = create<NavigationStoreState>((set, get) => ({
   ...INITIAL_NAVIGATION_STATE,
   ...createSessionStageActions(set, get),
   ...createSettingsNavigationActions(set, get),
-  reset: () => {
-    set({ ...INITIAL_NAVIGATION_STATE });
-    void threadProjectionStore.getState().activateThread(null);
-  },
 }));

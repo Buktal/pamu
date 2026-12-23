@@ -405,7 +405,9 @@ export function UserMessageRow({
           )}
         </div>
       </div>
-      {(text.trim().length > 0 || (references?.length ?? 0) > 0) && (
+      {(text.trim().length > 0 ||
+        (references?.length ?? 0) > 0 ||
+        (Boolean(onEditAndResend) && attachments.length > 0)) && (
         <div
           data-testid="user-turn-hover-actions"
           className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"

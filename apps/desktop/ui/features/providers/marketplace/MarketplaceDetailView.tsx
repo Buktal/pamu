@@ -81,7 +81,7 @@ export interface MarketplaceDetailViewProps {
   onSetDefaultInstance: (instanceId: string) => Promise<void>;
   onBrowseExecutable: () => Promise<string | null>;
   onBrowseDirectory: () => Promise<string | null>;
-  onOpenDocs: (driverId: string) => Promise<void>;
+  onOpenDocs: (providerId: string) => Promise<void>;
   onOpenExternalUrl?: (url: string) => Promise<void>;
 }
 

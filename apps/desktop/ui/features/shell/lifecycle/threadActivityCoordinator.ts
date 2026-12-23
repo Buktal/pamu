@@ -185,7 +185,9 @@ export function attachAsyncSubscription(
         dispose();
       }
     },
-    () => {},
+    (error) => {
+      console.warn("[pamu] failed to attach host subscription:", error);
+    },
   );
 }
 
@@ -230,7 +232,9 @@ function dispatchTransitionNotice(params: {
           emitJumpToast(presentation, onJump);
         }
       },
-      () => {},
+      (error) => {
+        console.warn("[pamu] failed to request unfocused attention:", error);
+      },
     );
     return;
   }
@@ -300,6 +304,11 @@ export function startThreadActivityCoordinator(
           isActive,
           getCachedThreads,
         });
+      }
+      if (event.status !== "running") {
+        threadProjectionStore
+          .getState()
+          .clearActiveMutatingRoot(event.threadId);
       }
       if (
         event.status !== "running" &&

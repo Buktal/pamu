@@ -3,6 +3,8 @@
  * native menu action routing) and `useLifecycleStore.subscribe()` disposal safety.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type {
   ProviderAuthChangedEvent,
   RuntimeExitSummary,
@@ -11,6 +13,7 @@ import type {
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import {
+  resetAppStateForTests,
   resetPullRequestStoreForTests,
   resetTerminalStoreForTests,
   resetUpdaterStoreForTesting,
@@ -65,6 +68,7 @@ import {
   useThreadActivityStore,
   useWorkbenchSyncStore,
 } from "@/state";
+import { activateModalScope } from "@/state/dialogStore";
 
 // Builds a minimal KeyboardEvent-like object tracking `preventDefault()` calls.
 function keyEvent(
@@ -91,14 +95,17 @@ afterEach(() => {
   stopShellLifecycleForTests();
   resetTestTransports();
   resetUpdaterStoreForTesting();
-  useDialogStore.getState().reset();
+  useDialogStore.setState(useDialogStore.getInitialState(), true);
   useDraftStore.getState().reset();
   useWorkbenchSyncStore.getState().reset();
   useThreadActivityStore.getState().reset();
   useComposerAttachmentStore.getState().resetAll();
   useFollowupQueueStore.getState().reset();
   useProviderSwitchStore.getState().reset();
-  workspaceWriteLeaseStore.getState().reset();
+  workspaceWriteLeaseStore.setState(
+    workspaceWriteLeaseStore.getInitialState(),
+    true,
+  );
   threadProjectionStore.setState({ projections: {} });
   resetTerminalStoreForTests();
   gitWorkflowStore.setState({
@@ -250,13 +257,56 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
     expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
     expect(isBlockingModalOpen()).toBe(false);
 
-    // Single OverlayModalScope registration controls blocking state cleanly.
-    useDialogStore.getState().enterModalScope("overlay-dialog:modal-1");
+    // Single OverlayModalScope registration controls blocking state cleanly (including nested dialogs).
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
+    const closeOuter = activateModalScope("overlay-dialog:checkpoint-restore");
     expect(useDialogStore.getState().activeModalScopes.size).toBe(1);
     expect(isBlockingModalOpen()).toBe(true);
-    useDialogStore.getState().leaveModalScope("overlay-dialog:modal-1");
+    const closeInner = activateModalScope("overlay-dialog:managed-worktrees");
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(2);
+    closeInner();
+    expect(useDialogStore.getState().activeModalScopes.size).toBe(1);
+    closeOuter();
     expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
     expect(isBlockingModalOpen()).toBe(false);
+
+    // Neither CheckpointRestoreDialog nor ManagedWorktreesDialog registers a duplicate direct modal scope.
+    const checkpointSrc = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/threads/checkpoints/CheckpointRestoreDialog.tsx",
+      ),
+      "utf8",
+    );
+    const worktreesSrc = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/workspace/worktree-manage/ManagedWorktreesDialog.tsx",
+      ),
+      "utf8",
+    );
+    for (const src of [checkpointSrc, worktreesSrc]) {
+      expect(src).toContain("<AppDialogContent");
+      expect(src).not.toContain("useModalScope");
+      expect(src).not.toContain("enterModalScope");
+    }
+  });
+
+  test("resetAppStateForTests clears activeMutatingExecutionRoots and projectionOrder", () => {
+    threadProjectionStore.setState({
+      activeMutatingExecutionRoots: {
+        "thread-1": {
+          workspaceId: "ws-1",
+          worktreePath: null,
+          executionRootKey: "ws-1::root",
+        },
+      },
+      projectionOrder: ["thread-1"],
+    });
+    resetAppStateForTests();
+    const state = threadProjectionStore.getState();
+    expect(state.activeMutatingExecutionRoots).toEqual({});
+    expect(state.projectionOrder).toEqual([]);
   });
 
   test("bootShellLifecycle wires cross-store bridges cleanly and stops all reactions after dispose", () => {

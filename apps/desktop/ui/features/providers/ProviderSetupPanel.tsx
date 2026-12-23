@@ -57,7 +57,7 @@ export interface ProviderSetupPanelViewProps {
   onRequestDelete: (instance: ProviderInstanceConfig) => void;
   onBrowseExecutable: () => Promise<string | null>;
   onBrowseDirectory: () => Promise<string | null>;
-  onOpenDocs: (driverId: string) => Promise<void>;
+  onOpenDocs: (providerId: string) => Promise<void>;
 }
 
 // Pure master-detail workbench view (exported separately for deterministic SSR tests).

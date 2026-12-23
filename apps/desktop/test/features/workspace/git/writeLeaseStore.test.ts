@@ -380,4 +380,78 @@ describe("writeLeaseStore", () => {
     expect(leaseStore.getState().snapshotWriteLeaseBusy).toBe(false);
     expect(leaseStore.getState().writeLeaseBusy).toBe(false);
   });
+
+  test("unlocks write lease when a background thread settles after switching away", async () => {
+    const emitters = new Map<string, (message: StreamMessage) => void>();
+    const pendingFrames: Array<() => void> = [];
+    const manualScheduler: StreamFrameScheduler = {
+      schedule: (cb) => {
+        pendingFrames.push(cb);
+        return () => {};
+      },
+    };
+
+    installTestTransports({
+      agent: {
+        subscribeThread: async (threadId, onMessage) => {
+          emitters.set(threadId, onMessage);
+          return {
+            subscriptionId: `sub-${threadId}`,
+            unsubscribe: async () => {},
+          };
+        },
+      },
+    });
+
+    const projectionStore = createThreadProjectionStore(12, 24, {
+      frameScheduler: manualScheduler,
+    });
+    const leaseStore = createWorkspaceWriteLeaseStore({ projectionStore });
+    leaseStore.getState().bindExecutionRoot(ROOT_A);
+
+    await projectionStore.getState().activateThread("t-bg-a");
+    const snapA = makeProjection({
+      threadId: "t-bg-a",
+      workspaceId: "ws-a",
+      workspacePath: WORKSPACE_A.path,
+      permissionMode: "auto_edit",
+      turnStatus: "running",
+    }).snapshot;
+    if (!snapA) throw new Error("Expected snapshot A");
+    emitters.get("t-bg-a")?.({ type: "snapshot", snapshot: snapA });
+    expect(leaseStore.getState().writeLeaseBusy).toBe(true);
+
+    // Switch to thread B; thread A's stale running snapshot remains cached in LRU.
+    await projectionStore.getState().activateThread("t-bg-b");
+    const snapB = makeProjection({
+      threadId: "t-bg-b",
+      workspaceId: "ws-a",
+      workspacePath: WORKSPACE_A.path,
+      permissionMode: "read_only",
+      turnStatus: "running",
+    }).snapshot;
+    if (!snapB) throw new Error("Expected snapshot B");
+    emitters.get("t-bg-b")?.({ type: "snapshot", snapshot: snapB });
+    expect(leaseStore.getState().writeLeaseBusy).toBe(true);
+
+    // Background completion clears thread A's active mutating root directly.
+    projectionStore.getState().clearActiveMutatingRoot("t-bg-a");
+    expect(leaseStore.getState().writeLeaseBusy).toBe(false);
+
+    // Subsequent streaming delta on thread B must NOT resurrect thread A's stale lock.
+    emitters.get("t-bg-b")?.({
+      type: "event",
+      seq: 2,
+      change: {
+        type: "textDelta",
+        turnId: "turn-1",
+        itemId: "item-1",
+        text: "reading...",
+      },
+    });
+    pendingFrames.shift()?.();
+    expect(leaseStore.getState().writeLeaseBusy).toBe(false);
+
+    leaseStore.getState().dispose();
+  });
 });

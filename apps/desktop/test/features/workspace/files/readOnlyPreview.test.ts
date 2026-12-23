@@ -60,9 +60,13 @@ afterEach(() => {
 });
 
 test("renders read-only Markdown tabs and external path actions in both languages", async () => {
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async ({ relativePath }) => markdownPreview(relativePath),
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async ({ relativePath }) =>
+        markdownPreview(relativePath),
+    },
   });
+  const store = createWorkspaceFilePreviewStore();
   await store.getState().openFileTab({ ...root, relativePath: "README.md" });
   // SSR reads the initial snapshot rather than subsequent client-side store updates.
   const previewStore = create(() => store.getState());
@@ -100,14 +104,13 @@ test("retains hidden-tree tab watches and refreshes only matching execution-root
       watchWorkspaceDirectories: async (target) => {
         watched.push(target);
       },
+      readWorkspaceFilePreview: async ({ relativePath }) => {
+        reads.push(relativePath);
+        return markdownPreview(relativePath);
+      },
     },
   });
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async ({ relativePath }) => {
-      reads.push(relativePath);
-      return markdownPreview(relativePath);
-    },
-  });
+  const store = createWorkspaceFilePreviewStore();
   await store.getState().openFileTab({ ...root, relativePath: "src/file.md" });
   await store
     .getState()
@@ -167,14 +170,13 @@ test("starting root sync reloads an evicted active tab only once instead of dupl
     agent: {
       onWorkspaceDirectoriesChanged: channel.subscribe,
       watchWorkspaceDirectories: async () => {},
+      readWorkspaceFilePreview: async ({ relativePath }) => {
+        reads.push(relativePath);
+        return markdownPreview(relativePath);
+      },
     },
   });
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async ({ relativePath }) => {
-      reads.push(relativePath);
-      return markdownPreview(relativePath);
-    },
-  });
+  const store = createWorkspaceFilePreviewStore();
   await store.getState().openFileTab({ ...root, relativePath: "README.md" });
   store.setState({
     byRoot: {
@@ -231,11 +233,11 @@ test("serializes native root switches and ignores a retired binding's late relea
         if (workspaceId === root.workspaceId) await firstRegistration;
         active -= 1;
       },
+      readWorkspaceFilePreview: async ({ relativePath }) =>
+        markdownPreview(relativePath),
     },
   });
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async ({ relativePath }) => markdownPreview(relativePath),
-  });
+  const store = createWorkspaceFilePreviewStore();
   await store.getState().openFileTab({ ...root, relativePath: "README.md" });
   await store
     .getState()

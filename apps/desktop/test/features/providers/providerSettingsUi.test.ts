@@ -486,7 +486,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
         argRowIds: [],
         submitting: false,
         visibleError: "provider.limitReachedError",
-        onSelectDriver: () => {},
+        onSelectProvider: () => {},
         onDraftChange: () => {},
         onAddArg: () => {},
         onRemoveArg: () => {},

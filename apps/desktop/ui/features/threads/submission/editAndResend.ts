@@ -5,11 +5,19 @@
  */
 
 import type { TurnAttachmentMeta, WorkspaceReference } from "@pamu/contracts";
-import { type RefObject, useCallback, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { validateWorkspaceReferences } from "@/agent/client";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
 import { appToast, useDraftStore } from "@/state";
+import { finishQueuedFollowupEditInComposer } from "./followupQueueOperations";
+import { useFollowupQueueStore } from "./followupQueueStore";
 import { buildComposerRichDraftFallback } from "./submissionRecovery";
 
 export interface EditAndResendSource {
@@ -25,25 +33,43 @@ export interface ApplyEditAndResendParams {
   source: EditAndResendSource;
   editorHandle?: ComposerEditorHandle | null;
   attachmentsNoticeMessage: string;
+  isStillActive?: () => boolean;
 }
 
-// Reports whether the thread composer currently holds unsent text, references, or staged attachments.
+const validationSeqByThread = new Map<string, number>();
+
+// Allocates the next monotonic reference-validation token for `threadId`.
+function nextValidationSeq(threadId: string): number {
+  const next = (validationSeqByThread.get(threadId) ?? 0) + 1;
+  validationSeqByThread.set(threadId, next);
+  return next;
+}
+
+// Invalidates any in-flight Edit & Resend reference validation callback for `threadId`.
+export function invalidateEditAndResendValidation(threadId: string): void {
+  validationSeqByThread.delete(threadId);
+}
+
+// Reports whether the thread composer holds an active follow-up edit, unsent text, references, or staged attachments.
 export function hasUnsentComposerDraft(
   threadId: string,
   editorHandle?: ComposerEditorHandle | null,
 ): boolean {
+  if (useFollowupQueueStore.getState().editingByThread[threadId]) {
+    return true;
+  }
   const snapshot = editorHandle?.getSnapshot();
-  if (snapshot) {
-    if (snapshot.text.trim().length > 0 || snapshot.references.length > 0) {
-      return true;
-    }
-  } else {
-    const drafts = useDraftStore.getState();
-    const persistedText = drafts.threadDrafts[threadId] ?? "";
-    const persistedRefs = drafts.threadRichDrafts[threadId]?.references ?? [];
-    if (persistedText.trim().length > 0 || persistedRefs.length > 0) {
-      return true;
-    }
+  if (
+    snapshot &&
+    (snapshot.text.trim().length > 0 || snapshot.references.length > 0)
+  ) {
+    return true;
+  }
+  const drafts = useDraftStore.getState();
+  const persistedText = drafts.threadDrafts[threadId] ?? "";
+  const persistedRefs = drafts.threadRichDrafts[threadId]?.references ?? [];
+  if (persistedText.trim().length > 0 || persistedRefs.length > 0) {
+    return true;
   }
   const staged = useComposerAttachmentStore.getState().scopes[threadId] ?? [];
   return staged.length > 0;
@@ -60,7 +86,20 @@ export async function applyEditAndResendToComposer(
     source,
     editorHandle,
     attachmentsNoticeMessage,
+    isStillActive,
   } = params;
+
+  const requestSeq = nextValidationSeq(threadId);
+
+  // Cancel any active queued follow-up edit session first so its isolated edit scope is torn down
+  // and the historical turn replaces the parked thread draft cleanly instead of the edit buffer.
+  if (useFollowupQueueStore.getState().editingByThread[threadId]) {
+    finishQueuedFollowupEditInComposer({
+      threadId,
+      mode: "cancel",
+      editorHandle,
+    });
+  }
 
   const staged = useComposerAttachmentStore.getState().scopes[threadId] ?? [];
   if (staged.length > 0) {
@@ -76,6 +115,7 @@ export async function applyEditAndResendToComposer(
       richDraft: null,
       references,
     }) ?? null;
+  const expectedText = loaded ? loaded.text : source.prompt;
 
   if (loaded) {
     useDraftStore.getState().setThreadDraft(threadId, loaded.text, {
@@ -110,6 +150,14 @@ export async function applyEditAndResendToComposer(
       worktreePath,
       references,
     });
+    if (validationSeqByThread.get(threadId) !== requestSeq) return;
+    if (isStillActive && !isStillActive()) return;
+    if (useFollowupQueueStore.getState().editingByThread[threadId]) return;
+    const currentText =
+      editorHandle?.getSnapshot().text ??
+      useDraftStore.getState().threadDrafts[threadId] ??
+      "";
+    if (currentText !== expectedText) return;
     editorHandle?.applyReferenceValidations(validations);
   } catch {
     // Preserve loaded prompt and reference tokens even if background re-validation fails.
@@ -144,6 +192,24 @@ export function useEditAndResendControls(params: {
   } = params;
   const [pendingEditAndResend, setPendingEditAndResend] =
     useState<EditAndResendSource | null>(null);
+  const mountedRef = useRef(true);
+  const activeThreadIdRef = useRef(threadId);
+  activeThreadIdRef.current = threadId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    activeThreadIdRef.current = threadId;
+    setPendingEditAndResend(null);
+    return () => {
+      mountedRef.current = false;
+      invalidateEditAndResendValidation(threadId);
+    };
+  }, [threadId]);
+
+  const isStillActive = useCallback(
+    () => mountedRef.current && activeThreadIdRef.current === threadId,
+    [threadId],
+  );
 
   const handleEditAndResend = useCallback(
     (source: EditAndResendSource) => {
@@ -154,6 +220,7 @@ export function useEditAndResendControls(params: {
         source,
         editorHandle: composerEditorRef.current,
         attachmentsNoticeMessage,
+        isStillActive,
       });
       if (outcome === "confirm_required") {
         setPendingEditAndResend(source);
@@ -162,6 +229,7 @@ export function useEditAndResendControls(params: {
     [
       attachmentsNoticeMessage,
       composerEditorRef,
+      isStillActive,
       threadId,
       workspaceId,
       worktreePath,
@@ -179,10 +247,12 @@ export function useEditAndResendControls(params: {
       source,
       editorHandle: composerEditorRef.current,
       attachmentsNoticeMessage,
+      isStillActive,
     });
   }, [
     attachmentsNoticeMessage,
     composerEditorRef,
+    isStillActive,
     pendingEditAndResend,
     threadId,
     workspaceId,

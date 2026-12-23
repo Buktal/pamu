@@ -77,15 +77,19 @@ export function selectVisibleUncleanExit(state: {
   return state.uncleanExitDismissed ? null : state.uncleanExit;
 }
 
+// Opens the diagnostic bundle dialog directly from the unclean-exit recovery banner action.
+export function openUncleanExitDiagnostics(): void {
+  useDialogStore.getState().setDiagnosticBundleOpen(true);
+}
+
+// Dismisses the active unclean-exit recovery banner until the next startup recovery reload.
+export function dismissUncleanExitBanner(): void {
+  useLifecycleStore.getState().dismissUncleanExit();
+}
+
 // Store-connected shell banner surfacing idle or active unclean exits from `useLifecycleStore`.
 export function UncleanExitRecoveryBanner() {
   const visibleUncleanExit = useLifecycleStore(selectVisibleUncleanExit);
-  const dismissUncleanExit = useLifecycleStore(
-    (state) => state.dismissUncleanExit,
-  );
-  const setDiagnosticBundleOpen = useDialogStore(
-    (state) => state.setDiagnosticBundleOpen,
-  );
 
   if (!visibleUncleanExit) {
     return null;
@@ -94,8 +98,8 @@ export function UncleanExitRecoveryBanner() {
   return (
     <UncleanExitRecoveryBannerView
       uncleanExit={visibleUncleanExit}
-      onExportDiagnostics={() => setDiagnosticBundleOpen(true)}
-      onDismiss={dismissUncleanExit}
+      onExportDiagnostics={openUncleanExitDiagnostics}
+      onDismiss={dismissUncleanExitBanner}
     />
   );
 }

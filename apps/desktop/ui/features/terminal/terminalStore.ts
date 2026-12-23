@@ -5,6 +5,7 @@
  */
 
 import type { TerminalSessionInfo } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { z } from "zod";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -69,6 +70,7 @@ export {
 };
 
 const TERMINAL_DRAWER_STORAGE_KEY = "pamu.terminalDrawerState.v1";
+const MAX_TRACKED_SYNC_GEN_ROOTS = 256;
 
 export interface TerminalStoreState {
   drawerOpen: boolean;
@@ -133,7 +135,8 @@ interface TerminalStoreContext {
   setErrorNotice: (rootKey: string, error: unknown) => void;
   bumpSyncGen: (rootKey: string) => number;
   getSyncGen: (rootKey: string) => number;
-  bumpWorkspaceSyncGens: (workspaceId: string) => void;
+  deleteSyncGen: (rootKey: string) => void;
+  deleteWorkspaceSyncGens: (workspaceId: string) => void;
 }
 
 // Updates one execution-root slice immutably without disturbing sibling worktrees or workspaces.
@@ -477,7 +480,7 @@ function buildSessionStateActions(
 
     // Reclaims cached terminal slice state for a removed managed worktree execution root.
     pruneExecutionRoot: (rootKey) => {
-      ctx.bumpSyncGen(rootKey);
+      ctx.deleteSyncGen(rootKey);
       set((state) => {
         const nextByRoot = omitRootsMatching(
           state.byRoot,
@@ -494,7 +497,7 @@ function buildSessionStateActions(
 
     // Reclaims cached terminal slices (main and worktree roots) belonging to a deleted workspace.
     pruneWorkspaceRoots: (workspaceId) => {
-      ctx.bumpWorkspaceSyncGens(workspaceId);
+      ctx.deleteWorkspaceSyncGens(workspaceId);
       const prefix = `${workspaceId}::`;
       set((state) => {
         const nextByRoot = omitRootsMatching(state.byRoot, (key) =>
@@ -539,19 +542,25 @@ export function createTerminalStore(
     persist(
       (set, get) => {
         const updateRoot = createUpdateRoot(set);
-        const syncGenByRoot = new Map<string, number>();
+        let nextSyncGen = 0;
+        const syncGenByRoot = new LRUCache<string, number>({
+          max: MAX_TRACKED_SYNC_GEN_ROOTS,
+        });
         const bumpSyncGen = (rootKey: string): number => {
-          const next = (syncGenByRoot.get(rootKey) ?? 0) + 1;
+          const next = ++nextSyncGen;
           syncGenByRoot.set(rootKey, next);
           return next;
         };
         const getSyncGen = (rootKey: string): number =>
           syncGenByRoot.get(rootKey) ?? 0;
-        const bumpWorkspaceSyncGens = (workspaceId: string): void => {
+        const deleteSyncGen = (rootKey: string): void => {
+          syncGenByRoot.delete(rootKey);
+        };
+        const deleteWorkspaceSyncGens = (workspaceId: string): void => {
           const prefix = `${workspaceId}::`;
-          for (const key of syncGenByRoot.keys()) {
+          for (const key of [...syncGenByRoot.keys()]) {
             if (key.startsWith(prefix)) {
-              bumpSyncGen(key);
+              syncGenByRoot.delete(key);
             }
           }
         };
@@ -567,7 +576,8 @@ export function createTerminalStore(
           },
           bumpSyncGen,
           getSyncGen,
-          bumpWorkspaceSyncGens,
+          deleteSyncGen,
+          deleteWorkspaceSyncGens,
         };
         return {
           drawerOpen: initialState?.drawerOpen ?? false,

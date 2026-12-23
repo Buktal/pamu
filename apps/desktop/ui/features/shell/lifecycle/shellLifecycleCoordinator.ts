@@ -135,6 +135,16 @@ export function bootShellLifecycle(): () => void {
           .syncActiveMutatingRoots(next.activeMutatingExecutionRoots);
       }
     }),
+
+    useThreadActivityStore.subscribe((next, prev) => {
+      if (next.runningThreadIds === prev.runningThreadIds) return;
+      const projectionState = threadProjectionStore.getState();
+      for (const threadId of Object.keys(prev.runningThreadIds)) {
+        if (!(threadId in next.runningThreadIds)) {
+          projectionState.clearActiveMutatingRoot(threadId);
+        }
+      }
+    }),
   ];
 
   let disposed = false;

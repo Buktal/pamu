@@ -101,7 +101,7 @@ function makeTurn(
 
 afterEach(() => {
   resetTestTransports();
-  useNavigationStore.getState().reset();
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
   useDialogStore.setState({ commandPaletteOpen: false });
 });
 

@@ -74,7 +74,6 @@ interface WorkspaceCommandStoreState {
   pendingCount: number;
   beginCommand: () => void;
   endCommand: () => void;
-  reset: () => void;
 }
 
 // Tracks in-flight workspace/thread lifecycle commands globally across all views.
@@ -85,7 +84,6 @@ export const useWorkspaceCommandStore = create<WorkspaceCommandStoreState>(
       set((state) => ({ pendingCount: state.pendingCount + 1 })),
     endCommand: () =>
       set((state) => ({ pendingCount: Math.max(0, state.pendingCount - 1) })),
-    reset: () => set({ pendingCount: 0 }),
   }),
 );
 

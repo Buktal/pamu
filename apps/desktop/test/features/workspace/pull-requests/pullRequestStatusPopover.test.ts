@@ -177,7 +177,7 @@ async function renderPopover(
 }
 
 afterEach(async () => {
-  useNavigationStore.getState().reset();
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
   await i18n.changeLanguage("zh-CN");
 });
 

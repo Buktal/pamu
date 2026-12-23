@@ -383,7 +383,7 @@ describe("navigationStore.openProviderSettings & keyed ephemeral cleaner registr
     const availableIds = Object.keys(
       useSettingsStore.getState().settings.providerInstances,
     );
-    useNavigationStore.getState().reset();
+    useNavigationStore.setState(useNavigationStore.getInitialState(), true);
     useNavigationStore.getState().openProviderSettings("codex", availableIds);
     expect(useNavigationStore.getState().activeView).toBe("settings");
     expect(useNavigationStore.getState().settingsSection).toBe("providers");
@@ -780,7 +780,10 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
   });
 
   test("enforces 64-entry LRU caps on extension dismissedDigestByScope and dismissedFailureTurnIds", () => {
-    useExtensionUnreadStore.getState().reset();
+    useExtensionUnreadStore.setState(
+      useExtensionUnreadStore.getInitialState(),
+      true,
+    );
     try {
       expect(MAX_DISMISSED_EXTENSION_DIGESTS).toBe(64);
       for (let i = 0; i < MAX_DISMISSED_EXTENSION_DIGESTS + 6; i += 1) {
@@ -799,7 +802,10 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
         `digest-${MAX_DISMISSED_EXTENSION_DIGESTS + 5}`,
       );
     } finally {
-      useExtensionUnreadStore.getState().reset();
+      useExtensionUnreadStore.setState(
+        useExtensionUnreadStore.getInitialState(),
+        true,
+      );
     }
 
     expect(MAX_DISMISSED_FAILURE_TURNS).toBe(64);

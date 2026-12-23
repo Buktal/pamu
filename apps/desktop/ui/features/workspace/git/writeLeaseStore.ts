@@ -34,7 +34,6 @@ export interface WorkspaceWriteLeaseStoreState
   markMutationBlocked: (blocked: boolean) => void;
   resetWorkspaceSnapshot: () => void;
   dispose: () => void;
-  reset: () => void;
 }
 
 export interface CreateWorkspaceWriteLeaseStoreOptions {
@@ -253,14 +252,11 @@ export function createWorkspaceWriteLeaseStore(
     ),
     ...createLeaseSyncActions(set, get),
 
-    // Detaches the live projection subscription (primarily for test cleanup).
+    // Detaches the live projection subscription owned by this store instance.
     dispose: () => {
       unsubscribeProjections?.();
       unsubscribeProjections = null;
     },
-
-    // Resets all write-lease state cleanly without detaching the projection listener.
-    reset: () => set({ ...INITIAL_WRITE_LEASE_STATE }),
   }));
 
   if (projectionStore) {

@@ -462,4 +462,29 @@ describe("scripted transport end-to-end terminal store + viewport controller flo
 
     controller.dispose();
   });
+
+  test("pruneExecutionRoot invalidates an in-flight syncTerminalsForRoot response without retaining slice state", async () => {
+    let releaseList!: (sessions: TerminalSessionInfo[]) => void;
+    installTestTransports({
+      agent: {
+        listTerminals: () =>
+          new Promise<TerminalSessionInfo[]>((resolve) => {
+            releaseList = resolve;
+          }),
+      },
+    });
+
+    const syncPromise = useTerminalStore
+      .getState()
+      .syncTerminalsForRoot(SAMPLE_ROOT);
+    await Promise.resolve();
+    useTerminalStore.getState().pruneExecutionRoot(SAMPLE_ROOT.rootKey);
+
+    releaseList([makeSession({ terminalId: "late-term-after-prune" })]);
+    const synced = await syncPromise;
+    expect(synced).toEqual([]);
+    expect(
+      useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey],
+    ).toBeUndefined();
+  });
 });

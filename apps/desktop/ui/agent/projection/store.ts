@@ -61,6 +61,7 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
     options?: ActivateThreadOptions,
   ) => Promise<void>;
   evictThread: (threadId: string) => Promise<void>;
+  clearActiveMutatingRoot: (threadId: string) => void;
   retryActiveSubscription: () => Promise<void>;
   syncActiveThreadSnapshot: () => Promise<void>;
   loadTurnItemDetail: (
@@ -354,6 +355,17 @@ function buildProjectionStoreState(params: {
     },
     evictThread: (threadId) =>
       evictThreadProjection(streamCtx, set, get, threadId),
+    clearActiveMutatingRoot: (threadId) =>
+      set((state) => {
+        if (!(threadId in state.activeMutatingExecutionRoots)) {
+          return state;
+        }
+        const nextActiveMutatingRoots = {
+          ...state.activeMutatingExecutionRoots,
+        };
+        delete nextActiveMutatingRoots[threadId];
+        return { activeMutatingExecutionRoots: nextActiveMutatingRoots };
+      }),
     retryActiveSubscription: async () => {
       const threadId = get().activeThreadId;
       if (!threadId) return;

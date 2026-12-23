@@ -275,7 +275,7 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
         argRowIds: [],
         submitting: false,
         visibleError: "provider.limitReachedError",
-        onSelectDriver: () => {},
+        onSelectProvider: () => {},
         onDraftChange: () => {},
         onAddArg: () => {},
         onRemoveArg: () => {},

@@ -14,7 +14,6 @@ export interface ExtensionUnreadStoreState {
   dismissedDigestOrder: string[];
   dismissUntrustedDigest: (scopeKey: string, digest: string) => void;
   isUntrustedDigestDismissed: (scopeKey: string, digest: string) => boolean;
-  reset: () => void;
 }
 
 // Ephemeral bounded Zustand store tracking per-workspace dismissed `untrustedDigest` values so new `.mcp.json` edits re-surface the dot.
@@ -43,6 +42,5 @@ export const useExtensionUnreadStore = create<ExtensionUnreadStoreState>(
       if (!scopeKey || !digest) return false;
       return get().dismissedDigestByScope[scopeKey] === digest;
     },
-    reset: () => set({ dismissedDigestByScope: {}, dismissedDigestOrder: [] }),
   }),
 );

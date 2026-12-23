@@ -111,7 +111,7 @@ export const providersLocale = defineLocaleBundle({
       addInstanceTitle: "添加 Provider 实例",
       addInstanceDescription:
         "为 5 家内置 Provider 创建多账号/远端实例，或添加通用 ACP 本地命令（当前 {{count}} / {{max}}）。",
-      addSelectDriver: "选择 Provider 类型",
+      addSelectProvider: "选择 Provider 类型",
       addInstanceSubmit: "创建实例",
       displayNameLabel: "实例显示名称",
       displayNamePlaceholder: "例如 Claude 工作账号 / 远端 OpenCode",
@@ -252,6 +252,11 @@ export const providersLocale = defineLocaleBundle({
       openAuthUrl: "在浏览器打开登录链接",
       agyLoginCompleted: "登录已完成，正在刷新实例状态。",
       agyLoginCancelled: "已取消本次登录流程。",
+      authSubscribeFailed: "订阅认证状态更新失败。",
+      authLoginFailed: "启动登录流程失败。",
+      authCancelFailed: "取消登录流程失败。",
+      authLogoutFailed: "退出登录失败。",
+      authRefreshModelsFailed: "刷新模型目录失败。",
       configSectionTitle: "专属配置与环境变量",
       configSectionSubtitle:
         "敏感字段仅存入用户数据目录下的独立受限凭据存储，界面绝不回显明文。",
@@ -460,7 +465,7 @@ export const providersLocale = defineLocaleBundle({
       addInstanceTitle: "Add Provider Instance",
       addInstanceDescription:
         "Add an isolated account or remote server for a built-in provider, or configure a generic ACP local command ({{count}} / {{max}}).",
-      addSelectDriver: "Provider type",
+      addSelectProvider: "Provider type",
       addInstanceSubmit: "Create instance",
       displayNameLabel: "Display name",
       displayNamePlaceholder: "e.g. Work Claude / Remote OpenCode",
@@ -607,6 +612,11 @@ export const providersLocale = defineLocaleBundle({
       openAuthUrl: "Open sign-in URL in browser",
       agyLoginCompleted: "Sign-in completed. Refreshing instance status.",
       agyLoginCancelled: "Sign-in cancelled.",
+      authSubscribeFailed: "Failed to subscribe to sign-in status updates.",
+      authLoginFailed: "Login failed.",
+      authCancelFailed: "Cancel failed.",
+      authLogoutFailed: "Logout failed.",
+      authRefreshModelsFailed: "Model refresh failed.",
       configSectionTitle: "Configuration & Environment",
       configSectionSubtitle:
         "Sensitive fields are written exclusively to the restricted Instance Secret Store and never echoed back.",

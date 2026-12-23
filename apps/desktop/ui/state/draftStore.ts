@@ -519,7 +519,7 @@ function purgeThreadEphemeralState(set: DraftStoreSet, threadId: string): void {
   });
 }
 
-// Resets all ephemeral drafts and send errors cleanly (primarily for test isolation).
+// Cancels pending draft persisters, clears write mutexes and hydration caches, and resets draft state.
 function resetDraftStoreState(set: DraftStoreSet): void {
   for (const persister of pendingDraftPersisters.values()) {
     persister.cancel();

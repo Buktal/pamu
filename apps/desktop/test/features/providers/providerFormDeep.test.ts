@@ -547,7 +547,7 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
         },
         submitting: false,
         visibleError: null,
-        onSelectDriver: () => {},
+        onSelectProvider: () => {},
         onDraftChange: () => {},
         onClose: () => {},
         onSubmit: () => {},

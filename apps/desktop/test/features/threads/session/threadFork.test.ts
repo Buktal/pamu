@@ -148,7 +148,7 @@ async function renderInLocale(
 
 afterEach(async () => {
   resetTestTransports();
-  useNavigationStore.getState().reset();
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
   appToast.dismissAll();
   await i18n.changeLanguage("zh-CN");
 });

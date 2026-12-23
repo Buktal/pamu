@@ -50,7 +50,7 @@ export interface ProviderDetailSectionProps {
   onRequestDelete: (instance: ProviderInstanceConfig) => void;
   onBrowseExecutable: () => Promise<string | null>;
   onBrowseDirectory: () => Promise<string | null>;
-  onOpenDocs: (driverId: string) => Promise<void>;
+  onOpenDocs: (providerId: string) => Promise<void>;
 }
 
 // Renders identity controls and all 4 structured detail sections for the currently selected Provider Instance.

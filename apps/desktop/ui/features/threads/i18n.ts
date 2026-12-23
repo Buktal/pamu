@@ -84,7 +84,7 @@ export const threadsLocale = defineLocaleBundle({
       editAndResendAction: "编辑并重发",
       editAndResendConfirmTitle: "覆盖当前草稿？",
       editAndResendConfirmDescription:
-        "输入框中存在未发送的草稿或已暂存附件。继续操作将覆盖当前草稿，历史对话时间线不会被修改。",
+        "输入框中存在未发送的草稿或已暂存附件。继续操作将覆盖当前草稿，历史线程时间线不会被修改。",
       editAndResendConfirmAction: "覆盖并加载",
       editAndResendCancel: "取消",
       editAndResendAttachmentsNotice:
@@ -373,7 +373,7 @@ export const threadsLocale = defineLocaleBundle({
     },
     thread: {
       untitled: "New thread",
-      backToHome: "New task",
+      backToHome: "New thread",
       workspaceMissingTitle: "Workspace folder moved or unavailable",
       workspaceMissingDescription:
         "The original path {{path}} no longer exists. Relocate it to keep all threads and native session bindings intact.",
@@ -381,7 +381,7 @@ export const threadsLocale = defineLocaleBundle({
       instanceDeletedDescription:
         "History and export remain readable, but new messages can no longer be sent to {{instance}}.",
       instanceDeletedComposerNotice:
-        'Bound provider instance "{{instance}}" was deleted. This session is read-only and history remains preserved.',
+        'Bound provider instance "{{instance}}" was deleted. This thread is read-only and history remains preserved.',
       relocateAction: "Relocate folder",
       bindingHeading: "Thread binding",
       bindingSubtitle:
@@ -422,7 +422,7 @@ export const threadsLocale = defineLocaleBundle({
       editAndResendAction: "Edit & resend",
       editAndResendConfirmTitle: "Replace current draft?",
       editAndResendConfirmDescription:
-        "Your composer currently has an unsent draft or staged attachments. Continuing will replace them without altering the conversation timeline.",
+        "Your composer currently has an unsent draft or staged attachments. Continuing will replace them without altering the thread timeline.",
       editAndResendConfirmAction: "Replace draft",
       editAndResendCancel: "Cancel",
       editAndResendAttachmentsNotice:

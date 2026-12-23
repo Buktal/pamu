@@ -10,8 +10,8 @@ import { ProviderApiCredentialsPanel } from "@/features/providers/config/Provide
 import type { EnvVarDraftRow } from "@/features/providers/config/providerFieldSchema";
 import {
   applyProviderPresetToEnv,
-  DRIVER_API_CREDENTIAL_BINDINGS,
   inferProviderPresetFromEnv,
+  PROVIDER_API_CREDENTIAL_BINDINGS,
   readPlainEnvVar,
   readSecretEnvVarDraft,
   upsertPlainEnvVar,
@@ -21,7 +21,7 @@ import i18n from "@/i18n";
 
 describe("first-class provider API Key, Base URL & presets", () => {
   test("applies curated presets and updates/clears Base URL and sensitive API Key rows", () => {
-    const claudeBinding = DRIVER_API_CREDENTIAL_BINDINGS.claude;
+    const claudeBinding = PROVIDER_API_CREDENTIAL_BINDINGS.claude;
     expect(claudeBinding).toBeDefined();
     const deepseek = claudeBinding?.presets.find(
       (p) => p.id === "claude-deepseek",
@@ -82,7 +82,7 @@ describe("first-class provider API Key, Base URL & presets", () => {
   });
 
   test("infers persisted OpenCode/Pi presets from rows and clears conflicting sibling Base URL vars on switch", () => {
-    const opencodeBinding = DRIVER_API_CREDENTIAL_BINDINGS.opencode;
+    const opencodeBinding = PROVIDER_API_CREDENTIAL_BINDINGS.opencode;
     const openrouter = opencodeBinding?.presets.find(
       (p) => p.id === "opencode-openrouter",
     );

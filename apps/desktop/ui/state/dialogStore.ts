@@ -19,7 +19,6 @@ export interface DialogStoreState {
   enterModalScope: (scopeId: string) => void;
   leaveModalScope: (scopeId: string) => void;
   setModalScope: (scopeId: string, open: boolean) => void;
-  reset: () => void;
 }
 
 // Single authoritative check returning whether any blocking modal dialog is currently open across the app.
@@ -81,26 +80,21 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
       }
       return { activeModalScopes: next };
     }),
-
-  // Resets shell dialog flags and transient modal scopes cleanly (primarily for tests).
-  reset: () =>
-    set({
-      commandPaletteOpen: false,
-      aboutOpen: false,
-      diagnosticBundleOpen: false,
-      activeModalScopes: new Set<string>(),
-    }),
 }));
+
+// Registers a modal scope token on `useDialogStore` and returns its idempotent cleanup disposer.
+export function activateModalScope(scopeId: string): () => void {
+  useDialogStore.getState().enterModalScope(scopeId);
+  return () => {
+    useDialogStore.getState().leaveModalScope(scopeId);
+  };
+}
 
 // React hook synchronizing a component-owned dialog's `open` boolean with the unified modal registry using a per-instance token.
 export function useModalScope(scopeId: string, open: boolean): void {
   const instanceId = useId();
   useEffect(() => {
     if (!open) return;
-    const token = `${scopeId}:${instanceId}`;
-    useDialogStore.getState().enterModalScope(token);
-    return () => {
-      useDialogStore.getState().leaveModalScope(token);
-    };
+    return activateModalScope(`${scopeId}:${instanceId}`);
   }, [instanceId, open, scopeId]);
 }

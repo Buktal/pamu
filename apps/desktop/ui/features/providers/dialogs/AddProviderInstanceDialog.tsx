@@ -61,7 +61,7 @@ export interface AddProviderInstanceDialogBodyProps {
   argRowIds?: readonly string[];
   submitting: boolean;
   visibleError: TranslationKey | null;
-  onSelectDriver: (driver: ProviderKind) => void;
+  onSelectProvider: (providerKind: ProviderKind) => void;
   onDraftChange: (
     updater: (prev: AddInstanceDraft) => AddInstanceDraft,
   ) => void;
@@ -114,7 +114,7 @@ export function AddProviderInstanceDialogBody({
   argRowIds,
   submitting,
   visibleError,
-  onSelectDriver,
+  onSelectProvider,
   onDraftChange,
   onAddArg,
   onRemoveArg,
@@ -123,7 +123,7 @@ export function AddProviderInstanceDialogBody({
 }: AddProviderInstanceDialogBodyProps) {
   const { t } = useTranslation();
   const atLimit = existingInstanceCount >= MAX_PROVIDER_INSTANCES;
-  const driverAddFields = getProviderAddFields(draft.providerKind);
+  const providerAddFields = getProviderAddFields(draft.providerKind);
 
   return (
     <div
@@ -142,23 +142,23 @@ export function AddProviderInstanceDialogBody({
         />
       )}
 
-      {/* Driver selection grid: 5 built-ins + Generic ACP (Local Command) */}
+      {/* Provider selection grid: 5 built-ins + Generic ACP (Local Command) */}
       <FormField>
         <FormFieldLabel className="text-xs text-muted-foreground">
-          {t("provider.addSelectDriver")}
+          {t("provider.addSelectProvider")}
         </FormFieldLabel>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {ALL_PROVIDER_IDS.map((driverId) => {
-            const meta = PROVIDER_UI_CATALOG[driverId];
-            const selected = draft.providerKind === driverId;
+          {ALL_PROVIDER_IDS.map((providerId) => {
+            const meta = PROVIDER_UI_CATALOG[providerId];
+            const selected = draft.providerKind === providerId;
             return (
               <Pressable
-                key={driverId}
+                key={providerId}
                 type="button"
-                data-testid={`add-driver-option-${driverId}`}
+                data-testid={`add-driver-option-${providerId}`}
                 aria-pressed={selected}
                 disabled={atLimit || submitting}
-                onClick={() => onSelectDriver(driverId)}
+                onClick={() => onSelectProvider(providerId)}
                 className={cn(
                   "flex flex-col gap-1 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
                   selected
@@ -249,10 +249,10 @@ export function AddProviderInstanceDialogBody({
         </div>
       </FormField>
 
-      {/* Schema-driven driver-specific initial shortcut fields */}
-      {driverAddFields.length > 0 && (
+      {/* Schema-driven provider-specific initial shortcut fields */}
+      {providerAddFields.length > 0 && (
         <div className="flex flex-col gap-2.5">
-          {driverAddFields.map((field) => {
+          {providerAddFields.map((field) => {
             if (field.kind === "literalArgs") {
               return (
                 <AcpCommandArgsEditor
@@ -374,11 +374,11 @@ export function AddProviderInstanceDialog({
       ? validationError
       : null;
 
-  // Switches the selected driver while preserving any typed display name.
-  const handleSelectDriver = (driver: ProviderKind) => {
+  // Switches the selected provider while preserving any typed display name.
+  const handleSelectProvider = (providerKind: ProviderKind) => {
     setArgRowIds([]);
     setDraft((prev) => ({
-      ...createInitialAddDraft(driver),
+      ...createInitialAddDraft(providerKind),
       displayName: prev.displayName,
     }));
   };
@@ -426,7 +426,7 @@ export function AddProviderInstanceDialog({
           argRowIds={argRowIds}
           submitting={submitting}
           visibleError={visibleError}
-          onSelectDriver={handleSelectDriver}
+          onSelectProvider={handleSelectProvider}
           onDraftChange={setDraft}
           onAddArg={() => {
             setArgRowIds((prev) => [

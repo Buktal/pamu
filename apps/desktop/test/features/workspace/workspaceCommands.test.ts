@@ -93,7 +93,10 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 
 afterEach(() => {
   resetAppStateForTests();
-  useWorkspaceCommandStore.getState().reset();
+  useWorkspaceCommandStore.setState(
+    useWorkspaceCommandStore.getInitialState(),
+    true,
+  );
   useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs("ws-1");
   useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs("ws-3");
 });

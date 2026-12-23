@@ -72,6 +72,51 @@ function recentThreadToHit(
   };
 }
 
+// Executes parallel thread and workspace-file searches without letting thread-search failure erase file hits.
+export async function executeCommandPaletteSearch(req: {
+  query: string;
+  workspaceId: string | null;
+  includeArchived: boolean;
+  fileWorkspaceId: string | null;
+  worktreePath: string | null;
+  errorFallback: string;
+}): Promise<{
+  response: ThreadSearchResponse | null;
+  searchError: string | null;
+  fileHits: WorkspaceFileEntry[];
+}> {
+  const threadsPromise = searchThreads({
+    query: req.query,
+    workspaceId: req.workspaceId,
+    limit: null,
+    includeArchived: req.includeArchived,
+  });
+  const filesPromise = req.fileWorkspaceId
+    ? searchWorkspaceFiles({
+        workspaceId: req.fileWorkspaceId,
+        worktreePath: req.worktreePath,
+        query: req.query,
+        limit: PALETTE_FILE_LIMIT,
+      })
+    : Promise.resolve(null);
+
+  const [threadsResult, filesResult] = await Promise.allSettled([
+    threadsPromise,
+    filesPromise,
+  ]);
+  const response =
+    threadsResult.status === "fulfilled" ? threadsResult.value : null;
+  const searchError =
+    threadsResult.status === "rejected"
+      ? extractErrorMessage(threadsResult.reason) || req.errorFallback
+      : null;
+  const fileHits =
+    filesResult.status === "fulfilled" && filesResult.value
+      ? filesResult.value.entries
+      : [];
+  return { response, searchError, fileHits };
+}
+
 // Executes debounced FTS5 thread and workspace file searches with request-id staleness guarding.
 function useDebouncedThreadFileSearch(params: {
   open: boolean;
@@ -113,41 +158,13 @@ function useDebouncedThreadFileSearch(params: {
           requestId: number;
           errorFallback: string;
         }) => {
-          const threadsPromise = searchThreads({
-            query: req.query,
-            workspaceId: req.workspaceId,
-            limit: null,
-            includeArchived: req.includeArchived,
+          void executeCommandPaletteSearch(req).then((result) => {
+            if (requestIdRef.current !== req.requestId) return;
+            setResponse(result.response);
+            setSearchError(result.searchError);
+            setFileHits(result.fileHits);
+            setLoading(false);
           });
-          const filesPromise = req.fileWorkspaceId
-            ? searchWorkspaceFiles({
-                workspaceId: req.fileWorkspaceId,
-                worktreePath: req.worktreePath,
-                query: req.query,
-                limit: PALETTE_FILE_LIMIT,
-              })
-            : Promise.resolve(null);
-
-          void Promise.allSettled([threadsPromise, filesPromise]).then(
-            ([threadsResult, filesResult]) => {
-              if (requestIdRef.current !== req.requestId) return;
-              if (threadsResult.status === "fulfilled") {
-                setResponse(threadsResult.value);
-              } else {
-                setResponse(null);
-                setSearchError(
-                  extractErrorMessage(threadsResult.reason) ||
-                    req.errorFallback,
-                );
-              }
-              if (filesResult.status === "fulfilled" && filesResult.value) {
-                setFileHits(filesResult.value.entries);
-              } else {
-                setFileHits([]);
-              }
-              setLoading(false);
-            },
-          );
         },
         SEARCH_DEBOUNCE_MS,
       ),

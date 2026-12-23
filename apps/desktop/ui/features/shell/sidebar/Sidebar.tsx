@@ -66,6 +66,7 @@ import {
 } from "@/state";
 import { WorkspaceDefaultsDialog } from "./WorkspaceDefaultsDialog";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
+import { resolveWorkspaceQuickThreadOptions } from "./workspaceDefaultsModel";
 
 // Selects the icon representing the currently active theme preference.
 function ThemeIcon({ theme }: { theme: ThemePreference }) {
@@ -421,6 +422,15 @@ export function Sidebar() {
     () => new Set(instances.map((entry) => entry.instance.id)),
     [instances],
   );
+  const enabledInstanceIds = useMemo(
+    () =>
+      new Set(
+        instances
+          .filter((entry) => entry.instance.enabled)
+          .map((entry) => entry.instance.id),
+      ),
+    [instances],
+  );
   const { runExport } = useThreadExport();
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
@@ -467,11 +477,16 @@ export function Sidebar() {
     }));
   };
 
-  // Creates a new thread bound to the selected workspace.
+  // Creates a new thread bound to the selected workspace honoring its persisted default presets.
   const handleQuickNewThread = (workspace: Workspace) => {
+    const resolved = resolveWorkspaceQuickThreadOptions({
+      workspace,
+      fallbackInstanceId: activeInstance.instance.id,
+      enabledInstanceIds,
+    });
     void createWorkspaceThread({
       workspace,
-      instanceId: activeInstance.instance.id,
+      ...resolved,
     });
   };
 

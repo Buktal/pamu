@@ -12,7 +12,7 @@ import {
   startAntigravityLogin,
   subscribeAntigravityAuthEvents,
 } from "@/agent/antigravityAuth";
-import { extractErrorMessage } from "@/i18n";
+import i18n, { extractErrorMessage } from "@/i18n";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import { PROVIDER_CATALOG_QUERY_PREFIX } from "@/state";
 
@@ -128,13 +128,26 @@ function useAntigravityAuthSubscription(params: {
           onAuthChangedRef.current?.(instanceId);
         },
       });
-    }).then((dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
-      }
-    });
+    }).then(
+      (dispose) => {
+        if (active) {
+          unlisten = dispose;
+        } else {
+          dispose();
+        }
+      },
+      (err) => {
+        console.warn(
+          "[pamu] failed to subscribe Antigravity auth events:",
+          err,
+        );
+        if (active) {
+          setError(
+            extractErrorMessage(err) || i18n.t("provider.authSubscribeFailed"),
+          );
+        }
+      },
+    );
 
     return () => {
       active = false;
@@ -190,7 +203,9 @@ async function runStartLogin(
   } catch (err) {
     if (!params.isCurrentInstance(targetId)) return;
     params.setPhase("failed");
-    params.setError(extractErrorMessage(err) || "Login failed");
+    params.setError(
+      extractErrorMessage(err) || i18n.t("provider.authLoginFailed"),
+    );
   }
 }
 
@@ -207,7 +222,9 @@ async function runCancelLogin(
     params.setAuthUrl(null);
   } catch (err) {
     if (!params.isCurrentInstance(targetId)) return;
-    params.setError(extractErrorMessage(err) || "Cancel failed");
+    params.setError(
+      extractErrorMessage(err) || i18n.t("provider.authCancelFailed"),
+    );
   }
 }
 
@@ -229,7 +246,9 @@ async function runLogout(params: AntigravityAuthRunnerParams): Promise<void> {
     params.onAuthChangedRef.current?.(targetId);
   } catch (err) {
     if (!params.isCurrentInstance(targetId)) return;
-    params.setError(extractErrorMessage(err) || "Logout failed");
+    params.setError(
+      extractErrorMessage(err) || i18n.t("provider.authLogoutFailed"),
+    );
   } finally {
     if (params.isCurrentInstance(targetId)) params.setIsLoggingOut(false);
   }
@@ -259,7 +278,9 @@ async function runRefreshModels(
     }
   } catch (err) {
     if (!params.isCurrentInstance(targetId)) return;
-    params.setError(extractErrorMessage(err) || "Model refresh failed");
+    params.setError(
+      extractErrorMessage(err) || i18n.t("provider.authRefreshModelsFailed"),
+    );
   } finally {
     if (params.isCurrentInstance(targetId)) params.setIsRefreshingModels(false);
   }

@@ -1,11 +1,19 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type { WorkspaceFilePreview } from "@pamu/contracts";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import {
   MAX_PENDING_READS,
   PreviewReadQueue,
 } from "@/features/workspace/file-preview/filePreviewRequests";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
+
+afterEach(() => {
+  resetTestTransports();
+});
 
 const mainRoot = createExecutionRootTarget({
   workspaceId: "workspace",
@@ -34,10 +42,13 @@ function textPreview(
 }
 
 test("read-only tabs isolate previews and view settings by execution root", async () => {
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async (request) =>
-      textPreview(request.relativePath, request.worktreePath ?? "main"),
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, request.worktreePath ?? "main"),
+    },
   });
+  const store = createWorkspaceFilePreviewStore();
   await store.getState().openFileTab({
     ...mainRoot,
     relativePath: "same.txt",
@@ -67,10 +78,13 @@ test("read-only tabs isolate previews and view settings by execution root", asyn
 });
 
 test("the global tab limit closes the least recently selected root", async () => {
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async (request) =>
-      textPreview(request.relativePath, "preview"),
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "preview"),
+    },
   });
+  const store = createWorkspaceFilePreviewStore();
   const roots = Array.from({ length: 65 }, (_, index) =>
     createExecutionRootTarget({
       workspaceId: `root-${index}`,
@@ -104,17 +118,20 @@ test("queued reads remain serial and closed or evicted tabs never receive late d
   const calls: string[] = [];
   let active = 0;
   let peak = 0;
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async (request) => {
-      calls.push(request.relativePath);
-      active += 1;
-      peak = Math.max(peak, active);
-      if (request.relativePath === "file-0.txt") await gate;
-      else await Promise.resolve();
-      active -= 1;
-      return textPreview(request.relativePath, "display");
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) => {
+        calls.push(request.relativePath);
+        active += 1;
+        peak = Math.max(peak, active);
+        if (request.relativePath === "file-0.txt") await gate;
+        else await Promise.resolve();
+        active -= 1;
+        return textPreview(request.relativePath, "display");
+      },
     },
   });
+  const store = createWorkspaceFilePreviewStore();
   const reads = Array.from({ length: 66 }, (_, index) =>
     store.getState().openFileTab({
       ...mainRoot,
@@ -144,12 +161,15 @@ test("queued reads remain serial and closed or evicted tabs never receive late d
 test("payload overflow evicts inactive content and preserves display settings on reload", async () => {
   const content = "x".repeat(8 * 1024 * 1024);
   const calls: string[] = [];
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async (request) => {
-      calls.push(request.relativePath);
-      return textPreview(request.relativePath, content);
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) => {
+        calls.push(request.relativePath);
+        return textPreview(request.relativePath, content);
+      },
     },
   });
+  const store = createWorkspaceFilePreviewStore();
   for (const relativePath of ["a.txt", "b.txt", "c.txt", "d.txt"])
     await store.getState().openFileTab({
       ...mainRoot,
@@ -188,15 +208,18 @@ test("payload overflow evicts inactive content and preserves display settings on
 
 test("read failures remain visible and can be retried without allocating empty roots", async () => {
   let failed = false;
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: (request) => {
-      if (!failed) {
-        failed = true;
-        throw new Error("/workspace/unreadable file");
-      }
-      return Promise.resolve(textPreview(request.relativePath, "recovered"));
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: (request) => {
+        if (!failed) {
+          failed = true;
+          throw new Error("/workspace/unreadable file");
+        }
+        return Promise.resolve(textPreview(request.relativePath, "recovered"));
+      },
     },
   });
+  const store = createWorkspaceFilePreviewStore();
   await store.getState().setActiveRoot(mainRoot.rootKey);
   expect(Object.keys(store.getState().byRoot)).toHaveLength(0);
   await store.getState().openFileTab({
@@ -221,16 +244,19 @@ test("explicit refresh replaces an in-flight preview and coalesces queued replac
     settleFirst = resolve;
   });
   let calls = 0;
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: (request) => {
-      calls += 1;
-      return calls === 1
-        ? firstRead
-        : Promise.resolve(
-            textPreview(request.relativePath, "latest disk contents"),
-          );
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: (request) => {
+        calls += 1;
+        return calls === 1
+          ? firstRead
+          : Promise.resolve(
+              textPreview(request.relativePath, "latest disk contents"),
+            );
+      },
     },
   });
+  const store = createWorkspaceFilePreviewStore();
   const opened = store
     .getState()
     .openFileTab({ ...mainRoot, relativePath: "refresh.txt" });
@@ -253,9 +279,13 @@ test("explicit refresh replaces an in-flight preview and coalesces queued replac
 });
 
 test("missing roots and already-closed tabs are ignored safely without throwing", async () => {
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async (request) => textPreview(request.relativePath, "ok"),
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "ok"),
+    },
   });
+  const store = createWorkspaceFilePreviewStore();
   await store.getState().openFileTab({ ...mainRoot, relativePath: "a.txt" });
   store.getState().closeFileTab(mainRoot.rootKey, "missing.txt");
   store.getState().closeFileTab("missing-root", "a.txt");
@@ -272,13 +302,18 @@ test("PreviewReadQueue caps queued entries at MAX_PENDING_READS and evicts the o
     releaseFirst = resolve;
   });
   const started: string[] = [];
+  const evicted: string[] = [];
   const queue = new PreviewReadQueue(
     async (target) => {
       started.push(target.relativePath);
       if (target.relativePath === "item-0.txt") await gate;
       return textPreview(target.relativePath, "ok");
     },
-    () => {},
+    (request, result) => {
+      if (result.kind === "evicted") {
+        evicted.push(request.relativePath);
+      }
+    },
   );
 
   // Enqueue 1 active + MAX_PENDING_READS + 1 queued requests; item-1.txt must be evicted from the queue.
@@ -298,14 +333,67 @@ test("PreviewReadQueue caps queued entries at MAX_PENDING_READS and evicts the o
   await Promise.all(promises);
   expect(started).toHaveLength(MAX_PENDING_READS + 1);
   expect(started).not.toContain("item-1.txt");
+  expect(evicted).toEqual(["item-1.txt"]);
   expect(started).toContain(`item-${total - 1}.txt`);
 });
 
-test("openFileTab propagates targetLine to new and existing tabs and switches to source view", async () => {
-  const store = createWorkspaceFilePreviewStore({
-    readPreview: async (request) =>
-      textPreview(request.relativePath, "line 1\nline 2\nline 3"),
+test("PreviewReadQueue keeps microtask-enqueued reads tracked and cancellable while draining", async () => {
+  let releaseFirst!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
   });
+  const started: string[] = [];
+  const queue = new PreviewReadQueue(
+    async (target) => {
+      started.push(target.relativePath);
+      if (target.relativePath === "r1.txt") await gate;
+      return textPreview(target.relativePath, "ok");
+    },
+    () => {},
+  );
+
+  const p1 = queue.enqueue({
+    workspaceId: "workspace",
+    worktreePath: null,
+    rootKey: mainRoot.rootKey,
+    relativePath: "r1.txt",
+    token: 1,
+  });
+  const p2 = queue.enqueue({
+    workspaceId: "workspace",
+    worktreePath: null,
+    rootKey: mainRoot.rootKey,
+    relativePath: "r2.txt",
+    token: 2,
+  });
+
+  let p3: Promise<void> | undefined;
+  const microtask = p1.then(() => {
+    p3 = queue.enqueue({
+      workspaceId: "workspace",
+      worktreePath: null,
+      rootKey: mainRoot.rootKey,
+      relativePath: "r3.txt",
+      token: 3,
+    });
+    queue.cancel(mainRoot.rootKey, "r3.txt");
+  });
+
+  releaseFirst();
+  await Promise.all([p1, p2, microtask]);
+  await p3;
+
+  expect(started).toEqual(["r1.txt", "r2.txt"]);
+});
+
+test("openFileTab propagates targetLine to new and existing tabs and switches to source view", async () => {
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "line 1\nline 2\nline 3"),
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
 
   await store.getState().openFileTab({
     ...mainRoot,

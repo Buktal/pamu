@@ -1,6 +1,6 @@
 /**
  * Public entry point for the Providers management domain: first-launch onboarding,
- * settings setup panel, static driver metadata, instance readiness, and capabilities.
+ * settings setup panel, static provider metadata, instance readiness, and capabilities.
  */
 
 export { DeleteProviderInstanceDialog } from "./dialogs/DeleteProviderInstanceDialog";

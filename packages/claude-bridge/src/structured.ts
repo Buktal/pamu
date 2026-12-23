@@ -413,7 +413,7 @@ export function handleUserMessage(
       toolUseResult: singleToolUseResult ?? null,
     });
     const summaryText = isError
-      ? text || "工具调用失败"
+      ? text || "Tool call failed"
       : text || formatPayload(singleToolUseResult) || "";
     runtime.subagents.completeAgentToolCall(turn, callId, isError, summaryText);
   }

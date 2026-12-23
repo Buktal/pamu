@@ -24,8 +24,13 @@ import {
   applyEditAndResendToComposer,
   type EditAndResendSource,
   hasUnsentComposerDraft,
+  invalidateEditAndResendValidation,
   requestEditAndResend,
 } from "@/features/threads/submission/editAndResend";
+import {
+  followupEditAttachmentScope,
+  useFollowupQueueStore,
+} from "@/features/threads/submission/followupQueueStore";
 import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { useDraftStore } from "@/state";
 
@@ -147,6 +152,8 @@ describe("Edit & resend draft safety, references, and attachments", () => {
       threadSendErrors: {},
     });
     useComposerAttachmentStore.setState({ scopes: {} });
+    useFollowupQueueStore.getState().reset();
+    invalidateEditAndResendValidation(THREAD_ID);
   });
 
   test("applies immediately when composer is empty, loads references, and re-validates via Rust", async () => {
@@ -295,8 +302,8 @@ describe("Edit & resend draft safety, references, and attachments", () => {
     }
   });
 
-  test("UserMessageRow renders edit-and-resend hover trigger for prompt or references", () => {
-    const html = renderToStaticMarkup(
+  test("UserMessageRow renders edit-and-resend hover trigger for prompt, references, or attachment-only turns", () => {
+    const refHtml = renderToStaticMarkup(
       <UserMessageRow
         text=""
         references={[SAMPLE_REFERENCE]}
@@ -306,6 +313,182 @@ describe("Edit & resend draft safety, references, and attachments", () => {
         onEditAndResend={() => {}}
       />,
     );
-    expect(html).toContain('data-testid="edit-resend-user-turn-button"');
+    expect(refHtml).toContain('data-testid="edit-resend-user-turn-button"');
+
+    const attOnlyHtml = renderToStaticMarkup(
+      <UserMessageRow
+        text=""
+        references={[]}
+        attachments={[SAMPLE_ATTACHMENT]}
+        matches={[]}
+        activeMatchIndex={-1}
+        onEditAndResend={() => {}}
+      />,
+    );
+    expect(attOnlyHtml).toContain('data-testid="edit-resend-user-turn-button"');
+    expect(attOnlyHtml).not.toContain(
+      'data-testid="copy-user-markdown-button"',
+    );
+  });
+
+  test("protects active queued follow-up edits even when empty and tears down edit scope on confirm", async () => {
+    const cancelledIds: string[] = [];
+    installTestTransports({
+      agent: {
+        cancelStagedAttachment: async (id) => {
+          cancelledIds.push(id);
+        },
+      },
+    });
+
+    const queue = useFollowupQueueStore.getState();
+    queue.enqueue(THREAD_ID, "Queued followup", [], {});
+    const itemId =
+      useFollowupQueueStore.getState().queuesByThread[THREAD_ID]?.[0]?.id;
+    expect(itemId).toBeDefined();
+    useDraftStore.getState().setThreadDraft(THREAD_ID, "Parked real draft");
+    queue.startEditing(THREAD_ID, itemId ?? "");
+    queue.updateEditingDraft(THREAD_ID, "", null);
+    const editScope = followupEditAttachmentScope(THREAD_ID);
+    useComposerAttachmentStore.setState({
+      scopes: { [editScope]: [makeStagedAttachment("edit-att-1")] },
+    });
+
+    const emptyEditor = createMockEditorHandle({ text: "" });
+    expect(hasUnsentComposerDraft(THREAD_ID, emptyEditor.handle)).toBe(true);
+    expect(
+      requestEditAndResend({
+        threadId: THREAD_ID,
+        workspaceId: WORKSPACE_ID,
+        worktreePath: null,
+        source: {
+          prompt: "Historical prompt",
+          references: [],
+          attachments: [],
+        },
+        editorHandle: emptyEditor.handle,
+        attachmentsNoticeMessage: "Re-attach manually",
+      }),
+    ).toBe("confirm_required");
+
+    await applyEditAndResendToComposer({
+      threadId: THREAD_ID,
+      workspaceId: WORKSPACE_ID,
+      worktreePath: null,
+      source: {
+        prompt: "Historical prompt",
+        references: [],
+        attachments: [],
+      },
+      editorHandle: emptyEditor.handle,
+      attachmentsNoticeMessage: "Re-attach manually",
+    });
+
+    expect(
+      useFollowupQueueStore.getState().editingByThread[THREAD_ID],
+    ).toBeUndefined();
+    expect(
+      useComposerAttachmentStore.getState().scopes[editScope] ?? [],
+    ).toHaveLength(0);
+    expect(cancelledIds).toEqual(["att-edit-att-1"]);
+    expect(emptyEditor.handle.getSnapshot().text).toBe("Historical prompt");
+    expect(useDraftStore.getState().threadDrafts[THREAD_ID]).toBe(
+      "Historical prompt",
+    );
+  });
+
+  test("ignores stale async reference validations after newer edits, text changes, or unmount", async () => {
+    const resolvers: Array<
+      (validations: WorkspaceReferenceValidation[]) => void
+    > = [];
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async () =>
+          new Promise<WorkspaceReferenceValidation[]>((resolve) => {
+            resolvers.push(resolve);
+          }),
+      },
+    });
+
+    const editor = createMockEditorHandle();
+    let active = true;
+
+    const first = applyEditAndResendToComposer({
+      threadId: THREAD_ID,
+      workspaceId: WORKSPACE_ID,
+      worktreePath: null,
+      source: {
+        prompt: "First @app.ts",
+        references: [SAMPLE_REFERENCE],
+        attachments: [],
+      },
+      editorHandle: editor.handle,
+      attachmentsNoticeMessage: "Notice",
+      isStillActive: () => active,
+    });
+    const second = applyEditAndResendToComposer({
+      threadId: THREAD_ID,
+      workspaceId: WORKSPACE_ID,
+      worktreePath: null,
+      source: {
+        prompt: "Second @app.ts",
+        references: [SAMPLE_REFERENCE],
+        attachments: [],
+      },
+      editorHandle: editor.handle,
+      attachmentsNoticeMessage: "Notice",
+      isStillActive: () => active,
+    });
+
+    // Resolve first (stale) request: must be ignored.
+    resolvers[0]?.([
+      {
+        relativePath: "src/app.ts",
+        valid: false,
+        kind: "file",
+        issue: "missing",
+      },
+    ]);
+    await first;
+    expect(editor.validationCalls).toHaveLength(0);
+
+    // Mutate composer text before second resolves: must also be ignored.
+    editor.handle.setText("User kept typing");
+    resolvers[1]?.([
+      {
+        relativePath: "src/app.ts",
+        valid: true,
+        kind: "file",
+        issue: null,
+      },
+    ]);
+    await second;
+    expect(editor.validationCalls).toHaveLength(0);
+
+    // Unmounted / inactive guard ignores resolution even when text matches.
+    const third = applyEditAndResendToComposer({
+      threadId: THREAD_ID,
+      workspaceId: WORKSPACE_ID,
+      worktreePath: null,
+      source: {
+        prompt: "Third @app.ts",
+        references: [SAMPLE_REFERENCE],
+        attachments: [],
+      },
+      editorHandle: editor.handle,
+      attachmentsNoticeMessage: "Notice",
+      isStillActive: () => active,
+    });
+    active = false;
+    resolvers[2]?.([
+      {
+        relativePath: "src/app.ts",
+        valid: true,
+        kind: "file",
+        issue: null,
+      },
+    ]);
+    await third;
+    expect(editor.validationCalls).toHaveLength(0);
   });
 });

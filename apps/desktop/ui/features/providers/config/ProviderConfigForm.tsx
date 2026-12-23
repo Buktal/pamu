@@ -61,15 +61,15 @@ export function ProviderConfigForm({
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const [newModelInput, setNewModelInput] = useState("");
-  const driver = active.instance.providerKind;
+  const providerKind = active.instance.providerKind;
 
   const dirty = isDirty ?? isInstanceDraftDirty(active.instance, draft);
-  const executableField = getProviderExecutableField(driver);
-  const validationError = validateEditInstanceDraft(driver, draft);
+  const executableField = getProviderExecutableField(providerKind);
+  const validationError = validateEditInstanceDraft(providerKind, draft);
   const urlInvalid = validationError === "provider.invalidServerUrl";
   const commandPathInvalid = validationError === "provider.acpCommandRequired";
 
-  // Opens the native file picker and populates the driver's executable or ACP command path.
+  // Opens the native file picker and populates the provider's executable or ACP command path.
   const handleBrowseBinary = async () => {
     const picked = await onBrowseExecutable();
     if (!picked) return;
@@ -174,9 +174,9 @@ export function ProviderConfigForm({
         )}
       </FormField>
 
-      {/* Driver-specific configuration fields */}
+      {/* Provider-specific configuration fields */}
       <ProviderConfigFields
-        providerKind={driver}
+        providerKind={providerKind}
         draft={draft}
         hostActionsAvailable={hostActionsAvailable}
         saving={saving}
@@ -188,7 +188,7 @@ export function ProviderConfigForm({
       {/* First-class API Key, Base URL, and endpoint presets synced to encrypted environment rows */}
       <ProviderApiCredentialsPanel
         key={active.instance.id}
-        providerKind={driver}
+        providerKind={providerKind}
         rows={draft.environment}
         disabled={saving}
         onChange={(nextEnv) =>

@@ -172,9 +172,8 @@ export async function submitPushAndRefreshPullRequest(): Promise<boolean> {
   return ok;
 }
 
-// Executes Commit & Push and refreshes branch PR status when the remote push completes directly.
-export async function submitCommitAndPushAndRefreshPullRequest(): Promise<boolean> {
-  const ok = await gitWorkflowStore.getState().submitCommitAndPush();
+// Refreshes branch PR status after a commit-and-push action settles cleanly without partial failure.
+function refreshPullRequestIfPushSettled(ok: boolean): void {
   const state = gitWorkflowStore.getState();
   if (
     ok &&
@@ -186,23 +185,19 @@ export async function submitCommitAndPushAndRefreshPullRequest(): Promise<boolea
       .getState()
       .refreshBranchStatus({ forceRefresh: true });
   }
+}
+
+// Executes Commit & Push and refreshes branch PR status when the remote push completes directly.
+export async function submitCommitAndPushAndRefreshPullRequest(): Promise<boolean> {
+  const ok = await gitWorkflowStore.getState().submitCommitAndPush();
+  refreshPullRequestIfPushSettled(ok);
   return ok;
 }
 
 // Retries a partial-success Commit & Push and refreshes branch PR status upon completion.
 export async function retryCommitPushAndRefreshPullRequest(): Promise<boolean> {
   const ok = await gitWorkflowStore.getState().retryCommitPush();
-  const state = gitWorkflowStore.getState();
-  if (
-    ok &&
-    !state.pushDialogOpen &&
-    state.commitPushPartial === null &&
-    state.pushFailure === null
-  ) {
-    void pullRequestStore
-      .getState()
-      .refreshBranchStatus({ forceRefresh: true });
-  }
+  refreshPullRequestIfPushSettled(ok);
   return ok;
 }
 

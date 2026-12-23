@@ -104,7 +104,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       retry: "Retry",
       emptyTitle: "No managed worktrees yet",
       emptyDescription:
-        "Enable the Worktree toggle when starting a new task to create an isolated managed worktree for this workspace.",
+        "Enable the Worktree toggle when starting a new thread to create an isolated managed worktree for this workspace.",
       badgeCreating: "Creating",
       badgeCrashLeftover: "Interrupted creation",
       badgeOrphan: "Orphan (no threads)",

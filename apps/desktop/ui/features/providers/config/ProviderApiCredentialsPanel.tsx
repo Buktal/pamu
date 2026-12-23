@@ -20,8 +20,8 @@ import { Input } from "@/components/ui/input";
 import type { EnvVarDraftRow } from "./providerFieldSchema";
 import {
   applyProviderPresetToEnv,
-  DRIVER_API_CREDENTIAL_BINDINGS,
   inferProviderPresetFromEnv,
+  PROVIDER_API_CREDENTIAL_BINDINGS,
   type ProviderApiEndpointPreset,
   readPlainEnvVar,
   readSecretEnvVarDraft,
@@ -44,7 +44,7 @@ export function ProviderApiCredentialsPanel({
   onChange,
 }: ProviderApiCredentialsPanelProps) {
   const { t } = useTranslation();
-  const binding = DRIVER_API_CREDENTIAL_BINDINGS[providerKind];
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
   if (!binding) return null;

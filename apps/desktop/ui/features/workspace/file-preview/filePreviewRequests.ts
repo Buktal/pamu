@@ -34,6 +34,7 @@ export class PreviewReadQueue {
   private readonly semaphore = new Semaphore(1);
   private readonly pendingByToken = new Map<number, PendingRead>();
   private active: PendingRead | null = null;
+  private draining = false;
   private queued: PendingRead[] = [];
 
   constructor(
@@ -44,7 +45,8 @@ export class PreviewReadQueue {
       request: PreviewReadRequest,
       result:
         | { kind: "ready"; preview: WorkspaceFilePreview }
-        | { kind: "error"; error: unknown },
+        | { kind: "error"; error: unknown }
+        | { kind: "evicted" },
     ) => void,
   ) {}
 
@@ -65,22 +67,25 @@ export class PreviewReadQueue {
       cancelled: false,
     };
 
-    if (this.active === null) {
+    if (!this.draining && this.active === null) {
       this.active = entry;
-    } else {
-      while (this.queued.length >= MAX_PENDING_READS) {
-        const evicted = this.queued.shift();
-        if (evicted) {
-          evicted.cancelled = true;
-          this.pendingByToken.delete(evicted.request.token);
-          evicted.resolve();
-        }
-      }
-      this.queued.push(entry);
+      this.draining = true;
+      this.pendingByToken.set(request.token, entry);
+      void this.drain(entry);
+      return promise;
     }
 
+    while (this.queued.length >= MAX_PENDING_READS) {
+      const evicted = this.queued.shift();
+      if (evicted) {
+        evicted.cancelled = true;
+        this.pendingByToken.delete(evicted.request.token);
+        this.accept(evicted.request, { kind: "evicted" });
+        evicted.resolve();
+      }
+    }
+    this.queued.push(entry);
     this.pendingByToken.set(request.token, entry);
-    void this.runEntry(entry);
     return promise;
   }
 
@@ -101,28 +106,43 @@ export class PreviewReadQueue {
     });
   }
 
-  // Acquires the single transport permit, delivers the read result, and releases cleanly.
-  private async runEntry(entry: PendingRead): Promise<void> {
+  // Drains queued entries serially under a single semaphore permit so no microtask enqueue can slip untracked.
+  private async drain(initial: PendingRead): Promise<void> {
     await this.semaphore.acquire();
     try {
-      if (entry.cancelled) return;
-      entry.started = true;
-      this.active = entry;
-      this.queued = this.queued.filter((item) => item !== entry);
-      let result: Parameters<PreviewReadQueue["accept"]>[1];
-      try {
-        result = { kind: "ready", preview: await this.read(entry.request) };
-      } catch (error) {
-        result = { kind: "error", error };
+      let current: PendingRead | undefined = initial;
+      while (current) {
+        try {
+          if (!current.cancelled) {
+            current.started = true;
+            this.active = current;
+            let result: Parameters<PreviewReadQueue["accept"]>[1];
+            try {
+              result = {
+                kind: "ready",
+                preview: await this.read(current.request),
+              };
+            } catch (error) {
+              result = { kind: "error", error };
+            }
+            this.accept(current.request, result);
+          }
+        } finally {
+          this.pendingByToken.delete(current.request.token);
+          current.resolve();
+        }
+        current = this.queued.shift();
       }
-      this.accept(entry.request, result);
     } finally {
-      if (this.active === entry) {
-        this.active = null;
-      }
-      this.pendingByToken.delete(entry.request.token);
-      entry.resolve();
+      this.active = null;
+      this.draining = false;
       this.semaphore.release();
+      const next = this.queued.shift();
+      if (next) {
+        this.active = next;
+        this.draining = true;
+        void this.drain(next);
+      }
     }
   }
 }

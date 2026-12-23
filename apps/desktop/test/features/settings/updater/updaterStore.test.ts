@@ -14,6 +14,7 @@ import {
   formatDownloadBytes,
   formatDownloadProgressSummary,
   resolveExternalDownloadUrl,
+  resolveUpdaterBannerMessage,
   shouldShowTitleBarUpdatePill,
 } from "@/features/settings/updater/updaterFormat";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
@@ -388,5 +389,60 @@ describe("updaterFormat helpers", () => {
     // Once transitioned to error, user can dismiss the dialog cleanly.
     useUpdaterStore.getState().setDialogOpen(false);
     expect(useUpdaterStore.getState().dialogOpen).toBe(false);
+  });
+
+  test("clears stale messageCode and errorId across check, download, and install catch blocks", async () => {
+    installTestTransports({
+      shell: {
+        checkForUpdates: async () => {
+          throw new Error("fresh check failure");
+        },
+        downloadUpdate: async () => {
+          throw {
+            code: "io_error",
+            message: "disk read failed",
+            errorId: "new-download-err",
+          };
+        },
+        installUpdateAndRestart: async () => {
+          throw new Error("fresh install failure");
+        },
+      },
+    });
+
+    const stale = makeUpdateState({
+      status: "error",
+      availableVersion: "0.2.0",
+      messageCode: "data_action_in_progress",
+      message: "stale message",
+      errorId: "stale-err-id",
+    });
+
+    useUpdaterStore.setState({ state: stale });
+    const afterCheck = await useUpdaterStore.getState().checkForUpdates();
+    expect(afterCheck.messageCode).toBeNull();
+    expect(afterCheck.errorId).toBeNull();
+    expect(afterCheck.message).toBe("fresh check failure");
+    expect(resolveUpdaterBannerMessage(afterCheck, (k) => k)).toBe(
+      "fresh check failure",
+    );
+
+    useUpdaterStore.setState({ state: stale });
+    const afterDownload = await useUpdaterStore.getState().downloadUpdate();
+    expect(afterDownload.messageCode).toBeNull();
+    expect(afterDownload.errorId).toBe("new-download-err");
+    expect(afterDownload.errorContext).toBe("download");
+
+    useUpdaterStore.setState({ state: stale });
+    const afterInstall = await useUpdaterStore
+      .getState()
+      .installUpdateAndRestart(true);
+    expect(afterInstall.kind).toBe("failed");
+    if (afterInstall.kind === "failed") {
+      expect(afterInstall.state.messageCode).toBeNull();
+      expect(afterInstall.state.errorId).toBeNull();
+      expect(afterInstall.state.message).toBe("fresh install failure");
+      expect(afterInstall.state.errorContext).toBe("install");
+    }
   });
 });

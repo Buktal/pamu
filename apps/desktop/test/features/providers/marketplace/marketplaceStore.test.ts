@@ -214,7 +214,7 @@ function makeSampleCatalog(
 }
 
 afterEach(async () => {
-  useNavigationStore.getState().reset();
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
   await i18n.changeLanguage("zh-CN");
 });
 
@@ -257,7 +257,7 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
       ),
     ).toEqual(["providers"]);
     expect(
-      filterSettingsNavItems("模型与 Provider", (key) => i18n.t(key)).map(
+      filterSettingsNavItems("智能体市场", (key) => i18n.t(key)).map(
         (item) => item.id,
       ),
     ).toEqual(["providers"]);

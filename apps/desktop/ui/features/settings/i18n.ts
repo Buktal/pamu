@@ -14,7 +14,7 @@ export const settingsLocale = defineLocaleBundle({
       groupData: "数据与存储",
       groupDiagnostics: "诊断与信息",
       navGeneral: "常规",
-      navProviders: "模型与 Provider",
+      navProviders: "智能体市场",
       navAppearance: "外观",
       navShortcuts: "键盘快捷键",
       navUsage: "使用统计",

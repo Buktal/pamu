@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { CommandFailureEnvelope, Workspace } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
+import { Mutex } from "es-toolkit";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createToastCapture } from "#test/support/toastCapture";
 import {
@@ -15,13 +16,23 @@ import {
 } from "#test/support/transportHarness";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  type PersistedWorkspaceDefaultsTuple,
+  persistWorkspacePresetSerialized,
+  pruneScopedWorkspaceOverrides,
+  pruneWorkspaceInstanceOverride,
+  reconcilePersistedWorkspaceDefaults,
+} from "@/features/shell/home/useHomeExecutionPresets";
 import { WorkspaceDefaultsDialogBody } from "@/features/shell/sidebar/WorkspaceDefaultsDialog";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import {
   createClearedWorkspaceDefaultsDraft,
   createWorkspaceDefaultsDraft,
+  resolveEffectiveDefaultsModelInstance,
+  resolveWorkspaceQuickThreadOptions,
   saveWorkspaceDefaults,
 } from "@/features/shell/sidebar/workspaceDefaultsModel";
+import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
 import { WORKSPACES_QUERY_KEY } from "@/state";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -208,5 +219,200 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
     );
     expect(dialogHtml).toContain('data-testid="workspace-defaults-reset-all"');
     expect(dialogHtml).toContain('data-testid="workspace-defaults-save"');
+  });
+
+  test("renders unset PermissionModeSelector cleanly and resolves quick-new-thread presets safely", () => {
+    const unsetHtml = renderToStaticMarkup(
+      <TooltipProvider>
+        <PermissionModeSelector
+          value={null}
+          placeholderLabel="Follow global default"
+          shortcutEnabled={false}
+          onChange={() => {}}
+        />
+      </TooltipProvider>,
+    );
+    expect(unsetHtml).toContain('data-permission-mode=""');
+    expect(unsetHtml).toContain("Follow global default");
+
+    const enabledIds = new Set(["codex-main", "claude-alt"]);
+    const ws = makeWorkspace({
+      defaultInstanceId: "claude-alt",
+      defaultModelId: "claude-sonnet-4",
+      defaultPermissionMode: "ask",
+    });
+    expect(
+      resolveWorkspaceQuickThreadOptions({
+        workspace: ws,
+        fallbackInstanceId: "codex-main",
+        enabledInstanceIds: enabledIds,
+      }),
+    ).toEqual({
+      instanceId: "claude-alt",
+      modelId: "claude-sonnet-4",
+      permissionMode: "ask",
+    });
+
+    // Disabled/missing preferred instance must fall back without leaking cross-provider modelId.
+    const disabledWs = makeWorkspace({
+      defaultInstanceId: "removed-provider",
+      defaultModelId: "removed-model",
+      defaultPermissionMode: "full_access",
+    });
+    expect(
+      resolveWorkspaceQuickThreadOptions({
+        workspace: disabledWs,
+        fallbackInstanceId: "codex-main",
+        enabledInstanceIds: enabledIds,
+      }),
+    ).toEqual({
+      instanceId: "codex-main",
+      permissionMode: "full_access",
+    });
+
+    // Home override pruning removes only the updated workspace's stale entries.
+    expect(
+      pruneWorkspaceInstanceOverride(
+        { "ws-1": "codex", "ws-2": "claude" },
+        "ws-1",
+      ),
+    ).toEqual({ "ws-2": "claude" });
+    expect(
+      pruneScopedWorkspaceOverrides(
+        { "ws-1:codex": "gpt-5", "ws-2:codex": "gpt-5.4" },
+        "ws-1",
+      ),
+    ).toEqual({ "ws-2:codex": "gpt-5.4" });
+
+    // Following global default picks the global active instance ahead of `enabledInstances[0]`.
+    const codexFirst = { instance: { id: "codex-first", enabled: true } };
+    const claudeActive = { instance: { id: "claude-active", enabled: true } };
+    expect(
+      resolveEffectiveDefaultsModelInstance({
+        instances: [codexFirst, claudeActive],
+        defaultInstanceId: null,
+        globalActiveInstance: claudeActive,
+      }),
+    ).toBe(claudeActive);
+    expect(
+      resolveEffectiveDefaultsModelInstance({
+        instances: [codexFirst, claudeActive],
+        defaultInstanceId: "codex-first",
+        globalActiveInstance: claudeActive,
+      }),
+    ).toBe(codexFirst);
+  });
+
+  test("reconciles cross-workspace persisted defaults across workspace switches with bounded eviction", () => {
+    const cache = new Map<string, PersistedWorkspaceDefaultsTuple>();
+    expect(
+      reconcilePersistedWorkspaceDefaults(cache, {
+        workspaceId: "ws-a",
+        defaultInstanceId: "codex",
+        defaultModelId: "gpt-5",
+        defaultPermissionMode: "ask",
+      }),
+    ).toEqual({
+      instanceChanged: false,
+      modelChanged: false,
+      permissionChanged: false,
+    });
+
+    // Switching to Workspace B does not drop Workspace A's baseline.
+    expect(
+      reconcilePersistedWorkspaceDefaults(cache, {
+        workspaceId: "ws-b",
+        defaultInstanceId: "claude",
+        defaultModelId: null,
+        defaultPermissionMode: null,
+      }),
+    ).toEqual({
+      instanceChanged: false,
+      modelChanged: false,
+      permissionChanged: false,
+    });
+
+    // Returning to Workspace A after external edits detects changed defaults so stale overrides prune.
+    expect(
+      reconcilePersistedWorkspaceDefaults(cache, {
+        workspaceId: "ws-a",
+        defaultInstanceId: "codex",
+        defaultModelId: null,
+        defaultPermissionMode: "read_only",
+      }),
+    ).toEqual({
+      instanceChanged: false,
+      modelChanged: true,
+      permissionChanged: true,
+    });
+
+    // Filling past the 128-workspace bound evicts the oldest tracked workspace cleanly.
+    for (let index = 0; index < 128; index += 1) {
+      reconcilePersistedWorkspaceDefaults(cache, {
+        workspaceId: `ws-${index}`,
+        defaultInstanceId: null,
+        defaultModelId: null,
+        defaultPermissionMode: null,
+      });
+    }
+    expect(cache.size).toBe(128);
+    expect(cache.has("ws-b")).toBe(false);
+    expect(cache.has("ws-127")).toBe(true);
+  });
+
+  test("serializes preset persistence, rolls back on failure, and surfaces errorId toast", async () => {
+    const toastCapture = createToastCapture();
+    let rolledBack = false;
+    let activeCalls = 0;
+    let peakCalls = 0;
+    const failure: CommandFailureEnvelope = {
+      code: "database_error",
+      errorId: "err-preset-rb-1",
+      message: "write failed",
+    };
+
+    installTestTransports({
+      agent: {
+        updateWorkspaceDefaults: async () => {
+          activeCalls += 1;
+          peakCalls = Math.max(peakCalls, activeCalls);
+          await Bun.sleep(10);
+          activeCalls -= 1;
+          throw failure;
+        },
+      },
+    });
+
+    try {
+      const mutex = new Mutex();
+      const [first, second] = await Promise.all([
+        persistWorkspacePresetSerialized({
+          mutex,
+          workspaceId: "ws-a",
+          defaultInstanceId: "codex",
+          defaultModelId: "gpt-5",
+          defaultPermissionMode: "auto_edit",
+          onSuccess: () => {},
+          onFailureRollback: () => {
+            rolledBack = true;
+          },
+        }),
+        persistWorkspacePresetSerialized({
+          mutex,
+          workspaceId: "ws-a",
+          defaultInstanceId: "codex",
+          defaultModelId: "gpt-5.4",
+          defaultPermissionMode: "read_only",
+          onSuccess: () => {},
+        }),
+      ]);
+      expect(first).toBe(false);
+      expect(second).toBe(false);
+      expect(peakCalls).toBe(1);
+      expect(rolledBack).toBe(true);
+      expect(toastCapture.latestError()).toContain("err-preset-rb-1");
+    } finally {
+      toastCapture.dispose();
+    }
   });
 });

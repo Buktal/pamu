@@ -10,8 +10,8 @@ import { useDialogStore, useNavigationStore } from "@/state";
 
 afterEach(() => {
   resetTestTransports();
-  useNavigationStore.getState().reset();
-  useDialogStore.getState().reset();
+  useNavigationStore.setState(useNavigationStore.getInitialState(), true);
+  useDialogStore.setState(useDialogStore.getInitialState(), true);
 });
 
 describe("SessionStage on useNavigationStore", () => {

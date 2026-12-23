@@ -87,7 +87,7 @@ function computeInstanceProbeFingerprint(
   }
 }
 
-// Derives one UI-ready provider instance snapshot from its config, probe result, and driver baseline.
+// Derives one UI-ready provider instance snapshot from its config, probe result, and provider baseline.
 export function buildProviderInstanceState(params: {
   instance: ProviderInstanceConfig;
   query:
@@ -97,10 +97,10 @@ export function buildProviderInstanceState(params: {
         isFetching?: boolean;
       }
     | undefined;
-  driverBaselines: Record<string, ProviderCapabilities>;
+  providerBaselines: Record<string, ProviderCapabilities>;
   defaultProviderInstanceId: string | null;
 }): ProviderInstanceState {
-  const { instance, query, driverBaselines, defaultProviderInstanceId } =
+  const { instance, query, providerBaselines, defaultProviderInstanceId } =
     params;
   const configuredPath = getInstanceExecutablePath(instance);
   const probeError = query?.error
@@ -124,7 +124,7 @@ export function buildProviderInstanceState(params: {
   const resolvedCaps = resolveEffectiveCapabilities({
     providerKind: instance.providerKind,
     negotiated: readiness.negotiatedCapabilities,
-    providerBaseline: driverBaselines[instance.providerKind] ?? null,
+    providerBaseline: providerBaselines[instance.providerKind] ?? null,
   });
   return {
     instance,
@@ -158,12 +158,12 @@ export async function browseProviderDirectory(): Promise<string | null> {
   }
 }
 
-// Opens documentation for a provider driver and surfaces a toast on host failure.
+// Opens documentation for a provider and surfaces a toast on host failure.
 export async function openProviderDocsWithToast(
-  driverId: string,
+  providerId: string,
 ): Promise<void> {
   try {
-    await openProviderDocs(driverId);
+    await openProviderDocs(providerId);
   } catch (error) {
     appToast.errorFromUnknown(error, "errors.openDocsFailed");
   }
@@ -186,7 +186,7 @@ function useProviderProbeSync(
     queryClient,
   );
 
-  const driverBaselines = useMemo(() => {
+  const providerBaselines = useMemo(() => {
     const map: Record<string, ProviderCapabilities> = {};
     for (const desc of descriptionsQuery.data ?? []) {
       map[desc.id] = desc.capabilities;
@@ -231,7 +231,7 @@ function useProviderProbeSync(
     );
   }, [orderedConfigs, probeQueries]);
 
-  return { driverBaselines, probeQueries, recheckInstance, recheckAll };
+  return { providerBaselines, probeQueries, recheckInstance, recheckAll };
 }
 
 // Derives grouped views, readiness lookup, active selection, and aggregate flags from instance states.
@@ -303,7 +303,7 @@ export function useProviderInstances() {
     () => [...groupedConfigs.builtin, ...groupedConfigs.acp],
     [groupedConfigs],
   );
-  const { driverBaselines, probeQueries, recheckInstance, recheckAll } =
+  const { providerBaselines, probeQueries, recheckInstance, recheckAll } =
     useProviderProbeSync(orderedConfigs, hydrated, queryClient);
 
   const instances: ProviderInstanceState[] = useMemo(
@@ -312,11 +312,16 @@ export function useProviderInstances() {
         buildProviderInstanceState({
           instance,
           query: probeQueries[index],
-          driverBaselines,
+          providerBaselines,
           defaultProviderInstanceId,
         }),
       ),
-    [defaultProviderInstanceId, driverBaselines, orderedConfigs, probeQueries],
+    [
+      defaultProviderInstanceId,
+      providerBaselines,
+      orderedConfigs,
+      probeQueries,
+    ],
   );
 
   const collectionView = useMemo(

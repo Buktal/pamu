@@ -226,4 +226,47 @@ describe("fuzzyFilter (@leeoniya/ufuzzy)", () => {
     expect(pathMatches.map((m) => m.item.id)).toEqual(["ws-deep"]);
     expect(pathMatches[0]?.ranges?.length).toBeGreaterThan(0);
   });
+
+  test("avoids exponential backtracking, handles leading hyphens, multiline text, and emoji safely", () => {
+    const adversarialQuery = `${"a".repeat(40)}z`;
+    const adversarialHaystack = [
+      `${"a".repeat(80)}x`,
+      `${"a".repeat(80)} z`,
+      `${"a".repeat(80)}z`,
+    ];
+    const started = performance.now();
+    const advResult = fuzzyFilter(
+      adversarialHaystack,
+      adversarialQuery,
+      (value) => value,
+    );
+    const elapsedMs = performance.now() - started;
+    expect(elapsedMs).toBeLessThan(50);
+    expect(advResult).toEqual([`${"a".repeat(80)}z`]);
+
+    // Leading `-` / `--` must never trigger negation exclusion.
+    expect(
+      fuzzyFilter(["gpt-4o", "claude-sonnet", "gpt 4o"], "-4o", (s) => s),
+    ).toEqual(["gpt-4o", "gpt 4o"]);
+    expect(
+      fuzzyFilter(["cli --verbose", "cli --quiet"], "--verbose", (s) => s),
+    ).toEqual(["cli --verbose"]);
+
+    // Multiline text matches across line breaks with exact highlight ranges.
+    const multiline = fuzzyFilterWithHighlights(
+      ["alpha\nbeta gamma", "other line"],
+      "alpha beta",
+      (s) => s,
+    );
+    expect(multiline.map((m) => m.item)).toEqual(["alpha\nbeta gamma"]);
+
+    // Surrogate-pair emoji queries match safely without throwing.
+    const emojiItems = ["🚀 deploy pipeline", "docs update"];
+    expect(fuzzyFilter(emojiItems, "🚀", (s) => s)).toEqual([
+      "🚀 deploy pipeline",
+    ]);
+    expect(fuzzyFilter(emojiItems, "🚀 deploy", (s) => s)).toEqual([
+      "🚀 deploy pipeline",
+    ]);
+  });
 });

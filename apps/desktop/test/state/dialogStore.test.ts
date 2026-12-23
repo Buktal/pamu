@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { isBlockingModalOpen, useDialogStore } from "@/state";
 
 afterEach(() => {
-  useDialogStore.getState().reset();
+  useDialogStore.setState(useDialogStore.getInitialState(), true);
 });
 
 describe("useDialogStore and isBlockingModalOpen", () => {

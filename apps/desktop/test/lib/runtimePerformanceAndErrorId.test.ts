@@ -18,6 +18,8 @@ import {
   resolveMaterialIconSvgFile,
   selectCurrentMaterialIconUrl,
 } from "@/components/file-icon/materialFileIcons";
+import { WorkspaceFileIcon } from "@/components/file-icon/WorkspaceFileIcon";
+import { MarkdownContent } from "@/components/markdown/MarkdownContent";
 import { normalizeMarkdownMath } from "@/components/markdown/markdownMath";
 import {
   browseProviderDirectory,
@@ -197,10 +199,20 @@ describe("shared theme MutationObserver singleton", () => {
         );
       }
 
-      // Rendering a `useResolvedThemeMode` consumer reads the live root mode without allocating a second observer.
+      // Rendering `useResolvedThemeMode`, `WorkspaceFileIcon`, and `MarkdownContent` reuses the single observer.
       expect(renderToStaticMarkup(createElement(ThemeProbe))).toBe(
         "<span>light</span>",
       );
+      expect(
+        renderToStaticMarkup(
+          createElement(WorkspaceFileIcon, { name: "app.ts", kind: "file" }),
+        ),
+      ).toContain("svg");
+      expect(
+        renderToStaticMarkup(
+          createElement(MarkdownContent, { content: "Hello **world**" }),
+        ),
+      ).toContain("world");
 
       expect(dom.getConstructCount()).toBe(1);
       expect(dom.getDisconnectCount()).toBe(0);
@@ -383,7 +395,7 @@ describe("CommandFailure errorId propagation and stream sync i18n", () => {
     const instanceState = buildProviderInstanceState({
       instance: claudeInstance,
       query: { error: probeFailure, isFetching: false },
-      driverBaselines: {},
+      providerBaselines: {},
       defaultProviderInstanceId: claudeInstance.id,
     });
     expect(instanceState.readiness.errorReason).toContain("PAMU-PROBE-72");
