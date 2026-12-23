@@ -637,6 +637,14 @@ fn install_failure_dialog_renders_bilingual_title_and_body() {
     assert_eq!(zh_title, "Pamu 更新安装失败");
     assert!(zh_body.contains("安装包校验失败"));
     assert!(zh_body.contains("错误编号：err-zh-1"));
+
+    let (_, zh_fallback_with_id) = format_install_failure_dialog(false, None, Some("err-zh-2"));
+    assert!(zh_fallback_with_id.contains("安装更新失败"));
+    assert!(zh_fallback_with_id.contains("错误编号：err-zh-2"));
+
+    let (_, zh_fallback_no_id) = format_install_failure_dialog(false, None, None);
+    assert!(zh_fallback_no_id.contains("安装更新失败"));
+    assert!(!zh_fallback_no_id.contains("错误编号："));
 }
 
 // Verifies `ExitCoordinator::try_begin_data_action()` enforces mutual exclusion between

@@ -3,7 +3,6 @@
 //! Never mutates the user's real Git index, `HEAD`, branches, or reflog.
 
 use std::{
-    cell::RefCell,
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -30,6 +29,7 @@ pub struct CaptureSnapshotRequest {
     pub cwd: PathBuf,
     pub checkpoint_ref: String,
     pub timeout: Duration,
+    pub cancel: Option<CancellationToken>,
 }
 
 /// Published hidden-ref snapshot metadata produced by `capture_checkpoint_snapshot`.
@@ -50,58 +50,99 @@ pub enum CaptureOutcome {
     NonGit,
 }
 
-thread_local! {
-    static CAPTURE_CANCEL: RefCell<Option<CancellationToken>> = const { RefCell::new(None) };
+/// Shared execution context threading `GitCli`, working directory, and optional cancellation explicitly.
+#[derive(Clone, Copy)]
+struct CaptureCtx<'a> {
+    cli: &'a GitCli,
+    cwd: &'a Path,
+    cancel: Option<&'a CancellationToken>,
 }
 
-/// RAII guard restoring the thread-local checkpoint cancellation token on scope exit.
-struct CaptureCancelScopeGuard {
-    previous: Option<CancellationToken>,
+/// Parameter bundle for timed checkpoint Git subprocess invocations.
+#[derive(Clone, Copy)]
+pub(super) struct TimedGitSpec<'a> {
+    pub cwd: &'a Path,
+    pub stdin: Option<&'a [u8]>,
+    pub extra_env: &'a [(&'a str, &'a str)],
+    pub timeout: Duration,
+    pub max_stdout_bytes: usize,
+    pub cancel: Option<&'a CancellationToken>,
 }
 
-impl Drop for CaptureCancelScopeGuard {
-    fn drop(&mut self) {
-        CAPTURE_CANCEL.with(|slot| {
-            *slot.borrow_mut() = self.previous.take();
-        });
+impl CaptureCtx<'_> {
+    /// Runs one timed Git command under this capture context's explicit cancellation token.
+    fn run_timed(
+        self,
+        args: &[&str],
+        extra_env: &[(&str, &str)],
+        timeout: Duration,
+        max_stdout_bytes: usize,
+    ) -> Result<GitOutput, RuntimeError> {
+        run_git_timed(
+            self.cli,
+            args,
+            TimedGitSpec {
+                cwd: self.cwd,
+                stdin: None,
+                extra_env,
+                timeout,
+                max_stdout_bytes,
+                cancel: self.cancel,
+            },
+        )
+    }
+
+    /// Runs one timed Git command with owned `String` args under this capture context's cancellation token.
+    fn run_owned_timed(
+        self,
+        args: &[String],
+        extra_env: &[(&str, &str)],
+        timeout: Duration,
+        max_stdout_bytes: usize,
+    ) -> Result<GitOutput, RuntimeError> {
+        run_git_owned_timed(
+            self.cli,
+            args,
+            TimedGitSpec {
+                cwd: self.cwd,
+                stdin: None,
+                extra_env,
+                timeout,
+                max_stdout_bytes,
+                cancel: self.cancel,
+            },
+        )
     }
 }
 
-/// Runs `f` on the current blocking thread with `cancel` propagated into every `run_git_timed` call.
-pub(super) fn with_capture_cancel<T>(cancel: CancellationToken, f: impl FnOnce() -> T) -> T {
-    let previous = CAPTURE_CANCEL.with(|slot| slot.borrow_mut().replace(cancel));
-    let _guard = CaptureCancelScopeGuard { previous };
-    f()
+/// Returns a cancelled checkpoint error when `cancel` has been triggered.
+fn cancelled_err() -> RuntimeError {
+    RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+        "checkpoint git subprocess cancelled".into(),
+    ))
 }
 
 /// Executes one timed Git command via the shared `GitCli` process-tree runner, mapping timeouts to
-/// `CheckpointError::Timeout` and honoring any thread-local `with_capture_cancel` token.
+/// `CheckpointError::Timeout` and honoring an explicit optional `CancellationToken`.
 pub(super) fn run_git_timed(
     cli: &GitCli,
-    cwd: &Path,
     args: &[&str],
-    stdin: Option<&[u8]>,
-    extra_env: &[(&str, &str)],
-    timeout: Duration,
-    max_stdout_bytes: usize,
+    spec: TimedGitSpec<'_>,
 ) -> Result<GitOutput, RuntimeError> {
-    let cancel = CAPTURE_CANCEL.with(|slot| slot.borrow().clone());
     let out = cli.run_with_options_cancellable(
         GitRunOptions {
-            cwd,
+            cwd: spec.cwd,
             args,
-            stdin,
-            extra_env,
-            timeout: Some(timeout),
-            max_stdout_bytes,
+            stdin: spec.stdin,
+            extra_env: spec.extra_env,
+            timeout: Some(spec.timeout),
+            max_stdout_bytes: spec.max_stdout_bytes,
             truncate_prefix_bytes: None,
         },
-        cancel.as_ref(),
+        spec.cancel,
     )?;
     if out.cancelled {
-        return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
-            "checkpoint git subprocess cancelled".into(),
-        )));
+        return Err(cancelled_err());
     }
     if out.timed_out {
         return Err(RuntimeError::Checkpoint(CheckpointError::Timeout(
@@ -114,15 +155,11 @@ pub(super) fn run_git_timed(
 /// Executes one timed Git command with owned `String` arguments via the shared `GitCli`.
 pub(super) fn run_git_owned_timed(
     cli: &GitCli,
-    cwd: &Path,
     args: &[String],
-    stdin: Option<&[u8]>,
-    extra_env: &[(&str, &str)],
-    timeout: Duration,
-    max_stdout_bytes: usize,
+    spec: TimedGitSpec<'_>,
 ) -> Result<GitOutput, RuntimeError> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    run_git_timed(cli, cwd, &refs, stdin, extra_env, timeout, max_stdout_bytes)
+    run_git_timed(cli, &refs, spec)
 }
 
 /// Returns Git config flags ensuring scratch index isolation without mutating user index state.
@@ -171,8 +208,15 @@ pub(crate) fn capture_checkpoint_snapshot(
     cli: &GitCli,
     request: &CaptureSnapshotRequest,
 ) -> Result<CaptureOutcome, RuntimeError> {
-    let repo = match cli.resolve_repository(&request.cwd) {
+    let cancel = request.cancel.as_ref();
+    if cancel.is_some_and(CancellationToken::is_cancelled) {
+        return Err(cancelled_err());
+    }
+    let repo = match cli.resolve_repository_cancellable(&request.cwd, cancel) {
         Ok(repo) => repo,
+        Err(_) if cancel.is_some_and(CancellationToken::is_cancelled) => {
+            return Err(cancelled_err());
+        }
         Err(GitUnavailableReason::NotRepository) => return Ok(CaptureOutcome::NonGit),
         Err(GitUnavailableReason::GitUnavailable) => {
             return Err(RuntimeError::Git(GitError::Unavailable));
@@ -184,8 +228,13 @@ pub(crate) fn capture_checkpoint_snapshot(
         }
     };
 
+    let ctx = CaptureCtx {
+        cli,
+        cwd: &request.cwd,
+        cancel,
+    };
     let deadline = Instant::now() + request.timeout;
-    let head_oid = resolve_head_commit(cli, &request.cwd, remaining_budget(deadline)?)?;
+    let head_oid = resolve_head_commit(ctx, remaining_budget(deadline)?)?;
 
     let _temp_dir: TempDir = tempfile::Builder::new()
         .prefix("pamu-cp-idx-")
@@ -204,8 +253,7 @@ pub(crate) fn capture_checkpoint_snapshot(
     ];
 
     let sparse_checkout = is_sparse_checkout(
-        cli,
-        &request.cwd,
+        ctx,
         &repo.git_dir,
         &repo.git_common_dir,
         remaining_budget(deadline)?,
@@ -217,8 +265,7 @@ pub(crate) fn capture_checkpoint_snapshot(
     let preheated = preheat_temp_index(&user_index, &temp_index);
     if !preheated {
         seed_index_from_head(
-            cli,
-            &request.cwd,
+            ctx,
             head_oid.as_deref(),
             &temp_index,
             &commit_env,
@@ -227,8 +274,7 @@ pub(crate) fn capture_checkpoint_snapshot(
     }
 
     stage_worktree_with_recovery(
-        cli,
-        &request.cwd,
+        ctx,
         head_oid.as_deref(),
         &temp_index,
         &commit_env,
@@ -237,10 +283,9 @@ pub(crate) fn capture_checkpoint_snapshot(
         deadline,
     )?;
 
-    let tree_oid = write_tree(cli, &request.cwd, &commit_env, remaining_budget(deadline)?)?;
+    let tree_oid = write_tree(ctx, &commit_env, remaining_budget(deadline)?)?;
     let commit_oid = commit_tree(
-        cli,
-        &request.cwd,
+        ctx,
         &tree_oid,
         head_oid.as_deref(),
         &request.checkpoint_ref,
@@ -248,8 +293,7 @@ pub(crate) fn capture_checkpoint_snapshot(
         remaining_budget(deadline)?,
     )?;
     update_hidden_ref(
-        cli,
-        &request.cwd,
+        ctx,
         &request.checkpoint_ref,
         &commit_oid,
         remaining_budget(deadline)?,
@@ -278,15 +322,11 @@ fn remaining_budget(deadline: Instant) -> Result<Duration, RuntimeError> {
 
 /// Resolves current `HEAD` commit OID, or `None` when the repository has an unborn `HEAD`.
 fn resolve_head_commit(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     timeout: Duration,
 ) -> Result<Option<String>, RuntimeError> {
-    let out = run_git_timed(
-        cli,
-        cwd,
+    let out = ctx.run_timed(
         &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-        None,
         &[],
         timeout,
         4_096,
@@ -300,8 +340,7 @@ fn resolve_head_commit(
 
 /// Returns whether sparse checkout is enabled, avoiding any subprocess when no sparse-checkout file exists.
 fn is_sparse_checkout(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     git_dir: &Path,
     git_common_dir: &Path,
     timeout: Duration,
@@ -311,11 +350,8 @@ fn is_sparse_checkout(
     {
         return Ok(false);
     }
-    let out = run_git_timed(
-        cli,
-        cwd,
+    let out = ctx.run_timed(
         &["config", "--bool", "--get", "core.sparseCheckout"],
-        None,
         &[],
         timeout,
         256,
@@ -352,8 +388,7 @@ pub(super) fn preheat_temp_index(user_index: &Path, temp_index: &Path) -> bool {
 
 /// Seeds `temp_index` from `HEAD` via `git read-tree` when no live `.git/index` could be copied.
 fn seed_index_from_head(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     head_oid: Option<&str>,
     temp_index: &Path,
     commit_env: &[(&str, &str)],
@@ -365,15 +400,7 @@ fn seed_index_from_head(
     };
     let mut args: Vec<&str> = index_isolation_args().to_vec();
     args.extend(["read-tree", head]);
-    let out = run_git_timed(
-        cli,
-        cwd,
-        &args,
-        None,
-        commit_env,
-        timeout,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-    )?;
+    let out = ctx.run_timed(&args, commit_env, timeout, DEFAULT_GIT_METADATA_MAX_BYTES)?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),
@@ -386,8 +413,7 @@ fn seed_index_from_head(
 /// failed (e.g., split-index) and recovering from uncommitted nested Git repositories.
 #[allow(clippy::too_many_arguments)]
 fn stage_worktree_with_recovery(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     head_oid: Option<&str>,
     temp_index: &Path,
     commit_env: &[(&str, &str)],
@@ -396,8 +422,7 @@ fn stage_worktree_with_recovery(
     deadline: Instant,
 ) -> Result<(), RuntimeError> {
     let first = run_git_add(
-        cli,
-        cwd,
+        ctx,
         commit_env,
         sparse_checkout,
         &[],
@@ -409,16 +434,14 @@ fn stage_worktree_with_recovery(
 
     if preheated {
         seed_index_from_head(
-            cli,
-            cwd,
+            ctx,
             head_oid,
             temp_index,
             commit_env,
             remaining_budget(deadline)?,
         )?;
         let rebuilt = run_git_add(
-            cli,
-            cwd,
+            ctx,
             commit_env,
             sparse_checkout,
             &[],
@@ -431,12 +454,10 @@ fn stage_worktree_with_recovery(
 
     let recovery_deadline =
         deadline.min(Instant::now() + Duration::from_millis(CHECKPOINT_NESTED_REPO_BUDGET_MS));
-    let exclusions =
-        find_uncommitted_nested_repo_exclusions(cli, cwd, commit_env, recovery_deadline)?;
+    let exclusions = find_uncommitted_nested_repo_exclusions(ctx, commit_env, recovery_deadline)?;
 
     let retry = run_git_add(
-        cli,
-        cwd,
+        ctx,
         commit_env,
         sparse_checkout,
         &exclusions,
@@ -452,8 +473,7 @@ fn stage_worktree_with_recovery(
 
 /// Invokes `git add -A` against the isolated scratch index with optional literal pathspec exclusions.
 fn run_git_add(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     commit_env: &[(&str, &str)],
     sparse_checkout: bool,
     exclusions: &[String],
@@ -473,27 +493,16 @@ fn run_git_add(
     args.push(".".to_string());
     args.extend(exclusions.iter().cloned());
 
-    run_git_owned_timed(
-        cli,
-        cwd,
-        &args,
-        None,
-        commit_env,
-        timeout,
-        DEFAULT_GIT_METADATA_MAX_BYTES,
-    )
+    ctx.run_owned_timed(&args, commit_env, timeout, DEFAULT_GIT_METADATA_MAX_BYTES)
 }
 
 /// Scans untracked directory candidates (max 64 within 5s) to exclude uncommitted nested Git repos.
 fn find_uncommitted_nested_repo_exclusions(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     commit_env: &[(&str, &str)],
     recovery_deadline: Instant,
 ) -> Result<Vec<String>, RuntimeError> {
-    let out = run_git_timed(
-        cli,
-        cwd,
+    let out = ctx.run_timed(
         &[
             "ls-files",
             "--others",
@@ -502,7 +511,6 @@ fn find_uncommitted_nested_repo_exclusions(
             "--",
             ".",
         ],
-        None,
         commit_env,
         remaining_budget(recovery_deadline)?,
         DEFAULT_GIT_METADATA_MAX_BYTES,
@@ -526,10 +534,12 @@ fn find_uncommitted_nested_repo_exclusions(
     let mut exclusions = Vec::new();
     for entry in candidates {
         let budget = remaining_budget(recovery_deadline)?;
-        let nested_cwd = cwd.join(&entry);
-        if nested_cwd.join(".git").exists()
-            && resolve_head_commit(cli, &nested_cwd, budget)?.is_none()
-        {
+        let nested_cwd = ctx.cwd.join(&entry);
+        let nested_ctx = CaptureCtx {
+            cwd: &nested_cwd,
+            ..ctx
+        };
+        if nested_cwd.join(".git").exists() && resolve_head_commit(nested_ctx, budget)?.is_none() {
             exclusions.push(format!(":(exclude,literal){entry}"));
         }
     }
@@ -538,15 +548,14 @@ fn find_uncommitted_nested_repo_exclusions(
 
 /// Writes the isolated scratch index out as a Git tree object in shared `.git/objects`.
 fn write_tree(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     commit_env: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<String, RuntimeError> {
     let mut args: Vec<&str> = index_isolation_args().to_vec();
     args.extend(durable_write_args());
     args.push("write-tree");
-    let out = run_git_timed(cli, cwd, &args, None, commit_env, timeout, 4_096)?;
+    let out = ctx.run_timed(&args, commit_env, timeout, 4_096)?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),
@@ -563,8 +572,7 @@ fn write_tree(
 
 /// Creates a dangling checkpoint commit pointing to `tree_oid` in shared `.git/objects`.
 fn commit_tree(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     tree_oid: &str,
     head_oid: Option<&str>,
     checkpoint_ref: &str,
@@ -582,7 +590,7 @@ fn commit_tree(
     args.push("-m");
     args.push(&message);
 
-    let out = run_git_timed(cli, cwd, &args, None, commit_env, timeout, 4_096)?;
+    let out = ctx.run_timed(&args, commit_env, timeout, 4_096)?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),
@@ -599,15 +607,14 @@ fn commit_tree(
 
 /// Atomically publishes `commit_oid` to hidden `checkpoint_ref` with durable fsync flags.
 fn update_hidden_ref(
-    cli: &GitCli,
-    cwd: &Path,
+    ctx: CaptureCtx<'_>,
     checkpoint_ref: &str,
     commit_oid: &str,
     timeout: Duration,
 ) -> Result<(), RuntimeError> {
     let mut args: Vec<&str> = durable_write_args().to_vec();
     args.extend(["update-ref", checkpoint_ref, commit_oid]);
-    let out = run_git_timed(cli, cwd, &args, None, &[], timeout, 4_096)?;
+    let out = ctx.run_timed(&args, &[], timeout, 4_096)?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),

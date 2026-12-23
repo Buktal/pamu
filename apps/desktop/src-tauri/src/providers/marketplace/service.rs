@@ -102,13 +102,13 @@ impl MarketplaceManager {
         let mut handles =
             Vec::with_capacity(BUILTIN_MARKETPLACE_PROVIDERS.len() + loaded.entries.len());
 
-        for &driver in BUILTIN_MARKETPLACE_PROVIDERS {
+        for &provider in BUILTIN_MARKETPLACE_PROVIDERS {
             let manager = self.clone();
             let dir = data_dir.to_path_buf();
             let settings_clone = settings.clone();
             handles.push(tokio::spawn(async move {
                 manager
-                    .build_builtin_entry(driver, &dir, &settings_clone, force_refresh)
+                    .build_builtin_entry(provider, &dir, &settings_clone, force_refresh)
                     .await
             }));
         }
@@ -151,12 +151,12 @@ impl MarketplaceManager {
     ) -> Result<MarketplaceAgentEntry, String> {
         let trimmed = agent_id.trim();
         self.coordinator.invalidate(Some(trimmed));
-        if let Ok(driver) = BuiltinProvider::parse(trimmed) {
-            if driver == BuiltinProvider::Antigravity {
+        if let Ok(provider) = BuiltinProvider::parse(trimmed) {
+            if provider == BuiltinProvider::Antigravity {
                 let _ = pamu_adapters::antigravity::invalidate_version_cache(data_dir, None);
             }
             return Ok(self
-                .build_builtin_entry(driver, data_dir, settings, true)
+                .build_builtin_entry(provider, data_dir, settings, true)
                 .await);
         }
         let cache = AcpRegistryCache::in_data_dir(data_dir);
@@ -176,9 +176,9 @@ impl MarketplaceManager {
         data_dir: &Path,
     ) -> Result<CliCommandGuidance, String> {
         let trimmed = agent_id.trim();
-        if let Ok(driver) = BuiltinProvider::parse(trimmed) {
+        if let Ok(provider) = BuiltinProvider::parse(trimmed) {
             return Ok(build_builtin_guidance(
-                driver,
+                provider,
                 action,
                 TargetPlatform::current(),
             ));
@@ -193,13 +193,13 @@ impl MarketplaceManager {
     /// Probes and assembles one built-in first-class provider's `MarketplaceAgentEntry`.
     async fn build_builtin_entry(
         &self,
-        driver: BuiltinProvider,
+        provider: BuiltinProvider,
         data_dir: &Path,
         settings: &DesktopSettings,
         force_refresh: bool,
     ) -> MarketplaceAgentEntry {
-        let target = builtin_discovery_target(driver);
-        let override_bin = resolve_configured_binary_override(settings, driver);
+        let target = builtin_discovery_target(provider);
+        let override_bin = resolve_configured_binary_override(settings, provider);
         let coordinator = self.coordinator.clone();
         let dir = data_dir.to_path_buf();
         let (discovery, probe) = self
@@ -212,7 +212,7 @@ impl MarketplaceManager {
                 .unwrap_or_default();
                 let now = MarketplaceProbeCoordinator::now_ms();
                 let probe = match coordinator.get_fresh(
-                    driver.as_str(),
+                    provider.as_str(),
                     discovery.binary_path.as_deref(),
                     force_refresh,
                     now,
@@ -226,7 +226,7 @@ impl MarketplaceManager {
                                 Some(path) => {
                                     probe_local_cli_version(
                                         Path::new(path),
-                                        Some(driver),
+                                        Some(provider),
                                         Some(&dir),
                                     )
                                     .await
@@ -234,7 +234,7 @@ impl MarketplaceManager {
                                 None => LocalVersionProbe::NotInstalled,
                             }
                         };
-                        let remote_fut = fetch_builtin_latest_version(&client, driver);
+                        let remote_fut = fetch_builtin_latest_version(&client, provider);
                         let (local_probe, latest_version) = tokio::join!(local_fut, remote_fut);
                         let fresh = CachedAgentProbe {
                             probed_at_ms: MarketplaceProbeCoordinator::now_ms(),
@@ -242,7 +242,7 @@ impl MarketplaceManager {
                             local_probe,
                             latest_version,
                         };
-                        coordinator.insert(driver.as_str().to_string(), fresh.clone());
+                        coordinator.insert(provider.as_str().to_string(), fresh.clone());
                         fresh
                     }
                 };
@@ -252,13 +252,13 @@ impl MarketplaceManager {
 
         let (version_state, local_version, broken_reason) =
             evaluate_version_state(&probe.local_probe, probe.latest_version.as_deref());
-        let (description, website) = builtin_marketplace_metadata(driver);
+        let (description, website) = builtin_marketplace_metadata(provider);
 
         MarketplaceAgentEntry {
-            id: driver.as_str().to_string(),
+            id: provider.as_str().to_string(),
             origin: MarketplaceOrigin::Builtin,
-            provider_kind: driver.provider_kind(),
-            name: driver.display_name().to_string(),
+            provider_kind: provider.provider_kind(),
+            name: provider.display_name().to_string(),
             description: description.to_string(),
             authors: Vec::new(),
             license: None,
@@ -277,8 +277,8 @@ impl MarketplaceManager {
             configured_instance_ids: configured_instance_ids_for(
                 settings,
                 MarketplaceOrigin::Builtin,
-                driver.provider_kind(),
-                driver.as_str(),
+                provider.provider_kind(),
+                provider.as_str(),
             ),
         }
     }

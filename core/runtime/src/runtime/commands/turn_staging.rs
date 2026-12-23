@@ -21,11 +21,12 @@ use crate::{
     },
 };
 
-/// Cancellation-safe RAII guard ensuring `State::starting_send_turns` is cleared if `send_turn`
-/// returns early or is dropped while performing off-lock attachment/SQLite I/O.
+/// Cancellation-safe RAII guard ensuring `State::starting_send_turns` is cleared and any
+/// persisted unstarted turn row is deleted if `send_turn` returns early or is dropped mid-await.
 pub(super) struct StartingSendTurnGuard {
     weak_inner: Weak<RuntimeInner>,
     thread_id: Uuid,
+    persisted_turn_id: Option<Uuid>,
     armed: bool,
 }
 
@@ -35,8 +36,19 @@ impl StartingSendTurnGuard {
         Self {
             weak_inner,
             thread_id,
+            persisted_turn_id: None,
             armed: true,
         }
+    }
+
+    /// Records that `turn_id` has been enqueued for SQLite insertion before live publication.
+    pub(super) fn mark_turn_persisted(&mut self, turn_id: Uuid) {
+        self.persisted_turn_id = Some(turn_id);
+    }
+
+    /// Clears the tracked persisted turn once rolled back or published into live runtime state.
+    pub(super) fn clear_turn_persisted(&mut self) {
+        self.persisted_turn_id = None;
     }
 
     /// Disarms the guard once `thread_id` has been explicitly removed from `starting_send_turns`.
@@ -46,7 +58,7 @@ impl StartingSendTurnGuard {
 }
 
 impl Drop for StartingSendTurnGuard {
-    /// Clears `thread_id` from `starting_send_turns` on early return or future cancellation.
+    /// Clears `thread_id` from `starting_send_turns` and rolls back any unstarted turn on drop.
     fn drop(&mut self) {
         if !self.armed {
             return;
@@ -55,20 +67,31 @@ impl Drop for StartingSendTurnGuard {
             return;
         };
         let thread_id = self.thread_id;
+        if let Some(turn_id) = self.persisted_turn_id.take() {
+            inner
+                .store
+                .enqueue_write_detached("rollback cancelled unstarted turn", move |store| {
+                    store.delete_unstarted_turn(thread_id, turn_id)
+                });
+        }
         if let Ok(mut state) = inner.state.try_lock() {
             state.starting_send_turns.remove(&thread_id);
         } else if let Some(handle) = tokio::runtime::Handle::try_current()
             .ok()
             .or_else(|| inner.tokio_handle.get().cloned())
         {
-            handle.spawn(async move {
-                inner
-                    .state
-                    .lock()
-                    .await
-                    .starting_send_turns
-                    .remove(&thread_id);
-            });
+            let tracker = inner.task_tracker.clone();
+            tracker.spawn_on(
+                async move {
+                    inner
+                        .state
+                        .lock()
+                        .await
+                        .starting_send_turns
+                        .remove(&thread_id);
+                },
+                &handle,
+            );
         }
     }
 }
@@ -169,10 +192,14 @@ pub(super) async fn rollback_claimed_off_lock(inner: &RuntimeInner, batch: Claim
     let _ = tokio::task::spawn_blocking(move || attachments.rollback_claimed(&batch)).await;
 }
 
-/// Runs `AttachmentManager::commit_claimed` on a blocking thread off-lock.
+/// Runs `AttachmentManager::commit_claimed` on a tracked blocking task off-lock so cancellation
+/// of `send_turn` cannot strand claimed attachments on disk.
 pub(super) async fn commit_claimed_off_lock(inner: &RuntimeInner, batch: ClaimedBatch) {
     let attachments = inner.attachments.clone();
-    let _ = tokio::task::spawn_blocking(move || attachments.commit_claimed(&batch)).await;
+    let _ = inner
+        .task_tracker
+        .spawn_blocking(move || attachments.commit_claimed(&batch))
+        .await;
 }
 
 /// Checks whether `thread_id` has active or queued work other than the current `send_turn` reservation.
@@ -197,6 +224,11 @@ pub(super) enum TurnPlacement {
 /// without mutating `write_leases` or `compactions` before off-lock SQLite persistence succeeds.
 pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<(), RuntimeError> {
     state.ensure_thread_mutable(thread_id)?;
+    if state.compactions.is_starting(thread_id) {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::TurnInProgress,
+        ));
+    }
     let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id)
         && !state.write_leases.has_queued_turn(thread_id);
     if has_other_active_or_queued_turn(state, thread_id) && !queue_behind_compaction {

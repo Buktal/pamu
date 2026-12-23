@@ -16,7 +16,7 @@ use pamu_provider_api::{
 };
 
 use super::instance_patches::{
-    generate_instance_id, preserve_driver_secret_refs, stage_driver_secret_patches,
+    generate_instance_id, preserve_provider_secret_refs, stage_provider_secret_patches,
 };
 use crate::host_store::{
     secret_patches::{SecretPatchError, stage_env_patches},
@@ -356,7 +356,7 @@ pub fn create_instance(
 
     let mut batch = SecretBatchPatch::default();
     let mut config = input.config.without_secret_refs();
-    stage_driver_secret_patches(
+    stage_provider_secret_patches(
         &mut config,
         input.api_key,
         input.server_password,
@@ -379,7 +379,8 @@ pub fn create_instance(
         last_model_id: None,
         last_reasoning_effort: None,
     };
-    validate_provider_instance_config(&record).map_err(ProviderInstanceStoreError::invalid)?;
+    validate_provider_instance_config(&record)
+        .map_err(|err| ProviderInstanceStoreError::invalid(err.to_string()))?;
 
     let commit = secrets.apply_batch(batch)?;
     let persist =
@@ -440,9 +441,9 @@ pub fn update_instance(
                 "不能更改已有实例的驱动类型",
             ));
         }
-        updated.config = preserve_driver_secret_refs(&existing.config, incoming_config);
+        updated.config = preserve_provider_secret_refs(&existing.config, incoming_config);
     }
-    stage_driver_secret_patches(
+    stage_provider_secret_patches(
         &mut updated.config,
         input.api_key,
         input.server_password,
@@ -457,7 +458,8 @@ pub fn update_instance(
             &mut obsolete_refs,
         )?;
     }
-    validate_provider_instance_config(&updated).map_err(ProviderInstanceStoreError::invalid)?;
+    validate_provider_instance_config(&updated)
+        .map_err(|err| ProviderInstanceStoreError::invalid(err.to_string()))?;
 
     let commit = secrets.apply_batch(batch)?;
     let persist =

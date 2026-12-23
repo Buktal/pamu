@@ -1,4 +1,4 @@
-//! Secret-safe patch helpers staging write-time provider driver secret patches into a shared
+//! Secret-safe patch helpers staging write-time provider secret patches into a shared
 //! [`SecretBatchPatch`] while maintaining strict 1:1 `secretRef` ownership.
 
 use std::collections::BTreeMap;
@@ -9,8 +9,8 @@ use uuid::Uuid;
 use super::instances::ProviderInstanceStoreError;
 use crate::host_store::{secret_patches::stage_secret_slot, secrets::SecretBatchPatch};
 
-/// Preserves existing opaque `secretRef` fields when merging an updated driver config struct.
-pub(super) fn preserve_driver_secret_refs(
+/// Preserves existing opaque `secretRef` fields when merging an updated provider config struct.
+pub(super) fn preserve_provider_secret_refs(
     existing: &ProviderConfig,
     incoming: ProviderConfig,
 ) -> ProviderConfig {
@@ -28,7 +28,7 @@ pub(super) fn preserve_driver_secret_refs(
 }
 
 /// Stages optional 3-state `apiKey` / `serverPassword` secret patches onto `config` inside `batch`.
-pub(super) fn stage_driver_secret_patches(
+pub(super) fn stage_provider_secret_patches(
     config: &mut ProviderConfig,
     api_key: Option<SecretFieldPatch>,
     server_password: Option<SecretFieldPatch>,
@@ -44,17 +44,17 @@ pub(super) fn stage_driver_secret_patches(
     Ok(())
 }
 
-/// Generates a unique valid instance identifier prefixed by `driver`.
+/// Generates a unique valid instance identifier prefixed by `provider`.
 pub(super) fn generate_instance_id(
-    driver: &str,
+    provider: &str,
     existing: &BTreeMap<String, ProviderInstanceConfig>,
 ) -> String {
     for _ in 0..16 {
         let suffix = &Uuid::new_v4().simple().to_string()[..8];
-        let candidate = format!("{driver}-{suffix}");
+        let candidate = format!("{provider}-{suffix}");
         if !existing.contains_key(&candidate) {
             return candidate;
         }
     }
-    format!("{driver}-{}", Uuid::new_v4().simple())
+    format!("{provider}-{}", Uuid::new_v4().simple())
 }

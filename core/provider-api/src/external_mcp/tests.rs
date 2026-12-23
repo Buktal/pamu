@@ -173,7 +173,9 @@ fn validate_remote_transport_rejects_bearer_with_case_insensitive_authorization_
         let err = validate_external_mcp_config(&cfg)
             .expect_err("bearer auth with custom authorization header must be rejected");
         assert!(
-            err.to_ascii_lowercase().contains("authorization"),
+            err.to_string()
+                .to_ascii_lowercase()
+                .contains("authorization"),
             "unexpected validation error for {header_name}: {err}"
         );
     }

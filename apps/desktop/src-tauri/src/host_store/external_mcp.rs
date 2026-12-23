@@ -169,8 +169,11 @@ fn create_user_external_mcp_server_locked(
         enabled: input.enabled,
         transport,
     };
-    validate_external_mcp_config(&record).map_err(|msg| {
-        ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
+    validate_external_mcp_config(&record).map_err(|err| {
+        ExternalMcpStoreError::new(
+            CommandFailureCode::ExternalMcpInvalidConfig,
+            err.to_string(),
+        )
     })?;
 
     let commit = secrets.apply_batch(batch)?;
@@ -246,8 +249,11 @@ fn update_user_external_mcp_server_locked(
             &mut obsolete,
         )?;
     }
-    validate_external_mcp_config(&updated).map_err(|msg| {
-        ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
+    validate_external_mcp_config(&updated).map_err(|err| {
+        ExternalMcpStoreError::new(
+            CommandFailureCode::ExternalMcpInvalidConfig,
+            err.to_string(),
+        )
     })?;
 
     let commit = secrets.apply_batch(batch)?;
@@ -357,8 +363,11 @@ pub fn clone_user_external_mcp_server(
         enabled: source.enabled,
         transport: stage_clone_transport_secrets(&source.transport, &mut batch)?,
     };
-    validate_external_mcp_config(&record).map_err(|msg| {
-        ExternalMcpStoreError::new(CommandFailureCode::ExternalMcpInvalidConfig, msg)
+    validate_external_mcp_config(&record).map_err(|err| {
+        ExternalMcpStoreError::new(
+            CommandFailureCode::ExternalMcpInvalidConfig,
+            err.to_string(),
+        )
     })?;
 
     let commit = secrets.apply_batch(batch)?;

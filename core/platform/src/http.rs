@@ -78,6 +78,25 @@ impl OutboundProxyConfig {
         Ok(())
     }
 
+    /// Builds a validated `reqwest::Proxy` for `Custom` mode, returning `None` for `System` or `Direct`.
+    pub fn build_reqwest_proxy(&self) -> Result<Option<Proxy>, String> {
+        match self.mode {
+            OutboundProxyMode::System | OutboundProxyMode::Direct => Ok(None),
+            OutboundProxyMode::Custom => {
+                self.validate()?;
+                let url = trimmed_non_empty(self.custom_url.as_deref()).ok_or_else(|| {
+                    "Custom proxy mode requires a non-empty proxy URL".to_string()
+                })?;
+                let mut proxy = Proxy::all(url)
+                    .map_err(|_| "Failed to configure custom proxy URL".to_string())?;
+                if let Some(no_proxy) = trimmed_non_empty(self.no_proxy.as_deref()) {
+                    proxy = proxy.no_proxy(NoProxy::from_string(no_proxy));
+                }
+                Ok(Some(proxy))
+            }
+        }
+    }
+
     /// Computes environment variable overrides (`Some` = set, `None` = remove) for child processes.
     pub fn child_env_overrides(&self) -> Vec<(&'static str, Option<String>)> {
         match self.mode {
@@ -202,19 +221,12 @@ fn apply_proxy(
     builder: ClientBuilder,
     config: &OutboundProxyConfig,
 ) -> Result<ClientBuilder, String> {
-    match config.mode {
-        OutboundProxyMode::System => Ok(builder),
-        OutboundProxyMode::Direct => Ok(builder.no_proxy()),
-        OutboundProxyMode::Custom => {
-            let url = trimmed_non_empty(config.custom_url.as_deref())
-                .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
-            let mut proxy =
-                Proxy::all(url).map_err(|_| "Failed to configure custom proxy URL".to_string())?;
-            if let Some(no_proxy) = trimmed_non_empty(config.no_proxy.as_deref()) {
-                proxy = proxy.no_proxy(NoProxy::from_string(no_proxy));
-            }
-            Ok(builder.proxy(proxy))
-        }
+    if config.mode == OutboundProxyMode::Direct {
+        return Ok(builder.no_proxy());
+    }
+    match config.build_reqwest_proxy()? {
+        Some(proxy) => Ok(builder.proxy(proxy)),
+        None => Ok(builder),
     }
 }
 

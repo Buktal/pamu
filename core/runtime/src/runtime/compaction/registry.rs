@@ -93,9 +93,15 @@ pub(in crate::runtime) struct CompactionRegistry {
     pub queued: HashMap<Uuid, QueuedCompaction>,
     pub post_compaction_turns: HashMap<Uuid, VecDeque<QueuedPostCompactionTurn>>,
     pub promoting: HashSet<Uuid>,
+    pub starting: HashSet<Uuid>,
 }
 
 impl CompactionRegistry {
+    /// Returns whether `thread_id` has an in-flight `compact_thread` startup reservation.
+    pub(in crate::runtime) fn is_starting(&self, thread_id: Uuid) -> bool {
+        self.starting.contains(&thread_id)
+    }
+
     /// Returns whether `thread_id` is currently inside an off-lock compaction or post-compaction promotion task.
     pub(in crate::runtime) fn is_promoting(&self, thread_id: Uuid) -> bool {
         self.promoting.contains(&thread_id)

@@ -37,15 +37,18 @@ pub fn encode_base64(input: &[u8]) -> String {
     STANDARD.encode(input)
 }
 
+/// Error returned when decoding malformed RFC 4648 base64 input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Invalid Base64 encoding")]
+pub struct Base64DecodeError;
+
 /// Decodes a standard RFC 4648 base64 string (ignoring ASCII whitespace) into raw bytes.
-pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, Base64DecodeError> {
     let cleaned: Vec<u8> = input
         .bytes()
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
-    STANDARD
-        .decode(&cleaned)
-        .map_err(|_| "Invalid Base64 encoding".to_string())
+    STANDARD.decode(&cleaned).map_err(|_| Base64DecodeError)
 }
 
 /// Formats an arbitrary byte slice as a lowercase hexadecimal string.

@@ -236,6 +236,41 @@ impl Store {
         Ok(())
     }
 
+    /// Removes an unstarted turn row and its search index entries when pre-publish cancellation
+    /// or gate failure rolls back an off-lock insert, clearing unlocked auto-titles on empty threads.
+    pub fn delete_unstarted_turn(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.write_tx()?;
+        let deleted = tx
+            .prepare_cached(
+                "DELETE FROM turns WHERE thread_id = ? AND id = ? AND status IN ('queued', 'starting')",
+            )?
+            .execute(params![thread_id, turn_id])?;
+        if deleted > 0 {
+            tx.prepare_cached(
+                "DELETE FROM thread_search_docs WHERE thread_id = ? AND turn_id = ?",
+            )?
+            .execute(params![thread_id, turn_id])?;
+            let cleared_title = tx
+                .prepare_cached(
+                    "UPDATE threads
+                     SET title = NULL
+                     WHERE id = ?
+                       AND title_locked = 0
+                       AND NOT EXISTS (SELECT 1 FROM turns WHERE thread_id = ?)",
+                )?
+                .execute(params![thread_id, thread_id])?;
+            if cleared_title > 0 {
+                upsert_title_index(&tx, thread_id, None)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Atomically persists a turn flush batch (status, failure, dirty items, optional plan, and seq).
     pub fn persist_turn_checkpoint(
         &mut self,

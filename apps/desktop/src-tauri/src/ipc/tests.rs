@@ -690,7 +690,10 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
         .expect_err("secondary window must be rejected");
     assert_eq!(denied.code, CommandFailureCode::MainWindowRequired);
     assert!(Uuid::parse_str(&denied.error_id).is_ok());
-    assert_eq!(denied.message, "仅主窗口允许调用该宿主能力");
+    assert_eq!(
+        denied.message,
+        "Host command is restricted to the main window"
+    );
 
     // 2. Main window lists persisted threads through the real invoke pipeline.
     let threads = invoke_value(&main_win, "mock_agent_threads", serde_json::json!({}))

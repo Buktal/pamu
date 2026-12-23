@@ -42,6 +42,7 @@ pub(in crate::runtime) struct PreparedTurnDispatch {
     pub input: TurnInput,
     pub launch: PreDispatchLaunch,
     pub advance_compaction_on_abort: bool,
+    pub pre_armed_guard: Option<PreDispatchTurnGuard>,
 }
 
 /// RAII guard settling a pre-dispatch `Starting` turn (aborting any unfinalized baseline
@@ -105,41 +106,49 @@ impl Drop for PreDispatchTurnGuard {
             .ok()
             .or_else(|| inner.tokio_handle.get().cloned());
         if let Some(handle) = handle {
-            handle.spawn(async move {
-                if captured_before && let Some(hook) = checkpoint_hook {
-                    hook.abort_before(thread_id, turn_id).await;
-                }
-                let persist = {
-                    let mut state = inner.state.lock().await;
-                    if state
-                        .pre_dispatch_turns
-                        .get(&thread_id)
-                        .is_some_and(|entry| entry.turn_id == turn_id)
-                    {
-                        state.pre_dispatch_turns.remove(&thread_id);
+            let tracker = inner.task_tracker.clone();
+            tracker.spawn_on(
+                async move {
+                    if captured_before && let Some(hook) = checkpoint_hook {
+                        hook.abort_before(thread_id, turn_id).await;
                     }
-                    let still_unattached = state.live_turns.get(&thread_id).is_some_and(|live| {
-                        live.turn_id() == turn_id
-                            && matches!(live.status(), TurnStatus::Starting | TurnStatus::Stopping)
-                    });
-                    if still_unattached {
-                        state.finish(
-                            thread_id,
-                            turn_id,
-                            TurnStatus::Interrupted,
-                            Some("轮次派发被中止".into()),
-                            None,
-                        );
-                    } else if state.write_leases.holds_lease(thread_id) {
-                        state.release_write_lease_and_promote(thread_id, Some(turn_id));
-                    }
-                    if advance_compaction {
-                        state.advance_compaction_or_post_queue(thread_id);
-                    }
-                    state.take_persist_batch()
-                };
-                let _ = persist.finish(&inner).await;
-            });
+                    let persist = {
+                        let mut state = inner.state.lock().await;
+                        if state
+                            .pre_dispatch_turns
+                            .get(&thread_id)
+                            .is_some_and(|entry| entry.turn_id == turn_id)
+                        {
+                            state.pre_dispatch_turns.remove(&thread_id);
+                        }
+                        let still_unattached =
+                            state.live_turns.get(&thread_id).is_some_and(|live| {
+                                live.turn_id() == turn_id
+                                    && matches!(
+                                        live.status(),
+                                        TurnStatus::Starting | TurnStatus::Stopping
+                                    )
+                            });
+                        if still_unattached {
+                            state.finish(
+                                thread_id,
+                                turn_id,
+                                TurnStatus::Interrupted,
+                                Some("Turn dispatch aborted".into()),
+                                None,
+                            );
+                        } else if state.write_leases.holds_lease(thread_id) {
+                            state.release_write_lease_and_promote(thread_id, Some(turn_id));
+                        }
+                        if advance_compaction {
+                            state.advance_compaction_or_post_queue(thread_id);
+                        }
+                        state.take_persist_batch()
+                    };
+                    let _ = persist.finish(&inner).await;
+                },
+                &handle,
+            );
         }
     }
 }
@@ -312,15 +321,18 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
         input,
         launch,
         advance_compaction_on_abort,
+        pre_armed_guard,
     } = request;
     let checkpoint_hook = inner.checkpoint_hook();
-    let mut guard = PreDispatchTurnGuard::new(
-        Arc::downgrade(&inner),
-        thread_id,
-        turn_id,
-        checkpoint_hook.clone(),
-        advance_compaction_on_abort,
-    );
+    let mut guard = pre_armed_guard.unwrap_or_else(|| {
+        PreDispatchTurnGuard::new(
+            Arc::downgrade(&inner),
+            thread_id,
+            turn_id,
+            checkpoint_hook.clone(),
+            advance_compaction_on_abort,
+        )
+    });
 
     let resolved = resolve_launch_and_provider(&inner, &record, launch);
     let captured_before = capture_before_if_eligible(

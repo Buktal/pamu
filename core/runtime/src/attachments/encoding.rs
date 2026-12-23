@@ -12,7 +12,7 @@ pub(crate) fn decode_base64(raw: &str) -> Result<Vec<u8>, String> {
         .split_once(";base64,")
         .map(|(_, rest)| rest)
         .unwrap_or(trimmed);
-    pamu_provider_api::util::decode_base64(payload)
+    pamu_provider_api::util::decode_base64(payload).map_err(|err| err.to_string())
 }
 
 /// Infers a canonical MIME type from optional explicit hint, magic header bytes, and file extension.

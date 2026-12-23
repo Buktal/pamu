@@ -12,6 +12,7 @@ use pamu_provider_api::{
 use uuid::Uuid;
 
 use crate::{
+    RuntimeError,
     model::{
         ActiveTurnSummary, PendingInteractionKind, PendingInteractionSummary, RuntimeExitSummary,
     },
@@ -211,6 +212,16 @@ impl AgentRuntime {
                 item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
             }
         }
+        for item in &mut summary.active_git_deliveries {
+            if item.workspace_name.is_none() {
+                item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
+            }
+        }
+        for item in &mut summary.active_worktree_creations {
+            if item.workspace_name.is_none() {
+                item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
+            }
+        }
     }
 
     /// Summarizes all currently active/queued turns and pending interaction requests across live connections.
@@ -299,7 +310,38 @@ impl AgentRuntime {
             active_local_git_writes: Vec::new(),
         };
         self.populate_external_exit_entries(&mut summary, &workspace_names);
+        self.backfill_checkpoint_restore_titles(&mut summary, &labels)
+            .await;
         summary
+    }
+
+    /// Asynchronously fills missing thread titles on `active_checkpoint_restores` off the Tokio worker.
+    async fn backfill_checkpoint_restore_titles(
+        &self,
+        summary: &mut RuntimeExitSummary,
+        labels: &HashMap<Uuid, ThreadExitLabel>,
+    ) {
+        let missing_restore_ids: Vec<Uuid> = summary
+            .active_checkpoint_restores
+            .iter()
+            .filter(|item| item.thread_title.is_none() && !labels.contains_key(&item.thread_id))
+            .map(|item| item.thread_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let extra_labels = if missing_restore_ids.is_empty() {
+            HashMap::new()
+        } else {
+            self.load_thread_exit_labels(missing_restore_ids).await
+        };
+        for item in &mut summary.active_checkpoint_restores {
+            if item.thread_title.is_none() {
+                item.thread_title = labels
+                    .get(&item.thread_id)
+                    .or_else(|| extra_labels.get(&item.thread_id))
+                    .and_then(|label| label.title.clone());
+            }
+        }
     }
 
     /// Sends bounded shutdown signals to all live provider connections, aborting any waiter and
@@ -476,6 +518,80 @@ impl AgentRuntime {
             graceful: graceful && forced_turns == 0,
             forced_turns,
         }
+    }
+
+    /// Rejects mutating operations if runtime shutdown has begun.
+    pub(crate) async fn ensure_not_shutting_down(&self) -> Result<(), RuntimeError> {
+        self.inner.state.lock().await.ensure_not_shutting_down()
+    }
+
+    /// Exports a verified atomic binary snapshot of `agent.sqlite3` to `target_path`.
+    pub async fn export_database_snapshot(
+        &self,
+        target_path: &std::path::Path,
+    ) -> Result<u64, RuntimeError> {
+        if self.inner.state.lock().await.shutting_down {
+            return Err(crate::RuntimeCoreError::ShuttingDown.into());
+        }
+        let target_path = target_path.to_path_buf();
+        self.inner
+            .store
+            .read(move |store| store.export_snapshot(&target_path))
+            .await
+    }
+
+    /// Releases OS handles to `agent.sqlite3` after shutdown for Windows-safe cold replacement.
+    pub async fn release_storage_handles(&self) -> Result<(), RuntimeError> {
+        {
+            let mut state = self.inner.state.lock().await;
+            state.shutting_down = true;
+        }
+        self.inner.store.release_handles().await
+    }
+
+    /// Resolves the registered filesystem root path of `workspace_id`.
+    pub(crate) async fn workspace_path(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<std::path::PathBuf, RuntimeError> {
+        self.inner
+            .store
+            .read(move |store| Ok(store.workspace(workspace_id)?.path))
+            .await
+    }
+
+    /// Loads one persisted thread record annotated with live instance and execution-root availability.
+    pub(crate) async fn thread_record(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<crate::model::Thread, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        let mut thread = self
+            .inner
+            .store
+            .read(move |store| store.thread(thread_id))
+            .await?;
+        self.annotate_thread_instance_status(&mut thread);
+        Ok(thread)
+    }
+
+    /// Marks `thread.instance_deleted` and live `thread.execution_root_available` status.
+    pub(in crate::runtime) fn annotate_thread_instance_status(
+        &self,
+        thread: &mut crate::model::Thread,
+    ) {
+        thread.instance_deleted = !self
+            .inner
+            .instance_resolver
+            .instance_exists(&thread.instance_id);
+        thread.execution_root_available = if thread.provider.server_url.is_some() {
+            true
+        } else {
+            thread.execution_root().is_dir()
+        };
     }
 }
 

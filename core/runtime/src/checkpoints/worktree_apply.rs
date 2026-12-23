@@ -22,7 +22,7 @@ use crate::{
 
 use super::{
     classify::{TreeEntry, is_safe_repo_relative_path, normalize_rel_path},
-    git_capture::{run_git_owned_timed, run_git_timed},
+    git_capture::{TimedGitSpec, run_git_owned_timed, run_git_timed},
 };
 
 /// Reads `git ls-tree -r -z` `(mode, blob_oid)` entries for `paths` inside `commit_oid`.
@@ -48,12 +48,15 @@ pub(super) fn read_tree_entries_for_paths(
         args.extend(batch);
         let out = run_git_owned_timed(
             cli,
-            repo_root,
             &args,
-            None,
-            &[],
-            timeout,
-            DEFAULT_GIT_METADATA_MAX_BYTES,
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+                cancel: None,
+            },
         )?;
         if !out.succeeded() {
             return Err(RuntimeError::Git(GitError::CommandFailed(
@@ -103,12 +106,15 @@ pub(super) fn hash_worktree_files_batch(
         }
         let out = run_git_timed(
             cli,
-            repo_root,
             &["hash-object", "--stdin-paths"],
-            Some(stdin.as_bytes()),
-            &[],
-            timeout,
-            simple_paths.len().saturating_mul(128).max(4_096),
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: Some(stdin.as_bytes()),
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: simple_paths.len().saturating_mul(128).max(4_096),
+                cancel: None,
+            },
         )?;
         let stdout = out.stdout_lossy();
         let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
@@ -123,12 +129,15 @@ pub(super) fn hash_worktree_files_batch(
             for path in simple_paths {
                 let single = run_git_timed(
                     cli,
-                    repo_root,
                     &["hash-object", "--", path],
-                    None,
-                    &[],
-                    timeout,
-                    256,
+                    TimedGitSpec {
+                        cwd: repo_root,
+                        stdin: None,
+                        extra_env: &[],
+                        timeout,
+                        max_stdout_bytes: 256,
+                        cancel: None,
+                    },
                 )?;
                 if single.succeeded() {
                     let oid = single.stdout_lossy().trim().to_string();
@@ -143,12 +152,15 @@ pub(super) fn hash_worktree_files_batch(
     for path in special_paths {
         let out = run_git_timed(
             cli,
-            repo_root,
             &["hash-object", "--", path],
-            None,
-            &[],
-            timeout,
-            256,
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: 256,
+                cancel: None,
+            },
         )?;
         if out.succeeded() {
             let oid = out.stdout_lossy().trim().to_string();
@@ -171,12 +183,15 @@ pub(super) fn hash_symlink_target(
     let target_str = target.to_string_lossy().replace('\\', "/");
     let out = run_git_timed(
         cli,
-        repo_root,
         &["hash-object", "--stdin"],
-        Some(target_str.as_bytes()),
-        &[],
-        timeout,
-        256,
+        TimedGitSpec {
+            cwd: repo_root,
+            stdin: Some(target_str.as_bytes()),
+            extra_env: &[],
+            timeout,
+            max_stdout_bytes: 256,
+            cancel: None,
+        },
     )
     .ok()?;
     out.succeeded()
@@ -213,7 +228,18 @@ pub(super) fn run_git_restore_worktree(
             "--".to_string(),
         ];
         args.extend(batch);
-        let out = run_git_owned_timed(cli, repo_root, &args, None, &[], timeout, 64 * 1024)?;
+        let out = run_git_owned_timed(
+            cli,
+            &args,
+            TimedGitSpec {
+                cwd: repo_root,
+                stdin: None,
+                extra_env: &[],
+                timeout,
+                max_stdout_bytes: 64 * 1024,
+                cancel: None,
+            },
+        )?;
         if !out.succeeded() {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                 out.stderr.trim().to_string(),

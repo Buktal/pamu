@@ -690,12 +690,23 @@ fn storage_failure_kind_summary_en(kind: StorageFailureKind) -> &'static str {
         StorageFailureKind::HigherSchemaVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
-        StorageFailureKind::CorruptDatabase => "The session database is corrupted or unreadable.",
-        StorageFailureKind::DiskFull => "Not enough disk space to open the session database.",
+        StorageFailureKind::CorruptDatabase => "The thread database is corrupted or unreadable.",
+        StorageFailureKind::DiskFull => "Not enough disk space to open the thread database.",
         StorageFailureKind::DatabaseLocked => {
-            "The session database is locked by another process or inaccessible."
+            "The thread database is locked by another process or inaccessible."
         }
-        StorageFailureKind::DatabaseError => "Could not open the session database.",
+        StorageFailureKind::DatabaseError => "Could not open the thread database.",
+    }
+}
+
+/// Maps `StorageFailureKind` to its controlled Chinese native dialog summary.
+fn storage_failure_kind_summary_zh(kind: StorageFailureKind) -> &'static str {
+    match kind {
+        StorageFailureKind::HigherSchemaVersion => diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
+        StorageFailureKind::CorruptDatabase => "线程数据库已损坏或无法读取。",
+        StorageFailureKind::DiskFull => "磁盘空间不足，无法打开线程数据库。",
+        StorageFailureKind::DatabaseLocked => "线程数据库正被其他进程占用或无读写权限。",
+        StorageFailureKind::DatabaseError => "无法打开线程数据库。",
     }
 }
 
@@ -703,30 +714,30 @@ fn storage_failure_kind_summary_en(kind: StorageFailureKind) -> &'static str {
 pub(super) fn classify_runtime_open_failure(error: RuntimeError) -> StartupStorageFailure {
     match error {
         RuntimeError::Storage(StorageError::OpenFailed(failure)) => {
-            let summary_en = storage_failure_kind_summary_en(failure.kind).into();
             StartupStorageFailure::Database {
                 kind: failure.kind,
-                summary: failure.summary,
-                summary_en,
+                summary: storage_failure_kind_summary_zh(failure.kind).into(),
+                summary_en: storage_failure_kind_summary_en(failure.kind).into(),
             }
         }
         RuntimeError::Storage(StorageError::CorruptDatabase) => StartupStorageFailure::Database {
             kind: StorageFailureKind::CorruptDatabase,
-            summary: StorageError::CorruptDatabase.summary().into(),
+            summary: storage_failure_kind_summary_zh(StorageFailureKind::CorruptDatabase).into(),
             summary_en: storage_failure_kind_summary_en(StorageFailureKind::CorruptDatabase).into(),
         },
         RuntimeError::Storage(StorageError::UnsupportedDatabaseVersion) => {
             StartupStorageFailure::Database {
                 kind: StorageFailureKind::HigherSchemaVersion,
-                summary: StorageError::UnsupportedDatabaseVersion.summary().into(),
+                summary: storage_failure_kind_summary_zh(StorageFailureKind::HigherSchemaVersion)
+                    .into(),
                 summary_en: storage_failure_kind_summary_en(
                     StorageFailureKind::HigherSchemaVersion,
                 )
                 .into(),
             }
         }
-        error => StartupStorageFailure::Host {
-            summary: error.summary().into(),
+        _ => StartupStorageFailure::Host {
+            summary: "无法打开 Pamu 运行时存储。".into(),
             summary_en: "Could not open Pamu runtime storage.".into(),
         },
     }

@@ -8,7 +8,7 @@ use crate::{host_contracts::CommandFailureCode, storage::BackupValidationErrorKi
 pub enum StorageError {
     #[error("Insufficient disk space; free up space and retry")]
     DiskFull,
-    #[error("Session database is corrupted or not a valid SQLite database")]
+    #[error("Thread database is corrupted or not a valid SQLite database")]
     CorruptDatabase,
     #[error("Invalid database snapshot: {0}")]
     InvalidBackup(BackupValidationErrorKind),
@@ -24,7 +24,7 @@ pub enum StorageError {
     UnsupportedDatabaseVersion,
     #[error("Filesystem error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("Session database error: {0}")]
+    #[error("Thread database error: {0}")]
     Database(#[from] rusqlite::Error),
 }
 
@@ -173,7 +173,7 @@ impl StorageError {
     pub fn summary(&self) -> &'static str {
         match self {
             Self::DiskFull => "Insufficient disk space",
-            Self::CorruptDatabase => "Session database is corrupted or unreadable",
+            Self::CorruptDatabase => "Thread database is corrupted or unreadable",
             Self::InvalidBackup(kind) => match kind {
                 BackupValidationErrorKind::FileUnreadable => "Snapshot file is unreadable",
                 BackupValidationErrorKind::PathNotRegularFile => {
@@ -209,13 +209,13 @@ impl StorageError {
                     "Local data was created by a newer version of Pamu"
                 }
                 crate::storage::StorageFailureKind::CorruptDatabase => {
-                    "Session database is corrupted or unreadable"
+                    "Thread database is corrupted or unreadable"
                 }
                 crate::storage::StorageFailureKind::DiskFull => {
                     "Insufficient disk space to open database"
                 }
                 crate::storage::StorageFailureKind::DatabaseError => {
-                    "Could not open session database"
+                    "Could not open thread database"
                 }
                 crate::storage::StorageFailureKind::DatabaseLocked => {
                     "Database is in use or inaccessible"
@@ -227,9 +227,9 @@ impl StorageError {
             Self::Io(_) => "Filesystem error",
             Self::Database(err) if Self::is_disk_full_sqlite(err) => "Insufficient disk space",
             Self::Database(err) if Self::is_corrupt_sqlite(err) => {
-                "Session database is corrupted or unreadable"
+                "Thread database is corrupted or unreadable"
             }
-            Self::Database(_) => "Session database error",
+            Self::Database(_) => "Thread database error",
         }
     }
 }

@@ -378,6 +378,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
                     provider,
                 },
                 advance_compaction_on_abort: true,
+                pre_armed_guard: None,
             },
         )
         .await;

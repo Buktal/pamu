@@ -59,7 +59,7 @@ enum ConnectionEventOutcome {
 }
 
 impl State {
-    /// Handles the periodic ~90ms batch timer callback by broadcasting coalesced streaming deltas.
+    /// Handles the periodic 24ms batch timer callback by broadcasting coalesced streaming deltas.
     fn on_batch_timer(&mut self, thread_id: Uuid, turn_id: Uuid) {
         if self
             .live_turns
@@ -780,7 +780,7 @@ impl State {
 
         // Always release the workspace write lease synchronously when a turn settles so subscribers
         // observing terminal `TurnState` never race a lingering lease (post-turn checkpoint `after`
-        // capture already ran off-lock in `connection.rs` prior to entering `finish`).
+        // capture already ran off-lock in `connection/session.rs` prior to entering `finish`).
         self.settle_in_flight_handoff_on_finish(thread_id, turn_id, status);
         self.release_write_lease_and_promote(thread_id, Some(turn_id));
         self.on_turn_finished_compaction_hooks(thread_id, turn_id);

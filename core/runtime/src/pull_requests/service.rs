@@ -148,11 +148,9 @@ impl ExitBlockerSource for ServiceDeliveryExitProvider {
         let Some(inner) = self.weak.upgrade() else {
             return;
         };
-        summary.active_git_deliveries.extend(
-            inner.delivery_registry.exit_summaries(|workspace_id| {
-                inner.runtime.cached_workspace_name_sync(workspace_id)
-            }),
-        );
+        summary
+            .active_git_deliveries
+            .extend(inner.delivery_registry.exit_summaries(|_| None));
     }
 }
 

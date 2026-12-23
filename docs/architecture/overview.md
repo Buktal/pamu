@@ -18,7 +18,7 @@ flowchart LR
     Adapters -.->|"按会话原生直传"| ExtMcp["外部 MCP 服务"]
 ```
 
-- 宿主经 `RuntimeServices::open_with_resolver` 一次装配 `AgentRuntime` 与全部同级子系统句柄，共享 `WorkspaceRoots`、`ExecutionRoot` 校验、弱引用生命周期钩子、唯一共享 `reqwest::Client` 出站代理与退出屏障。
+- 宿主经 `RuntimeBuilder::build_services` 一次装配 `AgentRuntime` 与全部同级子系统句柄，共享 `WorkspaceRoots`、`ExecutionRoot` 校验、弱引用生命周期钩子、唯一共享 `reqwest::Client` 出站代理与退出屏障。
 - 所有 IPC 命令与事件经 `tauri-specta` v2 Builder 统一注册并生成强类型绑定，统一受 `MainWindow` 提取器守卫；跨语言 DTO、事件名、失败码与常量以 Rust 为唯一来源生成至 `@pamu/contracts`。
 
 ## 目录结构

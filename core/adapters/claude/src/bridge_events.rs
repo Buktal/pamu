@@ -120,7 +120,7 @@ impl BridgeEventTranslator {
             .get("type")
             .and_then(Value::as_str)
             .map(ToOwned::to_owned)
-            .ok_or_else(|| "Claude 桥接事件缺少 type 字段".to_string())?;
+            .ok_or_else(|| "Claude bridge event is missing type field".to_string())?;
         match kind.as_str() {
             "toolCallStarted" => self.translate_tool_started(frame).map(Some),
             "toolCallUpdated" => self.translate_tool_updated(frame),
@@ -129,14 +129,14 @@ impl BridgeEventTranslator {
             "turnFinished" => self.translate_turn_finished(frame).map(Some),
             _ => serde_json::from_value::<ProviderEvent>(frame)
                 .map(Some)
-                .map_err(|err| format!("无法解析 Claude 桥接事件（{kind}）：{err}")),
+                .map_err(|err| format!("Failed to parse Claude bridge event ({kind}): {err}")),
         }
     }
 
     /// Classifies `rawToolName`, extracts title/command/input, and emits `ToolCallStarted`.
     fn translate_tool_started(&mut self, frame: Value) -> Result<ProviderEvent, String> {
         let raw: RawToolCallStarted = serde_json::from_value(frame)
-            .map_err(|err| format!("无效的 toolCallStarted：{err}"))?;
+            .map_err(|err| format!("Invalid toolCallStarted: {err}"))?;
         let kind = classify_tool_kind(&raw.raw_tool_name);
         let title = extract_tool_title(&raw.raw_tool_name, kind, raw.raw_input.as_ref());
         let command = (kind == ToolKind::Command)
@@ -168,7 +168,7 @@ impl BridgeEventTranslator {
     /// Recomputes changed tool metadata or summary titles and emits `ToolCallUpdated` when non-empty.
     fn translate_tool_updated(&mut self, frame: Value) -> Result<Option<ProviderEvent>, String> {
         let raw: RawToolCallUpdated = serde_json::from_value(frame)
-            .map_err(|err| format!("无效的 toolCallUpdated：{err}"))?;
+            .map_err(|err| format!("Invalid toolCallUpdated: {err}"))?;
         let mut title_out: Option<String> = None;
         let mut command_out: Option<String> = None;
         let mut input_out: Option<String> = None;
@@ -243,7 +243,7 @@ impl BridgeEventTranslator {
     /// Translates `toolCallCompleted` using Rust `classify_tool_kind` and `inspect_command_result`.
     fn translate_tool_completed(&mut self, frame: Value) -> Result<ProviderEvent, String> {
         let raw: RawToolCallCompleted = serde_json::from_value(frame)
-            .map_err(|err| format!("无效的 toolCallCompleted：{err}"))?;
+            .map_err(|err| format!("Invalid toolCallCompleted: {err}"))?;
         let kind = self
             .tools
             .get(&raw.call_id)
@@ -273,14 +273,17 @@ impl BridgeEventTranslator {
             } else if raw.is_error || exit_code.is_some_and(|code| code != 0) {
                 status = ToolCallStatus::Failed;
                 error = if raw.result_text.is_empty() {
-                    Some(format!("命令退出码 {}", exit_code.unwrap_or(1)))
+                    Some(format!(
+                        "Command exited with code {}",
+                        exit_code.unwrap_or(1)
+                    ))
                 } else {
                     Some(raw.result_text)
                 };
             }
         } else if raw.is_error {
             error = Some(if raw.result_text.is_empty() {
-                "工具调用失败".into()
+                "Tool call failed".into()
             } else {
                 raw.result_text
             });
@@ -306,7 +309,7 @@ impl BridgeEventTranslator {
     /// Translates `subagentItemDelta`, classifying any nested `rawToolName` via `classify_tool_kind`.
     fn translate_subagent_delta(&self, frame: Value) -> Result<ProviderEvent, String> {
         let raw: RawSubagentItemDeltaEvent = serde_json::from_value(frame)
-            .map_err(|err| format!("无效的 subagentItemDelta：{err}"))?;
+            .map_err(|err| format!("Invalid subagentItemDelta: {err}"))?;
         let d = raw.delta;
         let tool_kind = d.raw_tool_name.as_deref().map(classify_tool_kind);
         let title = d.title.or_else(|| {
@@ -339,7 +342,7 @@ impl BridgeEventTranslator {
     /// Translates `turnFinished`, classifying raw failure fields via `pamu_adapter_support::failure`.
     fn translate_turn_finished(&mut self, frame: Value) -> Result<ProviderEvent, String> {
         let raw: RawTurnFinished =
-            serde_json::from_value(frame).map_err(|err| format!("无效的 turnFinished：{err}"))?;
+            serde_json::from_value(frame).map_err(|err| format!("Invalid turnFinished: {err}"))?;
         self.tools.clear();
         let failure = if raw.status == TurnStatus::Failed {
             let summary = raw
@@ -348,7 +351,7 @@ impl BridgeEventTranslator {
                 .or(raw.error.as_deref())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("Claude 未能完成本轮。");
+                .unwrap_or("Claude could not complete this turn.");
             let mut hint = Map::new();
             if let Some(reset_at_ms) = raw.reset_at_ms {
                 hint.insert("reset_at_ms".into(), Value::from(reset_at_ms));

@@ -283,154 +283,219 @@ fn is_valid_optional_text(value: Option<&str>, max_len: usize) -> bool {
     })
 }
 
-/// Validates one persisted `ProviderInstanceConfig` for bounds, driver match, env safety, and secret-ref format.
-pub fn validate_provider_instance_config(instance: &ProviderInstanceConfig) -> Result<(), String> {
+/// Typed validation error returned when a persisted `ProviderInstanceConfig` violates bounds or safety rules.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ProviderConfigValidationError(String);
+
+impl ProviderConfigValidationError {
+    /// Wraps a controlled English validation diagnostic message.
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// Validates one persisted `ProviderInstanceConfig` for bounds, provider match, env safety, and secret-ref format.
+pub fn validate_provider_instance_config(
+    instance: &ProviderInstanceConfig,
+) -> Result<(), ProviderConfigValidationError> {
     if !is_valid_instance_id(&instance.id) {
-        return Err("Provider 实例 ID 格式无效".into());
+        return Err(ProviderConfigValidationError::new(
+            "Invalid provider instance ID format",
+        ));
     }
     let trimmed_name = instance.display_name.trim();
     if trimmed_name.is_empty()
         || trimmed_name.chars().count() > MAX_DISPLAY_NAME_CHARS
         || trimmed_name.chars().any(char::is_control)
     {
-        return Err("Provider 实例名称无效或超过 64 个字符".into());
+        return Err(ProviderConfigValidationError::new(
+            "Provider instance display name is empty, contains control characters, or exceeds 64 characters",
+        ));
     }
     if instance.config.provider_kind() != instance.provider_kind {
-        return Err("Provider instance config does not match provider kind".into());
+        return Err(ProviderConfigValidationError::new(
+            "Provider instance config does not match provider kind",
+        ));
     }
     if instance.builtin_default
         && instance.provider_kind.default_instance_id() != Some(instance.id.as_str())
     {
-        return Err("Built-in default instance identifier mismatch".into());
+        return Err(ProviderConfigValidationError::new(
+            "Built-in default instance identifier mismatch",
+        ));
     }
     if instance.environment.len() > MAX_ENV_VARS_PER_INSTANCE {
-        return Err("单个 Provider 实例的环境变量数量超过上限".into());
+        return Err(ProviderConfigValidationError::new(
+            "Provider instance environment variable count exceeds limit",
+        ));
     }
     let mut env_names = HashSet::new();
     for entry in &instance.environment {
         if !is_valid_env_var_name(&entry.name) {
-            return Err(format!("环境变量名无效：{}", entry.name));
+            return Err(ProviderConfigValidationError::new(format!(
+                "Invalid environment variable name: {}",
+                entry.name
+            )));
         }
         if !env_names.insert(entry.name.to_ascii_uppercase()) {
-            return Err(format!("存在重复的环境变量：{}", entry.name));
+            return Err(ProviderConfigValidationError::new(format!(
+                "Duplicate environment variable name: {}",
+                entry.name
+            )));
         }
         if entry.sensitive {
             if entry.value.is_some() {
-                return Err("敏感环境变量禁止以明文保存在设置中".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Sensitive environment variables must not store plaintext values",
+                ));
             }
             if let Some(secret_ref) = entry.secret_ref.as_deref()
                 && !is_valid_secret_ref(secret_ref)
             {
-                return Err("敏感环境变量凭据引用无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid secret reference on sensitive environment variable",
+                ));
             }
         } else {
             if entry.secret_ref.is_some() {
-                return Err("非敏感环境变量不应携带凭据引用".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Non-sensitive environment variables must not carry a secret reference",
+                ));
             }
             if entry
                 .value
                 .as_deref()
                 .is_some_and(|v| v.contains('\0') || v.len() > 8192)
             {
-                return Err(format!(
-                    "环境变量值包含非法字符或超过长度上限：{}",
+                return Err(ProviderConfigValidationError::new(format!(
+                    "Environment variable value contains NUL byte or exceeds max length: {}",
                     entry.name
-                ));
+                )));
             }
         }
     }
     if !is_valid_optional_text(instance.last_model_id.as_deref(), 256) {
-        return Err("默认模型标识无效".into());
+        return Err(ProviderConfigValidationError::new(
+            "Invalid default model identifier",
+        ));
     }
     if !is_valid_optional_text(instance.last_reasoning_effort.as_deref(), 64) {
-        return Err("默认推理强度标识无效".into());
+        return Err(ProviderConfigValidationError::new(
+            "Invalid default reasoning effort identifier",
+        ));
     }
     validate_provider_config(&instance.config)
 }
 
-/// Validates provider-specific configuration bounds and opaque secret references.
-fn validate_provider_config(config: &ProviderConfig) -> Result<(), String> {
-    let check_models = |models: &[String]| -> Result<(), String> {
-        if models.len() > MAX_CUSTOM_MODELS_PER_INSTANCE {
-            return Err("自定义模型数量超过上限".into());
+/// Validates custom model identifier count and string bounds for one provider instance.
+fn validate_custom_models(models: &[String]) -> Result<(), ProviderConfigValidationError> {
+    if models.len() > MAX_CUSTOM_MODELS_PER_INSTANCE {
+        return Err(ProviderConfigValidationError::new(
+            "Custom model count exceeds limit",
+        ));
+    }
+    for model in models {
+        if !is_valid_optional_text(Some(model.as_str()), 256) {
+            return Err(ProviderConfigValidationError::new(
+                "Invalid custom model identifier",
+            ));
         }
-        for model in models {
-            if !is_valid_optional_text(Some(model.as_str()), 256) {
-                return Err("自定义模型标识无效".into());
-            }
-        }
-        Ok(())
-    };
+    }
+    Ok(())
+}
 
+/// Validates provider-specific configuration bounds and opaque secret references.
+fn validate_provider_config(config: &ProviderConfig) -> Result<(), ProviderConfigValidationError> {
     match config {
         ProviderConfig::Claude(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.home_path.as_deref(), MAX_CONFIG_PATH_LEN)
             {
-                return Err("Claude 实例路径配置无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid Claude instance path configuration",
+                ));
             }
-            check_models(&cfg.custom_models)
+            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Codex(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.home_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.shadow_home_path.as_deref(), MAX_CONFIG_PATH_LEN)
             {
-                return Err("Codex 实例路径配置无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid Codex instance path configuration",
+                ));
             }
-            check_models(&cfg.custom_models)
+            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Antigravity(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.gcp_project.as_deref(), 256)
                 || !is_valid_optional_text(cfg.gcp_location.as_deref(), 128)
             {
-                return Err("Antigravity 实例配置无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid Antigravity instance configuration",
+                ));
             }
             if let Some(secret_ref) = cfg.api_key_secret_ref.as_deref()
                 && !is_valid_secret_ref(secret_ref)
             {
-                return Err("Antigravity API Key 凭据引用无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid Antigravity API key secret reference",
+                ));
             }
-            check_models(&cfg.custom_models)
+            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::OpenCode(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.server_url.as_deref(), MAX_CONFIG_PATH_LEN)
             {
-                return Err("OpenCode 实例配置无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid OpenCode instance configuration",
+                ));
             }
             if let Some(secret_ref) = cfg.server_password_secret_ref.as_deref()
                 && !is_valid_secret_ref(secret_ref)
             {
-                return Err("OpenCode 服务密码凭据引用无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid OpenCode server password secret reference",
+                ));
             }
-            check_models(&cfg.custom_models)
+            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Pi(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.launch_args.as_deref(), MAX_CONFIG_PATH_LEN)
             {
-                return Err("Pi 实例配置无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid Pi instance configuration",
+                ));
             }
-            check_models(&cfg.custom_models)
+            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Acp(cfg) => {
             if !is_valid_optional_text(cfg.agent_id.as_deref(), 128)
                 || !is_valid_optional_text(cfg.command_path.as_deref(), MAX_CONFIG_PATH_LEN)
                 || !is_valid_optional_text(cfg.auth_method_id.as_deref(), 128)
             {
-                return Err("通用 ACP 实例配置无效".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid generic ACP instance configuration",
+                ));
             }
             if cfg.command_args.len() > MAX_ACP_COMMAND_ARGS {
-                return Err("通用 ACP 启动参数数量超过上限".into());
+                return Err(ProviderConfigValidationError::new(
+                    "Generic ACP command argument count exceeds limit",
+                ));
             }
             for arg in &cfg.command_args {
                 if arg.len() > MAX_CONFIG_PATH_LEN || arg.contains('\0') {
-                    return Err("通用 ACP 启动参数包含非法字符或超长".into());
+                    return Err(ProviderConfigValidationError::new(
+                        "Generic ACP command argument contains NUL byte or exceeds max length",
+                    ));
                 }
             }
-            check_models(&cfg.custom_models)
+            validate_custom_models(&cfg.custom_models)
         }
     }
 }

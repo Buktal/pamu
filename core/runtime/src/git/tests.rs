@@ -1729,4 +1729,83 @@ mod remote_push_tests {
         assert!(detached.detached_head);
         assert!(detached.branches.iter().all(|b| !b.is_current));
     }
+
+    /// Deterministically verifies that a stdout overflow occurring before `wait_managed_child`
+    /// registers its waiter is retained via `notify_one()` and reclaims the sleeping child tree.
+    #[tokio::test]
+    async fn wait_managed_child_retains_early_stdout_overflow_permit_and_cancels_cleanly() {
+        let Ok(node) = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        ) else {
+            return;
+        };
+
+        // 1. Overflow before `wait_managed_child` begins polling must still trigger kill_tree().
+        let mut flood_cmd = pamu_platform::process::command(&node);
+        flood_cmd
+            .args([
+                "-e",
+                "process.stdout.write('x'.repeat(8192)); setTimeout(() => {}, 30000);",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = pamu_platform::process::ManagedChild::spawn(flood_cmd).unwrap();
+        let stdout_pipe = child.take_stdout().unwrap();
+        let overflow_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+        let notify_task = std::sync::Arc::clone(&overflow_notify);
+        let stdout_task = tokio::spawn(async move {
+            crate::git::cli::read_bounded_stdout_async(stdout_pipe, 1024, None, notify_task).await
+        });
+        let (_, truncated, _) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), stdout_task)
+                .await
+                .expect("stdout reader must hit cap quickly")
+                .expect("stdout task join")
+                .expect("stdout read");
+        assert!(truncated, "stdout reader must detect overflow");
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            crate::git::cli::wait_managed_child(&mut child, None, &overflow_notify, None),
+        )
+        .await
+        .expect("early overflow permit must wake wait_managed_child immediately")
+        .expect("wait_managed_child");
+        assert!(matches!(
+            outcome,
+            crate::git::cli::ManagedWaitOutcome::Overflowed
+        ));
+
+        // 2. Cancelling a live sleeping subprocess via CancellationToken returns Cancelled promptly.
+        let mut sleep_cmd = pamu_platform::process::command(&node);
+        sleep_cmd
+            .args(["-e", "setTimeout(() => {}, 30000);"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut sleep_child = pamu_platform::process::ManagedChild::spawn(sleep_cmd).unwrap();
+        let no_overflow = tokio::sync::Notify::new();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let trigger = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            trigger.cancel();
+        });
+        let cancel_outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            crate::git::cli::wait_managed_child(
+                &mut sleep_child,
+                None,
+                &no_overflow,
+                Some(&cancel),
+            ),
+        )
+        .await
+        .expect("cancellation must reclaim sleeping child immediately")
+        .expect("wait_managed_child");
+        assert!(matches!(
+            cancel_outcome,
+            crate::git::cli::ManagedWaitOutcome::Cancelled
+        ));
+    }
 }

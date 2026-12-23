@@ -61,12 +61,30 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Atomically writes `bytes` to `path` via `tempfile::NamedTempFile`, `sync_all`, and retry-hardened rename.
 pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_bytes_atomic_inner(path, bytes, false)
+}
+
+/// Atomically writes `bytes` to `path` with owner-only `0600` permissions on Unix before rename.
+pub fn write_bytes_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_bytes_atomic_inner(path, bytes, true)
+}
+
+/// Shared atomic-write implementation backing `write_bytes_atomic` and `write_bytes_atomic_private`.
+fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], private_mode: bool) -> io::Result<()> {
     let parent = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(unix)]
+    if private_mode {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = private_mode;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
     let temp_path = tmp.into_temp_path();

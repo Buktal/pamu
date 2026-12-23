@@ -25,7 +25,7 @@ mod native_storage_failure_tests {
 
     use super::super::native_failure::{
         FailureNotice, LocalizedText, StartupStorageFailure, StorageFailureAction,
-        format_cold_data_failure_message, format_issue_message,
+        classify_runtime_open_failure, format_cold_data_failure_message, format_issue_message,
         format_storage_open_failure_message, storage_failure_action,
     };
     use crate::host_store::settings::{
@@ -236,6 +236,47 @@ mod native_storage_failure_tests {
         let third_marker = RunMarker::start(dir.path(), Uuid::new_v4()).unwrap();
         assert_eq!(third_marker.unclean_exit(), None);
         third_marker.finish().unwrap();
+    }
+
+    /// Verifies `classify_runtime_open_failure` emits pure Chinese in Chinese mode and pure English
+    /// using "thread database" (never "session database") in English mode.
+    #[test]
+    fn classify_runtime_open_failure_preserves_bilingual_thread_database_copy() {
+        use pamu_agent_runtime::{RuntimeError, StorageError, StorageOpenFailure};
+        let cases = [
+            RuntimeError::Storage(StorageError::CorruptDatabase),
+            RuntimeError::Storage(StorageError::UnsupportedDatabaseVersion),
+            RuntimeError::Storage(StorageError::OpenFailed(Box::new(StorageOpenFailure {
+                kind: StorageFailureKind::DatabaseLocked,
+                summary: "线程数据库被占用".into(),
+                found_version: None,
+                supported_version: 1,
+            }))),
+            RuntimeError::Storage(StorageError::DiskFull),
+        ];
+        let id = Uuid::nil();
+        let data_dir = Path::new("/tmp/pamu-data");
+        for error in cases {
+            let classified = classify_runtime_open_failure(error);
+            let zh = format_storage_open_failure_message(&classified, data_dir, None, id, false);
+            let en = format_storage_open_failure_message(&classified, data_dir, None, id, true);
+            assert!(
+                zh.chars().any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+                "expected Chinese summary in zh dialog: {zh}"
+            );
+            assert!(
+                !zh.contains("Thread database") && !zh.contains("Local data was created"),
+                "English summary leaked into zh dialog: {zh}"
+            );
+            assert!(
+                !en.chars().any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+                "CJK leaked into en dialog: {en}"
+            );
+            assert!(
+                !en.to_ascii_lowercase().contains("session database"),
+                "deprecated 'session database' leaked into en dialog: {en}"
+            );
+        }
     }
 }
 
@@ -1613,5 +1654,107 @@ mod notification_click_tests {
             }))
             .unwrap();
         assert!(extract_notification_click_target(&invalid_tid).is_none());
+    }
+
+    /// Verifies `BoundedResyncCache` replays every active key on broadcast lag, increments
+    /// revisions across repeated lags, and evicts least-recently-used keys past `MAX_CACHED_RESYNC_KEYS`.
+    #[tokio::test]
+    async fn bounded_resync_cache_preserves_multi_key_lag_resync_and_enforces_lru_cap() {
+        use std::sync::{Arc, Mutex};
+        use tokio::sync::broadcast;
+        use tokio_util::sync::CancellationToken;
+
+        use super::super::subscriptions::{
+            BoundedResyncCache, MAX_CACHED_RESYNC_KEYS, forward_broadcast_stream,
+        };
+
+        let mut cache = BoundedResyncCache::new(MAX_CACHED_RESYNC_KEYS);
+        for idx in 0..(MAX_CACHED_RESYNC_KEYS + 5) {
+            cache.record(format!("root-{idx}"), idx as u64);
+        }
+        let retained = cache.collect_resync_events(|v| v);
+        assert_eq!(retained.len(), MAX_CACHED_RESYNC_KEYS);
+        assert!(!retained.contains(&0));
+        assert!(!retained.contains(&4));
+        assert!(retained.contains(&5));
+        assert!(retained.contains(&(MAX_CACHED_RESYNC_KEYS as u64 + 4)));
+
+        // Exercise `forward_broadcast_stream` with a tiny broadcast queue so `RecvError::Lagged` fires.
+        let (tx, rx) = broadcast::channel::<(String, u64)>(2);
+        let shutdown = CancellationToken::new();
+        let cache = Arc::new(Mutex::new(BoundedResyncCache::new(MAX_CACHED_RESYNC_KEYS)));
+        let resynced = Arc::new(Mutex::new(Vec::<(String, u64)>::new()));
+        {
+            let mut guard = cache.lock().unwrap();
+            guard.record("ws-a".into(), ("ws-a".into(), 10));
+            guard.record("ws-b".into(), ("ws-b".into(), 20));
+        }
+        // Overflow capacity=2 channel before forwarder polls so receiver gets `Lagged`.
+        for rev in 1..=5 {
+            let _ = tx.send(("ws-c".into(), rev));
+        }
+        drop(tx);
+
+        let cache_for_emit = Arc::clone(&cache);
+        let cache_for_lag = Arc::clone(&cache);
+        let resynced_for_lag = Arc::clone(&resynced);
+        forward_broadcast_stream(
+            "test-multi-key",
+            rx,
+            shutdown,
+            move |(key, rev)| {
+                cache_for_emit
+                    .lock()
+                    .unwrap()
+                    .record(key.clone(), (key, rev));
+            },
+            move |_skipped| {
+                let events = cache_for_lag
+                    .lock()
+                    .unwrap()
+                    .collect_resync_events(|(key, rev)| (key, rev.saturating_add(1)));
+                resynced_for_lag.lock().unwrap().extend(events);
+                async {}
+            },
+        )
+        .await;
+
+        let replayed = resynced.lock().unwrap().clone();
+        assert!(
+            replayed.contains(&("ws-a".into(), 11)),
+            "ws-a must be resynced with incremented revision; got {replayed:?}"
+        );
+        assert!(
+            replayed.contains(&("ws-b".into(), 21)),
+            "ws-b must be resynced with incremented revision; got {replayed:?}"
+        );
+        // Second lag cycle increments from the updated snapshots (11 -> 12, 21 -> 22).
+        let second = cache
+            .lock()
+            .unwrap()
+            .collect_resync_events(|(key, rev)| (key, rev.saturating_add(1)));
+        assert!(second.contains(&("ws-a".into(), 12)));
+        assert!(second.contains(&("ws-b".into(), 22)));
+    }
+
+    /// Verifies `BoundedActiveThreadTracker` enforces `MAX_TRACKED_ACTIVE_THREADS` by evicting oldest entries.
+    #[test]
+    fn active_thread_tracker_evicts_oldest_beyond_cap() {
+        use super::super::subscriptions::{BoundedActiveThreadTracker, MAX_TRACKED_ACTIVE_THREADS};
+        use std::collections::HashSet;
+
+        let mut tracker = BoundedActiveThreadTracker::new(MAX_TRACKED_ACTIVE_THREADS);
+        let ws = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        tracker.mark_running(first, Some(ws));
+        let mut last = first;
+        for _ in 0..MAX_TRACKED_ACTIVE_THREADS {
+            last = Uuid::new_v4();
+            tracker.mark_running(last, Some(ws));
+        }
+        assert_eq!(tracker.workspace_id(&first), None);
+        assert_eq!(tracker.workspace_id(&last), Some(ws));
+        let stale = tracker.drain_stale(&HashSet::new());
+        assert_eq!(stale.len(), MAX_TRACKED_ACTIVE_THREADS);
     }
 }

@@ -501,7 +501,7 @@ async fn forward_messages(
                             break error.to_string();
                         }
                     } else {
-                        persist.detach_with_logging();
+                        persist.detach_with_logging(&runtime_arc);
                     }
                     if let Err(error) = run_deferred_receive_action(&runtime_arc, deferred).await {
                         break error.to_string();
@@ -532,7 +532,13 @@ pub(in crate::runtime) async fn stop_watchdog_after(
     turn_id: Uuid,
     deadline: Duration,
 ) {
-    sleep_until(Instant::now() + deadline).await;
+    let Some(shutdown) = inner.upgrade().map(|i| i.shutdown_token.clone()) else {
+        return;
+    };
+    tokio::select! {
+        _ = shutdown.cancelled() => return,
+        _ = sleep_until(Instant::now() + deadline) => {}
+    }
     let Some(inner) = inner.upgrade() else {
         return;
     };
@@ -584,17 +590,6 @@ pub(in crate::runtime) async fn stop_watchdog_after(
 }
 
 impl AgentRuntime {
-    /// Returns whether `thread_id` currently owns a live provider connection handle.
-    #[doc(hidden)]
-    pub async fn has_live_connection(&self, thread_id: Uuid) -> bool {
-        self.inner
-            .state
-            .lock()
-            .await
-            .connections
-            .contains_key(&thread_id)
-    }
-
     /// Reclaims idle provider connections older than `max_idle`, preserving any connection with
     /// an active turn, pending interaction, or active native subagent, and returns the count.
     #[doc(hidden)]
@@ -635,7 +630,9 @@ impl AgentRuntime {
         let now_ms = now_epoch_millis();
         for (thread_id, commands, closed, drained) in stale {
             settle_drained_connection_subagents(&self.inner, thread_id, drained, now_ms).await;
-            tokio::spawn(teardown_provider_connection(None, commands, closed));
+            self.inner
+                .task_tracker
+                .spawn(teardown_provider_connection(None, commands, closed));
         }
         count
     }

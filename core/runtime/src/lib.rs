@@ -98,10 +98,10 @@ pub use storage::{
     INTERRUPTED_UNSTARTED_BY_RESTART_REASON, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
     MAX_THREAD_TITLE_CHARS, NewUsageRecordInput, ORPHAN_TEMP_MAX_AGE, SEARCH_CANDIDATE_LIMIT,
     SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS, SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS,
-    SearchPolicy, StorageFailureKind, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
-    ThreadSearchResponse, backups_dir_for_data_dir, create_database_snapshot_from_conn,
-    prepare_database_restore, prune_backups, quarantine_database_files, sweep_orphan_backup_temps,
-    validate_restore_snapshot,
+    SearchPolicy, StorageFailureKind, StorageOpenFailure, ThreadSearchMatchKind, ThreadSearchMode,
+    ThreadSearchQuery, ThreadSearchResponse, backups_dir_for_data_dir,
+    create_database_snapshot_from_conn, prepare_database_restore, prune_backups,
+    quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
 pub use support::time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp};
 pub use terminal::{

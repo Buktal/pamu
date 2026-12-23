@@ -4219,4 +4219,236 @@ mod runtime_lifecycle_and_guard_hardening {
             Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
         ));
     }
+
+    /// Verifies `delete_unstarted_turn` removes rolled-back unstarted rows, search docs, and
+    /// unlocked auto-titles while `compactions.starting` blocks concurrent compaction requests.
+    #[tokio::test]
+    async fn unstarted_turn_rollback_and_compaction_starting_guard_prevent_orphans() {
+        use pamu_provider_api::CompactionTrigger;
+
+        use crate::{
+            error::SessionOpsError,
+            model::Turn,
+            session_ops::{CompactThreadRequest, TurnKind},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("rollback.sqlite3");
+        let ws_dir = dir.path().join("ws");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws_dir,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        let orphan_turn_id = Uuid::new_v4();
+        let orphan_turn = Turn {
+            id: orphan_turn_id,
+            kind: TurnKind::Standard,
+            ordinal: 1,
+            instance_id: Some(thread.instance_id.clone()),
+            provider: Some(thread.provider.provider.clone()),
+            model_id: None,
+            prompt: "temporary prompt".into(),
+            response: String::new(),
+            status: pamu_provider_api::TurnStatus::Queued,
+            permission_mode: PermissionMode::Ask,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: 1,
+            completed_at: None,
+        };
+        let tid = thread.id;
+        runtime
+            .inner
+            .store
+            .write(move |store| store.insert_turn(tid, &orphan_turn, 0, 1))
+            .await
+            .unwrap();
+        runtime
+            .inner
+            .store
+            .write(move |store| store.delete_unstarted_turn(tid, orphan_turn_id))
+            .await
+            .unwrap();
+        let snap = runtime.snapshot(thread.id).await.unwrap();
+        assert!(
+            snap.turns.is_empty(),
+            "rolled-back unstarted turn must be gone"
+        );
+        assert!(
+            snap.thread.title.is_none(),
+            "unlocked auto-title must reset after deleting sole unstarted turn"
+        );
+
+        // With `compactions.starting` held, concurrent `compact_thread` rejects immediately
+        // and `send_turn` cannot overlap the startup reservation.
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .compactions
+            .starting
+            .insert(thread.id);
+        let compact_err = runtime
+            .compact_thread(CompactThreadRequest {
+                thread_id: thread.id,
+                trigger: CompactionTrigger::Manual,
+                custom_instructions: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            compact_err,
+            RuntimeError::SessionOps(SessionOpsError::CompactionInProgress)
+        ));
+        let send_err = runtime
+            .send(thread.id, Uuid::new_v4(), "racing message".into())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            send_err,
+            RuntimeError::Core(RuntimeCoreError::TurnInProgress)
+        ));
+        runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .compactions
+            .starting
+            .remove(&thread.id);
+        let final_snap = runtime.snapshot(thread.id).await.unwrap();
+        assert!(
+            final_snap.turns.is_empty(),
+            "rejected calls must leave zero orphan turns"
+        );
+    }
+
+    /// Verifies dropping a `PreDispatchTurnGuard` armed right after live publication settles the
+    /// `Starting` turn as `Interrupted` and releases its workspace write lease.
+    #[tokio::test]
+    async fn pre_armed_guard_drop_after_publish_releases_write_lease() {
+        use crate::runtime::commands::pre_dispatch::PreDispatchTurnGuard;
+        use crate::runtime::write_lease::{LeaseAcquisition, lease_key_for_thread};
+        use crate::turn::live::LiveTurnState;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("pre-armed-guard.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: workspace.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(pamu_provider_api::PermissionMode::AutoEdit),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        let turn_id = Uuid::new_v4();
+        let lease_key = lease_key_for_thread(&thread);
+
+        let guard = {
+            let mut state = runtime.inner.state.lock().await;
+            let acquired = state.write_leases.acquire_or_enqueue(
+                lease_key.clone(),
+                thread.id,
+                turn_id,
+                pamu_provider_api::TurnInput {
+                    prompt: "cancelled after publish".into(),
+                    permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
+                    model_id: None,
+                    reasoning_effort: None,
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                },
+            );
+            assert!(matches!(acquired, LeaseAcquisition::Acquired));
+            state.live_turns.insert(
+                thread.id,
+                LiveTurnState::new(&crate::model::Turn {
+                    id: turn_id,
+                    kind: crate::session_ops::TurnKind::Standard,
+                    ordinal: 1,
+                    instance_id: Some(thread.instance_id.clone()),
+                    provider: Some(thread.provider.provider.clone()),
+                    model_id: None,
+                    prompt: "cancelled after publish".into(),
+                    response: String::new(),
+                    status: pamu_provider_api::TurnStatus::Starting,
+                    permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    queue: None,
+                    error: None,
+                    items: Vec::new(),
+                    failure: None,
+                    checkpoint: None,
+                    started_at: 1,
+                    completed_at: None,
+                }),
+            );
+            state.pre_dispatch_turns.insert(
+                thread.id,
+                crate::runtime::state::PreDispatchState {
+                    turn_id,
+                    interrupt_requested: false,
+                },
+            );
+            PreDispatchTurnGuard::new(
+                std::sync::Arc::downgrade(&runtime.inner),
+                thread.id,
+                turn_id,
+                None,
+                false,
+            )
+        };
+
+        drop(guard);
+        runtime.inner.shutdown_token.cancel();
+        runtime.inner.task_tracker.close();
+        tokio::time::timeout(Duration::from_secs(5), runtime.inner.task_tracker.wait())
+            .await
+            .expect("tracked cleanup tasks should finish within 5s");
+
+        let state = runtime.inner.state.lock().await;
+        assert!(!state.write_leases.holds_lease(thread.id));
+        assert!(!state.pre_dispatch_turns.contains_key(&thread.id));
+        assert!(!state.live_turns.contains_key(&thread.id));
+    }
 }

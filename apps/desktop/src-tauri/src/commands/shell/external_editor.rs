@@ -227,8 +227,8 @@ pub(in crate::commands) fn resolve_windows_batch_shim_target(shim_path: &Path) -
         }
     }
 
-    // 3. Delegate static `.exe` batch shim parsing to `pamu-platform`'s shared `.cmd` shim parser.
-    pamu_platform::process::cmd_shim_entry(shim_path)
+    // 3. Delegate static `.exe` batch shim parsing to `pamu-platform`'s native-only shim resolver.
+    pamu_platform::process::cmd_shim_native_exe_entry(shim_path)
 }
 
 /// Builds a detached OS command for launching `editor_path` directly without invoking `cmd.exe`.

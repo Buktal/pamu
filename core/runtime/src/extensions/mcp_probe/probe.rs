@@ -546,6 +546,18 @@ fn classify_remote_error(
     default_stage: McpFailureStage,
 ) -> (McpFailureKind, McpFailureStage) {
     let lower = raw.to_ascii_lowercase();
+    let is_redirect_status = ["301", "302", "303", "307", "308"].iter().any(|code| {
+        lower.contains(code)
+            && (lower.contains("status")
+                || lower.contains("unexpected server response")
+                || lower.contains("http "))
+    });
+    if lower.contains("redirect") || is_redirect_status {
+        return (
+            McpFailureKind::InvalidConfig,
+            McpFailureStage::TransportConnect,
+        );
+    }
     if lower.contains("auth required")
         || lower.contains("insufficient scope")
         || lower.contains("401")

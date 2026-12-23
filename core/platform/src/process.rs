@@ -12,7 +12,6 @@ use std::{
     time::Duration,
 };
 
-pub use process_wrap::std::ChildWrapper as StdChildWrapper;
 use tokio::process::Command;
 use tokio::{io::AsyncReadExt, time::timeout};
 
@@ -243,8 +242,8 @@ pub fn node_script_entry(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Resolves a Windows `.cmd`/`.bat` shim to the native binary or Node script it launches.
-pub fn cmd_shim_entry(path: &Path) -> Option<PathBuf> {
+/// Reads bounded UTF-8 text from a Windows `.cmd`/`.bat` batch shim file.
+fn read_cmd_shim_text(path: &Path) -> Option<String> {
     if !cfg!(windows) || !path.is_file() {
         return None;
     }
@@ -260,15 +259,16 @@ pub fn cmd_shim_entry(path: &Path) -> Option<PathBuf> {
         .take(MAX_CMD_SHIM_BYTES)
         .read_to_end(&mut bytes)
         .ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let target = parse_cmd_shim_target(&text, path)?;
-    native_entry(&target).or_else(|| node_script_entry(&target))
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Extracts the last relative `%dp0%...`/`%~dp0...` or static absolute `.exe` target from a Windows shim.
-pub fn parse_cmd_shim_target(text: &str, shim: &Path) -> Option<PathBuf> {
-    let base = shim.parent()?;
-    let mut candidate: Option<PathBuf> = None;
+/// Extracts quoted `%dp0%`/`%~dp0` relative targets and static absolute `.exe` paths from a Windows shim,
+/// skipping interpreter wrappers (`node`/`node.exe`/`cmd`/`cmd.exe`).
+pub(crate) fn extract_cmd_shim_candidates(text: &str, shim: &Path) -> Vec<PathBuf> {
+    let Some(base) = shim.parent() else {
+        return Vec::new();
+    };
+    let mut candidates = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find('"') {
         rest = &rest[start + 1..];
@@ -292,17 +292,42 @@ pub fn parse_cmd_shim_target(text: &str, shim: &Path) -> Option<PathBuf> {
         } else {
             continue;
         };
-        let is_node = target
+        let is_wrapper = target
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| {
-                name.eq_ignore_ascii_case("node") || name.eq_ignore_ascii_case("node.exe")
+                ["node", "node.exe", "cmd", "cmd.exe"]
+                    .iter()
+                    .any(|wrapper| name.eq_ignore_ascii_case(wrapper))
             });
-        if !is_node {
-            candidate = Some(target);
+        if !is_wrapper {
+            candidates.push(target);
         }
     }
-    candidate
+    candidates
+}
+
+/// Resolves a Windows `.cmd`/`.bat` shim to the last runnable native binary or Node script it invokes.
+pub fn cmd_shim_entry(path: &Path) -> Option<PathBuf> {
+    let text = read_cmd_shim_text(path)?;
+    extract_cmd_shim_candidates(&text, path)
+        .into_iter()
+        .rev()
+        .find_map(|target| native_entry(&target).or_else(|| node_script_entry(&target)))
+}
+
+/// Resolves a Windows `.cmd`/`.bat` shim strictly to its native `.exe` target without accepting
+/// Node scripts or trailing data arguments (preventing `ERROR_BAD_EXE_FORMAT` on direct spawn).
+pub fn cmd_shim_native_exe_entry(path: &Path) -> Option<PathBuf> {
+    let text = read_cmd_shim_text(path)?;
+    extract_cmd_shim_candidates(&text, path)
+        .into_iter()
+        .find_map(|target| native_entry(&target))
+}
+
+/// Extracts the last relative `%dp0%...`/`%~dp0...` or static absolute `.exe` target from a Windows shim.
+pub fn parse_cmd_shim_target(text: &str, shim: &Path) -> Option<PathBuf> {
+    extract_cmd_shim_candidates(text, shim).into_iter().last()
 }
 
 /// Resolves an npm-installed CLI entry point across native binaries, scripts, and Windows shims.
@@ -389,73 +414,12 @@ pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
     command
 }
 
-/// Owned `std::process` child handle supervised by `process-wrap` (`JobObject` / `ProcessGroup`).
-/// Automatically terminates the process tree and reaps the child if dropped before exit.
-pub struct StdManagedChild(Box<dyn StdChildWrapper>);
-
-impl StdManagedChild {
-    /// Takes the child's stdin pipe if configured as piped.
-    pub fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
-        self.0.stdin().take()
-    }
-
-    /// Takes the child's stdout pipe if configured as piped.
-    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
-        self.0.stdout().take()
-    }
-
-    /// Takes the child's stderr pipe if configured as piped.
-    pub fn take_stderr(&mut self) -> Option<std::process::ChildStderr> {
-        self.0.stderr().take()
-    }
-
-    /// Polls for process exit without blocking.
-    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.0.try_wait()
-    }
-
-    /// Waits for the wrapped process (and job/group descendants) to exit.
-    pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        self.0.wait()
-    }
-
-    /// Forcefully terminates the process tree (`JobObject` / `ProcessGroup`) and reaps the child.
-    pub fn kill_tree(&mut self) -> std::io::Result<()> {
-        let _ = self.0.start_kill();
-        let _ = self.0.wait();
-        Ok(())
-    }
-}
-
-impl Drop for StdManagedChild {
-    fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_none() {
-            let _ = self.kill_tree();
-        }
-    }
-}
-
-/// Spawns a `std::process::Command` under `process-wrap` JobObject / ProcessGroup supervision.
-pub fn spawn_std_wrapped(command: std::process::Command) -> std::io::Result<StdManagedChild> {
-    let mut wrapped = process_wrap::std::CommandWrap::from(command);
-    #[cfg(windows)]
-    {
-        wrapped
-            .wrap(process_wrap::std::CreationFlags(WINDOWS_CREATE_NO_WINDOW))
-            .wrap(process_wrap::std::JobObject);
-    }
-    #[cfg(unix)]
-    {
-        wrapped.wrap(process_wrap::std::ProcessGroup::leader());
-    }
-    wrapped.spawn().map(StdManagedChild)
-}
-
 /// Creates a Windows NTFS directory junction directly via the `junction` crate (zero shell invocation).
 #[cfg(windows)]
 pub fn create_windows_junction(link: &Path, target: &Path) -> Result<(), String> {
     let abs_target = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
-    junction::create(&abs_target, link).map_err(|err| format!("创建目录联接点失败：{err}"))
+    junction::create(&abs_target, link)
+        .map_err(|err| format!("Failed to create directory junction: {err}"))
 }
 
 /// Runs `--version` against a CLI command with the default 6-second probe timeout.

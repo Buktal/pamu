@@ -17,7 +17,7 @@ use crate::{RuntimeError, git::cli::GitCli, storage::StoredTurnCheckpoint};
 
 use super::{
     diff_ops::{compute_unbounded_turn_files, resolve_checkpoint_ref},
-    git_capture::run_git_timed,
+    git_capture::{TimedGitSpec, run_git_timed},
     types::{
         CheckpointFileChangeKind, CheckpointFileSummary, CheckpointRestoreFileClassification,
         CheckpointRestoreFileReason,
@@ -779,21 +779,15 @@ fn inspect_disk_against_expected(
 }
 
 /// Verifies that `commit_oid` exists as a commit object in `repo_root`.
-fn verify_commit_present(
-    cli: &GitCli,
-    repo_root: &Path,
-    commit_oid: &str,
-    timeout: Duration,
-) -> bool {
+fn verify_commit_present(cli: &GitCli, cwd: &Path, commit_oid: &str, timeout: Duration) -> bool {
     let target = format!("{commit_oid}^{{commit}}");
-    run_git_timed(
-        cli,
-        repo_root,
-        &["cat-file", "-e", &target],
-        None,
-        &[],
+    let spec = TimedGitSpec {
+        cwd,
+        stdin: None,
+        extra_env: &[],
         timeout,
-        256,
-    )
-    .is_ok_and(|out| out.succeeded())
+        max_stdout_bytes: 256,
+        cancel: None,
+    };
+    run_git_timed(cli, &["cat-file", "-e", &target], spec).is_ok_and(|out| out.succeeded())
 }

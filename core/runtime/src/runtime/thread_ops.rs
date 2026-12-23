@@ -385,6 +385,7 @@ impl AgentRuntime {
                 || state.write_leases.has_queued_turn(thread_id)
                 || state.compactions.is_any_active(thread_id)
                 || state.compactions.has_queued(thread_id)
+                || state.compactions.is_starting(thread_id)
                 || state.compactions.has_post_compaction_turns(thread_id)
                 || state.compactions.is_promoting(thread_id)
                 || state.has_active_subagents(thread_id);

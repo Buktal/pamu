@@ -427,6 +427,7 @@ async fn promote_queued_write_turn(
             input: next.input,
             launch: PreDispatchLaunch::ResolveDeferred,
             advance_compaction_on_abort: false,
+            pre_armed_guard: None,
         },
     )
     .await;

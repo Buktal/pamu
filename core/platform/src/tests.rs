@@ -138,6 +138,55 @@ mod process {
         );
     }
 
+    /// Verifies `cmd_shim_native_exe_entry` selects only native `.exe` targets, ignoring
+    /// trailing `.js` scripts, config files, and Node-only wrappers.
+    #[cfg(windows)]
+    #[test]
+    fn cmd_shim_native_exe_entry_filters_out_scripts_and_config_args() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe_path = dir.path().join("MyEditor.exe");
+        let js_path = dir.path().join("cli.js");
+        let cfg_path = dir.path().join("config.json");
+        std::fs::write(&exe_path, b"MZ").unwrap();
+        std::fs::write(&js_path, b"console.log(1);").unwrap();
+        std::fs::write(&cfg_path, b"{}").unwrap();
+
+        let editor_shim = dir.path().join("editor.cmd");
+        std::fs::write(
+            &editor_shim,
+            "@echo off\r\n\"%~dp0\\MyEditor.exe\" \"%~dp0\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_shim_native_exe_entry(&editor_shim),
+            Some(std::path::absolute(&exe_path).unwrap())
+        );
+
+        let cfg_shim = dir.path().join("editor-cfg.cmd");
+        std::fs::write(
+            &cfg_shim,
+            "@echo off\r\n\"%~dp0\\MyEditor.exe\" \"--config\" \"%~dp0\\config.json\" %*\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_shim_native_exe_entry(&cfg_shim),
+            Some(std::path::absolute(&exe_path).unwrap())
+        );
+        // `cmd_shim_entry` also skips non-runnable trailing data files like `config.json`.
+        assert_eq!(
+            cmd_shim_entry(&cfg_shim),
+            Some(std::path::absolute(&exe_path).unwrap())
+        );
+
+        let node_only_shim = dir.path().join("node-tool.cmd");
+        std::fs::write(
+            &node_only_shim,
+            "@echo off\r\n\"%~dp0\\node.exe\" \"%~dp0\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        assert_eq!(cmd_shim_native_exe_entry(&node_only_shim), None);
+    }
+
     /// Verifies `std_command` applies process-wide custom outbound proxy env variables.
     #[test]
     fn std_command_propagates_active_outbound_proxy_env() {

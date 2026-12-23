@@ -151,30 +151,7 @@ pub(crate) fn now_utc_iso8601() -> String {
 pub(crate) fn build_updater_proxy(
     proxy_cfg: &pamu_platform::http::OutboundProxyConfig,
 ) -> Result<Option<reqwest::Proxy>, String> {
-    use pamu_platform::http::OutboundProxyMode;
-    match proxy_cfg.mode {
-        OutboundProxyMode::System | OutboundProxyMode::Direct => Ok(None),
-        OutboundProxyMode::Custom => {
-            proxy_cfg.validate()?;
-            let raw_url = proxy_cfg
-                .custom_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
-            let mut proxy = reqwest::Proxy::all(raw_url)
-                .map_err(|_| "Failed to configure custom updater proxy".to_string())?;
-            if let Some(bypass) = proxy_cfg
-                .no_proxy
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-            {
-                proxy = proxy.no_proxy(reqwest::NoProxy::from_string(bypass));
-            }
-            Ok(Some(proxy))
-        }
-    }
+    proxy_cfg.build_reqwest_proxy()
 }
 
 /// Decision produced by pre-install remote manifest re-verification before shutting down the host.
@@ -212,7 +189,7 @@ pub(crate) fn format_install_failure_dialog(
 ) -> (&'static str, String) {
     if english {
         let title = "Pamu Update Failed";
-        let base = "Failed to install the update. Active sessions have been safely settled; Pamu will restart once you confirm.";
+        let base = "Failed to install the update. Active threads have been safely settled; Pamu will restart once you confirm.";
         let body = match error_id {
             Some(id) => format!("{base}\n\nError ID: {id}"),
             None => base.to_string(),
@@ -220,10 +197,13 @@ pub(crate) fn format_install_failure_dialog(
         (title, body)
     } else {
         let title = "Pamu 更新安装失败";
-        let body = match (message, error_id) {
-            (Some(msg), Some(id)) => format!("{msg}\n\n错误编号：{id}"),
-            (Some(msg), None) => msg.to_string(),
-            _ => "安装更新失败，后台线程已安全结算，确认后将自动重启 Pamu。".to_string(),
+        let base = message
+            .map(str::trim)
+            .filter(|msg| !msg.is_empty())
+            .unwrap_or("安装更新失败，后台线程已安全结算，确认后将自动重启 Pamu。");
+        let body = match error_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => format!("{base}\n\n错误编号：{id}"),
+            None => base.to_string(),
         };
         (title, body)
     }

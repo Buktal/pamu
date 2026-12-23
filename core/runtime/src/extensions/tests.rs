@@ -924,6 +924,11 @@ setTimeout(() => process.exit(0), 15000);
         )
         .await
         .expect_err("Streamable HTTP probe must fail on HTTP 302 redirect");
+        assert_eq!(
+            http_err.kind,
+            McpFailureKind::InvalidConfig,
+            "Streamable HTTP redirect must classify as InvalidConfig; got: {http_err:?}"
+        );
         assert!(!http_err.summary.contains("vaulted-secret-header-123"));
 
         let sse_server = ResolvedExternalMcpServer {

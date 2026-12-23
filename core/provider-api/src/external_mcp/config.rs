@@ -290,10 +290,26 @@ pub fn is_valid_header_name(name: &str) -> bool {
     })
 }
 
+/// Typed validation error returned when an `ExternalMcpServerConfig` violates bounds or safety rules.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ExternalMcpConfigError(String);
+
+impl ExternalMcpConfigError {
+    /// Wraps a controlled English validation diagnostic message.
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
 /// Validates a persisted user-level external MCP server configuration and its secret-ref invariants.
-pub fn validate_external_mcp_config(config: &ExternalMcpServerConfig) -> Result<(), String> {
+pub fn validate_external_mcp_config(
+    config: &ExternalMcpServerConfig,
+) -> Result<(), ExternalMcpConfigError> {
     if !is_valid_external_mcp_id(&config.id) {
-        return Err("Invalid external MCP server ID".into());
+        return Err(ExternalMcpConfigError::new(
+            "Invalid external MCP server ID",
+        ));
     }
     let trimmed_name = config.name.trim();
     if trimmed_name.is_empty()
@@ -302,7 +318,9 @@ pub fn validate_external_mcp_config(config: &ExternalMcpServerConfig) -> Result<
         || trimmed_name.contains('\n')
         || trimmed_name.contains('\r')
     {
-        return Err("External MCP server name must be 1..=64 printable characters".into());
+        return Err(ExternalMcpConfigError::new(
+            "External MCP server name must be 1..=64 printable characters",
+        ));
     }
     match &config.transport {
         ExternalMcpTransportConfig::Stdio {
@@ -324,7 +342,7 @@ fn validate_stdio_transport(
     args: &[String],
     cwd: Option<&str>,
     env: &[ProviderEnvVarEntry],
-) -> Result<(), String> {
+) -> Result<(), ExternalMcpConfigError> {
     let trimmed_cmd = command.trim();
     if trimmed_cmd.is_empty()
         || trimmed_cmd.len() > 1024
@@ -332,68 +350,80 @@ fn validate_stdio_transport(
         || trimmed_cmd.contains('\n')
         || trimmed_cmd.contains('\r')
     {
-        return Err("Stdio external MCP server command must be non-empty".into());
+        return Err(ExternalMcpConfigError::new(
+            "Stdio external MCP server command must be non-empty",
+        ));
     }
     if args.len() > MAX_EXTERNAL_MCP_ARGS {
-        return Err(format!(
+        return Err(ExternalMcpConfigError::new(format!(
             "External MCP server args cannot exceed {MAX_EXTERNAL_MCP_ARGS}"
-        ));
+        )));
     }
     if args
         .iter()
         .any(|arg| arg.contains('\0') || arg.len() > 4096)
     {
-        return Err("External MCP server argument contains NUL byte or exceeds max length".into());
+        return Err(ExternalMcpConfigError::new(
+            "External MCP server argument contains NUL byte or exceeds max length",
+        ));
     }
     if let Some(dir) = cwd
         && (dir.len() > 4096 || dir.contains('\0') || dir.contains('\n') || dir.contains('\r'))
     {
-        return Err("External MCP server cwd contains invalid control characters".into());
+        return Err(ExternalMcpConfigError::new(
+            "External MCP server cwd contains invalid control characters",
+        ));
     }
     if env.len() > MAX_EXTERNAL_MCP_ENV_VARS {
-        return Err(format!(
+        return Err(ExternalMcpConfigError::new(format!(
             "External MCP server env vars cannot exceed {MAX_EXTERNAL_MCP_ENV_VARS}"
-        ));
+        )));
     }
     let mut seen_names = HashSet::new();
     for entry in env {
         if !is_valid_env_var_name(&entry.name) {
-            return Err(format!("Invalid environment variable name: {}", entry.name));
+            return Err(ExternalMcpConfigError::new(format!(
+                "Invalid environment variable name: {}",
+                entry.name
+            )));
         }
         if !seen_names.insert(entry.name.to_ascii_uppercase()) {
-            return Err(format!(
+            return Err(ExternalMcpConfigError::new(format!(
                 "Duplicate environment variable name: {}",
                 entry.name
-            ));
+            )));
         }
         if entry.sensitive {
             if entry.value.is_some() {
-                return Err(format!(
+                return Err(ExternalMcpConfigError::new(format!(
                     "Sensitive env var {} must not store plaintext value",
                     entry.name
-                ));
+                )));
             }
             if let Some(secret_ref) = &entry.secret_ref
                 && !is_valid_secret_ref(secret_ref)
             {
-                return Err(format!("Invalid secretRef on env var {}", entry.name));
+                return Err(ExternalMcpConfigError::new(format!(
+                    "Invalid secretRef on env var {}",
+                    entry.name
+                )));
             }
         } else {
             if entry.secret_ref.is_some() {
-                return Err(format!(
+                return Err(ExternalMcpConfigError::new(format!(
                     "Non-sensitive env var {} must not carry secretRef",
                     entry.name
-                ));
+                )));
             }
             if entry
                 .value
                 .as_deref()
                 .is_some_and(|v| v.contains('\0') || v.len() > 8192)
             {
-                return Err(format!(
+                return Err(ExternalMcpConfigError::new(format!(
                     "Non-sensitive env var {} contains NUL byte or exceeds max length",
                     entry.name
-                ));
+                )));
             }
         }
     }
@@ -405,7 +435,7 @@ fn validate_remote_transport(
     url: &str,
     headers: &[ExternalMcpHeaderEntry],
     auth: &ExternalMcpAuthConfig,
-) -> Result<(), String> {
+) -> Result<(), ExternalMcpConfigError> {
     let trimmed = url.trim();
     let parsed_url = url::Url::parse(trimmed).ok();
     let valid_remote_url = parsed_url
@@ -418,60 +448,73 @@ fn validate_remote_transport(
         || trimmed.contains('\r')
         || !valid_remote_url
     {
-        return Err("Remote external MCP URL must be a valid http:// or https:// URL".into());
+        return Err(ExternalMcpConfigError::new(
+            "Remote external MCP URL must be a valid http:// or https:// URL",
+        ));
     }
     if headers.len() > MAX_EXTERNAL_MCP_HEADERS {
-        return Err(format!(
+        return Err(ExternalMcpConfigError::new(format!(
             "External MCP server headers cannot exceed {MAX_EXTERNAL_MCP_HEADERS}"
-        ));
+        )));
     }
     let mut seen_headers = HashSet::new();
     for entry in headers {
         if !is_valid_header_name(&entry.name) {
-            return Err(format!("Invalid HTTP header name: {}", entry.name));
+            return Err(ExternalMcpConfigError::new(format!(
+                "Invalid HTTP header name: {}",
+                entry.name
+            )));
         }
         if !seen_headers.insert(entry.name.to_ascii_lowercase()) {
-            return Err(format!("Duplicate HTTP header name: {}", entry.name));
+            return Err(ExternalMcpConfigError::new(format!(
+                "Duplicate HTTP header name: {}",
+                entry.name
+            )));
         }
         if entry.sensitive {
             if entry.value.is_some() {
-                return Err(format!(
+                return Err(ExternalMcpConfigError::new(format!(
                     "Sensitive header {} must not store plaintext value",
                     entry.name
-                ));
+                )));
             }
             if let Some(secret_ref) = &entry.secret_ref
                 && !is_valid_secret_ref(secret_ref)
             {
-                return Err(format!("Invalid secretRef on header {}", entry.name));
+                return Err(ExternalMcpConfigError::new(format!(
+                    "Invalid secretRef on header {}",
+                    entry.name
+                )));
             }
         } else {
             if entry.secret_ref.is_some() {
-                return Err(format!(
+                return Err(ExternalMcpConfigError::new(format!(
                     "Non-sensitive header {} must not carry secretRef",
                     entry.name
-                ));
+                )));
             }
             if entry.value.as_deref().is_some_and(|v| {
                 v.len() > 8192 || v.contains('\r') || v.contains('\n') || v.contains('\0')
             }) {
-                return Err(format!(
+                return Err(ExternalMcpConfigError::new(format!(
                     "Header {} contains invalid CR/LF characters or exceeds max length",
                     entry.name
-                ));
+                )));
             }
         }
     }
     if let ExternalMcpAuthConfig::Bearer { token_secret_ref } = auth {
         if seen_headers.contains("authorization") {
-            return Err(
-                "Bearer auth cannot be combined with a custom Authorization HTTP header".into(),
-            );
+            return Err(ExternalMcpConfigError::new(
+                "Bearer auth cannot be combined with a custom Authorization HTTP header",
+            ));
         }
         if let Some(secret_ref) = token_secret_ref
             && !is_valid_secret_ref(secret_ref)
         {
-            return Err("Invalid secretRef on bearer auth token".into());
+            return Err(ExternalMcpConfigError::new(
+                "Invalid secretRef on bearer auth token",
+            ));
         }
     }
     Ok(())

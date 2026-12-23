@@ -174,14 +174,14 @@ impl PersistBatch {
         !self.committed_turns.is_empty()
     }
 
-    /// Spawns a lightweight background drainer for non-terminal FIFO writes so the connection
+    /// Spawns a tracked background drainer for non-terminal FIFO writes so the connection
     /// forwarding loop never stalls on SQLite I/O while still logging any write errors.
-    pub(in crate::runtime) fn detach_with_logging(self) {
+    pub(in crate::runtime) fn detach_with_logging(self, inner: &RuntimeInner) {
         if self.writes.is_empty() {
             return;
         }
         let writes = self.writes;
-        tokio::spawn(async move {
+        inner.task_tracker.spawn(async move {
             for write in writes {
                 if let Err(err) = write.await {
                     log::warn!(target: "pamu::runtime", "detached runtime sqlite write failed: {err}");
@@ -218,8 +218,8 @@ impl PersistBatch {
     }
 }
 
-/// Owned turn checkpoint payload moved into the dedicated FIFO SQLite writer lane.
-struct OwnedTurnCheckpoint {
+/// Owned turn flush batch payload moved into the dedicated FIFO SQLite writer lane.
+struct OwnedTurnFlushBatch {
     turn_id: Uuid,
     status: TurnStatus,
     error: Option<String>,
@@ -229,9 +229,9 @@ struct OwnedTurnCheckpoint {
     plan: Option<ExecutionPlan>,
 }
 
-impl OwnedTurnCheckpoint {
+impl OwnedTurnFlushBatch {
     /// Borrows this owned payload as a storage `TurnFlushBatch`.
-    fn as_checkpoint(&self) -> TurnFlushBatch<'_> {
+    fn as_flush_batch(&self) -> TurnFlushBatch<'_> {
         TurnFlushBatch {
             turn_id: self.turn_id,
             status: self.status,
@@ -545,7 +545,7 @@ impl State {
             let failure = cp.failure.cloned();
             let completed_at = cp.completed_at;
             let plan = cp.plan.cloned();
-            OwnedTurnCheckpoint {
+            OwnedTurnFlushBatch {
                 turn_id,
                 status,
                 error,
@@ -557,8 +557,8 @@ impl State {
         };
         live.mark_persisted();
         self.enqueue_store_write(move |store| {
-            let checkpoint = owned.as_checkpoint();
-            store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+            let batch = owned.as_flush_batch();
+            store.persist_turn_checkpoint(thread_id, &batch, seq, now_ms)
         });
     }
 
@@ -600,7 +600,7 @@ impl State {
             self.enqueue_persist_live_turn(thread_id);
         } else {
             let now_ms = now_epoch_millis();
-            let owned = OwnedTurnCheckpoint {
+            let owned = OwnedTurnFlushBatch {
                 turn_id,
                 status,
                 error,
@@ -610,8 +610,8 @@ impl State {
                 plan: None,
             };
             self.enqueue_store_write(move |store| {
-                let checkpoint = owned.as_checkpoint();
-                store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+                let batch = owned.as_flush_batch();
+                store.persist_turn_checkpoint(thread_id, &batch, seq, now_ms)
             });
         }
         if status.is_terminal() && matches_live {

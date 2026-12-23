@@ -51,7 +51,7 @@ pub struct ExtensionsCoordinator {
 /// Discovers workspace `.mcp.json` declarations, native config notices, and provider native MCPs off-thread.
 async fn discover_workspace_mcp_bundle(
     exec_path: Option<PathBuf>,
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     is_remote_opencode: bool,
 ) -> Result<
     (
@@ -61,16 +61,16 @@ async fn discover_workspace_mcp_bundle(
     ),
     RuntimeError,
 > {
-    let driver_owned = active_driver.map(str::to_string);
+    let provider_owned = active_provider.map(str::to_string);
     tokio::task::spawn_blocking(move || {
         let home = pamu_platform::paths::user_home_dir();
-        let native_mcps = discover_provider_native_mcps(home.as_deref(), driver_owned.as_deref());
+        let native_mcps = discover_provider_native_mcps(home.as_deref(), provider_owned.as_deref());
         match exec_path {
             Some(path) => {
                 let discovered = discover_workspace_mcp_declarations(&path);
                 let notices = discover_native_config_notices(
                     &path,
-                    driver_owned.as_deref(),
+                    provider_owned.as_deref(),
                     is_remote_opencode,
                 );
                 (discovered, notices, native_mcps)
@@ -93,7 +93,7 @@ fn collect_snapshot_mcp_servers(
     trusts: &[WorkspaceExtensionTrustRecord],
     overrides: &[WorkspaceExtensionOverride],
     native_mcps: &[ProviderNativeMcpEntry],
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
 ) -> (Vec<McpServerState>, usize, String) {
     let mut pamu_fingerprints: HashMap<String, String> = HashMap::new();
     let user_server_names: BTreeSet<String> = user_configs
@@ -129,7 +129,7 @@ fn collect_snapshot_mcp_servers(
         &mut mcp_servers,
         &pamu_fingerprints,
         native_mcps,
-        active_driver,
+        active_provider,
     );
     (mcp_servers, untrusted_count, untrusted_digest)
 }
@@ -157,7 +157,7 @@ fn apply_disabled_workspace_skills(
 }
 
 impl ExtensionsCoordinator {
-    /// Initializes an `ExtensionsCoordinator` owning an immutable `ExternalMcpResolver`, router, and LRU cache.
+    /// Initializes an `ExtensionsCoordinator` owning an immutable `ExternalMcpResolver`, prober, and LRU cache.
     pub(crate) fn new(
         store: StoreHandle,
         external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
@@ -185,14 +185,14 @@ impl ExtensionsCoordinator {
         Arc::clone(&self.external_mcp_prober)
     }
 
-    /// Notifies the external MCP router that a user-level server was disabled, updated, or deleted.
+    /// Notifies the external MCP prober that a user-level server was disabled, updated, or deleted.
     pub async fn notify_user_external_mcp_changed(&self, server_id: &str) {
         self.external_mcp_prober
             .disable_server(None, server_id)
             .await;
     }
 
-    /// Stops all router-tracked state during runtime shutdown.
+    /// Stops all prober-tracked state during runtime shutdown.
     pub async fn shutdown(&self) {
         self.external_mcp_prober.shutdown().await;
     }
@@ -232,7 +232,7 @@ impl ExtensionsCoordinator {
         &self,
         request: GetWorkspaceExtensionsRequest,
         resolved_root: Option<ResolvedExecutionRoot>,
-        active_driver: Option<&str>,
+        active_provider: Option<&str>,
         is_remote_opencode: bool,
         catalog_native_commands: &[SlashCommandInfo],
     ) -> Result<WorkspaceExtensionsSnapshot, RuntimeError> {
@@ -250,7 +250,7 @@ impl ExtensionsCoordinator {
                 cache_key,
                 resolved_root.as_ref().map(|r| r.workspace_id),
                 resolved_root.as_ref().map(|r| r.execution_path.clone()),
-                active_driver,
+                active_provider,
                 request.force_refresh,
             )
             .await?;
@@ -258,13 +258,13 @@ impl ExtensionsCoordinator {
             append_provider_native_skills_bounded(
                 &mut skills_res,
                 catalog_native_commands,
-                active_driver,
+                active_provider,
                 resolved_root.as_ref().map(|r| r.workspace_id),
             );
         }
         let (workspace_mcp, native_config_notices, native_mcps) = discover_workspace_mcp_bundle(
             resolved_root.as_ref().map(|r| r.execution_path.clone()),
-            active_driver,
+            active_provider,
             is_remote_opencode,
         )
         .await?;
@@ -279,7 +279,7 @@ impl ExtensionsCoordinator {
             &trusts,
             &overrides,
             &native_mcps,
-            active_driver,
+            active_provider,
         );
         let root_key = resolved_root
             .as_ref()
@@ -333,7 +333,7 @@ impl ExtensionsCoordinator {
             .await
     }
 
-    /// Revokes one or all extension trust grants for `parent_workspace_id` and disables active router bindings.
+    /// Revokes one or all extension trust grants for `parent_workspace_id` and disables active prober bindings.
     pub async fn revoke_workspace_extension_trust(
         &self,
         parent_workspace_id: Uuid,
@@ -423,7 +423,16 @@ impl ExtensionsCoordinator {
                     server_id.to_string(),
                 )));
             };
-            let discovered = discover_workspace_mcp_declarations(path);
+            let path_owned = path.to_path_buf();
+            let discovered = tokio::task::spawn_blocking(move || {
+                discover_workspace_mcp_declarations(&path_owned)
+            })
+            .await
+            .map_err(|err| {
+                RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+                    format!("workspace MCP discovery task failed: {err}"),
+                )))
+            })?;
             let decl = discovered
                 .declarations
                 .into_iter()
@@ -509,7 +518,7 @@ impl ExtensionsCoordinator {
         cache_key: (String, String),
         workspace_id: Option<Uuid>,
         execution_path: Option<PathBuf>,
-        active_driver: Option<&str>,
+        active_provider: Option<&str>,
         force_refresh: bool,
     ) -> Result<(DiscoveredProjectRules, DiscoveredSkills), RuntimeError> {
         if !force_refresh
@@ -522,13 +531,13 @@ impl ExtensionsCoordinator {
         {
             return Ok(cached);
         }
-        let driver_owned = active_driver.map(str::to_string);
+        let provider_owned = active_provider.map(str::to_string);
         let computed = tokio::task::spawn_blocking(move || {
             let home = pamu_platform::paths::user_home_dir();
             let rules = discover_project_rules(
                 workspace_id,
                 execution_path.as_deref(),
-                driver_owned.as_deref(),
+                provider_owned.as_deref(),
                 home.as_deref(),
             );
             let skills = discover_skills(
@@ -536,7 +545,7 @@ impl ExtensionsCoordinator {
                 execution_path.as_deref(),
                 home.as_deref(),
                 &[],
-                driver_owned.as_deref(),
+                provider_owned.as_deref(),
             );
             (rules, skills)
         })

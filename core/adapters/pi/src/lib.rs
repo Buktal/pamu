@@ -6,6 +6,7 @@
 
 mod catalog;
 mod events;
+mod extension;
 mod fork;
 mod interaction;
 mod launch_args;
@@ -16,29 +17,24 @@ mod turn;
 #[cfg(test)]
 mod tests;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::{LazyLock, Mutex},
-};
+use std::path::{Path, PathBuf};
 
 use pamu_adapter_support::{
     failure::CliProbeError, session as support_session, stdio::JsonProcess,
 };
-use pamu_platform::{fs_atomic, paths as platform_paths, process};
+use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError,
     ProviderFuture, ProviderKind, ProviderLaunchSpec, ProviderSession, ProviderStatus,
-    ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext, util::sha256_hex,
+    ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext,
 };
 
+use self::extension::materialize_extension;
 use self::launch_args::{
     apply_instance_environment, inspect_local_auth, pi_config, resolve_settings_launch_args,
 };
-
-/// Embedded approval extension materialized into the temp directory and injected via `--extension`.
-const EXTENSION_SOURCE: &str = include_str!("extension.js");
 
 /// Environment variable passing Pamu's active `PermissionMode` (`read_only` | `ask` | `auto_edit` | `full_access`) into `extension.js`.
 pub(crate) const PERMISSION_MODE_ENV: &str = "PAMU_PI_PERMISSION_MODE";
@@ -157,15 +153,26 @@ impl ProviderAdapter for PiAdapter {
         Box::pin(async move {
             let launch_args = resolve_settings_launch_args(&context.launch.spec)
                 .map_err(ProviderError::InvalidConfig)?;
-            if let Some(native_session) = context.native_session.as_deref()
-                && !Path::new(native_session).is_file()
-            {
-                return Err(ProviderError::InvalidConfig(format!(
-                    "Pi 原生会话文件不存在或无法访问：{native_session}"
-                )));
-            }
+            let native_session = context.native_session.clone();
+            let workspace = context.workspace.clone();
+            let (extension, canonical_workspace) = tokio::task::spawn_blocking(move || {
+                if let Some(session_path) = native_session.as_deref()
+                    && !Path::new(session_path).is_file()
+                {
+                    return Err(ProviderError::InvalidConfig(format!(
+                        "Pi native session file does not exist or is unreadable: {session_path}"
+                    )));
+                }
+                let extension = materialize_extension().map_err(ProviderError::ConnectionFailed)?;
+                let canonical_workspace =
+                    dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
+                Ok((extension, canonical_workspace))
+            })
+            .await
+            .map_err(|err| {
+                ProviderError::ConnectionFailed(format!("Pi launch preparation task failed: {err}"))
+            })??;
             let path = locate(&context.launch.spec)?;
-            let extension = materialize_extension().map_err(ProviderError::ConnectionFailed)?;
             let mut command =
                 process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
             let args = build_pi_connect_args(
@@ -176,8 +183,6 @@ impl ProviderAdapter for PiAdapter {
             );
             command.args(&args).current_dir(&context.workspace);
             apply_instance_environment(&mut command, &context.launch);
-            let canonical_workspace = dunce::canonicalize(&context.workspace)
-                .unwrap_or_else(|_| context.workspace.clone());
             command
                 .env(PERMISSION_MODE_ENV, context.permission_mode.as_str())
                 .env(WORKSPACE_ROOT_ENV, canonical_workspace);
@@ -213,113 +218,6 @@ pub(crate) fn build_pi_connect_args(
     args.push("--extension".into());
     args.push(extension_path.to_string_lossy().into_owned());
     args
-}
-
-/// Process-scoped private directory holding Pamu's materialized Pi approval extension.
-struct MaterializedExtension {
-    dir: tempfile::TempDir,
-    path: PathBuf,
-}
-
-/// Checks whether `path` is a non-symlink regular file with private permissions (on Unix)
-/// whose contents match `expected` byte-for-byte.
-fn is_valid_materialized_extension(path: &Path, expected: &[u8]) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return false;
-    };
-    if !meta.file_type().is_file() || meta.len() != expected.len() as u64 {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if (meta.permissions().mode() & 0o777) != 0o600 {
-            return false;
-        }
-    }
-    std::fs::read(path).is_ok_and(|bytes| bytes == expected)
-}
-
-/// Checks whether a cached private directory still exists as a non-symlink `0700` directory.
-fn is_valid_private_dir(dir: &Path) -> bool {
-    let Ok(meta) = std::fs::symlink_metadata(dir) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.file_type().is_dir() && (meta.permissions().mode() & 0o777) == 0o700
-    }
-    #[cfg(not(unix))]
-    {
-        meta.file_type().is_dir()
-    }
-}
-
-/// Atomically writes `bytes` into `path` with `0600` permissions on Unix.
-fn write_private_extension(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("extension path has no parent directory"))?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tmp.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    use std::io::Write as _;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    let temp_path = tmp.into_temp_path();
-    fs_atomic::rename_with_retry(&temp_path, path)?;
-    let _ = temp_path.keep();
-    Ok(())
-}
-
-/// Materializes `extension.js` inside a process-owned private temp directory (`0700` on Unix)
-/// with `0600` file permissions, verifying exact content on every call and re-materializing
-/// if deleted or modified externally.
-pub(crate) fn materialize_extension() -> Result<PathBuf, String> {
-    static MATERIALIZED: LazyLock<Mutex<Option<MaterializedExtension>>> =
-        LazyLock::new(|| Mutex::new(None));
-    let mut cache = MATERIALIZED
-        .lock()
-        .expect("pi extension cache mutex poisoned");
-    let expected = EXTENSION_SOURCE.as_bytes();
-
-    if let Some(ref entry) = *cache
-        && is_valid_private_dir(entry.dir.path())
-    {
-        if is_valid_materialized_extension(&entry.path, expected) {
-            return Ok(entry.path.clone());
-        }
-        write_private_extension(&entry.path, expected)
-            .map_err(|error| format!("写入 Pi 审批扩展失败：{error}"))?;
-        return Ok(entry.path.clone());
-    }
-
-    let dir = tempfile::Builder::new()
-        .prefix("pamu-pi-ext-")
-        .tempdir()
-        .map_err(|error| format!("创建 Pi 审批扩展私有目录失败：{error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
-            .map_err(|error| format!("设置 Pi 审批扩展目录权限失败：{error}"))?;
-    }
-    let digest = &sha256_hex(expected)[..16];
-    let target = dir
-        .path()
-        .join(format!("pamu-pi-approval-extension-{digest}.js"));
-    write_private_extension(&target, expected)
-        .map_err(|error| format!("写入 Pi 审批扩展失败：{error}"))?;
-    *cache = Some(MaterializedExtension {
-        dir,
-        path: target.clone(),
-    });
-    Ok(target)
 }
 
 /// Resolves the Pi CLI executable from `PiInstanceConfig.binary_path`, `spec.executable_path`,

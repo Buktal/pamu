@@ -58,40 +58,42 @@ fn maps_pi_subagent_tool_events_to_lightweight_card_lifecycle() {
     )));
 }
 
-/// Verifies `materialize_extension` checks file presence on every call and automatically
-/// re-materializes the temp extension file if deleted externally.
+/// Verifies `materialize_extension_in` checks file presence on every call and automatically
+/// re-materializes the extension file if deleted externally without leaking temp dirs.
 #[test]
 fn materialize_extension_recreates_deleted_temp_file() {
-    let first = crate::materialize_extension().expect("initial materialize must succeed");
+    let dir = tempfile::tempdir().expect("create isolated test dir");
+    let ext_dir = dir.path().join("pi-ext");
+    let first = crate::extension::materialize_extension_in(&ext_dir)
+        .expect("initial materialize must succeed");
     assert!(
         first.is_file(),
         "extension file must exist after first call"
     );
 
-    std::fs::remove_file(&first).expect("delete materialized temp extension");
+    std::fs::remove_file(&first).expect("delete materialized extension");
     assert!(!first.exists(), "extension file should be removed");
 
-    let recreated =
-        crate::materialize_extension().expect("second materialize must recover after deletion");
+    let recreated = crate::extension::materialize_extension_in(&ext_dir)
+        .expect("second materialize must recover after deletion");
     assert_eq!(recreated, first);
     assert!(recreated.is_file(), "recreated extension file must exist");
     let content = std::fs::read_to_string(&recreated).expect("read recreated extension");
-    assert_eq!(content, crate::EXTENSION_SOURCE);
+    assert_eq!(content, crate::extension::EXTENSION_SOURCE);
 }
 
-/// Verifies `materialize_extension` stores the script inside a private subdirectory (not directly
-/// in `std::env::temp_dir()`) and detects equal-length tampering by restoring authentic contents.
+/// Verifies `materialize_extension_in` enforces private permissions (on Unix) and detects
+/// equal-length tampering by restoring authentic contents.
 #[test]
 fn materialize_extension_uses_private_dir_and_repairs_same_length_tampering() {
-    let path = crate::materialize_extension().expect("materialize must succeed");
+    let dir = tempfile::tempdir().expect("create isolated test dir");
+    let ext_dir = dir.path().join("pi-ext");
+    let path =
+        crate::extension::materialize_extension_in(&ext_dir).expect("materialize must succeed");
     let parent = path
         .parent()
         .expect("materialized extension must have a private parent directory");
-    assert_ne!(
-        parent,
-        std::env::temp_dir().as_path(),
-        "extension must not be written directly to shared temp_dir root"
-    );
+    assert_eq!(parent, ext_dir.as_path());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -109,15 +111,25 @@ fn materialize_extension_uses_private_dir_and_repairs_same_length_tampering() {
         assert_eq!(file_mode, 0o600, "private extension file must be 0600");
     }
 
-    let tampered = "X".repeat(crate::EXTENSION_SOURCE.len());
-    assert_eq!(tampered.len(), crate::EXTENSION_SOURCE.len());
+    let tampered = "X".repeat(crate::extension::EXTENSION_SOURCE.len());
+    assert_eq!(tampered.len(), crate::extension::EXTENSION_SOURCE.len());
     std::fs::write(&path, &tampered).expect("overwrite with equal-length tampered script");
 
-    let repaired =
-        crate::materialize_extension().expect("materialize must detect and repair tampering");
+    let repaired = crate::extension::materialize_extension_in(&ext_dir)
+        .expect("materialize must detect and repair tampering");
     assert_eq!(repaired, path);
     let actual = std::fs::read_to_string(&repaired).expect("read repaired extension");
-    assert_eq!(actual, crate::EXTENSION_SOURCE);
+    assert_eq!(actual, crate::extension::EXTENSION_SOURCE);
+}
+
+/// Verifies the default persistent extension directory targets Pamu's user-private app-data path
+/// rather than the shared OS temp directory.
+#[test]
+fn resolve_private_extension_dir_avoids_shared_temp_root() {
+    if let Some(dir) = crate::extension::resolve_private_extension_dir() {
+        assert!(dir.ends_with(std::path::Path::new("Pamu").join("runtime").join("pi-ext")));
+        assert_ne!(dir, std::env::temp_dir());
+    }
 }
 
 /// Verifies Pi injects `--no-extensions` before Pamu's own `--extension <approval>` on untrusted

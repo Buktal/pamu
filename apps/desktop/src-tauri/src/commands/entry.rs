@@ -15,8 +15,9 @@ use uuid::Uuid;
 
 use crate::{host_store::settings::SettingsError, lifecycle::MAIN_WINDOW};
 
-/// Controlled user-facing rejection message when a non-main WebView invokes a host command.
-pub(crate) const MAIN_WINDOW_REQUIRED_MESSAGE: &str = "仅主窗口允许调用该宿主能力";
+/// Controlled English fallback message when a non-main WebView invokes a host command.
+pub(crate) const MAIN_WINDOW_REQUIRED_MESSAGE: &str =
+    "Host command is restricted to the main window";
 
 /// Uniform result alias returned by every desktop host `#[tauri::command]`.
 pub(crate) type HostResult<T> = Result<T, HostCommandError>;

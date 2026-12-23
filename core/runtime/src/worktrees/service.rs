@@ -116,9 +116,7 @@ impl ExitBlockerSource for ServiceExitSummaryProvider {
         };
         summary
             .active_worktree_creations
-            .extend(inner.creations.active_exit_summaries(&|workspace_id| {
-                inner.runtime.cached_workspace_name_sync(workspace_id)
-            }));
+            .extend(inner.creations.active_exit_summaries(&|_| None));
     }
 }
 

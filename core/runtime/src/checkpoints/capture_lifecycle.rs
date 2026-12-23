@@ -21,7 +21,8 @@ use crate::{
 
 use super::{
     diff_ops::{
-        ComputedTurnChanges, compute_turn_changes, delete_checkpoint_refs, list_checkpoint_refs,
+        ComputedTurnChanges, compute_turn_changes_cancellable, delete_checkpoint_refs,
+        list_checkpoint_refs,
     },
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, CapturedSnapshot, capture_checkpoint_snapshot,
@@ -113,6 +114,7 @@ impl CheckpointService {
             cwd: execution_root,
             checkpoint_ref: before_ref_name(thread_id, turn_id),
             timeout: self.inner.policy.baseline_timeout,
+            cancel: None,
         };
         let cli = Arc::clone(&self.inner.cli);
         let capture_result = self
@@ -332,25 +334,25 @@ impl CheckpointService {
             cwd: PathBuf::from(&existing.execution_root),
             checkpoint_ref: after_ref.to_string(),
             timeout: self.inner.policy.git_op_timeout,
+            cancel: Some(cancel.clone()),
         };
         let cli = Arc::clone(&self.inner.cli);
         let before_commit = before_commit.to_string();
 
         self.run_blocking("checkpoint after capture failed", move || {
-            super::git_capture::with_capture_cancel(cancel, || {
-                match capture_checkpoint_snapshot(&cli, &request)? {
-                    CaptureOutcome::NonGit => Ok(None),
-                    CaptureOutcome::Captured(snap) => {
-                        let changes = compute_turn_changes(
-                            &cli,
-                            &snap.repo_root,
-                            &before_commit,
-                            &snap.commit_oid,
-                        )?;
-                        Ok(Some((snap, changes)))
-                    }
+            match capture_checkpoint_snapshot(&cli, &request)? {
+                CaptureOutcome::NonGit => Ok(None),
+                CaptureOutcome::Captured(snap) => {
+                    let changes = compute_turn_changes_cancellable(
+                        &cli,
+                        &snap.repo_root,
+                        &before_commit,
+                        &snap.commit_oid,
+                        Some(&cancel),
+                    )?;
+                    Ok(Some((snap, changes)))
                 }
-            })
+            }
         })
         .await
     }
@@ -361,7 +363,7 @@ impl CheckpointService {
         record: &mut StoredTurnCheckpoint,
         after_ref: String,
     ) {
-        let mut refs = vec![after_ref];
+        let mut refs = vec![after_ref.clone()];
         if let Some(b_ref) = record.before_ref.clone() {
             refs.push(b_ref);
         }
@@ -378,6 +380,8 @@ impl CheckpointService {
             record.before_commit = None;
             record.after_ref = None;
             record.after_commit = None;
+        } else {
+            record.after_ref = Some(after_ref);
         }
         record.error_code = None;
         record.error_message = None;
@@ -531,6 +535,7 @@ impl CheckpointService {
             cwd: PathBuf::from(execution_root),
             checkpoint_ref: probe_ref.clone(),
             timeout: self.inner.policy.baseline_timeout,
+            cancel: None,
         };
         let cli = Arc::clone(&self.inner.cli);
         let ok = self

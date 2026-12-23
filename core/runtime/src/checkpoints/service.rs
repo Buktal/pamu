@@ -205,11 +205,9 @@ impl ExitBlockerSource for ServiceExitProvider {
         let Some(inner) = self.weak.upgrade() else {
             return;
         };
-        summary.active_checkpoint_restores.extend(
-            inner
-                .active_restores
-                .exit_summaries(|thread_id| inner.runtime.cached_thread_title_sync(thread_id)),
-        );
+        summary
+            .active_checkpoint_restores
+            .extend(inner.active_restores.exit_summaries(|_| None));
     }
 }
 

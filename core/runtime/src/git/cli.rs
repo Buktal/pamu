@@ -232,6 +232,14 @@ impl GitOutput {
     }
 }
 
+const REV_PARSE_REPO_ARGS: &[&str] = &[
+    "rev-parse",
+    "--show-toplevel",
+    "--show-prefix",
+    "--absolute-git-dir",
+    "--git-common-dir",
+];
+
 impl GitCli {
     /// Creates a new `GitCli` using the supplied binary discovery policy.
     pub(crate) fn new(policy: GitBinaryPolicy) -> Self {
@@ -289,13 +297,7 @@ impl GitCli {
         let output = self
             .run_with_options_async(GitRunOptions {
                 cwd: &canonical_ws,
-                args: &[
-                    "rev-parse",
-                    "--show-toplevel",
-                    "--show-prefix",
-                    "--absolute-git-dir",
-                    "--git-common-dir",
-                ],
+                args: REV_PARSE_REPO_ARGS,
                 stdin: None,
                 extra_env: &[],
                 timeout: None,
@@ -307,32 +309,42 @@ impl GitCli {
         self.finish_repo_resolution(canonical_ws, output)
     }
 
-    /// Resolves repository root, subdirectory prefix, `gitDir`, and `gitCommonDir` for `workspace_path`.
-    /// Validates cached geometries against the live enclosing `.git` directory without spawning `git`,
-    /// falling back to `git rev-parse` on cache miss or structural change (and never caching negative results).
+    /// Resolves repository geometry for `workspace_path` without cancellation.
     pub(crate) fn resolve_repository(
         &self,
         workspace_path: &Path,
     ) -> Result<ResolvedRepository, GitUnavailableReason> {
+        self.resolve_repository_cancellable(workspace_path, None)
+    }
+
+    /// Resolves repository geometry for `workspace_path`, validating cache hits and honoring `cancel`.
+    pub(crate) fn resolve_repository_cancellable(
+        &self,
+        workspace_path: &Path,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<ResolvedRepository, GitUnavailableReason> {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(GitUnavailableReason::GitUnavailable);
+        }
         let canonical_ws = self.prepare_repo_resolution(workspace_path)?;
         if let Some(repo) = self.lookup_valid_cached_repo(&canonical_ws) {
             return Ok(repo);
         }
+        let opts = GitRunOptions {
+            cwd: &canonical_ws,
+            args: REV_PARSE_REPO_ARGS,
+            stdin: None,
+            extra_env: &[],
+            timeout: None,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            truncate_prefix_bytes: None,
+        };
         let output = self
-            .run(
-                &canonical_ws,
-                &[
-                    "rev-parse",
-                    "--show-toplevel",
-                    "--show-prefix",
-                    "--absolute-git-dir",
-                    "--git-common-dir",
-                ],
-                &[],
-                DEFAULT_GIT_METADATA_MAX_BYTES,
-                None,
-            )
+            .run_with_options_cancellable(opts, cancel)
             .map_err(map_rev_parse_error)?;
+        if output.cancelled {
+            return Err(GitUnavailableReason::GitUnavailable);
+        }
         self.finish_repo_resolution(canonical_ws, output)
     }
 
@@ -594,7 +606,7 @@ fn map_managed_spawn_error(detail: String) -> RuntimeError {
 }
 
 /// Outcome reported by `wait_managed_child` after child exit, overflow, timeout, or cancellation.
-enum ManagedWaitOutcome {
+pub(super) enum ManagedWaitOutcome {
     Exited(Option<i32>),
     Overflowed,
     Cancelled,
@@ -603,7 +615,7 @@ enum ManagedWaitOutcome {
 
 /// Awaits `child` exit, stdout overflow notification, cancellation, or optional wall-clock timeout,
 /// reclaiming the entire process tree via `child.kill_tree().await` on timeout, overflow, or cancellation.
-async fn wait_managed_child(
+pub(super) async fn wait_managed_child(
     child: &mut ManagedChild,
     timeout: Option<Duration>,
     overflow_notify: &Notify,
@@ -703,7 +715,7 @@ async fn read_bounded_stderr_async<R: AsyncRead + Unpin>(mut pipe: R) -> String 
 type BoundedStdout = (Vec<u8>, bool, u64);
 
 /// Reads child `stdout` asynchronously up to `max_stdout_bytes`, retaining an optional prefix and waking overflow waiters.
-async fn read_bounded_stdout_async<R: AsyncRead + Unpin>(
+pub(super) async fn read_bounded_stdout_async<R: AsyncRead + Unpin>(
     mut pipe: R,
     max_stdout_bytes: usize,
     truncate_prefix_bytes: Option<usize>,

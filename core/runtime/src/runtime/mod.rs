@@ -8,6 +8,7 @@ mod commands;
 mod compaction;
 mod connection;
 mod dispatch;
+mod extensions_ops;
 mod hooks;
 mod lifecycle;
 mod resolver;
@@ -18,29 +19,18 @@ mod thread_ops;
 mod worktree_ops;
 mod write_lease;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_provider_api::{
-    CreateExternalMcpServerInput, ExternalMcpResolver, ProviderAdapter, ProviderDescription,
-    ProviderLaunchSpec, ResolvedProviderLaunch,
+    ProviderAdapter, ProviderDescription, ProviderLaunchSpec, ResolvedProviderLaunch,
 };
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::{
-    ExecutionRoot, RuntimeError,
-    extensions::{
-        ExtensionsCoordinator, ExternalMcpProber, GetWorkspaceExtensionsRequest,
-        GrantWorkspaceExtensionTrustRequest, ImportNativeMcpServerRequest, McpProbeResult,
-        PreparedSessionMcps, ProbeExternalMcpRequest, RevokeWorkspaceExtensionTrustRequest,
-        SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
-        WorkspaceExtensionTrustRecord, WorkspaceExtensionsSnapshot,
-    },
-    model::{ReconciledTurn, Thread, ThreadEvent, ThreadSnapshot},
+    RuntimeError,
+    extensions::ExtensionsCoordinator,
+    model::{ReconciledTurn, ThreadEvent, ThreadSnapshot},
     storage::{HistoryPagePolicy, NewUsageRecordInput, SearchPolicy, UsageRollupOutcome},
     turn::live::StreamingConfig,
     usage::{
@@ -139,24 +129,6 @@ impl AgentRuntime {
             .collect()
     }
 
-    /// Returns the coordinator-owned unified external MCP prober handle.
-    pub fn external_mcp_prober(&self) -> Arc<ExternalMcpProber> {
-        self.inner.extensions.external_mcp_prober()
-    }
-
-    /// Returns the active `ExternalMcpResolver` bound to this runtime.
-    pub fn external_mcp_resolver(&self) -> Arc<dyn ExternalMcpResolver> {
-        self.inner.extensions.external_mcp_resolver()
-    }
-
-    /// Notifies the external MCP router that a user-level server was disabled, updated, or deleted.
-    pub async fn notify_user_external_mcp_changed(&self, server_id: &str) {
-        self.inner
-            .extensions
-            .notify_user_external_mcp_changed(server_id)
-            .await;
-    }
-
     /// Returns the currently recognized managed worktree root directories from the active provider.
     pub fn managed_worktree_roots(&self) -> Vec<PathBuf> {
         self.inner.worktree_roots_provider.managed_worktree_roots()
@@ -236,179 +208,6 @@ impl AgentRuntime {
         self.inner.usage.sync_model_pricing_mode(force).await
     }
 
-    /// Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers, and diagnostics.
-    pub async fn get_workspace_extensions(
-        &self,
-        request: GetWorkspaceExtensionsRequest,
-    ) -> Result<WorkspaceExtensionsSnapshot, RuntimeError> {
-        let resolved_root = match request.workspace_id {
-            Some(workspace_id) => Some(
-                self.workspace_roots()
-                    .resolve_execution_root(ExecutionRoot::new(
-                        workspace_id,
-                        request.worktree_path.clone(),
-                    ))
-                    .await?,
-            ),
-            None => None,
-        };
-        let (active_driver, is_remote_opencode, provider_settings) =
-            self.resolve_extension_driver(request.provider_instance_id.as_deref());
-        let catalog_commands = self.lookup_catalog_native_commands(
-            request.provider_instance_id.as_deref(),
-            provider_settings.as_ref(),
-            resolved_root.as_ref().map(|r| r.execution_path.as_path()),
-        );
-        self.inner
-            .extensions
-            .get_workspace_extensions(
-                request,
-                resolved_root,
-                active_driver.as_deref(),
-                is_remote_opencode,
-                &catalog_commands,
-            )
-            .await
-    }
-
-    /// Grants single or batch digest-anchored extension trust normalized to the parent workspace ID.
-    pub async fn grant_workspace_extension_trust(
-        &self,
-        request: GrantWorkspaceExtensionTrustRequest,
-    ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
-        self.ensure_not_shutting_down().await?;
-        let parent_workspace_id = self
-            .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
-            .await?;
-        self.inner
-            .extensions
-            .grant_workspace_extension_trust(parent_workspace_id, request.items)
-            .await
-    }
-
-    /// Revokes one or all extension trust grants for the parent workspace and stops active MCP router bindings.
-    pub async fn revoke_workspace_extension_trust(
-        &self,
-        request: RevokeWorkspaceExtensionTrustRequest,
-    ) -> Result<(), RuntimeError> {
-        self.ensure_not_shutting_down().await?;
-        let parent_workspace_id = self
-            .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
-            .await?;
-        self.inner
-            .extensions
-            .revoke_workspace_extension_trust(
-                parent_workspace_id,
-                request.extension_kind,
-                request.item_key,
-            )
-            .await
-    }
-
-    /// Lists all persisted trust grants normalized to the parent workspace ID.
-    pub async fn list_workspace_extension_trusts(
-        &self,
-        workspace_id: Uuid,
-        worktree_path: Option<&str>,
-    ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
-        let parent_workspace_id = self
-            .resolve_parent_workspace_id(workspace_id, worktree_path)
-            .await?;
-        self.inner
-            .extensions
-            .list_workspace_extension_trusts(parent_workspace_id)
-            .await
-    }
-
-    /// Sets a workspace-level enable/disable override normalized to the parent workspace ID.
-    pub async fn set_workspace_extension_override(
-        &self,
-        request: SetWorkspaceExtensionOverrideRequest,
-    ) -> Result<WorkspaceExtensionOverride, RuntimeError> {
-        self.ensure_not_shutting_down().await?;
-        let parent_workspace_id = self
-            .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
-            .await?;
-        self.inner
-            .extensions
-            .set_workspace_extension_override(
-                parent_workspace_id,
-                request.extension_kind,
-                request.item_key,
-                request.enabled,
-            )
-            .await
-    }
-
-    /// Explicitly probes an authorized and enabled external MCP server under the global concurrency cap.
-    pub async fn probe_external_mcp(
-        &self,
-        request: ProbeExternalMcpRequest,
-    ) -> Result<McpProbeResult, RuntimeError> {
-        self.ensure_not_shutting_down().await?;
-        let resolved_root = match request.workspace_id {
-            Some(workspace_id) => Some(
-                self.workspace_roots()
-                    .resolve_execution_root(ExecutionRoot::new(workspace_id, request.worktree_path))
-                    .await?,
-            ),
-            None => None,
-        };
-        self.inner
-            .extensions
-            .probe_external_mcp(&request.server_id, resolved_root)
-            .await
-    }
-
-    /// Resolves and sanitizes one read-only native provider MCP entry into a secret-safe create input.
-    pub async fn prepare_native_mcp_import(
-        &self,
-        request: ImportNativeMcpServerRequest,
-    ) -> Result<(CreateExternalMcpServerInput, Vec<String>), RuntimeError> {
-        self.ensure_not_shutting_down().await?;
-        self.inner
-            .extensions
-            .prepare_native_mcp_import(request)
-            .await
-    }
-
-    /// Exports a verified atomic binary snapshot of `agent.sqlite3` to `target_path`.
-    pub async fn export_database_snapshot(&self, target_path: &Path) -> Result<u64, RuntimeError> {
-        if self.inner.state.lock().await.shutting_down {
-            return Err(crate::RuntimeCoreError::ShuttingDown.into());
-        }
-        let target_path = target_path.to_path_buf();
-        self.inner
-            .store
-            .read(move |store| store.export_snapshot(&target_path))
-            .await
-    }
-
-    /// Releases OS handles to `agent.sqlite3` after shutdown for Windows-safe cold replacement.
-    pub async fn release_storage_handles(&self) -> Result<(), RuntimeError> {
-        {
-            let mut state = self.inner.state.lock().await;
-            state.shutting_down = true;
-        }
-        self.inner.store.release_handles().await
-    }
-
-    /// Validates `workspace_id` + optional `worktree_path` and normalizes to the parent workspace ID.
-    async fn resolve_parent_workspace_id(
-        &self,
-        workspace_id: Uuid,
-        worktree_path: Option<&str>,
-    ) -> Result<Uuid, RuntimeError> {
-        let resolved = self
-            .workspace_roots()
-            .resolve_execution_root(ExecutionRoot::new(
-                workspace_id,
-                worktree_path.map(str::to_string),
-            ))
-            .await?;
-        Ok(resolved.workspace_id)
-    }
-
     /// Hydrates runtime secrets and `data_dir` via `instance_resolver` whenever an instance ID is present.
     pub(in crate::runtime) fn hydrate_launch_if_resolved(
         &self,
@@ -417,81 +216,11 @@ impl AgentRuntime {
         self.inner.instance_resolver.hydrate_launch(spec)
     }
 
-    /// Resolves authorized external MCP servers for native session pass-through via `ExtensionsCoordinator`.
-    pub(in crate::runtime) async fn prepare_session_mcp_servers(
-        &self,
-        record: &Thread,
-    ) -> PreparedSessionMcps {
-        self.inner
-            .extensions
-            .prepare_session_mcp_servers(record)
-            .await
-    }
-
     /// Returns a cloned handle to the immutable synchronous worktree removal gate.
     pub(in crate::runtime) fn worktree_removal_gate(
         &self,
     ) -> Arc<crate::worktrees::WorktreeRemovalGate> {
         Arc::clone(&self.inner.worktree_removal_gate)
-    }
-
-    /// Rejects mutating operations if runtime shutdown has begun.
-    pub(crate) async fn ensure_not_shutting_down(&self) -> Result<(), RuntimeError> {
-        self.inner.state.lock().await.ensure_not_shutting_down()
-    }
-
-    /// Resolves the registered filesystem root path of `workspace_id`.
-    pub(crate) async fn workspace_path(&self, workspace_id: Uuid) -> Result<PathBuf, RuntimeError> {
-        self.inner
-            .store
-            .read(move |store| Ok(store.workspace(workspace_id)?.path))
-            .await
-    }
-
-    /// Best-effort non-blocking workspace name lookup used when building exit-barrier summaries.
-    pub(crate) fn cached_workspace_name_sync(&self, workspace_id: Uuid) -> Option<String> {
-        self.inner
-            .store
-            .with_reader_sync(move |store| Ok(store.workspace(workspace_id).ok().map(|ws| ws.name)))
-            .ok()
-            .flatten()
-    }
-
-    /// Best-effort non-blocking thread title lookup used when building exit-barrier summaries.
-    pub(crate) fn cached_thread_title_sync(&self, thread_id: Uuid) -> Option<String> {
-        self.inner
-            .store
-            .with_reader_sync(move |store| Ok(store.thread(thread_id).ok().and_then(|t| t.title)))
-            .ok()
-            .flatten()
-    }
-
-    /// Loads one persisted thread record annotated with live instance and execution-root availability.
-    pub(crate) async fn thread_record(&self, thread_id: Uuid) -> Result<Thread, RuntimeError> {
-        {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_visible(thread_id)?;
-        }
-        let mut thread = self
-            .inner
-            .store
-            .read(move |store| store.thread(thread_id))
-            .await?;
-        self.annotate_thread_instance_status(&mut thread);
-        Ok(thread)
-    }
-
-    /// Marks `thread.instance_deleted` and live `thread.execution_root_available` status.
-    pub(in crate::runtime) fn annotate_thread_instance_status(&self, thread: &mut Thread) {
-        thread.instance_deleted = !self
-            .inner
-            .instance_resolver
-            .instance_exists(&thread.instance_id);
-        thread.execution_root_available = if thread.provider.server_url.is_some() {
-            true
-        } else {
-            thread.execution_root().is_dir()
-        };
     }
 
     /// Resolves a registered provider adapter by identifier.

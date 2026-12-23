@@ -455,6 +455,35 @@ mod shell_tests {
             let orphan_shim = dir.path().join("unknown-tool.cmd");
             std::fs::write(&orphan_shim, "@echo off\r\n").unwrap();
             assert!(build_external_editor_command(&orphan_shim, &[]).is_err());
+
+            // Unknown `.cmd` invoking `.exe` with a trailing `.js` entrypoint resolves the `.exe`.
+            let custom_dir = dir.path().join("custom-ide");
+            std::fs::create_dir_all(&custom_dir).unwrap();
+            let custom_exe = custom_dir.join("CustomIde.exe");
+            let custom_cli = custom_dir.join("cli.js");
+            std::fs::write(&custom_exe, b"MZ").unwrap();
+            std::fs::write(&custom_cli, b"// js").unwrap();
+            let custom_shim = custom_dir.join("custom-ide.cmd");
+            std::fs::write(
+                &custom_shim,
+                "@echo off\r\n\"%~dp0\\CustomIde.exe\" \"%~dp0\\cli.js\" %*\r\n",
+            )
+            .unwrap();
+            let custom_cmd = build_external_editor_command(&custom_shim, &[])
+                .expect("custom-ide.cmd must resolve CustomIde.exe instead of cli.js");
+            assert_eq!(
+                custom_cmd.get_program(),
+                std::path::absolute(&custom_exe).unwrap().as_os_str()
+            );
+
+            // Node-only `.cmd` shim with no native `.exe` refuses direct spawn.
+            let node_shim = custom_dir.join("node-ide.cmd");
+            std::fs::write(
+                &node_shim,
+                "@echo off\r\n\"%~dp0\\node.exe\" \"%~dp0\\cli.js\" %*\r\n",
+            )
+            .unwrap();
+            assert!(build_external_editor_command(&node_shim, &[]).is_err());
         }
         #[cfg(not(windows))]
         {

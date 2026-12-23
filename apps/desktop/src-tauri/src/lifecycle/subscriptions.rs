@@ -4,8 +4,11 @@
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
+    num::NonZeroUsize,
     sync::{Arc, Mutex},
 };
+
+use lru::LruCache;
 
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, RuntimeServices,
@@ -33,6 +36,53 @@ use crate::{
 
 /// Upper bound on concurrent active IPC stream subscriptions per registry.
 pub(crate) const MAX_STREAM_SUBSCRIPTIONS: usize = 128;
+
+/// Upper bound on running thread entries tracked for lag-resync idle reconciliation.
+pub(crate) const MAX_TRACKED_ACTIVE_THREADS: usize = 256;
+
+/// Bounded LRU tracker mapping running `thread_id` values to their optional `workspace_id`.
+pub(crate) struct BoundedActiveThreadTracker {
+    entries: LruCache<Uuid, Option<Uuid>>,
+}
+
+impl BoundedActiveThreadTracker {
+    /// Creates a bounded tracker retaining at most `capacity` active thread entries.
+    pub(crate) fn new(capacity: usize) -> Self {
+        let cap = NonZeroUsize::new(capacity.max(1)).expect("active thread cap must be non-zero");
+        Self {
+            entries: LruCache::new(cap),
+        }
+    }
+
+    /// Inserts or refreshes a running thread entry, evicting the oldest entry at capacity.
+    pub(crate) fn mark_running(&mut self, thread_id: Uuid, workspace_id: Option<Uuid>) {
+        self.entries.put(thread_id, workspace_id);
+    }
+
+    /// Removes a thread entry once it leaves the running state.
+    pub(crate) fn mark_idle(&mut self, thread_id: &Uuid) {
+        self.entries.pop(thread_id);
+    }
+
+    /// Returns the cached workspace ID for a running thread without mutating eviction order.
+    pub(crate) fn workspace_id(&self, thread_id: &Uuid) -> Option<Uuid> {
+        self.entries.peek(thread_id).copied().flatten()
+    }
+
+    /// Removes and returns all tracked entries no longer present in `active_ids`.
+    pub(crate) fn drain_stale(&mut self, active_ids: &HashSet<Uuid>) -> Vec<(Uuid, Option<Uuid>)> {
+        let stale_entries: Vec<(Uuid, Option<Uuid>)> = self
+            .entries
+            .iter()
+            .filter(|(id, _)| !active_ids.contains(id))
+            .map(|(id, ws)| (*id, *ws))
+            .collect();
+        for (id, _) in &stale_entries {
+            self.entries.pop(id);
+        }
+        stale_entries
+    }
+}
 
 /// Builds the host error reported when a stream subscription registry hits its upper bound.
 pub(crate) fn subscription_limit_reached(summary: &'static str) -> HostCommandError {
@@ -180,17 +230,21 @@ impl<T> StreamSubscriptionRegistry<T> {
 
     /// Removes a finished subscription entry without signalling cancellation.
     pub(crate) fn finish(&self, subscription_id: Uuid) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.remove(&subscription_id);
-        }
+        let mut entries = self
+            .entries
+            .lock()
+            .expect("stream subscription mutex poisoned");
+        entries.remove(&subscription_id);
     }
 
     /// Cancels all active stream subscriptions during desktop host shutdown.
     pub fn cancel_all(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
-            for (_, entry) in entries.drain() {
-                let _ = entry.cancel.send(());
-            }
+        let mut entries = self
+            .entries
+            .lock()
+            .expect("stream subscription mutex poisoned");
+        for (_, entry) in entries.drain() {
+            let _ = entry.cancel.send(());
         }
     }
 }
@@ -227,6 +281,40 @@ pub(crate) async fn forward_broadcast_stream<T, Emit, OnLagged, LagFut>(
     }
 }
 
+/// Upper bound on distinct execution-root/instance keys cached for broadcast lag resync.
+pub(super) const MAX_CACHED_RESYNC_KEYS: usize = 64;
+
+/// Bounded per-key LRU snapshot cache so `RecvError::Lagged` replays resyncs for all active targets.
+pub(super) struct BoundedResyncCache<T> {
+    entries: LruCache<String, T>,
+}
+
+impl<T: Clone> BoundedResyncCache<T> {
+    /// Creates an empty bounded resync cache capped at `capacity` keys (minimum 1).
+    pub(super) fn new(capacity: usize) -> Self {
+        let cap = NonZeroUsize::new(capacity.max(1)).expect("resync cache capacity must be > 0");
+        Self {
+            entries: LruCache::new(cap),
+        }
+    }
+
+    /// Records the latest broadcast event snapshot for `key`, refreshing LRU recency.
+    pub(super) fn record(&mut self, key: String, event: T) {
+        self.entries.put(key, event);
+    }
+
+    /// Returns resync events for every cached key while advancing each stored snapshot in place.
+    pub(super) fn collect_resync_events(&mut self, mut transform: impl FnMut(T) -> T) -> Vec<T> {
+        let mut out = Vec::with_capacity(self.entries.len());
+        for (_, value) in self.entries.iter_mut() {
+            let next = transform(value.clone());
+            *value = next.clone();
+            out.push(next);
+        }
+        out
+    }
+}
+
 /// Spawns all lag-aware host broadcast forwarders under `ExitCoordinator` for `MAIN_WINDOW`.
 pub(super) fn spawn_runtime_event_forwarders(
     app: &AppHandle,
@@ -239,6 +327,7 @@ pub(super) fn spawn_runtime_event_forwarders(
         "workspace-dirs-changed",
         services.workspace_files.subscribe_directories_changed(),
         WorkspaceDirsChangedPushEvent,
+        |event: &WorkspaceDirectoriesChangedEvent| event.execution_root_key.clone(),
         |mut last: WorkspaceDirectoriesChangedEvent| {
             last.relative_dirs = vec![String::new()];
             last
@@ -250,6 +339,7 @@ pub(super) fn spawn_runtime_event_forwarders(
         "git-changed",
         services.git.subscribe_changed(),
         GitChangedPushEvent,
+        |event: &GitChangedEvent| event.execution_root_key.clone(),
         |mut last: GitChangedEvent| {
             last.revision = last.revision.saturating_add(1);
             last
@@ -261,19 +351,21 @@ pub(super) fn spawn_runtime_event_forwarders(
         "runtime-quota-updated",
         services.runtime.subscribe_quota_updates(),
         RuntimeQuotaUpdatedPushEvent,
+        |event: &RuntimeQuotaUpdatedEvent| event.instance_id.clone(),
         |last: RuntimeQuotaUpdatedEvent| last,
     );
     spawn_worktree_progress_forwarder(app, exit, services);
     spawn_thread_activity_forwarder(app, exit, services.runtime.clone());
 }
 
-/// Relays one broadcast stream and triggers a resync event derived from the last snapshot on lag.
+/// Relays one broadcast stream and triggers per-key resync events for all cached targets on lag.
 fn spawn_cached_resync_forwarder<T, E>(
     app: &AppHandle,
     exit: &ExitCoordinator,
     channel_name: &'static str,
     receiver: broadcast::Receiver<T>,
     wrap: fn(T) -> E,
+    key_of: fn(&T) -> String,
     resync_payload: fn(T) -> T,
 ) where
     T: Clone + Send + 'static,
@@ -281,8 +373,8 @@ fn spawn_cached_resync_forwarder<T, E>(
 {
     let shutdown = exit.shutdown_token();
     let host = app.clone();
-    let last_event = Arc::new(Mutex::new(None::<T>));
-    let last_for_emit = Arc::clone(&last_event);
+    let cached_events = Arc::new(Mutex::new(BoundedResyncCache::new(MAX_CACHED_RESYNC_KEYS)));
+    let cache_for_emit = Arc::clone(&cached_events);
     let host_for_resync = app.clone();
     exit.track_background_task(async move {
         forward_broadcast_stream(
@@ -290,17 +382,21 @@ fn spawn_cached_resync_forwarder<T, E>(
             receiver,
             shutdown,
             move |event| {
-                if let Ok(mut guard) = last_for_emit.lock() {
-                    *guard = Some(event.clone());
-                }
+                cache_for_emit
+                    .lock()
+                    .expect("resync cache mutex poisoned")
+                    .record(key_of(&event), event.clone());
                 let _ = wrap(event).emit_to(&host, MAIN_WINDOW);
             },
             move |_skipped| {
                 let resync_host = host_for_resync.clone();
-                let snapshot = last_event.lock().ok().and_then(|guard| guard.clone());
+                let snapshots = cached_events
+                    .lock()
+                    .expect("resync cache mutex poisoned")
+                    .collect_resync_events(resync_payload);
                 async move {
-                    if let Some(event) = snapshot {
-                        let _ = wrap(resync_payload(event)).emit_to(&resync_host, MAIN_WINDOW);
+                    for event in snapshots {
+                        let _ = wrap(event).emit_to(&resync_host, MAIN_WINDOW);
                     }
                 }
             },
@@ -348,7 +444,7 @@ fn spawn_worktree_progress_forwarder(
 /// Reconciles active and stale thread activity indicators against live `AgentRuntime` state after lag.
 async fn resync_thread_activity(
     runtime: AgentRuntime,
-    tracked: Arc<Mutex<HashMap<Uuid, Option<Uuid>>>>,
+    tracked: Arc<Mutex<BoundedActiveThreadTracker>>,
     host: AppHandle,
 ) {
     let summary = runtime.exit_summary().await;
@@ -362,26 +458,15 @@ async fn resync_thread_activity(
         .iter()
         .map(|item| item.thread_id)
         .collect();
-    let stale: Vec<(Uuid, Option<Uuid>)> = tracked
+    let stale = tracked
         .lock()
-        .ok()
-        .map(|mut map| {
-            let stale_entries: Vec<_> = map
-                .iter()
-                .filter(|(id, _)| !active_ids.contains(id))
-                .map(|(id, ws)| (*id, *ws))
-                .collect();
-            for (id, _) in &stale_entries {
-                map.remove(id);
-            }
-            stale_entries
-        })
-        .unwrap_or_default();
+        .expect("thread activity tracker mutex poisoned")
+        .drain_stale(&active_ids);
     for turn in summary.active_turns {
         let workspace_id = tracked
             .lock()
-            .ok()
-            .and_then(|map| map.get(&turn.thread_id).copied().flatten());
+            .expect("thread activity tracker mutex poisoned")
+            .workspace_id(&turn.thread_id);
         let _ = RuntimeThreadActivityPushEvent(ThreadActivityEvent {
             thread_id: turn.thread_id,
             workspace_id,
@@ -409,7 +494,9 @@ async fn resync_thread_activity(
 fn spawn_thread_activity_forwarder(app: &AppHandle, exit: &ExitCoordinator, runtime: AgentRuntime) {
     let shutdown = exit.shutdown_token();
     let receiver = runtime.subscribe_thread_activity();
-    let tracked_running = Arc::new(Mutex::new(HashMap::<Uuid, Option<Uuid>>::new()));
+    let tracked_running = Arc::new(Mutex::new(BoundedActiveThreadTracker::new(
+        MAX_TRACKED_ACTIVE_THREADS,
+    )));
     let tracked_emit = Arc::clone(&tracked_running);
     let emit_host = app.clone();
     let resync_host = app.clone();
@@ -419,13 +506,15 @@ fn spawn_thread_activity_forwarder(app: &AppHandle, exit: &ExitCoordinator, runt
             receiver,
             shutdown,
             move |event: ThreadActivityEvent| {
-                if let Ok(mut map) = tracked_emit.lock() {
-                    if event.status == ThreadActivityStatus::Running {
-                        map.insert(event.thread_id, event.workspace_id);
-                    } else {
-                        map.remove(&event.thread_id);
-                    }
+                let mut tracker = tracked_emit
+                    .lock()
+                    .expect("thread activity tracker mutex poisoned");
+                if event.status == ThreadActivityStatus::Running {
+                    tracker.mark_running(event.thread_id, event.workspace_id);
+                } else {
+                    tracker.mark_idle(&event.thread_id);
                 }
+                drop(tracker);
                 let _ = RuntimeThreadActivityPushEvent(event).emit_to(&emit_host, MAIN_WINDOW);
             },
             move |_skipped| {

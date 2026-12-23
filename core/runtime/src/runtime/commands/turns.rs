@@ -20,7 +20,9 @@ use crate::{
 
 use crate::runtime::{
     AgentRuntime,
-    commands::pre_dispatch::{PreDispatchLaunch, PreparedTurnDispatch, dispatch_prepared_turn},
+    commands::pre_dispatch::{
+        PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
+    },
     compaction::QueuedPostCompactionTurn,
     connection::{stop_watchdog, stop_watchdog_after},
 };
@@ -199,7 +201,7 @@ impl AgentRuntime {
         input: &TurnInput,
         claimed_batch: crate::attachments::ClaimedBatch,
         starting_guard: &mut StartingSendTurnGuard,
-    ) -> Result<bool, RuntimeError> {
+    ) -> Result<Option<PreDispatchTurnGuard>, RuntimeError> {
         let now_ms = now_epoch_millis();
         let insert_write = {
             let mut state = self.inner.state.lock().await;
@@ -219,26 +221,28 @@ impl AgentRuntime {
                 None,
                 now_ms,
             );
-            self.inner
+            let write = self
+                .inner
                 .store
-                .enqueue_write(move |store| store.insert_turn(thread_id, &initial_turn, 0, now_ms))
+                .enqueue_write(move |store| store.insert_turn(thread_id, &initial_turn, 0, now_ms));
+            starting_guard.mark_turn_persisted(turn_id);
+            write
         };
 
         if let Err(error) = insert_write.await {
             {
                 let mut state = self.inner.state.lock().await;
                 state.starting_send_turns.remove(&thread_id);
+                starting_guard.clear_turn_persisted();
                 starting_guard.disarm();
             }
             rollback_claimed_off_lock(&self.inner, claimed_batch).await;
             return Err(error);
         }
 
-        commit_claimed_off_lock(&self.inner, claimed_batch).await;
         let mut state = self.inner.state.lock().await;
         state.starting_send_turns.remove(&thread_id);
-        starting_guard.disarm();
-        let (turn, placement) = stage_turn_placement(
+        let (turn, placement) = match stage_turn_placement(
             &mut state,
             thread_id,
             turn_id,
@@ -246,7 +250,23 @@ impl AgentRuntime {
             fresh_snapshot.next_ordinal,
             input,
             now_ms,
-        )?;
+        ) {
+            Ok(staged) => staged,
+            Err(error) => {
+                drop(state);
+                starting_guard.clear_turn_persisted();
+                starting_guard.disarm();
+                let _ = self
+                    .inner
+                    .store
+                    .write(move |store| store.delete_unstarted_turn(thread_id, turn_id))
+                    .await;
+                rollback_claimed_off_lock(&self.inner, claimed_batch).await;
+                return Err(error);
+            }
+        };
+        starting_guard.clear_turn_persisted();
+        starting_guard.disarm();
         let should_dispatch = self.publish_persisted_turn(
             &mut state,
             thread_id,
@@ -255,7 +275,20 @@ impl AgentRuntime {
             input,
             placement,
         );
-        Ok(should_dispatch)
+        // Arm `PreDispatchTurnGuard` before dropping `state` so cancelling `send_turn` while
+        // `commit_claimed_off_lock` awaits still settles the turn and releases any write lease.
+        let pre_dispatch_guard = should_dispatch.then(|| {
+            PreDispatchTurnGuard::new(
+                Arc::downgrade(&self.inner),
+                thread_id,
+                turn_id,
+                self.inner.checkpoint_hook(),
+                false,
+            )
+        });
+        drop(state);
+        commit_claimed_off_lock(&self.inner, claimed_batch).await;
+        Ok(pre_dispatch_guard)
     }
 
     /// Submits one idempotent structured turn input with off-lock validation, attachment claiming,
@@ -301,6 +334,7 @@ impl AgentRuntime {
                 state.compactions.is_dedicated_compaction_active(thread_id)
                     && !state.write_leases.has_queued_turn(thread_id);
             if (state.has_active_or_queued_turn(thread_id) && !queue_behind_compaction)
+                || state.compactions.is_starting(thread_id)
                 || !state.starting_send_turns.insert(thread_id)
             {
                 return Err(RuntimeError::Core(
@@ -326,7 +360,7 @@ impl AgentRuntime {
         else {
             return Ok(());
         };
-        let should_dispatch = self
+        let pre_dispatch_guard = self
             .persist_and_publish_turn(
                 thread_id,
                 turn_id,
@@ -337,7 +371,7 @@ impl AgentRuntime {
             )
             .await?;
 
-        if should_dispatch {
+        if let Some(guard) = pre_dispatch_guard {
             dispatch_prepared_turn(
                 Arc::clone(&self.inner),
                 PreparedTurnDispatch {
@@ -350,6 +384,7 @@ impl AgentRuntime {
                         provider,
                     },
                     advance_compaction_on_abort: false,
+                    pre_armed_guard: Some(guard),
                 },
             )
             .await;
@@ -413,7 +448,7 @@ impl AgentRuntime {
         if persist.has_committed_turns() {
             persist.finish(&self.inner).await
         } else {
-            persist.detach_with_logging();
+            persist.detach_with_logging(&self.inner);
             Ok(())
         }
     }
@@ -476,7 +511,7 @@ impl AgentRuntime {
         {
             state.finish(thread_id, turn_id, TurnStatus::Interrupted, None, None);
         } else if is_compaction_turn {
-            tokio::spawn(stop_watchdog_after(
+            self.inner.task_tracker.spawn(stop_watchdog_after(
                 Arc::downgrade(&self.inner),
                 thread_id,
                 generation,
@@ -484,7 +519,7 @@ impl AgentRuntime {
                 self.inner.options.compaction.interrupt_watchdog,
             ));
         } else {
-            tokio::spawn(stop_watchdog(
+            self.inner.task_tracker.spawn(stop_watchdog(
                 Arc::downgrade(&self.inner),
                 thread_id,
                 generation,

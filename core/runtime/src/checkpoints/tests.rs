@@ -18,7 +18,7 @@ use crate::git::cli::{GitBinaryPolicy, GitCli};
 
 use super::{
     diff_ops::{
-        compute_restore_preview_diff, compute_turn_changes, compute_turn_diff,
+        compute_restore_preview_diff, compute_turn_changes_cancellable, compute_turn_diff,
         delete_checkpoint_refs, list_checkpoint_refs, resolve_checkpoint_ref,
     },
     git_capture::{
@@ -37,6 +37,7 @@ fn test_capture_request(cwd: PathBuf, checkpoint_ref: String) -> CaptureSnapshot
         cwd,
         checkpoint_ref,
         timeout: Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS),
+        cancel: None,
     }
 }
 
@@ -272,8 +273,14 @@ fn missing_index_falls_back_to_read_tree_and_head_move_reports_direct_tree_diff(
     };
     assert_ne!(before.head_oid, after.head_oid);
 
-    let changes =
-        compute_turn_changes(&cli, dir.path(), &before.commit_oid, &after.commit_oid).unwrap();
+    let changes = compute_turn_changes_cancellable(
+        &cli,
+        dir.path(),
+        &before.commit_oid,
+        &after.commit_oid,
+        None,
+    )
+    .unwrap();
     let paths: Vec<&str> = changes.files.iter().map(|f| f.path.as_str()).collect();
     assert!(paths.contains(&"committed.txt"));
     assert!(paths.contains(&"base.txt"));

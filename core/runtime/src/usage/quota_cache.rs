@@ -245,8 +245,10 @@ impl QuotaWindowTracker {
             return;
         }
         let snapshot = self.snapshot();
-        if let Ok(bytes) = serde_json::to_vec(&snapshot) {
-            let _ = pamu_platform::fs_atomic::write_bytes_atomic(cache_path, &bytes);
+        if let Ok(bytes) = serde_json::to_vec(&snapshot)
+            && let Err(err) = pamu_platform::fs_atomic::write_bytes_atomic(cache_path, &bytes)
+        {
+            log::warn!(target: "pamu::usage", "failed to persist quota cache: {err}");
         }
     }
 

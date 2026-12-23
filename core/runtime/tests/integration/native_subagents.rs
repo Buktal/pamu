@@ -569,7 +569,6 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
         0,
         "active subagent must block idle connection reclamation"
     );
-    assert!(runtime.has_live_connection(thread_id).await);
 
     // Once background subagent completes, idle reclamation succeeds immediately.
     adapter
@@ -601,7 +600,11 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(runtime.reclaim_idle_connections(Duration::ZERO).await, 1);
-    assert!(!runtime.has_live_connection(thread_id).await);
+    assert_eq!(
+        runtime.reclaim_idle_connections(Duration::ZERO).await,
+        0,
+        "no live connections should remain after reclamation"
+    );
 
     // Second turn: parent turn fails/interrupts while a subagent is still running -> atomic cascade to Interrupted!
     let turn_id_2 = Uuid::new_v4();

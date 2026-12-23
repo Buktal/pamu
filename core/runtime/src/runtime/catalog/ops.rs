@@ -143,8 +143,8 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
-    /// Resolves driver id, remote OpenCode flag, and sanitized launch spec for `provider_instance_id`.
-    pub(in crate::runtime) fn resolve_extension_driver(
+    /// Resolves provider id, remote OpenCode flag, and sanitized launch spec for `provider_instance_id`.
+    pub(in crate::runtime) fn resolve_extension_provider(
         &self,
         provider_instance_id: Option<&str>,
     ) -> (Option<String>, bool, Option<ProviderLaunchSpec>) {
