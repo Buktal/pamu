@@ -19,10 +19,10 @@ export function utf8ByteLength(text: string): number {
 
 // Updates an immutable key-ordered LRU record while keeping an optional protected key resident.
 export function upsertLruRecord<T>(
-  record: Record<string, T>,
-  order: string[],
+  record: Readonly<Record<string, T>>,
+  order: readonly string[],
   key: string,
-  value: T,
+  value: NoInfer<T>,
   protectedKey: string | null,
   maxEntries: number,
 ): { record: Record<string, T>; order: string[] } {

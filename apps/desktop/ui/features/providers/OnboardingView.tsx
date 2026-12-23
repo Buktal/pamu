@@ -38,7 +38,7 @@ export function OnboardingView() {
   const completeOnboarding = useSettingsStore(
     (state) => state.completeOnboarding,
   );
-  const openProviderSettings = useSettingsStore(
+  const openProviderSettings = useNavigationStore(
     (state) => state.openProviderSettings,
   );
   const {

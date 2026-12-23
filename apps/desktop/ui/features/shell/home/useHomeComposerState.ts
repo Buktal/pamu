@@ -470,7 +470,7 @@ export function useHomeComposerState() {
   const { t } = useTranslation();
   const setActiveView = useNavigationStore((state) => state.setActiveView);
   const selectWorkspace = useNavigationStore((state) => state.selectWorkspace);
-  const openProviderSettings = useSettingsStore(
+  const openProviderSettings = useNavigationStore(
     (state) => state.openProviderSettings,
   );
   const { workspaces } = useWorkspacesQuery();

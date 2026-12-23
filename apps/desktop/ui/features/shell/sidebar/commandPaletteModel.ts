@@ -8,7 +8,8 @@ import type {
   Workspace,
   WorkspaceFileEntry,
 } from "@pamu/contracts";
-import { type SettingsSection, useNavigationStore } from "@/state";
+import { fuzzyFilter } from "@/lib/fuzzyFilter";
+import type { SettingsSection } from "@/state";
 
 export type CommandPaletteEntry =
   | {
@@ -338,15 +339,15 @@ export function buildCommandPaletteEntries(params: {
   return entries;
 }
 
-// Produces the lowercase searchable text corpus for a single palette entry.
+// Produces the searchable text corpus for a single palette entry.
 function entrySearchText(entry: CommandPaletteEntry): string {
   if (entry.kind === "workspace") {
-    return `${entry.name} ${entry.path} workspace 工作区`.toLowerCase();
+    return `${entry.name} ${entry.path} workspace 工作区`;
   }
-  return `${entry.label} ${entry.keywords.join(" ")}`.toLowerCase();
+  return `${entry.label} ${entry.keywords.join(" ")}`;
 }
 
-// Filters command palette entries using case-insensitive multi-token matching.
+// Filters and ranks command palette entries via the shared fuzzy matcher.
 export function filterCommandPaletteEntries(
   entries: readonly CommandPaletteEntry[],
   rawQuery: string,
@@ -361,11 +362,7 @@ export function filterCommandPaletteEntries(
       .slice(0, DEFAULT_QUICK_ACTION_LIMIT);
   }
 
-  const tokens = parsed.text.toLowerCase().split(/\s+/).filter(Boolean);
-  return entries.filter((entry) => {
-    const haystack = entrySearchText(entry);
-    return tokens.every((token) => haystack.includes(token));
-  });
+  return fuzzyFilter(entries, parsed.text, entrySearchText);
 }
 
 // Groups filtered command palette entries into actions, workspaces, and settings buckets.
@@ -406,9 +403,4 @@ export function buildUnifiedPaletteRows(
     rows.push({ kind: "file", entry });
   }
   return rows;
-}
-
-// Navigates cleanly to Home with the selected workspace and reset draft/worktree state.
-export function selectCommandPaletteWorkspace(workspaceId: string): void {
-  useNavigationStore.getState().startNewThread(workspaceId);
 }

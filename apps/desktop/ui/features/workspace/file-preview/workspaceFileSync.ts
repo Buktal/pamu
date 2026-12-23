@@ -3,6 +3,7 @@
  * Serializes native watch registrations and refreshes read-only tabs on filesystem, focus, and turn events.
  */
 import type { WorkspaceDirectoriesChangedEvent } from "@pamu/contracts";
+import { Mutex } from "es-toolkit";
 import { useEffect, useMemo } from "react";
 import type { StoreApi } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -97,8 +98,8 @@ const CLEAR_WATCHES: WatchTarget = {
 };
 
 class DirectoryWatchBinding {
+  private readonly watchMutex = new Mutex();
   private owner = 0;
-  private running = false;
   private pending: WatchTarget | null = null;
   private lastKey: string | null = null;
 
@@ -124,25 +125,31 @@ class DirectoryWatchBinding {
     void this.flush();
   }
 
-  // Applies native registrations serially and surfaces setup failures at the transport boundary.
+  // Applies native registrations serially via `es-toolkit` `Mutex` and surfaces setup failures.
   private async flush(): Promise<void> {
-    if (this.running) return;
-    this.running = true;
-    while (this.pending) {
-      const target = this.pending;
-      this.pending = null;
-      const key = JSON.stringify(target);
-      if (key === this.lastKey) continue;
-      try {
-        await watchWorkspaceDirectories(target);
-        this.lastKey = key;
-      } catch (error) {
-        this.lastKey = null;
-        const message = extractErrorMessage(error);
-        if (message) appToast.error(message);
+    if (this.watchMutex.isLocked) return;
+    await this.watchMutex.acquire();
+    try {
+      while (this.pending) {
+        const target = this.pending;
+        this.pending = null;
+        const key = JSON.stringify(target);
+        if (key === this.lastKey) continue;
+        try {
+          await watchWorkspaceDirectories(target);
+          this.lastKey = key;
+        } catch (error) {
+          this.lastKey = null;
+          const message = extractErrorMessage(error);
+          if (message) appToast.error(message);
+        }
+      }
+    } finally {
+      this.watchMutex.release();
+      if (this.pending) {
+        void this.flush();
       }
     }
-    this.running = false;
   }
 }
 

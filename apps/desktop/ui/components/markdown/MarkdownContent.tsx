@@ -6,14 +6,8 @@ import { cjk } from "@streamdown/cjk";
 import { createMathPlugin } from "@streamdown/math";
 import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
-import {
-  Component,
-  createContext,
-  memo,
-  useContext,
-  useMemo,
-  useRef,
-} from "react";
+import { createContext, memo, useContext, useMemo, useRef } from "react";
+import { ErrorBoundary } from "react-error-boundary";
 import remarkBreaks from "remark-breaks";
 import {
   type Components,
@@ -147,59 +141,6 @@ function parseCodeLanguage(className?: string): string {
   if (!className) return "text";
   const match = LANGUAGE_CLASS_PATTERN.exec(className);
   return match?.[1] ?? "text";
-}
-
-interface MarkdownErrorBoundaryProps {
-  fallbackText: string;
-  className?: string;
-  children: ReactNode;
-}
-
-interface MarkdownErrorBoundaryState {
-  hasError: boolean;
-}
-
-/**
- * React error boundary isolating unexpected Markdown parser or renderer exceptions
- * by falling back cleanly to plain text until the source content changes.
- */
-class MarkdownErrorBoundary extends Component<
-  MarkdownErrorBoundaryProps,
-  MarkdownErrorBoundaryState
-> {
-  state: MarkdownErrorBoundaryState = { hasError: false };
-
-  // Marks the boundary tripped when any descendant Markdown renderer throws.
-  static getDerivedStateFromError(): MarkdownErrorBoundaryState {
-    return { hasError: true };
-  }
-
-  // Resets the fallback flag whenever incoming Markdown content changes.
-  override componentDidUpdate(prevProps: MarkdownErrorBoundaryProps): void {
-    if (
-      this.state.hasError &&
-      prevProps.fallbackText !== this.props.fallbackText
-    ) {
-      this.setState({ hasError: false });
-    }
-  }
-
-  // Renders plain-text fallback on error or passes through children normally.
-  override render() {
-    if (this.state.hasError) {
-      return (
-        <div
-          className={cn(
-            "text-base whitespace-pre-wrap break-words text-foreground",
-            this.props.className,
-          )}
-        >
-          {this.props.fallbackText}
-        </div>
-      );
-    }
-    return this.props.children;
-  }
 }
 
 // Bridges Streamdown's inline and fenced code elements to inline pills or MarkdownCodeBlock.
@@ -385,7 +326,19 @@ export const MarkdownContent = memo(function MarkdownContent({
   );
 
   return (
-    <MarkdownErrorBoundary fallbackText={content} className={className}>
+    <ErrorBoundary
+      resetKeys={[content]}
+      fallbackRender={() => (
+        <div
+          className={cn(
+            "text-base whitespace-pre-wrap break-words text-foreground",
+            className,
+          )}
+        >
+          {content}
+        </div>
+      )}
+    >
       <MarkdownRenderContext.Provider value={renderContext}>
         <div
           ref={containerRef}
@@ -414,6 +367,6 @@ export const MarkdownContent = memo(function MarkdownContent({
           </Streamdown>
         </div>
       </MarkdownRenderContext.Provider>
-    </MarkdownErrorBoundary>
+    </ErrorBoundary>
   );
 });

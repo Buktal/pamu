@@ -8,6 +8,7 @@ import {
   type Workspace,
 } from "@pamu/contracts";
 import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
+import { fuzzyMatchText } from "@/lib/fuzzyFilter";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 
 /** Number of unpinned threads shown by default per workspace before rendering the "Show more" control. */
@@ -172,24 +173,19 @@ export function groupThreadsByWorkspace(
   };
 }
 
-// Checks whether a workspace's name, path, or Git branch matches the normalized search query.
+// Checks whether a workspace's name, path, or Git branch matches the search query.
 function workspaceMatchesQuery(workspace: Workspace, query: string): boolean {
-  return (
-    workspace.name.toLowerCase().includes(query) ||
-    workspace.path.toLowerCase().includes(query) ||
-    (workspace.gitBranch?.toLowerCase().includes(query) ?? false)
+  return fuzzyMatchText(
+    `${workspace.name} ${workspace.path} ${workspace.gitBranch ?? ""}`,
+    query,
   );
 }
 
-// Checks whether a thread's title, provider, or workspace path matches the normalized search query.
+// Checks whether a thread's title, provider, or workspace path matches the search query.
 function threadMatchesQuery(thread: Thread, query: string): boolean {
-  return (
-    (thread.title?.toLowerCase().includes(query) ?? false) ||
-    thread.provider.provider.toLowerCase().includes(query) ||
-    providerDisplayLabel(thread.provider.provider)
-      .toLowerCase()
-      .includes(query) ||
-    thread.workspace.toLowerCase().includes(query)
+  return fuzzyMatchText(
+    `${thread.title ?? ""} ${thread.provider.provider} ${providerDisplayLabel(thread.provider.provider)} ${thread.workspace}`,
+    query,
   );
 }
 

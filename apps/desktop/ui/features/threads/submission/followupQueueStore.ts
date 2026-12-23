@@ -11,6 +11,7 @@ import type {
 import { create } from "zustand";
 import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
 import type { ComposerRichDraftPayload } from "@/features/threads/composer-editor/WorkspaceReferenceNode";
+import { upsertLruRecord } from "@/lib/utils";
 import type { DirectPromptSendExtras } from "./submissionRecovery";
 
 /** Maximum queued follow-up messages buffered per thread while a turn is streaming. */
@@ -61,26 +62,27 @@ export interface ThreadFollowupQueueControls {
 
 export const EMPTY_FOLLOWUP_QUEUE: QueuedFollowupItem[] = [];
 
-// Updates one thread-keyed record while pruning cleared (`undefined`) entries and enforcing FIFO bounds.
+// Updates one thread-keyed record while pruning cleared (`undefined`) entries and enforcing LRU bounds.
 function setBoundedThreadEntry<T>(
   current: Readonly<Record<string, T>>,
   threadId: string,
   value: NoInfer<T> | undefined,
   maxThreads: number = MAX_QUEUED_THREADS,
 ): Record<string, T> {
-  const next: Record<string, T> = { ...current };
-  delete next[threadId];
-  if (value !== undefined) {
-    next[threadId] = value;
+  if (value === undefined) {
+    if (!(threadId in current)) return { ...current };
+    const next: Record<string, T> = { ...current };
+    delete next[threadId];
+    return next;
   }
-  const keys = Object.keys(next);
-  while (keys.length > maxThreads) {
-    const oldest = keys.shift();
-    if (oldest !== undefined) {
-      delete next[oldest];
-    }
-  }
-  return next;
+  return upsertLruRecord(
+    current,
+    Object.keys(current),
+    threadId,
+    value,
+    threadId,
+    maxThreads,
+  ).record;
 }
 
 // Updates one thread's follow-up queue, pruning empty entries and enforcing `MAX_QUEUED_THREADS` FIFO eviction.

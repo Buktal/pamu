@@ -562,35 +562,7 @@ export const ComposerEditor = forwardRef<
     mentionPopoverOpenRef.current ||
     skillPopoverOpenRef.current ||
     extraPopoverOpen;
-  const innerHandleRef = useRef<ComposerEditorHandle | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useImperativeHandle(
-    forwardedRef,
-    () => ({
-      focus: () => innerHandleRef.current?.focus(),
-      clear: () => innerHandleRef.current?.clear(),
-      setText: (text) => innerHandleRef.current?.setText(text),
-      loadDraft: (payload) =>
-        innerHandleRef.current?.loadDraft(payload) ?? null,
-      insertMentionTrigger: () =>
-        innerHandleRef.current?.insertMentionTrigger(),
-      insertSlashTrigger: () => innerHandleRef.current?.insertSlashTrigger(),
-      insertText: (text) => innerHandleRef.current?.insertText(text),
-      insertWorkspaceReference: (ref) =>
-        innerHandleRef.current?.insertWorkspaceReference(ref),
-      applyReferenceValidations: (validations) =>
-        innerHandleRef.current?.applyReferenceValidations(validations) ?? 0,
-      getSnapshot: () =>
-        innerHandleRef.current?.getSnapshot() ?? {
-          text: value,
-          editorStateJson: richDraft?.editorStateJson ?? "",
-          references: richDraft?.references ?? [],
-          hasInvalidReferences: false,
-        },
-    }),
-    [richDraft, value],
-  );
 
   // LexicalComposer reads initialConfig once on mount; editability updates live via ComposerInnerBridge.
   const [initialConfig] = useState(() => ({
@@ -688,7 +660,7 @@ export const ComposerEditor = forwardRef<
           popoverOpenRef={popoverOpenRef}
           onChange={onChange}
           onSubmit={onSubmit}
-          editorHandleRef={innerHandleRef}
+          editorHandleRef={forwardedRef}
         />
       </LexicalComposer>
     </div>

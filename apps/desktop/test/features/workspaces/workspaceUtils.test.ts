@@ -174,13 +174,31 @@ describe("groupThreadsByWorkspace", () => {
 });
 
 describe("formatRelativeTime", () => {
-  test("formats Chinese and English compact durations", () => {
+  test("formats Chinese and English compact durations via Intl.RelativeTimeFormat", () => {
     const now = 1_750_000_000_000;
-    expect(formatRelativeTime(now - 20_000, "zh-CN", now)).toBe("刚刚");
-    expect(formatRelativeTime(now - 20_000, "en-US", now)).toBe("now");
-    expect(formatRelativeTime(now - 5 * 60_000, "zh-CN", now)).toBe("5分");
-    expect(formatRelativeTime(now - 3 * 3600_000, "en-US", now)).toBe("3h");
-    expect(formatRelativeTime(now - 2 * 86_400_000, "zh-CN", now)).toBe("2天");
+    const zh = new Intl.RelativeTimeFormat("zh-CN", {
+      numeric: "auto",
+      style: "narrow",
+    });
+    const en = new Intl.RelativeTimeFormat("en-US", {
+      numeric: "auto",
+      style: "narrow",
+    });
+    expect(formatRelativeTime(now - 20_000, "zh-CN", now)).toBe(
+      zh.format(0, "second"),
+    );
+    expect(formatRelativeTime(now - 20_000, "en-US", now)).toBe(
+      en.format(0, "second"),
+    );
+    expect(formatRelativeTime(now - 5 * 60_000, "zh-CN", now)).toBe(
+      zh.format(-5, "minute"),
+    );
+    expect(formatRelativeTime(now - 3 * 3600_000, "en-US", now)).toBe(
+      en.format(-3, "hour"),
+    );
+    expect(formatRelativeTime(now - 2 * 86_400_000, "zh-CN", now)).toBe(
+      zh.format(-2, "day"),
+    );
   });
 });
 

@@ -378,10 +378,13 @@ describe("layoutStore right sibling side-pane state", () => {
   });
 });
 
-describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registration", () => {
+describe("navigationStore.openProviderSettings & keyed ephemeral cleaner registration", () => {
   test("openProviderSettings routes to Settings -> Providers manage view and ignores deleted or unknown instance IDs", () => {
+    const availableIds = Object.keys(
+      useSettingsStore.getState().settings.providerInstances,
+    );
     useNavigationStore.getState().reset();
-    useSettingsStore.getState().openProviderSettings("codex");
+    useNavigationStore.getState().openProviderSettings("codex", availableIds);
     expect(useNavigationStore.getState().activeView).toBe("settings");
     expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("manage");
@@ -390,7 +393,9 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
     );
 
     // Passing a deleted or nonexistent instanceId must preserve the previously selected valid instance.
-    useSettingsStore.getState().openProviderSettings("deleted-custom-id");
+    useNavigationStore
+      .getState()
+      .openProviderSettings("deleted-custom-id", availableIds);
     expect(useNavigationStore.getState().activeView).toBe("settings");
     expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("manage");

@@ -1,46 +1,100 @@
 /**
- * Shared clipboard copy hook with transient confirmation feedback and automatic unmount timer cleanup.
+ * Shared clipboard copy hook and lifecycle-safe controller with transient confirmation feedback
+ * and unmount protection against late clipboard promises or leaked timers.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { writeClipboardText } from "./clipboard";
 
 const COPY_FEEDBACK_DURATION_MS = 2000;
 
-// Copies text to the system clipboard and exposes a short-lived copied flag with cleanup on unmount.
+export interface CopyFeedbackControllerOptions {
+  durationMs?: number;
+  writeText?: (text: string) => Promise<boolean>;
+  onCopiedChange: (copied: boolean) => void;
+  scheduleReset?: (callback: () => void, ms: number) => () => void;
+}
+
+export interface CopyFeedbackController {
+  copy: (text: string) => Promise<boolean>;
+  dispose: () => void;
+}
+
+// Schedules a browser/runtime timeout and returns a single cancellation disposer.
+function defaultScheduleReset(callback: () => void, ms: number): () => void {
+  const id = globalThis.setTimeout(callback, ms);
+  return () => globalThis.clearTimeout(id);
+}
+
+// Creates a lifecycle-guarded copy feedback controller that ignores post-dispose resolutions and clears timers.
+export function createCopyFeedbackController(
+  options: CopyFeedbackControllerOptions,
+): CopyFeedbackController {
+  const durationMs = options.durationMs ?? COPY_FEEDBACK_DURATION_MS;
+  const writeText = options.writeText ?? writeClipboardText;
+  const scheduleReset = options.scheduleReset ?? defaultScheduleReset;
+
+  let disposed = false;
+  let cancelTimer: (() => void) | null = null;
+
+  const clearPendingTimer = () => {
+    if (cancelTimer !== null) {
+      cancelTimer();
+      cancelTimer = null;
+    }
+  };
+
+  return {
+    copy: async (text: string): Promise<boolean> => {
+      const ok = await writeText(text);
+      if (disposed) return false;
+      if (!ok) {
+        clearPendingTimer();
+        options.onCopiedChange(false);
+        return false;
+      }
+      options.onCopiedChange(true);
+      clearPendingTimer();
+      cancelTimer = scheduleReset(() => {
+        cancelTimer = null;
+        if (!disposed) {
+          options.onCopiedChange(false);
+        }
+      }, durationMs);
+      return true;
+    },
+    dispose: () => {
+      disposed = true;
+      clearPendingTimer();
+    },
+  };
+}
+
+// Copies text to the system clipboard and exposes a short-lived copied flag with unmount safety.
 export function useCopyFeedback(
   durationMs = COPY_FEEDBACK_DURATION_MS,
 ): [boolean, (text: string) => Promise<boolean>] {
   const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
+  const controllerRef = useRef<CopyFeedbackController | null>(null);
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
+  useEffect(() => {
+    const controller = createCopyFeedbackController({
+      durationMs,
+      onCopiedChange: setCopied,
+    });
+    controllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, [durationMs]);
 
-  const copy = useCallback(
-    async (text: string): Promise<boolean> => {
-      const ok = await writeClipboardText(text);
-      if (!ok) {
-        setCopied(false);
-        return false;
-      }
-      setCopied(true);
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-      timerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        timerRef.current = null;
-      }, durationMs);
-      return true;
-    },
-    [durationMs],
-  );
+  const copy = useCallback(async (text: string): Promise<boolean> => {
+    const active = controllerRef.current;
+    if (!active) return false;
+    return active.copy(text);
+  }, []);
 
   return [copied, copy];
 }

@@ -15,7 +15,8 @@ import {
   useWorkerPool,
 } from "@pierre/diffs/react";
 import { cn } from "cn";
-import { Component, type ReactNode, type Ref, useMemo } from "react";
+import { type Ref, useMemo } from "react";
+import { ErrorBoundary } from "react-error-boundary";
 import { useResolvedThemeMode } from "@/lib/theme";
 import {
   buildDiffCodeViewItem,
@@ -60,56 +61,6 @@ export interface CodeViewDiffProps {
 }
 
 export type CodeViewProps = CodeViewFileProps | CodeViewDiffProps;
-
-interface CodeViewErrorBoundaryProps {
-  fallbackText: string;
-  wrapLines: boolean;
-  className?: string;
-  children: ReactNode;
-}
-
-interface CodeViewErrorBoundaryState {
-  hasError: boolean;
-}
-
-/**
- * Isolates unexpected `@pierre/diffs` rendering exceptions by falling back to raw monospace text.
- */
-class CodeViewErrorBoundary extends Component<
-  CodeViewErrorBoundaryProps,
-  CodeViewErrorBoundaryState
-> {
-  state: CodeViewErrorBoundaryState = { hasError: false };
-
-  // Captures descendant viewer exceptions so the side pane remains usable.
-  static getDerivedStateFromError(): CodeViewErrorBoundaryState {
-    return { hasError: true };
-  }
-
-  // Resets the error state whenever the displayed text changes.
-  override componentDidUpdate(prevProps: CodeViewErrorBoundaryProps): void {
-    if (
-      this.state.hasError &&
-      prevProps.fallbackText !== this.props.fallbackText
-    ) {
-      this.setState({ hasError: false });
-    }
-  }
-
-  // Renders raw plain monospace fallback text when tripped, otherwise renders children normally.
-  override render() {
-    if (this.state.hasError) {
-      return (
-        <RawCodeFallback
-          text={this.props.fallbackText}
-          wrapLines={this.props.wrapLines}
-          className={this.props.className}
-        />
-      );
-    }
-    return this.props.children;
-  }
-}
 
 // Renders raw plain monospace text cleanly when a patch cannot be parsed or the viewer throws.
 function RawCodeFallback({
@@ -298,10 +249,15 @@ export function CodeView(props: CodeViewProps) {
   }
 
   return (
-    <CodeViewErrorBoundary
-      fallbackText={resolved.fallbackText}
-      wrapLines={wrapLines}
-      className={props.className}
+    <ErrorBoundary
+      resetKeys={[resolved.fallbackText]}
+      fallbackRender={() => (
+        <RawCodeFallback
+          text={resolved.fallbackText}
+          wrapLines={wrapLines}
+          className={props.className}
+        />
+      )}
     >
       <PierreCodeView
         ref={props.viewerRef}
@@ -312,6 +268,6 @@ export function CodeView(props: CodeViewProps) {
           props.className,
         )}
       />
-    </CodeViewErrorBoundary>
+    </ErrorBoundary>
   );
 }

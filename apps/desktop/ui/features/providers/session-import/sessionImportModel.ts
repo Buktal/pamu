@@ -10,6 +10,7 @@ import type {
   ImportNativeSessionsResult,
   NativeSessionImportCandidate,
 } from "@pamu/contracts";
+import { fuzzyFilter } from "@/lib/fuzzyFilter";
 import type { ProviderInstanceSummary } from "@/lib/providerDescriptors";
 
 export type SessionImportScope = "current" | "all";
@@ -72,7 +73,7 @@ export function isCandidateDirectlySelectable(
   );
 }
 
-// Applies time-range and case-insensitive keyword filtering across discovered native sessions.
+// Applies time-range and fuzzy keyword filtering across discovered native sessions.
 export function filterNativeSessionCandidates(
   sessions: readonly NativeSessionImportCandidate[],
   options: SessionImportFilterOptions,
@@ -82,27 +83,24 @@ export function filterNativeSessionCandidates(
     options.timeRange === "all"
       ? null
       : TIME_RANGE_WINDOW_MS[options.timeRange];
-  const query = options.keyword.trim().toLowerCase();
 
-  return sessions.filter((candidate) => {
-    if (windowMs !== null) {
-      const ts = candidate.updatedAt ?? candidate.createdAt;
-      if (ts === null || nowMs - ts > windowMs) {
-        return false;
-      }
-    }
-    if (query.length === 0) return true;
-    const haystack = [
+  const timeFiltered =
+    windowMs === null
+      ? sessions
+      : sessions.filter((candidate) => {
+          const ts = candidate.updatedAt ?? candidate.createdAt;
+          return ts !== null && nowMs - ts <= windowMs;
+        });
+
+  return fuzzyFilter(timeFiltered, options.keyword, (candidate) =>
+    [
       candidate.title ?? "",
       candidate.preview ?? "",
       candidate.nativeSession,
       candidate.workspacePath ?? "",
       candidate.modelId ?? "",
-    ]
-      .join("\n")
-      .toLowerCase();
-    return haystack.includes(query);
-  });
+    ].join(" "),
+  );
 }
 
 // Appends a newly fetched page of candidates while deduplicating by `nativeSession` in display order.

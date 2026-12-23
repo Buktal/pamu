@@ -19,7 +19,7 @@ import {
   type ThemePreference,
   type UpdateProviderInstanceInput,
 } from "@pamu/contracts";
-import { Mutex } from "es-toolkit";
+import { clamp, Mutex } from "es-toolkit";
 import { create, type StoreApi } from "zustand";
 import {
   applySettingsPatch,
@@ -86,7 +86,6 @@ export interface SettingsStoreState {
     input: UpdateProviderInstanceInput,
   ) => Promise<ProviderInstanceConfig | null>;
   deleteProviderInstance: (instanceId: string) => Promise<boolean>;
-  openProviderSettings: (instanceId?: string) => void;
   completeOnboarding: (defaultInstanceId?: string) => Promise<boolean>;
   openLogDir: () => Promise<void>;
 }
@@ -225,9 +224,10 @@ function adjustSettingsUiZoom(
 ): Promise<boolean> {
   return enqueueSettingsMutation(async () => {
     const currentZoom = get().settings.uiZoomPercent;
-    const next = Math.min(
+    const next = clamp(
+      Math.round(currentZoom + deltaPercent),
+      MIN_UI_ZOOM_PERCENT,
       MAX_UI_ZOOM_PERCENT,
-      Math.max(MIN_UI_ZOOM_PERCENT, Math.round(currentZoom + deltaPercent)),
     );
     if (next === currentZoom) return true;
     return runSettingsPatch(get, set, { uiZoomPercent: next });
@@ -422,9 +422,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   setCloseToTray: (closeToTray) =>
     commitSettingsPatch(get, set, { closeToTray }),
   setUiZoomPercent: (uiZoomPercent) => {
-    const clamped = Math.min(
+    const clamped = clamp(
+      Math.round(uiZoomPercent),
+      MIN_UI_ZOOM_PERCENT,
       MAX_UI_ZOOM_PERCENT,
-      Math.max(MIN_UI_ZOOM_PERCENT, Math.round(uiZoomPercent)),
     );
     return commitSettingsPatch(get, set, { uiZoomPercent: clamped });
   },
@@ -463,12 +464,6 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   updateProviderInstance: (input) => commitUpdateProviderInstance(set, input),
   deleteProviderInstance: (instanceId) =>
     commitDeleteProviderInstance(set, instanceId),
-  openProviderSettings: (instanceId) => {
-    const availableIds = Object.keys(get().settings.providerInstances);
-    useNavigationStore
-      .getState()
-      .openProviderSettings(instanceId, availableIds);
-  },
   completeOnboarding: (defaultInstanceId) =>
     commitSettingsPatch(get, set, {
       onboardingDismissed: true,

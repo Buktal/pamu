@@ -88,34 +88,50 @@ export function formatByteSize(
   return `${scaled.toFixed(places)} ${label}`;
 }
 
-// Formats a compact relative timestamp (e.g. "now", "5m", "2h", "3d").
+const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+
+// Returns a cached Intl.RelativeTimeFormat configured for compact auto-labeled relative timestamps.
+function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
+  const key = locale.trim() || "en-US";
+  let formatter = relativeTimeFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(key, {
+      numeric: "auto",
+      style: "narrow",
+    });
+    relativeTimeFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+// Formats a compact relative timestamp using Web Standard `Intl.RelativeTimeFormat`.
 export function formatRelativeTime(
   timestampMs: number,
   locale: string,
   nowMs: number = Date.now(),
 ): string {
-  const isChinese = locale.toLowerCase().startsWith("zh");
+  const formatter = getRelativeTimeFormatter(locale);
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
-    return isChinese ? "刚刚" : "now";
+    return formatter.format(0, "second");
   }
   const diffSeconds = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
   if (diffSeconds < 60) {
-    return isChinese ? "刚刚" : "now";
+    return formatter.format(0, "second");
   }
   const minutes = Math.floor(diffSeconds / 60);
   if (minutes < 60) {
-    return isChinese ? `${minutes}分` : `${minutes}m`;
+    return formatter.format(-minutes, "minute");
   }
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
-    return isChinese ? `${hours}小时` : `${hours}h`;
+    return formatter.format(-hours, "hour");
   }
   const days = Math.floor(hours / 24);
   if (days < 30) {
-    return isChinese ? `${days}天` : `${days}d`;
+    return formatter.format(-days, "day");
   }
   const months = Math.floor(days / 30);
-  return isChinese ? `${months}月` : `${months}mo`;
+  return formatter.format(-months, "month");
 }
 
 // Formats an archive list timestamp for display using Intl.DateTimeFormat with safe fallback.

@@ -531,6 +531,39 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
     expect(chartHtml).not.toContain("bg-info");
     expect(chartHtml).not.toContain("var(--text-xs)");
   });
+
+  test("buildHeatmapGrid preserves anchorDate and exact day count across DST spring-forward windows", () => {
+    // 2026-03-08 (US) and 2026-03-29 (EU/Brazil midnight-DST class) spring-forward boundaries.
+    for (const [year, monthIndex, day, expectedIso] of [
+      [2026, 2, 8, "2026-03-08"],
+      [2026, 2, 29, "2026-03-29"],
+      [2026, 10, 1, "2026-11-01"],
+    ] as const) {
+      const anchor = new Date(year, monthIndex, day);
+      const weeks = buildHeatmapGrid(
+        [
+          {
+            date: expectedIso,
+            totalTokens: 12_345,
+            totalPricedCostNanodollars: 100_000,
+            costConfidence: "known",
+            turns: 3,
+          },
+        ],
+        anchor,
+      );
+      const flat = weeks.flat();
+      const startUtcMs = Date.UTC(year, monthIndex, day) - 364 * 86_400_000;
+      const expectedTotalDays = 365 + new Date(startUtcMs).getUTCDay();
+      expect(flat).toHaveLength(expectedTotalDays);
+      expect(flat[flat.length - 1]?.date).toBe(expectedIso);
+      expect(flat[flat.length - 1]?.totalTokens).toBe(12_345);
+      expect(flat[flat.length - 1]?.level).toBe(4);
+      // Verify strictly monotonic unique calendar dates with zero skipped or duplicated DST days.
+      const uniqueDates = new Set(flat.map((cell) => cell.date));
+      expect(uniqueDates.size).toBe(expectedTotalDays);
+    }
+  });
 });
 
 describe("Settings navigation and sidebar search for Usage Stats", () => {

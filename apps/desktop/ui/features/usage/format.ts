@@ -12,7 +12,9 @@ export interface HeatmapCell {
   level: 0 | 1 | 2 | 3 | 4;
 }
 
-// Builds a Sunday-aligned 365-day local calendar grid ending at `anchorDate` mapped to intensity levels 0..4.
+const MS_PER_UTC_DAY = 86_400_000;
+
+// Builds a Sunday-aligned 365-day calendar grid ending at `anchorDate` using pure `Date.UTC` day math (DST-safe).
 export function buildHeatmapGrid(
   days: readonly UsageHeatmapDay[],
   anchorDate: Date = new Date(),
@@ -24,22 +26,22 @@ export function buildHeatmapGrid(
     if (day.totalTokens > maxTokens) maxTokens = day.totalTokens;
   }
 
-  const end = new Date(
+  const endUtcMs = Date.UTC(
     anchorDate.getFullYear(),
     anchorDate.getMonth(),
     anchorDate.getDate(),
   );
-  const start = new Date(end);
-  start.setDate(end.getDate() - 364);
+  const startUtcMs = endUtcMs - 364 * MS_PER_UTC_DAY;
   // Align first column to Sunday so every row represents a consistent weekday across columns.
-  const gridStart = new Date(start);
-  gridStart.setDate(start.getDate() - start.getDay());
+  const startWeekday = new Date(startUtcMs).getUTCDay();
+  const gridStartUtcMs = startUtcMs - startWeekday * MS_PER_UTC_DAY;
 
   const cells: HeatmapCell[] = [];
-  for (let d = new Date(gridStart); d <= end; d.setDate(d.getDate() + 1)) {
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, "0");
-    const dd = String(d.getDate()).padStart(2, "0");
+  for (let dayMs = gridStartUtcMs; dayMs <= endUtcMs; dayMs += MS_PER_UTC_DAY) {
+    const d = new Date(dayMs);
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(d.getUTCDate()).padStart(2, "0");
     const iso = `${yyyy}-${mm}-${dd}`;
     const found = byDate.get(iso);
     const tokens = found?.totalTokens ?? 0;

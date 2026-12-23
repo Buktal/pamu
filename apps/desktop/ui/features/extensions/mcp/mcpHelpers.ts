@@ -17,6 +17,7 @@ import type {
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { create } from "zustand";
+import { fuzzyFilter } from "@/lib/fuzzyFilter";
 import { upsertLruRecord } from "@/lib/utils";
 import { appToast } from "@/state";
 
@@ -330,27 +331,22 @@ export function buildUpdateExternalMcpInput(
   };
 }
 
-// Groups and filters external MCP servers across Pamu User, Workspace `.mcp.json`, and Provider Native sections.
+// Groups and fuzzy-filters external MCP servers across Pamu User, Workspace `.mcp.json`, and Provider Native sections.
 export function groupMcpServers(
   servers: readonly McpServerState[],
   searchQuery: string,
 ): GroupedExternalMcpServers {
-  const needle = searchQuery.trim().toLowerCase();
-  const matches = (srv: McpServerState) => {
-    if (!needle) return true;
-    return (
-      srv.name.toLowerCase().includes(needle) ||
-      srv.sourceLabel.toLowerCase().includes(needle) ||
-      (srv.sourcePath?.toLowerCase().includes(needle) ?? false)
-    );
-  };
+  const filtered = fuzzyFilter(
+    servers,
+    searchQuery,
+    (srv) => `${srv.name} ${srv.sourceLabel} ${srv.sourcePath ?? ""}`,
+  );
 
   const userPamu: McpServerState[] = [];
   const workspaceDeclaration: McpServerState[] = [];
   const providerNative: McpServerState[] = [];
 
-  for (const srv of servers) {
-    if (!matches(srv)) continue;
+  for (const srv of filtered) {
     if (srv.source === "user_pamu") {
       userPamu.push(srv);
     } else if (srv.source === "workspace_declaration") {

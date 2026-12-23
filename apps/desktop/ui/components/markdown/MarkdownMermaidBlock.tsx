@@ -3,6 +3,7 @@
  * Defers importing `@streamdown/mermaid` until a closed `mermaid` fence renders in the browser,
  * offers Diagram / Source toggle and copy actions, and falls back cleanly to raw source on errors.
  */
+import { Mutex } from "es-toolkit";
 import { Code2, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,7 +22,7 @@ interface MarkdownMermaidBlockProps {
 type MermaidPluginModule = typeof import("@streamdown/mermaid");
 
 let mermaidModulePromise: Promise<MermaidPluginModule> | null = null;
-let mermaidRenderQueue: Promise<void> = Promise.resolve();
+const mermaidRenderMutex = new Mutex();
 let nextMermaidRenderSeq = 1;
 
 // Lazily loads `@streamdown/mermaid` once on first closed diagram block.
@@ -35,12 +36,13 @@ function loadMermaidModule(): Promise<MermaidPluginModule> {
   return mermaidModulePromise;
 }
 
-// Serializes Mermaid global theme initialization and SVG rendering with a unique per-render DOM ID.
-function renderMermaidSerialized(
+// Serializes Mermaid global theme initialization and SVG rendering via `es-toolkit` `Mutex`.
+async function renderMermaidSerialized(
   code: string,
   themeMode: CodeThemeMode,
 ): Promise<string> {
-  const task = mermaidRenderQueue.then(async () => {
+  await mermaidRenderMutex.acquire();
+  try {
     const mod = await loadMermaidModule();
     const renderId = `pamu-mermaid-${nextMermaidRenderSeq++}`;
     const instance = mod.mermaid.getMermaid({
@@ -50,12 +52,9 @@ function renderMermaidSerialized(
     });
     const output = await instance.render(renderId, code);
     return output.svg;
-  });
-  mermaidRenderQueue = task.then(
-    () => undefined,
-    () => undefined,
-  );
-  return task;
+  } finally {
+    mermaidRenderMutex.release();
+  }
 }
 
 // Renders a fenced Mermaid diagram with lazy plugin loading, Diagram/Source toggle, and safe fallback.

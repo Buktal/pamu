@@ -10,6 +10,7 @@ import type {
   RuntimeStatusSnapshot,
 } from "@pamu/contracts";
 import { cn } from "cn";
+import { clamp } from "es-toolkit";
 import { Check, Copy, RefreshCw, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -132,7 +133,7 @@ function InstanceQuotaWindows({
         {windows.map((slot) => {
           const clamped =
             slot.usedPercent !== null
-              ? Math.min(100, Math.max(0, Math.round(slot.usedPercent)))
+              ? clamp(Math.round(slot.usedPercent), 0, 100)
               : null;
           const remainingMs =
             slot.resetAtMs !== null

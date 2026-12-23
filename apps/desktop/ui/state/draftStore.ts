@@ -7,7 +7,7 @@
  */
 
 import { MAX_COMPOSER_DRAFTS, type WorkspaceReference } from "@pamu/contracts";
-import { debounce } from "es-toolkit";
+import { debounce, Mutex } from "es-toolkit";
 import { LRUCache } from "lru-cache";
 import { z } from "zod";
 import { create, type StoreApi } from "zustand";
@@ -45,7 +45,7 @@ type DebouncedDraftPersister = ReturnType<typeof debounce<DraftPersistTask>>;
 
 export const DRAFT_PERSIST_DEBOUNCE_MS = 300;
 const pendingDraftPersisters = new Map<string, DebouncedDraftPersister>();
-const inFlightDraftWriteChains = new Map<string, Promise<void>>();
+const draftWriteMutexes = new Map<string, { mutex: Mutex; pending: number }>();
 const hydratedDraftThreads = new LRUCache<string, true>({
   max: MAX_COMPOSER_DRAFTS,
 });
@@ -109,21 +109,27 @@ function recordDraftPersistenceFailure(
   }
 }
 
-// Serializes SQLite draft writes per `threadId` in FIFO order so clear and upsert never reorder on disk.
-function enqueueDraftWrite(
+// Serializes SQLite draft writes per `threadId` in FIFO order via `es-toolkit` `Mutex`.
+async function enqueueDraftWrite(
   threadId: string,
   task: () => Promise<void>,
 ): Promise<void> {
-  const prev = inFlightDraftWriteChains.get(threadId) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(task);
-  let guarded: Promise<void>;
-  guarded = next.finally(() => {
-    if (inFlightDraftWriteChains.get(threadId) === guarded) {
-      inFlightDraftWriteChains.delete(threadId);
+  let entry = draftWriteMutexes.get(threadId);
+  if (!entry) {
+    entry = { mutex: new Mutex(), pending: 0 };
+    draftWriteMutexes.set(threadId, entry);
+  }
+  entry.pending += 1;
+  await entry.mutex.acquire();
+  try {
+    await task();
+  } finally {
+    entry.mutex.release();
+    entry.pending -= 1;
+    if (entry.pending === 0 && draftWriteMutexes.get(threadId) === entry) {
+      draftWriteMutexes.delete(threadId);
     }
-  });
-  inFlightDraftWriteChains.set(threadId, guarded);
-  return guarded;
+  }
 }
 
 // Persists one non-empty draft to SQLite and surfaces real storage failures to the UI.
@@ -438,9 +444,8 @@ async function flushSingleThreadDraft(threadId: string): Promise<void> {
     persister.cancel();
     pendingDraftPersisters.delete(threadId);
   }
-  const chain = inFlightDraftWriteChains.get(threadId);
-  if (chain) {
-    await chain.catch(() => {});
+  if (draftWriteMutexes.has(threadId)) {
+    await enqueueDraftWrite(threadId, async () => {});
   }
 }
 
@@ -451,9 +456,13 @@ async function flushEveryPendingDraft(): Promise<void> {
     persister.cancel();
     pendingDraftPersisters.delete(threadId);
   }
-  const chains = [...inFlightDraftWriteChains.values()];
-  if (chains.length > 0) {
-    await Promise.allSettled(chains);
+  const activeThreadIds = [...draftWriteMutexes.keys()];
+  if (activeThreadIds.length > 0) {
+    await Promise.allSettled(
+      activeThreadIds.map((threadId) =>
+        enqueueDraftWrite(threadId, async () => {}),
+      ),
+    );
   }
 }
 
@@ -516,7 +525,7 @@ function resetDraftStoreState(set: DraftStoreSet): void {
     persister.cancel();
   }
   pendingDraftPersisters.clear();
-  inFlightDraftWriteChains.clear();
+  draftWriteMutexes.clear();
   hydratedDraftThreads.clear();
   inFlightDraftHydrations.clear();
   draftMutationEpochs.clear();

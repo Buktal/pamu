@@ -4,12 +4,13 @@
  */
 
 import type { TurnAttachmentSource } from "@pamu/contracts";
+import { Semaphore } from "es-toolkit";
 import { create } from "zustand";
 import { cancelStagedAttachment, stageAttachment } from "@/agent/client";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
+import { extractPathBasename } from "@/lib/executionRoot";
 import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
 import {
-  basenameFromPath,
   type ComposerAttachmentItem,
   createPastedTextFilename,
   inferTentativeMime,
@@ -55,20 +56,42 @@ interface ComposerAttachmentStoreState {
   resetAll: () => void;
 }
 
+interface ScopeSemaphoreEntry {
+  semaphore: Semaphore;
+  pending: number;
+}
+
 let nextAttachmentOrder = 1;
-const activeStagingByScope = new Map<string, Set<string>>();
+const scopeSemaphores = new Map<string, ScopeSemaphoreEntry>();
+const scheduledItemIds = new Set<string>();
+const activePermitReleasers = new Map<string, () => void>();
 const itemScopeMap = new Map<string, string>();
 const cancelledItemIds = new Set<string>();
 const protectedStagedIdsByScope = new Map<string, Set<string>>();
 
-// Returns the active in-flight item ID set for one scope.
-function activeSetForScope(scopeKey: string): Set<string> {
-  let set = activeStagingByScope.get(scopeKey);
-  if (!set) {
-    set = new Set();
-    activeStagingByScope.set(scopeKey, set);
+// Returns or initializes the per-scope `Semaphore(2)` governing concurrent attachment staging.
+function acquireScopeSemaphore(scopeKey: string): ScopeSemaphoreEntry {
+  let entry = scopeSemaphores.get(scopeKey);
+  if (!entry) {
+    entry = {
+      semaphore: new Semaphore(MAX_STAGING_CONCURRENCY_PER_SCOPE),
+      pending: 0,
+    };
+    scopeSemaphores.set(scopeKey, entry);
   }
-  return set;
+  entry.pending += 1;
+  return entry;
+}
+
+// Releases a scope semaphore entry from the map once no jobs remain queued or active on it.
+function releaseScopeSemaphoreRef(
+  scopeKey: string,
+  entry: ScopeSemaphoreEntry,
+): void {
+  entry.pending -= 1;
+  if (entry.pending === 0 && scopeSemaphores.get(scopeKey) === entry) {
+    scopeSemaphores.delete(scopeKey);
+  }
 }
 
 interface EvictedScopeItem {
@@ -83,34 +106,18 @@ interface ScopeWriteResult {
   evictedItems: EvictedScopeItem[];
 }
 
-// Deletes empty scope entries from `activeStagingByScope` so finished scopes never accumulate.
-function releaseScopeIfIdle(scopeKey: string): void {
-  const activeSet = activeStagingByScope.get(scopeKey);
-  if (activeSet && activeSet.size === 0) {
-    activeStagingByScope.delete(scopeKey);
-  }
-}
-
-// Clears module-level staging slot & scope tracking for a removed/cancelled/evicted item.
-function retireItemTracking(
-  itemId: string,
-  fallbackScope: string,
-  cancelInFlight: boolean,
-): boolean {
+// Clears module-level staging tracking and releases any held semaphore permit for a cancelled/removed item.
+function retireItemTracking(itemId: string, cancelInFlight: boolean): void {
   if (cancelInFlight) {
     cancelledItemIds.add(itemId);
   }
-  const liveScope = itemScopeMap.get(itemId) ?? fallbackScope;
+  scheduledItemIds.delete(itemId);
   itemScopeMap.delete(itemId);
-  const freedLive =
-    activeStagingByScope.get(liveScope)?.delete(itemId) ?? false;
-  const freedFallback =
-    liveScope !== fallbackScope
-      ? (activeStagingByScope.get(fallbackScope)?.delete(itemId) ?? false)
-      : false;
-  releaseScopeIfIdle(liveScope);
-  releaseScopeIfIdle(fallbackScope);
-  return freedLive || freedFallback;
+  const releasePermit = activePermitReleasers.get(itemId);
+  if (releasePermit) {
+    activePermitReleasers.delete(itemId);
+    releasePermit();
+  }
 }
 
 // Retires tracking, prunes protected-ID retention, and deletes host temp files for LRU-evicted scopes.
@@ -118,7 +125,10 @@ function cleanupEvictedItems(evicted: EvictedScopeItem[]): void {
   const evictedScopes = new Set<string>();
   for (const { scopeKey, item } of evicted) {
     evictedScopes.add(scopeKey);
-    retireItemTracking(item.id, scopeKey, item.status === "staging");
+    retireItemTracking(
+      item.id,
+      item.status === "staging" || item.status === "queued",
+    );
     void cancelStagedAttachment(item.stagedId).catch(() => {});
   }
   for (const scopeKey of evictedScopes) {
@@ -126,26 +136,26 @@ function cleanupEvictedItems(evicted: EvictedScopeItem[]): void {
   }
 }
 
-// Sets or deletes a scope error entry while keeping `scopeErrors` bounded to MAX_CACHED_THREADS.
+// Sets or deletes a scope error entry while keeping `scopeErrors` bounded to MAX_CACHED_THREADS via `upsertLruRecord`.
 function withBoundedScopeError(
   scopeErrors: Record<string, TranslationKey | null>,
   scopeKey: string,
   error: TranslationKey | null,
 ): Record<string, TranslationKey | null> {
-  const next = { ...scopeErrors };
   if (error === null) {
+    if (!(scopeKey in scopeErrors)) return scopeErrors;
+    const next = { ...scopeErrors };
     delete next[scopeKey];
     return next;
   }
-  delete next[scopeKey];
-  next[scopeKey] = error;
-  const keys = Object.keys(next);
-  while (keys.length > MAX_CACHED_THREADS) {
-    const oldest = keys.shift();
-    if (oldest === undefined || oldest === scopeKey) break;
-    delete next[oldest];
-  }
-  return next;
+  return upsertLruRecord(
+    scopeErrors,
+    Object.keys(scopeErrors),
+    scopeKey,
+    error,
+    scopeKey,
+    MAX_CACHED_THREADS,
+  ).record;
 }
 
 // Purely computes updated scope items, LRU order, scope errors, and any evicted items to clean up post-commit.
@@ -289,49 +299,69 @@ async function runAttachmentStagingJob(
       return { scopeKey: liveScope, items: updated };
     });
   } finally {
-    const wasCancelled = cancelledItemIds.delete(itemId);
-    const liveScope = itemScopeMap.get(itemId);
-    if (liveScope !== undefined) {
-      itemScopeMap.delete(itemId);
-      activeStagingByScope.get(liveScope)?.delete(itemId);
-      releaseScopeIfIdle(liveScope);
-      if (!wasCancelled) {
-        pumpScopeQueue(liveScope);
-      }
-    } else if (!wasCancelled) {
-      activeStagingByScope.get(initialScopeKey)?.delete(itemId);
-      releaseScopeIfIdle(initialScopeKey);
-      pumpScopeQueue(initialScopeKey);
-    }
+    cancelledItemIds.delete(itemId);
+    scheduledItemIds.delete(itemId);
+    itemScopeMap.delete(itemId);
   }
 }
 
-// Pumps queued attachment staging items for `scopeKey` while respecting concurrency <= 2.
-function pumpScopeQueue(scopeKey: string): void {
-  const activeSet = activeSetForScope(scopeKey);
-  while (activeSet.size < MAX_STAGING_CONCURRENCY_PER_SCOPE) {
-    const current =
-      useComposerAttachmentStore.getState().scopes[scopeKey] ?? [];
-    const nextQueued = current.find(
-      (item) => item.status === "queued" && !activeSet.has(item.id),
-    );
-    if (!nextQueued) break;
-
-    const itemId = nextQueued.id;
-    activeSet.add(itemId);
-    itemScopeMap.set(itemId, scopeKey);
+// Runs one queued attachment staging job inside its scope's `Semaphore(2)` permit with idempotent cancel release.
+async function scheduleAttachmentStagingJob(
+  initialScopeKey: string,
+  queuedItem: ComposerAttachmentItem,
+): Promise<void> {
+  const itemId = queuedItem.id;
+  const semEntry = acquireScopeSemaphore(initialScopeKey);
+  await semEntry.semaphore.acquire();
+  let released = false;
+  const releasePermitOnce = () => {
+    if (released) return;
+    released = true;
+    semEntry.semaphore.release();
+  };
+  activePermitReleasers.set(itemId, releasePermitOnce);
+  try {
+    if (cancelledItemIds.has(itemId)) {
+      cancelledItemIds.delete(itemId);
+      scheduledItemIds.delete(itemId);
+      itemScopeMap.delete(itemId);
+      return;
+    }
+    const liveScope = itemScopeMap.get(itemId) ?? initialScopeKey;
+    const liveItems = useComposerAttachmentStore.getState().scopes[liveScope];
+    if (
+      !liveItems?.some((item) => item.id === itemId && item.status === "queued")
+    ) {
+      scheduledItemIds.delete(itemId);
+      itemScopeMap.delete(itemId);
+      return;
+    }
     commitScopeWrite((state) => {
-      const list = state.scopes[scopeKey] ?? [];
+      const list = state.scopes[liveScope] ?? [];
       const updated = list.map((item) =>
         item.id === itemId
           ? { ...item, status: "staging" as const, error: null }
           : item,
       );
-      return { scopeKey, items: updated };
+      return { scopeKey: liveScope, items: updated };
     });
-    void runAttachmentStagingJob(scopeKey, nextQueued);
+    await runAttachmentStagingJob(liveScope, queuedItem);
+  } finally {
+    activePermitReleasers.delete(itemId);
+    releasePermitOnce();
+    releaseScopeSemaphoreRef(initialScopeKey, semEntry);
   }
-  releaseScopeIfIdle(scopeKey);
+}
+
+// Schedules queued attachment staging items for `scopeKey` against its concurrency-2 `Semaphore`.
+function pumpScopeQueue(scopeKey: string): void {
+  const current = useComposerAttachmentStore.getState().scopes[scopeKey] ?? [];
+  for (const item of current) {
+    if (item.status !== "queued" || scheduledItemIds.has(item.id)) continue;
+    scheduledItemIds.add(item.id);
+    itemScopeMap.set(item.id, scopeKey);
+    void scheduleAttachmentStagingJob(scopeKey, item);
+  }
 }
 
 // Validates count and total-byte caps before appending a single inline/text attachment.
@@ -371,7 +401,7 @@ function enqueueLocalPathsAction(
   const overflowed = cleaned.length > remainingSlots;
   const added: ComposerAttachmentItem[] = accepted.map((filePath) => {
     const id = crypto.randomUUID();
-    const fileName = basenameFromPath(filePath);
+    const fileName = extractPathBasename(filePath);
     return {
       id,
       stagedId: `pending-${id}`,
@@ -422,10 +452,9 @@ function removeAttachmentAction(scopeKey: string, id: string): void {
   const target = existing.find((item) => item.id === id);
   if (!target) return;
 
-  const freedSlot = retireItemTracking(
+  retireItemTracking(
     id,
-    scopeKey,
-    target.status === "staging",
+    target.status === "staging" || target.status === "queued",
   );
   const isProtected =
     protectedStagedIdsByScope.get(scopeKey)?.has(target.stagedId) ?? false;
@@ -450,9 +479,6 @@ function removeAttachmentAction(scopeKey: string, id: string): void {
       ...(clearLimitError ? { nextError: null } : {}),
     };
   });
-  if (freedSlot) {
-    pumpScopeQueue(scopeKey);
-  }
 }
 
 // Swaps staged attachment entries for a scope in memory without deleting staged files on disk.
@@ -474,7 +500,10 @@ function replaceScopeItemsAction(
   const preservedIds = new Set(cloned.map((item) => item.id));
   for (const item of existing) {
     if (preservedIds.has(item.id)) continue;
-    retireItemTracking(item.id, scopeKey, item.status === "staging");
+    retireItemTracking(
+      item.id,
+      item.status === "staging" || item.status === "queued",
+    );
   }
   for (const item of cloned) {
     if (item.status === "staging" || item.status === "queued") {
@@ -505,14 +534,9 @@ function handoffScopeAction(fromScope: string, toScope: string): void {
       protectedStagedIdsByScope.set(toScope, new Set(fromProtected));
     }
   }
-  const fromActive = activeStagingByScope.get(fromScope);
-  const toActive = activeSetForScope(toScope);
   for (const item of sourceItems) {
     itemScopeMap.set(item.id, toScope);
-    if (fromActive?.delete(item.id)) toActive.add(item.id);
   }
-  releaseScopeIfIdle(fromScope);
-  releaseScopeIfIdle(toScope);
 
   const evicted: EvictedScopeItem[] = [];
   useComposerAttachmentStore.setState((state) => {
@@ -627,7 +651,10 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
       const existing = get().scopes[scopeKey] ?? [];
       protectedStagedIdsByScope.delete(scopeKey);
       for (const item of existing) {
-        retireItemTracking(item.id, scopeKey, item.status === "staging");
+        retireItemTracking(
+          item.id,
+          item.status === "staging" || item.status === "queued",
+        );
         if (options?.cancelRemote) {
           void cancelStagedAttachment(item.stagedId).catch(() => {});
         }
@@ -654,7 +681,9 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
     },
 
     resetAll: () => {
-      activeStagingByScope.clear();
+      scopeSemaphores.clear();
+      scheduledItemIds.clear();
+      activePermitReleasers.clear();
       itemScopeMap.clear();
       cancelledItemIds.clear();
       protectedStagedIdsByScope.clear();

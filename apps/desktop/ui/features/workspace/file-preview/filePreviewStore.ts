@@ -7,6 +7,7 @@ import { create } from "zustand";
 import { readWorkspaceFilePreview } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
+import { utf8ByteLength } from "@/lib/utils";
 import {
   type PreviewViewMode,
   sanitizePreviewErrorMessage,
@@ -18,7 +19,6 @@ import {
 
 const MAX_TABS = 64;
 const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
-const UTF8_ENCODER = new TextEncoder();
 
 export interface WorkspaceFilePreviewTab {
   relativePath: string;
@@ -87,8 +87,7 @@ export function getExecutionRootFilePreviewSlice(
 
 // Counts retained display content rather than the original disk size of truncated previews.
 function previewPayloadBytes(preview: WorkspaceFilePreview): number {
-  if (preview.kind === "text")
-    return UTF8_ENCODER.encode(preview.content).byteLength;
+  if (preview.kind === "text") return utf8ByteLength(preview.content);
   if (preview.kind === "image") return preview.dataBase64.length;
   return 0;
 }

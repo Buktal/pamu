@@ -17,10 +17,7 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import {
-  buildCommandPaletteEntries,
-  selectCommandPaletteWorkspace,
-} from "./commandPaletteModel";
+import { buildCommandPaletteEntries } from "./commandPaletteModel";
 
 type SearchTranslator = TFunction;
 
@@ -130,7 +127,7 @@ function buildPaletteHandlers(params: {
       }),
     onSelectWorkspace: (workspaceId: string) =>
       closeAndRun(() => {
-        selectCommandPaletteWorkspace(workspaceId);
+        useNavigationStore.getState().startNewThread(workspaceId);
       }),
     onOpenAbout: () =>
       closeAndRun(() => useDialogStore.getState().setAboutOpen(true)),

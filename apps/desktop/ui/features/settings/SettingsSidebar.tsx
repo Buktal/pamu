@@ -34,6 +34,7 @@ import { AppPopoverContent, AppTooltipContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
+import { fuzzyFilter } from "@/lib/fuzzyFilter";
 import {
   type SettingsSection,
   useNavigationStore,
@@ -261,14 +262,13 @@ export function filterSettingsNavItems(
   rawQuery: string,
   translate: SimpleTranslateFn,
 ): readonly SettingsNavItem[] {
-  const query = rawQuery.trim().toLowerCase();
-  if (query.length === 0) {
+  if (rawQuery.trim().length === 0) {
     return SETTINGS_NAV_ITEMS;
   }
-  return SETTINGS_NAV_ITEMS.filter(
-    (item) =>
-      translate(item.labelKey).toLowerCase().includes(query) ||
-      item.keywords.some((keyword) => keyword.toLowerCase().includes(query)),
+  return fuzzyFilter(
+    SETTINGS_NAV_ITEMS,
+    rawQuery,
+    (item) => `${translate(item.labelKey)} ${item.keywords.join(" ")}`,
   );
 }
 

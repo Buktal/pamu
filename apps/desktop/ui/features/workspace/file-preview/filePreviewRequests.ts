@@ -3,6 +3,7 @@
  * In-flight transport responses are accepted only by the owning store's request token.
  */
 import type { WorkspaceFilePreview } from "@pamu/contracts";
+import { Semaphore } from "es-toolkit";
 
 export interface PreviewReadTarget {
   workspaceId: string;
@@ -22,14 +23,18 @@ interface PendingRead {
   request: PreviewReadRequest;
   promise: Promise<void>;
   resolve: () => void;
+  started: boolean;
+  cancelled: boolean;
 }
 
 /**
- * Owns the preview store's serial transport reads and queued-request cancellation.
+ * Owns the preview store's serial transport reads via `es-toolkit` `Semaphore(1)` and queued-request cancellation.
  */
 export class PreviewReadQueue {
-  private queued: PendingRead[] = [];
+  private readonly semaphore = new Semaphore(1);
+  private readonly pendingByToken = new Map<number, PendingRead>();
   private active: PendingRead | null = null;
+  private queued: PendingRead[] = [];
 
   constructor(
     private readonly read: (
@@ -43,54 +48,81 @@ export class PreviewReadQueue {
     ) => void,
   ) {}
 
-  // Returns the existing request promise or queues one serial transport read.
+  // Returns the existing request promise or queues one serial transport read guarded by `Semaphore(1)`.
   enqueue(request: PreviewReadRequest): Promise<void> {
-    const existing = [this.active, ...this.queued].find(
-      (item) => item?.request.token === request.token,
-    );
+    const existing = this.pendingByToken.get(request.token);
     if (existing) return existing.promise;
+
     let resolve!: () => void;
     const promise = new Promise<void>((settle) => {
       resolve = settle;
     });
-    while (this.queued.length >= MAX_PENDING_READS) {
-      const evicted = this.queued.shift();
-      evicted?.resolve();
+    const entry: PendingRead = {
+      request,
+      promise,
+      resolve,
+      started: false,
+      cancelled: false,
+    };
+
+    if (this.active === null) {
+      this.active = entry;
+    } else {
+      while (this.queued.length >= MAX_PENDING_READS) {
+        const evicted = this.queued.shift();
+        if (evicted) {
+          evicted.cancelled = true;
+          this.pendingByToken.delete(evicted.request.token);
+          evicted.resolve();
+        }
+      }
+      this.queued.push(entry);
     }
-    this.queued.push({ request, promise, resolve });
-    void this.pump();
+
+    this.pendingByToken.set(request.token, entry);
+    void this.runEntry(entry);
     return promise;
   }
 
-  // Cancels queued requests for closed or evicted tabs without interrupting another tab's read.
+  // Cancels queued requests for closed or evicted tabs without interrupting an active read.
   cancel(rootKey: string, relativePath?: string): void {
     this.queued = this.queued.filter((item) => {
       const matches =
+        !item.started &&
         item.request.rootKey === rootKey &&
         (relativePath === undefined ||
           item.request.relativePath === relativePath);
-      if (matches) item.resolve();
+      if (matches) {
+        item.cancelled = true;
+        this.pendingByToken.delete(item.request.token);
+        item.resolve();
+      }
       return !matches;
     });
   }
 
-  // Delivers one read result and starts the next queued request after settlement.
-  private async pump(): Promise<void> {
-    if (this.active) return;
-    const pending = this.queued.shift();
-    if (!pending) return;
-    this.active = pending;
-    // Start transport calls after the store publishes its loading state.
-    await Promise.resolve();
-    let result: Parameters<PreviewReadQueue["accept"]>[1];
+  // Acquires the single transport permit, delivers the read result, and releases cleanly.
+  private async runEntry(entry: PendingRead): Promise<void> {
+    await this.semaphore.acquire();
     try {
-      result = { kind: "ready", preview: await this.read(pending.request) };
-    } catch (error) {
-      result = { kind: "error", error };
+      if (entry.cancelled) return;
+      entry.started = true;
+      this.active = entry;
+      this.queued = this.queued.filter((item) => item !== entry);
+      let result: Parameters<PreviewReadQueue["accept"]>[1];
+      try {
+        result = { kind: "ready", preview: await this.read(entry.request) };
+      } catch (error) {
+        result = { kind: "error", error };
+      }
+      this.accept(entry.request, result);
+    } finally {
+      if (this.active === entry) {
+        this.active = null;
+      }
+      this.pendingByToken.delete(entry.request.token);
+      entry.resolve();
+      this.semaphore.release();
     }
-    this.accept(pending.request, result);
-    this.active = null;
-    pending.resolve();
-    void this.pump();
   }
 }

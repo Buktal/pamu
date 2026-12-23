@@ -15,6 +15,7 @@ import {
   subscribeExitPrompt,
   subscribeExitSettling,
 } from "@/agent/shell";
+import { upsertLruRecord } from "@/lib/utils";
 import { useDraftStore } from "./draftStore";
 import { appToast } from "./toast";
 
@@ -29,7 +30,7 @@ export function providerNoticeDismissKey(
   return `${threadId}\0${noticeKey}`;
 }
 
-// Appends one key to a bounded FIFO dismissal set, evicting the oldest entry once `limit` is exceeded.
+// Appends one key to a bounded dismissal set via `upsertLruRecord`, evicting the oldest entry once `limit` is exceeded.
 function recordBoundedDismissal(
   order: readonly string[],
   entries: Record<string, true>,
@@ -37,15 +38,8 @@ function recordBoundedDismissal(
   limit: number,
 ): { order: string[]; entries: Record<string, true> } | null {
   if (entries[key]) return null;
-  const nextOrder = [...order, key];
-  const nextEntries: Record<string, true> = { ...entries, [key]: true };
-  if (nextOrder.length > limit) {
-    const oldest = nextOrder.shift();
-    if (oldest !== undefined) {
-      delete nextEntries[oldest];
-    }
-  }
-  return { order: nextOrder, entries: nextEntries };
+  const next = upsertLruRecord(entries, order, key, true, key, limit);
+  return { order: next.order, entries: next.record };
 }
 
 interface LifecycleStoreState {

@@ -12,7 +12,7 @@ import { LRUCache } from "lru-cache";
 import { create } from "zustand";
 import { commitProviderSwitch, previewProviderSwitch } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
-import { MAX_CACHED_THREADS } from "@/lib/utils";
+import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
 
 export interface SwitchTargetOption {
   instanceId: string;
@@ -141,32 +141,28 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
       const carryContext = options?.carryContext ?? true;
       const isRepairMode = options?.isRepairMode ?? false;
       set((state) => {
-        const nextDrafts = { ...state.draftsByThread };
-        delete nextDrafts[threadId];
-        const keys = Object.keys(nextDrafts);
-        while (keys.length >= MAX_CACHED_THREADS) {
-          const oldest = keys.shift();
-          if (oldest !== undefined) delete nextDrafts[oldest];
-        }
-        return {
-          draftsByThread: {
-            ...nextDrafts,
-            [threadId]: {
-              targetInstanceId: target.instanceId,
-              targetDisplayName: target.displayName,
-              targetProvider: target.provider,
-              targetModelId: target.defaultModelId ?? null,
-              targetReasoningEffort: null,
-              carryContext,
-              isRepairMode,
-              preview: null,
-              loadingPreview: true,
-              previewError: null,
-              committing: false,
-              commitError: null,
-            },
+        const next = upsertLruRecord(
+          state.draftsByThread,
+          Object.keys(state.draftsByThread),
+          threadId,
+          {
+            targetInstanceId: target.instanceId,
+            targetDisplayName: target.displayName,
+            targetProvider: target.provider,
+            targetModelId: target.defaultModelId ?? null,
+            targetReasoningEffort: null,
+            carryContext,
+            isRepairMode,
+            preview: null,
+            loadingPreview: true,
+            previewError: null,
+            committing: false,
+            commitError: null,
           },
-        };
+          threadId,
+          MAX_CACHED_THREADS,
+        );
+        return { draftsByThread: next.record };
       });
       await refreshDraftPreview(threadId, set, get);
     },

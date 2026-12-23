@@ -11,6 +11,7 @@ import {
   type DesktopUpdateStatus,
   type UpdaterMessageCode,
 } from "@pamu/contracts";
+import { clamp } from "es-toolkit";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { formatByteSize } from "@/lib/format";
@@ -85,9 +86,7 @@ export function formatDownloadProgressSummary(
         ? Math.round((progress.downloadedBytes / progress.totalBytes) * 100)
         : null;
   const clampedPercent =
-    derivedPercent !== null
-      ? Math.min(100, Math.max(0, Math.round(derivedPercent)))
-      : 0;
+    derivedPercent !== null ? clamp(Math.round(derivedPercent), 0, 100) : 0;
 
   if (progress.totalBytes && progress.totalBytes > 0) {
     const totalLabel = formatDownloadBytes(progress.totalBytes);

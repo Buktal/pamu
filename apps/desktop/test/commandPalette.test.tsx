@@ -23,7 +23,6 @@ import {
   filterCommandPaletteEntries,
   groupCommandPaletteEntries,
   parsePaletteQuery,
-  selectCommandPaletteWorkspace,
 } from "@/features/shell/sidebar/commandPaletteModel";
 import i18n from "@/i18n";
 import { useNavigationStore } from "@/state";
@@ -264,13 +263,13 @@ describe("unified Mod+K Command Palette", () => {
     expect(html).toContain("src/app/");
   });
 
-  test("selectCommandPaletteWorkspace switches to Home via startNewThread and clears activeThreadId", () => {
+  test("startNewThread switches to Home for a chosen workspace and clears activeThreadId", () => {
     const nav = useNavigationStore.getState();
     nav.reset();
     nav.selectThread("thread-old", "ws-alpha");
     nav.setActiveView("settings");
 
-    selectCommandPaletteWorkspace("ws-beta");
+    useNavigationStore.getState().startNewThread("ws-beta");
     const updated = useNavigationStore.getState();
     expect(updated.activeView).toBe("home");
     expect(updated.activeWorkspaceId).toBe("ws-beta");

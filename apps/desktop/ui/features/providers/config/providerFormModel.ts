@@ -9,6 +9,7 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
+import { isEqual } from "es-toolkit";
 import { PROVIDER_UI_CATALOG } from "@/features/providers/providerDescriptorUi";
 import {
   buildProviderConfigFromDraft,
@@ -94,7 +95,7 @@ export function isInstanceDraftDirty(
   if (compiled.serverPassword && compiled.serverPassword.action !== "keep") {
     return true;
   }
-  if (JSON.stringify(compiled.config) !== JSON.stringify(existing.config)) {
+  if (!isEqual(compiled.config, existing.config)) {
     return true;
   }
 

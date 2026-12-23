@@ -12,7 +12,7 @@ import type {
   RestoreCheckpointResult,
   TurnCheckpointSummary,
 } from "@pamu/contracts";
-import { useSyncExternalStore } from "react";
+import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
   getCheckpointDiff,
@@ -539,16 +539,16 @@ export function createCheckpointRestoreDialogStore() {
 export const checkpointRestoreDialogStore =
   createCheckpointRestoreDialogStore();
 
+const checkpointRestoreDialogStoreLiveView = {
+  ...checkpointRestoreDialogStore,
+  getInitialState: checkpointRestoreDialogStore.getState,
+};
+
 // React selector hook bound to the shared singleton `checkpointRestoreDialogStore`.
 export function useCheckpointRestoreDialogStore<T>(
   selector: (state: CheckpointRestoreDialogState) => T,
 ): T {
-  const getSnapshot = () => selector(checkpointRestoreDialogStore.getState());
-  return useSyncExternalStore(
-    checkpointRestoreDialogStore.subscribe,
-    getSnapshot,
-    getSnapshot,
-  );
+  return useStore(checkpointRestoreDialogStoreLiveView, selector);
 }
 
 // Opens the host-mounted checkpoint restore dialog for one turn checkpoint.

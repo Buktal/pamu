@@ -13,7 +13,7 @@ import {
   useProviderCapabilitiesMap,
 } from "@/features/threads/composer";
 import { useThreadProviderSwitch } from "@/features/threads/provider-switch";
-import { useSettingsStore } from "@/state";
+import { useNavigationStore } from "@/state";
 import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
@@ -283,7 +283,7 @@ export function ThreadView(props: ThreadViewProps) {
   const { thread, workspace, writeLeaseBusy = false } = props;
   const { t } = useTranslation();
   const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
-  const openProviderSettings = useSettingsStore(
+  const openProviderSettings = useNavigationStore(
     (state) => state.openProviderSettings,
   );
   const {

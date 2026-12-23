@@ -13,7 +13,6 @@ import {
   type TurnAttachmentMeta,
   type TurnAttachmentSource,
 } from "@pamu/contracts";
-import { extractPathBasename } from "@/lib/executionRoot";
 import { formatByteSize } from "@/lib/format";
 import { utf8ByteLength } from "@/lib/utils";
 
@@ -100,11 +99,6 @@ export function createPastedTextFilename(now: Date = new Date()): string {
 // Formats a raw byte count into compact human-readable KiB/MiB text.
 export function formatAttachmentBytes(bytes: number): string {
   return formatByteSize(bytes, { maxUnit: "M" });
-}
-
-// Extracts the trailing basename from an arbitrary Windows or POSIX file path.
-export function basenameFromPath(filePath: string): string {
-  return extractPathBasename(filePath);
 }
 
 // Infers a tentative MIME type from a file name before Rust staging finishes sniffing bytes.
