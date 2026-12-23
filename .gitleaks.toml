@@ -12,7 +12,6 @@ paths = [
   '''^\.claude/''',
   '''^\.idea/''',
   '''^\.cache/''',
-  '''^\.moon/cache/''',
   '''^node_modules/''',
   '''^target/''',
   '''^apps/desktop/(?:dist|\.cache|\.stage)/''',

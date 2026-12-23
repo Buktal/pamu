@@ -1,6 +1,6 @@
 /**
  * Frontend module architecture and dependency seam rules enforced via dependency-cruiser.
- * Runs in `moon ci` and `pre-push` with content caching enabled (never in `pre-commit`).
+ * Runs via `mise run depcruise` in CI and `pre-push` with content caching enabled (never in `pre-commit`).
  */
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {

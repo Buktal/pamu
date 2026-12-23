@@ -5,9 +5,9 @@
   "identifier": "win.buktal.pamu",
   "build": {
     "removeUnusedCommands": true,
-    "beforeDevCommand": "moon run desktop:dev",
+    "beforeDevCommand": "mise run dev:desktop",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "moon run desktop:build",
+    "beforeBuildCommand": "mise run build:desktop",
     "frontendDist": "../dist"
   },
   "app": {

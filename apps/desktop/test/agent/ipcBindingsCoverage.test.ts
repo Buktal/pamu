@@ -36,6 +36,7 @@ import {
   createTerminal,
   createThread,
   deleteArchivedThreads,
+  deleteComposerDraft,
   deleteThread,
   discardGitFiles,
   fetchGitRemote,
@@ -403,6 +404,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       threadId: "th-1",
       text: "Draft prompt",
     });
+    await deleteComposerDraft("th-1");
     await fetchThreadSnapshot("th-1");
     await getThreadHistoryAroundTurn({ threadId: "th-1", turnId: "turn-1" });
     await getTurnItemDetail({
@@ -445,6 +447,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_delete_thread",
       "agent_get_composer_draft",
       "agent_upsert_composer_draft",
+      "agent_delete_composer_draft",
       "agent_snapshot",
       "agent_get_thread_history_around_turn",
       "agent_get_turn_item_detail",

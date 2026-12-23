@@ -63,7 +63,7 @@ See the Install, Provider Setup & Troubleshooting Guide via [Documentation](#doc
 
 ## Development
 
-Requires **Rust** (`rust-toolchain.toml`) and **[mise](https://mise.jdx.dev/)** (`.config/mise.toml`, pinning `bun`, `node`, `moon`, `tauri-cli`, `ast-grep`, `gitleaks`, and other CI CLIs).
+Requires **Rust** (`rust-toolchain.toml`) and **[mise](https://mise.jdx.dev/)** (`.config/mise.toml`, pinning `bun`, `node`, `tauri-cli`, `ast-grep`, `gitleaks`, and other CI CLIs).
 
 ```sh
 # Install locked tools once (ensure mise shims are on PATH or enable `mise activate` in your shell)

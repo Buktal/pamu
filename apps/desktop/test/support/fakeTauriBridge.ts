@@ -50,6 +50,16 @@ interface ActiveIpcDispatcher {
 
 let installedWindowShim = false;
 let activeDispatcher: ActiveIpcDispatcher | null = null;
+const recordedIpcCommands = new Set<string>();
+const recordedIpcEvents = new Set<string>();
+
+// Returns every app IPC command and host event exercised through `installFakeTauriBridge` in this process.
+export function getRecordedIpcCoverage(): {
+  commands: ReadonlySet<string>;
+  events: ReadonlySet<string>;
+} {
+  return { commands: recordedIpcCommands, events: recordedIpcEvents };
+}
 
 // Ensures `globalThis.window` exists for `@tauri-apps/api/mocks` when tests run without happy-dom.
 function ensureWindowForMockIpc(): void {
@@ -201,6 +211,7 @@ function createFakeTauriRuntime(
           event: string;
           handler: number;
         };
+        recordedIpcEvents.add(event);
         let bucket = eventListeners.get(event);
         if (!bucket) {
           bucket = new Set();
@@ -228,6 +239,7 @@ function createFakeTauriRuntime(
         return null;
       }
       const args = normalizeInvokeArgs(rawArgs);
+      recordedIpcCommands.add(cmd);
       invokes.push({ command: cmd, args });
       const handler = handlers[cmd];
       return handler ? handler(args) : undefined;

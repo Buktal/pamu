@@ -1,5 +1,5 @@
 name: Build shared frontend & Claude bridge assets
-description: Builds desktop Vite bundle and Claude bridge once and uploads the shared artifact (cache-free for release reuse).
+description: Builds desktop Vite bundle and Claude bridge once via `mise run build:desktop` and uploads the shared artifact (cache-free for release reuse).
 inputs:
   artifact-name:
     description: Artifact name for the uploaded frontend and Claude bridge bundle.
@@ -13,7 +13,7 @@ runs:
   steps:
     - uses: ./.github/actions/setup-toolchain
       with:
-        mise-tools: "bun node moon"
+        mise-tools: "bun node"
         mise-cache: ${{ inputs.use-cache }}
     - name: Install JavaScript dependencies
       shell: bash
@@ -21,7 +21,7 @@ runs:
     - name: Build desktop frontend bundle and Claude bridge once
       shell: bash
       run: |
-        moon run desktop:build
+        mise run build:desktop
         test -s apps/desktop/dist/index.html
         test -s apps/desktop/.stage/providers/claude-bridge.mjs
     - name: Upload shared frontend and bridge assets

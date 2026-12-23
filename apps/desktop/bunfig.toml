@@ -1,3 +1,5 @@
 [test]
-preload = ["./test/support/viteWorkerModules.ts"]
-coveragePathIgnorePatterns = ["test/**"]
+preload = [
+  "./test/support/viteWorkerModules.ts",
+  "./test/support/verifyIpcCoverage.ts",
+]

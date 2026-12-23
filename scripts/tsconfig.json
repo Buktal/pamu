@@ -5,15 +5,11 @@
   },
   "references": [
     {
-      "path": "./tsconfig.node.json"
-    },
-    {
       "path": "../packages/contracts"
     },
     {
       "path": "../apps/desktop"
     }
   ],
-  "include": ["./**/*.ts"],
-  "exclude": ["./ci-plan.ts"]
+  "include": ["./**/*.ts"]
 }

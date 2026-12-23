@@ -1,5 +1,5 @@
 # Git hook orchestration via Lefthook.
-# Pre-commit runs sub-second staged-file checks in parallel; pre-push runs affected-scope moon checks.
+# Pre-commit runs sub-second staged-file checks in parallel; pre-push runs affected-scope mise checks.
 # Local-only overrides belong in gitignored `.config/lefthook-local.yml`.
 
 pre-commit:
@@ -26,5 +26,5 @@ commit-msg:
 
 pre-push:
   commands:
-    moon-ci:
-      run: moon ci
+    affected-checks:
+      run: bun scripts/pre-push-check.ts

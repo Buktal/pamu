@@ -10,8 +10,6 @@ on:
       - "core/**/Cargo.toml"
       - "package.json"
       - "bun.lock"
-      - "moon.yml"
-      - "apps/desktop/moon.yml"
       - "apps/desktop/package.json"
       - "apps/desktop/tsconfig*.json"
       - "apps/desktop/vite.config.ts"
@@ -19,7 +17,6 @@ on:
       - "packages/claude-bridge/**"
       - ".config/mise.toml"
       - ".config/mise.lock"
-      - ".moon/**"
       - "rust-toolchain.toml"
       - "apps/desktop/src-tauri/Cargo.toml"
       - "apps/desktop/src-tauri/build.rs"
@@ -36,38 +33,9 @@ on:
       - ".github/actions/setup-toolchain/**"
       - ".github/workflows/desktop-packages.yml"
   pull_request:
-    paths:
-      - ".cargo/config.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "core/**/Cargo.toml"
-      - "package.json"
-      - "bun.lock"
-      - "moon.yml"
-      - "apps/desktop/moon.yml"
-      - "apps/desktop/package.json"
-      - "apps/desktop/tsconfig*.json"
-      - "apps/desktop/vite.config.ts"
-      - "packages/tsconfig/**"
-      - "packages/claude-bridge/**"
-      - ".config/mise.toml"
-      - ".config/mise.lock"
-      - ".moon/**"
-      - "rust-toolchain.toml"
-      - "apps/desktop/src-tauri/Cargo.toml"
-      - "apps/desktop/src-tauri/build.rs"
-      - "apps/desktop/src-tauri/tauri*.conf.json"
-      - "apps/desktop/src-tauri/capabilities/**"
-      - "apps/desktop/src-tauri/icons/**"
-      - "apps/desktop/src-tauri/windows/**"
-      - "docker/smoke.Dockerfile"
-      - "scripts/build-claude-bridge.ts"
-      - "scripts/packaging/**"
-      - "xtask/**"
-      - ".github/actions/build-frontend-assets/**"
-      - ".github/actions/package-desktop-app/**"
-      - ".github/actions/setup-toolchain/**"
-      - ".github/workflows/desktop-packages.yml"
+    # Opt-in on PRs via the `run-packaging` label so regular PR pushes never contend with CI
+    # for GitHub's capacity-constrained macos-15 ARM64 runner pool.
+    types: [labeled]
   schedule:
     # Nightly full four-platform packaging smoke build at 20:00 UTC (04:00 UTC+8).
     - cron: "0 20 * * *"
@@ -94,12 +62,19 @@ jobs:
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
     steps:
-      - name: Evaluate schedule freshness
+      - name: Evaluate packaging run trigger and schedule freshness
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_LABEL: ${{ github.event.label.name }}
         run: |
-          if [[ "${{ github.event_name }}" == "schedule" ]]; then
+          if [[ "$EVENT_NAME" == "pull_request" && "$PR_LABEL" != "run-packaging" ]]; then
+            echo "Skipping PR packaging run for non-packaging label '$PR_LABEL' (apply 'run-packaging' to trigger)."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$EVENT_NAME" == "schedule" ]]; then
             last_sha="$(gh api "repos/${{ github.repository }}/actions/workflows/desktop-packages.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
             if [[ -n "$last_sha" && "$last_sha" == "${{ github.sha }}" ]]; then
               echo "HEAD (${{ github.sha }}) already succeeded in a prior packaging run; skipping nightly build."
@@ -118,7 +93,6 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Restore Bun package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

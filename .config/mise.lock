@@ -371,53 +371,6 @@ checksum_source = "mise-versions"
 url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip"
 url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378333178"
 
-[[tools.moon]]
-version = "2.6.10"
-backend = "aqua:moonrepo/moon"
-specifiers = ["2.6.10"]
-
-[tools.moon."platforms.linux-x64"]
-checksum = "sha256:30f9d112cb25aff4bcaa0752a6a22a31e2c18995514ee80eeda77a9f5989b864"
-checksum_source = "mise-versions"
-url = "https://github.com/moonrepo/moon/releases/download/v2.6.10/moon_cli-x86_64-unknown-linux-gnu.tar.xz"
-url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/881419111"
-
-[tools.moon."platforms.linux-x64-baseline"]
-checksum = "sha256:30f9d112cb25aff4bcaa0752a6a22a31e2c18995514ee80eeda77a9f5989b864"
-checksum_source = "mise-versions"
-url = "https://github.com/moonrepo/moon/releases/download/v2.6.10/moon_cli-x86_64-unknown-linux-gnu.tar.xz"
-url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/881419111"
-
-[tools.moon."platforms.linux-x64-musl"]
-checksum = "sha256:01b24b69058e3b703f25f95f3fbde39133b74e1ef31610e2336c1f1957628eca"
-checksum_source = "mise-versions"
-url = "https://github.com/moonrepo/moon/releases/download/v2.6.10/moon_cli-x86_64-unknown-linux-musl.tar.xz"
-url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/881419155"
-
-[tools.moon."platforms.linux-x64-musl-baseline"]
-checksum = "sha256:01b24b69058e3b703f25f95f3fbde39133b74e1ef31610e2336c1f1957628eca"
-checksum_source = "mise-versions"
-url = "https://github.com/moonrepo/moon/releases/download/v2.6.10/moon_cli-x86_64-unknown-linux-musl.tar.xz"
-url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/881419155"
-
-[tools.moon."platforms.macos-arm64"]
-checksum = "sha256:15e61ab837d9d8cfc7cabf6815ed5e25c5bb7e88505990a34cc075ec0ae5e026"
-checksum_source = "mise-versions"
-url = "https://github.com/moonrepo/moon/releases/download/v2.6.10/moon_cli-aarch64-apple-darwin.tar.xz"
-url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/881418954"
-
-[tools.moon."platforms.windows-x64"]
-checksum = "sha256:98553303548b12c504d6beeb8d215f8301049f14d6b1af8c81707b327d56aceb"
-checksum_source = "mise-versions"
-url = "https://github.com/moonrepo/moon/releases/download/v2.6.10/moon_cli-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/881419078"
-
-[tools.moon."platforms.windows-x64-baseline"]
-checksum = "sha256:98553303548b12c504d6beeb8d215f8301049f14d6b1af8c81707b327d56aceb"
-checksum_source = "mise-versions"
-url = "https://github.com/moonrepo/moon/releases/download/v2.6.10/moon_cli-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/moonrepo/moon/releases/assets/881419078"
-
 [[tools.node]]
 version = "24.24.0"
 backend = "core:node"

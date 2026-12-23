@@ -19,5 +19,5 @@
 - [ADR 0015 · 工作区规则技能发现、摘要信任门禁与原生直传外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md)
 - [ADR 0016 · 应用内用量统计、动态模型定价与带内限流状态](0016-usage-telemetry-pricing-and-runtime-status.md)
 - [ADR 0017 · 完整退出屏障、SQLite 一致性快照与最小权限卸载边界](0017-complete-exit-recovery-and-uninstall.md)：快照目标保护与准备、安全点容量与保留、隔离回退、数据设置、冷替换、重置与卸载所有权。
-- [ADR 0018 · CI 流水线、静态门禁与多语言工具链标准化](0018-ci-gates-and-toolchain-standardization.md)：`mise` + `moon`、编译器与标准静态门禁栈、跨端 IPC 迁移路线、CI 治理与显式资源上界。
+- [ADR 0018 · CI 流水线、静态门禁与多语言工具链标准化](0018-ci-gates-and-toolchain-standardization.md)：`mise` 单源工具链与任务编排、编译器与标准静态门禁栈、跨端 IPC 契约校验、CI 治理与显式资源上界。
 - [ADR 0019 · 底层平台模块、桌面宿主单容器与 Runtime 零阻塞锁不变量](0019-platform-layer-desktop-host-and-state-lock.md)：`core/platform` 消除依赖倒置、`DesktopHost` 单容器、`Mutex<State>` 零阻塞 I/O、共享异步 `GitCli` 与取消安全帧解析。

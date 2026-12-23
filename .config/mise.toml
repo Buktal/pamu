@@ -1,10 +1,9 @@
-# Single source of truth for Pamu cross-language developer and CI CLI toolchains.
+# Single source of truth for Pamu cross-language developer/CI toolchains and workspace tasks.
 # Rust compiler version and components are owned solely by `rust-toolchain.toml` (read natively by rustup).
 
 [tools]
 bun = "1.4.5"
 node = "24.24.0"
-moon = "2.6.10"
 ast-grep = "0.51.4"
 cargo-nextest = "0.9.154"
 cargo-deny = "0.22.3"
@@ -15,3 +14,189 @@ actionlint = "1.7.12"
 gitleaks = "8.30.1"
 shellcheck = "0.12.0"
 zizmor = "1.33.1"
+
+[tasks."build:claude"]
+description = "Bundle Claude SDK bridge and stage copy for Tauri packaging."
+run = "bun scripts/build-claude-bridge.ts"
+
+[tasks."dev:desktop"]
+description = "Start Vite frontend dev server after ensuring Claude bridge is built."
+depends = ["build:claude"]
+run = "bun run --cwd apps/desktop dev"
+
+[tasks."build:desktop"]
+description = "Type-check and build desktop Vite production bundle after building Claude bridge."
+depends = ["build:claude"]
+run = [
+  "bunx --no-install tsc -b apps/desktop apps/desktop/tsconfig.node.json",
+  "bun run --cwd apps/desktop build",
+]
+
+[tasks."tauri-resource-stubs"]
+description = "Create Tauri staging resource stubs required before running workspace Cargo checks."
+run = '''node -e "import fs from 'node:fs'; fs.mkdirSync('apps/desktop/.stage/providers', { recursive: true }); fs.mkdirSync('apps/desktop/dist', { recursive: true }); if (!fs.existsSync('apps/desktop/.stage/providers/claude-bridge.mjs')) fs.writeFileSync('apps/desktop/.stage/providers/claude-bridge.mjs', '');"'''
+
+[tasks.lint]
+description = "Run Biome formatting, linting, and import rules across the workspace."
+run = "bunx --no-install biome ci --error-on-warnings"
+
+[tasks."ast-grep"]
+description = "Run ast-grep rule self-tests and full-workspace scan."
+run = [
+  "ast-grep test --skip-snapshot-tests",
+  "ast-grep scan",
+]
+
+[tasks.depcruise]
+description = "Enforce frontend module layering, feature-domain isolation, and acyclicity."
+run = "bunx --no-install depcruise --config .dependency-cruiser.cjs --cache .cache/depcruise apps/desktop/ui"
+
+[tasks.knip]
+description = "Detect unused exports, orphan files, and unused npm dependencies."
+run = "bunx --no-install knip --cache --cache-location .cache/knip --no-progress"
+
+[tasks."docs-links"]
+description = "Validate offline relative Markdown links and heading anchors via remark."
+run = "bunx --no-install remark --frail --no-stdout README.md README.zh-CN.md AGENTS.md CLAUDE.md DESIGN.md GLOSSARY.md docs"
+
+[tasks."js-audit"]
+description = "Audit npm/Bun dependencies for high or critical security advisories."
+run = "bun audit --audit-level=high"
+
+[tasks."secrets-scan"]
+description = "Scan tracked and working-tree files for secrets and private local-path leaks."
+run = "gitleaks dir --no-banner --no-color ."
+
+[tasks."repo-invariants"]
+description = "Run repository meta-invariant checks."
+run = "bun scripts/check-repo-invariants.ts"
+
+[tasks."repo-invariants-docs"]
+description = "Run repository meta-invariant checks without Cargo for docs-only fast path."
+run = "bun scripts/check-repo-invariants.ts --no-cargo"
+
+[tasks.typecheck]
+description = "Run unified TypeScript project-reference build (`tsc -b`)."
+run = "bunx --no-install tsc -b"
+
+[tasks."test:desktop"]
+description = "Run desktop unit/UI tests and verify 100% runtime IPC command and event coverage."
+env = { CHECK_IPC_COVERAGE = "1" }
+run = "bun test --cwd apps/desktop test"
+
+[tasks."test:claude-bridge"]
+description = "Run Claude bridge unit tests."
+run = "bun test --cwd packages/claude-bridge test"
+
+[tasks."test:scripts"]
+description = "Run repository script, docs, and workflow invariant tests."
+depends = ["build:claude"]
+run = "bun test scripts/test"
+
+[tasks."test:docs"]
+description = "Verify documentation tree invariants, reference sync, and release note templates."
+run = "bun test scripts/test/docs-invariants.test.ts scripts/test/docs-reference-sync.test.ts scripts/test/release-notes-and-templates.test.ts"
+
+[tasks.actionlint]
+description = "Lint GitHub Actions workflow syntax and shell expressions."
+run = "actionlint"
+
+[tasks.zizmor]
+description = "Run offline GitHub Actions security audit."
+run = "zizmor --offline .github"
+
+[tasks.shellcheck]
+description = "Lint shell scripts under scripts/."
+run = 'bun -e "const files = [...new Bun.Glob(\"scripts/**/*.sh\").scanSync()]; const p = Bun.spawnSync([\"shellcheck\", ...files], { stdio: [\"inherit\", \"inherit\", \"inherit\"] }); process.exit(p.exitCode);"'
+
+[tasks."pwsh-lint"]
+description = "Lint PowerShell scripts under scripts/ via PSScriptAnalyzer."
+run = "pwsh -NoProfile -File scripts/lint-powershell.ps1"
+
+[tasks."automation-lint"]
+description = "Run actionlint, offline zizmor, shellcheck, and PSScriptAnalyzer."
+depends = ["actionlint", "zizmor", "shellcheck", "pwsh-lint"]
+
+[tasks."rust-fmt"]
+description = "Verify Rust workspace formatting with rustfmt."
+run = "cargo fmt --all --check"
+
+[tasks."cargo-deny"]
+description = "Audit Rust supply-chain advisories, licenses, bans, and sources."
+run = "cargo deny check"
+
+[tasks."cargo-shear"]
+description = "Detect unused Rust workspace dependencies."
+run = "cargo shear"
+
+[tasks."rust-deps"]
+description = "Audit Rust supply-chain and unused dependencies."
+depends = ["cargo-deny", "cargo-shear"]
+
+[tasks."rust-check-prod"]
+description = "Verify production Rust library and binary targets compile without dev-dependency unification."
+depends = ["tauri-resource-stubs"]
+run = "cargo check --locked --workspace --lib --bins --keep-going"
+
+[tasks."rust-clippy"]
+description = "Run single-pass workspace Clippy across all targets with warnings denied."
+depends = ["tauri-resource-stubs"]
+run = "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings"
+
+[tasks."rust-test"]
+description = "Run Rust workspace test suite via cargo-nextest (includes read-only contract verification)."
+depends = ["build:claude"]
+run = "cargo nextest run --locked --workspace --no-fail-fast"
+
+[tasks."contracts-build"]
+description = "Regenerate TypeScript bindings in `packages/contracts` from Rust single source."
+depends = ["tauri-resource-stubs"]
+env = { PAMU_UPDATE_CONTRACTS = "1" }
+run = "cargo test --locked -p pamu --lib export_contracts"
+
+[tasks."contracts-check"]
+description = "Verify committed TypeScript contracts match Rust single-source exports read-only."
+depends = ["tauri-resource-stubs"]
+run = "cargo test --locked -p pamu --lib export_contracts"
+
+[tasks."rust-all"]
+description = "Run Rust format, dependency audits, production check, Clippy, and nextest serially without lock contention."
+depends = ["build:claude", "tauri-resource-stubs"]
+run = [
+  "cargo fmt --all --check",
+  "cargo deny check",
+  "cargo shear",
+  "cargo check --locked --workspace --lib --bins --keep-going",
+  "cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings",
+  "cargo nextest run --locked --workspace --no-fail-fast",
+]
+
+[tasks."check:fast"]
+description = "Run all sub-second static frontend and repository gates in parallel."
+depends = ["lint", "ast-grep", "secrets-scan", "repo-invariants"]
+
+[tasks."check:docs"]
+description = "Run documentation-only verification gates in parallel."
+depends = ["lint", "docs-links", "secrets-scan", "repo-invariants-docs", "test:docs"]
+
+[tasks."check:frontend"]
+description = "Run all frontend static, dependency, typecheck, and test gates (including IPC coverage) in parallel."
+depends = [
+  "check:fast",
+  "depcruise",
+  "knip",
+  "docs-links",
+  "js-audit",
+  "typecheck",
+  "test:desktop",
+  "test:claude-bridge",
+  "test:scripts",
+]
+
+[tasks."check:affected"]
+description = "Run verification tasks affected by current Git branch changes."
+run = "bun scripts/pre-push-check.ts"
+
+[tasks."check:all"]
+description = "Run the full workspace verification pipeline (static, automation, TS, and Rust)."
+depends = ["check:frontend", "automation-lint", "rust-all"]
