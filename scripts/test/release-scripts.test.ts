@@ -20,8 +20,12 @@ interface WorkflowJob {
 }
 
 interface ParsedWorkflow {
-  on?: { pull_request?: { types?: string[] } };
-  jobs?: Record<string, WorkflowJob>;
+  on?: {
+    push?: unknown;
+    workflow_call?: unknown;
+    pull_request?: { types?: string[] };
+  };
+  jobs?: Record<string, WorkflowJob & { uses?: string; needs?: string[] }>;
 }
 
 describe("workflows, packaging config, and supply-chain invariants", () => {
@@ -103,7 +107,7 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     }
   });
 
-  test("desktop-packages.yml avoids PR macOS contention and builds both macOS arches on one runner", () => {
+  test("desktop-packages.yml serializes main packaging after CI via workflow_call and builds both macOS arches on one runner", () => {
     expect(readRepoUtf8(".github", "zizmor.yml")).not.toContain(
       "cache-poisoning",
     );
@@ -111,7 +115,18 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     const parsed = Bun.YAML.parse(
       readRepoUtf8(".github", "workflows", "desktop-packages.yml"),
     ) as ParsedWorkflow;
+    expect(parsed.on?.push).toBeUndefined();
+    expect("workflow_call" in (parsed.on ?? {})).toBe(true);
     expect(parsed.on?.pull_request?.types).toEqual(["labeled"]);
+
+    const ciParsed = Bun.YAML.parse(
+      readRepoUtf8(".github", "workflows", "ci.yml"),
+    ) as ParsedWorkflow;
+    const mainPackagingJob = ciParsed.jobs?.["desktop-packages"];
+    expect(mainPackagingJob?.uses).toBe(
+      "./.github/workflows/desktop-packages.yml",
+    );
+    expect(mainPackagingJob?.needs).toContain("ci-gate");
 
     const jobs = parsed.jobs ?? {};
     expect(jobs["package-macos"]?.["runs-on"]).toBe("macos-26");
