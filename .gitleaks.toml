@@ -1,0 +1,75 @@
+title = "Pamu secrets and private-string guardrails"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Exclude gitignored build caches, vendored dependencies, and machine-local private directories."
+paths = [
+  '''^\.git/''',
+  '''^\.local/''',
+  '''^\.agents/''',
+  '''^\.claude/''',
+  '''^\.idea/''',
+  '''^\.cache/''',
+  '''^\.moon/cache/''',
+  '''^node_modules/''',
+  '''^target/''',
+  '''^apps/desktop/(?:dist|\.cache|\.stage)/''',
+  '''^packages/[^/]+/(?:dist|\.cache)/''',
+  '''^scripts/\.cache/''',
+  '''^AGENTS\.local\.md$''',
+  '''^(?:\.config/)?lefthook-local\.yml$''',
+  '''^(?:Cargo|bun|mise)\.lock$''',
+]
+
+[[allowlists]]
+description = "Synthetic redaction and MCP test tokens verified solely in unit/integration tests."
+condition = "AND"
+paths = [
+  '''^core/provider-api/src/redaction/tests\.rs$''',
+  '''^core/runtime/src/diagnostics_bundle/tests\.rs$''',
+  '''^core/runtime/src/extensions/tests\.rs$''',
+  '''^core/runtime/tests/integration/external_mcp_control_plane\.rs$''',
+]
+regexes = [
+  '''(?:opaque-mcp-(?:bearer|header)-\d+|1234567890|signaturepart|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c)''',
+]
+
+[[rules]]
+id = "pamu-private-user-home-path"
+description = "Disallow machine-specific user home directory paths in tracked files."
+regex = '''(?:^|[\s"'`(]|file:///)((?:[A-Za-z]:[/\\]Users[/\\]|/(?:Users|home)/)([^/\\\s"'`,;)>\]}]+))'''
+secretGroup = 2
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = [
+  '''(?i)^(?:alice|bob|charlie|dev|demo|user|username|you|yourname|me|test|tester|example|sample|runner|runneradmin|github|ci|admin|owner|pamu|foo|bar|someone|name|work|home|personal|u|<[^>]+>|\$\{?\w+\}?|%\w+%|张三|李四)$''',
+]
+
+[[rules]]
+id = "pamu-private-drive-path"
+description = "Disallow non-C Windows drive paths pointing to private local workspace roots."
+regex = '''(?:^|[\s"'`(]|file:///)([D-Zd-z]:[\\/])([^/\\\s"'`,;)>\]}]+)'''
+secretGroup = 2
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = [
+  '''(?i)^(?:repo|repos|work|worktrees|pamuworktrees|oldworktrees|wt|exports|movedrepo|new|project|projects|stranger|users|tmp|temp|example|demo|test|app|src|data|definitely-missing(?:-tool\.exe)?)$''',
+]
+
+[[rules]]
+id = "pamu-private-host-or-cgnat"
+description = "Disallow Tailscale hostnames, CGNAT IPs, and hardcoded host identity checks."
+regex = '''(?i)(?:\b[a-z0-9-]+\.ts\.net\b|\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b|(?:hostname\(\)|COMPUTERNAME|process\.env\.HOSTNAME)\s*={2,3}\s*["'])'''
+
+[[rules]]
+id = "pamu-local-reference-path"
+description = "Disallow references to machine-local private directories."
+regex = '''(?:^|[^A-Za-z0-9_])(\.(?:local|references)/[^\s"'`)]*)'''
+secretGroup = 1
+[[rules.allowlists]]
+paths = ['''(?:^|/)\.gitignore$''']
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''^\.local/(?:share|bin|state)(?:/|\}|$)''']

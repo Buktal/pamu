@@ -3,7 +3,7 @@ language: tsx
 severity: error
 message: "Disallowed text size utility in hand-written UI (DESIGN.md); use controlled scale text-{xs..3xl} only."
 files:
-  - "apps/desktop/ui/**/*.tsx"
+  - "apps/desktop/ui/**/*.{ts,tsx}"
 ignores:
   - "apps/desktop/ui/components/ui/**"
 utils:

@@ -3,7 +3,7 @@ language: tsx
 severity: error
 message: "Raw Tailwind color palette or white/black utility is forbidden in hand-written UI (DESIGN.md); use semantic design tokens."
 files:
-  - "apps/desktop/ui/**/*.tsx"
+  - "apps/desktop/ui/**/*.{ts,tsx}"
 ignores:
   - "apps/desktop/ui/components/ui/**"
 utils:

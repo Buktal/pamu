@@ -3,7 +3,7 @@ language: tsx
 severity: error
 message: "Press-shift translate-y animation on active state is forbidden (DESIGN.md); use surface/border feedback instead."
 files:
-  - "apps/desktop/ui/**/*.tsx"
+  - "apps/desktop/ui/**/*.{ts,tsx}"
 ignores:
   - "apps/desktop/ui/components/ui/**"
 utils:

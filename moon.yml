@@ -16,6 +16,7 @@ fileGroups:
     - ".config/ast-grep/**/*"
     - ".dependency-cruiser.cjs"
     - "knip.json"
+    - ".gitleaks.toml"
     - ".config/deny.toml"
     - ".remarkrc.mjs"
     - "docker/ci.Dockerfile"
@@ -202,6 +203,30 @@ tasks:
       runFromWorkspaceRoot: true
       inferInputs: false
 
+  secrets-scan:
+    description: "Scan tracked and working-tree files for secrets and private local-path leaks via gitleaks."
+    tags:
+      - "ci-frontend"
+      - "ci-docs"
+      - "ci-docs-shared"
+    command: "mise x gitleaks -- gitleaks dir --no-banner --no-color ."
+    inputs:
+      - ".gitleaks.toml"
+      - "@group(repoConfigs)"
+      - "@group(tsConfigs)"
+      - "@group(rustSources)"
+      - "@group(docs)"
+      - "apps/desktop/ui/**/*"
+      - "apps/desktop/test/**/*"
+      - "packages/claude-bridge/src/**/*"
+      - "packages/claude-bridge/test/**/*"
+      - "core/adapters/pi/src/extension.js"
+      - "scripts/**/*"
+      - ".github/**/*"
+    options:
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   repo-invariants:
     description: "Run repository meta-invariant checks (file/dir caps, test isolation, Cargo graph, private-strings, path anchoring)."
     tags:
@@ -308,6 +333,7 @@ tasks:
     deps:
       - "lint"
       - "ast-grep"
+      - "secrets-scan"
       - "repo-invariants"
     inputs: []
     options:
@@ -599,6 +625,7 @@ tasks:
       - "knip"
       - "docs-links"
       - "js-audit"
+      - "secrets-scan"
       - "repo-invariants"
       - "check-ipc-coverage"
       - "automation-lint"

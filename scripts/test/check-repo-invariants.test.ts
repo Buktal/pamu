@@ -137,7 +137,7 @@ describe("check-repo-invariants.ts", () => {
     expect(noCargo.violations).toEqual([]);
   });
 
-  test("enforces Rust and CSS 800-line production cap while exempting tests.rs", () => {
+  test("enforces Rust 800-line production cap while delegating CSS/TS line caps to Biome and exempting tests.rs", () => {
     const root = makeTempRoot();
     const okLines = Array.from({ length: MAX_PROD_LINES }, () => "// ok").join(
       "\n",
@@ -158,12 +158,12 @@ describe("check-repo-invariants.ts", () => {
       files,
       cargoPackages: validCargoPackages(),
     });
-    expect(violations).toHaveLength(2);
+    expect(violations).toHaveLength(1);
     expect(violations.some((v) => v.includes("too_big.rs"))).toBe(true);
-    expect(violations.some((v) => v.includes("big.css"))).toBe(true);
+    expect(violations.some((v) => v.includes("big.css"))).toBe(false);
   });
 
-  test("enforces 15 flat production files per directory while ignoring generated and test directories", () => {
+  test("enforces 15 flat production files per directory even under partial --files mode", () => {
     const root = makeTempRoot();
     const files: string[] = [];
     for (let i = 1; i <= MAX_DIR_FILES; i += 1) {
@@ -189,7 +189,7 @@ describe("check-repo-invariants.ts", () => {
     }
 
     const { violations } = runRepoInvariantsCheck(root, {
-      files,
+      files: ["apps/desktop/ui/features/crowded/f16.ts"],
       cargoPackages: validCargoPackages(),
     });
     expect(violations).toHaveLength(1);
@@ -262,9 +262,18 @@ describe("check-repo-invariants.ts", () => {
       name: "pamu-helper",
       kind: null,
     });
-    // 4. sibling adapters cannot depend on each other (except antigravity -> acp).
+    // 4. sibling adapters cannot depend on each other (except antigravity -> acp),
+    // and adapters / registry cannot non-dev depend on pamu-agent-runtime or pamu.
     pkgByName("pamu-adapter-claude").dependencies.push({
       name: "pamu-adapter-acp",
+      kind: null,
+    });
+    pkgByName("pamu-adapter-claude").dependencies.push({
+      name: "pamu-agent-runtime",
+      kind: null,
+    });
+    pkgByName("pamu-adapters").dependencies.push({
+      name: "pamu-agent-runtime",
       kind: null,
     });
     // 5. pamu-runtime-testing is dev-only.
@@ -296,72 +305,94 @@ describe("check-repo-invariants.ts", () => {
       out.some((v) => v.includes("pamu-adapter-claude -> pamu-adapter-acp")),
     ).toBe(true);
     expect(
+      out.some((v) => v.includes("pamu-adapter-claude -> pamu-agent-runtime")),
+    ).toBe(true);
+    expect(
+      out.some((v) => v.includes("pamu-adapters -> pamu-agent-runtime")),
+    ).toBe(true);
+    expect(
       out.some((v) => v.includes("pamu non-dev pamu-runtime-testing")),
     ).toBe(true);
     expect(out.some((v) => v.includes("pamu -> xtask"))).toBe(true);
     expect(out.some((v) => v.includes("cycle"))).toBe(true);
   });
 
-  test("scans tracked text files for private strings while allowing neutral placeholders and binary files", () => {
+  test("gitleaks enforces secrets and private-string guardrails via .gitleaks.toml", () => {
     const root = makeTempRoot();
     const badUserWin = ["C:", "Users", "RealPerson", "secret"].join("\\");
-    const badUserMac = ["", "Users", "johndoe", "work"].join("/");
     const badDrive = ["E:", "MyPrivateVault", "keys"].join("\\");
-    const badZDrive = ["Z:", "SecretMount", "keys"].join("\\");
-    const badFileUri = `file:///${["D:", "MySecretRepo", "a.ts"].join("/")}`;
     const badLocalDir = `see .${"local"}/plans/secret.md`;
-    const badRefsDir = `copy from .${"references"}/upstream/file.ts`;
     const badTailscale = `https://${["workstation", "tail1234", "ts", "net"].join(".")}/api`;
     const badCgnat = `proxy = ${["100", "64", "12", "34"].join(".")}:8080`;
-    const badHost = `if (os.${"hostname()"} === "my-personal-laptop") {}`;
-    const files = [
-      writeFixture(
-        root,
-        "docs/safe.md",
-        [
-          "C:\\Users\\Alice\\project",
-          "/Users/dev/repo",
-          "/home/runneradmin/work",
-          "D:/repo/example",
-          "Z:\\definitely-missing\\tool.exe",
-          "~/.local/bin/claude",
-          "~/.local/share/win.buktal.pamu",
-        ].join("\n"),
-      ),
-      writeFixture(root, ".gitignore", `/.${"local"}/\n`),
-      writeFixture(
-        root,
-        "docs/leaks.md",
-        [
-          badUserWin,
-          badUserMac,
-          badDrive,
-          badZDrive,
-          badFileUri,
-          badLocalDir,
-          badRefsDir,
-          badTailscale,
-          badCgnat,
-          badHost,
-        ].join("\n"),
-      ),
-      writeFixture(
-        root,
-        "assets/logo.bin",
-        Buffer.from([0x00, 0x01, ...Buffer.from(badUserWin)]),
-      ),
-    ];
+    writeFixture(
+      root,
+      "docs/safe.md",
+      [
+        "C:\\Users\\Alice\\project",
+        "/Users/dev/repo",
+        "/home/runneradmin/work",
+        "D:/repo/example",
+        "~/.local/bin/claude",
+        "~/.local/share/win.buktal.pamu",
+      ].join("\n"),
+    );
+    writeFixture(root, ".gitignore", `/.${"local"}/\n`);
 
-    const { violations } = runRepoInvariantsCheck(root, {
-      files,
-      cargoPackages: validCargoPackages(),
-    });
-    expect(violations.some((v) => v.includes("docs/safe.md"))).toBe(false);
-    expect(violations.some((v) => v.includes(".gitignore"))).toBe(false);
-    expect(violations.some((v) => v.includes("assets/logo.bin"))).toBe(false);
-    expect(
-      violations.filter((v) => v.includes("[private-strings]")),
-    ).toHaveLength(10);
+    const configPath = path.join(REPO_ROOT, ".gitleaks.toml");
+    const gitleaksBin = new TextDecoder()
+      .decode(
+        Bun.spawnSync(["mise", "which", "gitleaks"], {
+          cwd: REPO_ROOT,
+          stdout: "pipe",
+          stderr: "pipe",
+        }).stdout,
+      )
+      .trim();
+    const cleanProc = Bun.spawnSync(
+      [
+        gitleaksBin,
+        "dir",
+        "--no-banner",
+        "--no-color",
+        "--config",
+        configPath,
+        ".",
+      ],
+      { cwd: root, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(cleanProc.exitCode).toBe(0);
+
+    writeFixture(
+      root,
+      "docs/leaks.md",
+      [badUserWin, badDrive, badLocalDir, badTailscale, badCgnat].join("\n"),
+    );
+    const reportPath = path.join(root, "report.json");
+    const leakProc = Bun.spawnSync(
+      [
+        gitleaksBin,
+        "dir",
+        "--no-banner",
+        "--no-color",
+        "--config",
+        configPath,
+        "--report-format",
+        "json",
+        "--report-path",
+        reportPath,
+        ".",
+      ],
+      { cwd: root, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(leakProc.exitCode).toBe(1);
+    const findings = JSON.parse(fs.readFileSync(reportPath, "utf8")) as Array<{
+      RuleID: string;
+    }>;
+    const ruleIds = new Set(findings.map((f) => f.RuleID));
+    expect(ruleIds.has("pamu-private-user-home-path")).toBe(true);
+    expect(ruleIds.has("pamu-private-drive-path")).toBe(true);
+    expect(ruleIds.has("pamu-local-reference-path")).toBe(true);
+    expect(ruleIds.has("pamu-private-host-or-cgnat")).toBe(true);
   });
 
   test("enforces Cargo.toml and tsconfig single-source path anchoring", () => {

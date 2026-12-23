@@ -1,5 +1,10 @@
 # ast-grep configuration for cross-language structural, design-token, and anti-slop guardrails.
+# Parse `.ts` files with the TSX grammar so TS and TSX share a single rule set (note: write generic
+# arrow functions in `.ts` as `<T,>() => ...` if a parser ambiguity ever arises).
 ruleDirs:
   - .config/ast-grep/rules
 testConfigs:
   - testDir: .config/ast-grep/tests
+languageGlobs:
+  tsx:
+    - "*.ts"

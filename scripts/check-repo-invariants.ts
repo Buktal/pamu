@@ -1,4 +1,6 @@
 // Thin repository meta-invariant gate (zero TypeScript compiler API, <= 350 lines).
+// Secrets and private-string scanning are delegated to `gitleaks` (`.gitleaks.toml`);
+// JS/TS/CSS file-line limits are delegated to Biome (`biome.json`).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,7 +19,6 @@ export interface RepoInvariantsOptions {
   files?: string[];
   cargoPackages?: CargoPackage[];
   skipCargo?: boolean;
-  skipPrivateStrings?: boolean;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -32,18 +33,6 @@ const TS_PROD_PREFIX =
 const TS_PACKAGE_NON_TEST = /^packages\/[^/]+\/(?!test\/)/;
 const TS_SKIP_PREFIX =
   /^(?:apps\/desktop\/ui\/components\/ui\/|packages\/contracts\/|scripts\/test\/)/;
-const ALLOWED_USER =
-  /^(?:alice|bob|charlie|dev|demo|user|username|you|yourname|me|test|tester|example|sample|runner|runneradmin|github|ci|admin|owner|pamu|foo|bar|someone|name|work|home|personal|u|<[^>]+>|\$\{?\w+\}?|%\w+%|张三|李四)$/i;
-const ALLOWED_DRIVE =
-  /^(?:repo|repos|work|worktrees|pamuworktrees|oldworktrees|wt|exports|movedrepo|new|project|projects|stranger|users|tmp|temp|example|demo|test|app|src|data|definitely-missing(?:-tool\.exe)?)$/i;
-const USER_HOME_RE =
-  /(?:^|[\s"'`(]|file:\/\/\/)((?:[A-Za-z]:[/\\]Users[/\\]|\/(?:Users|home)\/)([^/\\\s"'`,;)>\]}]+))/g;
-const DRIVE_PATH_RE =
-  /(?:^|[\s"'`(]|file:\/\/\/)([D-Zd-z]:[\\/])([^/\\\s"'`,;)>\]}]+)/g;
-const PRIVATE_HOST_RE =
-  /(?:\b[a-z0-9-]+\.ts\.net\b|\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b|(?:hostname\(\)|COMPUTERNAME|process\.env\.HOSTNAME)\s*={2,3}\s*["'])/i;
-const LOCAL_REF_RE =
-  /(?<![A-Za-z0-9_])\.(?:local\/(?!share\b|bin\b)|references\/)/;
 const isConcreteAdapter = (name: string): boolean =>
   /^pamu-adapter-(?!support$)/.test(name);
 
@@ -122,6 +111,7 @@ export function checkCargoGraph(
       seen.add(target);
       for (const next of adj.get(target) ?? []) stack.push(next);
       if (target === pkg) rec(`cycle ${pkg} -> ${target}`);
+      const isAdapterSide = isConcreteAdapter(pkg) || pkg === "pamu-adapters";
       const bad =
         pkg === "pamu-provider-api" ||
         pkg === "pamu-platform" ||
@@ -130,6 +120,8 @@ export function checkCargoGraph(
           target !== "pamu-platform") ||
         (pkg === "pamu-agent-runtime" &&
           /^pamu(?:-adapters|-adapter-.+)?$/.test(target)) ||
+        (isAdapterSide &&
+          (target === "pamu-agent-runtime" || target === "pamu")) ||
         (isConcreteAdapter(pkg) &&
           isConcreteAdapter(target) &&
           `${pkg}>${target}` !== "pamu-adapter-antigravity>pamu-adapter-acp");
@@ -172,13 +164,12 @@ function checkCargoManifest(
   }
 }
 
-// Scans one text file for Cargo/tsconfig path anchoring, crate lints/doctest, and private-string leaks.
+// Scans one text file for Cargo/tsconfig path anchoring and crate lints/doctest invariants.
 function scanTextFile(
   rootDir: string,
   relPath: string,
   text: string,
   violations: string[],
-  skipPrivateStrings: boolean,
 ): void {
   if (relPath.endsWith("/Cargo.toml")) {
     checkCargoManifest(rootDir, relPath, text, violations);
@@ -202,22 +193,29 @@ function scanTextFile(
       }
     }
   }
-  if (skipPrivateStrings) return;
-  text.split(/\r?\n/).forEach((line, idx) => {
-    const loc = `${relPath}:${idx + 1} [private-strings]`;
-    for (const m of line.matchAll(USER_HOME_RE)) {
-      if (!ALLOWED_USER.test(m[2] ?? "")) violations.push(`${loc} ${m[1]}`);
-    }
-    for (const m of line.matchAll(DRIVE_PATH_RE)) {
-      if (!ALLOWED_DRIVE.test(m[2] ?? ""))
-        violations.push(`${loc} ${m[1]}${m[2]}`);
-    }
-    if (PRIVATE_HOST_RE.test(line))
-      violations.push(`${loc} forbidden host/network literal`);
-    if (relPath !== ".gitignore" && LOCAL_REF_RE.test(line)) {
-      violations.push(`${loc} forbidden local/reference directory path`);
-    }
-  });
+}
+
+// Returns true when `relPath` counts toward the per-directory production file cap.
+function isCountedProdFile(relPath: string): boolean {
+  const baseName = path.posix.basename(relPath);
+  if (baseName === "tests.rs" || !PROD_SOURCE_EXT.test(baseName)) return false;
+  return (
+    RUST_PROD_PREFIX.test(relPath) ||
+    (TS_PROD_PREFIX.test(relPath) && !TS_SKIP_PREFIX.test(relPath))
+  );
+}
+
+// Counts real sibling production files in one touched directory (for partial `--files` runs).
+function countDirProdFiles(rootDir: string, dirPosix: string): number {
+  const absDir = path.join(rootDir, dirPosix);
+  if (!fs.existsSync(absDir)) return 0;
+  let count = 0;
+  for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const rel = dirPosix === "." ? entry.name : `${dirPosix}/${entry.name}`;
+    if (isCountedProdFile(rel)) count += 1;
+  }
+  return count;
 }
 
 // Checks structural, size, isolation, and text invariants for one workspace file.
@@ -225,8 +223,8 @@ function checkSingleFile(
   rootDir: string,
   rawPath: string,
   dirFileCounts: Map<string, number>,
+  touchedProdDirs: Set<string>,
   violations: string[],
-  skipPrivateStrings: boolean,
 ): void {
   const relPath = rawPath.replace(/\\/g, "/");
   const absPath = path.join(rootDir, relPath);
@@ -257,36 +255,30 @@ function checkSingleFile(
       `${relPath}:1 [test-isolation] move test file to package test/`,
     );
   }
-  if (
-    (inRustProd || inTsProd) &&
-    PROD_SOURCE_EXT.test(baseName) &&
-    baseName !== "tests.rs"
-  ) {
+  if (isCountedProdFile(relPath)) {
     const dir = path.posix.dirname(relPath);
     dirFileCounts.set(dir, (dirFileCounts.get(dir) ?? 0) + 1);
+    touchedProdDirs.add(dir);
     const lineCount = text
       ? text.replace(/\r?\n$/, "").split(/\r?\n/).length
       : 0;
-    if (
-      isText &&
-      /\.(?:rs|css)$/.test(baseName) &&
-      lineCount > MAX_PROD_LINES
-    ) {
+    if (isText && baseName.endsWith(".rs") && lineCount > MAX_PROD_LINES) {
       violations.push(
         `${relPath}:1 [file-size] ${lineCount} > ${MAX_PROD_LINES}`,
       );
     }
   }
   if (isText) {
-    scanTextFile(rootDir, relPath, text, violations, skipPrivateStrings);
+    scanTextFile(rootDir, relPath, text, violations);
   }
 }
 
-// Runs meta-invariants on tracked + untracked non-ignored files (`git ls-files`) and Cargo metadata.
+// Runs meta-invariants on tracked + untracked non-ignored files (`git ls-files`) and Cargo manifests.
 export function runRepoInvariantsCheck(
   rootDir: string,
   opts: RepoInvariantsOptions = {},
 ): { violations: string[]; fileCount: number; dirCount: number } {
+  const isPartialFiles = opts.files !== undefined;
   const files =
     opts.files ??
     execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], {
@@ -297,15 +289,21 @@ export function runRepoInvariantsCheck(
       .filter(Boolean);
   const violations: string[] = [];
   const dirFileCounts = new Map<string, number>();
+  const touchedProdDirs = new Set<string>();
 
   for (const rawPath of files) {
     checkSingleFile(
       rootDir,
       rawPath,
       dirFileCounts,
+      touchedProdDirs,
       violations,
-      Boolean(opts.skipPrivateStrings),
     );
+  }
+  if (isPartialFiles) {
+    for (const dir of touchedProdDirs) {
+      dirFileCounts.set(dir, countDirProdFiles(rootDir, dir));
+    }
   }
   for (const [dir, count] of dirFileCounts) {
     if (count > MAX_DIR_FILES)

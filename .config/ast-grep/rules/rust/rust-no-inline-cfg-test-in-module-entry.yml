@@ -32,7 +32,10 @@ rule:
               - precedes:
                   stopBy:
                     not:
-                      kind: attribute_item
+                      any:
+                        - kind: attribute_item
+                        - kind: line_comment
+                        - kind: block_comment
                   kind: mod_item
                   not:
                     has:

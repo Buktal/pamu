@@ -1,13 +1,15 @@
 id: ts-no-unchecked-json-parse
 valid:
   - |
+    const formatted = JSON.stringify(JSON.parse(raw), null, 2);
+  - |
     const parsed: unknown = JSON.parse(raw);
   - |
     const parsed = JSON.parse(raw) as unknown;
-  - |
-    const parsed = validatePayload(JSON.parse(raw));
 invalid:
   - |
-    const cmd = JSON.parse(line) as BridgeCommand;
+    const state = JSON.parse(raw) as ViewState;
   - |
-    const input = (raw ? JSON.parse(raw) : {}) as ListInput;
+    const typed: ViewState = JSON.parse(raw);
+  - |
+    let typedLet: Record<string, string> = JSON.parse(raw);

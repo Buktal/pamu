@@ -86,6 +86,26 @@ describe(".dependency-cruiser.cjs", () => {
         "export const leak = [makeFixture, Button, listen];",
       ].join("\n"),
     );
+    const featurePath = path.join(
+      root,
+      "apps/desktop/ui/features/threads/threadView.ts",
+    );
+    fs.mkdirSync(path.dirname(featurePath), { recursive: true });
+    fs.writeFileSync(featurePath, "export const ThreadView = 1;\n");
+    const compProbePath = path.join(
+      root,
+      "apps/desktop/ui/components/SharedWidget.tsx",
+    );
+    fs.mkdirSync(path.dirname(compProbePath), { recursive: true });
+    fs.writeFileSync(
+      compProbePath,
+      'import { ThreadView } from "@/features/threads/threadView";\nexport const W = ThreadView;\n',
+    );
+    const agentProbePath = path.join(root, "apps/desktop/ui/agent/client.ts");
+    fs.writeFileSync(
+      agentProbePath,
+      'import { ThreadView } from "@/features/threads/threadView";\nexport const C = ThreadView;\n',
+    );
 
     const res = spawnSync(
       "node",
@@ -117,9 +137,10 @@ describe(".dependency-cruiser.cjs", () => {
     const violations = parsed.summary.violations;
     const ruleNames = new Set(violations.map((v) => v.rule.name));
 
-    expect(parsed.summary.error).toBe(3);
+    expect(parsed.summary.error).toBe(5);
     expect(ruleNames.has("ui-no-test-imports")).toBe(true);
     expect(ruleNames.has("ui-lib-state-no-business-layer")).toBe(true);
+    expect(ruleNames.has("ui-components-agent-no-features-or-app")).toBe(true);
     expect(ruleNames.has("tauri-api-only-in-agent-bridge")).toBe(true);
     expect(
       violations.some((v) => v.from === "apps/desktop/ui/agent/bridge.ts"),

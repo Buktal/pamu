@@ -1,8 +1,5 @@
-# Single source of truth for Pamu cross-language developer and CI toolchains.
-# Rust toolchain version is owned solely by `rust-toolchain.toml` and read natively via idiomatic version files.
-
-[settings]
-idiomatic_version_file_enable_tools = ["rust"]
+# Single source of truth for Pamu cross-language developer and CI CLI toolchains.
+# Rust compiler version and components are owned solely by `rust-toolchain.toml` (read natively by rustup).
 
 [tools]
 bun = "1.4.5"
@@ -15,5 +12,6 @@ cargo-deny = "0.22.3"
 git-cliff = "2.14.2"
 tauri-cli = "2.13.0"
 actionlint = "1.7.12"
+gitleaks = "8.30.1"
 shellcheck = "0.12.0"
 zizmor = "1.33.1"

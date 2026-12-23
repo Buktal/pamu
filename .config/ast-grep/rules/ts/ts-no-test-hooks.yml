@@ -1,10 +1,10 @@
 id: ts-no-test-hooks
-language: typescript
+language: tsx
 severity: error
-message: "Production source files must not declare or expose test-only hooks (__test*, *TestOnly*, *ForTesting*, __reset*ForTest)."
+message: "Production TS/TSX files must not declare or expose test-only hooks (__test*, *TestOnly*, *ForTesting*, __reset*ForTest)."
 files:
-  - "apps/desktop/ui/**/*.ts"
-  - "packages/*/src/**/*.ts"
+  - "apps/desktop/ui/**/*.{ts,tsx}"
+  - "packages/*/src/**/*.{ts,tsx}"
   - "scripts/**/*.ts"
 ignores:
   - "apps/desktop/ui/components/ui/**"

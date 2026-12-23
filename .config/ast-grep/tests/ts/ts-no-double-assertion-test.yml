@@ -1,12 +1,15 @@
 id: ts-no-double-assertion
 valid:
   - |
-    const value: unknown = input;
-    const label = String(value);
+    const el = ref.current;
   - |
-    const mode = raw as PermissionMode;
+    const createChannel = <T>() => new Channel<T>();
 invalid:
   - |
-    const hacked = globalThis as unknown as CustomGlobal;
+    const node = ref.current as unknown as HTMLInputElement;
   - |
-    const hacked = payload as any as TargetType;
+    const props = raw as any as ButtonProps;
+  - |
+    const parenthesized = (value as unknown) as TargetType;
+  - |
+    const parenthesizedAny = (value as any) as TargetType;

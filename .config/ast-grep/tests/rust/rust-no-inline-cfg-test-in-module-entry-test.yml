@@ -9,6 +9,10 @@ valid:
     mod tests;
   - |
     #[cfg(test)]
+    /// Out-of-line module tests.
+    mod tests;
+  - |
+    #[cfg(test)]
     mod contracts_export;
 invalid:
   - |

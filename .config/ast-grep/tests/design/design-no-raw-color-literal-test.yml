@@ -8,11 +8,19 @@ valid:
     const hash = "#123456";
   - |
     const View = () => <div style={{ color: "color-mix(in srgb, var(--foreground) 50%, transparent)" }} />;
+  - |
+    const View = () => <div style={{ color: "transparent", background: "inherit" }}><svg><path fill="none" stroke="currentColor" /></svg></div>;
+  - |
+    const cls = cn("text-foreground bg-surface");
 invalid:
   - |
     const View = () => <div className="bg-[#ff00aa]" />;
   - |
     const View = () => <div style={{ color: "#112233" }} />;
+  - |
+    const View = () => <div style={{ color: "red" }} />;
+  - |
+    const View = () => <svg><path fill="white" /></svg>;
   - |
     const View = () => <svg><path fill="rgb(255, 0, 0)" /></svg>;
   - |
@@ -21,3 +29,5 @@ invalid:
     const View = ({ extra }: { extra: string }) => <div ringClassName={`text-[color(display-p3_1_0_0)] ${extra}`} />;
   - |
     const View = () => <div style={{ color: "oklab(0.6 0.1 0.1)" }} />;
+  - |
+    const cls = cn("bg-[#ff00aa]");

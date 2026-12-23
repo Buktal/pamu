@@ -1,7 +1,7 @@
 id: rust-no-hardcoded-accent-color
 language: rust
 severity: error
-message: "Hardcoded ProviderAccentColor variant outside core/provider-api single source; delegate to ProviderDriverKind::default_accent_color()."
+message: "Hardcoded ProviderAccentColor variant outside core/provider-api single source; delegate to ProviderKind::default_accent_color()."
 files:
   - "core/*/src/**/*.rs"
   - "core/*/*/src/**/*.rs"

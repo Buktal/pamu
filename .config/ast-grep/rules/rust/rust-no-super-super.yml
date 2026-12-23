@@ -9,7 +9,6 @@ files:
   - "xtask/src/**/*.rs"
 ignores:
   - "**/tests.rs"
-  - "**/*_tests.rs"
 rule:
   kind: scoped_identifier
   has:

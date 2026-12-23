@@ -98,6 +98,7 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       "git-cliff",
       "tauri-cli",
       "actionlint",
+      "gitleaks",
       "shellcheck",
       "zizmor",
     ]) {
@@ -107,9 +108,6 @@ describe("mise + moon toolchain lock and task orchestration invariants", () => {
       ).toBeDefined();
     }
     expect(tools.rust).toBeUndefined();
-    expect(miseToml.settings?.idiomatic_version_file_enable_tools).toContain(
-      "rust",
-    );
     expect(String(tools.node)).toMatch(/^\d+\.\d+\.\d+$/);
     expect(existsSync(join(REPO_ROOT, "mise.lock"))).toBe(true);
 
