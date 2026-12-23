@@ -3,7 +3,7 @@
 //! Stores a single 32-byte master key inside the OS credential store (`keyring`), caches it
 //! in memory inside a `Zeroizing` buffer (cleared on `reset_vault`), and applies multi-slot
 //! mutations in a single atomic batch transaction (`SecretBatchPatch`) using `XChaCha20Poly1305`
-//! (192-bit random nonce) and `fs_atomic::write_bytes_atomic`. Fails closed whenever the OS
+//! (192-bit random nonce) and `fs_atomic::write_bytes_atomic_private`. Fails closed whenever the OS
 //! keyring is unavailable or the master key is missing for an existing vault file.
 
 use std::{
@@ -26,7 +26,7 @@ use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::{self, stage},
 };
-use pamu_platform::fs_atomic::write_bytes_atomic;
+use pamu_platform::fs_atomic::write_bytes_atomic_private;
 use pamu_provider_api::{SECRET_REF_PREFIX, is_valid_secret_ref};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -600,7 +600,7 @@ impl InstanceSecretStore {
             return Err(SecretStoreError::ValueTooLarge);
         }
 
-        write_bytes_atomic(&self.vault_path, &frame).map_err(|err| match err.kind() {
+        write_bytes_atomic_private(&self.vault_path, &frame).map_err(|err| match err.kind() {
             io::ErrorKind::PermissionDenied => SecretStoreError::PermissionDenied,
             _ => SecretStoreError::Io,
         })?;

@@ -165,8 +165,16 @@ impl AntigravityAuthManager {
 
         let target_instance_id = instance_id.clone();
         let refresh_manager = self.clone();
-        tauri::async_runtime::spawn(async move {
-            while let Some(event) = rx.recv().await {
+        let shutdown = host.exit.shutdown_token();
+        host.exit.track_background_task(async move {
+            loop {
+                let event = tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    event = rx.recv() => match event {
+                        Some(event) => event,
+                        None => break,
+                    }
+                };
                 if let AntigravityAuthEvent::AuthUrl { ref url, .. } = event {
                     let _ = app.opener().open_url(url, None::<&str>);
                 }
@@ -178,7 +186,7 @@ impl AntigravityAuthManager {
                     }
                 );
                 let _ = AntigravityAuthPushEvent(event).emit_to(&app, MAIN_WINDOW);
-                if completed_authed {
+                if completed_authed && !shutdown.is_cancelled() {
                     let seq = refresh_manager
                         .next_refresh_seq
                         .fetch_add(1, Ordering::Relaxed)
@@ -187,24 +195,43 @@ impl AntigravityAuthManager {
                     let refresh_launch = launch.clone();
                     let refresh_instance = target_instance_id.clone();
                     let cleanup_manager = refresh_manager.clone();
+                    let refresh_shutdown = shutdown.clone();
                     let join_handle = tauri::async_runtime::spawn(async move {
-                        let profile_dir = antigravity::resolve_profile_dir(&refresh_launch);
-                        let still_authed = matches!(
-                            antigravity::auth::inspect_auth_status(&refresh_launch, &profile_dir),
-                            ProviderAuthStatus::Authenticated { .. }
-                        );
-                        let runtime = refresh_app
-                            .try_state::<DesktopHost>()
-                            .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
-                        if still_authed && let Some(runtime) = runtime {
-                            runtime
-                                .invalidate_provider_catalog(Some(&refresh_instance))
-                                .await;
-                            if profile_dir.is_dir() {
-                                let _ = runtime
-                                    .list_instance_catalog(&refresh_instance, profile_dir, true)
+                        let refresh_fut = async {
+                            let profile_dir = antigravity::resolve_profile_dir(&refresh_launch);
+                            let auth_launch = refresh_launch.clone();
+                            let auth_dir = profile_dir.clone();
+                            let still_authed = tokio::task::spawn_blocking(move || {
+                                matches!(
+                                    antigravity::auth::inspect_auth_status(&auth_launch, &auth_dir),
+                                    ProviderAuthStatus::Authenticated { .. }
+                                )
+                            })
+                            .await
+                            .unwrap_or(false);
+                            let runtime = refresh_app
+                                .try_state::<DesktopHost>()
+                                .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
+                            if still_authed && let Some(runtime) = runtime {
+                                runtime
+                                    .invalidate_provider_catalog(Some(&refresh_instance))
                                     .await;
+                                let dir_exists = tokio::task::spawn_blocking({
+                                    let dir = profile_dir.clone();
+                                    move || dir.is_dir()
+                                })
+                                .await
+                                .unwrap_or(false);
+                                if dir_exists {
+                                    let _ = runtime
+                                        .list_instance_catalog(&refresh_instance, profile_dir, true)
+                                        .await;
+                                }
                             }
+                        };
+                        tokio::select! {
+                            _ = refresh_shutdown.cancelled() => {}
+                            _ = refresh_fut => {}
                         }
                         cleanup_manager.clear_post_login_refresh(&refresh_instance, seq);
                     });

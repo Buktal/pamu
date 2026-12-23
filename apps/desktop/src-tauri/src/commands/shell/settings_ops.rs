@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pamu_agent_runtime::{
     CommandFailureCode,
-    diagnostics::{self, stage},
+    diagnostics::stage,
     host_contracts::{
         DesktopSettingsPatch, HostInfo, HostPlatform, ManagedWorktreeRootsInfo,
         ProviderDefaultsPatch,
@@ -113,7 +113,6 @@ pub(in crate::commands) fn commit_desktop_settings_patch_with_proxy(
         validate_settings(current).map_err(HostCommandError::from)?;
         if proxy_changed {
             if apply_proxy(current.outbound_proxy.clone().into()).is_err() {
-                diagnostics::failure(stage::HOST, "应用全局出站代理配置失败");
                 return Err(HostCommandError::host(
                     CommandFailureCode::InvalidSettings,
                     stage::HOST,
@@ -225,7 +224,6 @@ pub(in crate::commands) fn apply_desktop_settings_patch(
     }
     if let Some(proxy_update) = patch.outbound_proxy {
         settings.outbound_proxy = proxy_update.normalize_and_validate().map_err(|_| {
-            diagnostics::failure(stage::HOST, "应用全局出站代理配置失败");
             HostCommandError::host(
                 CommandFailureCode::InvalidSettings,
                 stage::HOST,

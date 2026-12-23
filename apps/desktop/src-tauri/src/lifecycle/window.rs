@@ -641,7 +641,7 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
-            persist_current_window_state(&handle);
+            enqueue_window_state_save(&handle);
             let app = handle.app_handle();
             let host = app.state::<DesktopHost>();
             if host.exit.is_ready_to_exit() {
@@ -693,6 +693,22 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
         }
         _ => {}
     });
+}
+
+/// Captures window geometry on the main thread and offloads disk persistence to a tracked blocking task.
+fn enqueue_window_state_save(window: &WebviewWindow) {
+    let host = window.app_handle().state::<DesktopHost>();
+    if let (Some(snapshot), Some(store)) = (
+        capture_window_state_snapshot(window),
+        host.services().map(|services| services.settings.clone()),
+    ) {
+        host.exit.track_background_task(async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                persist_window_state_snapshot(&store, snapshot);
+            })
+            .await;
+        });
+    }
 }
 
 /// Captures the live window bounds without blocking on disk I/O.

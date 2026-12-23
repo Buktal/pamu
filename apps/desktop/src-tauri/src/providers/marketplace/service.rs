@@ -7,12 +7,14 @@ use std::{
     time::Duration,
 };
 
+use futures_util::stream::{self, StreamExt};
 use pamu_agent_runtime::{
     AcpRegistryCache, current_epoch_ms,
     host_contracts::{
         ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpRegistryEntry,
         BuiltinProvider, CliCommandGuidance, CliGuidanceAction, DesktopSettings,
-        MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin,
+        MARKETPLACE_PROBE_MAX_CONCURRENCY, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
+        MarketplaceOrigin,
     },
     registry_executable_candidates,
 };
@@ -93,37 +95,38 @@ impl MarketplaceManager {
             })
             .await;
 
-        let mut handles =
-            Vec::with_capacity(BUILTIN_MARKETPLACE_PROVIDERS.len() + loaded.entries.len());
-
-        for &provider in BUILTIN_MARKETPLACE_PROVIDERS {
-            let manager = self.clone();
-            let dir = data_dir.to_path_buf();
-            let settings_clone = settings.clone();
-            handles.push(tokio::spawn(async move {
-                manager
-                    .build_builtin_entry(provider, &dir, &settings_clone, force_refresh)
-                    .await
-            }));
+        enum CatalogJob {
+            Builtin(BuiltinProvider),
+            Registry(Box<AcpRegistryEntry>),
         }
 
-        for entry in loaded.entries {
-            let manager = self.clone();
-            let dir = data_dir.to_path_buf();
-            let settings_clone = settings.clone();
-            handles.push(tokio::spawn(async move {
-                manager
-                    .build_registry_entry(entry, &dir, &settings_clone, force_refresh)
-                    .await
-            }));
-        }
+        let jobs = BUILTIN_MARKETPLACE_PROVIDERS
+            .iter()
+            .copied()
+            .map(CatalogJob::Builtin)
+            .chain(
+                loaded
+                    .entries
+                    .into_iter()
+                    .map(|entry| CatalogJob::Registry(Box::new(entry))),
+            );
 
-        let mut entries = Vec::with_capacity(handles.len());
-        for handle in handles {
-            if let Ok(entry) = handle.await {
-                entries.push(entry);
-            }
-        }
+        let entries: Vec<MarketplaceAgentEntry> = stream::iter(jobs)
+            .map(|job| async move {
+                match job {
+                    CatalogJob::Builtin(provider) => {
+                        self.build_builtin_entry(provider, data_dir, settings, force_refresh)
+                            .await
+                    }
+                    CatalogJob::Registry(entry) => {
+                        self.build_registry_entry(*entry, data_dir, settings, force_refresh)
+                            .await
+                    }
+                }
+            })
+            .buffered(MARKETPLACE_PROBE_MAX_CONCURRENCY)
+            .collect()
+            .await;
 
         MarketplaceCatalogSnapshot {
             entries,

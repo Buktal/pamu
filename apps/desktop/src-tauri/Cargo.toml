@@ -31,6 +31,7 @@ pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 chacha20poly1305 = { workspace = true }
 dunce = { workspace = true }
+futures-util = { workspace = true }
 hex = { workspace = true }
 keepawake = "0.6.1"
 keyring = { workspace = true }
