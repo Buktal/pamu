@@ -13,9 +13,9 @@
   "scripts": {
     "dev": "vite",
     "preview": "vite preview",
-    "tauri:dev": "cargo tauri dev",
-    "tauri:build": "cargo tauri build",
-    "tauri": "cargo tauri",
+    "tauri:dev": "mise x tauri-cli moon bun node -- cargo tauri dev",
+    "tauri:build": "mise x tauri-cli moon bun node -- cargo tauri build",
+    "tauri": "mise x tauri-cli moon bun node -- cargo tauri",
     "build": "vite build"
   },
   "dependencies": {
