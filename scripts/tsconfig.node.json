@@ -1,0 +1,10 @@
+{
+  "extends": "@pamu/tsconfig/base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "erasableSyntaxOnly": true,
+    "declarationDir": "${configDir}/.cache/tsc-node/dts",
+    "tsBuildInfoFile": "${configDir}/.cache/tsc-node/tsconfig.tsbuildinfo"
+  },
+  "include": ["./ci-plan.ts"]
+}

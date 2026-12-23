@@ -28,8 +28,10 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { resetAppStateForTests } from "#test/support/resetAppState";
-import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
+import {
+  resetAppStateForTests,
+  resetPullRequestStoreForTests,
+} from "#test/support/resetAppState";
 import { createExitSummary } from "#test/support/runtimeFixtures";
 import { createToastCapture } from "#test/support/toastCapture";
 import { installTestTransports } from "#test/support/transportHarness";

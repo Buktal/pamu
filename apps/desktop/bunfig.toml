@@ -1,2 +1,3 @@
 [test]
 preload = ["./test/support/viteWorkerModules.ts"]
+coveragePathIgnorePatterns = ["test/**"]

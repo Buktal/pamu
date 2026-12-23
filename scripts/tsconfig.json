@@ -1,10 +1,12 @@
 {
   "extends": "@pamu/tsconfig/base.json",
   "compilerOptions": {
-    "lib": ["ES2022"],
     "types": ["@types/bun"]
   },
   "references": [
+    {
+      "path": "./tsconfig.node.json"
+    },
     {
       "path": "../packages/contracts"
     },
@@ -12,5 +14,6 @@
       "path": "../apps/desktop"
     }
   ],
-  "include": ["./**/*.ts"]
+  "include": ["./**/*.ts"],
+  "exclude": ["./ci-plan.ts"]
 }

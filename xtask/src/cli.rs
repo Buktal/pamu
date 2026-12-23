@@ -147,9 +147,6 @@ pub struct BuildUpdateManifestCliArgs {
     /// Destination path for `latest.json`.
     #[arg(long, value_name = "PATH")]
     pub output: PathBuf,
-    /// Optional destination path for combined `SHA256SUMS`.
-    #[arg(long = "checksums-output", value_name = "PATH")]
-    pub checksums_output: Option<PathBuf>,
     /// Optional minisign public key overriding `tauri.conf.json`.
     #[arg(long, value_name = "BASE64")]
     pub pubkey: Option<String>,

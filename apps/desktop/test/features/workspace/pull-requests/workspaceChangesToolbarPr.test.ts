@@ -10,8 +10,10 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { resetAppStateForTests } from "#test/support/resetAppState";
-import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
+import {
+  resetAppStateForTests,
+  resetPullRequestStoreForTests,
+} from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {

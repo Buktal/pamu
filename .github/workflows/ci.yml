@@ -180,9 +180,9 @@ jobs:
             apps/desktop/.cache/tsc-test
             packages/claude-bridge/.cache
             scripts/.cache
-          key: tsc-moon-v3-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'moon.yml', 'apps/desktop/moon.yml', 'packages/claude-bridge/moon.yml', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
+          key: tsc-moon-v3-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'moon.yml', 'apps/desktop/moon.yml', 'packages/claude-bridge/moon.yml', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig*.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/claude-bridge/src/**', 'packages/claude-bridge/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
-            tsc-moon-v3-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'moon.yml', 'apps/desktop/moon.yml', 'packages/claude-bridge/moon.yml', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig.json') }}-
+            tsc-moon-v3-${{ runner.os }}-${{ hashFiles('bun.lock', 'mise.toml', 'mise.lock', '.moon/**', 'moon.yml', 'apps/desktop/moon.yml', 'packages/claude-bridge/moon.yml', 'tsconfig*.json', 'packages/tsconfig/**', 'apps/desktop/tsconfig*.json', 'packages/claude-bridge/tsconfig*.json', 'packages/contracts/tsconfig.json', 'scripts/tsconfig*.json') }}-
             tsc-moon-v3-${{ runner.os }}-
       - name: Run affected frontend, static, and script verification via moon
         env:

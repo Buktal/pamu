@@ -50,6 +50,7 @@
     "@pamu/tsconfig": "workspace:*",
     "@types/bun": "^1.4.4",
     "@types/mdast": "^4.0.4",
+    "@types/node": "^26",
     "brace-expansion": "^5.1.6",
     "dependency-cruiser": "^18.9.1",
     "knip": "^6.57.0",

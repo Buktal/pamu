@@ -391,6 +391,8 @@ fn collect_desktop_package_handles_multi_and_single_format_and_fails_closed() {
     fs::write(appimage_dir.join(format!("{appimage_name}.sig")), b"sig").unwrap();
 
     let dest = root.join("desktop-package");
+    fs::create_dir_all(&dest).unwrap();
+    fs::write(dest.join("stale-previous-version.deb"), b"stale").unwrap();
     let formats = parse_bundle_formats("deb,appimage").unwrap();
     let meta = collect_desktop_package(&CollectPackageOptions {
         target,
@@ -401,6 +403,7 @@ fn collect_desktop_package_handles_multi_and_single_format_and_fails_closed() {
         destination: &dest,
     })
     .unwrap();
+    assert!(!dest.join("stale-previous-version.deb").exists());
     assert_eq!(meta.artifact, deb_name);
     assert_eq!(meta.sha256, deb_hash);
     assert_eq!(meta.artifacts.len(), 2);
@@ -629,7 +632,6 @@ fn build_update_manifest_verifies_in_process_and_fails_closed() {
     assert!(validate_https_base_url("https://example.com/dl?a=1").is_err());
 
     let out_json = root.join("out/latest.json");
-    let out_sums = root.join("out/SHA256SUMS");
     let first = write_update_manifest(
         &BuildManifestOptions {
             version: "0.2.0",
@@ -640,7 +642,6 @@ fn build_update_manifest_verifies_in_process_and_fails_closed() {
             public_key: &pubkey,
         },
         &out_json,
-        Some(&out_sums),
     )
     .unwrap();
     let second = build_update_manifest(&BuildManifestOptions {
@@ -662,9 +663,14 @@ fn build_update_manifest_verifies_in_process_and_fails_closed() {
             .collect::<Vec<_>>(),
         REQUIRED_PLATFORMS
     );
-    let sums_text = fs::read_to_string(&out_sums).unwrap();
+    assert_eq!(first.checksums.len(), seeded.len());
     for (filename, digest) in seeded.values() {
-        assert!(sums_text.contains(&format!("{digest}  {filename}")));
+        assert!(
+            first
+                .checksums
+                .iter()
+                .any(|row| row.artifact == *filename && row.sha256 == *digest)
+        );
     }
 
     // Wrong key fails closed.
@@ -1089,7 +1095,6 @@ fn run_cli_dispatches_all_release_subcommands_end_to_end() {
     let artifacts_dir = root.join("artifacts");
     seed_four_platform_test_vectors(&artifacts_dir, "0.1.0");
     let out_manifest_file = root.join("latest-file.json");
-    let out_sums = root.join("SHA256SUMS");
     let pubkey_wrapped = to_tauri_base64(TEST_PUBKEY_BOX);
     run_cli([
         "xtask",
@@ -1104,8 +1109,6 @@ fn run_cli_dispatches_all_release_subcommands_end_to_end() {
         &artifacts_dir.to_string_lossy(),
         "--output",
         &out_manifest_file.to_string_lossy(),
-        "--checksums-output",
-        &out_sums.to_string_lossy(),
         "--pubkey",
         &pubkey_wrapped,
         "--notes-file",
@@ -1115,7 +1118,6 @@ fn run_cli_dispatches_all_release_subcommands_end_to_end() {
     let parsed_file: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&out_manifest_file).unwrap()).unwrap();
     assert_eq!(parsed_file["notes"].as_str(), Some(notes_text.as_str()));
-    assert!(out_sums.is_file());
 
     let out_manifest_inline = root.join("latest-inline.json");
     run_cli([

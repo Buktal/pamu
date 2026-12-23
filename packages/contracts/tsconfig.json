@@ -1,4 +1,7 @@
 {
   "extends": "@pamu/tsconfig/base.json",
+  "compilerOptions": {
+    "types": []
+  },
   "include": ["./*.ts"]
 }

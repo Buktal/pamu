@@ -14,7 +14,7 @@ import {
   type PullRequestSnapshot,
   type ThreadPullRequestLink,
 } from "@pamu/contracts";
-import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
+import { resetPullRequestStoreForTests } from "#test/support/resetAppState";
 import {
   installTestTransports,
   resetTestTransports,

@@ -1,7 +1,8 @@
 //! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
-//! Exports `packages/contracts/bindings.ts` and `packages/contracts/constants.ts`, verifies
-//! byte-for-byte determinism, complete 157-command registration, zero `MainWindow` leakage,
-//! real `tauri::test::mock_builder` command/extractor/channel/error dispatch, and all 12 typed events.
+//! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
+//! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
+//! 155-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
+//! and all 12 typed events.
 
 #![allow(clippy::too_many_lines)]
 
@@ -531,34 +532,53 @@ fn collect_tauri_command_names(dir: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Exports `packages/contracts/bindings.ts` and `packages/contracts/constants.ts` deterministically
-/// and verifies command completeness, event parity, error envelopes, and zero `MainWindow` leakage.
+/// Verifies `packages/contracts/bindings.ts` and `packages/contracts/constants.ts` deterministically
+/// without mutating the working tree by default. Set `PAMU_UPDATE_CONTRACTS=1` (via
+/// `bun run build:contracts`) to regenerate both files in place.
 #[test]
 fn export_contracts() {
     let builder = ipc_builder().dangerously_cast_bigints_to_number();
-    let dir = contracts_dir();
-    let bindings_path = dir.join("bindings.ts");
-    let constants_path = dir.join("constants.ts");
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let first_path = temp.path().join("bindings-first.ts");
+    let second_path = temp.path().join("bindings-second.ts");
 
     builder
-        .export(PamuTypescript::default(), &bindings_path)
+        .export(PamuTypescript::default(), &first_path)
         .expect("export tauri-specta TypeScript bindings");
-    write_if_changed(&constants_path, &render_constants_ts())
-        .expect("write generated constants.ts");
-
-    let bindings = fs::read_to_string(&bindings_path).expect("read exported bindings.ts");
-
-    // Re-export to a temporary path to prove byte-for-byte determinism across runs.
-    let temp = tempfile::tempdir().expect("create temp dir");
-    let second_path = temp.path().join("bindings.ts");
     builder
         .export(PamuTypescript::default(), &second_path)
         .expect("re-export bindings.ts");
+
+    let bindings = fs::read_to_string(&first_path).expect("read first bindings.ts");
     let second = fs::read_to_string(&second_path).expect("read second bindings.ts");
     assert_eq!(
         bindings, second,
         "tauri-specta bindings export must be byte-for-byte deterministic"
     );
+    let expected_constants = render_constants_ts();
+
+    let dir = contracts_dir();
+    let bindings_path = dir.join("bindings.ts");
+    let constants_path = dir.join("constants.ts");
+    let update_contracts = std::env::var_os("PAMU_UPDATE_CONTRACTS").is_some_and(|v| v == "1");
+    if update_contracts {
+        write_if_changed(&bindings_path, &bindings).expect("write generated bindings.ts");
+        write_if_changed(&constants_path, &expected_constants)
+            .expect("write generated constants.ts");
+    } else {
+        let committed_bindings = fs::read_to_string(&bindings_path)
+            .expect("read committed packages/contracts/bindings.ts");
+        assert!(
+            committed_bindings == bindings,
+            "packages/contracts/bindings.ts is out of sync with Rust IPC contracts; run `bun run build:contracts` to regenerate"
+        );
+        let committed_constants = fs::read_to_string(&constants_path)
+            .expect("read committed packages/contracts/constants.ts");
+        assert!(
+            committed_constants == expected_constants,
+            "packages/contracts/constants.ts is out of sync with Rust single-source constants; run `bun run build:contracts` to regenerate"
+        );
+    }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
     // matches the exact 155 exported `shell_*`/`agent_*` commands in `ipc_builder()`.

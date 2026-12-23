@@ -9,11 +9,31 @@ dependsOn:
   - "tsconfig"
 
 tasks:
+  typecheck:
+    description: "Type-check Claude bridge production source via tsc -b."
+    command: "bunx --no-install tsc -b packages/claude-bridge"
+    inputs:
+      - "package.json"
+      - "tsconfig.json"
+      - "src/**/*"
+      - "/bun.lock"
+      - "/packages/tsconfig/base.json"
+      - "/packages/contracts/package.json"
+      - "/packages/contracts/tsconfig.json"
+      - "/packages/contracts/*.ts"
+    options:
+      mutex: "tsc"
+      runInCI: "skip"
+      runFromWorkspaceRoot: true
+      inferInputs: false
+
   build:
     description: "Bundle Claude SDK bridge and stage copy for Tauri packaging."
     tags:
       - "ci-frontend"
     command: "bun scripts/build-claude-bridge.ts"
+    deps:
+      - "claude-bridge:typecheck"
     inputs:
       - "package.json"
       - "tsconfig.json"

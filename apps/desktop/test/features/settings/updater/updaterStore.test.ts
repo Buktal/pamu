@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopUpdateState, RuntimeExitSummary } from "@pamu/contracts";
+import { resetUpdaterStoreForTesting } from "#test/support/resetAppState";
 import {
   createEventChannel,
   installTestTransports,
@@ -17,7 +18,6 @@ import {
 } from "@/features/settings/updater/updaterFormat";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import { useLifecycleStore } from "@/state";
-import { resetUpdaterStoreForTesting } from "./resetUpdaterStore";
 
 // Builds a baseline DesktopUpdateState snapshot for deterministic updater store tests.
 function makeUpdateState(

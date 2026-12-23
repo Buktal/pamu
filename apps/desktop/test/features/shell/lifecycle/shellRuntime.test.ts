@@ -10,13 +10,13 @@ import type {
   Thread,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
-import { resetUpdaterStoreForTesting } from "#test/features/settings/updater/resetUpdaterStore";
 import {
+  resetPullRequestStoreForTests,
   resetTerminalStoreForTests,
+  resetUpdaterStoreForTesting,
   startShellLifecycleForTests,
   stopShellLifecycleForTests,
 } from "#test/support/resetAppState";
-import { resetPullRequestStoreForTests } from "#test/support/resetPullRequestStore";
 import {
   createEventChannel,
   installTestTransports,

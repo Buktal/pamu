@@ -7,12 +7,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use minisign_verify::PublicKey;
 use serde_json::Value as JsonValue;
 use toml::Value as TomlValue;
 
-use crate::cli::{CheckReleaseSigningCliArgs, ReleaseSigningMode};
+use crate::{
+    cli::{CheckReleaseSigningCliArgs, ReleaseSigningMode},
+    verify_sig::parse_tauri_base64_pubkey,
+};
 
 const WINDOWS_PFX_KEYS: [&str; 2] = ["WINDOWS_CERTIFICATE", "WINDOWS_CERTIFICATE_PASSWORD"];
 const WINDOWS_THUMBPRINT_KEYS: [&str; 1] = ["WINDOWS_CERT_THUMBPRINT"];
@@ -116,23 +117,7 @@ pub fn parse_explicit_boolean_flag(
 
 /// Validates a base64-wrapped minisign Ed25519 public key configured for Tauri v2 updater.
 pub fn validate_tauri_pubkey(raw_pubkey: &str) -> Result<(), String> {
-    if raw_pubkey.trim().is_empty() {
-        return Err("tauri.conf.json plugins.updater.pubkey is missing or empty".to_string());
-    }
-    let normalized: String = raw_pubkey
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect();
-    let decoded_bytes = BASE64_STANDARD
-        .decode(&normalized)
-        .map_err(|_| "tauri.conf.json plugins.updater.pubkey is not valid base64".to_string())?;
-    let decoded = String::from_utf8(decoded_bytes).map_err(|_| {
-        "tauri.conf.json plugins.updater.pubkey must decode to a minisign public key block"
-            .to_string()
-    })?;
-    PublicKey::decode(decoded.trim())
-        .map(|_| ())
-        .map_err(|err| format!("tauri.conf.json plugins.updater.pubkey is invalid: {err}"))
+    parse_tauri_base64_pubkey(raw_pubkey).map(|_| ())
 }
 
 /// Extracts `[package].version` from a `Cargo.toml` string.

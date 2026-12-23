@@ -13,6 +13,6 @@
   },
   "devDependencies": {
     "@pamu/tsconfig": "workspace:*",
-    "@types/node": "24"
+    "@types/node": "^26"
   }
 }

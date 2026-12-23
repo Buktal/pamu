@@ -6,10 +6,12 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs,
     path::Path,
+    sync::OnceLock,
 };
 
 use jiff::Timestamp;
 use minisign_verify::PublicKey;
+use regex::Regex;
 use serde::Serialize;
 use url::Url;
 
@@ -82,28 +84,12 @@ fn platform_suffix(platform: &str) -> Option<&'static str> {
 
 /// Validates an ISO-8601 UTC timestamp string (`YYYY-MM-DDTHH:MM:SS(.sss)?Z`).
 pub fn is_valid_iso8601_utc(pub_date: &str) -> bool {
-    let Some(body) = pub_date.strip_suffix('Z') else {
-        return false;
-    };
-    let (main_part, frac_ok) = match body.split_once('.') {
-        Some((main, frac)) => (
-            main,
-            (1..=3).contains(&frac.len()) && frac.bytes().all(|b| b.is_ascii_digit()),
-        ),
-        None => (body, true),
-    };
-    let b = main_part.as_bytes();
-    let shape_ok = frac_ok
-        && b.len() == 19
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[10] == b'T'
-        && b[13] == b':'
-        && b[16] == b':'
-        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
-            .into_iter()
-            .all(|idx| b[idx].is_ascii_digit());
-    shape_ok && pub_date.parse::<Timestamp>().is_ok()
+    static ISO8601_UTC_RE: OnceLock<Regex> = OnceLock::new();
+    let re = ISO8601_UTC_RE.get_or_init(|| {
+        Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$")
+            .expect("compile ISO-8601 UTC regex")
+    });
+    re.is_match(pub_date) && pub_date.parse::<Timestamp>().is_ok()
 }
 
 /// Validates and normalizes an HTTPS download base URL with no credentials, query, or fragment.
@@ -330,23 +316,13 @@ fn write_file_creating_parents(path: &Path, content: &str) -> Result<(), String>
     fs::write(path, content).map_err(|err| format!("Failed to write {}: {err}", path.display()))
 }
 
-/// Builds and writes `latest.json` plus an optional combined `SHA256SUMS` file.
+/// Builds and writes `latest.json` atomically after cryptographic verification.
 pub fn write_update_manifest(
     opts: &BuildManifestOptions<'_>,
     output_path: &Path,
-    checksums_output_path: Option<&Path>,
 ) -> Result<UpdateManifestResult, String> {
     let result = build_update_manifest(opts)?;
     write_file_creating_parents(output_path, &result.json)?;
-    if let Some(sums_path) = checksums_output_path {
-        let lines = result
-            .checksums
-            .iter()
-            .map(|item| format!("{}  {}", item.sha256, item.artifact))
-            .collect::<Vec<_>>()
-            .join("\n");
-        write_file_creating_parents(sums_path, &format!("{lines}\n"))?;
-    }
     Ok(result)
 }
 
@@ -377,7 +353,6 @@ pub fn run_build_update_manifest(flags: &BuildUpdateManifestCliArgs) -> Result<(
             public_key: &public_key,
         },
         &flags.output,
-        flags.checksums_output.as_deref(),
     )?;
     println!(
         "Generated {} for v{} covering {}.",

@@ -1,9 +1,9 @@
 {
   "extends": "@pamu/tsconfig/base.json",
   "compilerOptions": {
+    "types": ["node"],
     "declarationDir": "${configDir}/.cache/tsc-node/dts",
-    "tsBuildInfoFile": "${configDir}/.cache/tsc-node/tsconfig.tsbuildinfo",
-    "allowSyntheticDefaultImports": true
+    "tsBuildInfoFile": "${configDir}/.cache/tsc-node/tsconfig.tsbuildinfo"
   },
   "include": ["vite.config.ts"]
 }

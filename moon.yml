@@ -35,7 +35,7 @@ fileGroups:
     - "apps/desktop/vite.config.ts"
     - "packages/claude-bridge/package.json"
     - "packages/claude-bridge/tsconfig*.json"
-    - "scripts/tsconfig.json"
+    - "scripts/tsconfig*.json"
   contracts:
     - "packages/contracts/*.ts"
   docs:
@@ -547,6 +547,8 @@ tasks:
   contracts-build:
     description: "Regenerate TypeScript bindings in `packages/contracts` from Rust single source via tauri-specta v2."
     command: "cargo test --locked -p pamu --lib export_contracts"
+    env:
+      PAMU_UPDATE_CONTRACTS: "1"
     deps:
       - "tauri-resource-stubs"
     inputs:
@@ -567,12 +569,12 @@ tasks:
       inferInputs: false
 
   contracts-check:
-    description: "Export Rust bindings and assert generated TypeScript contracts have zero Git drift."
+    description: "Verify committed TypeScript contracts match Rust single-source exports read-only."
     tags:
       - "ci-rust-test"
-    command: "node -e \"import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts/*.ts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\\n' + dirty); process.exit(1); }\""
+    command: "cargo test --locked -p pamu --lib export_contracts"
     deps:
-      - "contracts-build"
+      - "tauri-resource-stubs"
     inputs:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -586,7 +588,6 @@ tasks:
       - "@group(contracts)"
     options:
       mutex: "cargo"
-      cache: false
       runFromWorkspaceRoot: true
       inferInputs: false
 

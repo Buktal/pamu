@@ -1,13 +1,11 @@
 //! Catalog acceptance: verifies the converged 6-driver catalog (5 built-ins + 1 generic `acp`),
-//! confirms cross-end capability and accent-color parity against `@pamu/contracts`, enforces
-//! capability invariants, confirms legacy static ACP vendors are absent, and replays a full
-//! protocol round trip through the generic `acp` driver.
+//! confirms baseline capabilities, accent-color uniqueness, and capability invariants, confirms
+//! legacy static ACP vendors are absent, and replays a full protocol round trip through `acp`.
 
 #![allow(clippy::too_many_lines)]
 
 use std::{
-    collections::{BTreeMap, HashSet},
-    fs,
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,58 +13,9 @@ use std::{
 use pamu_adapter_acp::AcpAdapter;
 use pamu_adapters::{ALL_DRIVERS, BUILTIN_DRIVERS, builtin_adapters};
 use pamu_provider_api::{
-    ALL_PROVIDER_KINDS, ProviderAccentColor, ProviderAdapter, ProviderCapabilities, ProviderKind,
-    default_builtin_instances,
+    ALL_PROVIDER_KINDS, ProviderAdapter, ProviderKind, default_builtin_instances,
 };
 use pamu_runtime_testing::protocol_round_trip;
-
-/// Extracts a generated TypeScript object literal constant from `packages/contracts/constants.ts`
-/// and normalizes unquoted JS object keys into valid JSON for cross-end equality checks.
-fn parse_ts_object_constant(source: &str, const_name: &str) -> serde_json::Value {
-    let marker = format!("export const {const_name}:");
-    let start = source
-        .find(&marker)
-        .unwrap_or_else(|| panic!("missing {const_name} in packages/contracts/constants.ts"));
-    let eq_pos = source[start..].find('=').expect("constant assignment `=`") + start;
-    let brace_start = source[eq_pos..]
-        .find('{')
-        .expect("object literal opening `{`")
-        + eq_pos;
-    let mut depth = 0usize;
-    let mut brace_end = None;
-    for (offset, ch) in source[brace_start..].char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    brace_end = Some(brace_start + offset);
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let raw_obj = &source[brace_start..=brace_end.expect("matching closing `}`")];
-    // Convert JS object literal keys (`fooBar:`) and trailing commas into strict JSON.
-    let mut json_lines = Vec::new();
-    for line in raw_obj.lines() {
-        let trimmed = line.trim();
-        if let Some((key, rest)) = trimmed.split_once(':')
-            && !key.starts_with('"')
-            && key
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        {
-            json_lines.push(format!("\"{key}\":{rest}"));
-        } else {
-            json_lines.push(trimmed.to_string());
-        }
-    }
-    let joined = json_lines.join("\n").replace(",\n}", "\n}");
-    serde_json::from_str(&joined)
-        .unwrap_or_else(|err| panic!("failed to parse {const_name} as JSON: {err}\n{joined}"))
-}
 
 /// Verifies `builtin_adapters` exposes exactly the 5 built-ins + 1 generic `acp` driver without conflicts.
 #[test]
@@ -111,9 +60,9 @@ fn catalog_converges_to_five_builtins_and_one_generic_acp_driver() {
     }
 }
 
-/// Verifies cross-end parity between compiled adapters, `pamu-provider-api` baselines, built-in
-/// default instances, unique driver accent colors, capability structural invariants, and generated
-/// `@pamu/contracts` (`packages/contracts/constants.ts`).
+/// Verifies compiled adapters, `pamu-provider-api` baselines, built-in default instances,
+/// unique driver accent colors, and capability structural invariants. TypeScript parity with
+/// `packages/contracts/constants.ts` is enforced byte-for-byte by `pamu::ipc::tests::export_contracts`.
 #[test]
 fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
     let adapters = builtin_adapters(PathBuf::from("claude-bridge.mjs"));
@@ -189,38 +138,6 @@ fn cross_end_capabilities_accents_and_builtin_instance_invariants_hold() {
         assert_eq!(inst.provider_kind, driver);
         assert_eq!(inst.config.provider_kind(), driver);
         assert_eq!(inst.accent_color, Some(driver.default_accent_color()));
-    }
-
-    // Cross-end check against generated `packages/contracts/constants.ts`.
-    let repo_root = Path::new(env!("PAMU_WORKSPACE_ROOT"));
-    let constants_ts =
-        fs::read_to_string(repo_root.join("packages/contracts/constants.ts")).unwrap();
-    let ts_accents: BTreeMap<ProviderKind, ProviderAccentColor> = serde_json::from_value(
-        parse_ts_object_constant(&constants_ts, "DEFAULT_PROVIDER_ACCENT_COLOR"),
-    )
-    .unwrap();
-    let ts_caps: BTreeMap<ProviderKind, ProviderCapabilities> = serde_json::from_value(
-        parse_ts_object_constant(&constants_ts, "DEFAULT_PROVIDER_CAPABILITIES"),
-    )
-    .unwrap();
-
-    assert_eq!(ts_accents.len(), ALL_PROVIDER_KINDS.len());
-    assert_eq!(ts_caps.len(), ALL_PROVIDER_KINDS.len());
-    for adapter in &adapters {
-        let desc = adapter.description();
-        let driver = ProviderKind::parse(desc.id).unwrap();
-        assert_eq!(
-            ts_accents.get(&driver).copied(),
-            Some(driver.default_accent_color()),
-            "TS DEFAULT_PROVIDER_ACCENT_COLOR drifted for {}",
-            desc.id
-        );
-        assert_eq!(
-            ts_caps.get(&driver).copied(),
-            Some(desc.capabilities),
-            "TS DEFAULT_PROVIDER_CAPABILITIES drifted for {}",
-            desc.id
-        );
     }
 }
 

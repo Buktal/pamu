@@ -16,8 +16,8 @@ import React, {
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { resetUpdaterStoreForTesting } from "#test/features/settings/updater/resetUpdaterStore";
 import {
+  resetUpdaterStoreForTesting,
   startShellLifecycleForTests,
   stopShellLifecycleForTests,
 } from "#test/support/resetAppState";

@@ -227,6 +227,20 @@ pub fn collect_desktop_package(
         )?);
     }
 
+    if opts.destination.file_name().is_none() {
+        return Err(format!(
+            "Refusing to clear unsafe destination path {}",
+            opts.destination.display()
+        ));
+    }
+    if opts.destination.exists() {
+        fs::remove_dir_all(opts.destination).map_err(|err| {
+            format!(
+                "Failed to clear stale destination {}: {err}",
+                opts.destination.display()
+            )
+        })?;
+    }
     fs::create_dir_all(opts.destination).map_err(|err| {
         format!(
             "Failed to create destination {}: {err}",
