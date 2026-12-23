@@ -254,7 +254,10 @@ fn remove_single_file_clearing_readonly(path: &Path) -> io::Result<()> {
 }
 
 /// Clears the read-only flag on `path` if set so Git objects/files on Windows can be removed cleanly.
-#[allow(clippy::permissions_set_readonly_false)]
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "clearing read-only attributes is required before deleting Windows worktree or checkpoint files"
+)]
 fn clear_readonly_if_needed(path: &Path, meta: &fs::Metadata) {
     let mut perms = meta.permissions();
     if perms.readonly() {

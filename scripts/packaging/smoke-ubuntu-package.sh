@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Installs the Ubuntu .deb package in a fresh container, validates the staged .AppImage binary header,
-# and opens the installed desktop entry to verify startup and single-instance activation.
+# and opens the installed desktop entry to verify startup and single-instance activation via `xtask`.
 # Uses preinstalled runtime dependencies from `ghcr.io/buktal/pamu-smoke` when present and falls back
 # to `apt-get` only when run inside a stock Ubuntu container.
-# The "stage" tokens matched in the startup log mirror core/runtime/src/diagnostics.rs.
 set -euo pipefail
 shopt -s nullglob
 
@@ -87,6 +86,7 @@ EOF
   runuser -u "$account" -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c "${runner}"$'\n'"${body}" -- "$@"
 }
 
+test -x /fixtures/xtask
 useradd --create-home --shell /bin/bash pamu-smoke
 entry=$(basename "$desktop" .desktop)
 # shellcheck disable=SC2016
@@ -94,29 +94,22 @@ run_as_smoke_user pamu-smoke '
   gtk-launch "$1"
   database="$HOME/.local/share/$2/agent.sqlite3"
   startup_log="$HOME/.local/share/$2/logs/pamu.log"
-  for attempt in {1..40}; do
-    if test -s "$database" && xdotool search --onlyvisible --name "^Pamu$" >/dev/null &&
-       grep -Fq "\"stage\":\"ready\"" "$startup_log" 2>/dev/null; then
+  /fixtures/xtask verify-smoke-log --expect ready --log "$startup_log" --database "$database" --timeout-ms 20000
+  for attempt in {1..20}; do
+    if xdotool search --onlyvisible --name "^Pamu$" >/dev/null; then
       echo "Pamu opened its local database and confirmed UI readiness from the desktop entry."
       break
     fi
-    if [[ "$attempt" == 40 ]]; then
-      echo "Pamu did not open the database and confirm UI readiness within 20 seconds." >&2
+    if [[ "$attempt" == 20 ]]; then
+      echo "Pamu window did not become visible within 5 seconds of readiness." >&2
       exit 1
     fi
-    sleep 0.5
+    sleep 0.25
   done
 
   gtk-launch "$1"
-  for attempt in {1..20}; do
-    if grep -Fq "\"stage\":\"activation\"" "$startup_log"; then
-      echo "A second desktop launch activated the running Pamu window."
-      exit 0
-    fi
-    sleep 0.5
-  done
-  echo "The second launch did not activate the running Pamu window." >&2
-  exit 1
+  /fixtures/xtask verify-smoke-log --expect activation --log "$startup_log" --timeout-ms 10000
+  echo "A second desktop launch activated the running Pamu window."
 ' "$entry" "$app_identifier"
 
 for fixture in current higher-version corrupt; do
@@ -127,35 +120,19 @@ for fixture in current higher-version corrupt; do
   useradd --create-home --shell /bin/bash "$account"
   install -d -o "$account" -g "$account" -m 0700 "$data_dir"
   install -o "$account" -g "$account" -m 0600 "/fixtures/$fixture.sqlite3" "$database"
-  before=$(sha256sum "$database")
+  before_sha="$(sha256sum "$database" | awk '{print $1}')"
+  expected=ready
+  if [[ "$fixture" != current ]]; then expected=storage-failure; fi
   # shellcheck disable=SC2016
   run_as_smoke_user "$account" '
     gtk-launch "$1"
-    data_dir="$HOME/.local/share/$2"
-    startup_log="$data_dir/logs/pamu.log"
-    for attempt in {1..40}; do
-      if grep -F "\"stage\":\"storage\"" "$startup_log" 2>/dev/null |
-         grep -F "\"level\":\"ERROR\"" | grep -Eq "\"error_id\":\"[0-9a-f-]{36}\""; then
-        if [[ "$3" == current ]] || grep -Fq "\"stage\":\"ready\"" "$startup_log"; then
-          echo "Pamu reached an unexpected storage failure or UI readiness." >&2
-          exit 1
-        fi
-        echo "Pamu recorded a numbered storage failure for $3 on Ubuntu."
-        exit 0
-      fi
-      if [[ "$3" == current ]] && grep -Fq "\"stage\":\"ready\"" "$startup_log" 2>/dev/null; then
-        echo "Pamu opened the complete current database baseline on Ubuntu."
-        exit 0
-      fi
-      sleep 0.5
-    done
-    echo "Pamu did not reach the expected $3 startup result within 20 seconds." >&2
-    exit 1
-  ' "$entry" "$app_identifier" "$fixture"
+    startup_log="$HOME/.local/share/$2/logs/pamu.log"
+    /fixtures/xtask verify-smoke-log --expect "$3" --log "$startup_log" --timeout-ms 20000
+  ' "$entry" "$app_identifier" "$expected"
   if [[ "$fixture" != current ]]; then
-    test "$(sha256sum "$database")" = "$before"
-    test ! -e "$database-wal"
-    test ! -e "$database-shm"
+    /fixtures/xtask verify-smoke-log --expect db-unchanged --database "$database" --expected-sha256 "$before_sha"
     echo "Pamu preserved the $fixture original database on Ubuntu."
+  else
+    echo "Pamu opened the complete current database baseline on Ubuntu."
   fi
 done

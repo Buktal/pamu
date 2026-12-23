@@ -1,7 +1,5 @@
 //! Unit tests for turn failure redaction and ANSI terminal output normalization.
 
-#![allow(clippy::too_many_lines)]
-
 mod failure {
     use pamu_provider_api::FailureCategory;
     use uuid::Uuid;

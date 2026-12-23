@@ -137,24 +137,23 @@ function checkCargoManifest(
   text: string,
   violations: string[],
 ): void {
-  const manifest: unknown = parseToml(text);
-  const rec = isRecord(manifest) ? manifest : {};
-  if (!isRecord(rec.lints) || rec.lints.workspace !== true)
+  const rec = asObj(parseToml(text));
+  const lints = asObj(rec.lints);
+  const c = asObj(lints.clippy);
+  const okPlatform =
+    relPath === "core/platform/Cargo.toml" &&
+    asObj(lints.rust).unsafe_code === "deny" &&
+    c.too_many_lines === "deny" &&
+    c.allow_attributes === "deny" &&
+    c.allow_attributes_without_reason === "deny";
+  if (!okPlatform && lints.workspace !== true)
     violations.push(`${relPath}:1 [cargo-lints] missing workspace lints`);
   const libRs = path.join(rootDir, path.posix.dirname(relPath), "src/lib.rs");
-  if (fs.existsSync(libRs) && (!isRecord(rec.lib) || rec.lib.doctest !== false))
+  if (fs.existsSync(libRs) && asObj(rec.lib).doctest !== false)
     violations.push(`${relPath}:1 [cargo-doctest] missing doctest = false`);
-  const targets = isRecord(rec.target) ? Object.values(rec.target) : [];
-  for (const tbl of [rec, ...targets]) {
-    if (!isRecord(tbl)) continue;
-    for (const k of [
-      "dependencies",
-      "dev-dependencies",
-      "build-dependencies",
-    ]) {
-      const deps = tbl[k];
-      if (!isRecord(deps)) continue;
-      for (const [dep, spec] of Object.entries(deps)) {
+  for (const tbl of [rec, ...Object.values(asObj(rec.target))]) {
+    for (const [k] of DEP_KINDS) {
+      for (const [dep, spec] of Object.entries(asObj(asObj(tbl)[k]))) {
         const p =
           isRecord(spec) && typeof spec.path === "string" ? spec.path : "";
         if (p === ".." || /^\.\.[/\\]/.test(p))

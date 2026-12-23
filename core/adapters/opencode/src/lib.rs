@@ -2,8 +2,6 @@
 //! instance threads or connects to a remote 2.x server with Basic Auth, explicitly rejecting
 //! legacy OpenCode 1.x binaries and servers with upgrade guidance.
 
-#![forbid(unsafe_code)]
-
 mod catalog;
 mod events;
 mod fork;

@@ -668,7 +668,10 @@ pub struct ThreadEvent {
 /// Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI.
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "runtime stream event enum carries full turn payloads directly on the hot path"
+)]
 pub enum StreamMessage {
     Snapshot { snapshot: ThreadSnapshot },
     Event(ThreadEvent),

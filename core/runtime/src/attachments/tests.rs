@@ -1,7 +1,5 @@
 //! Unit tests for `AttachmentManager` resource upper bounds and scope cleanup.
 
-#![allow(clippy::too_many_lines)]
-
 use pamu_provider_api::TurnAttachmentSource;
 use uuid::Uuid;
 

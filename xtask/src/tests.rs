@@ -1,7 +1,10 @@
 //! Unit tests for `xtask` cryptographic minisign verification, `clap` CLI validation,
 //! release preflight/packaging/manifest/changelog helpers, and runtime-backed smoke fixtures.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{collections::HashMap, fs, path::PathBuf};
 
@@ -775,7 +778,10 @@ fn build_update_manifest_verifies_in_process_and_fails_closed() {
     );
 }
 
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 fn run_git_test(repo_dir: &std::path::Path, args: &[&str]) {
     let output = std::process::Command::new("git")
         .args(args)
@@ -850,7 +856,10 @@ fn generate_release_notes_computes_ranges_and_strips_pgp_signatures() {
     assert!(draft_md.contains("https://github.com/Buktal/pamu/compare/v0.1.0...v0.2.1"));
 }
 
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 fn run_git_cliff_test(
     repo_dir: &std::path::Path,
     config_path: &std::path::Path,
@@ -1142,4 +1151,108 @@ fn run_cli_dispatches_all_release_subcommands_end_to_end() {
     let parsed_inline: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&out_manifest_inline).unwrap()).unwrap();
     assert_eq!(parsed_inline["notes"].as_str(), Some("CLI inline release"));
+}
+
+#[cfg(feature = "seed-smoke-db")]
+#[test]
+fn verify_smoke_log_enforces_ready_activation_storage_failure_and_db_immutability() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("pamu.log");
+    let db = dir.path().join("agent.sqlite3");
+    fs::write(&db, b"sqlite-fixture-bytes").unwrap();
+    let sha = crate::smoke_log::file_sha256_hex(&db).unwrap();
+
+    fs::write(&log, "{\"stage\":\"ready\",\"level\":\"INFO\"}\n").unwrap();
+    run_cli([
+        "xtask",
+        "verify-smoke-log",
+        "--expect",
+        "ready",
+        "--log",
+        &log.to_string_lossy(),
+        "--database",
+        &db.to_string_lossy(),
+        "--timeout-ms",
+        "100",
+    ])
+    .unwrap();
+
+    fs::write(&log, "{\"stage\":\"activation\",\"level\":\"INFO\"}\n").unwrap();
+    run_cli([
+        "xtask",
+        "verify-smoke-log",
+        "--expect",
+        "activation",
+        "--log",
+        &log.to_string_lossy(),
+        "--timeout-ms",
+        "100",
+    ])
+    .unwrap();
+
+    let err_id = uuid::Uuid::new_v4();
+    fs::write(
+        &log,
+        format!("{{\"stage\":\"storage\",\"level\":\"ERROR\",\"error_id\":\"{err_id}\"}}\n"),
+    )
+    .unwrap();
+    run_cli([
+        "xtask",
+        "verify-smoke-log",
+        "--expect",
+        "storage-failure",
+        "--log",
+        &log.to_string_lossy(),
+        "--database",
+        &db.to_string_lossy(),
+        "--expected-sha256",
+        &sha,
+        "--timeout-ms",
+        "100",
+    ])
+    .unwrap();
+
+    // Readiness must fail immediately when a numbered storage error is present.
+    assert!(
+        run_cli([
+            "xtask",
+            "verify-smoke-log",
+            "--expect",
+            "ready",
+            "--log",
+            &log.to_string_lossy(),
+            "--timeout-ms",
+            "100",
+        ])
+        .is_err()
+    );
+
+    // Sidecar creation must fail db-unchanged verification.
+    let wal = dir.path().join("agent.sqlite3-wal");
+    fs::write(&wal, b"dirty").unwrap();
+    assert!(
+        run_cli([
+            "xtask",
+            "verify-smoke-log",
+            "--expect",
+            "db-unchanged",
+            "--database",
+            &db.to_string_lossy(),
+            "--expected-sha256",
+            &sha,
+        ])
+        .is_err()
+    );
+    fs::remove_file(&wal).unwrap();
+    run_cli([
+        "xtask",
+        "verify-smoke-log",
+        "--expect",
+        "db-unchanged",
+        "--database",
+        &db.to_string_lossy(),
+        "--expected-sha256",
+        &sha,
+    ])
+    .unwrap();
 }

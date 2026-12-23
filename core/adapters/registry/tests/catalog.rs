@@ -2,8 +2,6 @@
 //! confirms baseline capabilities, accent-color uniqueness, and capability invariants, confirms
 //! legacy static ACP vendors are absent, and replays a full protocol round trip through `acp`.
 
-#![allow(clippy::too_many_lines)]
-
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},

@@ -1,7 +1,7 @@
 ﻿<#
   Installs a Windows package under a disposable user profile and exercises
-  default installation, a custom path, the shell shortcut, and a reinstall.
-  The "stage" token matched in the startup log mirrors core/runtime/src/diagnostics.rs.
+  default installation, a custom path, the shell shortcut, and a reinstall,
+  delegating startup log and SQLite immutability verification to `xtask`.
 #>
 param(
     [Parameter(Mandatory)]
@@ -98,59 +98,64 @@ function Assert-InstalledPackage([string]$Location) {
     }
 }
 
+$xtaskExecutable = $XtaskBin
+
+# Invokes the prebuilt or workspace `xtask` CLI and throws on non-zero exit.
+function Invoke-Xtask([string[]]$Arguments) {
+    if ($xtaskExecutable) {
+        & $xtaskExecutable @Arguments
+    } else {
+        & cargo run --locked --quiet --package xtask -- @Arguments
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "xtask $($Arguments -join ' ') failed (exit $LASTEXITCODE)."
+    }
+}
+
 # Verifies a fresh launch reaches readiness or records a numbered storage failure without rewriting the fixture.
 function Assert-StartMenuLaunch([string]$Location, [switch]$ExpectStorageFailure) {
     $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$($config.productName).lnk"
     $application = Join-Path $Location 'pamu.exe'
     $savedPath = $env:Path
     $runningApp = $null
-    if ($ExpectStorageFailure) {
-        $originalHash = (Get-FileHash -LiteralPath $database).Hash
-    }
+    $originalHash = if ($ExpectStorageFailure) { (Get-FileHash -LiteralPath $database -Algorithm SHA256).Hash } else { '' }
     try {
         if (Test-Path -LiteralPath $startupLog) {
             Remove-Item -LiteralPath $startupLog -Force
         }
         $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
         Start-Process -FilePath $shortcut
-        for ($attempt = 0; $attempt -lt 40; $attempt++) {
-            $runningApp = Get-Process -Name 'pamu' -ErrorAction SilentlyContinue |
-                Where-Object { $_.Path -eq $application } | Select-Object -First 1
-            if (Test-Path -LiteralPath $startupLog -PathType Leaf) {
-                $ready = Select-String -LiteralPath $startupLog -SimpleMatch '"stage":"ready"' -Quiet
-                $failure = @(Select-String -LiteralPath $startupLog -SimpleMatch '"stage":"storage"' |
-                    Where-Object { $_.Line -match '"level":"ERROR"' -and
-                        $_.Line -match '"error_id":"[0-9a-f-]{36}"' }).Count -gt 0
-                if ($ExpectStorageFailure -and $failure) {
-                    if ($ready -or (Get-FileHash -LiteralPath $database).Hash -ne $originalHash) {
-                        throw 'Rejected startup reached UI readiness or modified the original database.'
-                    }
-                    Write-Output 'Pamu recorded a numbered storage failure and preserved the original database.'
-                    return
-                }
-                if (-not $ExpectStorageFailure -and $failure) {
-                    throw 'Pamu recorded a storage failure for a supported database.'
-                }
-                if (-not $ExpectStorageFailure -and $ready -and $runningApp -and
-                    $runningApp.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $database -PathType Leaf)) {
+        $env:Path = $savedPath
+        if ($ExpectStorageFailure) {
+            Invoke-Xtask @('verify-smoke-log', '--expect', 'storage-failure', '--log', $startupLog, '--database', $database, '--expected-sha256', $originalHash, '--timeout-ms', '20000')
+            Write-Output 'Pamu recorded a numbered storage failure and preserved the original database.'
+        } else {
+            Invoke-Xtask @('verify-smoke-log', '--expect', 'ready', '--log', $startupLog, '--database', $database, '--timeout-ms', '20000')
+            for ($attempt = 0; $attempt -lt 20; $attempt++) {
+                $runningApp = Get-Process -Name 'pamu' -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Path -eq $application } | Select-Object -First 1
+                if ($runningApp -and $runningApp.MainWindowHandle -ne 0) {
                     Write-Output 'Pamu opened its user database and confirmed UI readiness from the Start menu launch.'
                     return
                 }
+                Start-Sleep -Milliseconds 250
             }
-            Start-Sleep -Milliseconds 500
+            throw 'Pamu window handle was not created after logging readiness.'
         }
-        throw 'Pamu did not reach the expected startup result within 20 seconds.'
     } finally {
         $env:Path = $savedPath
+        if (-not $runningApp) {
+            $runningApp = Get-Process -Name 'pamu' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -eq $application } | Select-Object -First 1
+        }
         if ($runningApp -and -not $runningApp.HasExited) {
             $runningApp.Kill()
             if (-not $runningApp.WaitForExit(12000)) {
                 throw 'Pamu did not exit before the next fixture could be installed.'
             }
         }
-        if ($ExpectStorageFailure -and ((Get-FileHash -LiteralPath $database).Hash -ne $originalHash -or
-            (Test-Path -LiteralPath "$database-wal") -or (Test-Path -LiteralPath "$database-shm"))) {
-            throw 'Rejected startup changed the database or created SQLite sidecars.'
+        if ($ExpectStorageFailure) {
+            Invoke-Xtask @('verify-smoke-log', '--expect', 'db-unchanged', '--database', $database, '--expected-sha256', $originalHash)
         }
     }
 }
@@ -182,14 +187,7 @@ try {
 
     # Exercise the supported baseline and both original-file protection paths.
     foreach ($fixture in @('current', 'higher-version', 'corrupt')) {
-        if ($XtaskBin) {
-            & $XtaskBin seed-smoke-db $database $fixture
-        } else {
-            & cargo run --locked --quiet --package xtask -- seed-smoke-db $database $fixture
-        }
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to seed $fixture smoke database (exit $LASTEXITCODE)."
-        }
+        Invoke-Xtask @('seed-smoke-db', $database, $fixture)
         Assert-StartMenuLaunch $customLocation -ExpectStorageFailure:($fixture -ne 'current')
     }
 

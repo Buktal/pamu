@@ -1,6 +1,9 @@
 //! Unit tests for desktop host persistent storage (`settings` and `secrets`).
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{path::Path, sync::Arc};
 

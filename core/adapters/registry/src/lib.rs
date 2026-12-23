@@ -1,8 +1,6 @@
 //! Built-in adapter assembly crate: catalog centralizes the 5 first-class built-in drivers
 //! plus the single generic ACP driver, and the host exchanges a resource path for the adapter set.
 
-#![forbid(unsafe_code)]
-
 pub mod catalog;
 
 #[cfg(test)]

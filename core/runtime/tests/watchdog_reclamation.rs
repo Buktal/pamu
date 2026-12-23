@@ -3,8 +3,6 @@
 //! terminates live PTY shells or subprocesses spawned concurrently by sibling integration modules
 //! when running under `cargo test --workspace`.
 
-#![allow(clippy::too_many_lines)]
-
 use std::{fs, path::Path, time::Duration};
 
 use pamu_agent_runtime::{
@@ -41,7 +39,10 @@ fn shell_input(workspace_id: Uuid) -> CreateTerminalInput {
 }
 
 /// Reports whether an OS process with `pid` is still alive.
-#[allow(clippy::disallowed_methods)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 fn is_pid_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {

@@ -2,8 +2,6 @@
 //! SDK bridge (`packages/claude-bridge/`) on demand, and exchanges commands and events over stdio
 //! NDJSON; the bridge workspace package keeps its own build entry and ships with the desktop app.
 
-#![forbid(unsafe_code)]
-
 mod bridge_events;
 mod env;
 mod fork;

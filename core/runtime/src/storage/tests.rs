@@ -2,7 +2,10 @@
 //! `STRICT` / `WITHOUT ROWID`, composer draft bounds/LRU, startup reconciliation, worktree lookups,
 //! checkpoints, pull requests, and FTS5 triggers.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 impl super::Store {
     /// Reads the current SQLite `PRAGMA auto_vacuum` mode value for storage tests.

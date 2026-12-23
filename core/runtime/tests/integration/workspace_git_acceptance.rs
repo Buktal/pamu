@@ -13,7 +13,6 @@
 //! 6. Active Agent `Write Lease` rejecting all 5 Git write operations while permitting read-only file
 //!    preview, directory listing, search, git status, git diff, and branch listing.
 //! 7. Missing `git` binary graceful degradation (`git_unavailable`) with file browsing intact.
-#![allow(clippy::disallowed_methods)]
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git_raw as run_git};
 

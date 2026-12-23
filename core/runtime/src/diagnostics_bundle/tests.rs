@@ -2,7 +2,10 @@
 //! strict whitelist enforcement, three-layer redaction, explicit LLM token-count allowlist,
 //! exact 10 MiB limit retention, chronological trimming of older logs, and atomic file replacement.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{
     collections::BTreeMap,

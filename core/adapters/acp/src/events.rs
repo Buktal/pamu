@@ -236,7 +236,10 @@ pub(super) fn classify_acp_provider_failure(
 }
 
 /// Registers a newly observed ACP tool call on the turn and emits `ToolCallStarted` once.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn register_started_tool(
     turn: &mut Turn,
     call_id: &str,

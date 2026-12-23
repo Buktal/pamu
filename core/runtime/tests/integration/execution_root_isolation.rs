@@ -1,7 +1,6 @@
 //! Black-box integration tests for unified `ExecutionRoot` addressing, ownership validation,
 //! cross-subsystem worktree isolation (workspace files, local Git, integrated terminal), and
 //! concurrent multi-worktree Write Lease scheduling vs FIFO serialization within one execution root.
-#![allow(clippy::disallowed_methods)]
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 

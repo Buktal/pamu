@@ -180,7 +180,10 @@ async fn spawn_pricing_server(
     (format!("http://{addr}/prices.json"), hits)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn make_usage_record(
     thread_id: Option<Uuid>,
     workspace_id: Option<Uuid>,

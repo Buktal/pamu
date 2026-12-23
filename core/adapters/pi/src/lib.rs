@@ -2,8 +2,6 @@
 //! materializing the embedded 4-tier approval extension atomically before launch, discovering
 //! models and slash commands on demand, and driving native session file resume.
 
-#![forbid(unsafe_code)]
-
 mod catalog;
 mod events;
 mod extension;

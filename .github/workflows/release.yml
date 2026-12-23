@@ -170,8 +170,10 @@ jobs:
   build-macos:
     name: Build macos (arm64 + x64)
     needs: [preflight, build-frontend-assets]
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

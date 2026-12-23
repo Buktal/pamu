@@ -29,7 +29,10 @@
 //!    or eviction of `closed`/`merged` links.
 //! 9. Two parallel managed worktrees pushing distinct branches concurrently without blocking each
 //!    other.
-#![allow(clippy::disallowed_methods)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 

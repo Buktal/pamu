@@ -27,35 +27,20 @@ impl IncrementalUtf8Decoder {
         let mut out = String::with_capacity(self.pending.len());
         let mut offset = 0usize;
 
-        while offset < self.pending.len() {
-            match std::str::from_utf8(&self.pending[offset..]) {
-                Ok(valid) => {
-                    out.push_str(valid);
-                    offset = self.pending.len();
+        let mut chunks = self.pending.utf8_chunks().peekable();
+        while let Some(part) = chunks.next() {
+            out.push_str(part.valid());
+            offset += part.valid().len();
+            let invalid = part.invalid();
+            if !invalid.is_empty() {
+                if chunks.peek().is_none()
+                    && std::str::from_utf8(invalid).is_err_and(|error| error.error_len().is_none())
+                {
+                    // Incomplete UTF-8 multi-byte sequence at the tail; keep for next chunk.
                     break;
                 }
-                Err(error) => {
-                    let valid_len = error.valid_up_to();
-                    if valid_len > 0 {
-                        // SAFETY: `from_utf8` proved `offset..offset + valid_len` is valid UTF-8.
-                        #[allow(unsafe_code)]
-                        let valid = unsafe {
-                            std::str::from_utf8_unchecked(&self.pending[offset..offset + valid_len])
-                        };
-                        out.push_str(valid);
-                        offset += valid_len;
-                    }
-                    match error.error_len() {
-                        Some(invalid_len) => {
-                            out.push('\u{FFFD}');
-                            offset += invalid_len;
-                        }
-                        None => {
-                            // Incomplete UTF-8 multi-byte sequence at the tail; keep for next chunk.
-                            break;
-                        }
-                    }
-                }
+                out.push('\u{FFFD}');
+                offset += invalid.len();
             }
         }
 

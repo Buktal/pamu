@@ -10,7 +10,10 @@
 //! 2. Context Compaction boundary matrix:
 //!    - 1 queued allowed / 2nd rejected (`CompactionAlreadyQueued`),
 //!    - exit barrier `active_compactions`, cancellation, and timeout/watchdog settlement.
-#![allow(clippy::disallowed_methods)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
 
 use crate::common;
 use crate::common::ProviderCapabilitiesTestExt;

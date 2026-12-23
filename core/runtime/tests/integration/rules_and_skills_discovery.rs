@@ -3,7 +3,6 @@
 //! workspace boundary symlink/NTFS junction guard; explicit unreadable diagnostics; provider
 //! attribution; workspace-over-user shadowing; Frontmatter fault isolation; 32/100KiB/128/250 bounds;
 //! and zero prompt concatenation guarantee when sending turns.
-#![allow(clippy::disallowed_methods)]
 
 use std::{
     fs,

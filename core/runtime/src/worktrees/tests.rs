@@ -1,7 +1,13 @@
 //! Unit tests for managed worktree porcelain parsing, ref-namespace collision fallback,
 //! synchronous removal gating, junction-safe `.git`-last deletion + restore, and bucket allocation.
-#![allow(clippy::disallowed_methods)]
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 use std::{
     fs, io,

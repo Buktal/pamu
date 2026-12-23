@@ -1,7 +1,5 @@
 //! Unit tests for crate-root runtime error code mappings and summary sanitization.
 
-#![allow(clippy::too_many_lines)]
-
 use std::io;
 
 use crate::{

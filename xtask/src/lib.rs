@@ -3,14 +3,14 @@
 //!
 //! Kept isolated from desktop app crates so development tooling never ships in release bundles.
 
-#![forbid(unsafe_code)]
-
 mod cli;
 pub mod collect_package;
 pub mod release_notes;
 pub mod release_signing;
 #[cfg(feature = "seed-smoke-db")]
 pub mod seed_smoke_db;
+#[cfg(feature = "seed-smoke-db")]
+pub mod smoke_log;
 pub mod update_manifest;
 pub mod verify_sig;
 

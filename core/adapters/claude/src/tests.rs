@@ -1,6 +1,9 @@
 //! Unit tests for the Claude adapter environment and probe helpers.
 
-#![allow(clippy::too_many_lines)]
+#![expect(
+    clippy::too_many_lines,
+    reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
+)]
 
 mod node_version {
     use crate::is_supported_node_version;

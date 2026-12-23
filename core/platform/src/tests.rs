@@ -1,8 +1,6 @@
 //! Unit tests for platform process supervision, outbound HTTP proxy validation, atomic filesystem
 //! retries, directory resolution, and symlink-safe future-path canonicalization.
 
-#![allow(clippy::too_many_lines)]
-
 mod process {
     use std::path::{Path, PathBuf};
 
@@ -854,5 +852,147 @@ mod paths {
             Path::new("/../../escape.sqlite3")
         };
         assert!(canonicalize_future_path(root_escape).is_err());
+    }
+}
+
+#[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "tests exercise real Win32 message-only window subclassing for session-end delivery"
+)]
+mod session_end_tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE, SendMessageW, WM_ENDSESSION,
+        WM_QUERYENDSESSION,
+    };
+
+    /// Defers cleanup until confirmation and releases callback ownership when the native window is destroyed.
+    #[test]
+    fn native_session_end_defers_cancelled_cleanup_and_releases_its_context() {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                1,
+                1,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls = calls.clone();
+        crate::host::attach_window_session_end(window as isize, move || {
+            handler_calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+        assert_eq!(unsafe { SendMessageW(window, WM_QUERYENDSESSION, 0, 0) }, 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        unsafe {
+            SendMessageW(window, WM_ENDSESSION, 0, 0);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        unsafe {
+            SendMessageW(window, WM_ENDSESSION, 1, 0);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_ne!(unsafe { DestroyWindow(window) }, 0);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    }
+
+    /// Keeps the callback alive when confirmed session termination destroys its native window.
+    #[test]
+    fn native_session_end_callback_survives_reentrant_window_destruction() {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                1,
+                1,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls = calls.clone();
+        let window_id = window as usize;
+        crate::host::attach_window_session_end(window as isize, move || {
+            assert_ne!(unsafe { DestroyWindow(window_id as _) }, 0);
+            handler_calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+        unsafe {
+            SendMessageW(window, WM_ENDSESSION, 1, 0);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    }
+}
+
+#[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "tests lower and restore the process RLIMIT_NOFILE via POSIX getrlimit/setrlimit"
+)]
+mod file_limit_tests {
+    use crate::host::{file_descriptor_target, raise_file_descriptor_limit};
+
+    /// Enforces the exact target, hard ceiling, and preservation of already higher soft limits.
+    #[test]
+    fn file_descriptor_policy_respects_the_hard_ceiling_and_existing_capacity() {
+        assert_eq!(file_descriptor_target(256, 65_536), 10_240);
+        assert_eq!(file_descriptor_target(10_240, 65_536), 10_240);
+        assert_eq!(file_descriptor_target(20_480, 65_536), 20_480);
+        assert_eq!(file_descriptor_target(128, 512), 512);
+    }
+
+    /// Raises a lowered soft limit through the real OS interface and restores the original process limit.
+    #[test]
+    fn startup_raises_the_soft_limit_without_changing_the_os_hard_limit() {
+        let mut original = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, original.as_mut_ptr()) },
+            0
+        );
+        let original = unsafe { original.assume_init() };
+        let lowered = libc::rlimit {
+            rlim_cur: original.rlim_cur.min(256),
+            rlim_max: original.rlim_max,
+        };
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lowered) }, 0);
+        let outcome = raise_file_descriptor_limit();
+        let mut observed = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, observed.as_mut_ptr()) };
+        assert_eq!(
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &original) },
+            0
+        );
+        outcome.unwrap();
+        assert_eq!(read, 0);
+        let observed = unsafe { observed.assume_init() };
+        assert_eq!(
+            observed.rlim_cur,
+            original.rlim_max.min(10_240).max(lowered.rlim_cur)
+        );
+        assert_eq!(observed.rlim_max, original.rlim_max);
     }
 }

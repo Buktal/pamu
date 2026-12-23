@@ -3,8 +3,6 @@
 //! version withdrawal invalidation, zero-copy verified payload sharing, error sanitization,
 //! Ed25519 minisign verification, `tauri.conf.json` pubkey validity, and 6-hour periodic checks.
 
-#![allow(clippy::too_many_lines)]
-
 use std::{
     ffi::OsStr,
     sync::{

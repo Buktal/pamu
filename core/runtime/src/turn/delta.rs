@@ -305,7 +305,10 @@ impl LiveTurnState {
     }
 
     /// Starts (or idempotently updates) a tool call item with 32 KiB head-bounded input.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+    )]
     pub fn start_tool_call(
         &mut self,
         call_id: String,
@@ -382,7 +385,10 @@ impl LiveTurnState {
     }
 
     /// Updates progressive metadata, input, or status on an existing tool call item.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+    )]
     pub fn update_tool_call(
         &mut self,
         call_id: &str,
@@ -490,7 +496,10 @@ impl LiveTurnState {
     }
 
     /// Finalizes a tool call item with normalized output, bounded structured result, exit code, and redacted error.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+    )]
     pub fn complete_tool_call(
         &mut self,
         call_id: &str,

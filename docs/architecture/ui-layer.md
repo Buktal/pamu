@@ -21,7 +21,7 @@ flowchart TD
 
 1. **后端调用单点收口**：`apps/desktop/ui/` 仅允许 `ui/agent/bridge.ts` 导入 `@tauri-apps/api/*`（与 `tauri-specta` 生成的 `@pamu/contracts` 绑定共同构成受控 IPC 边界），单点将全部拒绝解码为 `CommandFailure`（`命令失败码` + `Pamu 错误编号`）；非桌面环境在入口层拦截提示。
 2. **状态四层分离**：订阅投影、请求响应、壳层领域态与 UI 临时态各自归属、单向依赖。
-3. **业务域隔离**：`ui/features/` 下 8 个业务域由 `.dependency-cruiser.cjs` 强制禁止横向互引，统一由 `features/shell/` 装配，共享底层 `ui/lib/` 与 `ui/state/` 严禁反向导入 `features/`、`components/`、`i18n/`。
+3. **业务域隔离**：`ui/features/` 下 8 个业务域由 `.config/dependency-cruiser.cjs` 强制禁止横向互引，统一由 `features/shell/` 装配，共享底层 `ui/lib/` 与 `ui/state/` 严禁反向导入 `features/`、`components/`、`i18n/`。
 
 ## 技术选型与安全规则
 

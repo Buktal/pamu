@@ -114,7 +114,7 @@ pub fn initialize(app: &AppHandle) {
     let host = app.state::<DesktopHost>();
     host.set_local_logs(logs);
     #[cfg(unix)]
-    if raise_file_descriptor_limit().is_err() {
+    if pamu_platform::host::raise_file_descriptor_limit().is_err() {
         diagnostics::failure(stage::HOST, "无法提高可用文件描述符上限");
     }
     host.set_updater(crate::updater::UpdateManager::new(app.clone()));
@@ -159,33 +159,6 @@ type OpenedStorageWithMarker = (
     RuntimeServices,
     Option<RunMarker>,
 );
-
-/// Raises the Unix soft descriptor limit without changing the OS hard limit or lowering an existing limit.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-pub(super) fn raise_file_descriptor_limit() -> std::io::Result<()> {
-    let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // getrlimit initializes both integer fields on success.
-    let mut limit = unsafe { limit.assume_init() };
-    let target = file_descriptor_target(limit.rlim_cur, limit.rlim_max);
-    if target == limit.rlim_cur {
-        return Ok(());
-    }
-    limit.rlim_cur = target;
-    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// Chooses the descriptor target within the hard ceiling while preserving an already higher soft limit.
-#[cfg(unix)]
-pub(super) fn file_descriptor_target(current: libc::rlim_t, hard: libc::rlim_t) -> libc::rlim_t {
-    current.max(hard.min(10_240))
-}
 
 /// Separates native storage failures from fatal host-path initialization failures.
 enum StartupStorageError {
@@ -468,26 +441,7 @@ pub fn show_host_initialization_failure() -> ! {
     let message = format_native_numbered_message(body_text, id, english);
     eprintln!("{message}");
     #[cfg(windows)]
-    #[allow(unsafe_code)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-
-        let title: Vec<u16> = TITLE_STARTUP_FAILURE
-            .get(english)
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: Both pointers reference valid null-terminated UTF-16 buffers for the call duration.
-        unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                body.as_ptr(),
-                title.as_ptr(),
-                MB_OK | MB_ICONERROR,
-            );
-        }
-    }
+    pamu_platform::host::show_fatal_error_dialog(TITLE_STARTUP_FAILURE.get(english), &message);
     std::process::exit(1);
 }
 

@@ -248,7 +248,10 @@ fn convert_property_to_question(
 }
 
 /// Builds one text-input numeric question paired with typed validation metadata and a neutral range hint.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
 fn numeric_question<T: Display>(
     key: &str,
     title: Option<&str>,

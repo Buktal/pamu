@@ -3,7 +3,6 @@
 //! pagination, FTS5 search, 512/513 subscription lag resync), concurrent managed worktree
 //! write leases, integrated PTY terminal exit-barrier/reclamation, and crash-restart turn
 //! reconciliation, asserting zero leaked tasks and `PRAGMA integrity_check == "ok"`.
-#![allow(clippy::disallowed_methods)]
 
 use crate::common::{self, ProviderCapabilitiesTestExt, run_git};
 

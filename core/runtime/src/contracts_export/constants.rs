@@ -471,6 +471,24 @@ fn push_host_string_consts(out: &mut String) {
     );
 }
 
+/// Appends the canonical camelCase `DesktopSettings` field names derived from `DesktopSettings::default()`.
+fn push_desktop_settings_keys(out: &mut String) {
+    let serialized = serde_json::to_value(crate::host_contracts::DesktopSettings::default())
+        .expect("serialize default DesktopSettings");
+    let map = serialized
+        .as_object()
+        .expect("DesktopSettings must serialize as a JSON object");
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    writeln!(out, "export const DESKTOP_SETTINGS_KEYS = [")
+        .expect("write DESKTOP_SETTINGS_KEYS header");
+    for key in keys {
+        let encoded = serde_json::to_string(key).expect("encode settings key");
+        writeln!(out, "  {encoded},").expect("write settings key element");
+    }
+    writeln!(out, "] as const;").expect("write DESKTOP_SETTINGS_KEYS footer");
+}
+
 /// Appends the exhaustive machine-readable IPC command failure codes for runtime envelope validation.
 fn push_command_failure_codes(out: &mut String) {
     writeln!(out, "export const COMMAND_FAILURE_CODES = [")
@@ -535,6 +553,7 @@ pub fn render_constants_ts() -> String {
     push_core_number_consts(&mut out);
     push_session_ops_number_consts(&mut out);
     push_host_string_consts(&mut out);
+    push_desktop_settings_keys(&mut out);
     push_command_failure_codes(&mut out);
     push_provider_baselines(&mut out);
     out

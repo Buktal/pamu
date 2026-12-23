@@ -1,7 +1,5 @@
 //! Unit tests for workspace canonicalization, identity normalization, and Git probing.
 
-#![allow(clippy::too_many_lines)]
-
 use std::fs;
 #[cfg(windows)]
 use std::path::PathBuf;

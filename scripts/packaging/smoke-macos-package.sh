@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Checks and opens an app copied from its DMG, as Finder does.
-# The "stage" token matched in the startup log mirrors core/runtime/src/diagnostics.rs.
+# Checks and opens an app copied from its DMG, as Finder does, delegating log/DB state checks to `xtask`.
 set -euo pipefail
 shopt -s nullglob
 
@@ -95,22 +94,12 @@ stdout="$work/launch.stdout"
 stderr="$work/launch.stderr"
 touch "$stdout" "$stderr"
 
-# Returns 0 when the startup log contains a numbered storage error entry.
-has_numbered_storage_error() {
-  if [[ ! -f "$startup_log" ]]; then
-    return 1
+run_xtask() {
+  if [[ -n "$xtask_bin" ]]; then
+    "$xtask_bin" "$@"
+  else
+    cargo run --manifest-path "$workspace/Cargo.toml" --locked --quiet --package xtask -- "$@"
   fi
-  local storage_lines
-  storage_lines="$(grep -F '"stage":"storage"' "$startup_log" 2>/dev/null || true)"
-  if [[ -z "$storage_lines" ]]; then
-    return 1
-  fi
-  local error_lines
-  error_lines="$(grep -F '"level":"ERROR"' <<<"$storage_lines" || true)"
-  if [[ -z "$error_lines" ]]; then
-    return 1
-  fi
-  grep -Eq '"error_id":"[0-9a-f-]{36}"' <<<"$error_lines"
 }
 
 # Removes the prior active log so archived readiness cannot satisfy a fresh launch.
@@ -118,28 +107,25 @@ launch_and_wait() {
   local expected="$1"
   rm -f -- "$startup_log"
   open -n --stdout "$stdout" --stderr "$stderr" "$application"
-  # Launch Services can canonicalize the temporary bundle's executable path.
-  for _ in {1..60}; do
+  local extra_args=()
+  if [[ "$expected" == ready ]]; then
+    extra_args=(--database "$database")
+  fi
+  if ! run_xtask verify-smoke-log --expect "$expected" --log "$startup_log" "${extra_args[@]}" --timeout-ms 30000; then
     pid=$(pgrep -n -x "$executable" || true)
-    if has_numbered_storage_error; then
-      if [[ "$expected" != failure ]] || grep -Fq '"stage":"ready"' "$startup_log"; then
-        echo "Pamu reached an unexpected storage failure or UI readiness." >&2
-        exit 1
-      fi
-      return 0
+    echo "Detected process ${pid:-none}" >&2
+    if [[ -s "$database" ]]; then echo "Pamu created its database at $database." >&2; fi
+    tail -n 25 "$stdout" "$stderr" >&2
+    exit 1
+  fi
+  pid=$(pgrep -n -x "$executable" || true)
+  if [[ "$expected" == ready ]]; then
+    if [[ -z "$pid" ]]; then
+      echo "Pamu exited unexpectedly after logging readiness." >&2
+      exit 1
     fi
-    if [[ "$expected" == ready && -n "$pid" && -s "$database" ]] &&
-       grep -Fq '"stage":"ready"' "$startup_log" 2>/dev/null; then
-      ps -p "$pid" -o pid=,comm=
-      return 0
-    fi
-    sleep 0.5
-  done
-  echo "Pamu did not reach the expected startup result within 30 seconds." >&2
-  echo "Detected process ${pid:-none}" >&2
-  if [[ -s "$database" ]]; then echo "Pamu created its database at $database." >&2; fi
-  tail -n 25 "$stdout" "$stderr" >&2
-  exit 1
+    ps -p "$pid" -o pid=,comm=
+  fi
 }
 
 launch_and_wait ready
@@ -147,20 +133,14 @@ echo "Pamu opened its local database and confirmed UI readiness through Launch S
 stop_application
 
 for fixture in current higher-version corrupt; do
-  if [[ -n "$xtask_bin" ]]; then
-    "$xtask_bin" seed-smoke-db "$database" "$fixture"
-  else
-    cargo run --manifest-path "$workspace/Cargo.toml" --locked --quiet --package xtask -- seed-smoke-db "$database" "$fixture"
-  fi
-  before=$(shasum -a 256 "$database")
+  run_xtask seed-smoke-db "$database" "$fixture"
+  before_sha="$(shasum -a 256 "$database" | awk '{print $1}')"
   expected=ready
-  if [[ "$fixture" != current ]]; then expected=failure; fi
+  if [[ "$fixture" != current ]]; then expected=storage-failure; fi
   launch_and_wait "$expected"
   stop_application
   if [[ "$fixture" != current ]]; then
-    test "$(shasum -a 256 "$database")" = "$before"
-    test ! -e "$database-wal"
-    test ! -e "$database-shm"
+    run_xtask verify-smoke-log --expect db-unchanged --database "$database" --expected-sha256 "$before_sha"
   fi
   echo "Pamu verified $fixture startup through Launch Services."
 done

@@ -78,7 +78,7 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     expect(jobs.preflight?.permissions?.checks).toBe("read");
     expect(jobs.publish?.permissions?.["id-token"]).toBe("write");
     expect(jobs.publish?.permissions?.attestations).toBe("write");
-    expect(jobs["build-macos"]?.["runs-on"]).toBe("macos-15");
+    expect(jobs["build-macos"]?.["runs-on"]).toBe("macos-26");
 
     for (const jobId of [
       "preflight",
@@ -103,7 +103,7 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     }
   });
 
-  test("desktop-packages.yml avoids PR macos-15 contention and builds both macOS arches on one runner", () => {
+  test("desktop-packages.yml avoids PR macOS contention and builds both macOS arches on one runner", () => {
     expect(readRepoUtf8(".github", "zizmor.yml")).not.toContain(
       "cache-poisoning",
     );
@@ -114,7 +114,7 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     expect(parsed.on?.pull_request?.types).toEqual(["labeled"]);
 
     const jobs = parsed.jobs ?? {};
-    expect(jobs["package-macos"]?.["runs-on"]).toBe("macos-15");
+    expect(jobs["package-macos"]?.["runs-on"]).toBe("macos-26");
     const macTargets = (jobs["package-macos"]?.steps ?? [])
       .filter((step) => step.uses === "./.github/actions/package-desktop-app")
       .map((step) => step.with?.target);

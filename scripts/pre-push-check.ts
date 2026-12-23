@@ -1,12 +1,16 @@
 // Runs affected verification tasks via `mise run` based on Git diff paths (local pre-push hook).
+// Path rules mirror `.github/workflows/ci.yml` so pure Rust changes skip frontend test suites.
 import { execFileSync } from "node:child_process";
 
 const DOCS_ONLY_RE = /^(?:docs\/.*\.md|[^/]+\.md|\.config\/cliff\.toml)$/;
-const AUTOMATION_RE = /^(?:\.github\/|scripts\/.*\.(?:sh|ps1)$)/;
+const AUTOMATION_RE =
+  /^(?:\.github\/|scripts\/.*\.(?:sh|ps1)$|\.config\/mise\.(?:toml|lock)$)/;
+const FRONTEND_RE =
+  /^(?:apps\/desktop\/(?:ui|test|public)\/|apps\/desktop\/(?:index\.html|bunfig\.toml|components\.json|package\.json|tsconfig.*\.json|vite\.config\.ts)$|packages\/|scripts\/|core\/adapters\/pi\/src\/extension\.js$|package\.json$|bun\.lock$|biome\.json$|tsconfig.*\.json$|knip\.json$|sgconfig\.yml$|\.gitleaks\.toml$|\.config\/|\.github\/)/;
 const RUST_RE =
-  /^(?:Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.cargo\/|clippy\.toml|\.config\/(?:deny|nextest)\.toml|core\/|apps\/desktop\/src-tauri\/|xtask\/)/;
+  /^(?:Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.cargo\/|clippy\.toml$|\.config\/(?:deny|nextest|cliff|mise)\.toml$|\.config\/mise\.lock$|core\/|apps\/desktop\/src-tauri\/|xtask\/|docker\/ci\.Dockerfile$)/;
 const CONTRACTS_RE = /^packages\/contracts\//;
-const BRIDGE_RE = /^packages\/claude-bridge\//;
+const BRIDGE_RE = /^packages\/claude-bridge\/(?:src\/|package\.json$)/;
 
 function readChangedFiles(): string[] | null {
   for (const args of [
@@ -52,34 +56,33 @@ if (changed.length === 0) {
 }
 
 if (changed.every((file) => DOCS_ONLY_RE.test(file))) {
-  runMiseTasks([
-    "lint",
-    "docs-links",
-    "secrets-scan",
-    "repo-invariants-docs",
-    "test:docs",
-  ]);
+  runMiseTasks(["check:docs"]);
   process.exit(0);
 }
 
-const tasks = new Set<string>([
-  "check:fast",
-  "docs-links",
-  "depcruise",
-  "knip",
-  "typecheck",
-  "test:desktop",
-  "test:claude-bridge",
-  "test:scripts",
-]);
+const tasks = new Set<string>();
+const touchesFrontend = changed.some((file) => FRONTEND_RE.test(file));
+const touchesRust = changed.some(
+  (file) => RUST_RE.test(file) || BRIDGE_RE.test(file),
+);
+
+if (touchesFrontend) {
+  tasks.add("check:frontend");
+} else {
+  tasks.add("check:repo-static");
+}
 
 if (changed.some((file) => AUTOMATION_RE.test(file))) {
   tasks.add("automation-lint");
 }
-if (changed.some((file) => RUST_RE.test(file) || BRIDGE_RE.test(file))) {
+if (touchesRust) {
   tasks.add("rust-all");
 } else if (changed.some((file) => CONTRACTS_RE.test(file))) {
   tasks.add("contracts-check");
+}
+
+if (tasks.size === 0) {
+  tasks.add("check:frontend");
 }
 
 runMiseTasks([...tasks]);
