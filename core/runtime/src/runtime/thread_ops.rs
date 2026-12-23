@@ -468,9 +468,7 @@ impl AgentRuntime {
             .store
             .read(move |store| store.list_archived_threads(&query))
             .await?;
-        for thread in &mut threads {
-            self.annotate_thread_instance_status(thread);
-        }
+        self.annotate_threads_instance_status(&mut threads).await;
         Ok(threads)
     }
 

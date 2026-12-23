@@ -8,10 +8,8 @@ use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{
-        Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex as StdMutex},
+    thread::{self, ThreadId},
     time::{Duration, Instant},
 };
 
@@ -38,11 +36,11 @@ pub(crate) type FlushCallback =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 /// Bounded native-identity cache shared by debounced filesystem observers, optionally reporting
-/// live raw filesystem event paths (suppressed while watch roots are being added or removed).
+/// live raw filesystem event paths (suppressed only for the specific thread executing `watch`/`unwatch`).
 pub(crate) struct BoundedFileIds {
     ids: RefCell<LruCache<PathBuf, FileId>>,
     raw_observer: Option<PathSignal>,
-    suppress_raw: Arc<AtomicBool>,
+    suppressed_thread: Arc<StdMutex<Option<ThreadId>>>,
 }
 
 impl BoundedFileIds {
@@ -50,20 +48,20 @@ impl BoundedFileIds {
     pub(super) fn with_observer(
         capacity: NonZeroUsize,
         raw_observer: Option<PathSignal>,
-        suppress_raw: Arc<AtomicBool>,
+        suppressed_thread: Arc<StdMutex<Option<ThreadId>>>,
     ) -> Self {
         Self {
             ids: RefCell::new(LruCache::new(capacity)),
             raw_observer,
-            suppress_raw,
+            suppressed_thread,
         }
     }
 
-    /// Notifies `raw_observer` for `path` unless suppressed during watch registration or teardown.
+    /// Notifies `raw_observer` for `path` unless the current thread is running `watch`/`unwatch`.
     fn notify_path(&self, path: &Path) {
-        if !self.suppress_raw.load(Ordering::Relaxed)
-            && let Some(observer) = self.raw_observer.as_ref()
-        {
+        let is_suppressed =
+            *self.suppressed_thread.lock().expect("lock poisoned") == Some(thread::current().id());
+        if !is_suppressed && let Some(observer) = self.raw_observer.as_ref() {
             observer(path);
         }
     }
@@ -104,12 +102,12 @@ impl FileIdCache for BoundedFileIds {
     }
 }
 
-/// RAII guard restoring raw-observer suppression after synchronous `watch` / `unwatch` mutations.
-struct SuppressRawGuard<'a>(&'a AtomicBool);
+/// RAII guard restoring thread-scoped raw-observer suppression after synchronous `watch` / `unwatch`.
+struct SuppressRawGuard<'a>(&'a StdMutex<Option<ThreadId>>);
 
 impl Drop for SuppressRawGuard<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *self.0.lock().expect("lock poisoned") = None;
     }
 }
 
@@ -182,7 +180,7 @@ pub(crate) struct BatchingDebouncer {
     // Abort the async flush task before dropping native watcher resources.
     _worker: AbortOnDropHandle<()>,
     debouncer: Debouncer<RecommendedWatcher, BoundedFileIds>,
-    suppress_raw: Arc<AtomicBool>,
+    suppressed_thread: Arc<StdMutex<Option<ThreadId>>>,
     pending: Arc<StdMutex<PendingBatch>>,
     wake: Arc<Notify>,
 }
@@ -203,7 +201,7 @@ impl BatchingDebouncer {
     {
         let pending = Arc::new(StdMutex::new(PendingBatch::default()));
         let wake = Arc::new(Notify::new());
-        let suppress_raw = Arc::new(AtomicBool::new(false));
+        let suppressed_thread = Arc::new(StdMutex::new(None));
 
         let raw_pending = Arc::clone(&pending);
         let raw_wake = Arc::clone(&wake);
@@ -236,7 +234,7 @@ impl BatchingDebouncer {
             BoundedFileIds::with_observer(
                 NonZeroUsize::new(MAX_CACHED_FILE_IDS).expect("positive identity capacity"),
                 Some(raw_observer),
-                Arc::clone(&suppress_raw),
+                Arc::clone(&suppressed_thread),
             ),
         )?;
 
@@ -250,23 +248,23 @@ impl BatchingDebouncer {
         Ok(Self {
             _worker: AbortOnDropHandle::new(worker),
             debouncer,
-            suppress_raw,
+            suppressed_thread,
             pending,
             wake,
         })
     }
 
-    /// Installs a native watch on `path` while suppressing spurious cache-seeding notifications.
+    /// Installs a native watch on `path` while suppressing only this thread's cache-seeding notifications.
     pub(crate) fn watch(&mut self, path: &Path, mode: RecursiveMode) -> notify::Result<()> {
-        self.suppress_raw.store(true, Ordering::Release);
-        let _guard = SuppressRawGuard(&self.suppress_raw);
+        *self.suppressed_thread.lock().expect("lock poisoned") = Some(thread::current().id());
+        let _guard = SuppressRawGuard(&self.suppressed_thread);
         self.debouncer.watch(path, mode)
     }
 
-    /// Removes a native watch from `path` while suppressing cache-eviction notifications.
+    /// Removes a native watch from `path` while suppressing only this thread's cache-eviction notifications.
     pub(crate) fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
-        self.suppress_raw.store(true, Ordering::Release);
-        let _guard = SuppressRawGuard(&self.suppress_raw);
+        *self.suppressed_thread.lock().expect("lock poisoned") = Some(thread::current().id());
+        let _guard = SuppressRawGuard(&self.suppressed_thread);
         self.debouncer.unwatch(path)
     }
 

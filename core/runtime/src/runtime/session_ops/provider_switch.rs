@@ -510,7 +510,9 @@ impl AgentRuntime {
         )
         .await;
         if let Some((commands, closed)) = old_conn {
-            tokio::spawn(teardown_provider_connection(None, commands, closed));
+            self.inner
+                .task_tracker
+                .spawn(teardown_provider_connection(None, commands, closed));
         }
 
         Ok(CommitProviderSwitchResult {

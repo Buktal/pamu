@@ -660,7 +660,7 @@ impl State {
         }
     }
 
-    /// Returns whether `thread_id` already has an executing, pre-dispatch, promoting, or queued turn.
+    /// Returns whether `thread_id` already has an executing, staging, pre-dispatch, promoting, or queued turn.
     pub(super) fn has_active_or_queued_turn(&self, thread_id: Uuid) -> bool {
         self.connections
             .get(&thread_id)
@@ -670,6 +670,7 @@ impl State {
             || self.starting_send_turns.contains(&thread_id)
             || self.write_leases.has_queued_turn(thread_id)
             || self.compactions.is_promoting(thread_id)
+            || self.compactions.starting.contains(&thread_id)
     }
 
     /// Sends a `Starting` turn to its thread's provider connection, spawning or restarting the

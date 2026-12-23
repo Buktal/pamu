@@ -266,7 +266,9 @@ impl AgentRuntime {
         let now_ms = now_epoch_millis();
         for (thread_id, commands, closed, drained) in stale_connections {
             settle_drained_connection_subagents(&self.inner, thread_id, drained, now_ms).await;
-            tokio::spawn(teardown_provider_connection(None, commands, closed));
+            self.inner
+                .task_tracker
+                .spawn(teardown_provider_connection(None, commands, closed));
         }
     }
 

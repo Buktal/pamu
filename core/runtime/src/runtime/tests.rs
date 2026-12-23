@@ -4336,6 +4336,12 @@ mod runtime_lifecycle_and_guard_hardening {
             send_err,
             RuntimeError::Core(RuntimeCoreError::TurnInProgress)
         ));
+        // Checkpoint restore guards must also observe `compactions.starting` as active.
+        let guards = runtime
+            .inspect_thread_checkpoint_guards(thread.id)
+            .await
+            .unwrap();
+        assert!(guards.has_active_turn);
         runtime
             .inner
             .state
@@ -4344,6 +4350,11 @@ mod runtime_lifecycle_and_guard_hardening {
             .compactions
             .starting
             .remove(&thread.id);
+        let guards_after = runtime
+            .inspect_thread_checkpoint_guards(thread.id)
+            .await
+            .unwrap();
+        assert!(!guards_after.has_active_turn);
         let final_snap = runtime.snapshot(thread.id).await.unwrap();
         assert!(
             final_snap.turns.is_empty(),
