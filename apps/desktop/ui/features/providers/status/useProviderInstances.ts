@@ -23,6 +23,7 @@ import {
   PROVIDER_UI_CATALOG,
   type ProviderUiMeta,
 } from "@/features/providers/providerDescriptorUi";
+import { extractErrorMessage } from "@/i18n";
 import { resolveWorkspaceMainExecutionRoot } from "@/lib/executionRoot";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
@@ -87,7 +88,7 @@ function computeInstanceProbeFingerprint(
 }
 
 // Derives one UI-ready provider instance snapshot from its config, probe result, and driver baseline.
-function buildProviderInstanceState(params: {
+export function buildProviderInstanceState(params: {
   instance: ProviderInstanceConfig;
   query:
     | {
@@ -102,12 +103,12 @@ function buildProviderInstanceState(params: {
   const { instance, query, driverBaselines, defaultProviderInstanceId } =
     params;
   const configuredPath = getInstanceExecutablePath(instance);
-  const probeError =
-    query?.error instanceof Error
-      ? query.error.message
-      : query?.error
-        ? String(query.error)
-        : null;
+  const probeError = query?.error
+    ? (extractErrorMessage(query.error) ??
+      (query.error instanceof Error
+        ? query.error.message
+        : String(query.error)))
+    : null;
   const readiness = instance.enabled
     ? deriveProviderReadiness({
         status: query?.data,
@@ -138,31 +139,33 @@ function buildProviderInstanceState(params: {
 }
 
 // Opens the native executable file picker and surfaces a toast on host failure.
-async function browseProviderExecutable(): Promise<string | null> {
+export async function browseProviderExecutable(): Promise<string | null> {
   try {
     return await pickProviderExecutable();
-  } catch {
-    appToast.errorKey("errors.pickExecutableFailed");
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.pickExecutableFailed");
     return null;
   }
 }
 
 // Opens the native directory picker and surfaces a toast on host failure.
-async function browseProviderDirectory(): Promise<string | null> {
+export async function browseProviderDirectory(): Promise<string | null> {
   try {
     return await pickWorkspaceDirectory();
-  } catch {
-    appToast.errorKey("errors.pickWorkspaceFailed");
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.pickWorkspaceFailed");
     return null;
   }
 }
 
 // Opens documentation for a provider driver and surfaces a toast on host failure.
-async function openProviderDocsWithToast(driverId: string): Promise<void> {
+export async function openProviderDocsWithToast(
+  driverId: string,
+): Promise<void> {
   try {
     await openProviderDocs(driverId);
-  } catch {
-    appToast.errorKey("errors.openDocsFailed");
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.openDocsFailed");
   }
 }
 

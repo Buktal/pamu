@@ -111,16 +111,57 @@ function formatLiveElapsed(startedAt: number | string): string {
   return `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
+// Runs a 1-second elapsed-time ticker that pauses while the document is hidden and resyncs immediately on return.
+export function startLiveElapsedTicker(
+  startedAt: number | string,
+  onLabel: (label: string) => void,
+): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const sync = () => onLabel(formatLiveElapsed(startedAt));
+
+  const stopTimer = () => {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  const startTimer = () => {
+    if (timer !== null) return;
+    timer = setInterval(sync, 1_000);
+  };
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.hidden) {
+      stopTimer();
+      return;
+    }
+    sync();
+    startTimer();
+  };
+
+  sync();
+  if (typeof document === "undefined" || !document.hidden) {
+    startTimer();
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
+
+  return () => {
+    stopTimer();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
+  };
+}
+
 // Live 1-second ticking elapsed counter shown alongside the active turn shimmer indicator.
 function LiveElapsedCounter({ startedAt }: { startedAt: number | string }) {
   const [label, setLabel] = useState(() => formatLiveElapsed(startedAt));
 
   useEffect(() => {
-    setLabel(formatLiveElapsed(startedAt));
-    const timer = window.setInterval(() => {
-      setLabel(formatLiveElapsed(startedAt));
-    }, 1_000);
-    return () => window.clearInterval(timer);
+    return startLiveElapsedTicker(startedAt, setLabel);
   }, [startedAt]);
 
   return (

@@ -6,7 +6,7 @@
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import { useSyncExternalStore } from "react";
-import { readDocumentThemeMode } from "@/lib/theme";
+import { readDocumentThemeMode, subscribeResolvedThemeMode } from "@/lib/theme";
 import {
   CODE_VIEW_TOKENIZE_MAX_LINE_LENGTH,
   DIFF_WORKER_IDLE_TTL_MS,
@@ -23,22 +23,6 @@ interface SharedWorkerPoolEntry {
 }
 
 let sharedWorkerPool: SharedWorkerPoolEntry | undefined;
-
-// Subscribes to Light/Dark root class changes on `documentElement` to update worker render options.
-function subscribeDocumentThemeChanges(onChange: () => void): () => void {
-  if (
-    typeof document === "undefined" ||
-    typeof MutationObserver === "undefined"
-  ) {
-    return () => {};
-  }
-  const observer = new MutationObserver(onChange);
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
-  });
-  return () => observer.disconnect();
-}
 
 // Synchronizes the active document Light/Dark theme onto the shared worker pool when changed.
 function applyWorkerPoolTheme(pool: WorkerPoolManager): void {
@@ -72,7 +56,7 @@ function createSharedWorkerPool(poolSize: number): SharedWorkerPoolEntry {
   );
   return {
     pool,
-    unsubscribeTheme: subscribeDocumentThemeChanges(() =>
+    unsubscribeTheme: subscribeResolvedThemeMode(() =>
       applyWorkerPoolTheme(pool),
     ),
     consumers: 0,

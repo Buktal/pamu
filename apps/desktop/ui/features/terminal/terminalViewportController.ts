@@ -12,6 +12,7 @@ import {
 } from "@pamu/contracts";
 import { attachTerminal, resizeTerminal, writeTerminal } from "@/agent/client";
 import type { TerminalAttachmentHandle } from "@/agent/transport";
+import { extractErrorMessage } from "@/i18n";
 import {
   evaluateTerminalKeyEvent,
   openTerminalWebLink,
@@ -179,9 +180,10 @@ export class TerminalViewportController {
         return;
       }
       const message =
-        error instanceof Error
+        extractErrorMessage(error) ??
+        (error instanceof Error
           ? error.message
-          : String(error ?? "Attach failed");
+          : String(error ?? "Attach failed"));
       this.onConnectionStateChange?.("error", { errorMessage: message });
     }
   }

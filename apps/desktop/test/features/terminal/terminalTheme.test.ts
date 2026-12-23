@@ -122,6 +122,10 @@ describe("terminalTheme semantic token resolution", () => {
     };
 
     const originalObserver = globalThis.MutationObserver;
+    const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "document",
+    );
     class FakeMutationObserver {
       constructor(cb: MutationCallback) {
         state.capturedCallback = () =>
@@ -138,15 +142,24 @@ describe("terminalTheme semantic token resolution", () => {
       }
     }
 
-    globalThis.MutationObserver =
-      FakeMutationObserver as unknown as typeof MutationObserver;
+    Object.defineProperty(globalThis, "MutationObserver", {
+      value: FakeMutationObserver,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        documentElement: { classList: { contains: () => false } },
+      },
+      configurable: true,
+      writable: true,
+    });
     try {
       const updates: Array<string | undefined> = [];
       let isDark = false;
       const dispose = observeTerminalTheme(
         (theme) => updates.push(theme.background),
         {
-          target: {} as Element,
           readTheme: () =>
             readTerminalTheme(
               createTokenSource(isDark ? darkTokens : lightTokens),
@@ -172,7 +185,20 @@ describe("terminalTheme semantic token resolution", () => {
       dispose();
       expect(state.disconnected).toBe(true);
     } finally {
-      globalThis.MutationObserver = originalObserver;
+      Object.defineProperty(globalThis, "MutationObserver", {
+        value: originalObserver,
+        configurable: true,
+        writable: true,
+      });
+      if (originalDocumentDescriptor) {
+        Object.defineProperty(
+          globalThis,
+          "document",
+          originalDocumentDescriptor,
+        );
+      } else {
+        Reflect.deleteProperty(globalThis, "document");
+      }
     }
   });
 });

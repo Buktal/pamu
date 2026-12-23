@@ -13,7 +13,7 @@ import {
   getTurnItemDetail,
   type ThreadSubscriptionHandle,
 } from "@/agent/client";
-import { extractErrorMessage } from "@/i18n";
+import i18n, { extractErrorMessage } from "@/i18n";
 import { buildProjectionEntry } from "./historyActions";
 import {
   applyStreamMessage,
@@ -267,7 +267,7 @@ async function recoverStreamGap(
       ctx.writeProjection(threadId, (prev) =>
         buildProjectionEntry(threadId, prev, {
           status: "error",
-          error: "Stream synchronization stalled behind newer events",
+          error: String(i18n.t("errors.streamSyncStalled")),
           gapRecoveries: prev?.gapRecoveries ?? MAX_GAP_RECOVERY_ATTEMPTS,
         }),
       );

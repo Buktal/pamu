@@ -585,6 +585,7 @@ export const errorsLocale = defineLocaleBundle({
       openDocsFailed: "无法在系统浏览器中打开官方文档。",
       openExternalEditorFailed:
         "无法启动外部编辑器，请在设置中检查编辑器路径配置。",
+      streamSyncStalled: "事件流同步滞后，未能追平最新状态，请重试。",
       withErrorId: "{{message}}\nPamu 错误编号：{{errorId}}",
       codes: zhErrorCodes,
     },
@@ -640,6 +641,8 @@ export const errorsLocale = defineLocaleBundle({
         "Could not open the official documentation link in your browser.",
       openExternalEditorFailed:
         "Could not launch the external editor; check the editor path in Settings.",
+      streamSyncStalled:
+        "Stream synchronization stalled behind newer events. Please retry.",
       withErrorId: "{{message}}\nPamu Error ID: {{errorId}}",
       codes: enErrorCodes,
     },

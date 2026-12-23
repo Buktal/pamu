@@ -41,6 +41,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { extractErrorMessage } from "@/i18n";
 import {
   providerProbeQueryKey,
   resolveExistingWorkspaceId,
@@ -227,6 +228,14 @@ function UsageStatsHeader({
   );
 }
 
+// Resolves a localized CommandFailure message (including Pamu Error ID) with an explicit fallback label.
+export function resolveUsageErrorMessage(
+  error: unknown,
+  fallback: string,
+): string {
+  return extractErrorMessage(error) ?? fallback;
+}
+
 // Top-level Settings -> Usage Stats section wiring react-query and backend IPC commands to AppUsageBody & RuntimeStatusBody.
 export function UsageStatsSection() {
   const { t } = useTranslation();
@@ -317,8 +326,8 @@ export function UsageStatsSection() {
     try {
       await syncModelPricing();
       await invalidateAllUsage();
-    } catch {
-      setActionError(t("usage.actionError"));
+    } catch (error) {
+      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
     } finally {
       setSyncingPricing(false);
     }
@@ -339,8 +348,8 @@ export function UsageStatsSection() {
           queryKey: providerProbeQueryKey(instanceId),
         }),
       ]);
-    } catch {
-      setActionError(t("usage.actionError"));
+    } catch (error) {
+      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
     } finally {
       probingRef.current.delete(instanceId);
       setProbingInstanceIds(new Set(probingRef.current));
@@ -354,8 +363,8 @@ export function UsageStatsSection() {
       await resetUsageStats();
       setResetDialogOpen(false);
       await invalidateAllUsage();
-    } catch {
-      setActionError(t("usage.actionError"));
+    } catch (error) {
+      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
     } finally {
       setResetting(false);
     }
@@ -365,7 +374,9 @@ export function UsageStatsSection() {
   const runtimeStatus = runtimeStatusQuery.data ?? null;
   const activeQuery =
     activeTab === "app-usage" ? dashboardQuery : runtimeStatusQuery;
-  const queryError = activeQuery.isError ? t("usage.loadError") : null;
+  const queryError = activeQuery.isError
+    ? resolveUsageErrorMessage(activeQuery.error, t("usage.loadError"))
+    : null;
   const loading = activeQuery.isLoading;
 
   return (

@@ -119,6 +119,17 @@ function loadMaterialIconUrl(svgFile: string): Promise<string | null> {
   return promise;
 }
 
+// Resolves the synchronous icon URL for `svgFile` without leaking a previously rendered file's icon URL.
+export function selectCurrentMaterialIconUrl(
+  svgFile: string | null,
+  cachedUrl: string | null,
+  resolved: { readonly svgFile: string | null; readonly url: string | null },
+): string | null {
+  if (!svgFile) return null;
+  if (cachedUrl !== null) return cachedUrl;
+  return resolved.svgFile === svgFile ? resolved.url : null;
+}
+
 // React hook resolving the cached SVG asset URL for one file or directory entry.
 export function useMaterialFileIconUrl(params: {
   name: string;
@@ -129,26 +140,30 @@ export function useMaterialFileIconUrl(params: {
   const iconKey = resolveMaterialIconKey(params);
   const svgFile = resolveMaterialIconSvgFile(iconKey);
   const cached = svgFile ? (loadedIconUrlCache.get(svgFile) ?? null) : null;
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(cached);
+  const [resolved, setResolved] = useState<{
+    svgFile: string | null;
+    url: string | null;
+  }>(() => ({ svgFile, url: cached }));
 
   useEffect(() => {
-    if (!svgFile) {
-      setResolvedUrl(null);
-      return;
-    }
+    if (!svgFile) return;
     const hit = loadedIconUrlCache.get(svgFile);
     if (hit) {
-      setResolvedUrl(hit);
+      setResolved((prev) =>
+        prev.svgFile === svgFile && prev.url === hit
+          ? prev
+          : { svgFile, url: hit },
+      );
       return;
     }
     let active = true;
     void loadMaterialIconUrl(svgFile).then((url) => {
-      if (active) setResolvedUrl(url);
+      if (active) setResolved({ svgFile, url });
     });
     return () => {
       active = false;
     };
   }, [svgFile]);
 
-  return cached ?? resolvedUrl;
+  return selectCurrentMaterialIconUrl(svgFile, cached, resolved);
 }

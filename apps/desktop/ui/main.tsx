@@ -11,7 +11,6 @@ import { appQueryClient } from "./lib/queryClient";
 // Local variable fonts for monospace code and brand wordmark; UI sans uses OS native sans-serif stack.
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/source-serif-4";
-import "katex/dist/katex.min.css";
 
 const root = document.getElementById("root");
 if (!root) {

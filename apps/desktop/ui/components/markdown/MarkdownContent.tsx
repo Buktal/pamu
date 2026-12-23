@@ -6,7 +6,14 @@ import { cjk } from "@streamdown/cjk";
 import { createMathPlugin } from "@streamdown/math";
 import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
-import { createContext, memo, useContext, useMemo, useRef } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import remarkBreaks from "remark-breaks";
 import {
@@ -31,7 +38,10 @@ import {
   MarkdownTableHeaderCell,
   MarkdownTableRow,
 } from "./MarkdownTable";
-import { normalizeSingleDollarMath } from "./markdownMath";
+import {
+  ensureKatexStylesheetLoaded,
+  normalizeMarkdownMath,
+} from "./markdownMath";
 import {
   classifyExternalUrl,
   classifyMarkdownImageSource,
@@ -310,10 +320,15 @@ export const MarkdownContent = memo(function MarkdownContent({
 }: MarkdownContentProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const themeMode = useResolvedThemeMode();
-  const normalizedMarkdown = useMemo(
-    () => normalizeSingleDollarMath(content),
+  const { markdown: normalizedMarkdown, hasMath } = useMemo(
+    () => normalizeMarkdownMath(content),
     [content],
   );
+
+  useEffect(() => {
+    if (!hasMath) return;
+    void ensureKatexStylesheetLoaded().catch(() => {});
+  }, [hasMath]);
   const renderContext = useMemo<MarkdownRenderContextValue>(
     () => ({ streaming, themeMode }),
     [streaming, themeMode],
