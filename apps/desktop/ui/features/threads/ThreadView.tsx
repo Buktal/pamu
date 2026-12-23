@@ -6,6 +6,8 @@
 import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
 import { type ReactNode, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Spinner } from "@/components/ui/spinner";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import {
@@ -18,6 +20,7 @@ import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
+import type { EditAndResendSource } from "./submission/editAndResend";
 import type { findPendingThreadRecovery } from "./submission/recoveryModel";
 import { useThreadComposerSession } from "./submission/useThreadComposerSession";
 import { useThreadDailyDriver } from "./submission/useThreadDailyDriver";
@@ -140,7 +143,7 @@ function ThreadStageContent({
   };
   checkpointRestoreContext: CheckpointRestoreContext;
   forkContext: ReturnType<typeof useThreadForkContext>;
-  handleEditAndResend: (prompt: string) => void;
+  handleEditAndResend: (source: EditAndResendSource) => void;
   pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
   dismissRecoveryTurn: (turnId: string) => void;
 }) {
@@ -278,6 +281,52 @@ function ThreadStageContent({
   );
 }
 
+// Confirmation dialog protecting unsent composer drafts before loading a historical turn for edit-and-resend.
+function EditAndResendConfirmDialog({
+  open,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onCancel();
+      }}
+      tone="warning"
+      title={t("thread.editAndResendConfirmTitle")}
+      description={t("thread.editAndResendConfirmDescription")}
+      contentTestId="edit-resend-confirm-dialog"
+      footer={
+        <>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="edit-resend-confirm-cancel"
+            onClick={onCancel}
+          >
+            {t("thread.editAndResendCancel")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            data-testid="edit-resend-confirm-accept"
+            onClick={onConfirm}
+          >
+            {t("thread.editAndResendConfirmAction")}
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
 // Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.
 export function ThreadView(props: ThreadViewProps) {
   const { thread, workspace, writeLeaseBusy = false } = props;
@@ -391,31 +440,25 @@ export function ThreadView(props: ThreadViewProps) {
       activeTurnStatus: summary.anyActiveTurn?.status ?? null,
       writeLeaseBusy,
     }),
-    [
-      hasPendingInteraction,
-      summary.anyActiveTurn?.status,
-      summary.isArchived,
-      summary.workspaceMissing,
-      summary.worktreeMissing,
-      writeLeaseBusy,
-    ],
+    [hasPendingInteraction, summary, writeLeaseBusy],
   );
   const activeSubagents = useMemo(() => collectActiveSubagents(turns), [turns]);
-  const { promptHistory, followupQueue, handleEditAndResend } =
-    useThreadDailyDriver({
-      threadId: thread.id,
-      turns,
-      snapshotHydrated: snapshot !== null,
-      activeTurnRunning: actions.activity.activeTurnRunning,
-      isArchived: summary.isArchived,
-      exitSettling,
-      hasPendingRequests: hasPendingInteraction,
-      hasPendingProviderSwitch: providerSwitch.draft !== null,
-      hasUnsentDraft: session.hasUnsentDraft,
-      composerEditorRef,
-      onCompact: actions.handleCompact,
-      onSendDirectPrompt: actions.handleSendDirectPrompt,
-    });
+  const dailyDriver = useThreadDailyDriver({
+    threadId: thread.id,
+    workspaceId: workspace?.id ?? thread.workspaceId ?? null,
+    worktreePath: thread.worktreePath ?? null,
+    turns,
+    snapshotHydrated: snapshot !== null,
+    activeTurnRunning: actions.activity.activeTurnRunning,
+    isArchived: summary.isArchived,
+    exitSettling,
+    hasPendingRequests: hasPendingInteraction,
+    hasPendingProviderSwitch: providerSwitch.draft !== null,
+    hasUnsentDraft: session.hasUnsentDraft,
+    composerEditorRef,
+    onCompact: actions.handleCompact,
+    onSendDirectPrompt: actions.handleSendDirectPrompt,
+  });
   const streamError =
     projection?.status === "error"
       ? (projection.error ?? t("thread.streamErrorFallback"))
@@ -447,7 +490,7 @@ export function ThreadView(props: ThreadViewProps) {
         projectionActions={projectionActions}
         checkpointRestoreContext={checkpointRestoreContext}
         forkContext={forkContext}
-        handleEditAndResend={handleEditAndResend}
+        handleEditAndResend={dailyDriver.handleEditAndResend}
         pendingRecovery={pendingRecovery}
         dismissRecoveryTurn={dismissRecoveryTurn}
       />
@@ -488,13 +531,18 @@ export function ThreadView(props: ThreadViewProps) {
           isRebuildingWorktree,
           exitSettling,
           canRestoreArchived: Boolean(props.onRestoreThread),
-          promptHistory,
-          followupQueue,
+          promptHistory: dailyDriver.promptHistory,
+          followupQueue: dailyDriver.followupQueue,
           hasPendingRecovery: pendingRecovery !== null,
           onRebuildWorktree: handleRebuildWorktree,
           onOpenProviderSettings: openProviderSettings,
           renderComposerExtensions: props.renderComposerExtensions,
         })}
+      />
+      <EditAndResendConfirmDialog
+        open={dailyDriver.pendingEditAndResend !== null}
+        onCancel={dailyDriver.cancelEditAndResend}
+        onConfirm={dailyDriver.confirmEditAndResend}
       />
     </div>
   );

@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { ThreadForkContext } from "@/features/threads/fork";
+import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
 import {
   AssistantMessageRow,
@@ -52,7 +53,7 @@ interface ConversationTimelineProps {
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
-  onEditAndResend?: (prompt: string) => void;
+  onEditAndResend?: (source: EditAndResendSource) => void;
 }
 
 // Groups search matches by global row index for O(matches-in-row) lookup during rendering.
@@ -101,7 +102,7 @@ function TimelineTurnRow({
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
-  onEditAndResend?: (prompt: string) => void;
+  onEditAndResend?: (source: EditAndResendSource) => void;
 }) {
   const userMatches =
     rowMatches.length > 0

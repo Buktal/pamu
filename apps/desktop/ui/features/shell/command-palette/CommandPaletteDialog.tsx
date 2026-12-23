@@ -122,7 +122,7 @@ function ThreadSearchScopeBar({
 }
 
 // Renders error, loading, empty, or grouped command/file/thread search results inside the listbox.
-function ThreadSearchResultsBody({
+export function ThreadSearchResultsBody({
   listboxId,
   searchError,
   loading,
@@ -158,15 +158,6 @@ function ThreadSearchResultsBody({
   onSelectFile: (entry: WorkspaceFileEntry) => void;
 }) {
   const { t } = useTranslation();
-  if (searchError) {
-    return (
-      <StatusAlert
-        tone="destructive"
-        description={searchError}
-        className="m-2"
-      />
-    );
-  }
   if (loading && unifiedRowCount === 0) {
     return (
       <div className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
@@ -176,6 +167,16 @@ function ThreadSearchResultsBody({
     );
   }
   if (unifiedRowCount === 0) {
+    if (searchError) {
+      return (
+        <StatusAlert
+          data-testid="thread-search-inline-error"
+          tone="destructive"
+          description={searchError}
+          className="m-2"
+        />
+      );
+    }
     return (
       <EmptyState
         compact
@@ -211,6 +212,7 @@ function ThreadSearchResultsBody({
       groupedHits={groupedHits}
       fileHits={fileHits}
       shouldSearchThreads={shouldSearchThreads}
+      threadSearchError={searchError}
       trimmedQuery={trimmedQuery}
       activeSelectedIndex={activeSelectedIndex}
       onHover={onHover}

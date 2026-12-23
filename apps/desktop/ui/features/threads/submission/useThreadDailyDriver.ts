@@ -8,7 +8,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
-import { useDraftStore } from "@/state";
+import { useEditAndResendControls } from "./editAndResend";
 import {
   beginQueuedFollowupEdit,
   type DirectFollowupSender,
@@ -206,9 +206,11 @@ function useFollowupAutoFlush(params: {
   ]);
 }
 
-// React hook managing per-thread bounded follow-up queue, isolated editing, auto-dispatch, and edit-and-resend.
+// React hook managing per-thread bounded follow-up queue, isolated editing, auto-dispatch, and draft-safe edit-and-resend.
 export function useThreadDailyDriver(params: {
   threadId: string;
+  workspaceId: string | null;
+  worktreePath: string | null;
   turns: readonly Turn[];
   snapshotHydrated: boolean;
   activeTurnRunning: boolean;
@@ -226,6 +228,8 @@ export function useThreadDailyDriver(params: {
 }) {
   const {
     threadId,
+    workspaceId,
+    worktreePath,
     turns,
     snapshotHydrated,
     activeTurnRunning,
@@ -239,7 +243,6 @@ export function useThreadDailyDriver(params: {
     onSendDirectPrompt,
   } = params;
   const { t } = useTranslation();
-  const setThreadDraft = useDraftStore((state) => state.setThreadDraft);
   const promptHistory = useMemo(() => buildThreadPromptHistory(turns), [turns]);
   const queuedFollowups = useFollowupQueueStore(
     (state) => state.queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE,
@@ -270,14 +273,13 @@ export function useThreadDailyDriver(params: {
     [composerEditorRef, t, threadId],
   );
 
-  const handleEditAndResend = useCallback(
-    (prompt: string) => {
-      setThreadDraft(threadId, prompt, null);
-      composerEditorRef.current?.setText(prompt);
-      composerEditorRef.current?.focus();
-    },
-    [composerEditorRef, setThreadDraft, threadId],
-  );
+  const editAndResend = useEditAndResendControls({
+    threadId,
+    workspaceId,
+    worktreePath,
+    composerEditorRef,
+    attachmentsNoticeMessage: t("thread.editAndResendAttachmentsNotice"),
+  });
 
   useFollowupAutoFlush({
     threadId,
@@ -330,6 +332,6 @@ export function useThreadDailyDriver(params: {
   return {
     promptHistory,
     followupQueue,
-    handleEditAndResend,
+    ...editAndResend,
   };
 }

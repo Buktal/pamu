@@ -26,7 +26,7 @@ It includes native integrations for **Claude Code**, **Codex**, **Google Antigra
 ## Capabilities
 
 - **Local CLI and subscription reuse.** Pamu does not resell tokens or proxy prompts through third-party servers. It runs locally authenticated agent CLIs directly.
-- **Five native integrations and generic ACP.** Auto-detect local CLIs, follow official-channel install and upgrade command guidance in **Agent Marketplace**, and manage multiple isolated Provider instances (separate accounts, endpoints, and secret stores).
+- **Five native integrations and generic ACP.** Auto-detect local CLIs, follow official-channel install and upgrade command guidance in **Settings → Providers (Agent Marketplace)**, and manage multiple isolated Provider instances (separate accounts, endpoints, and secret stores).
 - **Local-first data ownership.** Workspaces, threads, turns, and settings remain on the local machine (`agent.sqlite3`, versioned `settings.json`, OS Keyring + encrypted `secrets.enc`). No cloud account or telemetry backend is required.
 - **Built-in files, Git, and terminal.** Browse, search, and read-only preview workspace files within a unified path boundary (with one-click open in your external editor), inspect diffs, manage branches, stage and commit locally, create or track pull requests, and run workspace-scoped integrated PTY terminals.
 - **Safe exit and recovery.** Confirm in-flight turns, pending interactions, and active host tasks before quitting or updating; cleanly reclaim managed subprocess trees; and reconcile interrupted turns on restart.
@@ -45,14 +45,14 @@ Download the latest Early Preview installer for your platform from [GitHub Relea
 
 ### Connect an agent
 
-At least one installed and authenticated agent CLI is required (available via first-run onboarding or **Agent Marketplace**):
+At least one installed and authenticated agent CLI is required (available via first-run onboarding or **Settings → Providers (Agent Marketplace)**):
 
 - **Claude Code**: Install Claude Code (requires local Node.js 18.14+ for the bundled SDK bridge) and sign in with `claude auth login`.
 - **Codex**: Install Codex CLI and run `codex login`.
-- **Google Antigravity**: Use the `agy` CLI and complete isolated in-app authentication in **Agent Marketplace**.
+- **Google Antigravity**: Use the `agy` CLI and complete isolated in-app authentication in **Settings → Providers (Agent Marketplace)**.
 - **OpenCode 2.x**: Use a local OpenCode 2.x CLI or connect to a remote OpenCode 2.x server URL.
 - **Pi**: Install Pi and configure provider credentials before starting a thread.
-- **Generic ACP**: Add a local ACP-compatible command or add from the official ACP Registry in **Agent Marketplace**, with capabilities negotiated during the session handshake.
+- **Generic ACP**: Add a local ACP-compatible command or add from the official ACP Registry in **Settings → Providers (Agent Marketplace)**, with capabilities negotiated during the session handshake.
 
 See the Install, Provider Setup & Troubleshooting Guide via [Documentation](#documentation) for `SHA256SUMS` verification, Windows SmartScreen / macOS Gatekeeper first-launch instructions, and update procedures.
 

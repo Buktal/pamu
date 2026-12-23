@@ -47,6 +47,7 @@ interface LifecycleStoreState {
   exitSettling: boolean;
   reconciledTurns: ReconciledTurn[];
   uncleanExit: UncleanExitInfo | null;
+  uncleanExitDismissed: boolean;
   dismissedRecoveryOrder: string[];
   dismissedRecoveryTurnIds: Record<string, true>;
   dismissedProviderNoticeOrder: string[];
@@ -58,6 +59,7 @@ interface LifecycleStoreState {
   clearExitSettling: () => void;
   cancelExit: () => Promise<void>;
   confirmExit: () => Promise<void>;
+  dismissUncleanExit: () => void;
   dismissRecoveryTurn: (turnId: string) => void;
   dismissProviderNotice: (threadId: string, noticeKey: string) => void;
 }
@@ -67,6 +69,7 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitSettling: false,
   reconciledTurns: [],
   uncleanExit: null,
+  uncleanExitDismissed: false,
   dismissedRecoveryOrder: [],
   dismissedRecoveryTurnIds: {},
   dismissedProviderNoticeOrder: [],
@@ -77,6 +80,7 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
       set({
         reconciledTurns: recovery.reconciledTurns,
         uncleanExit: recovery.uncleanExit,
+        uncleanExitDismissed: false,
       });
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
@@ -158,6 +162,7 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
   },
+  dismissUncleanExit: () => set({ uncleanExitDismissed: true }),
   dismissRecoveryTurn: (turnId) =>
     set((state) => {
       const next = recordBoundedDismissal(

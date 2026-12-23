@@ -23,6 +23,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { ShortcutKbd } from "@/components/FormField";
+import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatRelativeTime } from "@/lib/format";
 import type {
@@ -296,6 +297,7 @@ export function CommandPaletteResultsList({
   groupedHits,
   fileHits = [],
   shouldSearchThreads,
+  threadSearchError = null,
   trimmedQuery,
   activeSelectedIndex,
   onHover,
@@ -307,6 +309,7 @@ export function CommandPaletteResultsList({
   groupedHits: GroupedThreadSearchHits;
   fileHits?: readonly WorkspaceFileEntry[];
   shouldSearchThreads: boolean;
+  threadSearchError?: string | null;
   trimmedQuery: string;
   activeSelectedIndex: number;
   onHover: (index: number) => void;
@@ -406,6 +409,16 @@ export function CommandPaletteResultsList({
             />
           ))}
         </div>
+      )}
+
+      {shouldSearchThreads && threadSearchError && (
+        <StatusAlert
+          data-testid="thread-search-inline-error"
+          tone="destructive"
+          density="compact"
+          description={threadSearchError}
+          className="mx-2 my-1"
+        />
       )}
 
       {shouldSearchThreads && groupedHits.titleHits.length > 0 && (

@@ -82,6 +82,13 @@ export const threadsLocale = defineLocaleBundle({
       copyMarkdownAction: "复制 Markdown",
       copiedMarkdownAction: "已复制",
       editAndResendAction: "编辑并重发",
+      editAndResendConfirmTitle: "覆盖当前草稿？",
+      editAndResendConfirmDescription:
+        "输入框中存在未发送的草稿或已暂存附件。继续操作将覆盖当前草稿，历史对话时间线不会被修改。",
+      editAndResendConfirmAction: "覆盖并加载",
+      editAndResendCancel: "取消",
+      editAndResendAttachmentsNotice:
+        "原轮次包含的附件未自动重新附加，请按需重新选择。",
       expandUserMessage: "展开完整消息",
       collapseUserMessage: "收起消息",
       turnNavigatorAria: "轮次快速导航",
@@ -413,6 +420,13 @@ export const threadsLocale = defineLocaleBundle({
       copyMarkdownAction: "Copy Markdown",
       copiedMarkdownAction: "Copied",
       editAndResendAction: "Edit & resend",
+      editAndResendConfirmTitle: "Replace current draft?",
+      editAndResendConfirmDescription:
+        "Your composer currently has an unsent draft or staged attachments. Continuing will replace them without altering the conversation timeline.",
+      editAndResendConfirmAction: "Replace draft",
+      editAndResendCancel: "Cancel",
+      editAndResendAttachmentsNotice:
+        "Attachments from the original turn were not re-attached automatically. Re-add them if needed.",
       expandUserMessage: "Expand full message",
       collapseUserMessage: "Collapse message",
       turnNavigatorAria: "Turn quick navigator",

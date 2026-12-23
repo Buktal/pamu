@@ -47,6 +47,19 @@ export const shellLocale = defineLocaleBundle({
       openWorkspace: "打开本地目录",
       newThreadInWorkspace: "在 {{name}} 中新建线程",
       workspaceMoreActions: "更多工作区操作",
+      workspaceDefaults: "工作区默认设置",
+      workspaceDefaultsTitle: "工作区默认预设",
+      workspaceDefaultsDescription:
+        "为「{{name}}」配置新建线程时的默认 Provider 实例、模型与权限模式；留空则沿用全局默认设置。",
+      workspaceDefaultsInstanceLabel: "默认 Provider 实例",
+      workspaceDefaultsModelLabel: "默认模型",
+      workspaceDefaultsPermissionLabel: "默认权限模式",
+      workspaceDefaultsFollowGlobal: "跟随全局默认",
+      workspaceDefaultsClear: "清除",
+      workspaceDefaultsResetAll: "恢复全部全局默认",
+      workspaceDefaultsCancel: "取消",
+      workspaceDefaultsSave: "保存",
+      workspaceDefaultsSaved: "已保存工作区默认预设",
       manageWorktrees: "管理 Worktrees",
       relocateWorkspace: "重新定位目录",
       removeWorkspace: "移除空工作区",
@@ -266,6 +279,13 @@ export const shellLocale = defineLocaleBundle({
       confirmAction: "确认退出",
       settlingButton: "正在退出…",
     },
+    uncleanExit: {
+      title: "检测到上次异常退出",
+      description:
+        "上次运行（运行编号 {{runId}}）未能正常结束。如有问题，可一键导出诊断包用于排查。",
+      exportDiagnostic: "导出诊断包",
+      dismiss: "忽略",
+    },
     deleteThreadDialog: {
       title: "永久删除线程？",
       description:
@@ -358,6 +378,19 @@ export const shellLocale = defineLocaleBundle({
       openWorkspace: "Open local folder",
       newThreadInWorkspace: "New thread in {{name}}",
       workspaceMoreActions: "More workspace actions",
+      workspaceDefaults: "Workspace Defaults",
+      workspaceDefaultsTitle: "Workspace Default Presets",
+      workspaceDefaultsDescription:
+        'Configure the default Provider instance, model, and permission mode for new threads in "{{name}}". Unset fields inherit global defaults.',
+      workspaceDefaultsInstanceLabel: "Default Provider instance",
+      workspaceDefaultsModelLabel: "Default model",
+      workspaceDefaultsPermissionLabel: "Default permission mode",
+      workspaceDefaultsFollowGlobal: "Follow global default",
+      workspaceDefaultsClear: "Clear",
+      workspaceDefaultsResetAll: "Reset all to global defaults",
+      workspaceDefaultsCancel: "Cancel",
+      workspaceDefaultsSave: "Save",
+      workspaceDefaultsSaved: "Workspace default presets saved",
       manageWorktrees: "Manage Worktrees",
       relocateWorkspace: "Relocate folder",
       removeWorkspace: "Remove empty workspace",
@@ -583,6 +616,13 @@ export const shellLocale = defineLocaleBundle({
       stayAction: "Stay",
       confirmAction: "Confirm quit",
       settlingButton: "Quitting…",
+    },
+    uncleanExit: {
+      title: "Previous session exited unexpectedly",
+      description:
+        "The previous run ({{runId}}) did not shut down cleanly. You can export a diagnostic bundle to investigate.",
+      exportDiagnostic: "Export diagnostic bundle",
+      dismiss: "Dismiss",
     },
     deleteThreadDialog: {
       title: "Delete thread permanently?",

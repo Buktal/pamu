@@ -18,6 +18,7 @@ import {
   MoreHorizontal,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -29,9 +30,17 @@ import {
   SmoothCollapsibleContent,
 } from "@/components/motion";
 import {
+  AppContextMenuContent,
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import {
+  ContextMenu,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -60,6 +69,7 @@ export interface WorkspaceSidebarGroupProps {
   onSelectWorkspace: () => void;
   onSelectThread: (thread: Thread) => void;
   onQuickNewThread: () => void;
+  onEditDefaults?: () => void;
   onImportNativeSessions?: () => void;
   onManageWorktrees?: () => void;
   onRelocate: () => void;
@@ -72,6 +82,179 @@ export interface WorkspaceSidebarGroupProps {
   onArchiveThread: (thread: Thread) => Promise<void>;
   onExportThread: (thread: Thread, format: ThreadExportFormat) => Promise<void>;
   onRequestDeleteThread: (thread: Thread) => void;
+}
+
+interface WorkspaceActionFlags {
+  showEditDefaults: boolean;
+  showImportNativeSessions: boolean;
+  showManageWorktrees: boolean;
+  showRemoveEmpty: boolean;
+}
+
+// Renders the workspace header right-click context menu matching the overflow actions menu.
+function WorkspaceContextMenuContent({
+  flags,
+  onEditDefaults,
+  onImportNativeSessions,
+  onManageWorktrees,
+  onRemoveEmpty,
+}: {
+  flags: WorkspaceActionFlags;
+  onEditDefaults?: () => void;
+  onImportNativeSessions?: () => void;
+  onManageWorktrees?: () => void;
+  onRemoveEmpty: () => void;
+}) {
+  const { t } = useTranslation();
+  const hasPrimary =
+    flags.showEditDefaults ||
+    flags.showImportNativeSessions ||
+    flags.showManageWorktrees;
+  return (
+    <AppContextMenuContent className="w-52">
+      <ContextMenuGroup>
+        {flags.showEditDefaults && (
+          <ContextMenuItem
+            data-testid="workspace-context-defaults"
+            onClick={() => onEditDefaults?.()}
+          >
+            <SlidersHorizontal />
+            <span>{t("sidebar.workspaceDefaults")}</span>
+          </ContextMenuItem>
+        )}
+        {flags.showImportNativeSessions && (
+          <ContextMenuItem
+            data-testid="workspace-context-import-native-sessions"
+            onClick={() => onImportNativeSessions?.()}
+          >
+            <Download />
+            <span>{t("sessionImport.entryAction")}</span>
+          </ContextMenuItem>
+        )}
+        {flags.showManageWorktrees && (
+          <ContextMenuItem
+            data-testid="workspace-context-manage-worktrees"
+            onClick={() => onManageWorktrees?.()}
+          >
+            <FolderGit2 />
+            <span>{t("sidebar.manageWorktrees")}</span>
+          </ContextMenuItem>
+        )}
+        {hasPrimary && flags.showRemoveEmpty && <ContextMenuSeparator />}
+        {flags.showRemoveEmpty && (
+          <ContextMenuItem
+            variant="destructive"
+            data-testid="workspace-context-remove-workspace"
+            onClick={onRemoveEmpty}
+          >
+            <Trash2 />
+            <span>{t("sidebar.removeWorkspace")}</span>
+          </ContextMenuItem>
+        )}
+      </ContextMenuGroup>
+    </AppContextMenuContent>
+  );
+}
+
+// Renders the workspace header overflow dropdown menu button and its action items.
+function WorkspaceOverflowMenu({
+  flags,
+  menuOpen,
+  onMenuOpenChange,
+  onEditDefaults,
+  onImportNativeSessions,
+  onManageWorktrees,
+  onRemoveEmpty,
+}: {
+  flags: WorkspaceActionFlags;
+  menuOpen: boolean;
+  onMenuOpenChange: (open: boolean) => void;
+  onEditDefaults?: () => void;
+  onImportNativeSessions?: () => void;
+  onManageWorktrees?: () => void;
+  onRemoveEmpty: () => void;
+}) {
+  const { t } = useTranslation();
+  const hasPrimary =
+    flags.showEditDefaults ||
+    flags.showImportNativeSessions ||
+    flags.showManageWorktrees;
+  return (
+    <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-testid="workspace-more-actions"
+            aria-label={t("sidebar.workspaceMoreActions")}
+            title={t("sidebar.workspaceMoreActions")}
+            className={cn(
+              "text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
+              menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+            )}
+          />
+        }
+      >
+        <MoreHorizontal className="size-3.5" />
+      </DropdownMenuTrigger>
+      <AppDropdownMenuContent align="end" sideOffset={4}>
+        <DropdownMenuGroup>
+          {flags.showEditDefaults && (
+            <AppDropdownMenuItem
+              data-testid="workspace-menu-defaults"
+              onClick={() => {
+                onMenuOpenChange(false);
+                onEditDefaults?.();
+              }}
+            >
+              <SlidersHorizontal />
+              <span>{t("sidebar.workspaceDefaults")}</span>
+            </AppDropdownMenuItem>
+          )}
+          {flags.showImportNativeSessions && (
+            <AppDropdownMenuItem
+              data-testid="workspace-menu-import-native-sessions"
+              onClick={() => {
+                onMenuOpenChange(false);
+                onImportNativeSessions?.();
+              }}
+            >
+              <Download />
+              <span>{t("sessionImport.entryAction")}</span>
+            </AppDropdownMenuItem>
+          )}
+          {flags.showManageWorktrees && (
+            <AppDropdownMenuItem
+              data-testid="workspace-menu-manage-worktrees"
+              onClick={() => {
+                onMenuOpenChange(false);
+                onManageWorktrees?.();
+              }}
+            >
+              <FolderGit2 />
+              <span>{t("sidebar.manageWorktrees")}</span>
+            </AppDropdownMenuItem>
+          )}
+          {hasPrimary && flags.showRemoveEmpty && <DropdownMenuSeparator />}
+          {flags.showRemoveEmpty && (
+            <AppDropdownMenuItem
+              variant="destructive"
+              data-testid="workspace-menu-remove-workspace"
+              onClick={() => {
+                onMenuOpenChange(false);
+                onRemoveEmpty();
+              }}
+            >
+              <Trash2 />
+              <span>{t("sidebar.removeWorkspace")}</span>
+            </AppDropdownMenuItem>
+          )}
+        </DropdownMenuGroup>
+      </AppDropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 // Renders one workspace folder group with its pinned/recent threads and batched expansion button.
@@ -88,6 +271,7 @@ export function WorkspaceSidebarGroup({
   onSelectWorkspace,
   onSelectThread,
   onQuickNewThread,
+  onEditDefaults,
   onImportNativeSessions,
   onManageWorktrees,
   onRelocate,
@@ -112,16 +296,96 @@ export function WorkspaceSidebarGroup({
     visibleUnpinnedLimit,
     false,
   );
-  const showImportNativeSessions =
-    workspace.available && Boolean(onImportNativeSessions);
-  const showManageWorktrees =
-    workspace.available && workspace.isGitRepo && Boolean(onManageWorktrees);
-  const showRemoveEmpty = canRemoveWorkspace(
-    threads.length,
-    hasArchivedThreads,
-  );
+  const flags: WorkspaceActionFlags = {
+    showEditDefaults: Boolean(onEditDefaults),
+    showImportNativeSessions:
+      workspace.available && Boolean(onImportNativeSessions),
+    showManageWorktrees:
+      workspace.available && workspace.isGitRepo && Boolean(onManageWorktrees),
+    showRemoveEmpty: canRemoveWorkspace(threads.length, hasArchivedThreads),
+  };
   const showOverflowMenu =
-    showImportNativeSessions || showManageWorktrees || showRemoveEmpty;
+    flags.showEditDefaults ||
+    flags.showImportNativeSessions ||
+    flags.showManageWorktrees ||
+    flags.showRemoveEmpty;
+
+  const headerRow = (
+    <div
+      className={cn(
+        "group mx-2 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1 transition-colors hover:bg-sidebar-accent",
+        isSelectedWorkspace && "bg-selected",
+      )}
+    >
+      <CollapsibleTrigger
+        render={
+          <Pressable
+            type="button"
+            title={workspace.path}
+            onClick={() => {
+              if (isCollapsed) {
+                onSelectWorkspace();
+              }
+            }}
+            className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg pl-2.5 pr-1 text-left text-base font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        {workspace.available ? (
+          <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+        ) : (
+          <AlertTriangle className="size-4 shrink-0 text-warning" />
+        )}
+        <span className="truncate">{workspace.name}</span>
+      </CollapsibleTrigger>
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        {!workspace.available ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={!hostActionsAvailable}
+            title={t("sidebar.relocateWorkspace")}
+            onClick={onRelocate}
+            className="gap-1 rounded-md px-1.5 font-medium text-warning hover:text-warning"
+          >
+            <RefreshCw />
+            <span>{t("sidebar.workspaceMissing")}</span>
+          </Button>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("sidebar.newThreadInWorkspace", {
+                name: workspace.name,
+              })}
+              title={t("sidebar.newThreadInWorkspace", {
+                name: workspace.name,
+              })}
+              onClick={onQuickNewThread}
+              className="text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 group-hover:opacity-100"
+            >
+              <Plus className="size-3.5" />
+            </Button>
+            {showOverflowMenu && (
+              <WorkspaceOverflowMenu
+                flags={flags}
+                menuOpen={menuOpen}
+                onMenuOpenChange={setMenuOpen}
+                onEditDefaults={onEditDefaults}
+                onImportNativeSessions={onImportNativeSessions}
+                onManageWorktrees={onManageWorktrees}
+                onRemoveEmpty={onRemoveEmpty}
+              />
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <Collapsible
@@ -129,136 +393,20 @@ export function WorkspaceSidebarGroup({
       onOpenChange={onToggleCollapse}
       className="flex flex-col gap-0.5"
     >
-      <div
-        className={cn(
-          "group mx-2 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1 transition-colors hover:bg-sidebar-accent",
-          isSelectedWorkspace && "bg-selected",
-        )}
-      >
-        <CollapsibleTrigger
-          render={
-            <Pressable
-              type="button"
-              title={workspace.path}
-              onClick={() => {
-                if (isCollapsed) {
-                  onSelectWorkspace();
-                }
-              }}
-              className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg pl-2.5 pr-1 text-left text-base font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          }
-        >
-          {workspace.available ? (
-            <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-          ) : (
-            <AlertTriangle className="size-4 shrink-0 text-warning" />
-          )}
-          <span className="truncate">{workspace.name}</span>
-        </CollapsibleTrigger>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          {!workspace.available ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={!hostActionsAvailable}
-              title={t("sidebar.relocateWorkspace")}
-              onClick={onRelocate}
-              className="gap-1 rounded-md px-1.5 font-medium text-warning hover:text-warning"
-            >
-              <RefreshCw />
-              <span>{t("sidebar.workspaceMissing")}</span>
-            </Button>
-          ) : (
-            <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("sidebar.newThreadInWorkspace", {
-                  name: workspace.name,
-                })}
-                title={t("sidebar.newThreadInWorkspace", {
-                  name: workspace.name,
-                })}
-                onClick={onQuickNewThread}
-                className="text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 group-hover:opacity-100"
-              >
-                <Plus className="size-3.5" />
-              </Button>
-              {showOverflowMenu && (
-                <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        data-testid="workspace-more-actions"
-                        aria-label={t("sidebar.workspaceMoreActions")}
-                        title={t("sidebar.workspaceMoreActions")}
-                        className={cn(
-                          "text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
-                          menuOpen
-                            ? "opacity-100"
-                            : "opacity-0 group-hover:opacity-100",
-                        )}
-                      />
-                    }
-                  >
-                    <MoreHorizontal className="size-3.5" />
-                  </DropdownMenuTrigger>
-                  <AppDropdownMenuContent align="end" sideOffset={4}>
-                    <DropdownMenuGroup>
-                      {showImportNativeSessions && (
-                        <AppDropdownMenuItem
-                          data-testid="workspace-menu-import-native-sessions"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onImportNativeSessions?.();
-                          }}
-                        >
-                          <Download />
-                          <span>{t("sessionImport.entryAction")}</span>
-                        </AppDropdownMenuItem>
-                      )}
-                      {showManageWorktrees && (
-                        <AppDropdownMenuItem
-                          data-testid="workspace-menu-manage-worktrees"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onManageWorktrees?.();
-                          }}
-                        >
-                          <FolderGit2 />
-                          <span>{t("sidebar.manageWorktrees")}</span>
-                        </AppDropdownMenuItem>
-                      )}
-                      {(showImportNativeSessions || showManageWorktrees) &&
-                        showRemoveEmpty && <DropdownMenuSeparator />}
-                      {showRemoveEmpty && (
-                        <AppDropdownMenuItem
-                          variant="destructive"
-                          data-testid="workspace-menu-remove-workspace"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onRemoveEmpty();
-                          }}
-                        >
-                          <Trash2 />
-                          <span>{t("sidebar.removeWorkspace")}</span>
-                        </AppDropdownMenuItem>
-                      )}
-                    </DropdownMenuGroup>
-                  </AppDropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </>
-          )}
-        </div>
-      </div>
+      {showOverflowMenu ? (
+        <ContextMenu>
+          <ContextMenuTrigger render={headerRow} />
+          <WorkspaceContextMenuContent
+            flags={flags}
+            onEditDefaults={onEditDefaults}
+            onImportNativeSessions={onImportNativeSessions}
+            onManageWorktrees={onManageWorktrees}
+            onRemoveEmpty={onRemoveEmpty}
+          />
+        </ContextMenu>
+      ) : (
+        headerRow
+      )}
 
       <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 px-2 pt-1">
         {visible.length === 0 ? (

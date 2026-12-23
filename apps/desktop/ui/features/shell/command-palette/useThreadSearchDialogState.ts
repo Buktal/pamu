@@ -207,12 +207,18 @@ function useDebouncedThreadFileSearch(params: {
 }
 
 // Handles ArrowUp/ArrowDown/Enter/Escape keyboard navigation while yielding to CJK IME composition.
-function handlePaletteKeyDown(
-  event: React.KeyboardEvent<HTMLInputElement>,
+export interface PaletteKeyboardEvent {
+  key: string;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+  nativeEvent: Pick<KeyboardEvent, "isComposing" | "keyCode" | "key">;
+}
+
+export function handlePaletteKeyDown(
+  event: PaletteKeyboardEvent,
   params: {
     unifiedRows: readonly UnifiedPaletteRow[];
     activeSelectedIndex: number;
-    searchError: string | null;
     setSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
     setSearchDialogOpen: (open: boolean) => void;
     onSelectFile: (entry: WorkspaceFileEntry) => void;
@@ -223,7 +229,6 @@ function handlePaletteKeyDown(
   const {
     unifiedRows,
     activeSelectedIndex,
-    searchError,
     setSelectedIndex,
     setSearchDialogOpen,
     onSelectFile,
@@ -246,7 +251,6 @@ function handlePaletteKeyDown(
   }
   if (event.key === "Enter") {
     event.preventDefault();
-    if (searchError) return;
     const target =
       activeSelectedIndex >= 0 ? unifiedRows[activeSelectedIndex] : undefined;
     if (!target) return;
@@ -366,7 +370,6 @@ function useThreadSearchSelectionActions(params: {
   unifiedRows: readonly UnifiedPaletteRow[];
   selectedIndex: number;
   setSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
-  searchError: string | null;
   shouldSearchThreads: boolean;
   trimmedQuery: string;
   activeWorkspaceId: string | null;
@@ -379,7 +382,6 @@ function useThreadSearchSelectionActions(params: {
     unifiedRows,
     selectedIndex,
     setSelectedIndex,
-    searchError,
     shouldSearchThreads,
     trimmedQuery,
     activeWorkspaceId,
@@ -452,7 +454,6 @@ function useThreadSearchSelectionActions(params: {
     handlePaletteKeyDown(event, {
       unifiedRows,
       activeSelectedIndex,
-      searchError,
       setSelectedIndex,
       setSearchDialogOpen,
       onSelectFile: handleSelectFile,
@@ -609,7 +610,6 @@ export function useThreadSearchDialogState(listboxId: string) {
     unifiedRows: rows.unifiedRows,
     selectedIndex,
     setSelectedIndex,
-    searchError: search.searchError,
     shouldSearchThreads,
     trimmedQuery,
     activeWorkspaceId: context.activeWorkspaceId,

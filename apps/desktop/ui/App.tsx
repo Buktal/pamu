@@ -25,6 +25,7 @@ import {
   Sidebar,
   TitleBar,
   type TitleBarThreadChrome,
+  UncleanExitRecoveryBanner,
   useAppShellStage,
 } from "@/features/shell";
 import { ThreadExportMenu, ThreadView } from "@/features/threads";
@@ -201,6 +202,7 @@ function App() {
         onToggleTerminal={stage.handleToggleTerminal}
         hideWindowControls={stage.showRightSidePane}
       />
+      <UncleanExitRecoveryBanner />
       <ShellWorkspaceBody
         activeView={stage.activeView}
         initialProbing={stage.initialProbing}

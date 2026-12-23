@@ -39,6 +39,7 @@ import {
   ForkDestinationMenu,
   type ThreadForkContext,
 } from "@/features/threads/fork";
+import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import { extractAssistantTurnMarkdown } from "@/features/threads/submission/followupQueueStore";
 import { interruptedReasonKey } from "@/features/threads/submission/recoveryModel";
 import {
@@ -228,7 +229,7 @@ interface UserMessageRowProps {
   searchQuery?: string;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
-  onEditAndResend?: (prompt: string) => void;
+  onEditAndResend?: (source: EditAndResendSource) => void;
 }
 
 // Finds inline case-insensitive highlight ranges inside a workspace reference label for Mod+F parity.
@@ -404,15 +405,17 @@ export function UserMessageRow({
           )}
         </div>
       </div>
-      {text.trim().length > 0 && (
+      {(text.trim().length > 0 || (references?.length ?? 0) > 0) && (
         <div
           data-testid="user-turn-hover-actions"
           className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
         >
-          <CopyMarkdownActionButton
-            text={text}
-            testId="copy-user-markdown-button"
-          />
+          {text.trim().length > 0 && (
+            <CopyMarkdownActionButton
+              text={text}
+              testId="copy-user-markdown-button"
+            />
+          )}
           {onEditAndResend && (
             <Tooltip>
               <TooltipTrigger
@@ -423,7 +426,13 @@ export function UserMessageRow({
                     size="icon-sm"
                     data-testid="edit-resend-user-turn-button"
                     aria-label={t("thread.editAndResendAction")}
-                    onClick={() => onEditAndResend(text)}
+                    onClick={() =>
+                      onEditAndResend({
+                        prompt: text,
+                        references: references ?? [],
+                        attachments,
+                      })
+                    }
                     className="text-muted-foreground hover:text-foreground"
                   />
                 }

@@ -26,7 +26,7 @@ Pamu 基于 Tauri 与 Rust 构建，通过统一的本地桌面界面编排与�
 ## 核心能力
 
 - **复用自有订阅与本地 CLI**：不转售 Token，不经第三方中转提示词，直接运行本机已登录的 Agent CLI。
-- **五家原生集成与通用 ACP**：自动探测本地 CLI，支持在 **智能体市场** 获取官方原渠道安装与升级命令引导，并支持多实例配置与独立凭据隔离。
+- **五家原生集成与通用 ACP**：自动探测本地 CLI，支持在 **设置 → Providers（智能体市场）** 获取官方原渠道安装与升级命令引导，并支持多实例配置与独立凭据隔离。
 - **本地数据所有权**：工作区、线程历史、设置与凭据均存储在本地（`agent.sqlite3`、版本化 `settings.json` 与 OS Keyring + 加密 `secrets.enc`），无需云端账号或遥测后台。
 - **内置只读文件预览、Git 与终端**：在统一工作区路径边界内浏览、全文检索与只读预览文件（支持一键在外部编辑器打开），查看 Diff、切换分支、按文件暂存并本地提交、创建或关联拉取请求，以及运行归属工作区的内置 PTY 终端。
 - **安全退出与重启恢复**：退出或更新前显式确认在途轮次、待审批请求与活跃宿主任务，干净回收受管子进程树，重启后自动对账中断轮次。
@@ -45,14 +45,14 @@ Pamu 基于 Tauri 与 Rust 构建，通过统一的本地桌面界面编排与�
 
 ### 接入 Agent Provider
 
-使用前需至少就绪一家已安装并完成认证的 Agent（可通过首启引导或 **智能体市场** 配置）：
+使用前需至少就绪一家已安装并完成认证的 Agent（可通过首启引导或 **设置 → Providers（智能体市场）** 配置）：
 
 - **Claude Code**：安装 Claude Code（随包 SDK 桥接依赖本机 Node.js 18.14+）并执行 `claude auth login`。
 - **Codex**：安装 Codex CLI 并执行 `codex login`。
-- **Google Antigravity**：安装 `agy` CLI，并在 **智能体市场** 选择认证方式完成应用内隔离登录。
+- **Google Antigravity**：安装 `agy` CLI，并在 **设置 → Providers（智能体市场）** 选择认证方式完成应用内隔离登录。
 - **OpenCode 2.x**：使用本机 OpenCode 2.x CLI 或连接已有的远端 OpenCode 2.x 服务 URL。
 - **Pi**：安装 Pi 并配置对应模型提供方凭据后即可创建线程。
-- **通用 ACP**：在 **智能体市场** 添加自定义本地 ACP 命令或从官方 ACP Registry 接入，并在会话握手阶段动态协商能力。
+- **通用 ACP**：在 **设置 → Providers（智能体市场）** 添加自定义本地 ACP 命令或从官方 ACP Registry 接入，并在会话握手阶段动态协商能力。
 
 `SHA256SUMS` 校验、Windows SmartScreen / macOS Gatekeeper 首次放行与更新说明见[文档](#文档)中的安装、Provider 配置与排障指南。
 

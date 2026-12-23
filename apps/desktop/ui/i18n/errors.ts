@@ -220,7 +220,8 @@ const zhErrorCodes = {
     "无法连接官方 ACP 目录，当前已回退离线缓存或仅展示内置智能体。",
   marketplace_registry_invalid:
     "官方 ACP 目录数据校验未通过，已保留上次合法离线缓存。",
-  marketplace_agent_not_found: "智能体市场中未找到目标条目。",
+  marketplace_agent_not_found:
+    "在设置 → Providers（智能体市场）中未找到目标条目。",
   acp_auth_method_unsupported:
     "当前 ACP 实例不支持所选认证方式，请刷新状态后重试。",
   external_mcp_limit_reached:
@@ -523,7 +524,7 @@ const enErrorCodes = {
   marketplace_registry_invalid:
     "The official ACP Registry payload failed validation; the last valid offline cache has been kept.",
   marketplace_agent_not_found:
-    "The requested agent was not found in the Agent Marketplace.",
+    "The requested agent was not found in Settings → Providers (Agent Marketplace).",
   acp_auth_method_unsupported:
     "This ACP instance does not support the requested authentication method.",
   external_mcp_limit_reached:

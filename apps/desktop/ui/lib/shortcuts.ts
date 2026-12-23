@@ -241,7 +241,9 @@ export function getShortcutSpec(id: ShortcutId): ShortcutSpec {
 }
 
 // Detects active IME composition across WebView2, WKWebView, and WebKitGTK (`isComposing`, `keyCode === 229`, or `Process` key).
-export function isImeComposing(event: KeyboardEvent): boolean {
+export function isImeComposing(
+  event: Pick<KeyboardEvent, "isComposing" | "keyCode" | "key">,
+): boolean {
   return event.isComposing || event.keyCode === 229 || event.key === "Process";
 }
 
