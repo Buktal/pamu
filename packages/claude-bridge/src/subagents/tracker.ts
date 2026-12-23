@@ -17,9 +17,21 @@ import type {
   ToolCallStatus,
 } from "@pamu/contracts";
 import { emit, runtime } from "@/state";
-import { markStarted, type Turn } from "@/turns";
+import {
+  appendBoundedBlockTrack,
+  type BoundedBlockTrack,
+  diffBoundedBlockTrack,
+  markStarted,
+  type Turn,
+} from "@/turns";
 import { asRecord, compactTitle, formatPayload } from "@/util";
 import { hydrateClaudeSubagentHistory } from "./history";
+import {
+  buildPromptPreview,
+  emitSubagentItemDelta,
+  extractNestedToolResultText,
+  type SubagentItemDeltaPatch,
+} from "./protocol";
 
 type ClaudeTaskSystemMessage =
   | SDKTaskStartedMessage
@@ -39,8 +51,8 @@ interface TrackedSubagent {
   hasDetailedStream: boolean;
   currentStepSummary: string | null;
   error: string | null;
-  textBlocks: Map<string, string>;
-  reasoningBlocks: Map<string, string>;
+  textBlocks: Map<string, BoundedBlockTrack>;
+  reasoningBlocks: Map<string, BoundedBlockTrack>;
   toolMeta: Map<string, { toolName: string }>;
   streamMessageId: string | undefined;
   streamBlocks: Map<
@@ -56,44 +68,9 @@ interface AgentToolHint {
   promptPreview: string | null;
 }
 
-const MAX_PROMPT_PREVIEW_CHARS = 512;
-
-// Truncates a prompt string into a concise single-paragraph preview.
-function buildPromptPreview(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (trimmed.length <= MAX_PROMPT_PREVIEW_CHARS) return trimmed;
-  return `${trimmed.slice(0, MAX_PROMPT_PREVIEW_CHARS - 1)}…`;
-}
-
 // Returns true when a top-level Claude tool invocation spawns or resumes a native subagent.
 export function isClaudeSubagentToolName(toolName: string): boolean {
   return toolName === "Agent" || toolName === "Task";
-}
-
-// Extracts readable string content from a nested Anthropic `tool_result` block payload.
-function extractNestedToolResultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return formatPayload(content) ?? "";
-  const parts: string[] = [];
-  for (const item of content) {
-    if (typeof item === "string") {
-      parts.push(item);
-      continue;
-    }
-    const record = asRecord(item);
-    if (!record) continue;
-    if (record.type === "text" && typeof record.text === "string") {
-      parts.push(record.text);
-    } else if (typeof record.content === "string") {
-      parts.push(record.content);
-    } else {
-      const formatted = formatPayload(record);
-      if (formatted) parts.push(formatted);
-    }
-  }
-  return parts.join("\n").trim();
 }
 
 // Tracks active Claude subagent lifecycles, tool_use_id <-> task_id aliases, and nested stream items.
@@ -102,13 +79,34 @@ export class ClaudeSubagentTracker {
   private readonly aliasToCanonical = new Map<string, string>();
   private readonly toolHints = new Map<string, AgentToolHint>();
   private readonly activeInteractionOrigins = new Map<string, string>();
+  private readonly pendingHydrations = new Set<Promise<void>>();
+  private turnGeneration = 0;
+
+  // Awaits bounded in-flight subagent history hydrations for the active turn before emitting `turnFinished`.
+  async settlePendingHydrations(timeoutMs = 1500): Promise<void> {
+    if (this.pendingHydrations.size === 0) return;
+    const tasks = [...this.pendingHydrations];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(tasks),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
 
   // Clears per-turn subagent tracking caches once a parent turn settles.
   clearTurn() {
+    this.turnGeneration += 1;
     this.subagents.clear();
     this.aliasToCanonical.clear();
     this.toolHints.clear();
     this.activeInteractionOrigins.clear();
+    this.pendingHydrations.clear();
   }
 
   // Records metadata from a top-level `Agent`/`Task` tool call so nested frames inherit rich labels.
@@ -284,13 +282,11 @@ export class ClaudeSubagentTracker {
       if (!block || typeof block.type !== "string") return;
       const key = `${message.message.id}:${index}`;
       if (block.type === "text" && typeof block.text === "string") {
-        const seen = subagent.textBlocks.get(key) ?? "";
-        if (block.text.startsWith(seen)) {
-          const suffix = block.text.slice(seen.length);
-          if (suffix) this.emitSubagentTextDelta(turn, subagent, key, suffix);
-        } else if (!seen && block.text) {
-          this.emitSubagentTextDelta(turn, subagent, key, block.text);
-        }
+        const suffix = diffBoundedBlockTrack(
+          subagent.textBlocks.get(key),
+          block.text,
+        );
+        if (suffix) this.emitSubagentTextDelta(turn, subagent, key, suffix);
         this.emitSubagentDelta(turn, subagent, {
           itemId: key,
           kind: "assistant_text",
@@ -300,14 +296,12 @@ export class ClaudeSubagentTracker {
         block.type === "thinking" &&
         typeof block.thinking === "string"
       ) {
-        const seen = subagent.reasoningBlocks.get(key) ?? "";
-        if (block.thinking.startsWith(seen)) {
-          const suffix = block.thinking.slice(seen.length);
-          if (suffix) {
-            this.emitSubagentReasoningDelta(turn, subagent, key, suffix);
-          }
-        } else if (!seen && block.thinking) {
-          this.emitSubagentReasoningDelta(turn, subagent, key, block.thinking);
+        const suffix = diffBoundedBlockTrack(
+          subagent.reasoningBlocks.get(key),
+          block.thinking,
+        );
+        if (suffix) {
+          this.emitSubagentReasoningDelta(turn, subagent, key, suffix);
         }
         this.emitSubagentDelta(turn, subagent, {
           itemId: key,
@@ -550,19 +544,27 @@ export class ClaudeSubagentTracker {
       entry.currentStepSummary = compactTitle(summary);
     }
     this.emitLifecycle(turn, entry);
-    // When no live nested stream arrived for this subagent, hydrate bounded history via `getSubagentMessages`.
+    // When no live nested stream arrived for this subagent, hydrate bounded history via `getSubagentMessages`
+    // and track the task so `query.ts` can settle it before emitting `turnFinished` (discarding if turn closed).
     if (!entry.hasDetailedStream) {
       const agentId = entry.taskId ?? entry.nativeSubagentId;
-      void hydrateClaudeSubagentHistory(
+      const gen = this.turnGeneration;
+      const task = hydrateClaudeSubagentHistory(
         turn.id,
         entry.nativeSubagentId,
         agentId,
-      ).then((hydrated) => {
-        if (hydrated) {
-          entry.hasDetailedStream = true;
-          this.emitLifecycle(turn, entry);
-        }
-      });
+        () => this.turnGeneration === gen,
+      )
+        .then((hydrated) => {
+          if (hydrated && this.turnGeneration === gen) {
+            entry.hasDetailedStream = true;
+            this.emitLifecycle(turn, entry);
+          }
+        })
+        .finally(() => {
+          this.pendingHydrations.delete(task);
+        });
+      this.pendingHydrations.add(task);
     }
   }
 
@@ -663,7 +665,7 @@ export class ClaudeSubagentTracker {
     });
   }
 
-  // Appends and emits one nested subagent assistant text delta.
+  // Appends and emits one nested subagent assistant text delta under a bounded prefix cap.
   private emitSubagentTextDelta(
     turn: Turn,
     subagent: TrackedSubagent,
@@ -672,7 +674,7 @@ export class ClaudeSubagentTracker {
   ) {
     subagent.textBlocks.set(
       itemId,
-      (subagent.textBlocks.get(itemId) ?? "") + text,
+      appendBoundedBlockTrack(subagent.textBlocks.get(itemId), text),
     );
     this.emitSubagentDelta(turn, subagent, {
       itemId,
@@ -681,51 +683,17 @@ export class ClaudeSubagentTracker {
     });
   }
 
-  // Emits a normalized `subagentItemDelta` event with null defaults for omitted fields.
+  // Emits a normalized `subagentItemDelta` event and marks live detailed streaming active.
   private emitSubagentDelta(
     turn: Turn,
     subagent: TrackedSubagent,
-    patch: {
-      itemId: string;
-      kind:
-        | "assistant_text"
-        | "reasoning"
-        | "tool_call"
-        | "plan_update"
-        | "failure";
-      title?: string | null;
-      rawToolName?: string | null;
-      rawInput?: Record<string, unknown> | null;
-      status?: "running" | "completed" | "failed" | null;
-      textDelta?: string | null;
-      inputPreview?: string | null;
-      outputDelta?: string | null;
-      error?: string | null;
-      completed?: boolean;
-    },
+    patch: SubagentItemDeltaPatch,
   ) {
     subagent.hasDetailedStream = true;
-    emit({
-      type: "subagentItemDelta",
-      turnId: turn.id,
-      delta: {
-        nativeSubagentId: subagent.nativeSubagentId,
-        itemId: patch.itemId,
-        kind: patch.kind,
-        title: patch.title ?? null,
-        rawToolName: patch.rawToolName ?? null,
-        rawInput: patch.rawInput ?? null,
-        status: patch.status ?? null,
-        textDelta: patch.textDelta ?? null,
-        inputPreview: patch.inputPreview ?? null,
-        outputDelta: patch.outputDelta ?? null,
-        error: patch.error ?? null,
-        completed: patch.completed ?? false,
-      },
-    });
+    emitSubagentItemDelta(turn.id, subagent.nativeSubagentId, patch);
   }
 
-  // Appends and emits one nested subagent reasoning delta.
+  // Appends and emits one nested subagent reasoning delta under a bounded prefix cap.
   private emitSubagentReasoningDelta(
     turn: Turn,
     subagent: TrackedSubagent,
@@ -734,7 +702,7 @@ export class ClaudeSubagentTracker {
   ) {
     subagent.reasoningBlocks.set(
       itemId,
-      (subagent.reasoningBlocks.get(itemId) ?? "") + text,
+      appendBoundedBlockTrack(subagent.reasoningBlocks.get(itemId), text),
     );
     this.emitSubagentDelta(turn, subagent, {
       itemId,

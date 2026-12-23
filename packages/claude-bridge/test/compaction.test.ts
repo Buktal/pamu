@@ -233,4 +233,33 @@ describe("Claude bridge compaction & context usage protocol", () => {
     };
     expect(extractModelContextWindow(modelUsage)).toBe(200_000);
   });
+
+  test("caps buffered manual compaction summary at 64 KiB", () => {
+    const events: ProviderEvent[] = [];
+    const tracker = new ClaudeCompactionTracker((event) => events.push(event));
+    tracker.beginTurn("turn-c-cap", true);
+    tracker.consumeSystemMessage({
+      type: "system",
+      subtype: "compact_boundary",
+      compact_metadata: {
+        trigger: "manual",
+        pre_tokens: 1000,
+        post_tokens: 200,
+      },
+      uuid: "u-cap",
+      session_id: "sess-1",
+    });
+
+    const chunk = "a".repeat(30_000);
+    tracker.appendManualSummary(chunk);
+    tracker.appendManualSummary(chunk);
+    tracker.appendManualSummary(chunk);
+    tracker.finishManualTurnSuccess(null);
+
+    const completed = events.find((ev) => ev.type === "compactionCompleted");
+    expect(completed?.type).toBe("compactionCompleted");
+    if (completed?.type === "compactionCompleted") {
+      expect(completed.summary?.length).toBe(64 * 1024);
+    }
+  });
 });

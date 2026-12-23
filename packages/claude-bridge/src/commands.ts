@@ -435,21 +435,34 @@ async function readStdinText(): Promise<string> {
   return raw.trim();
 }
 
-// Runs one standalone JSON CLI subcommand, writes its structured envelope to stdout, and exits.
+// Writes `payload` to stdout and waits for drain/finish before exiting so >64 KiB JSON never truncates.
+async function writeStdoutAndExit(
+  payload: string,
+  code: number,
+): Promise<never> {
+  await new Promise<void>((resolve) => {
+    process.stdout.write(payload, () => resolve());
+  });
+  process.exit(code);
+}
+
+// Runs one standalone JSON CLI subcommand, flushes its structured envelope to stdout, and exits.
 async function runStandaloneJson(
   work: () => Promise<Record<string, unknown>>,
   formatError?: (error: unknown) => Record<string, unknown>,
 ): Promise<never> {
   try {
     const payload = await work();
-    process.stdout.write(`${JSON.stringify({ ok: true, ...payload })}\n`);
-    process.exit(0);
+    return await writeStdoutAndExit(
+      `${JSON.stringify({ ok: true, ...payload })}\n`,
+      0,
+    );
   } catch (error) {
     const extra = formatError ? formatError(error) : {};
-    process.stdout.write(
+    return await writeStdoutAndExit(
       `${JSON.stringify({ ok: false, ...extra, error: errorText(error) })}\n`,
+      1,
     );
-    process.exit(1);
   }
 }
 

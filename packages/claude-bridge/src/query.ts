@@ -6,7 +6,6 @@ import {
   query,
   type SDKMessage,
   type SDKUserMessage,
-  type SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 import { collectCatalogFromQuery, mapClaudeSlashCommands } from "./catalog";
 import {
@@ -16,7 +15,7 @@ import {
   extractModelContextWindow,
 } from "./compaction";
 import { canUseTool } from "./interactions";
-import type { ClaudeQueryPolicy } from "./policy";
+import { type ClaudeQueryPolicy, resolveBridgeSettingSources } from "./policy";
 import {
   bindSession,
   emit,
@@ -235,7 +234,10 @@ async function consume(run: QueryRun) {
         run.abort.abort();
         break;
       }
-      if (result) finish(result);
+      if (result) {
+        await runtime.subagents.settlePendingHydrations();
+        finish(result);
+      }
     }
   } catch (error) {
     const message = errorText(error);
@@ -256,23 +258,7 @@ async function consume(run: QueryRun) {
   }
 }
 
-// Parses Pamu's allowed settingSources env var, defaulting fail-closed to ["user"] only.
-export function resolveBridgeSettingSources(
-  raw: string | undefined = process.env.PAMU_CLAUDE_SETTING_SOURCES,
-): SettingSource[] {
-  if (!raw || raw.trim().length === 0) {
-    return ["user"];
-  }
-  const allowed = new Set<SettingSource>(["user", "project", "local"]);
-  const parsed: SettingSource[] = [];
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim() as SettingSource;
-    if (allowed.has(trimmed) && !parsed.includes(trimmed)) {
-      parsed.push(trimmed);
-    }
-  }
-  return parsed.length > 0 ? parsed : ["user"];
-}
+export { resolveBridgeSettingSources };
 
 // Reads the optional temporary restricted settings file path injected by the Rust adapter.
 export function resolveBridgeRestrictedSettingsPath(

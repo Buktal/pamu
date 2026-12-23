@@ -40,6 +40,8 @@ export interface ClaudeModelUsageLike {
   contextWindow?: number | null;
 }
 
+const MAX_COMPACTION_SUMMARY_CHARS = 64 * 1024;
+
 interface ActiveCompactionCycle {
   started: boolean;
   settled: boolean;
@@ -47,6 +49,7 @@ interface ActiveCompactionCycle {
   trigger: CompactionTrigger;
   usage: ContextUsage | null;
   summaryChunks: string[];
+  summaryChars: number;
 }
 
 // Formats the native Claude CLI `/compact` prompt with optional custom compaction instructions.
@@ -127,6 +130,7 @@ export class ClaudeCompactionTracker {
           trigger: "manual",
           usage: null,
           summaryChunks: [],
+          summaryChars: 0,
         }
       : null;
   }
@@ -151,11 +155,15 @@ export class ClaudeCompactionTracker {
     return this.contextWindow;
   }
 
-  // Buffers summary text produced during a manual `/compact` turn without emitting plain `textDelta`.
+  // Buffers bounded summary text produced during a manual `/compact` turn without emitting plain `textDelta`.
   appendManualSummary(text: string): void {
     if (!this.isManualCompactionTurn || !this.cycle) return;
     if (text.trim().length === 0) return;
-    this.cycle.summaryChunks.push(text);
+    const remaining = MAX_COMPACTION_SUMMARY_CHARS - this.cycle.summaryChars;
+    if (remaining <= 0) return;
+    const chunk = text.slice(0, remaining);
+    this.cycle.summaryChunks.push(chunk);
+    this.cycle.summaryChars += chunk.length;
   }
 
   // Emits a `contextUsageUpdated` event for a non-compaction assistant/result usage observation.
@@ -295,6 +303,7 @@ export class ClaudeCompactionTracker {
         trigger,
         usage: null,
         summaryChunks: [],
+        summaryChars: 0,
       };
     }
     if (this.cycle.started) return;
