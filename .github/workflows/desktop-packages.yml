@@ -1,37 +1,7 @@
 name: Desktop packages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".cargo/config.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "core/**/Cargo.toml"
-      - "package.json"
-      - "bun.lock"
-      - "apps/desktop/package.json"
-      - "apps/desktop/tsconfig*.json"
-      - "apps/desktop/vite.config.ts"
-      - "packages/tsconfig/**"
-      - "packages/claude-bridge/**"
-      - ".config/mise.toml"
-      - ".config/mise.lock"
-      - "rust-toolchain.toml"
-      - "apps/desktop/src-tauri/Cargo.toml"
-      - "apps/desktop/src-tauri/build.rs"
-      - "apps/desktop/src-tauri/tauri*.conf.json"
-      - "apps/desktop/src-tauri/capabilities/**"
-      - "apps/desktop/src-tauri/icons/**"
-      - "apps/desktop/src-tauri/windows/**"
-      - "docker/smoke.Dockerfile"
-      - "scripts/build-claude-bridge.ts"
-      - "scripts/packaging/**"
-      - "xtask/**"
-      - ".github/actions/build-frontend-assets/**"
-      - ".github/actions/package-desktop-app/**"
-      - ".github/actions/setup-toolchain/**"
-      - ".github/workflows/desktop-packages.yml"
+  workflow_call:
   pull_request:
     # Opt-in on PRs via the `run-packaging` label so regular PR pushes never contend with CI
     # for GitHub's macOS ARM64 runner pool.
@@ -75,9 +45,20 @@ jobs:
             exit 0
           fi
           if [[ "$EVENT_NAME" == "schedule" ]]; then
-            last_sha="$(gh api "repos/${{ github.repository }}/actions/workflows/desktop-packages.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
-            if [[ -n "$last_sha" && "$last_sha" == "${{ github.sha }}" ]]; then
-              echo "HEAD (${{ github.sha }}) already succeeded in a prior packaging run; skipping nightly build."
+            all_present=true
+            for artifact in \
+              "pamu-windows-x64-${{ github.sha }}" \
+              "pamu-macos-arm64-${{ github.sha }}" \
+              "pamu-macos-x64-${{ github.sha }}" \
+              "pamu-ubuntu-x64-${{ github.sha }}"; do
+              count="$(gh api "repos/${{ github.repository }}/actions/artifacts?name=${artifact}" --jq '.total_count // 0')"
+              if [[ "$count" -eq 0 ]]; then
+                all_present=false
+                break
+              fi
+            done
+            if [[ "$all_present" == "true" ]]; then
+              echo "HEAD (${{ github.sha }}) already has all four platform package artifacts; skipping nightly build."
               echo "should_run=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi

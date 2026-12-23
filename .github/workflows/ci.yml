@@ -34,7 +34,49 @@ jobs:
       rust_test: ${{ steps.plan.outputs.rust_test }}
       contracts_only: ${{ steps.plan.outputs.contracts_only }}
       rust_platform: ${{ steps.plan.outputs.rust_platform }}
+      packaging: ${{ steps.plan.outputs.packaging }}
     steps:
+      - name: Checkout main commit for packaging path filter
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify main push packaging paths
+        id: main_packaging
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            packaging:
+              - ".cargo/config.toml"
+              - "Cargo.toml"
+              - "Cargo.lock"
+              - "core/**/Cargo.toml"
+              - "package.json"
+              - "bun.lock"
+              - "apps/desktop/package.json"
+              - "apps/desktop/tsconfig*.json"
+              - "apps/desktop/vite.config.ts"
+              - "packages/tsconfig/**"
+              - "packages/claude-bridge/**"
+              - ".config/mise.toml"
+              - ".config/mise.lock"
+              - "rust-toolchain.toml"
+              - "apps/desktop/src-tauri/Cargo.toml"
+              - "apps/desktop/src-tauri/build.rs"
+              - "apps/desktop/src-tauri/tauri*.conf.json"
+              - "apps/desktop/src-tauri/capabilities/**"
+              - "apps/desktop/src-tauri/icons/**"
+              - "apps/desktop/src-tauri/windows/**"
+              - "docker/smoke.Dockerfile"
+              - "scripts/build-claude-bridge.ts"
+              - "scripts/packaging/**"
+              - "xtask/**"
+              - ".github/actions/build-frontend-assets/**"
+              - ".github/actions/package-desktop-app/**"
+              - ".github/actions/setup-toolchain/**"
+              - ".github/workflows/desktop-packages.yml"
       - name: Classify pull request file paths
         id: filter
         if: github.event_name == 'pull_request'
@@ -159,6 +201,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          F_MAIN_PACKAGING: ${{ steps.main_packaging.outputs.packaging || 'false' }}
           F_AUTOMATION: ${{ steps.filter.outputs.automation || 'false' }}
           F_DOCS: ${{ steps.filter.outputs.docs || 'false' }}
           F_REPO_STATIC: ${{ steps.filter.outputs.repo_static || 'false' }}
@@ -181,6 +224,7 @@ jobs:
               echo "rust_test=true"
               echo "contracts_only=false"
               echo "rust_platform=true"
+              echo "packaging=$F_MAIN_PACKAGING"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -213,6 +257,7 @@ jobs:
             echo "rust_test=$rust_test"
             echo "contracts_only=$contracts_only"
             echo "rust_platform=$rust_platform"
+            echo "packaging=false"
           } >> "$GITHUB_OUTPUT"
 
   fast-checks:
@@ -435,3 +480,15 @@ jobs:
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: fast-checks,rust-lint,rust-test,rust-platform-checks
+
+  desktop-packages:
+    name: Desktop packages
+    # Serialize main-branch packaging strictly after CI Gate so CI and packaging never contend for
+    # GitHub's hosted macOS runner pool simultaneously and failed main commits never build packages.
+    needs: [changes, ci-gate]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.packaging == 'true'
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    uses: ./.github/workflows/desktop-packages.yml
