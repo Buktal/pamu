@@ -514,6 +514,64 @@ describe("checkpointRestoreDialogStore async controller", () => {
     );
   });
 
+  test("caps inlineDiffCache at 24 entries and evicts least-recently-used entry after cache hits", async () => {
+    const files = Array.from({ length: 26 }, (_, idx) =>
+      makeFile({ path: `src/file-${idx}.ts`, classification: "safe" }),
+    );
+    installTestTransports({
+      agent: {
+        previewCheckpointRestore: async () => makePreview(files),
+        restoreCheckpoint: async () => {
+          throw new Error("unused");
+        },
+        getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => ({
+          threadId: req.threadId,
+          turnId: req.turnId,
+          mode: req.mode,
+          path: req.path ?? null,
+          diff: `diff:${req.path}`,
+          truncated: false,
+          totalBytes: 16,
+        }),
+      },
+    });
+    const store = createCheckpointRestoreDialogStore();
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+    await store.getState().loadPreview();
+
+    for (let idx = 0; idx < 24; idx += 1) {
+      await store.getState().toggleExpandedDiffPath(`src/file-${idx}.ts`);
+    }
+    expect(Object.keys(store.getState().inlineDiffCache)).toHaveLength(24);
+
+    // Re-open file-0 (cache hit) so file-0 becomes most recently used and file-1 is evicted next.
+    await store.getState().toggleExpandedDiffPath("src/file-0.ts");
+    await store.getState().toggleExpandedDiffPath("src/file-24.ts");
+
+    const cache = store.getState().inlineDiffCache;
+    expect(Object.keys(cache)).toHaveLength(24);
+    expect(
+      cache[
+        buildInlineDiffCacheKey("turn", "restore_preview", "src/file-0.ts")
+      ],
+    ).toBeDefined();
+    expect(
+      cache[
+        buildInlineDiffCacheKey("turn", "restore_preview", "src/file-1.ts")
+      ],
+    ).toBeUndefined();
+    expect(
+      cache[
+        buildInlineDiffCacheKey("turn", "restore_preview", "src/file-24.ts")
+      ],
+    ).toBeDefined();
+  });
+
   test("discards stale submitRestore settlement when dialog is reopened for another thread while in flight", async () => {
     let resolveRestoreA!: (res: RestoreCheckpointResult) => void;
     installTestTransports({

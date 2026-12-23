@@ -655,6 +655,49 @@ mod http {
         assert!(overrides.contains(&("NO_PROXY", None)));
         assert!(overrides.contains(&("no_proxy", None)));
     }
+
+    /// Verifies `get_bounded_bytes` accepts payloads up to `max_bytes` and rejects payloads over the cap.
+    #[tokio::test]
+    async fn get_bounded_bytes_enforces_exact_and_over_limit_bounds() {
+        use crate::http::{BoundedHttpError, get_bounded_bytes};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for body_len in [16usize, 17usize] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut req_buf = [0u8; 512];
+                let _ = sock.read(&mut req_buf).await;
+                let body = "a".repeat(body_len);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n{body}"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{addr}/payload");
+
+        let exact = get_bounded_bytes(&client, &url, 16, std::time::Duration::from_secs(2))
+            .await
+            .expect("payload at exact cap should succeed");
+        assert_eq!(exact.len(), 16);
+
+        let over = get_bounded_bytes(&client, &url, 16, std::time::Duration::from_secs(2))
+            .await
+            .expect_err("payload over cap should fail");
+        assert!(matches!(
+            over,
+            BoundedHttpError::TooLarge {
+                declared: Some(17),
+                max_bytes: 16
+            }
+        ));
+        server.await.unwrap();
+    }
 }
 
 mod fs_atomic {

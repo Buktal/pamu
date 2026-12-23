@@ -451,6 +451,29 @@ mod policy {
         assert_eq!(failure.retry_after_ms, Some(25_000));
     }
 
+    /// Verifies ACP compaction summary accumulation caps cleanly at `MAX_COMPACTION_SUMMARY_BYTES`.
+    #[test]
+    fn acp_compaction_summary_enforces_upper_bound() {
+        use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate};
+        use pamu_adapter_support::turn::MAX_COMPACTION_SUMMARY_BYTES;
+        use uuid::Uuid;
+
+        let mut turn = crate::events::Turn::new_compaction(Uuid::new_v4());
+        let chunk_text = "x".repeat(MAX_COMPACTION_SUMMARY_BYTES / 2 + 1024);
+        for _ in 0..3 {
+            let update = SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(
+                chunk_text.clone(),
+            )));
+            let emitted = crate::events::translate_update(&mut turn, update);
+            assert!(
+                emitted
+                    .iter()
+                    .all(|ev| !matches!(ev, pamu_provider_api::ProviderEvent::TextDelta { .. }))
+            );
+        }
+        assert_eq!(turn.compaction_summary.len(), MAX_COMPACTION_SUMMARY_BYTES);
+    }
+
     #[test]
     fn derive_acp_auth_status_distinguishes_env_interactive_and_missing_env() {
         use pamu_provider_api::{AcpAuthMethodInfo, AcpAuthMethodKind, ProviderAuthStatus};

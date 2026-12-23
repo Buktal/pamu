@@ -165,6 +165,30 @@ interface RestoreDialogRuntime {
   diffGen: number;
 }
 
+// Commits one inline diff entry into the bounded LRU cache and refreshes recency ordering.
+function commitInlineDiffCacheEntry(
+  rt: RestoreDialogRuntime,
+  cacheKey: string,
+  entry: CheckpointDiffResult,
+): void {
+  rt.set((prev) => {
+    const next = upsertLruRecord(
+      prev.inlineDiffCache,
+      prev.inlineDiffOrder,
+      cacheKey,
+      entry,
+      cacheKey,
+      MAX_INLINE_DIFF_CACHE_ENTRIES,
+    );
+    return {
+      inlineDiffLoading: false,
+      inlineDiffError: null,
+      inlineDiffCache: next.record,
+      inlineDiffOrder: next.order,
+    };
+  });
+}
+
 // Fetches and caches one file's inline diff for `(scope, mode, path)` with stale-response cancellation.
 async function runLoadInlineDiff(
   rt: RestoreDialogRuntime,
@@ -177,14 +201,16 @@ async function runLoadInlineDiff(
   if (!state.open || !request) return;
 
   const cacheKey = buildInlineDiffCacheKey(request.scope, mode, path);
-  if (!options?.force && state.inlineDiffCache[cacheKey]) {
-    rt.set({ inlineDiffLoading: false, inlineDiffError: null });
+  const cached = state.inlineDiffCache[cacheKey];
+  if (!options?.force && cached) {
+    // Refresh recency on cache hits so eviction follows true LRU rather than FIFO.
+    commitInlineDiffCacheEntry(rt, cacheKey, cached);
     return;
   }
 
   const fileMeta = state.preview?.files.find((item) => item.path === path);
   if (fileMeta?.isBinary) {
-    const binaryResult: CheckpointDiffResult = {
+    commitInlineDiffCacheEntry(rt, cacheKey, {
       threadId: request.threadId,
       turnId: request.turnId,
       mode,
@@ -192,22 +218,6 @@ async function runLoadInlineDiff(
       diff: "",
       truncated: false,
       totalBytes: 0,
-    };
-    rt.set((prev) => {
-      const next = upsertLruRecord(
-        prev.inlineDiffCache,
-        prev.inlineDiffOrder,
-        cacheKey,
-        binaryResult,
-        cacheKey,
-        MAX_INLINE_DIFF_CACHE_ENTRIES,
-      );
-      return {
-        inlineDiffLoading: false,
-        inlineDiffError: null,
-        inlineDiffCache: next.record,
-        inlineDiffOrder: next.order,
-      };
     });
     return;
   }
@@ -233,22 +243,7 @@ async function runLoadInlineDiff(
     ) {
       return;
     }
-    rt.set((prev) => {
-      const next = upsertLruRecord(
-        prev.inlineDiffCache,
-        prev.inlineDiffOrder,
-        cacheKey,
-        result,
-        cacheKey,
-        MAX_INLINE_DIFF_CACHE_ENTRIES,
-      );
-      return {
-        inlineDiffLoading: false,
-        inlineDiffError: null,
-        inlineDiffCache: next.record,
-        inlineDiffOrder: next.order,
-      };
-    });
+    commitInlineDiffCacheEntry(rt, cacheKey, result);
   } catch (error) {
     if (rt.diffGen !== activeDiffGen || !rt.get().open) return;
     rt.set({

@@ -10,11 +10,13 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { handleBridgeCommand } from "@/commands";
-import { resolveClaudeBypassAvailability } from "@/policy";
+import {
+  resolveBridgeSettingSources,
+  resolveClaudeBypassAvailability,
+} from "@/policy";
 import {
   parseBridgeMcpServersObject,
   resolveBridgeRestrictedSettingsPath,
-  resolveBridgeSettingSources,
 } from "@/query";
 import { requireClaudeExecutable, runtime } from "@/state";
 

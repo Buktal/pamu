@@ -24,9 +24,9 @@ use crate::{
     ipc::events::{ExitPromptEvent, ExitSettlingEvent},
 };
 
-/// Total wall-clock budget for explicit desktop exit settlement.
+/// Total wall-clock budget for explicit desktop exit settlement (includes bounded `data_action` wait).
 pub const EXIT_TOTAL_BUDGET: Duration = Duration::from_secs(15);
-/// Bounded wait for any in-flight cold restore/reset action before explicit shutdown begins tearing down runtime.
+/// Bounded share of `EXIT_TOTAL_BUDGET` waiting for any in-flight cold restore/reset action before tearing down runtime.
 const EXIT_DATA_ACTION_WAIT: Duration = Duration::from_secs(4);
 /// Hard failsafe watchdog deadline strictly after `EXIT_TOTAL_BUDGET` so graceful exit completes first.
 const EXIT_WATCHDOG_BUDGET: Duration = Duration::from_secs(17);
@@ -218,13 +218,14 @@ impl ExitCoordinator {
         self.shutdown_token.clone()
     }
 
-    /// Spawns a lifecycle background task tracked until shutdown cancellation and bounded drain.
-    pub fn track_background_task<F>(&self, future: F)
+    /// Spawns a lifecycle background task tracked until shutdown cancellation and bounded drain,
+    /// returning its `JoinHandle` for callers that also support per-key replacement/abort.
+    pub fn track_background_task<F>(&self, future: F) -> tauri::async_runtime::JoinHandle<()>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
         let tracked = self.background_tasks.track_future(future);
-        tauri::async_runtime::spawn(tracked);
+        tauri::async_runtime::spawn(tracked)
     }
 
     /// Cancels all tracked lifecycle tasks and waits up to `budget` for them to exit cleanly.
@@ -326,10 +327,12 @@ pub fn execute_shutdown(app: AppHandle) {
         });
 
     tauri::async_runtime::spawn(async move {
-        // Wait briefly for any in-flight cold restore/reset commit before shutting down runtime.
+        let exit_deadline = tokio::time::Instant::now() + EXIT_TOTAL_BUDGET;
+        // Wait briefly for any in-flight cold restore/reset commit within the shared EXIT_TOTAL_BUDGET.
         let data_action = app.state::<DesktopHost>().exit.data_action.clone();
         let _data_guard = tokio::time::timeout(EXIT_DATA_ACTION_WAIT, data_action.lock()).await;
-        settle_host_resources_bounded(&app, EXIT_TOTAL_BUDGET).await;
+        let remaining = exit_deadline.saturating_duration_since(tokio::time::Instant::now());
+        settle_host_resources_bounded(&app, remaining).await;
         let _ = watchdog_tx.send(());
 
         super::tray::remove_system_tray(&app);
@@ -437,9 +440,11 @@ pub fn finalize_on_host_exit(app: &AppHandle) {
             persist_current_window_state(&window);
         }
         tauri::async_runtime::block_on(async {
+            let exit_deadline = tokio::time::Instant::now() + EXIT_TOTAL_BUDGET;
             let _data_guard =
                 tokio::time::timeout(EXIT_DATA_ACTION_WAIT, host.exit.data_action.lock()).await;
-            settle_host_resources_bounded_inner(app, EXIT_TOTAL_BUDGET, false).await;
+            let remaining = exit_deadline.saturating_duration_since(tokio::time::Instant::now());
+            settle_host_resources_bounded_inner(app, remaining, false).await;
         });
     }
     super::tray::remove_system_tray(app);

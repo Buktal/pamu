@@ -280,7 +280,7 @@ impl AgentRuntime {
                     store.advance_thread_seq(thread_id, next_seq)
                 });
         }
-        self.annotate_thread_instance_status(&mut updated);
+        self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
 
@@ -318,7 +318,7 @@ impl AgentRuntime {
                     store.advance_thread_seq(thread_id, next_seq)
                 });
         }
-        self.annotate_thread_instance_status(&mut updated);
+        self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
 
@@ -353,7 +353,7 @@ impl AgentRuntime {
                     store.advance_thread_seq(thread_id, next_seq)
                 });
         }
-        self.annotate_thread_instance_status(&mut updated);
+        self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
 
@@ -424,7 +424,7 @@ impl AgentRuntime {
             teardown_provider_connection(None, commands, closed).await;
         }
 
-        self.annotate_thread_instance_status(&mut updated);
+        self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
 
@@ -454,7 +454,7 @@ impl AgentRuntime {
                     store.advance_thread_seq(thread_id, next_seq)
                 });
         }
-        self.annotate_thread_instance_status(&mut updated);
+        self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
 

@@ -574,7 +574,7 @@ impl AgentRuntime {
             .store
             .read(move |store| store.thread(thread_id))
             .await?;
-        self.annotate_thread_instance_status(&mut thread);
+        self.annotate_thread_instance_status(&mut thread).await;
         Ok(thread)
     }
 
@@ -625,20 +625,13 @@ impl AgentRuntime {
         }
     }
 
-    /// Marks `thread.instance_deleted` and live `thread.execution_root_available` status.
-    pub(in crate::runtime) fn annotate_thread_instance_status(
+    /// Marks `thread.instance_deleted` and off-worker `thread.execution_root_available` status.
+    pub(in crate::runtime) async fn annotate_thread_instance_status(
         &self,
         thread: &mut crate::model::Thread,
     ) {
-        thread.instance_deleted = !self
-            .inner
-            .instance_resolver
-            .instance_exists(&thread.instance_id);
-        thread.execution_root_available = if thread.provider.server_url.is_some() {
-            true
-        } else {
-            thread.execution_root().is_dir()
-        };
+        self.annotate_threads_instance_status(std::slice::from_mut(thread))
+            .await;
     }
 }
 

@@ -31,10 +31,7 @@ if (!root) {
     onUncaughtError: () => reportUiFailure("render"),
   }).render(
     <React.StrictMode>
-      <ErrorBoundary
-        FallbackComponent={AppErrorFallback}
-        onError={() => reportUiFailure("render")}
-      >
+      <ErrorBoundary FallbackComponent={AppErrorFallback}>
         <QueryClientProvider client={appQueryClient}>
           <App />
         </QueryClientProvider>

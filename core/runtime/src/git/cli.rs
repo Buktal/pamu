@@ -488,7 +488,14 @@ impl GitCli {
                 Some(res) => {
                     res.map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
                 }
-                None => (Vec::new(), false, 0),
+                None => {
+                    return Err(RuntimeError::Storage(crate::error::StorageError::Io(
+                        std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "git stdout pipe did not close cleanly after process exit",
+                        ),
+                    )));
+                }
             }
         };
         let stderr = if aborted {

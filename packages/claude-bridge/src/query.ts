@@ -236,7 +236,13 @@ async function consume(run: QueryRun) {
       }
       if (result) {
         await runtime.subagents.settlePendingHydrations();
-        finish(result);
+        if (runtime.active === turn) {
+          finish(
+            turn.stopping || runtime.closing
+              ? { status: "interrupted" }
+              : result,
+          );
+        }
       }
     }
   } catch (error) {
@@ -257,8 +263,6 @@ async function consume(run: QueryRun) {
     );
   }
 }
-
-export { resolveBridgeSettingSources };
 
 // Reads the optional temporary restricted settings file path injected by the Rust adapter.
 export function resolveBridgeRestrictedSettingsPath(

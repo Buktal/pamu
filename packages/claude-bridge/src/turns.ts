@@ -19,8 +19,6 @@ export type BoundedBlockTrack = {
   emittedChars: number;
 };
 
-export type ReasoningBlockTrack = BoundedBlockTrack;
-
 // Appends `text` into a bounded prefix track without growing memory past `maxChars`.
 export function appendBoundedBlockTrack(
   prev: BoundedBlockTrack | undefined,
@@ -61,7 +59,7 @@ export type Turn = {
   lastRateLimitResetAtMs?: number;
   lastRateLimitRetryAfterMs?: number;
   blocks: Map<string, BoundedBlockTrack>;
-  reasoningBlocks: Map<string, ReasoningBlockTrack>;
+  reasoningBlocks: Map<string, BoundedBlockTrack>;
   completedReasoning: Set<string>;
   streamBlocks: Map<number, StreamBlockState>;
   toolCalls: Map<string, TrackedToolCall>;

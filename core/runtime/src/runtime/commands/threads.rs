@@ -380,7 +380,8 @@ impl AgentRuntime {
             })
             .await?;
         merge_snapshot_overlay(&mut snapshot, &overlay);
-        self.annotate_thread_instance_status(&mut snapshot.thread);
+        self.annotate_thread_instance_status(&mut snapshot.thread)
+            .await;
         Ok((snapshot, events))
     }
 

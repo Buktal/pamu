@@ -691,11 +691,13 @@ impl AgentRuntime {
             })
             .await?;
 
-        Ok(self.finalize_import_outcome(native_session, permission_clamped, persisted))
+        Ok(self
+            .finalize_import_outcome(native_session, permission_clamped, persisted)
+            .await)
     }
 
     /// Converts a transactional storage import outcome into the public `ImportNativeSessionOutcome`.
-    fn finalize_import_outcome(
+    async fn finalize_import_outcome(
         &self,
         native_session: String,
         permission_clamped: bool,
@@ -708,7 +710,7 @@ impl AgentRuntime {
                 history_truncated,
             } => {
                 let mut thread = *thread;
-                self.annotate_thread_instance_status(&mut thread);
+                self.annotate_thread_instance_status(&mut thread).await;
                 ImportNativeSessionOutcome {
                     native_session,
                     kind: ImportNativeSessionOutcomeKind::Imported,

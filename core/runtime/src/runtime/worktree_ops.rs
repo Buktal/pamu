@@ -293,7 +293,7 @@ impl AgentRuntime {
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ))?;
-        self.annotate_thread_instance_status(&mut primary);
+        self.annotate_thread_instance_status(&mut primary).await;
         Ok(primary)
     }
 

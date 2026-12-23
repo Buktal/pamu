@@ -615,8 +615,8 @@ impl AgentRuntime {
             .connections
             .get(&thread_id)
             .is_some_and(|conn| !conn.requests.is_empty());
-        let has_active_turn = state.has_active_or_queued_turn(thread_id)
-            || state.compactions.is_any_active(thread_id);
+        let has_active_turn =
+            state.has_active_turn(thread_id) || state.compactions.is_any_active(thread_id);
         let has_queued_turn = state.write_leases.has_queued_turn(thread_id)
             || state.compactions.queued.contains_key(&thread_id)
             || state

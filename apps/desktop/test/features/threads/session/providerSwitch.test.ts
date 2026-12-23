@@ -687,12 +687,17 @@ describe("provider switch & transparent handoff UI", () => {
         useProviderSwitchStore.getState().draftsByThread["switch-cap-0"],
       ).toBeDefined();
 
+      // Re-touching `switch-cap-0` must promote it in LRU order so `switch-cap-1` becomes the eviction victim.
+      await useProviderSwitchStore
+        .getState()
+        .startSwitch("switch-cap-0", target);
       await useProviderSwitchStore
         .getState()
         .startSwitch(`switch-cap-${MAX_CACHED_THREADS}`, target);
       const drafts = useProviderSwitchStore.getState().draftsByThread;
       expect(Object.keys(drafts)).toHaveLength(MAX_CACHED_THREADS);
-      expect(drafts["switch-cap-0"]).toBeUndefined();
+      expect(drafts["switch-cap-0"]).toBeDefined();
+      expect(drafts["switch-cap-1"]).toBeUndefined();
       expect(drafts[`switch-cap-${MAX_CACHED_THREADS}`]).toBeDefined();
     } finally {
       for (let idx = 0; idx <= MAX_CACHED_THREADS; idx += 1) {

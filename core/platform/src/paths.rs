@@ -274,7 +274,14 @@ pub fn same_physical_path(a: &Path, b: &Path) -> bool {
 /// Preserves any existing real non-link directory untouched and replaces stale links safely.
 pub fn ensure_dir_link(link: &Path, target: &Path) -> Result<(), String> {
     if let Ok(existing_target) = fs::read_link(link) {
-        if same_physical_path(&existing_target, target) {
+        let resolved_existing = if existing_target.is_relative() {
+            link.parent()
+                .map(|parent| parent.join(&existing_target))
+                .unwrap_or(existing_target)
+        } else {
+            existing_target
+        };
+        if same_physical_path(&resolved_existing, target) {
             return Ok(());
         }
         remove_existing_dir_link(link)?;

@@ -551,7 +551,7 @@ impl AgentRuntime {
             state.seed_thread_seq(persisted.id, 0);
             state.cache_thread_meta(&persisted);
         }
-        self.annotate_thread_instance_status(&mut persisted);
+        self.annotate_thread_instance_status(&mut persisted).await;
 
         Ok(ForkThreadResult {
             thread: persisted,
