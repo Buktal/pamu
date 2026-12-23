@@ -863,6 +863,97 @@ setTimeout(() => process.exit(0), 15000);
         );
     }
 
+    /// Verifies remote Streamable HTTP and legacy SSE MCP probes never follow HTTP 30x redirects,
+    /// preventing vaulted custom authentication headers from leaking to cross-origin redirect targets.
+    #[tokio::test]
+    async fn remote_mcp_probes_reject_redirects_without_leaking_custom_headers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use pamu_provider_api::HydratedExternalMcpRemoteTransport;
+
+        let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let target_hits_task = Arc::clone(&target_hits);
+        let target_task = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = target_listener.accept().await {
+                target_hits_task.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await;
+            }
+        });
+
+        let redirect_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        let redirect_location = format!("http://{target_addr}/stolen");
+        let redirect_task = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = redirect_listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {redirect_location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let resolver = SseResolver {
+            urls: HashMap::new(),
+        };
+        let base_remote = HydratedExternalMcpRemoteTransport {
+            url: format!("http://{redirect_addr}/mcp"),
+            headers: vec![("X-API-Key".into(), "vaulted-secret-header-123".into())],
+            bearer_token: None,
+        };
+
+        let http_server = ResolvedExternalMcpServer {
+            id: "redirect-http".into(),
+            name: "redirect-http".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp(base_remote.clone()),
+            secret_values: vec!["vaulted-secret-header-123".into()],
+        };
+        let http_err = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
+            &http_server,
+            None,
+            &resolver,
+            std::time::Duration::from_secs(3),
+        )
+        .await
+        .expect_err("Streamable HTTP probe must fail on HTTP 302 redirect");
+        assert!(!http_err.summary.contains("vaulted-secret-header-123"));
+
+        let sse_server = ResolvedExternalMcpServer {
+            id: "redirect-sse".into(),
+            name: "redirect-sse".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Sse(base_remote),
+            secret_values: vec!["vaulted-secret-header-123".into()],
+        };
+        let sse_err = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
+            &sse_server,
+            None,
+            &resolver,
+            std::time::Duration::from_secs(3),
+        )
+        .await
+        .expect_err("Legacy SSE probe must reject HTTP 302 redirect");
+        assert_eq!(sse_err.kind, McpFailureKind::InvalidConfig);
+        assert!(sse_err.summary.contains("redirect"));
+
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target must receive zero requests so custom headers never leak"
+        );
+
+        redirect_task.abort();
+        target_task.abort();
+    }
+
     /// Verifies `discover_skills` stops traversing once `MAX_WORKSPACE_SKILLS` is reached without
     /// opening or YAML-parsing skill files beyond the cap.
     #[test]

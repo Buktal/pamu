@@ -201,6 +201,15 @@ async fn open_legacy_sse_response(
     };
 
     let status = resp.status().as_u16();
+    if resp.status().is_redirection() {
+        return Err(ctx.simple(
+            McpFailureKind::InvalidConfig,
+            McpFailureStage::TransportConnect,
+            format!(
+                "Rejected HTTP {status} redirect from legacy SSE MCP endpoint to prevent credential leakage"
+            ),
+        ));
+    }
     if status == 401 || status == 403 {
         return Err(ctx.simple(
             McpFailureKind::HttpUnauthorized,
@@ -319,6 +328,11 @@ impl Transport<RoleClient> for LegacySseTransport {
                 .map_err(|err| LegacySseError(format!("Legacy SSE POST error: {err}")))?;
 
             let status = resp.status().as_u16();
+            if resp.status().is_redirection() {
+                return Err(LegacySseError(format!(
+                    "Rejected HTTP {status} redirect posting to legacy SSE endpoint to prevent credential leakage"
+                )));
+            }
             if status == 401 || status == 403 {
                 return Err(LegacySseError(format!(
                     "HTTP {status} unauthorized posting to legacy SSE endpoint"

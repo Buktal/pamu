@@ -19,13 +19,13 @@ dunce = { workspace = true }
 log = { workspace = true }
 serde_json = { workspace = true }
 shlex = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
-tempfile = { workspace = true }
 
 [target.'cfg(windows)'.dev-dependencies]
 junction = { workspace = true }

@@ -79,6 +79,47 @@ fn materialize_extension_recreates_deleted_temp_file() {
     assert_eq!(content, crate::EXTENSION_SOURCE);
 }
 
+/// Verifies `materialize_extension` stores the script inside a private subdirectory (not directly
+/// in `std::env::temp_dir()`) and detects equal-length tampering by restoring authentic contents.
+#[test]
+fn materialize_extension_uses_private_dir_and_repairs_same_length_tampering() {
+    let path = crate::materialize_extension().expect("materialize must succeed");
+    let parent = path
+        .parent()
+        .expect("materialized extension must have a private parent directory");
+    assert_ne!(
+        parent,
+        std::env::temp_dir().as_path(),
+        "extension must not be written directly to shared temp_dir root"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir_mode = std::fs::symlink_metadata(parent)
+            .expect("stat parent dir")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = std::fs::symlink_metadata(&path)
+            .expect("stat extension file")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700, "private extension dir must be 0700");
+        assert_eq!(file_mode, 0o600, "private extension file must be 0600");
+    }
+
+    let tampered = "X".repeat(crate::EXTENSION_SOURCE.len());
+    assert_eq!(tampered.len(), crate::EXTENSION_SOURCE.len());
+    std::fs::write(&path, &tampered).expect("overwrite with equal-length tampered script");
+
+    let repaired =
+        crate::materialize_extension().expect("materialize must detect and repair tampering");
+    assert_eq!(repaired, path);
+    let actual = std::fs::read_to_string(&repaired).expect("read repaired extension");
+    assert_eq!(actual, crate::EXTENSION_SOURCE);
+}
+
 /// Verifies Pi injects `--no-extensions` before Pamu's own `--extension <approval>` on untrusted
 /// workspaces and omits `--no-extensions` once trusted.
 #[test]

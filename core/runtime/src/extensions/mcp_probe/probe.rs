@@ -419,7 +419,7 @@ async fn probe_remote_rmcp(
     budget: Duration,
 ) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
     let started = Instant::now();
-    let client = pamu_platform::http::shared_http_client();
+    let client = pamu_platform::http::shared_no_redirect_http_client();
     if is_sse {
         let transport = super::legacy_sse::LegacySseTransport::connect(
             client,

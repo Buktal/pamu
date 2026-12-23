@@ -215,26 +215,110 @@ pub(crate) fn build_pi_connect_args(
     args
 }
 
-/// Materializes `extension.js` into a content-hashed temp path using atomic replacement,
-/// verifying existence on each call and re-materializing if removed or after transient failures.
+/// Process-scoped private directory holding Pamu's materialized Pi approval extension.
+struct MaterializedExtension {
+    dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+/// Checks whether `path` is a non-symlink regular file with private permissions (on Unix)
+/// whose contents match `expected` byte-for-byte.
+fn is_valid_materialized_extension(path: &Path, expected: &[u8]) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() || meta.len() != expected.len() as u64 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if (meta.permissions().mode() & 0o777) != 0o600 {
+            return false;
+        }
+    }
+    std::fs::read(path).is_ok_and(|bytes| bytes == expected)
+}
+
+/// Checks whether a cached private directory still exists as a non-symlink `0700` directory.
+fn is_valid_private_dir(dir: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.file_type().is_dir() && (meta.permissions().mode() & 0o777) == 0o700
+    }
+    #[cfg(not(unix))]
+    {
+        meta.file_type().is_dir()
+    }
+}
+
+/// Atomically writes `bytes` into `path` with `0600` permissions on Unix.
+fn write_private_extension(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("extension path has no parent directory"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    use std::io::Write as _;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    let temp_path = tmp.into_temp_path();
+    fs_atomic::rename_with_retry(&temp_path, path)?;
+    let _ = temp_path.keep();
+    Ok(())
+}
+
+/// Materializes `extension.js` inside a process-owned private temp directory (`0700` on Unix)
+/// with `0600` file permissions, verifying exact content on every call and re-materializing
+/// if deleted or modified externally.
 pub(crate) fn materialize_extension() -> Result<PathBuf, String> {
-    static MATERIALIZED: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
+    static MATERIALIZED: LazyLock<Mutex<Option<MaterializedExtension>>> =
+        LazyLock::new(|| Mutex::new(None));
     let mut cache = MATERIALIZED
         .lock()
         .expect("pi extension cache mutex poisoned");
-    if let Some(ref cached) = *cache
-        && std::fs::metadata(cached)
-            .is_ok_and(|meta| meta.is_file() && meta.len() == EXTENSION_SOURCE.len() as u64)
+    let expected = EXTENSION_SOURCE.as_bytes();
+
+    if let Some(ref entry) = *cache
+        && is_valid_private_dir(entry.dir.path())
     {
-        return Ok(cached.clone());
-    }
-    let digest = &sha256_hex(EXTENSION_SOURCE.as_bytes())[..16];
-    let target = std::env::temp_dir().join(format!("pamu-pi-approval-extension-{digest}.js"));
-    if !std::fs::read_to_string(&target).is_ok_and(|existing| existing == EXTENSION_SOURCE) {
-        fs_atomic::write_bytes_atomic(&target, EXTENSION_SOURCE.as_bytes())
+        if is_valid_materialized_extension(&entry.path, expected) {
+            return Ok(entry.path.clone());
+        }
+        write_private_extension(&entry.path, expected)
             .map_err(|error| format!("写入 Pi 审批扩展失败：{error}"))?;
+        return Ok(entry.path.clone());
     }
-    *cache = Some(target.clone());
+
+    let dir = tempfile::Builder::new()
+        .prefix("pamu-pi-ext-")
+        .tempdir()
+        .map_err(|error| format!("创建 Pi 审批扩展私有目录失败：{error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
+            .map_err(|error| format!("设置 Pi 审批扩展目录权限失败：{error}"))?;
+    }
+    let digest = &sha256_hex(expected)[..16];
+    let target = dir
+        .path()
+        .join(format!("pamu-pi-approval-extension-{digest}.js"));
+    write_private_extension(&target, expected)
+        .map_err(|error| format!("写入 Pi 审批扩展失败：{error}"))?;
+    *cache = Some(MaterializedExtension {
+        dir,
+        path: target.clone(),
+    });
     Ok(target)
 }
 
