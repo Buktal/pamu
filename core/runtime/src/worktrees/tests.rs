@@ -23,7 +23,7 @@ use super::{
     creation::{allocate_bucket_dir, append_capped_utf8_tail},
     git_ops::{
         PorcelainWorktree, parse_porcelain_v1_z_dirty, parse_worktree_list_porcelain_z,
-        resolve_branch_name_against_existing,
+        resolve_branch_name_against_existing, sanitize_repo_dir_name,
     },
     removal::{
         remove_entry_no_follow, remove_worktree_directory_git_last,
@@ -33,6 +33,21 @@ use super::{
     types::WorktreeDirtySummary,
 };
 use crate::{RuntimeError, error::WorktreeError};
+
+/// Verifies `sanitize_repo_dir_name` blocks Windows reserved device names and NTFS characters.
+#[test]
+fn sanitize_repo_dir_name_blocks_windows_reserved_and_ntfs_chars() {
+    assert_eq!(sanitize_repo_dir_name(std::path::Path::new("CON")), "repo");
+    assert_eq!(sanitize_repo_dir_name(std::path::Path::new("NUL")), "repo");
+    assert_eq!(
+        sanitize_repo_dir_name(std::path::Path::new(".CON.txt")),
+        "repo"
+    );
+    assert_eq!(
+        sanitize_repo_dir_name(std::path::Path::new("repo*?:name")),
+        "reponame"
+    );
+}
 
 /// Verifies `git worktree list --porcelain -z` parsing preserves HEAD, branch, detached,
 /// locked + reason (`pamu-create-*`), and prunable + reason entries across NUL boundaries.

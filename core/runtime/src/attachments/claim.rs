@@ -14,12 +14,12 @@ use pamu_provider_api::{
 };
 use uuid::Uuid;
 
-use crate::{RuntimeError, model::Turn};
+use crate::{RuntimeError, model::Turn, support::sanitize_file_name};
 
 use super::{
     AttachmentManager, MAX_INLINE_THUMBNAIL_BYTES, MAX_TURN_ATTACHMENTS,
     MAX_TURN_ATTACHMENTS_TOTAL_BYTES, META_SUFFIX,
-    encoding::{is_native_inline_image, is_safe_attachment_id, safe_extension, sanitize_file_name},
+    encoding::{is_native_inline_image, is_safe_attachment_id, safe_extension},
     remove_if_exists,
     staging::read_sidecar,
 };

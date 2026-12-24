@@ -103,24 +103,8 @@ pub(crate) fn sanitize_repo_dir_name(source_root: &Path) -> String {
     let raw = source_root
         .file_name()
         .and_then(|name| name.to_str())
-        .map(str::trim)
-        .unwrap_or("repo");
-    let cleaned: String = raw
-        .chars()
-        .map(|ch| {
-            if ch == '/' || ch == '\\' || ch == ':' || ch == '\0' || ch.is_control() {
-                '-'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_matches(['.', ' ']);
-    if trimmed.is_empty() {
-        "repo".to_string()
-    } else {
-        trimmed.to_string()
-    }
+        .unwrap_or("");
+    crate::support::sanitize_file_name(raw, "repo")
 }
 
 /// Runs `git worktree list --porcelain -z` against `source_root` and parses every registered entry.

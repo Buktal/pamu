@@ -186,26 +186,10 @@ pub(in crate::extensions) async fn probe_server_with_rmcp(
             .await
         }
         HydratedExternalMcpTransport::StreamableHttp(remote) => {
-            probe_remote_rmcp(
-                &remote.url,
-                &remote.headers,
-                remote.bearer_token.as_deref(),
-                false,
-                ctx,
-                budget,
-            )
-            .await
+            probe_remote_rmcp(remote, false, ctx, budget).await
         }
         HydratedExternalMcpTransport::Sse(remote) => {
-            probe_remote_rmcp(
-                &remote.url,
-                &remote.headers,
-                remote.bearer_token.as_deref(),
-                true,
-                ctx,
-                budget,
-            )
-            .await
+            probe_remote_rmcp(remote, true, ctx, budget).await
         }
     }
 }
@@ -413,9 +397,7 @@ fn spawn_stdio_transport(
 
 /// Probes a remote Streamable HTTP or legacy 2024 SSE MCP server via official `rmcp` transport.
 async fn probe_remote_rmcp(
-    endpoint_url: &str,
-    headers: &[(String, String)],
-    bearer_token: Option<&str>,
+    remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
     is_sse: bool,
     ctx: ErrCtx<'_>,
     budget: Duration,
@@ -425,9 +407,7 @@ async fn probe_remote_rmcp(
     if is_sse {
         let transport = super::legacy_sse::LegacySseTransport::connect(
             client,
-            endpoint_url,
-            headers,
-            bearer_token,
+            remote,
             budget.min(Duration::from_secs(5)),
             ctx,
         )
@@ -438,13 +418,10 @@ async fn probe_remote_rmcp(
         return run_remote_probe_session(transport, remaining, ctx).await;
     }
 
-    let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint_url);
+    let mut config = StreamableHttpClientTransportConfig::with_uri(remote.url.as_str());
     config.allow_stateless = true;
-    config.auth_header = bearer_token
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string);
-    config.custom_headers = build_rmcp_custom_headers(headers, ctx)?;
+    config.auth_header = remote.effective_bearer_token().map(str::to_string);
+    config.custom_headers = build_rmcp_custom_headers(remote.effective_custom_headers(), ctx)?;
 
     let transport = StreamableHttpClientTransport::with_client(client, config);
     run_remote_probe_session(transport, budget, ctx).await
@@ -517,11 +494,11 @@ fn map_tool_summaries(tools: Vec<Tool>) -> Vec<McpToolSummary> {
 }
 
 /// Validates and converts configured HTTP headers into `rmcp` `HeaderName`/`HeaderValue` pairs.
-pub(super) fn build_rmcp_custom_headers(
-    headers: &[(String, String)],
+pub(super) fn build_rmcp_custom_headers<'a>(
+    headers: impl IntoIterator<Item = (&'a str, &'a str)>,
     ctx: ErrCtx<'_>,
 ) -> Result<HashMap<HeaderName, HeaderValue>, McpFailureDiagnostic> {
-    let mut map = HashMap::with_capacity(headers.len());
+    let mut map = HashMap::new();
     for (name, value) in headers {
         let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|err| {
             ctx.simple(

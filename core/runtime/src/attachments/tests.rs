@@ -78,13 +78,13 @@ async fn scope_semaphores_evicts_idle_scopes_at_upper_bound_and_removes_on_delet
 fn sanitize_file_name_blocks_windows_reserved_device_bypass_inputs() {
     for reserved in [".CON", "CON:", "..NUL.txt", "CON/"] {
         assert_eq!(
-            encoding::sanitize_file_name(reserved, "attachment"),
+            crate::support::sanitize_file_name(reserved, "attachment"),
             "attachment",
             "reserved attachment filename must fall back safely: {reserved}"
         );
     }
     assert_eq!(
-        encoding::sanitize_file_name("report.pdf", "attachment"),
+        crate::support::sanitize_file_name("report.pdf", "attachment"),
         "report.pdf"
     );
 }
