@@ -8,7 +8,7 @@
 
 ### 统一退出屏障
 
-- `ExitCoordinator` + `RuntimeExitSummary` 总预算 `15 s`（优雅窗口 `9 s`），覆盖活跃线程、待审批、终端 PTY、本地 Git 写、CLI 安装与外部动作；用 `tokio-util` `CancellationToken`/`TaskTracker` 与 `process-wrap`（Win `KILL_ON_JOB_CLOSE` / POSIX `KillOnDrop` + `killpg`）。锁收敛为 `single-instance` + `running`；`finalize_on_host_exit` 主线程同步保存几何，超时看门狗退出前清理 `RunMarker` 并卸载托盘图标。
+- `ExitCoordinator` + `RuntimeExitSummary` 总预算 `15 s`（优雅窗口 `9 s`），覆盖活跃线程、待审批、终端 PTY、本地 Git 写、CLI 安装与外部动作；用 `tokio-util` `CancellationToken`/`TaskTracker` 与 `process-wrap`（Win `KILL_ON_JOB_CLOSE` / POSIX `KillOnDrop` + `killpg`）。锁收敛为 `single-instance` + `running`；`finalize_on_host_exit` 主线程同步保存几何，独立 OS 线程超时看门狗 `pamu-exit-watchdog`（防 Tokio worker 饥饿/死锁）在退出前清理 `RunMarker` 并卸载托盘图标。
 
 ### SQLite 一致性快照与冷替换
 

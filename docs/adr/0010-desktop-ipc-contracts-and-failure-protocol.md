@@ -16,7 +16,7 @@
 
 - **打包基线**：官方 NSIS 模板 + `bundle.windows.nsis.installerHooks`；纯桌面 `crate-type = ["rlib"]`；根 `Cargo.toml` 统一 `[profile.dev]`（`debug = "line-tables-only"`）、`[profile.release]`（`opt-level = "s"`、`lto = "thin"`、`strip = "symbols"`、`panic = "unwind"`）与 `[workspace.dependencies]`；macOS `minimumSystemVersion: "12.0"`；Linux `.deb` 声明 `libayatana-appindicator3-1 | libappindicator3-1`；严格 CSP（`object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`）+ `build.removeUnusedCommands`。
 - **日志、几何与驻留**：`tauri-plugin-log` 轮转（1 活跃 + 9 归档，单文件 `5 MiB`、总量 `50 MiB`，保留结构化 `kv`）+ 启动清 `> 7 d`；`single-instance` + 单一 `running` 标记；`panic_hook` 写独立 `crash.log`（`5 MiB × 2`）；Unix `RLIMIT_NOFILE <= 10,240`。轻量几何持久化补显示器 `work_area` 夹紧。原生系统托盘（Win/Linux 受 `closeToTray` 控制且无托盘平滑降级；macOS 先退全屏再隐藏；退出与更新安装前显式 `remove_tray_by_id`）。Rust 包装 `tauri-plugin-notification`（1.0 点击激活主窗）；活跃轮次启用 `keepawake`（归零后 `60 s` 宽限）。独立 `uiFontSize`/`codeFontSize`（`12–20px`）、整页原生缩放 `uiZoomPercent`（`Webview::set_zoom`）、全局 `outboundProxy`（`system|direct|custom` + `NO_PROXY` 注入唯一共享 `reqwest::Client` 与子进程）及侧边栏实时状态圆点。
-- **进程树与异步退出**：常规子进程统一经 `process-wrap`（Win `CREATE_SUSPENDED` + JobObject；Unix `KillOnDrop` + PGID）；CI 启用 `clippy::disallowed_methods` 禁裸 `Command::new`。后台任务与 `15 s` 退出屏障统一用 `tokio-util`（`CancellationToken` + `TaskTracker`）；禁静默吞锁中毒；单一摘要退出确认弹窗 + Win `WM_QUERYENDSESSION` 快速结算。
+- **进程树与异步退出**：常规子进程统一经 `process-wrap`（Win `CREATE_SUSPENDED` + JobObject；Unix `KillOnDrop` + PGID）；CI 启用 `clippy::disallowed_methods` 禁裸 `Command::new`。后台任务与 `15 s` 退出屏障统一用 `tokio-util`（`CancellationToken` + `TaskTracker`），并辅以独立 OS 线程 `pamu-exit-watchdog` 超时兜底（防 Tokio worker 饥饿/死锁）；禁静默吞锁中毒；单一摘要退出确认弹窗 + Win `WM_QUERYENDSESSION` 快速结算。
 
 ### 标准件与前端收敛
 
@@ -25,5 +25,5 @@
 
 ## Rejected & Trade-offs
 
-- **Rejected**: 分叉 `tauri.nsi`；第二 WebView 托盘面板；`rfd`、`open`、`tauri-plugin-window-state`、`sonner`、`cmdk`、`p-queue`、`@legendapp/list/react`、`react-aria-components`、`ansi-to-react`、`@internationalized/date`、闲置 `@xyflow/react`（P2 再引）、手工 `transport.ts`。
+- **Rejected**: 分叉 `tauri.nsi`；第二 WebView 托盘面板；`rfd`、`open`、`tauri-plugin-window-state`、`sonner`、`cmdk`、`p-queue`、`@legendapp/list/react`、`react-aria-components`、`ansi-to-react`、`@internationalized/date`、闲置 `@xyflow/react`（P2 再引）、手工复制 DTO / 独立模拟后端（`apps/desktop/ui/agent/transport.ts` 仅保留作窄类型化 `bindCommand` 测试覆写接缝）。
 - **Trade-off**: 无前端第二套模拟后端，开发验收走 `bun run tauri dev`，单测于唯一窄接缝注入响应。

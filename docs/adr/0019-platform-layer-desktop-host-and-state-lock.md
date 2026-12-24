@@ -19,7 +19,7 @@
 
 ### Runtime 组合与零阻塞锁硬不变量
 
-- 单一 `ExitBlockerSource` + 不可变 `RuntimeBuilder`；用量与扩展分别收口独立深模块 `UsageCoordinator` 与 `ExtensionsCoordinator`；只读为主的目录/扩展缓存移出 `Mutex<State>`。
+- 单一 `ExitBlockerSource` + 不可变 `RuntimeBuilder`；用量与扩展分别收口为 `pub(crate)` 内部深模块 `UsageCoordinator` 与 `ExtensionsCoordinator`（仅经 `AgentRuntime` 受控公开方法访问，不暴露裸协调器访问器）；只读为主的目录/扩展缓存移出 `Mutex<State>`。
 - **硬不变量**：持有 `tokio::sync::Mutex<State>` 期间**严禁执行任何磁盘、SQLite、Git 或网络阻塞 I/O**。信任摘要哈希、附件认领/拷贝/删除与 SQLite 读写全部在锁外经 `spawn_blocking` 完成；预派发合并单一原语，修复 `capture_before` 期间中断破坏写租约互斥。
 - `GitService`、`CheckpointService`、`ManagedWorktreeService` 共享唯一异步 `Arc<GitCli>`（`ManagedChild`）；纯叶模块 `git_delivery/` 断开 `git/` ↔ `pull_requests/` 双向耦合；Worktree 拆除接入 `GitWriteLeaseGate` 与 `WorktreeRemovalGate`，拆除前主动停对应目录与 `.git` 监听。
 
