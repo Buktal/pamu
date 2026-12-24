@@ -309,6 +309,7 @@ mod subagent_trace_bounds_tests {
                 current_step_summary: Some("Reading files".into()),
                 error: None,
             },
+            &[],
             1_000,
         );
         match item {
@@ -346,6 +347,7 @@ mod subagent_trace_bounds_tests {
                 current_step_summary: None,
                 error: None,
             },
+            &[],
             1_000,
         );
 
@@ -355,8 +357,8 @@ mod subagent_trace_bounds_tests {
         tool_delta.kind = SubagentItemKind::ToolCall;
         tool_delta.tool_name = Some("shell".into());
         tool_delta.tool_kind = Some(ToolKind::Command);
-        current = merge_subagent_delta_item(Some(current), turn_id, &tool_delta, 1_100);
-        current = merge_subagent_delta_item(Some(current), turn_id, &tool_delta, 1_200);
+        current = merge_subagent_delta_item(Some(current), turn_id, &tool_delta, &[], 1_100);
+        current = merge_subagent_delta_item(Some(current), turn_id, &tool_delta, &[], 1_200);
 
         if let TurnItem::SubagentSummary {
             has_detailed_stream,
@@ -379,7 +381,7 @@ mod subagent_trace_bounds_tests {
         for idx in 0..135 {
             let delta = make_delta(&format!("small-{idx}"), Some("ok"), None);
             count_bounded =
-                merge_subagent_delta_item(Some(count_bounded), turn_id, &delta, 2_000 + idx);
+                merge_subagent_delta_item(Some(count_bounded), turn_id, &delta, &[], 2_000 + idx);
         }
         if let TurnItem::SubagentSummary {
             trace_items,
@@ -403,7 +405,7 @@ mod subagent_trace_bounds_tests {
         for idx in 0..30 {
             let delta = make_delta(&format!("big-{idx}"), Some(&big_text), None);
             byte_bounded =
-                merge_subagent_delta_item(Some(byte_bounded), turn_id, &delta, 3_000 + idx);
+                merge_subagent_delta_item(Some(byte_bounded), turn_id, &delta, &[], 3_000 + idx);
         }
         if let TurnItem::SubagentSummary {
             trace_items,
@@ -437,8 +439,8 @@ mod subagent_trace_bounds_tests {
         let mut second = make_delta(&long_id, Some("world!"), None);
         second.title = None;
 
-        let mut item = merge_subagent_delta_item(None, turn_id, &first, 1_000);
-        item = merge_subagent_delta_item(Some(item), turn_id, &second, 1_100);
+        let mut item = merge_subagent_delta_item(None, turn_id, &first, &[], 1_000);
+        item = merge_subagent_delta_item(Some(item), turn_id, &second, &[], 1_100);
         if let TurnItem::SubagentSummary {
             summary,
             trace_items,
@@ -458,11 +460,11 @@ mod subagent_trace_bounds_tests {
         for idx in 0..19 {
             let mut delta = make_delta(&format!("filler-{idx}"), Some(&chunk), None);
             delta.title = None;
-            item = merge_subagent_delta_item(Some(item), turn_id, &delta, 2_000 + idx);
+            item = merge_subagent_delta_item(Some(item), turn_id, &delta, &[], 2_000 + idx);
         }
         let mut grow_first = make_delta(&long_id, Some(&chunk), None);
         grow_first.title = None;
-        item = merge_subagent_delta_item(Some(item), turn_id, &grow_first, 3_000);
+        item = merge_subagent_delta_item(Some(item), turn_id, &grow_first, &[], 3_000);
         if let TurnItem::SubagentSummary {
             trace_items,
             trace_omitted_count,
@@ -490,18 +492,18 @@ mod subagent_trace_bounds_tests {
         let turn_id = Uuid::new_v4();
         let mut msg = make_delta("msg-1", Some(&"p".repeat(600)), None);
         msg.title = None;
-        let mut item = merge_subagent_delta_item(None, turn_id, &msg, 1_000);
+        let mut item = merge_subagent_delta_item(None, turn_id, &msg, &[], 1_000);
 
         let mut tool = make_delta("tool-1", None, None);
         tool.kind = SubagentItemKind::ToolCall;
         tool.title = Some("Run cargo test".into());
-        item = merge_subagent_delta_item(Some(item), turn_id, &tool, 1_100);
+        item = merge_subagent_delta_item(Some(item), turn_id, &tool, &[], 1_100);
 
         // Completion frame for earlier msg-1 with no title/tool_name/text_delta must preserve summary.
         let mut msg_done = make_delta("msg-1", None, None);
         msg_done.title = None;
         msg_done.completed = true;
-        item = merge_subagent_delta_item(Some(item), turn_id, &msg_done, 1_200);
+        item = merge_subagent_delta_item(Some(item), turn_id, &msg_done, &[], 1_200);
         if let TurnItem::SubagentSummary { summary, .. } = &item {
             assert_eq!(summary.as_deref(), Some("Run cargo test"));
         } else {
@@ -512,7 +514,7 @@ mod subagent_trace_bounds_tests {
         let mut failure = make_delta("msg-1", Some("Tool timed out after 30s"), None);
         failure.kind = SubagentItemKind::Failure;
         failure.title = None;
-        item = merge_subagent_delta_item(Some(item), turn_id, &failure, 1_300);
+        item = merge_subagent_delta_item(Some(item), turn_id, &failure, &[], 1_300);
         if let TurnItem::SubagentSummary { summary, error, .. } = &item {
             assert!(
                 summary
@@ -526,10 +528,11 @@ mod subagent_trace_bounds_tests {
         }
     }
 
-    /// Verifies subagent lifecycle errors, delta errors, and failure text scrub bearer secrets.
+    /// Verifies subagent lifecycle errors, delta errors, and failure text scrub bearer and custom active secrets.
     #[test]
     fn redacts_secrets_from_subagent_errors_and_failures() {
         let turn_id = Uuid::new_v4();
+        let active_secrets = vec!["CustomInternalSecret778899".to_string()];
         let update = SubagentLifecycleUpdate {
             native_subagent_id: "sub-sec".into(),
             parent_tool_call_id: None,
@@ -541,12 +544,15 @@ mod subagent_trace_bounds_tests {
             can_cancel: false,
             has_detailed_stream: true,
             current_step_summary: None,
-            error: Some("401 Bearer sk-secret-token-1234567890".into()),
+            error: Some(
+                "401 Bearer sk-secret-token-1234567890 with CustomInternalSecret778899".into(),
+            ),
         };
-        let item = merge_subagent_lifecycle_item(None, turn_id, &update, 1_000);
+        let item = merge_subagent_lifecycle_item(None, turn_id, &update, &active_secrets, 1_000);
         if let TurnItem::SubagentSummary { error, .. } = &item {
             let err = error.as_deref().unwrap();
             assert!(!err.contains("sk-secret-token-1234567890"));
+            assert!(!err.contains("CustomInternalSecret778899"));
             assert!(err.contains("[REDACTED]"));
         } else {
             panic!("expected SubagentSummary");
@@ -554,17 +560,25 @@ mod subagent_trace_bounds_tests {
 
         let mut delta = make_delta(
             "fail-1",
-            Some("Bearer ghp_0123456789abcdefghij0123456789abcd"),
+            Some("Bearer ghp_0123456789abcdefghij0123456789abcd CustomInternalSecret778899"),
             None,
         );
         delta.kind = SubagentItemKind::Failure;
-        delta.error = Some("Authorization: Bearer top_secret_xyz987654".into());
-        let updated = merge_subagent_delta_item(Some(item), turn_id, &delta, 1_100);
+        delta.error =
+            Some("Authorization: Bearer top_secret_xyz987654 CustomInternalSecret778899".into());
+        let updated =
+            merge_subagent_delta_item(Some(item), turn_id, &delta, &active_secrets, 1_100);
         if let TurnItem::SubagentSummary {
             error, trace_items, ..
         } = &updated
         {
             assert!(!error.as_deref().unwrap().contains("top_secret_xyz987654"));
+            assert!(
+                !error
+                    .as_deref()
+                    .unwrap()
+                    .contains("CustomInternalSecret778899")
+            );
             let entry = trace_items.last().unwrap();
             assert!(
                 !entry
@@ -573,7 +587,21 @@ mod subagent_trace_bounds_tests {
                     .unwrap()
                     .contains("top_secret_xyz987654")
             );
+            assert!(
+                !entry
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("CustomInternalSecret778899")
+            );
             assert!(!entry.text.as_deref().unwrap().contains("ghp_0123456789"));
+            assert!(
+                !entry
+                    .text
+                    .as_deref()
+                    .unwrap()
+                    .contains("CustomInternalSecret778899")
+            );
         } else {
             panic!("expected SubagentSummary");
         }

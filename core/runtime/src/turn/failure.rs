@@ -9,8 +9,6 @@ use crate::redaction::redact_secrets_with_values;
 
 use super::terminal::{MAX_STRUCTURED_ITEM_BYTES, truncate_utf8_head};
 
-pub(crate) use crate::redaction::redact_secrets;
-
 /// Default Chinese summary used when a failed turn lacks a provider-supplied error summary.
 pub(crate) const DEFAULT_TURN_FAILURE_SUMMARY: &str = "Provider 轮次失败";
 

@@ -4,10 +4,12 @@
 use pamu_provider_api::{ToolCallStatus, ToolKind};
 use uuid::Uuid;
 
-use crate::model::{AnsiSpan, ThreadChange, TurnItem, TurnItemDeltaField};
+use crate::{
+    model::{AnsiSpan, ThreadChange, TurnItem, TurnItemDeltaField},
+    redaction::redact_secrets_with_values,
+};
 
 use super::{
-    failure::redact_secrets,
     live::LiveTurnState,
     terminal::{
         MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES, TerminalNormalizer, append_ansi_spans,
@@ -508,6 +510,7 @@ impl LiveTurnState {
         result: Option<String>,
         exit_code: Option<i32>,
         error: Option<String>,
+        known_secrets: &[String],
         now_ms: i64,
     ) -> Option<TurnItem> {
         let item_id = self.call_id_to_item_id.get(call_id)?.clone();
@@ -534,7 +537,7 @@ impl LiveTurnState {
             *cur_exit = exit_code;
         }
         if let Some(err_text) = error {
-            let redacted = redact_secrets(&err_text);
+            let redacted = redact_secrets_with_values(&err_text, known_secrets);
             let (bounded, _) = truncate_utf8_head(&redacted, MAX_STRUCTURED_ITEM_BYTES);
             *cur_error = Some(bounded);
         }

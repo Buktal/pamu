@@ -6,9 +6,12 @@ use pamu_provider_api::{
 };
 use uuid::Uuid;
 
-use crate::model::{
-    MAX_SUBAGENT_TRACE_ITEM_BYTES, MAX_SUBAGENT_TRACE_ITEMS, MAX_SUBAGENT_TRACE_TOTAL_BYTES,
-    SubagentTraceEntry, TurnItem,
+use crate::{
+    model::{
+        MAX_SUBAGENT_TRACE_ITEM_BYTES, MAX_SUBAGENT_TRACE_ITEMS, MAX_SUBAGENT_TRACE_TOTAL_BYTES,
+        SubagentTraceEntry, TurnItem,
+    },
+    redaction::redact_secrets_with_values,
 };
 
 use super::truncate_utf8_head_str;
@@ -70,6 +73,7 @@ fn append_capped_utf8(target: &mut Option<String>, chunk: Option<&str>, truncate
 fn upsert_trace_entry(
     trace_items: &mut Vec<SubagentTraceEntry>,
     delta: &SubagentItemDelta,
+    known_secrets: &[String],
 ) -> usize {
     let (capped_id, id_cut) = truncate_utf8_head_str(&delta.item_id, MAX_SUBAGENT_TRACE_ITEM_BYTES);
     let idx = if let Some(existing_idx) = trace_items
@@ -122,7 +126,10 @@ fn upsert_trace_entry(
         entry.input_preview = Some(input_preview);
         entry.truncated |= cut;
     }
-    let scrubbed_error = delta.error.as_deref().map(crate::redaction::redact_secrets);
+    let scrubbed_error = delta
+        .error
+        .as_deref()
+        .map(|raw| redact_secrets_with_values(raw, known_secrets));
     if let (Some(err), cut) =
         cap_field_utf8(scrubbed_error.as_deref(), MAX_SUBAGENT_TRACE_ITEM_BYTES)
     {
@@ -134,7 +141,7 @@ fn upsert_trace_entry(
             delta
                 .text_delta
                 .as_deref()
-                .map(crate::redaction::redact_secrets)
+                .map(|raw| redact_secrets_with_values(raw, known_secrets))
         })
         .flatten();
     append_capped_utf8(
@@ -193,6 +200,7 @@ fn enforce_trace_bounds(
 pub(super) fn apply_subagent_lifecycle_in_place(
     existing: &mut TurnItem,
     update: &SubagentLifecycleUpdate,
+    known_secrets: &[String],
     now_ms: i64,
 ) -> bool {
     const MAX_PREVIEW_BYTES: usize = 4096;
@@ -233,7 +241,7 @@ pub(super) fn apply_subagent_lifecycle_in_place(
     if let Some(next_error) = update
         .error
         .as_deref()
-        .map(crate::redaction::redact_secrets)
+        .map(|raw| redact_secrets_with_values(raw, known_secrets))
         .as_deref()
         .and_then(|err| cap_optional_utf8(Some(err), MAX_PREVIEW_BYTES))
     {
@@ -252,11 +260,12 @@ pub(crate) fn merge_subagent_lifecycle_item(
     existing: Option<TurnItem>,
     turn_id: Uuid,
     update: &SubagentLifecycleUpdate,
+    known_secrets: &[String],
     now_ms: i64,
 ) -> TurnItem {
     const MAX_PREVIEW_BYTES: usize = 4096;
     if let Some(mut item) = existing
-        && apply_subagent_lifecycle_in_place(&mut item, update, now_ms)
+        && apply_subagent_lifecycle_in_place(&mut item, update, known_secrets, now_ms)
     {
         return item;
     }
@@ -277,7 +286,7 @@ pub(crate) fn merge_subagent_lifecycle_item(
         error: update
             .error
             .as_deref()
-            .map(crate::redaction::redact_secrets)
+            .map(|raw| redact_secrets_with_values(raw, known_secrets))
             .as_deref()
             .and_then(|err| cap_optional_utf8(Some(err), MAX_PREVIEW_BYTES)),
         trace_items: Vec::new(),
@@ -292,8 +301,9 @@ fn apply_trace_delta_and_summarize(
     trace_items: &mut Vec<SubagentTraceEntry>,
     omitted_count: &mut u32,
     delta: &SubagentItemDelta,
+    known_secrets: &[String],
 ) -> (Option<String>, Option<String>) {
-    let updated_idx = upsert_trace_entry(trace_items, delta);
+    let updated_idx = upsert_trace_entry(trace_items, delta, known_secrets);
     let has_text_delta = delta
         .text_delta
         .as_deref()
@@ -316,7 +326,7 @@ fn apply_trace_delta_and_summarize(
             delta
                 .text_delta
                 .as_deref()
-                .map(crate::redaction::redact_secrets)
+                .map(|raw| redact_secrets_with_values(raw, known_secrets))
                 .as_deref()
                 .and_then(|text| cap_optional_utf8(Some(text), 4096))
                 .or_else(|| step_text.clone())
@@ -330,6 +340,7 @@ fn apply_trace_delta_and_summarize(
 pub(super) fn apply_subagent_delta_in_place(
     existing: &mut TurnItem,
     delta: &SubagentItemDelta,
+    known_secrets: &[String],
 ) -> bool {
     let TurnItem::SubagentSummary {
         status,
@@ -344,10 +355,13 @@ pub(super) fn apply_subagent_delta_in_place(
     else {
         return false;
     };
-    let scrubbed_err = delta.error.as_deref().map(crate::redaction::redact_secrets);
+    let scrubbed_err = delta
+        .error
+        .as_deref()
+        .map(|raw| redact_secrets_with_values(raw, known_secrets));
     let err_text = cap_optional_utf8(scrubbed_err.as_deref(), 4096);
     let (step_text, failure_text) =
-        apply_trace_delta_and_summarize(trace_items, trace_omitted_count, delta);
+        apply_trace_delta_and_summarize(trace_items, trace_omitted_count, delta, known_secrets);
     *can_cancel = *can_cancel && status.is_active();
     *has_detailed_stream = true;
     if let Some(next_summary) = step_text {
@@ -364,20 +378,28 @@ pub(crate) fn merge_subagent_delta_item(
     existing: Option<TurnItem>,
     turn_id: Uuid,
     delta: &SubagentItemDelta,
+    known_secrets: &[String],
     now_ms: i64,
 ) -> TurnItem {
     if let Some(mut item) = existing
-        && apply_subagent_delta_in_place(&mut item, delta)
+        && apply_subagent_delta_in_place(&mut item, delta, known_secrets)
     {
         return item;
     }
-    let scrubbed_err = delta.error.as_deref().map(crate::redaction::redact_secrets);
+    let scrubbed_err = delta
+        .error
+        .as_deref()
+        .map(|raw| redact_secrets_with_values(raw, known_secrets));
     let err_text = cap_optional_utf8(scrubbed_err.as_deref(), 4096);
     let (subagent_id, item_id) = subagent_item_identity(turn_id, &delta.native_subagent_id);
     let mut trace_items = Vec::new();
     let mut trace_omitted_count = 0;
-    let (step_text, failure_text) =
-        apply_trace_delta_and_summarize(&mut trace_items, &mut trace_omitted_count, delta);
+    let (step_text, failure_text) = apply_trace_delta_and_summarize(
+        &mut trace_items,
+        &mut trace_omitted_count,
+        delta,
+        known_secrets,
+    );
     TurnItem::SubagentSummary {
         id: item_id,
         subagent_id,

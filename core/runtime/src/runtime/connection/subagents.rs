@@ -224,12 +224,13 @@ impl State {
                 );
             }
         }
+        let known_secrets = self.active_secret_values(thread_id).to_vec();
         if let Some(live) = self
             .live_turns
             .get_mut(&thread_id)
             .filter(|live| live.turn_id() == turn_id)
         {
-            let item = live.upsert_subagent_summary(&update, now_ms);
+            let item = live.upsert_subagent_summary(&update, &known_secrets, now_ms);
             self.upsert_turn_item_and_persist(thread_id, turn_id, item);
             return DeferredReceiveAction::None;
         }
@@ -237,6 +238,7 @@ impl State {
             thread_id,
             turn_id,
             update,
+            known_secrets,
             now_ms,
         }
     }
@@ -258,12 +260,13 @@ impl State {
                     can_cancel: false,
                 });
         }
+        let known_secrets = self.active_secret_values(thread_id).to_vec();
         if let Some(live) = self
             .live_turns
             .get_mut(&thread_id)
             .filter(|live| live.turn_id() == turn_id)
         {
-            let item = live.update_subagent_step_summary(&delta, now_ms);
+            let item = live.update_subagent_step_summary(&delta, &known_secrets, now_ms);
             self.upsert_turn_item_and_persist(thread_id, turn_id, item);
             return DeferredReceiveAction::None;
         }
@@ -271,6 +274,7 @@ impl State {
             thread_id,
             turn_id,
             delta,
+            known_secrets,
             now_ms,
         }
     }

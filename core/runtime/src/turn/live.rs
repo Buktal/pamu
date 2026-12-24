@@ -253,17 +253,23 @@ impl LiveTurnState {
     pub fn upsert_subagent_summary(
         &mut self,
         update: &SubagentLifecycleUpdate,
+        known_secrets: &[String],
         now_ms: i64,
     ) -> TurnItem {
         let (_, item_id) = subagent_item_identity(self.turn_id, &update.native_subagent_id);
         if let Some(&idx) = self.item_index_by_id.get(&item_id)
-            && apply_subagent_lifecycle_in_place(&mut self.items[idx], update, now_ms)
+            && apply_subagent_lifecycle_in_place(
+                &mut self.items[idx],
+                update,
+                known_secrets,
+                now_ms,
+            )
         {
             self.dirty_item_indices.insert(idx);
             self.dirty_for_disk = true;
             return self.items[idx].clone();
         }
-        let item = merge_subagent_lifecycle_item(None, self.turn_id, update, now_ms);
+        let item = merge_subagent_lifecycle_item(None, self.turn_id, update, known_secrets, now_ms);
         self.upsert_subagent_item_inner(item)
     }
 
@@ -271,17 +277,18 @@ impl LiveTurnState {
     pub fn update_subagent_step_summary(
         &mut self,
         delta: &SubagentItemDelta,
+        known_secrets: &[String],
         now_ms: i64,
     ) -> TurnItem {
         let (_, item_id) = subagent_item_identity(self.turn_id, &delta.native_subagent_id);
         if let Some(&idx) = self.item_index_by_id.get(&item_id)
-            && apply_subagent_delta_in_place(&mut self.items[idx], delta)
+            && apply_subagent_delta_in_place(&mut self.items[idx], delta, known_secrets)
         {
             self.dirty_item_indices.insert(idx);
             self.dirty_for_disk = true;
             return self.items[idx].clone();
         }
-        let item = merge_subagent_delta_item(None, self.turn_id, delta, now_ms);
+        let item = merge_subagent_delta_item(None, self.turn_id, delta, known_secrets, now_ms);
         self.upsert_subagent_item_inner(item)
     }
 
