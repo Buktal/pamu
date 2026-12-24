@@ -28,6 +28,7 @@ const BASE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   executionRoot: "/repo/demo",
   isManagedWorktree: false,
   providerInstanceId: "claude",
+  providerSupportsExternalMcp: true,
   rules: [
     {
       id: "r1",
@@ -228,16 +229,17 @@ describe("Composer Extensions compact button & popover", () => {
     expect(html).toContain('data-testid="composer-ext-revoke-all"');
     expect(html).toContain('data-testid="composer-ext-open-mcp-settings"');
     expect(html).toContain('data-testid="composer-ext-open-rules-settings"');
-    expect(html).not.toContain('data-testid="pi-mcp-unsupported-notice"');
+    expect(html).not.toContain('data-testid="external-mcp-unsupported-notice"');
 
-    const piHtml = renderToStaticMarkup(
+    // Static or live capability `externalMcpSupported = false` shows generic capability notice.
+    const unsupportedByPropHtml = renderToStaticMarkup(
       createElement(
         I18nextProvider,
         { i18n },
         createElement(ComposerExtensionsPopoverBody, {
           snapshot: { ...BASE_SNAPSHOT, providerInstanceId: "pi-work" },
           workspaceId: "ws-1",
-          providerDriver: "pi",
+          externalMcpSupported: false,
           dismissedDigest: null,
           onDismissUntrusted: NOOP,
           onToggleServer: NOOP,
@@ -247,8 +249,35 @@ describe("Composer Extensions compact button & popover", () => {
         }),
       ),
     );
-    expect(piHtml).toContain('data-testid="pi-mcp-unsupported-notice"');
-    expect(piHtml).toContain("Pi 1.0");
+    expect(unsupportedByPropHtml).toContain(
+      'data-testid="external-mcp-unsupported-notice"',
+    );
+    expect(unsupportedByPropHtml).not.toContain("Pi 1.0");
+
+    // Dynamic ACP snapshot carrying `providerSupportsExternalMcp = false` also shows the notice.
+    const unsupportedBySnapshotHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ComposerExtensionsPopoverBody, {
+          snapshot: {
+            ...BASE_SNAPSHOT,
+            providerInstanceId: "acp-custom",
+            providerSupportsExternalMcp: false,
+          },
+          workspaceId: "ws-1",
+          dismissedDigest: null,
+          onDismissUntrusted: NOOP,
+          onToggleServer: NOOP,
+          onRevokeAllWorkspace: NOOP,
+          onOpenMcpSettings: NOOP,
+          onOpenRulesSettings: NOOP,
+        }),
+      ),
+    );
+    expect(unsupportedBySnapshotHtml).toContain(
+      'data-testid="external-mcp-unsupported-notice"',
+    );
   });
 
   test("navigation store openExtensionsSettings jumps directly to External MCP or Rules & Skills scoped to workspace", () => {

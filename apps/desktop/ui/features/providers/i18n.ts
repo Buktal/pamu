@@ -332,7 +332,7 @@ export const providersLocale = defineLocaleBundle({
       secretEnterNewPlaceholder: "输入新的值（不会显示已保存的内容）",
       secretShowValue: "显示输入内容",
       secretHideValue: "隐藏输入内容",
-      piMcpUnsupportedTitle: "Pi 1.0 暂不支持外部 MCP 服务。",
+      externalMcpUnsupportedTitle: "当前智能体暂不支持外部 MCP 服务。",
       openDocs: "官方文档",
       copyLoginCommand: "复制登录命令",
       copied: "已复制",
@@ -707,7 +707,8 @@ export const providersLocale = defineLocaleBundle({
         "Enter a new value (the saved one is never shown)",
       secretShowValue: "Show input",
       secretHideValue: "Hide input",
-      piMcpUnsupportedTitle: "Pi 1.0 doesn't support external MCP servers yet.",
+      externalMcpUnsupportedTitle:
+        "This agent does not support external MCP servers yet.",
       openDocs: "Official docs",
       copyLoginCommand: "Copy sign-in command",
       copied: "Copied",

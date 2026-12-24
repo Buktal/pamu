@@ -212,6 +212,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
           executionRoot: "/repo",
           isManagedWorktree: false,
           providerInstanceId: "claude",
+          providerSupportsExternalMcp: true,
           rules: [],
           rulesTruncated: false,
           skills: [],

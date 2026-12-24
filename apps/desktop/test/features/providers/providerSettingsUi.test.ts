@@ -74,7 +74,10 @@ import { ProviderLoginLine } from "@/features/providers/status/ProviderLoginLine
 import { ProviderStatusLine } from "@/features/providers/status/ProviderStatusLine";
 import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
-import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
+import {
+  buildProviderInstanceState,
+  type ProviderInstanceState,
+} from "@/features/providers/status/useProviderInstances";
 import i18n from "@/i18n";
 import { DEFAULT_PROVIDER_ACCENT_COLOR } from "@/lib/providerDescriptors";
 import { useSettingsStore } from "@/state";
@@ -1222,7 +1225,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     expect(cleared?.environment[0]?.secretRef).toBeNull();
   });
 
-  test("renders Pi 1.0 external MCP unsupported notice strictly on Pi detail panels and never renders a capability matrix", () => {
+  test("renders capability-driven external MCP unsupported notice for unprobed/disabled/probed Pi and negotiated-false ACP", () => {
     const builtins = createDefaultBuiltinInstances();
     if (!builtins.pi || !builtins.claude) {
       throw new Error("expected builtin pi and claude instances");
@@ -1251,15 +1254,84 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         ),
       );
 
+    // 1. Probed Pi
     const piDetailHtml = renderDetail(makeInstanceState(builtins.pi));
-    expect(piDetailHtml).toContain('data-testid="pi-mcp-unsupported-notice"');
-    expect(piDetailHtml).toContain("Pi 1.0");
+    expect(piDetailHtml).toContain(
+      'data-testid="external-mcp-unsupported-notice"',
+    );
+    expect(piDetailHtml).not.toContain("Pi 1.0");
     expect(piDetailHtml).not.toContain("provider-capability-matrix");
     expect(piDetailHtml).not.toContain("capability-row-");
 
+    // 2. Unprobed / CLI-missing Pi (static baseline fallback)
+    const unprobedPi = buildProviderInstanceState({
+      instance: builtins.pi,
+      query: undefined,
+      providerBaselines: {},
+      defaultProviderInstanceId: "claude",
+    });
+    expect(renderDetail(unprobedPi)).toContain(
+      'data-testid="external-mcp-unsupported-notice"',
+    );
+
+    // 3. Disabled Pi (static baseline fallback)
+    const disabledPi = buildProviderInstanceState({
+      instance: { ...builtins.pi, enabled: false },
+      query: undefined,
+      providerBaselines: {},
+      defaultProviderInstanceId: "claude",
+    });
+    expect(renderDetail(disabledPi)).toContain(
+      'data-testid="external-mcp-unsupported-notice"',
+    );
+
+    // 4. Generic ACP dynamically negotiated `externalMcp: false`
+    const acpNoMcp = buildProviderInstanceState({
+      instance: {
+        id: "acp-no-mcp",
+        providerKind: "acp",
+        displayName: "No-MCP ACP",
+        accentColor: "slate",
+        enabled: true,
+        builtinDefault: false,
+        environment: [],
+        config: {
+          providerKind: "acp",
+          source: "local",
+          agentId: null,
+          commandPath: "/usr/bin/custom-acp",
+          commandArgs: [],
+          authMethodId: null,
+          distribution: null,
+          customModels: [],
+        },
+        lastPermissionMode: null,
+        lastModelId: null,
+        lastReasoningEffort: null,
+      },
+      query: {
+        data: {
+          status: "available",
+          version: "1.0.0",
+          executablePath: "/usr/bin/custom-acp",
+          auth: { status: "unknown", detail: null },
+          capabilities: {
+            ...DEFAULT_PROVIDER_CAPABILITIES.acp,
+            externalMcp: false,
+          },
+        },
+      },
+      providerBaselines: {},
+      defaultProviderInstanceId: "claude",
+    });
+    expect(renderDetail(acpNoMcp)).toContain(
+      'data-testid="external-mcp-unsupported-notice"',
+    );
+
+    // 5. Claude (`externalMcp: true`) hides the notice
     const claudeDetailHtml = renderDetail(makeInstanceState(builtins.claude));
     expect(claudeDetailHtml).not.toContain(
-      'data-testid="pi-mcp-unsupported-notice"',
+      'data-testid="external-mcp-unsupported-notice"',
     );
     expect(claudeDetailHtml).not.toContain("provider-capability-matrix");
     expect(claudeDetailHtml).not.toContain('data-slot="collapsible"');
@@ -1350,10 +1422,13 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         CONTRACT_DEFAULT_CAPABILITIES[driver],
       );
       expect(Object.keys(DEFAULT_PROVIDER_CAPABILITIES[driver])).toHaveLength(
-        23,
+        24,
       );
     }
     expect(DEFAULT_PROVIDER_ACCENT_COLOR.pi).toBe("amber");
+    expect(DEFAULT_PROVIDER_CAPABILITIES.pi.externalMcp).toBe(false);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.claude.externalMcp).toBe(true);
+    expect(DEFAULT_PROVIDER_CAPABILITIES.acp.externalMcp).toBe(true);
     expect(DEFAULT_PROVIDER_CAPABILITIES.opencode.subagentCancel).toBe(true);
     expect(DEFAULT_PROVIDER_CAPABILITIES.antigravity.question).toBe(true);
     expect(DEFAULT_PROVIDER_CAPABILITIES.acp.question).toBe(true);

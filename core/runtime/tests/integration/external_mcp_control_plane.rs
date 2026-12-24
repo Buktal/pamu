@@ -998,8 +998,11 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
         },
     ];
 
+    let empty_overrides = std::collections::BTreeSet::new();
+    let codex_overrides = std::collections::BTreeSet::from(["codex".to_string()]);
+
     let mut claude_states = make_states();
-    reconcile_conflict_states(&mut claude_states, &fps, &native, Some("claude"));
+    reconcile_conflict_states(&mut claude_states, &fps, &native, false, &empty_overrides);
     assert_eq!(
         claude_states[0].conflict_state,
         McpConflictState::DedupedIdentical
@@ -1023,7 +1026,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
     assert!(claude_native_diff.enabled);
 
     let mut codex_states = make_states();
-    reconcile_conflict_states(&mut codex_states, &fps, &native, Some("codex"));
+    reconcile_conflict_states(&mut codex_states, &fps, &native, true, &codex_overrides);
     assert_eq!(
         codex_states[1].conflict_state,
         McpConflictState::OverridingNative
@@ -1381,7 +1384,7 @@ MODE = "strict"
     assert!(!debug_entry.contains("sk-proj-secret1234567890123456"));
     assert!(!debug_entry.contains("ghp_literal_arg_secret_999"));
 
-    let gh_preview = build_native_import_preview(claude_gh);
+    let gh_preview = build_native_import_preview(claude_gh, false);
     assert_eq!(gh_preview.command.as_deref(), Some("npx"));
     assert_eq!(gh_preview.cwd.as_deref(), Some("/repo/tools"));
     assert_eq!(
@@ -1435,7 +1438,7 @@ MODE = "strict"
         .iter()
         .find(|e| e.provider == "claude" && e.name == "remote-auth")
         .expect("discover claude remote-auth");
-    let remote_preview = build_native_import_preview(claude_remote);
+    let remote_preview = build_native_import_preview(claude_remote, false);
     assert_eq!(
         remote_preview.url.as_deref(),
         Some("https://mcp.example.com/v1")
@@ -1462,7 +1465,7 @@ MODE = "strict"
         .iter()
         .find(|e| e.provider == "codex" && e.name == "docs")
         .expect("discover codex docs");
-    let codex_preview = build_native_import_preview(codex_docs);
+    let codex_preview = build_native_import_preview(codex_docs, true);
     assert!(codex_preview.overrides_native_on_same_name);
     assert_eq!(
         codex_preview
@@ -1499,7 +1502,7 @@ MODE = "strict"
         .iter()
         .find(|e| e.provider == "codex" && e.name == "local_tool")
         .expect("discover codex local_tool despite integer env entry");
-    let codex_local_preview = build_native_import_preview(codex_local);
+    let codex_local_preview = build_native_import_preview(codex_local, true);
     assert_eq!(
         codex_local_preview
             .env
@@ -1514,7 +1517,7 @@ MODE = "strict"
         .iter()
         .find(|e| e.provider == "opencode" && e.name == "oc-fs")
         .expect("discover opencode oc-fs");
-    let oc_preview = build_native_import_preview(oc_fs);
+    let oc_preview = build_native_import_preview(oc_fs, true);
     assert_eq!(oc_preview.command.as_deref(), Some("${env:NODE_BIN}"));
     assert_eq!(oc_preview.cwd.as_deref(), Some("${env:WORKSPACE_DIR}/sub"));
     assert_eq!(oc_preview.args, vec!["-y", "@mcp/fs"]);

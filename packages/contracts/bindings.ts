@@ -2136,6 +2136,7 @@ export type ProviderCapabilities = {
 	subagents: boolean,
 	subagentCancel: boolean,
 	contextUsage: boolean,
+	externalMcp: boolean,
 	dynamicCapabilities: boolean,
 };
 
@@ -3359,6 +3360,7 @@ export type WorkspaceExtensionsSnapshot = {
 	executionRoot: string | null,
 	isManagedWorktree: boolean,
 	providerInstanceId: string | null,
+	providerSupportsExternalMcp: boolean,
 	rules: ProjectRuleEntry[],
 	rulesTruncated: boolean,
 	skills: SkillEntry[],

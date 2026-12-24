@@ -146,13 +146,13 @@ export function ProviderDetailSection({
             ) : undefined}
           </ProviderLoginLine>
         )}
-        {instance.providerKind === "pi" && (
+        {!active.capabilities.externalMcp && (
           <p
-            data-testid="pi-mcp-unsupported-notice"
+            data-testid="external-mcp-unsupported-notice"
             className="flex items-center gap-2 px-4 py-2.5 text-sm text-muted-foreground"
           >
             <Info className="size-3.5 shrink-0" />
-            {t("provider.piMcpUnsupportedTitle")}
+            {t("provider.externalMcpUnsupportedTitle")}
           </p>
         )}
       </div>

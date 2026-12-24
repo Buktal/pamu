@@ -60,6 +60,7 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   executionRoot: "/repo/pamu-demo",
   isManagedWorktree: false,
   providerInstanceId: "claude",
+  providerSupportsExternalMcp: true,
   rules: [
     {
       id: "workspace:CLAUDE.md",

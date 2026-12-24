@@ -65,7 +65,14 @@ impl AcpConversation {
         if self.session.is_some() {
             return Ok(());
         }
-        let built = build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities);
+        let built = if self.negotiated.external_mcp {
+            build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities)
+        } else {
+            BuiltAcpMcpServers {
+                servers: Vec::new(),
+                notices: Vec::new(),
+            }
+        };
         let opened = match self.context.native_session.as_deref() {
             Some(native) => {
                 restore(
@@ -228,7 +235,14 @@ impl AcpConversation {
             .ok_or_else(|| {
                 "ACP session is not open; cannot reset default configuration".to_string()
             })?;
-        let built = build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities);
+        let built = if self.negotiated.external_mcp {
+            build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities)
+        } else {
+            BuiltAcpMcpServers {
+                servers: Vec::new(),
+                notices: Vec::new(),
+            }
+        };
         let reopened = restore(
             &self.cx,
             &native_id,

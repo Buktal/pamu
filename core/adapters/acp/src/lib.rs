@@ -34,9 +34,10 @@ use pamu_adapter_support::{
 use pamu_platform::process;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
-    ProviderCatalog, ProviderCommand, ProviderDescription, ProviderError, ProviderEvent,
-    ProviderFuture, ProviderSession, ProviderStatus, ResolvedProviderLaunch, SessionContext,
+    NativeSessionListRequest, NativeSessionOpError, NativeWorkspaceConfigNoticeRule,
+    ProviderAdapter, ProviderAuthStatus, ProviderCatalog, ProviderCommand, ProviderDescription,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ResolvedProviderLaunch, SessionContext,
 };
 
 pub use flavor::{
@@ -157,6 +158,13 @@ impl ProviderAdapter for AcpAdapter {
             Some(fut) => fut,
             None => Box::pin(async { None }),
         }
+    }
+
+    fn native_workspace_config_notice_rules(
+        &self,
+        _spec: &ProviderLaunchSpec,
+    ) -> &'static [NativeWorkspaceConfigNoticeRule] {
+        self.flavor.native_workspace_config_notice_rules()
     }
 
     fn connect(

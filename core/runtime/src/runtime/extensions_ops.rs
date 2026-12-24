@@ -53,8 +53,8 @@ impl AgentRuntime {
             ),
             None => None,
         };
-        let (active_provider, is_remote_opencode, provider_settings) =
-            self.resolve_extension_provider(request.provider_instance_id.as_deref());
+        let (provider_policy, provider_settings) =
+            self.resolve_extension_provider_policy(request.provider_instance_id.as_deref());
         let catalog_commands = self.lookup_catalog_native_commands(
             request.provider_instance_id.as_deref(),
             provider_settings.as_ref(),
@@ -62,13 +62,7 @@ impl AgentRuntime {
         );
         self.inner
             .extensions
-            .get_workspace_extensions(
-                request,
-                resolved_root,
-                active_provider.as_deref(),
-                is_remote_opencode,
-                &catalog_commands,
-            )
+            .get_workspace_extensions(request, resolved_root, provider_policy, &catalog_commands)
             .await
     }
 

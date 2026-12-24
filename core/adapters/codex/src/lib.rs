@@ -100,6 +100,10 @@ impl ProviderAdapter for CodexAdapter {
         Some(home::continuation_identity(launch))
     }
 
+    fn overrides_native_mcp_by_name(&self) -> bool {
+        true
+    }
+
     fn connect(
         &self,
         context: SessionContext,

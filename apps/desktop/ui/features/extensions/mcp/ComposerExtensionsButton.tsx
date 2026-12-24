@@ -42,7 +42,7 @@ import {
 export interface ComposerExtensionsPopoverBodyProps {
   snapshot: WorkspaceExtensionsSnapshot;
   workspaceId: string | null;
-  providerDriver?: string | null;
+  externalMcpSupported?: boolean;
   dismissedDigest: string | null;
   busy?: boolean;
   onDismissUntrusted: () => void;
@@ -56,7 +56,7 @@ export interface ComposerExtensionsButtonProps {
   workspaceId: string | null;
   worktreePath?: string | null;
   providerInstanceId?: string | null;
-  providerDriver?: string | null;
+  externalMcpSupported?: boolean;
   disabled?: boolean;
 }
 
@@ -64,7 +64,7 @@ export interface ComposerExtensionsButtonProps {
 export function ComposerExtensionsPopoverBody({
   snapshot,
   workspaceId,
-  providerDriver = null,
+  externalMcpSupported,
   dismissedDigest,
   busy = false,
   onDismissUntrusted,
@@ -74,6 +74,8 @@ export function ComposerExtensionsPopoverBody({
   onOpenRulesSettings,
 }: ComposerExtensionsPopoverBodyProps) {
   const { t } = useTranslation();
+  const supportsExternalMcp =
+    externalMcpSupported ?? snapshot.providerSupportsExternalMcp;
   const indicator = computeComposerExtensionIndicator(
     snapshot,
     dismissedDigest,
@@ -160,13 +162,13 @@ export function ComposerExtensionsPopoverBody({
         <span className="font-medium text-muted-foreground">
           {t("extensions.mcp.composer.mcpSectionTitle")}
         </span>
-        {providerDriver === "pi" && (
+        {!supportsExternalMcp && (
           <StatusAlert
             tone="neutral"
             density="compact"
             icon={<Info />}
-            title={t("extensions.mcp.composer.piUnsupportedNotice")}
-            data-testid="pi-mcp-unsupported-notice"
+            title={t("extensions.mcp.composer.externalMcpUnsupportedNotice")}
+            data-testid="external-mcp-unsupported-notice"
           />
         )}
         {snapshot.mcpServers.length === 0 ? (
@@ -285,7 +287,7 @@ export function ComposerExtensionsButton({
   workspaceId,
   worktreePath = null,
   providerInstanceId = null,
-  providerDriver = null,
+  externalMcpSupported,
   disabled = false,
 }: ComposerExtensionsButtonProps) {
   const { t } = useTranslation();
@@ -418,7 +420,7 @@ export function ComposerExtensionsButton({
         <ComposerExtensionsPopoverBody
           snapshot={snapshot}
           workspaceId={workspaceId}
-          providerDriver={providerDriver}
+          externalMcpSupported={externalMcpSupported}
           dismissedDigest={dismissedDigest}
           busy={busy}
           onDismissUntrusted={() =>

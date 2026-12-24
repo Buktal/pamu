@@ -366,6 +366,7 @@ describe("applyStreamMessage", () => {
           subagents: false,
           subagentCancel: false,
           contextUsage: false,
+          externalMcp: true,
           dynamicCapabilities: false,
         },
       },

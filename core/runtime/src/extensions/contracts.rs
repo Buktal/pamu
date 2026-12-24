@@ -376,6 +376,11 @@ pub struct WorkspaceNativeConfigNotice {
     pub summary: String,
 }
 
+/// Serde default returning `true` for fields that assume support when omitted.
+fn default_true() -> bool {
+    true
+}
+
 /// Unified read-only snapshot of project rules, skills, external MCP servers, and diagnostics
 /// for either User Global scope (`workspace_id == None`) or a registered workspace / worktree.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
@@ -385,6 +390,8 @@ pub struct WorkspaceExtensionsSnapshot {
     pub execution_root: Option<String>,
     pub is_managed_worktree: bool,
     pub provider_instance_id: Option<String>,
+    #[serde(default = "default_true")]
+    pub provider_supports_external_mcp: bool,
     pub rules: Vec<ProjectRuleEntry>,
     pub rules_truncated: bool,
     pub skills: Vec<SkillEntry>,

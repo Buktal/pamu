@@ -161,6 +161,7 @@ function makeProjection(params: {
         subagents: false,
         subagentCancel: false,
         contextUsage: false,
+        externalMcp: true,
         dynamicCapabilities: false,
       },
       notices: [],

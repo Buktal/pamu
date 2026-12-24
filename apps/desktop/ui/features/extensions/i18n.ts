@@ -245,10 +245,11 @@ export const extensionsLocale = defineLocaleBundle({
           revokeWorkspaceTrust: "撤销工作区授权",
           openMcpSettings: "管理 MCP 服务",
           openRulesSettings: "查看规则与技能",
-          piUnsupportedNotice: "Pi 1.0 暂不支持 MCP 服务",
+          externalMcpUnsupportedNotice: "当前智能体暂不支持外部 MCP 服务",
         },
-        piUnsupportedTitle: "Pi 1.0 暂不支持 MCP 服务",
-        piUnsupportedDescription: "切换到其他智能体后，这些服务才会生效。",
+        externalMcpUnsupportedTitle: "当前智能体暂不支持外部 MCP 服务",
+        externalMcpUnsupportedDescription:
+          "切换到支持外部 MCP 的智能体后，这些服务才会生效。",
       },
       workspaceTrust: {
         title: "信任此工作区吗？",
@@ -524,11 +525,13 @@ export const extensionsLocale = defineLocaleBundle({
           revokeWorkspaceTrust: "Revoke workspace approvals",
           openMcpSettings: "Manage MCP servers",
           openRulesSettings: "Rules & Skills",
-          piUnsupportedNotice: "Pi 1.0 does not support MCP servers",
+          externalMcpUnsupportedNotice:
+            "This agent does not support external MCP servers",
         },
-        piUnsupportedTitle: "Pi 1.0 does not support MCP servers",
-        piUnsupportedDescription:
-          "These servers take effect after you switch to another agent.",
+        externalMcpUnsupportedTitle:
+          "This agent does not support external MCP servers",
+        externalMcpUnsupportedDescription:
+          "These servers take effect after you switch to an agent that supports external MCP.",
       },
       workspaceTrust: {
         title: "Trust this workspace?",

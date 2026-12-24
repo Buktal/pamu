@@ -24,9 +24,7 @@ use crate::{
     },
 };
 
-use super::native_discovery::{
-    ProviderNativeMcpEntry, discover_provider_native_mcps, driver_overrides_native_by_name,
-};
+use super::native_discovery::{ProviderNativeMcpEntry, discover_provider_native_mcps};
 
 /// Discovers and prepares a secret-safe `CreateExternalMcpServerInput` for one native MCP entry.
 /// Strictly read-only: never modifies any external provider config file on disk.
@@ -46,7 +44,7 @@ pub fn resolve_native_mcp_import_input(
         .iter()
         .find(|item| item.name.eq_ignore_ascii_case(source_name))
         .ok_or_else(|| ExtensionsError::NotFound(format!("native:{provider}:{source_name}")))?;
-    let preview = build_native_import_preview(entry);
+    let preview = build_native_import_preview(entry, false);
     build_native_mcp_import_input(&preview, request)
 }
 
@@ -313,7 +311,10 @@ fn sanitize_native_url(provider: &str, raw_url: &str, redacted_fields: &mut Vec<
 }
 
 /// Projects a discovered native MCP entry into a strictly secret-free `NativeMcpImportPreview`.
-pub fn build_native_import_preview(entry: &ProviderNativeMcpEntry) -> NativeMcpImportPreview {
+pub fn build_native_import_preview(
+    entry: &ProviderNativeMcpEntry,
+    overrides_native_on_same_name: bool,
+) -> NativeMcpImportPreview {
     let mut redacted_fields = Vec::new();
     let command = entry
         .command
@@ -346,9 +347,7 @@ pub fn build_native_import_preview(entry: &ProviderNativeMcpEntry) -> NativeMcpI
         env,
         headers,
         redacted_fields,
-        overrides_native_on_same_name: driver_overrides_native_by_name(Some(
-            entry.provider.as_str(),
-        )),
+        overrides_native_on_same_name,
     }
 }
 

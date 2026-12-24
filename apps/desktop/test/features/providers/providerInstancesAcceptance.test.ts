@@ -200,7 +200,7 @@ describe("Provider Matrix — 5 Built-in Drivers + Generic ACP & Honest Capabili
     for (const providerKind of drivers) {
       expect(
         Object.keys(DEFAULT_PROVIDER_CAPABILITIES[providerKind]),
-      ).toHaveLength(23);
+      ).toHaveLength(24);
     }
   });
 });

@@ -22,12 +22,22 @@ use local_server::LocalServers;
 use pamu_adapter_support::session as support_session;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
-    ProviderConfig, ProviderDescription, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderKind, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
-    SessionContext, WorkspaceBinding,
+    NativeSessionListRequest, NativeSessionOpError, NativeWorkspaceConfigNoticeRule,
+    ProviderAdapter, ProviderCatalog, ProviderConfig, ProviderDescription, ProviderError,
+    ProviderEvent, ProviderFuture, ProviderKind, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ResolvedProviderLaunch, SessionContext, WorkspaceBinding,
 };
 pub(crate) use session::mcp::RemoteMcpRegistry;
+
+/// Notice rule emitted for remote OpenCode instances where local project-config blocking cannot apply.
+const REMOTE_OPENCODE_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] = &[
+    NativeWorkspaceConfigNoticeRule {
+        provider: "opencode",
+        relative_path: "opencode.json",
+        summary: "Remote OpenCode server controls project config loading; Pamu cannot enforce local OPENCODE_DISABLE_PROJECT_CONFIG on remote instances.",
+        always_emit: true,
+    },
+];
 
 /// Per-image inline byte cap advertised by OpenCode 2.x (10 MiB).
 pub(crate) const OPENCODE_MAX_INLINE_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
@@ -79,6 +89,20 @@ impl ProviderAdapter for OpenCodeAdapter {
         match http::effective_server_url(spec) {
             Some(_) => WorkspaceBinding::Remote,
             None => WorkspaceBinding::Local,
+        }
+    }
+
+    fn overrides_native_mcp_by_name(&self) -> bool {
+        true
+    }
+
+    fn native_workspace_config_notice_rules(
+        &self,
+        spec: &ProviderLaunchSpec,
+    ) -> &'static [NativeWorkspaceConfigNoticeRule] {
+        match self.workspace_binding(spec) {
+            WorkspaceBinding::Remote => REMOTE_OPENCODE_NOTICE_RULES,
+            WorkspaceBinding::Local => &[],
         }
     }
 

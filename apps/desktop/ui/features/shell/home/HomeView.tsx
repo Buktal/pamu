@@ -204,7 +204,9 @@ export function HomeView() {
                   activeProviderSettings.instanceId ??
                   activeProviderSettings.provider
                 }
-                providerDriver={activeProviderSettings.provider}
+                externalMcpSupported={
+                  resolvedActiveInstance.capabilities.externalMcp
+                }
                 disabled={busy}
               />
             }

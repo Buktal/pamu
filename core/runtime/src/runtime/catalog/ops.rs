@@ -1,13 +1,19 @@
 //! `AgentRuntime` catalog hydration, on-demand probing, invalidation, and extension slash-command lookups.
 
-use std::path::{Path, PathBuf};
-
-use pamu_provider_api::{
-    ProviderCatalogSnapshot, ProviderLaunchSpec, ResolvedProviderLaunch, SlashCommandInfo,
-    WorkspaceBinding,
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
 };
 
-use crate::{RuntimeError, runtime::AgentRuntime, workspace::canonicalize_local_workspace};
+use pamu_provider_api::{
+    NativeWorkspaceConfigNoticeRule, ProviderCatalogSnapshot, ProviderKind, ProviderLaunchSpec,
+    ResolvedProviderLaunch, SlashCommandInfo, WorkspaceBinding,
+};
+
+use crate::{
+    RuntimeError, extensions::ExtensionProviderPolicy, runtime::AgentRuntime,
+    workspace::canonicalize_local_workspace,
+};
 
 use super::cache::{build_catalog_cache_key, normalize_catalog_launch, provider_instance_key};
 
@@ -143,30 +149,88 @@ impl AgentRuntime {
         Ok(snapshot)
     }
 
-    /// Resolves provider id, remote OpenCode flag, and sanitized launch spec for `provider_instance_id`.
-    pub(in crate::runtime) fn resolve_extension_provider(
+    /// Resolves adapter-declared extension capabilities, native notice rules, and sanitized launch
+    /// spec for `provider_instance_id` without branching on provider names.
+    pub(in crate::runtime) fn resolve_extension_provider_policy(
         &self,
         provider_instance_id: Option<&str>,
-    ) -> (Option<String>, bool, Option<ProviderLaunchSpec>) {
-        match provider_instance_id {
-            Some(instance_id) => match self.inner.instance_resolver.resolve_instance(instance_id) {
+    ) -> (ExtensionProviderPolicy, Option<ProviderLaunchSpec>) {
+        let native_override_providers: BTreeSet<String> = self
+            .inner
+            .providers
+            .iter()
+            .filter(|(_, adapter)| adapter.overrides_native_mcp_by_name())
+            .map(|(id, _)| (*id).to_string())
+            .collect();
+
+        let Some(instance_id) = provider_instance_id else {
+            return (
+                ExtensionProviderPolicy {
+                    active_provider: None,
+                    provider_supports_external_mcp: true,
+                    active_overrides_native_mcp: false,
+                    native_override_providers,
+                    native_config_notice_rules: self.collect_all_provider_notice_rules(),
+                },
+                None,
+            );
+        };
+
+        let (provider_id, cached_external_mcp, sanitized_spec, notice_spec) =
+            match self.inner.instance_resolver.resolve_instance(instance_id) {
                 Ok(resolved) => {
-                    let is_remote_oc = resolved.sanitized_spec.provider == "opencode"
-                        && resolved
-                            .sanitized_spec
-                            .server_url
-                            .as_deref()
-                            .is_some_and(|u| !u.trim().is_empty());
-                    (
-                        Some(resolved.sanitized_spec.provider.clone()),
-                        is_remote_oc,
-                        Some(resolved.sanitized_spec),
-                    )
+                    let cached = self
+                        .cached_probe_capabilities(&resolved.runtime_launch)
+                        .map(|caps| caps.external_mcp);
+                    let spec = resolved.sanitized_spec;
+                    (spec.provider.clone(), cached, Some(spec.clone()), spec)
                 }
-                Err(_) => (Some(instance_id.to_string()), false, None),
+                Err(_) => (
+                    instance_id.to_string(),
+                    None,
+                    None,
+                    ProviderLaunchSpec::new(instance_id),
+                ),
+            };
+        let adapter = self.inner.providers.get(provider_id.as_str());
+        let provider_supports_external_mcp = cached_external_mcp
+            .or_else(|| adapter.map(|a| a.description().capabilities.external_mcp))
+            .unwrap_or_else(|| {
+                ProviderKind::parse(&provider_id)
+                    .is_none_or(|kind| kind.baseline_capabilities().external_mcp)
+            });
+        let active_overrides_native_mcp = adapter.is_some_and(|a| a.overrides_native_mcp_by_name());
+        let native_config_notice_rules = adapter
+            .map(|a| {
+                a.native_workspace_config_notice_rules(&notice_spec)
+                    .to_vec()
+            })
+            .unwrap_or_default();
+        (
+            ExtensionProviderPolicy {
+                active_provider: Some(provider_id),
+                provider_supports_external_mcp,
+                active_overrides_native_mcp,
+                native_override_providers,
+                native_config_notice_rules,
             },
-            None => (None, false, None),
+            sanitized_spec,
+        )
+    }
+
+    /// Aggregates deterministic workspace native config notice rules across all registered adapters.
+    fn collect_all_provider_notice_rules(&self) -> Vec<NativeWorkspaceConfigNoticeRule> {
+        let mut seen_paths = BTreeSet::new();
+        let mut rules = Vec::new();
+        for (&id, adapter) in &self.inner.providers {
+            let default_spec = ProviderLaunchSpec::new(id);
+            for &rule in adapter.native_workspace_config_notice_rules(&default_spec) {
+                if seen_paths.insert(rule.relative_path) {
+                    rules.push(rule);
+                }
+            }
         }
+        rules
     }
 
     /// Reads cached or disk-hydrated provider-native slash commands for passive extension discovery.

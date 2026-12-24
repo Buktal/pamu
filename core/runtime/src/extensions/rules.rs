@@ -62,18 +62,18 @@ const WORKSPACE_RULE_SPECS: &[RuleFileSpec] = &[
 ];
 
 /// Discovers read-only project rules for an optional workspace execution root and user global scope,
-/// attributing effectiveness against `active_driver` (`"claude"`, `"codex"`, etc.).
+/// attributing effectiveness against `active_provider` (`"claude"`, `"codex"`, etc.).
 pub fn discover_project_rules(
     workspace_id: Option<Uuid>,
     execution_root: Option<&Path>,
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     home_dir: Option<&Path>,
 ) -> DiscoveredProjectRules {
     let mut out = DiscoveredProjectRules::default();
     let mut seen_paths = HashSet::new();
 
     if let Some(home) = home_dir {
-        scan_user_global_rules(home, active_driver, &mut out, &mut seen_paths);
+        scan_user_global_rules(home, active_provider, &mut out, &mut seen_paths);
     }
 
     let Some(exec_root) = execution_root else {
@@ -120,7 +120,7 @@ pub fn discover_project_rules(
                 workspace_id,
                 scope,
                 spec.recognized_by,
-                active_driver,
+                active_provider,
                 &mut out,
                 &mut seen_paths,
             ) {
@@ -137,7 +137,7 @@ pub fn discover_project_rules(
                 &canonical_exec,
                 workspace_id,
                 is_root_dir,
-                active_driver,
+                active_provider,
                 &mut workspace_rule_count,
                 &mut out,
                 &mut seen_paths,
@@ -164,7 +164,7 @@ pub const USER_GLOBAL_RULE_RELATIVE_PATHS: &[&str] = &[
 /// Scans standard user-global rule files under `home_dir`.
 fn scan_user_global_rules(
     home_dir: &Path,
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     out: &mut DiscoveredProjectRules,
     seen_paths: &mut HashSet<PathBuf>,
 ) {
@@ -197,7 +197,7 @@ fn scan_user_global_rules(
             title,
             ProjectRuleScope::UserGlobal,
             recognized_by,
-            active_driver,
+            active_provider,
             display_path,
             None,
             None,
@@ -218,7 +218,7 @@ fn scan_claude_rules_dir(
     canonical_exec: &Path,
     workspace_id: Option<Uuid>,
     is_root_dir: bool,
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     workspace_rule_count: &mut usize,
     out: &mut DiscoveredProjectRules,
     seen_paths: &mut HashSet<PathBuf>,
@@ -301,7 +301,7 @@ fn scan_claude_rules_dir(
             workspace_id,
             scope,
             &["claude"],
-            active_driver,
+            active_provider,
             out,
             seen_paths,
         ) {
@@ -322,7 +322,7 @@ fn record_workspace_rule(
     workspace_id: Option<Uuid>,
     scope: ProjectRuleScope,
     recognized_by: &[&str],
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     out: &mut DiscoveredProjectRules,
     seen_paths: &mut HashSet<PathBuf>,
 ) -> bool {
@@ -385,7 +385,7 @@ fn record_workspace_rule(
         file_title(&canonical),
         scope,
         recognized_by,
-        active_driver,
+        active_provider,
         display_path,
         relative_path,
         workspace_id,
@@ -406,7 +406,7 @@ fn read_rule_entry(
     title: String,
     scope: ProjectRuleScope,
     recognized_by: &[&str],
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     display_path: String,
     relative_path: Option<String>,
     workspace_id: Option<Uuid>,
@@ -415,7 +415,7 @@ fn read_rule_entry(
     let recognized: Vec<String> = recognized_by.iter().map(|s| (*s).to_string()).collect();
     match read_bounded_utf8_preview(path, MAX_PROJECT_RULE_PREVIEW_BYTES) {
         Ok((preview, size_bytes, truncated)) => {
-            let effectiveness = compute_rule_effectiveness(recognized_by, active_driver);
+            let effectiveness = compute_rule_effectiveness(recognized_by, active_provider);
             ProjectRuleEntry {
                 id,
                 title,
@@ -486,16 +486,16 @@ fn read_bounded_utf8_preview(path: &Path, max_bytes: usize) -> io::Result<(Strin
     Ok((preview, size_bytes, exceeded))
 }
 
-/// Determines whether a readable rule is active for `active_driver` or recognized only by others.
+/// Determines whether a readable rule is active for `active_provider` or recognized only by others.
 fn compute_rule_effectiveness(
     recognized_by: &[&str],
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
 ) -> ProjectRuleEffectiveness {
-    match active_driver.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(driver) => {
+    match active_provider.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(provider) => {
             if recognized_by
                 .iter()
-                .any(|item| item.eq_ignore_ascii_case(driver))
+                .any(|item| item.eq_ignore_ascii_case(provider))
             {
                 ProjectRuleEffectiveness::Active
             } else {

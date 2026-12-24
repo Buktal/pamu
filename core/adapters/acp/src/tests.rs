@@ -50,7 +50,7 @@ mod flavor {
     };
     use pamu_provider_api::{ProviderUnavailableKind, SlashCommandInfo, SlashCommandSource};
 
-    use crate::flavor::*;
+    use crate::flavor::{local::probe_via_initialize, *};
 
     /// Verifies `negotiate_initialize_capabilities` honestly gates `fork_session` and `list_native_sessions`
     /// on ACP `initialize` capabilities and requires `resume`/`load_session` before enabling session listing.
@@ -402,6 +402,46 @@ mod policy {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn acp_negotiates_external_mcp_capability_honestly() {
+        use crate::flavor::{GENERIC_ACP_BASELINE_CAPABILITIES, negotiate_initialize_capabilities};
+        use agent_client_protocol::v1::schema::{AgentCapabilities, McpCapabilities};
+
+        // Default ACP v1 agent supports stdio MCP.
+        let default_caps = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default(),
+        );
+        assert!(default_caps.external_mcp);
+
+        // Explicit `_meta.externalMcp = false` disables external MCP when http/sse are false.
+        let mut opt_out_meta = serde_json::Map::new();
+        opt_out_meta.insert("externalMcp".into(), serde_json::Value::Bool(false));
+        let opted_out = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default().meta(opt_out_meta),
+        );
+        assert!(!opted_out.external_mcp);
+
+        // Explicit `mcpCapabilities._meta.stdio = false` also disables external MCP when http/sse are false.
+        let mut mcp_meta = serde_json::Map::new();
+        mcp_meta.insert("stdio".into(), serde_json::Value::Bool(false));
+        let no_stdio = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default()
+                .mcp_capabilities(McpCapabilities::default().meta(mcp_meta.clone())),
+        );
+        assert!(!no_stdio.external_mcp);
+
+        // Advertising HTTP or SSE transport still enables external MCP even if stdio meta is false.
+        let http_enabled = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default()
+                .mcp_capabilities(McpCapabilities::default().http(true).meta(mcp_meta)),
+        );
+        assert!(http_enabled.external_mcp);
     }
 
     #[test]

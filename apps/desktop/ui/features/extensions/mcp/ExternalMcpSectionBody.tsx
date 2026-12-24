@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { ExtensionsToolbar } from "@/features/extensions/ExtensionsToolbar";
+import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 import { ExternalMcpRow } from "./ExternalMcpRow";
 import { groupMcpServers } from "./mcpHelpers";
 
@@ -35,6 +36,7 @@ export interface ExternalMcpSectionBodyProps {
   selectedProviderInstanceId?: string;
   defaultProviderInstanceId?: string | null;
   onSelectProviderInstance?: (instanceId: string) => void;
+  externalMcpSupported?: boolean;
   snapshot: WorkspaceExtensionsSnapshot;
   isFetching?: boolean;
   probingServerIds?: ReadonlySet<string>;
@@ -55,7 +57,7 @@ export interface ExternalMcpSectionBodyProps {
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
 interface ExternalMcpStatusBannersProps {
-  showPiUnsupportedNotice: boolean;
+  showExternalMcpUnsupportedNotice: boolean;
   snapshot: WorkspaceExtensionsSnapshot;
   workspaceServersAll: readonly McpServerState[];
   untrustedWorkspaceServers: readonly McpServerState[];
@@ -64,9 +66,37 @@ interface ExternalMcpStatusBannersProps {
   onOpenReview: (servers: readonly McpServerState[]) => void;
 }
 
-// Renders Pi support notice, shared worktree trust banner, untrusted workspace alert, and native config warnings.
+// Resolves dual-track external MCP support preferring live/snapshot capability over static provider baseline.
+function resolveExternalMcpSupported(params: {
+  externalMcpSupported?: boolean;
+  snapshot: WorkspaceExtensionsSnapshot;
+  providerInstances?: readonly ProviderInstanceConfig[];
+  selectedProviderInstanceId?: string;
+}): boolean {
+  if (params.externalMcpSupported !== undefined) {
+    return params.externalMcpSupported;
+  }
+  if (
+    params.snapshot.providerInstanceId &&
+    (!params.selectedProviderInstanceId ||
+      params.snapshot.providerInstanceId === params.selectedProviderInstanceId)
+  ) {
+    return params.snapshot.providerSupportsExternalMcp;
+  }
+  if (params.providerInstances && params.selectedProviderInstanceId) {
+    const selected = params.providerInstances.find(
+      (inst) => inst.id === params.selectedProviderInstanceId,
+    );
+    if (selected) {
+      return getDefaultProviderCapabilities(selected.providerKind).externalMcp;
+    }
+  }
+  return params.snapshot.providerSupportsExternalMcp;
+}
+
+// Renders capability support notice, shared worktree trust banner, untrusted workspace alert, and native config warnings.
 function ExternalMcpStatusBanners({
-  showPiUnsupportedNotice,
+  showExternalMcpUnsupportedNotice,
   snapshot,
   workspaceServersAll,
   untrustedWorkspaceServers,
@@ -78,14 +108,14 @@ function ExternalMcpStatusBanners({
 
   return (
     <>
-      {showPiUnsupportedNotice && (
+      {showExternalMcpUnsupportedNotice && (
         <StatusAlert
           tone="neutral"
           density="compact"
           icon={<Info />}
-          title={t("extensions.mcp.piUnsupportedTitle")}
-          description={t("extensions.mcp.piUnsupportedDescription")}
-          data-testid="pi-mcp-unsupported-notice"
+          title={t("extensions.mcp.externalMcpUnsupportedTitle")}
+          description={t("extensions.mcp.externalMcpUnsupportedDescription")}
+          data-testid="external-mcp-unsupported-notice"
         />
       )}
 
@@ -205,6 +235,7 @@ export function ExternalMcpSectionBody({
   selectedProviderInstanceId,
   defaultProviderInstanceId = null,
   onSelectProviderInstance,
+  externalMcpSupported,
   snapshot,
   isFetching = false,
   probingServerIds = EMPTY_SET,
@@ -252,13 +283,12 @@ export function ExternalMcpSectionBody({
   const hasTrustedWorkspaceServers = workspaceServersAll.some(
     (srv) => srv.trustStatus === "trusted",
   );
-  const isPiSelected = useMemo(() => {
-    if (!providerInstances || !selectedProviderInstanceId) return false;
-    const selected = providerInstances.find(
-      (inst) => inst.id === selectedProviderInstanceId,
-    );
-    return selected?.providerKind === "pi";
-  }, [providerInstances, selectedProviderInstanceId]);
+  const showExternalMcpUnsupportedNotice = !resolveExternalMcpSupported({
+    externalMcpSupported,
+    snapshot,
+    providerInstances,
+    selectedProviderInstanceId,
+  });
 
   return (
     <div data-testid="external-mcp-section" className="flex flex-col gap-5">
@@ -299,7 +329,7 @@ export function ExternalMcpSectionBody({
       />
 
       <ExternalMcpStatusBanners
-        showPiUnsupportedNotice={isPiSelected}
+        showExternalMcpUnsupportedNotice={showExternalMcpUnsupportedNotice}
         snapshot={snapshot}
         workspaceServersAll={workspaceServersAll}
         untrustedWorkspaceServers={untrustedWorkspaceServers}

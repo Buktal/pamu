@@ -27,7 +27,7 @@ export interface ComposerExtensionsRenderParams {
   workspaceId: string | null;
   worktreePath: string | null;
   providerInstanceId: string;
-  providerDriver: string;
+  externalMcpSupported: boolean;
   disabled: boolean;
 }
 
@@ -240,7 +240,7 @@ export function buildThreadComposerProps(
         ? providerSwitch.effectiveInstanceId
         : (projectedThread.provider.instanceId ??
           projectedThread.provider.provider),
-      providerDriver: providerSwitch.effectiveProviderSettings.provider,
+      externalMcpSupported: params.resolvedCapabilities.externalMcp,
       disabled: actions.activity.composerPlusDisabled,
     }),
     ...buildThreadComposerCallbacks(params),

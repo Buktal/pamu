@@ -19,12 +19,12 @@ pub mod util;
 mod tests;
 
 pub use adapter::{
-    AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderCatalogSnapshot, ProviderDescription,
-    ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError, ProviderFuture,
-    ProviderLaunchSpec, ProviderSession, ProviderStatus, ProviderUnavailableKind,
-    ResolvedProviderLaunch, SessionContext, SlashCommandInfo, SlashCommandSource, WorkspaceBinding,
-    WorkspaceSessionTrustPolicy,
+    AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, NativeWorkspaceConfigNoticeRule,
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog,
+    ProviderCatalogSnapshot, ProviderDescription, ProviderDiagnosticItem,
+    ProviderDiagnosticSeverity, ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext,
+    SlashCommandInfo, SlashCommandSource, WorkspaceBinding, WorkspaceSessionTrustPolicy,
 };
 pub use external_mcp::{
     CreateExternalMcpServerInput, DefaultExternalMcpResolver, EXTERNAL_MCP_PING_TIMEOUT_MS,

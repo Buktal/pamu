@@ -174,7 +174,7 @@ pub fn discover_skills(
     execution_root: Option<&Path>,
     home_dir: Option<&Path>,
     provider_native_commands: &[SlashCommandInfo],
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
 ) -> DiscoveredSkills {
     let mut out = DiscoveredSkills::default();
     let mut ws_acc = SkillScopeAccumulator::new(MAX_WORKSPACE_SKILLS);
@@ -203,7 +203,7 @@ pub fn discover_skills(
     append_provider_native_skills_bounded(
         &mut out,
         provider_native_commands,
-        active_driver,
+        active_provider,
         workspace_id,
     );
     out
@@ -213,13 +213,13 @@ pub fn discover_skills(
 pub fn append_provider_native_skills_bounded(
     out: &mut DiscoveredSkills,
     provider_native_commands: &[SlashCommandInfo],
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     workspace_id: Option<Uuid>,
 ) {
     let overflowed = append_provider_native_skills(
         &mut out.skills,
         provider_native_commands,
-        active_driver,
+        active_provider,
         workspace_id,
     );
     if overflowed || out.skills.len() > MAX_WORKSPACE_SKILLS {
@@ -321,14 +321,14 @@ fn annotate_skill_shadowing(ws_dedup: &mut [SkillEntry], user_dedup: &mut [Skill
 fn append_provider_native_skills(
     combined: &mut Vec<SkillEntry>,
     provider_native_commands: &[SlashCommandInfo],
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
     workspace_id: Option<Uuid>,
 ) -> bool {
     let mut existing_names: HashSet<String> = combined
         .iter()
         .map(|s| s.name.to_ascii_lowercase())
         .collect();
-    let driver_label = active_driver.unwrap_or("provider");
+    let provider_label = active_provider.unwrap_or("provider");
     let mut overflowed = false;
     for cmd in provider_native_commands {
         if cmd.source != SlashCommandSource::Native {
@@ -347,19 +347,19 @@ fn append_provider_native_skills(
         let (description, description_truncated) =
             truncate_skill_description(cmd.description.as_deref().unwrap_or(""));
         combined.push(SkillEntry {
-            id: format!("native:{driver_label}:{clean_lower}"),
+            id: format!("native:{provider_label}:{clean_lower}"),
             name: clean_name,
             description,
             description_truncated,
             scope: SkillScope::ProviderNative,
-            source_label: format!("{driver_label} native"),
+            source_label: format!("{provider_label} native"),
             display_path: None,
             relative_path: None,
             workspace_id,
             shadowed_by_workspace: false,
             shadows_user_global: false,
             disabled_in_workspace: false,
-            recognized_by: vec![driver_label.to_string()],
+            recognized_by: vec![provider_label.to_string()],
         });
     }
     overflowed
