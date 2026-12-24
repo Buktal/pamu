@@ -335,9 +335,10 @@ impl AntigravityAuthController {
         let child = match ManagedChild::spawn(command) {
             Ok(child) => child,
             Err(error) => {
-                if let Ok(mut active) = self.in_flight.lock() {
-                    active.remove(&instance_id);
-                }
+                self.in_flight
+                    .lock()
+                    .expect("lock poisoned")
+                    .remove(&instance_id);
                 return Err(error);
             }
         };
@@ -356,9 +357,10 @@ impl AntigravityAuthController {
                 tx,
             )
             .await;
-            if let Ok(mut active) = in_flight.lock() {
-                active.remove(&instance_id);
-            }
+            in_flight
+                .lock()
+                .expect("lock poisoned")
+                .remove(&instance_id);
         });
         Ok(rx)
     }

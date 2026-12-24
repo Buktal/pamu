@@ -1,11 +1,12 @@
 /**
  * Lexical plugin implementing `$` workspace skill autocomplete reusing `ComposerTokenPopover`
- * and `useLexicalTokenPopover`. Lazily fetches discovered skills on open without requiring a
- * surrounding React Query provider, excluding numeric currency inputs (`$5`, `$100`) and shadowed
+ * and `useLexicalTokenPopover`. Lazily queries discovered skills via shared React Query cache
+ * (`useSafeQueryClient`), excluding numeric currency inputs (`$5`, `$100`) and shadowed
  * user-global duplicates.
  */
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { SkillEntry } from "@pamu/contracts";
+import { useQuery } from "@tanstack/react-query";
 import {
   $getSelection,
   $isRangeSelection,
@@ -14,15 +15,16 @@ import {
   type TextNode,
 } from "lexical";
 import { Sparkles } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { getWorkspaceExtensions } from "@/agent/extensions";
+import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   filterEnabledSkills,
   formatInsertedSkillToken,
   rankComposerSkills,
 } from "@/lib/skillUtils";
-import { useSettingsStore } from "@/state";
+import { useSettingsStore, workspaceExtensionsQueryKey } from "@/state";
 import {
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,
@@ -71,6 +73,8 @@ function readCollapsedTextSelection(): {
   };
 }
 
+const EMPTY_SKILLS: readonly SkillEntry[] = [];
+
 // Lexical plugin managing `$` skill search, preview, and `$<skillName> ` insertion inside the composer.
 export function SkillMentionPlugin({
   workspaceId,
@@ -80,10 +84,9 @@ export function SkillMentionPlugin({
 }: SkillMentionPluginProps) {
   const [editor] = useLexicalComposerContext();
   const { t } = useTranslation();
+  const queryClient = useSafeQueryClient();
   const commitCandidateRef = useRef<(index: number) => void>(() => {});
   const rankedSkillsRef = useRef<SkillEntry[]>([]);
-  const [skills, setSkills] = useState<SkillEntry[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
 
   const readNextToken = useCallback(
     ({
@@ -123,35 +126,23 @@ export function SkillMentionPlugin({
     onOpenChange,
   });
 
-  // Lazily loads skills from backend discovery when the `$` popover opens for the active workspace.
-  useEffect(() => {
-    if (!popover.isOpen) return;
-    let cancelled = false;
-    setIsLoading(true);
-    void getWorkspaceExtensions({
-      workspaceId,
-      worktreePath,
-      forceRefresh: false,
-    })
-      .then((snap) => {
-        if (!cancelled) {
-          setSkills(snap.skills);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSkills([]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [popover.isOpen, workspaceId, worktreePath]);
+  // Lazily loads skills via shared React Query cache when the `$` popover opens.
+  const skillsQuery = useQuery(
+    {
+      queryKey: workspaceExtensionsQueryKey(workspaceId, worktreePath, null),
+      enabled: popover.isOpen,
+      staleTime: 15_000,
+      queryFn: () =>
+        getWorkspaceExtensions({
+          workspaceId,
+          worktreePath,
+          forceRefresh: false,
+        }),
+    },
+    queryClient,
+  );
+  const skills = skillsQuery.data?.skills ?? EMPTY_SKILLS;
+  const isLoading = skillsQuery.isFetching;
 
   const disabledUserSkills = useSettingsStore(
     (state) => state.settings.disabledUserSkills,

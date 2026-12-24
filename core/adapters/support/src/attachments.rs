@@ -66,6 +66,34 @@ pub fn prepare_prompt_attachments(
     }
 }
 
+/// Offloads raster image disk reading and base64 encoding onto Tokio's blocking pool so async
+/// adapter session loops never stall worker threads on up to 50 MiB attachment payloads.
+pub async fn prepare_prompt_attachments_async(
+    prompt: String,
+    attachments: Vec<TurnAttachmentMeta>,
+    allow_inline: bool,
+    max_single_bytes: u64,
+    max_total_bytes: u64,
+) -> PreparedPromptAttachments {
+    if attachments.is_empty() {
+        return PreparedPromptAttachments {
+            prompt_text: prompt,
+            inline_images: Vec::new(),
+        };
+    }
+    tokio::task::spawn_blocking(move || {
+        prepare_prompt_attachments(
+            &prompt,
+            &attachments,
+            allow_inline,
+            max_single_bytes,
+            max_total_bytes,
+        )
+    })
+    .await
+    .expect("attachment preparation blocking task panicked")
+}
+
 /// Reads and base64-encodes a claimed raster image if it fits within single-file and remaining total caps.
 fn read_inline_image_base64(
     attachment: &TurnAttachmentMeta,

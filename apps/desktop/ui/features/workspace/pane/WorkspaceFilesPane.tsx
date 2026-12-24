@@ -70,6 +70,7 @@ function FilesTreeHeader({
   return (
     <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle px-2.5 py-2">
       <WorkspaceFileSearchBar
+        key={executionRoot.rootKey}
         executionRoot={executionRoot}
         onRevealMatch={onRevealMatch}
       />

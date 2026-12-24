@@ -152,6 +152,7 @@ pub async fn shell_marketplace_get_command_guidance(
     let (data_dir, _) = resolve_host_context(main.app_handle(), &host)?;
     host.marketplace
         .get_command_guidance(&agent_id, action, &data_dir)
+        .await
         .map_err(|msg| {
             HostCommandError::host_with_message(
                 CommandFailureCode::MarketplaceAgentNotFound,

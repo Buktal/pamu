@@ -57,7 +57,13 @@ impl CodexRpcClient {
         let resolved_home = match resolved_home_override {
             Some(existing) => existing,
             None => {
-                owned_home = home::prepare_codex_home(&launch.spec);
+                let spec_for_home = launch.spec.clone();
+                owned_home =
+                    tokio::task::spawn_blocking(move || home::prepare_codex_home(&spec_for_home))
+                        .await
+                        .map_err(|err| {
+                            CodexRpcError::Spawn(format!("Codex home prep failed: {err}"))
+                        })?;
                 &owned_home
             }
         };

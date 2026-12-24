@@ -79,9 +79,10 @@ impl RunTempGuard {
         let path = base.join(short_hash).join(format!("run-{short_run}"));
         fs::create_dir_all(&path)
             .map_err(|err| format!("Failed to create Antigravity run temp directory: {err}"))?;
-        if let Ok(mut active) = ACTIVE_RUN_TEMPS.lock() {
-            active.insert(path.clone());
-        }
+        ACTIVE_RUN_TEMPS
+            .lock()
+            .expect("antigravity active run temp lock poisoned")
+            .insert(path.clone());
         Ok(Self { path })
     }
 
@@ -93,8 +94,13 @@ impl RunTempGuard {
 
 impl Drop for RunTempGuard {
     fn drop(&mut self) {
-        if let Ok(mut active) = ACTIVE_RUN_TEMPS.lock() {
-            active.remove(&self.path);
+        match ACTIVE_RUN_TEMPS.lock() {
+            Ok(mut active) => {
+                active.remove(&self.path);
+            }
+            // Avoid double-panicking if the process is already unwinding; non-unwinding poison fails fast.
+            Err(_) if std::thread::panicking() => {}
+            Err(_) => panic!("antigravity active run temp lock poisoned"),
         }
         let _ = fs::remove_dir_all(&self.path);
     }
@@ -116,8 +122,8 @@ pub fn sweep_stale_run_temp_dirs(data_dir: &Path) -> usize {
     };
     let active_snapshot: HashSet<PathBuf> = ACTIVE_RUN_TEMPS
         .lock()
-        .map(|guard| guard.clone())
-        .unwrap_or_default();
+        .expect("antigravity active run temp lock poisoned")
+        .clone();
     let mut removed = 0usize;
     for bucket in buckets.flatten() {
         let bucket_path = bucket.path();

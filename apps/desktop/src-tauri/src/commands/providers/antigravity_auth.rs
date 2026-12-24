@@ -22,6 +22,7 @@ pub async fn shell_antigravity_start_login(
 ) -> HostResult<AntigravityLoginStartResult> {
     host.antigravity_auth
         .start_login(main.app_handle().clone(), &host, instance_id)
+        .await
 }
 
 /// Cancels an active Antigravity login flow for `instance_id` and terminates its subprocess tree.

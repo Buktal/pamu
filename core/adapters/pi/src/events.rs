@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments,
+    attachments::prepare_prompt_attachments_async,
     failure::build_provider_failure,
     tools::{compact_title, extract_command_from_input, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
@@ -19,14 +19,15 @@ use crate::{PI_MAX_INLINE_IMAGE_BYTES, PI_MAX_INLINE_TOTAL_BYTES};
 
 /// Builds a Pi `prompt` RPC frame with inline raster images (within byte budgets) and appended
 /// local path notes that keep leading `/command` tokens intact.
-pub(crate) fn build_prompt_payload(prompt_id: &str, input: &TurnInput) -> Value {
-    let prepared = prepare_prompt_attachments(
-        &input.prompt,
-        &input.attachments,
+pub(crate) async fn build_prompt_payload(prompt_id: &str, input: &TurnInput) -> Value {
+    let prepared = prepare_prompt_attachments_async(
+        input.prompt.clone(),
+        input.attachments.clone(),
         true,
         PI_MAX_INLINE_IMAGE_BYTES,
         PI_MAX_INLINE_TOTAL_BYTES,
-    );
+    )
+    .await;
     let images: Vec<Value> = prepared
         .inline_images
         .into_iter()

@@ -124,14 +124,24 @@ pub async fn probe_local_cli_version(
 ) -> LocalVersionProbe {
     if builtin == Some(BuiltinProvider::Antigravity)
         && let Some(dir) = data_dir
-        && let Some(cached) =
-            pamu_adapters::antigravity::version_cache::lookup_cached_version(dir, executable)
     {
-        return classify_version_stdout(&cached);
+        let dir_owned = dir.to_path_buf();
+        let exe_owned = executable.to_path_buf();
+        if let Ok(Some(cached)) = tokio::task::spawn_blocking(move || {
+            pamu_adapters::antigravity::version_cache::lookup_cached_version(&dir_owned, &exe_owned)
+        })
+        .await
+        {
+            return classify_version_stdout(&cached);
+        }
     }
 
-    let launch_target =
-        process::cmd_shim_entry(executable).unwrap_or_else(|| executable.to_path_buf());
+    let exe_owned = executable.to_path_buf();
+    let launch_target = tokio::task::spawn_blocking(move || {
+        process::cmd_shim_entry(&exe_owned).unwrap_or(exe_owned)
+    })
+    .await
+    .unwrap_or_else(|_| executable.to_path_buf());
     let command = match process::cli_command(&launch_target) {
         Ok(cmd) => cmd,
         Err(err) => return LocalVersionProbe::InstalledButBroken(err),
@@ -152,8 +162,15 @@ pub async fn probe_local_cli_version(
         && let Some(dir) = data_dir
         && let LocalVersionProbe::FoundSemver(ref ver) = result
     {
-        let _ =
-            pamu_adapters::antigravity::version_cache::store_cached_version(dir, executable, ver);
+        let dir_owned = dir.to_path_buf();
+        let exe_owned = executable.to_path_buf();
+        let ver_owned = ver.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = pamu_adapters::antigravity::version_cache::store_cached_version(
+                &dir_owned, &exe_owned, &ver_owned,
+            );
+        })
+        .await;
     }
     result
 }

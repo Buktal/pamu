@@ -50,9 +50,9 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 // Require a reachable titlebar strip inside an available monitor before reusing saved coordinates.
 const TITLEBAR_PROBE_WIDTH: i32 = 100;
 const TITLEBAR_PROBE_HEIGHT: i32 = 24;
-// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #2b2b2b dark) for zero-flash window creation.
+// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #212121 dark) for zero-flash window creation.
 const LIGHT_SHELL_BG: Color = Color(236, 236, 238, 255);
-const DARK_SHELL_BG: Color = Color(43, 43, 43, 255);
+const DARK_SHELL_BG: Color = Color(33, 33, 33, 255);
 // Overrides Tauri's default Windows window icon, which decodes entry 0 (16x16) of icon.ico and blurs on HiDPI taskbars.
 #[cfg(not(target_os = "macos"))]
 const WINDOW_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/128x128.png");

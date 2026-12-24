@@ -112,10 +112,11 @@ impl ProviderAdapter for ClaudeAdapter {
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
         Box::pin(async move {
-            Ok(sessions::check_native_session_external_lock(
-                &native_session,
-                &launch,
-            ))
+            tokio::task::spawn_blocking(move || {
+                sessions::check_native_session_external_lock(&native_session, &launch)
+            })
+            .await
+            .map_err(|err| NativeSessionOpError::Io(format!("External lock scan failed: {err}")))
         })
     }
 

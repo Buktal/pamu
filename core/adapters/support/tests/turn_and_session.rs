@@ -4,7 +4,7 @@
 use std::{collections::VecDeque, fs, future::Future, time::Duration};
 
 use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments,
+    attachments::{prepare_prompt_attachments, prepare_prompt_attachments_async},
     session::{
         CorrelationAction, DEFAULT_COMMAND_CHANNEL_CAPACITY, DEFAULT_EVENT_CHANNEL_CAPACITY,
         JsonFrameTransport, NdjsonChannel, emit, session_channels,
@@ -545,6 +545,31 @@ fn prepares_inline_images_within_caps_and_marks_fallbacks() {
     assert!(no_inline.inline_images.is_empty());
     assert_eq!(no_inline.prompt_text.matches("(path reference)").count(), 3);
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Verifies `prepare_prompt_attachments_async` offloads raster reads cleanly and fast-paths empty lists.
+#[tokio::test]
+async fn prepares_prompt_attachments_async_off_worker() {
+    let empty = prepare_prompt_attachments_async("plain".into(), Vec::new(), true, 10, 10).await;
+    assert_eq!(empty.prompt_text, "plain");
+    assert!(empty.inline_images.is_empty());
+
+    let dir = std::env::temp_dir().join(format!("pamu-att-async-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let img = dir.join("shot.png");
+    fs::write(&img, b"hello").unwrap();
+    let attachments = vec![attachment_meta(
+        "1",
+        "shot.png",
+        "image/png",
+        5,
+        &img.to_string_lossy(),
+    )];
+    let prepared =
+        prepare_prompt_attachments_async("inspect".into(), attachments, true, 10, 10).await;
+    assert_eq!(prepared.inline_images.len(), 1);
+    assert_eq!(prepared.inline_images[0].base64, encode_base64(b"hello"));
     let _ = fs::remove_dir_all(&dir);
 }
 

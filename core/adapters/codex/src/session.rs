@@ -183,7 +183,7 @@ impl Session {
         })
         .await?;
         let (approval_policy, sandbox_policy) = codex_turn_policy(input.permission_mode);
-        let codex_input = build_codex_turn_input(&input);
+        let codex_input = build_codex_turn_input(&input).await;
         let mut params = json!({
             "threadId": self.native_session,
             "input": codex_input,

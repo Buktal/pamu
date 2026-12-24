@@ -1,8 +1,8 @@
 /**
  * Compact non-blocking composer toolbar icon & lightweight popover summarizing active workspace
  * project rules, skills, external MCP statuses, and pending untrusted extensions.
- * Fetches passively via `getWorkspaceExtensions` without requiring a surrounding React Query
- * provider so standalone composer tests remain self-contained.
+ * Shares the domain `useWorkspaceExtensions` React Query cache with settings views via
+ * `useSafeQueryClient` so standalone composer tests remain self-contained without stale races.
  */
 import type {
   McpServerState,
@@ -18,10 +18,9 @@ import {
   ShieldOff,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  getWorkspaceExtensions,
   revokeWorkspaceExtensionTrust,
   setWorkspaceExtensionOverride,
   updateExternalMcpServer,
@@ -31,7 +30,8 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { EMPTY_EXTENSIONS_SNAPSHOT } from "@/features/extensions/useWorkspaceExtensions";
+import { useWorkspaceExtensions } from "@/features/extensions/useWorkspaceExtensions";
+import { useSafeQueryClient } from "@/lib/queryClient";
 import { useNavigationStore } from "@/state";
 import { useExtensionUnreadStore } from "./extensionUnreadStore";
 import {
@@ -289,11 +289,14 @@ export function ComposerExtensionsButton({
   disabled = false,
 }: ComposerExtensionsButtonProps) {
   const { t } = useTranslation();
+  const queryClient = useSafeQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [snapshot, setSnapshot] = useState<WorkspaceExtensionsSnapshot>(
-    EMPTY_EXTENSIONS_SNAPSHOT,
-  );
+  const { snapshot, refresh } = useWorkspaceExtensions({
+    workspaceId,
+    worktreePath,
+    providerInstanceId,
+  });
 
   const scopeKey = workspaceId ?? "user-global";
   const dismissedDigest = useExtensionUnreadStore(
@@ -306,26 +309,12 @@ export function ComposerExtensionsButton({
     (state) => state.openExtensionsSettings,
   );
 
-  const loadSnapshot = useCallback(
-    async (forceRefresh = false) => {
-      try {
-        const fresh = await getWorkspaceExtensions({
-          workspaceId,
-          worktreePath,
-          providerInstanceId,
-          forceRefresh,
-        });
-        setSnapshot(fresh);
-      } catch {
-        // Keep the composer completely non-blocking if passive extension scan fails.
-      }
-    },
-    [providerInstanceId, workspaceId, worktreePath],
-  );
-
-  useEffect(() => {
-    void loadSnapshot(false);
-  }, [loadSnapshot]);
+  const syncExtensionsCache = async () => {
+    await refresh();
+    await queryClient.invalidateQueries({
+      queryKey: ["workspace-extensions"],
+    });
+  };
 
   const indicator = computeComposerExtensionIndicator(
     snapshot,
@@ -361,7 +350,7 @@ export function ComposerExtensionsButton({
           enabled: nextEnabled,
         });
       }
-      await loadSnapshot(true);
+      await syncExtensionsCache();
     });
 
   const handleRevokeAll = async () => {
@@ -372,7 +361,7 @@ export function ComposerExtensionsButton({
         extensionKind: "mcp_server",
         itemKey: null,
       });
-      await loadSnapshot(true);
+      await syncExtensionsCache();
     });
   };
 
@@ -382,7 +371,7 @@ export function ComposerExtensionsButton({
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
         if (nextOpen) {
-          void loadSnapshot(true);
+          void refresh().catch(() => {});
         }
       }}
     >

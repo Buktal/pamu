@@ -21,7 +21,9 @@ use agent_client_protocol::v1::{
 use tokio::{sync::mpsc, time::timeout};
 use uuid::Uuid;
 
-use pamu_adapter_support::{attachments::prepare_prompt_attachments, session, turn::NativeOutcome};
+use pamu_adapter_support::{
+    attachments::prepare_prompt_attachments_async, session, turn::NativeOutcome,
+};
 use pamu_provider_api::{
     CompactionTrigger, InteractionReply, InteractionRequest, PermissionMode, ProviderCapabilities,
     ProviderCatalog, ProviderCommand, ProviderEvent, SessionContext, TurnInput, TurnStatus,
@@ -318,7 +320,7 @@ impl AcpConversation {
         .await
         .map_err(|_| agent_client_protocol::Error::internal_error())?;
 
-        let blocks = build_acp_prompt_blocks(&turn_input, self.supports_vision);
+        let blocks = build_acp_prompt_blocks(&turn_input, self.supports_vision).await;
         self.session
             .as_mut()
             .expect("session was just opened")
@@ -774,14 +776,15 @@ fn build_acp_compact_prompt(
 }
 
 /// Builds ACP prompt blocks: text with appended claimed paths plus `ContentBlock::Image` when negotiated.
-fn build_acp_prompt_blocks(input: &TurnInput, supports_image: bool) -> Vec<ContentBlock> {
-    let prepared = prepare_prompt_attachments(
-        &input.prompt,
-        &input.attachments,
+async fn build_acp_prompt_blocks(input: &TurnInput, supports_image: bool) -> Vec<ContentBlock> {
+    let prepared = prepare_prompt_attachments_async(
+        input.prompt.clone(),
+        input.attachments.clone(),
         supports_image,
         ACP_MAX_INLINE_IMAGE_BYTES,
         ACP_MAX_INLINE_TOTAL_BYTES,
-    );
+    )
+    .await;
     let mut blocks = Vec::with_capacity(1 + prepared.inline_images.len());
     blocks.push(ContentBlock::from(prepared.prompt_text));
     for image in prepared.inline_images {

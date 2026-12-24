@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments, policy::PermissionDecision, turn::NativeOutcome,
+    attachments::prepare_prompt_attachments_async, policy::PermissionDecision, turn::NativeOutcome,
 };
 use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnInput};
 
@@ -71,7 +71,7 @@ impl Session {
             }
         }
 
-        let payload = build_prompt_payload(input);
+        let payload = build_prompt_payload(input).await;
         self.api
             .call_raw(
                 Method::POST,
@@ -467,14 +467,15 @@ pub(super) async fn apply_session_model(
 }
 
 /// Builds the OpenCode 2.x `POST /api/session/{id}/prompt` JSON body with inline data-URI images and path notes.
-fn build_prompt_payload(input: &TurnInput) -> Value {
-    let prepared = prepare_prompt_attachments(
-        &input.prompt,
-        &input.attachments,
+async fn build_prompt_payload(input: &TurnInput) -> Value {
+    let prepared = prepare_prompt_attachments_async(
+        input.prompt.clone(),
+        input.attachments.clone(),
         true,
         OPENCODE_MAX_INLINE_IMAGE_BYTES,
         OPENCODE_MAX_INLINE_TOTAL_BYTES,
-    );
+    )
+    .await;
     let files: Vec<Value> = prepared
         .inline_images
         .into_iter()

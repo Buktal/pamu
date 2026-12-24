@@ -101,24 +101,45 @@ impl AcpFlavor for AntigravityFlavor {
     /// Probes Antigravity readiness using the fingerprint version cache and local auth inspection.
     fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {
-            let executable = match locate_agy(&launch.spec) {
+            let spec_for_locate = launch.spec.clone();
+            let executable = match tokio::task::spawn_blocking(move || locate_agy(&spec_for_locate))
+                .await
+                .unwrap_or_else(|err| {
+                    Err(pamu_adapter_support::failure::CliProbeError {
+                        kind: pamu_provider_api::ProviderUnavailableKind::Other,
+                        message: format!("Antigravity locate task failed: {err}"),
+                    })
+                }) {
                 Ok(path) => path,
                 Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
             };
             let profile_dir = resolve_profile_dir(&launch);
             let data_dir = launch.runtime.data_dir.clone();
 
-            // Zero-unpack fast path: hit executable fingerprint cache without spawning `agy`.
-            let cached_version = data_dir
-                .as_deref()
-                .and_then(|dir| version_cache::lookup_cached_version(dir, &executable));
+            // Zero-unpack fast path: hit executable fingerprint cache off the async worker.
+            let cached_version = if let Some(dir) = data_dir.clone() {
+                let exe = executable.clone();
+                tokio::task::spawn_blocking(move || {
+                    version_cache::lookup_cached_version(&dir, &exe)
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
 
             let version = match cached_version {
                 Some(v) => v,
                 None => match probe_version_cold(&executable, &launch).await {
                     Ok(v) => {
-                        if let Some(dir) = data_dir.as_deref() {
-                            let _ = version_cache::store_cached_version(dir, &executable, &v);
+                        if let Some(dir) = data_dir.clone() {
+                            let exe = executable.clone();
+                            let ver = v.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _ = version_cache::store_cached_version(&dir, &exe, &ver);
+                            })
+                            .await;
                         }
                         v
                     }
@@ -128,7 +149,13 @@ impl AcpFlavor for AntigravityFlavor {
                 },
             };
 
-            let auth = auth::inspect_auth_status(&launch, &profile_dir);
+            let launch_for_auth = launch.clone();
+            let profile_for_auth = profile_dir.clone();
+            let auth = tokio::task::spawn_blocking(move || {
+                auth::inspect_auth_status(&launch_for_auth, &profile_for_auth)
+            })
+            .await
+            .unwrap_or(pamu_provider_api::ProviderAuthStatus::Unknown { detail: None });
             ProviderStatus::available(version, Some(executable), auth)
         })
     }

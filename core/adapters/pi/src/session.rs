@@ -209,7 +209,7 @@ impl Session {
             return Ok(());
         }
 
-        let payload = build_prompt_payload(&prompt_id, &input);
+        let payload = build_prompt_payload(&prompt_id, &input).await;
         self.channel.send(&payload).await?;
         self.turn = Some(Turn::new(turn_id, prompt_id, false));
         Ok(())
