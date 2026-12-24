@@ -56,22 +56,23 @@
   --selected: rgb(13 13 13 / 5%);
   --watermark: rgb(13 13 13 / 16%);
 
-  /* High-contrast monochrome primary action */
-  --primary: #000000;
-  --primary-hover: rgb(0 0 0 / 80%);
+  /* Calm brand-blue primary action (white label >= 4.5:1) and translucent neutral secondary */
+  --primary: #2f6bc8;
+  --primary-hover: #2a60b6;
   --primary-foreground: #ffffff;
-  --primary-surface: rgb(13 13 13 / 6%);
-  --primary-surface-foreground: #171717;
+  --primary-surface: rgb(47 107 200 / 10%);
+  --primary-surface-foreground: #2659ab;
 
-  --secondary: #e6e6e6;
+  --secondary: rgb(13 13 13 / 6%);
+  --secondary-hover: rgb(13 13 13 / 10%);
   --secondary-foreground: #171717;
   --muted: rgb(13 13 13 / 4%);
   --muted-foreground: rgb(23 23 23 / 70%);
-  --subtle-foreground: rgb(23 23 23 / 40%);
+  --subtle-foreground: rgb(23 23 23 / 55%);
   --accent: #ebf4ff;
   --accent-foreground: #0d0d0d;
 
-  /* Hairline borders */
+  /* Hairline borders & switch tracks */
   --border: rgb(13 13 13 / 10%);
   --border-subtle: rgb(13 13 13 / 6%);
   --border-hover: rgb(13 13 13 / 15%);
@@ -79,7 +80,11 @@
   --input-border: rgb(13 13 13 / 10%);
   --input-border-hover: rgb(13 13 13 / 16%);
   --input-border-focused: rgb(13 13 13 / 24%);
-  --ring: #0b7fff;
+  --control-border: rgb(13 13 13 / 45%);
+  --ring: #2f6bc8;
+  --switch-track-off: rgb(13 13 13 / 45%);
+  --switch-track-on: #2f6bc8;
+  --switch-thumb: #ffffff;
 
   /* Semantic runtime states */
   --info: #0b7fff;
@@ -93,6 +98,8 @@
   --warning-surface-foreground: #914e00;
   --destructive: #e03131;
   --destructive-hover: #c92a2a;
+  --destructive-solid: #c92a2a;
+  --destructive-solid-hover: #b42020;
   --destructive-foreground: #ffffff;
   --destructive-surface: rgb(224 49 49 / 10%);
   --destructive-surface-foreground: #b42020;
@@ -139,9 +146,10 @@
   --message-user-foreground: #171717;
   --find-highlight: #fff4eb;
   --find-highlight-active: #ffb26b;
-  --diff-added: #eaf7ee;
+  --find-highlight-active-foreground: #171717;
+  --diff-added: #daf2e2;
   --diff-added-foreground: #166b32;
-  --diff-removed: #fef2f2;
+  --diff-removed: #fde4e4;
   --diff-removed-foreground: #b42020;
   --terminal-bg: #f8f8f8;
   --terminal-fg: #171717;
@@ -155,26 +163,26 @@
   --terminal-search-match-border: #d97706;
   --terminal-search-active-bg: #f59e0b;
   --terminal-search-active-border: #b45309;
-  --terminal-ansi-black: #5c5c5c;
-  --terminal-ansi-red: #e03131;
-  --terminal-ansi-green: #1e8a3e;
-  --terminal-ansi-yellow: #e07b00;
-  --terminal-ansi-blue: #0b7fff;
-  --terminal-ansi-magenta: #9e77ed;
-  --terminal-ansi-cyan: #0aa7a7;
-  --terminal-ansi-white: #adadad;
-  --terminal-ansi-bright-black: #888888;
-  --terminal-ansi-bright-red: #e03131;
-  --terminal-ansi-bright-green: #1e8a3e;
-  --terminal-ansi-bright-yellow: #e07b00;
-  --terminal-ansi-bright-blue: #0066dd;
-  --terminal-ansi-bright-magenta: #9e77ed;
-  --terminal-ansi-bright-cyan: #0aa7a7;
-  --terminal-ansi-bright-white: #0d0d0d;
+  --terminal-ansi-black: #3f3f3f;
+  --terminal-ansi-red: #c92a2a;
+  --terminal-ansi-green: #166b32;
+  --terminal-ansi-yellow: #945200;
+  --terminal-ansi-blue: #005cc5;
+  --terminal-ansi-magenta: #6f42c1;
+  --terminal-ansi-cyan: #087070;
+  --terminal-ansi-white: #525252;
+  --terminal-ansi-bright-black: #636363;
+  --terminal-ansi-bright-red: #b42020;
+  --terminal-ansi-bright-green: #115e2a;
+  --terminal-ansi-bright-yellow: #7a4200;
+  --terminal-ansi-bright-blue: #004699;
+  --terminal-ansi-bright-magenta: #5930a3;
+  --terminal-ansi-bright-cyan: #065a5a;
+  --terminal-ansi-bright-white: #171717;
   --markdown-inline-code: var(--tag);
-  --git-modified: #e07b00;
-  --git-added: #1e8a3e;
-  --git-deleted: #e03131;
+  --git-modified: #a35500;
+  --git-added: #166b32;
+  --git-deleted: #c92a2a;
 
   --shimmer-strong: rgb(13 13 13 / 92%);
   --shimmer-soft: rgb(13 13 13 / 24%);
@@ -218,22 +226,23 @@
   --selected: rgb(255 255 255 / 10%);
   --watermark: rgb(255 255 255 / 14%);
 
-  /* High-contrast monochrome primary action */
-  --primary: #ffffff;
-  --primary-hover: rgb(255 255 255 / 80%);
-  --primary-foreground: #000000;
-  --primary-surface: rgb(255 255 255 / 8%);
-  --primary-surface-foreground: #ffffff;
+  /* Calm brand-blue primary action (white label >= 4.5:1, never a white fill) and translucent neutral secondary */
+  --primary: #3a72cf;
+  --primary-hover: #346bc4;
+  --primary-foreground: #ffffff;
+  --primary-surface: rgb(58 114 207 / 18%);
+  --primary-surface-foreground: #7aa7ec;
 
-  --secondary: #363636;
+  --secondary: rgb(255 255 255 / 8%);
+  --secondary-hover: rgb(255 255 255 / 12%);
   --secondary-foreground: #f5f5f5;
   --muted: rgb(255 255 255 / 5%);
-  --muted-foreground: rgb(212 212 212 / 60%);
-  --subtle-foreground: rgb(212 212 212 / 30%);
+  --muted-foreground: rgb(212 212 212 / 75%);
+  --subtle-foreground: rgb(212 212 212 / 52%);
   --accent: #001d3d;
   --accent-foreground: #ffffff;
 
-  /* Soft hairline borders */
+  /* Soft hairline borders & switch tracks */
   --border: rgb(255 255 255 / 10%);
   --border-subtle: rgb(255 255 255 / 6%);
   --border-hover: rgb(255 255 255 / 15%);
@@ -241,7 +250,11 @@
   --input-border: rgb(255 255 255 / 10%);
   --input-border-hover: rgb(255 255 255 / 16%);
   --input-border-focused: rgb(255 255 255 / 24%);
-  --ring: #60a5fa;
+  --control-border: rgb(255 255 255 / 40%);
+  --ring: #6a9be8;
+  --switch-track-off: rgb(255 255 255 / 34%);
+  --switch-track-on: #3a72cf;
+  --switch-thumb: #f5f5f5;
 
   /* Semantic runtime states */
   --info: #4099ff;
@@ -255,6 +268,8 @@
   --warning-surface-foreground: #ffa159;
   --destructive: #ff5c5c;
   --destructive-hover: #ff7a7a;
+  --destructive-solid: #c92a2a;
+  --destructive-solid-hover: #b42020;
   --destructive-foreground: #ffffff;
   --destructive-surface: rgb(255 92 92 / 16%);
   --destructive-surface-foreground: #ff8585;
@@ -301,6 +316,7 @@
   --message-user-foreground: #f5f5f5;
   --find-highlight: #542500;
   --find-highlight-active: #ff8a30;
+  --find-highlight-active-foreground: #171717;
   --diff-added: rgb(70 191 114 / 16%);
   --diff-added-foreground: #87d9a4;
   --diff-removed: rgb(255 92 92 / 16%);
@@ -317,15 +333,15 @@
   --terminal-search-match-border: #ca8a04;
   --terminal-search-active-bg: #9a3412;
   --terminal-search-active-border: #f59e0b;
-  --terminal-ansi-black: #363636;
+  --terminal-ansi-black: #525252;
   --terminal-ansi-red: #ff5c5c;
   --terminal-ansi-green: #46bf72;
   --terminal-ansi-yellow: #ff8a30;
   --terminal-ansi-blue: #4099ff;
-  --terminal-ansi-magenta: #7b5ce5;
+  --terminal-ansi-magenta: #a28bfa;
   --terminal-ansi-cyan: #42c8c8;
   --terminal-ansi-white: #adadad;
-  --terminal-ansi-bright-black: #747474;
+  --terminal-ansi-bright-black: #8a8a8a;
   --terminal-ansi-bright-red: #ff9999;
   --terminal-ansi-bright-green: #87d9a4;
   --terminal-ansi-bright-yellow: #ffb26b;
@@ -375,6 +391,7 @@
   --color-primary-surface: var(--primary-surface);
   --color-primary-surface-foreground: var(--primary-surface-foreground);
   --color-secondary: var(--secondary);
+  --color-secondary-hover: var(--secondary-hover);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
@@ -386,6 +403,8 @@
   --color-info-surface-foreground: var(--info-surface-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-hover: var(--destructive-hover);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-solid-hover: var(--destructive-solid-hover);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-surface: var(--destructive-surface);
   --color-destructive-surface-foreground: var(--destructive-surface-foreground);
@@ -433,7 +452,11 @@
   --color-input-border: var(--input-border);
   --color-input-border-hover: var(--input-border-hover);
   --color-input-border-focused: var(--input-border-focused);
+  --color-control-border: var(--control-border);
   --color-ring: var(--ring);
+  --color-switch-track-off: var(--switch-track-off);
+  --color-switch-track-on: var(--switch-track-on);
+  --color-switch-thumb: var(--switch-thumb);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
@@ -442,6 +465,9 @@
   --color-message-user-foreground: var(--message-user-foreground);
   --color-find-highlight: var(--find-highlight);
   --color-find-highlight-active: var(--find-highlight-active);
+  --color-find-highlight-active-foreground: var(
+    --find-highlight-active-foreground
+  );
   --color-diff-added: var(--diff-added);
   --color-diff-added-foreground: var(--diff-added-foreground);
   --color-diff-removed: var(--diff-removed);
@@ -555,6 +581,7 @@ body {
   --code-diff-deletion-fg: var(--diff-removed-foreground);
   --code-search-match: var(--find-highlight);
   --code-search-match-active: var(--find-highlight-active);
+  --code-search-match-active-fg: var(--find-highlight-active-foreground);
   --diffs-font-family: var(--font-mono);
   --diffs-header-font-family: var(--font-sans);
   --diffs-font-size: var(--code-font-size);
@@ -580,7 +607,7 @@ body {
 
 ::highlight(pamu-find-match-active) {
   background-color: var(--find-highlight-active);
-  color: var(--foreground);
+  color: var(--find-highlight-active-foreground);
 }
 
 .pamu-table-shadow-left {
@@ -601,20 +628,20 @@ body {
     drop-shadow(0 1px 2px rgb(0 0 0 / 35%));
 }
 
-/* Home canvas large watermark vertical fade dissolving cleanly behind the centered greeting. */
+/* Home canvas large watermark vertical fade preserving the open-ribbon stem above the greeting. */
 .pamu-brand-watermark {
   mask-image: linear-gradient(
     to bottom,
     rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 55%) 42%,
-    transparent 74%,
+    rgb(0 0 0 / 84%) 64%,
+    rgb(0 0 0 / 42%) 88%,
     transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 55%) 42%,
-    transparent 74%,
+    rgb(0 0 0 / 84%) 64%,
+    rgb(0 0 0 / 42%) 88%,
     transparent 100%
   );
 }
@@ -639,21 +666,19 @@ body {
   );
 }
 
-/* Right-edge smooth text fade for closable tab triggers when their close button is revealed. */
-.pamu-tab-fade-mask,
-.group:hover .pamu-tab-fade-mask-hover,
-.group:focus-within .pamu-tab-fade-mask-hover {
+/* Right-edge smooth text fade applied only when a closable tab label genuinely overflows its trigger width. */
+.pamu-tab-overflow-mask[data-overflow="true"] {
   mask-image: linear-gradient(
     to right,
     rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 100%) calc(100% - 1.75rem),
-    transparent calc(100% - 1.25rem)
+    rgb(0 0 0 / 100%) calc(100% - 1rem),
+    transparent 100%
   );
   -webkit-mask-image: linear-gradient(
     to right,
     rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 100%) calc(100% - 1.75rem),
-    transparent calc(100% - 1.25rem)
+    rgb(0 0 0 / 100%) calc(100% - 1rem),
+    transparent 100%
   );
 }
 

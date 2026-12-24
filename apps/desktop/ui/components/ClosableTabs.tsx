@@ -7,15 +7,23 @@
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "cn";
 import { X } from "lucide-react";
-import type * as React from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "./Button";
+
+// Detects whether a tab label element overflows horizontally beyond 1px subpixel rounding.
+export function hasHorizontalTextOverflow(
+  el: Pick<HTMLElement, "scrollWidth" | "clientWidth"> | null,
+): boolean {
+  if (!el) return false;
+  return el.scrollWidth > el.clientWidth + 1;
+}
 
 export interface ClosableTabsProps {
   value: string | null;
   onValueChange: (value: string) => void;
   ariaLabel: string;
-  children?: React.ReactNode;
+  children?: ReactNode;
   className?: string;
   listClassName?: string;
 }
@@ -28,7 +36,9 @@ export interface ClosableTabItemProps {
   closeTestId?: string;
   closeAriaLabel: string;
   onClose: () => void;
-  children?: React.ReactNode;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  children?: ReactNode;
   className?: string;
 }
 
@@ -70,7 +80,7 @@ export interface StaticTabItemProps {
   selected: boolean;
   title?: string;
   tabTestId?: string;
-  children?: React.ReactNode;
+  children?: ReactNode;
   className?: string;
 }
 
@@ -111,9 +121,45 @@ export function ClosableTabItem({
   closeTestId,
   closeAriaLabel,
   onClose,
+  leading,
+  trailing,
   children,
   className,
 }: ClosableTabItemProps) {
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+
+  // Measure initial overflow and re-check whenever the label box resizes or its text content mutates.
+  useEffect(() => {
+    const el = labelRef.current;
+    if (!el) return;
+    const updateOverflow = () => {
+      setIsOverflowing(hasHorizontalTextOverflow(el));
+    };
+    updateOverflow();
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateOverflow)
+        : null;
+    resizeObserver?.observe(el);
+
+    const mutationObserver =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(updateOverflow)
+        : null;
+    mutationObserver?.observe(el, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, []);
+
   return (
     <div
       onAuxClick={(event) => {
@@ -134,12 +180,17 @@ export function ClosableTabItem({
         value={value}
         title={title}
         data-testid={tabTestId}
-        className={cn(
-          "h-full min-w-0 flex-1 cursor-pointer justify-start gap-1.5 overflow-hidden rounded-lg border-0 bg-transparent pr-1 pl-2 text-left text-base font-medium text-inherit shadow-none after:hidden hover:text-inherit focus-visible:ring-1 focus-visible:ring-ring data-active:bg-transparent data-active:text-foreground data-active:shadow-none",
-          selected ? "pamu-tab-fade-mask" : "pamu-tab-fade-mask-hover",
-        )}
+        className="h-full min-w-0 flex-1 cursor-pointer justify-start gap-1.5 overflow-hidden rounded-lg border-0 bg-transparent pr-0.5 pl-2 text-left text-base font-medium text-inherit shadow-none after:hidden hover:text-inherit focus-visible:ring-1 focus-visible:ring-ring data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
       >
-        {children}
+        {leading}
+        <span
+          ref={labelRef}
+          data-overflow={isOverflowing ? "true" : "false"}
+          className="pamu-tab-overflow-mask min-w-0 truncate"
+        >
+          {children}
+        </span>
+        {trailing}
       </TabsTrigger>
       <Button
         type="button"

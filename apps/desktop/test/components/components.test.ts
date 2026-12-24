@@ -7,18 +7,27 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BrandBadge, BrandWatermark } from "@/components/BrandMark";
+import { I18nextProvider } from "react-i18next";
+import { installFakeTauriBridge } from "#test/support/fakeTauriBridge";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import { Button, Pressable } from "@/components/Button";
 import {
   ClosableTabItem,
   ClosableTabs,
+  hasHorizontalTextOverflow,
   StaticTabItem,
 } from "@/components/ClosableTabs";
-import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
+import {
+  ConfirmDialog,
+  ConfirmDialogBody,
+  resolveConfirmDialogDefaultFocus,
+} from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import {
+  AppCheckbox,
   AppInputGroup,
   AppInputGroupInput,
+  AppTextarea,
   FormField,
   FormFieldDescription,
   FormFieldError,
@@ -38,6 +47,7 @@ import {
 } from "@/components/icons";
 import {
   Collapsible,
+  CollapsibleTrigger,
   RollingTriggerLabel,
   SmoothCollapsibleContent,
 } from "@/components/motion";
@@ -50,12 +60,26 @@ import {
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import {
+  BrandBadge,
+  BrandWatermark,
+  ShellSidebarFooter,
+  ShellSidebarHeader,
+  WindowControls,
+} from "@/components/shell-chrome";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Dialog } from "@/components/ui/dialog";
 import { HoverCard } from "@/components/ui/hover-card";
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
-import { isBlockingModalOpen } from "@/state";
+import i18n from "@/i18n";
+import { stripWindowsVerbatimPrefix } from "@/lib/executionRoot";
+import {
+  INITIAL_HOST_INFO,
+  isBlockingModalOpen,
+  useLayoutStore,
+  useSettingsStore,
+} from "@/state";
 
 function PortalChildProbe({ onRender }: { onRender: () => void }) {
   onRender();
@@ -70,6 +94,9 @@ describe("components/ composition layer", () => {
     expect(primary).toContain("text-base");
     expect(primary).toContain("h-7");
     expect(primary).toContain("bg-primary");
+    expect(primary).toContain("disabled:bg-surface-hover");
+    expect(primary).toContain("disabled:text-subtle-foreground");
+    expect(primary).toContain("disabled:opacity-100");
     expect(primary).toContain("transition-colors");
     expect(primary).not.toContain("translate-y-px");
 
@@ -82,7 +109,38 @@ describe("components/ composition layer", () => {
     );
     expect(destructiveOutline).toContain("text-sm");
     expect(destructiveOutline).toContain("h-6");
-    expect(destructiveOutline).toContain("bg-destructive-surface");
+    expect(destructiveOutline).toContain("bg-transparent");
+    expect(destructiveOutline).toContain("hover:bg-destructive-surface");
+    expect(destructiveOutline).toContain("border-destructive/40");
+
+    // Outline and secondary stay calm translucent neutrals so dark theme never shows bright fills.
+    const outline = renderToStaticMarkup(
+      createElement(Button, { type: "button", variant: "outline" }, "Add"),
+    );
+    expect(outline).toContain("bg-transparent");
+    expect(outline).toContain("hover:bg-hover");
+    expect(outline).not.toContain("bg-primary");
+
+    const secondary = renderToStaticMarkup(
+      createElement(Button, { type: "button", variant: "secondary" }, "Retry"),
+    );
+    expect(secondary).toContain("bg-secondary");
+    expect(secondary).toContain("hover:bg-secondary-hover");
+
+    const link = renderToStaticMarkup(
+      createElement(Button, { type: "button", variant: "link" }, "Docs"),
+    );
+    expect(link).toContain("text-primary-surface-foreground");
+
+    const destructiveSolid = renderToStaticMarkup(
+      createElement(
+        Button,
+        { type: "button", variant: "destructive" },
+        "Delete",
+      ),
+    );
+    expect(destructiveSolid).toContain("bg-destructive-solid");
+    expect(destructiveSolid).toContain("hover:bg-destructive-solid-hover");
   });
 
   test("Pressable preserves Base UI button semantics, callback className, and non-blocking disabled tooltips", () => {
@@ -131,7 +189,29 @@ describe("components/ composition layer", () => {
     );
     expect(errHtml).toContain('role="alert"');
     expect(errHtml).toContain("bg-destructive-surface");
+    expect(errHtml).toContain("border-destructive/30");
     expect(errHtml).toContain("Retry");
+
+    const errWithIconHtml = renderToStaticMarkup(
+      createElement(StatusAlert, {
+        tone: "destructive",
+        icon: createElement("span", null, "!"),
+        description: "Permission denied",
+      }),
+    );
+    expect(errWithIconHtml).toContain("text-destructive-surface-foreground");
+
+    const checkboxHtml = renderToStaticMarkup(
+      createElement(AppCheckbox, { "aria-label": "Accept" }),
+    );
+    expect(checkboxHtml).toContain("border-control-border");
+    expect(checkboxHtml).not.toContain("dark:bg-input/30");
+
+    const textareaHtml = renderToStaticMarkup(
+      createElement(AppTextarea, { placeholder: "Notes" }),
+    );
+    expect(textareaHtml).toContain("border-input-border");
+    expect(textareaHtml).not.toContain("dark:bg-input/30");
 
     const infoHtml = renderToStaticMarkup(
       createElement(StatusAlert, {
@@ -248,22 +328,123 @@ describe("components/ composition layer", () => {
           },
           "main.ts",
         ),
+        createElement(
+          ClosableTabItem,
+          {
+            value: "tab-2",
+            selected: false,
+            tabTestId: "closable-tab-2",
+            closeTestId: "closable-tab-close-2",
+            closeAriaLabel: "Close tab 2",
+            onClose: () => {},
+            trailing: createElement("span", {
+              "data-testid": "tab-trailing-error",
+            }),
+          },
+          "README.md",
+        ),
       ),
     );
     expect(tabsHtml).toContain('role="tablist"');
     expect(tabsHtml).toContain('data-testid="closable-tab-1"');
     expect(tabsHtml).toContain('data-testid="closable-tab-close-1"');
+    expect(tabsHtml).toContain('data-testid="closable-tab-2"');
+    expect(tabsHtml).toContain("min-w-0 flex-1");
+    expect(tabsHtml).toContain(
+      '<span data-overflow="false" class="pamu-tab-overflow-mask min-w-0 truncate">README.md</span><span data-testid="tab-trailing-error"></span>',
+    );
+    expect(tabsHtml).not.toContain("pamu-tab-fade-mask");
+    expect(tabsHtml).not.toContain("pamu-tab-fade-mask-hover");
+
+    expect(hasHorizontalTextOverflow(null)).toBe(false);
+    expect(
+      hasHorizontalTextOverflow({ scrollWidth: 80, clientWidth: 80 }),
+    ).toBe(false);
+    expect(
+      hasHorizontalTextOverflow({ scrollWidth: 81, clientWidth: 80 }),
+    ).toBe(false);
+    expect(
+      hasHorizontalTextOverflow({ scrollWidth: 100, clientWidth: 80 }),
+    ).toBe(true);
+
+    expect(
+      renderToStaticMarkup(createElement(Button, { variant: "outline" }, "No")),
+    ).toContain('data-variant="outline"');
+    expect(
+      renderToStaticMarkup(
+        createElement(Button, { variant: "destructive" }, "Yes"),
+      ),
+    ).toContain('data-variant="destructive"');
+    expect(renderToStaticMarkup(createElement(Button, null, "Ok"))).toContain(
+      'data-variant="default"',
+    );
   });
 
-  test("BrandBadge uses canonical pamu.svg emblem and BrandWatermark shares its folded-ribbon P paths", () => {
+  test("resolveConfirmDialogDefaultFocus picks safe dismiss variants and ignores primary or destructive buttons", () => {
+    const makeBtn = (opts: { variant?: string; defaultFocus?: boolean }) => ({
+      getAttribute: (name: string) => {
+        if (name === "data-variant") return opts.variant ?? null;
+        if (name === "data-default-focus")
+          return opts.defaultFocus ? "true" : null;
+        return null;
+      },
+    });
+    const makeFooter = (buttons: unknown[]) =>
+      ({
+        querySelectorAll: () => buttons,
+      }) as unknown as HTMLElement;
+
+    expect(resolveConfirmDialogDefaultFocus(null)).toBeNull();
+    expect(resolveConfirmDialogDefaultFocus(makeFooter([]))).toBeNull();
+
+    const defaultBtn = makeBtn({ variant: "default" });
+    const destructiveBtn = makeBtn({ variant: "destructive" });
+    const destructiveOutlineBtn = makeBtn({ variant: "destructive-outline" });
+    const outlineCancelBtn = makeBtn({ variant: "outline" });
+    const secondaryCancelBtn = makeBtn({ variant: "secondary" });
+    const ghostCancelBtn = makeBtn({ variant: "ghost" });
+
+    expect(
+      resolveConfirmDialogDefaultFocus(
+        makeFooter([destructiveBtn, defaultBtn, outlineCancelBtn]),
+      ),
+    ).toBe(outlineCancelBtn as unknown as HTMLElement);
+    expect(
+      resolveConfirmDialogDefaultFocus(
+        makeFooter([destructiveOutlineBtn, secondaryCancelBtn]),
+      ),
+    ).toBe(secondaryCancelBtn as unknown as HTMLElement);
+    expect(
+      resolveConfirmDialogDefaultFocus(
+        makeFooter([defaultBtn, ghostCancelBtn]),
+      ),
+    ).toBe(ghostCancelBtn as unknown as HTMLElement);
+
+    const explicitBtn = makeBtn({ variant: "default", defaultFocus: true });
+    expect(
+      resolveConfirmDialogDefaultFocus(
+        makeFooter([outlineCancelBtn, destructiveBtn, explicitBtn]),
+      ),
+    ).toBe(explicitBtn as unknown as HTMLElement);
+
+    expect(
+      resolveConfirmDialogDefaultFocus(
+        makeFooter([defaultBtn, destructiveBtn, destructiveOutlineBtn]),
+      ),
+    ).toBeNull();
+  });
+
+  test("BrandBadge uses canonical pamu.svg emblem and BrandWatermark shares its open-ribbon P path", () => {
     const badgeHtml = renderToStaticMarkup(createElement(BrandBadge));
     expect(badgeHtml).toContain("pamu-brand-badge");
     expect(badgeHtml).toContain('src="/pamu.svg"');
 
     const watermarkHtml = renderToStaticMarkup(createElement(BrandWatermark));
     expect(watermarkHtml).toContain("pamu-brand-watermark");
-    expect(watermarkHtml).toContain("180.16260241553778,512.2210235640648");
-    expect(watermarkHtml).toContain("293.32396777831747,363.0171451778496");
+    expect(watermarkHtml).toContain(
+      "M 110,456 A 14,14 0 0 1 96,442 V 208 A 152,152 0 0 1 248,56",
+    );
+    expect(watermarkHtml).toContain("V 294 A 14,14 0 0 1 214,280");
   });
 
   test("closed Dialog, AlertDialog, and ConfirmDialog keep overlay portals and modal scopes unmounted", () => {
@@ -391,7 +572,10 @@ describe("components/ composition layer", () => {
     );
     expect(compactToggleHtml).toContain("w-7");
     expect(compactToggleHtml).toContain("h-4");
-    expect(compactToggleHtml).toContain("data-unchecked:bg-primary/30");
+    expect(compactToggleHtml).toContain("data-unchecked:bg-switch-track-off");
+    expect(compactToggleHtml).toContain("data-checked:bg-switch-track-on");
+    expect(compactToggleHtml).toContain("bg-switch-thumb");
+    expect(compactToggleHtml).not.toContain("data-unchecked:bg-primary/30");
     expect(compactToggleHtml).not.toContain(
       "dark:data-unchecked:bg-foreground",
     );
@@ -464,5 +648,120 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(hoverCardHtml).toBe("");
+  });
+
+  test("ShellSidebarHeader aligns top-left coordinates across platforms and motion facade re-exports CollapsibleTrigger", () => {
+    const winHeaderHtml = renderToStaticMarkup(
+      createElement(ShellSidebarHeader, { platform: "windows" }),
+    );
+    const winHeaderTag =
+      winHeaderHtml.match(
+        /<div[^>]*data-testid="shell-sidebar-header"[^>]*>/,
+      )?.[0] ?? "";
+    expect(winHeaderTag).toContain("data-tauri-drag-region");
+    expect(winHeaderTag).toContain("mt-1.5");
+    expect(winHeaderTag).toContain("h-12");
+    expect(winHeaderTag).toContain("px-3");
+    expect(winHeaderTag).toContain("justify-start");
+    expect(winHeaderTag).not.toContain("justify-center");
+    expect(winHeaderTag).not.toContain("pl-20");
+    expect(winHeaderHtml).toContain('data-testid="brand-badge"');
+
+    const macHeaderHtml = renderToStaticMarkup(
+      createElement(
+        ShellSidebarHeader,
+        { platform: "macos" },
+        createElement("span", { "data-testid": "custom-toggle" }, "Toggle"),
+      ),
+    );
+    expect(macHeaderHtml).toContain("mt-1");
+    expect(macHeaderHtml).not.toContain("mt-1.5");
+    expect(macHeaderHtml).toContain("pl-20");
+    expect(macHeaderHtml).toContain("justify-start");
+    expect(macHeaderHtml).toContain('data-testid="custom-toggle"');
+    expect(macHeaderHtml).not.toContain('data-testid="brand-badge"');
+
+    const linuxHeaderHtml = renderToStaticMarkup(
+      createElement(ShellSidebarHeader, { platform: "linux" }),
+    );
+    expect(linuxHeaderHtml).toContain("mt-1");
+    expect(linuxHeaderHtml).not.toContain("mt-1.5");
+    expect(linuxHeaderHtml).not.toContain("pl-20");
+
+    const collapsibleWithTriggerHtml = renderToStaticMarkup(
+      createElement(
+        Collapsible,
+        { open: true },
+        createElement(CollapsibleTrigger, null, "Toggle"),
+        createElement(SmoothCollapsibleContent, null, "Body"),
+      ),
+    );
+    expect(collapsibleWithTriggerHtml).toContain("Toggle");
+    expect(collapsibleWithTriggerHtml).toContain("pamu-collapsible-panel");
+
+    expect(stripWindowsVerbatimPrefix("\\\\?\\C:\\workspace\\demo")).toBe(
+      "C:\\workspace\\demo",
+    );
+    expect(stripWindowsVerbatimPrefix("C:\\workspace\\demo")).toBe(
+      "C:\\workspace\\demo",
+    );
+    expect(stripWindowsVerbatimPrefix("/workspace/demo")).toBe(
+      "/workspace/demo",
+    );
+  });
+
+  test("WindowControls reads transient windowMaximized from useLayoutStore and ShellSidebarFooter drops compact-rail branches", () => {
+    try {
+      installFakeTauriBridge({ isTauri: true });
+      useSettingsStore.setState({
+        hostInfo: { ...INITIAL_HOST_INFO, platform: "windows" },
+      });
+
+      useLayoutStore.getState().setWindowMaximized(true);
+      expect(useLayoutStore.getState().windowMaximized).toBe(true);
+
+      resetAppStateForTests();
+      expect(useLayoutStore.getState().windowMaximized).toBe(false);
+
+      installFakeTauriBridge({ isTauri: true });
+      useSettingsStore.setState({
+        hostInfo: { ...INITIAL_HOST_INFO, platform: "windows" },
+      });
+      const controlsHtml = renderToStaticMarkup(
+        createElement(I18nextProvider, { i18n }, createElement(WindowControls)),
+      );
+      expect(controlsHtml).toContain('data-testid="window-controls"');
+      expect(controlsHtml).toContain(
+        `aria-label="${i18n.t("titlebar.minimize")}"`,
+      );
+      expect(controlsHtml).toContain(
+        `aria-label="${i18n.t("titlebar.maximize")}"`,
+      );
+      expect(controlsHtml).toContain(
+        `aria-label="${i18n.t("titlebar.close")}"`,
+      );
+
+      const footerHtml = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(
+            TooltipProvider,
+            { delay: 300 },
+            createElement(ShellSidebarFooter, {
+              theme: "system",
+              onCycleTheme: () => {},
+              settingsActive: true,
+              onOpenSettings: () => {},
+            }),
+          ),
+        ),
+      );
+      expect(footerHtml).toContain('data-testid="shell-sidebar-footer"');
+      expect(footerHtml).not.toContain("hidden lg:flex");
+      expect(footerHtml).not.toContain("lg:flex-row");
+    } finally {
+      resetAppStateForTests();
+    }
   });
 });

@@ -35,6 +35,7 @@ export const CODE_VIEW_UNSAFE_CSS = `
 :host {
   --diffs-bg-search-match-override: var(--code-search-match);
   --diffs-bg-search-match-current-override: var(--code-search-match-active);
+  --diffs-fg-search-match-current-override: var(--code-search-match-active-fg);
   --diffs-fg-search-match-override: currentColor;
 }
 

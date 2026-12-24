@@ -80,6 +80,12 @@ export interface LayoutStoreState {
   /** Dynamic closable read-only subagent tabs capped at `MAX_OPEN_SUBAGENT_TABS` (LRU eviction). */
   subagentTabs: SubagentSidePaneTab[];
   sidePaneSize: number;
+  sidebarResizing: boolean;
+  sidePaneResizing: boolean;
+  windowMaximized: boolean;
+  setSidebarResizing: (resizing: boolean) => void;
+  setSidePaneResizing: (resizing: boolean) => void;
+  setWindowMaximized: (maximized: boolean) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   setSidebarWidth: (width: number, viewportWidth?: number) => void;
@@ -371,6 +377,18 @@ export const useLayoutStore = create<LayoutStoreState>()(
       activeSidePaneTabId: "files",
       subagentTabs: [],
       sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
+      sidebarResizing: false,
+      sidePaneResizing: false,
+      windowMaximized: false,
+
+      // Tracks transient left-sidebar pointer drag state so downstream canvases throttle reflows.
+      setSidebarResizing: (sidebarResizing) => set({ sidebarResizing }),
+
+      // Tracks transient right side-pane drag/animation state so downstream canvases throttle reflows.
+      setSidePaneResizing: (sidePaneResizing) => set({ sidePaneResizing }),
+
+      // Tracks transient native window maximize state across TitleBar/WorkspaceSidePane remounts.
+      setWindowMaximized: (windowMaximized) => set({ windowMaximized }),
 
       // Toggles left sidebar visibility while preserving current search state.
       toggleSidebar: () =>

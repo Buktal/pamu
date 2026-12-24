@@ -13,27 +13,29 @@ export const appButtonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary-hover",
+        default:
+          "bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
         outline:
-          "border-border bg-background text-foreground hover:border-border-hover hover:bg-input/50 aria-expanded:bg-input/50",
+          "border-border bg-transparent text-foreground hover:border-border-hover hover:bg-hover aria-expanded:bg-hover",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-secondary/80 aria-expanded:bg-secondary",
+          "bg-secondary text-secondary-foreground hover:bg-secondary-hover aria-expanded:bg-secondary-hover",
         ghost:
           "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:border-destructive focus-visible:ring-ring",
+          "bg-destructive-solid text-destructive-foreground hover:bg-destructive-solid-hover focus-visible:border-destructive focus-visible:ring-ring disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
         "destructive-outline":
-          "border-destructive bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80",
-        link: "text-primary underline-offset-4 hover:underline",
+          "border-destructive/40 bg-transparent text-destructive-surface-foreground hover:bg-destructive-surface aria-expanded:bg-destructive-surface",
+        link: "text-primary-surface-foreground underline-offset-4 hover:underline",
       },
       size: {
         default:
           "h-7 gap-1.5 rounded-md px-2.5 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
-        xs: "h-5 gap-1 rounded-md px-1.5 text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        xs: "relative h-5 gap-1 rounded-md px-1.5 text-sm after:absolute after:-inset-1 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
         sm: "h-6 gap-1 rounded-md px-2 text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-8 gap-1.5 rounded-lg px-3 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
         icon: "size-7 rounded-md [&_svg:not([class*='size-'])]:size-4",
-        "icon-xs": "size-5 rounded-md [&_svg:not([class*='size-'])]:size-3",
+        "icon-xs":
+          "relative size-5 rounded-md after:absolute after:-inset-1 [&_svg:not([class*='size-'])]:size-3",
         "icon-sm": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
         "icon-md": "size-7 rounded-lg [&_svg:not([class*='size-'])]:size-4",
         "icon-lg": "size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4",
@@ -52,6 +54,8 @@ export type AppButtonVariant = NonNullable<
 export type AppButtonSize = NonNullable<
   VariantProps<typeof appButtonVariants>["size"]
 >;
+
+export const BUTTON_VARIANT_DATA_ATTR = "data-variant";
 
 export interface ButtonProps extends ButtonPrimitive.Props {
   variant?: AppButtonVariant;
@@ -74,6 +78,7 @@ export function Button({
   return (
     <ButtonPrimitive
       data-slot="button"
+      data-variant={variant}
       className={resolvedClassName}
       {...props}
     />

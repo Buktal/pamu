@@ -8,13 +8,18 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { AlertTriangle, Info, ShieldAlert, X } from "lucide-react";
 import type * as React from "react";
+import { useMemo, useRef } from "react";
 import {
   AlertDialog,
   AlertDialogDescription,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { Button } from "./Button";
+import {
+  type AppButtonVariant,
+  BUTTON_VARIANT_DATA_ATTR,
+  Button,
+} from "./Button";
 import { AppAlertDialogContent } from "./Overlays";
 
 const confirmToneIconVariants = cva(
@@ -22,10 +27,11 @@ const confirmToneIconVariants = cva(
   {
     variants: {
       tone: {
-        warning: "border-warning bg-warning-surface text-warning",
+        warning:
+          "border-warning/30 bg-warning-surface text-warning-surface-foreground",
         destructive:
-          "border-destructive bg-destructive-surface text-destructive",
-        info: "border-info bg-info-surface text-info",
+          "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground",
+        info: "border-info/30 bg-info-surface text-info-surface-foreground",
         neutral: "border-border-subtle bg-surface text-foreground",
       },
     },
@@ -47,13 +53,14 @@ export interface ConfirmDialogBodyProps {
   description?: React.ReactNode;
   children?: React.ReactNode;
   footer?: React.ReactNode;
+  footerRef?: React.RefObject<HTMLDivElement | null>;
   /** Uses contextual AlertDialog headings when mounted inside an AlertDialog root. */
   withinAlertDialog?: boolean;
   className?: string;
 }
 
 export interface ConfirmDialogProps
-  extends Omit<ConfirmDialogBodyProps, "withinAlertDialog"> {
+  extends Omit<ConfirmDialogBodyProps, "withinAlertDialog" | "footerRef"> {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   locked?: boolean;
@@ -78,6 +85,37 @@ function renderDefaultToneIcon(tone: ConfirmDialogTone): React.ReactNode {
   }
 }
 
+export const CONFIRM_DEFAULT_FOCUS_ATTR = "data-default-focus";
+
+const SAFE_DISMISS_BUTTON_VARIANTS: readonly AppButtonVariant[] = [
+  "outline",
+  "secondary",
+  "ghost",
+];
+
+// Resolves the safe default focus target inside a confirmation dialog footer without picking corner close or destructive buttons.
+export function resolveConfirmDialogDefaultFocus(
+  footerEl: HTMLElement | null,
+): HTMLElement | null {
+  if (!footerEl) return null;
+  const buttons = Array.from(
+    footerEl.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+  );
+  if (buttons.length === 0) return null;
+  const explicit = buttons.find(
+    (btn) => btn.getAttribute(CONFIRM_DEFAULT_FOCUS_ATTR) === "true",
+  );
+  if (explicit) return explicit;
+  return (
+    buttons.find((btn) => {
+      const variant = btn.getAttribute(BUTTON_VARIANT_DATA_ATTR);
+      return SAFE_DISMISS_BUTTON_VARIANTS.some(
+        (allowed) => allowed === variant,
+      );
+    }) ?? null
+  );
+}
+
 // Renders the shared header, body slot, and action footer for contextual or standalone content.
 export function ConfirmDialogBody({
   tone = "warning",
@@ -87,6 +125,7 @@ export function ConfirmDialogBody({
   description,
   children,
   footer,
+  footerRef,
   withinAlertDialog = false,
   className,
 }: ConfirmDialogBodyProps) {
@@ -96,7 +135,7 @@ export function ConfirmDialogBody({
   return (
     <div className={cn("flex flex-col gap-4", className)}>
       <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2.5 pr-6">
+        <div className="flex items-center gap-2.5 pr-9">
           <div className={confirmToneIconVariants({ tone })}>
             {busy ? (
               <Spinner className="size-4" />
@@ -124,7 +163,11 @@ export function ConfirmDialogBody({
       {children}
 
       {footer ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div
+          ref={footerRef}
+          data-slot="confirm-dialog-footer"
+          className="flex flex-wrap items-center justify-end gap-2"
+        >
           {footer}
         </div>
       ) : null}
@@ -149,14 +192,31 @@ export function ConfirmDialog({
     if (!nextOpen && locked) return;
     onOpenChange(nextOpen);
   };
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
+  const resolvedInitialFocus = useMemo(
+    () =>
+      initialFocus ??
+      (() =>
+        resolveConfirmDialogDefaultFocus(footerRef.current) ??
+        popupRef.current ??
+        false),
+    [initialFocus],
+  );
 
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AppAlertDialogContent
+        ref={popupRef}
         data-testid={contentTestId}
-        initialFocus={initialFocus}
+        initialFocus={resolvedInitialFocus}
         className={contentClassName}
       >
+        <ConfirmDialogBody
+          {...bodyProps}
+          footerRef={footerRef}
+          withinAlertDialog
+        />
         {showCloseButton && !locked ? (
           <Button
             type="button"
@@ -164,12 +224,11 @@ export function ConfirmDialog({
             size="icon-sm"
             aria-label={closeLabel}
             onClick={() => handleOpenChange(false)}
-            className="absolute top-3 right-3 text-muted-foreground"
+            className="absolute top-3.5 right-3.5 text-muted-foreground"
           >
             <X />
           </Button>
         ) : null}
-        <ConfirmDialogBody {...bodyProps} withinAlertDialog />
       </AppAlertDialogContent>
     </AlertDialog>
   );

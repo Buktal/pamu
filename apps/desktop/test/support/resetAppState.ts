@@ -7,7 +7,6 @@
 import { threadProjectionStore } from "@/agent/projection";
 import { resetUiFailureReporting } from "@/agent/startup";
 import { disposeDiffWorkerPool } from "@/components/code-view/useDiffWorkerPool";
-import { clearMaterialFileIconCache } from "@/components/file-icon/materialFileIcons";
 import { clearCodeHighlightCache } from "@/components/markdown/shikiHighlighter";
 import { useExtensionUnreadStore } from "@/features/extensions";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
@@ -159,6 +158,7 @@ export function resetAppStateForTests(): void {
     activeSidePaneTabId: "files",
     subagentTabs: [],
     sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
+    windowMaximized: false,
   });
   unmountToastHost();
   appToast.dismissAll();
@@ -190,7 +190,6 @@ export function resetAppStateForTests(): void {
   clearTurnAttachmentPreviewCache();
   clearCodeHighlightCache();
   disposeDiffWorkerPool();
-  clearMaterialFileIconCache();
   useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);
   useQuestionDraftStore.setState(useQuestionDraftStore.getInitialState(), true);
   useThreadActivityStore.setState(

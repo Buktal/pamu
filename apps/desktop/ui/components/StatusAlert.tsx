@@ -15,13 +15,13 @@ const statusAlertVariants = cva(
     variants: {
       tone: {
         neutral: "border-border-subtle bg-surface text-foreground",
-        info: "border-info bg-info-surface text-info-surface-foreground",
+        info: "border-info/30 bg-info-surface text-info-surface-foreground",
         success:
-          "border-success bg-success-surface text-success-surface-foreground",
+          "border-success/30 bg-success-surface text-success-surface-foreground",
         warning:
-          "border-warning bg-warning-surface text-warning-surface-foreground",
+          "border-warning/30 bg-warning-surface text-warning-surface-foreground",
         destructive:
-          "border-destructive bg-destructive-surface text-destructive-surface-foreground",
+          "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground",
       },
       density: {
         default: "px-3 py-2",
@@ -51,10 +51,10 @@ const statusAlertIconVariants = cva("mt-0.5 shrink-0 [&_svg]:size-3.5", {
   variants: {
     tone: {
       neutral: "text-muted-foreground",
-      info: "text-info",
-      success: "text-success",
-      warning: "text-warning",
-      destructive: "text-destructive",
+      info: "text-info-surface-foreground",
+      success: "text-success-surface-foreground",
+      warning: "text-warning-surface-foreground",
+      destructive: "text-destructive-surface-foreground",
     },
   },
   defaultVariants: {

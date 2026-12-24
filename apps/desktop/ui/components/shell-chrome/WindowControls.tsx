@@ -3,7 +3,7 @@
  * pinned to the top-right corner of whichever floating sheet sits on the rightmost edge.
  */
 import { Minus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
   closeWindow,
@@ -15,13 +15,19 @@ import {
 import { Button } from "@/components/Button";
 import { WindowMaximizeIcon, WindowRestoreIcon } from "@/components/icons";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
-import { appToast, useDraftStore, useSettingsStore } from "@/state";
+import {
+  appToast,
+  useDraftStore,
+  useLayoutStore,
+  useSettingsStore,
+} from "@/state";
 
 // Renders custom Win/Linux window caption buttons synchronized with native maximize state.
 export function WindowControls() {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
-  const [maximized, setMaximized] = useState(false);
+  const maximized = useLayoutStore((state) => state.windowMaximized);
+  const setMaximized = useLayoutStore((state) => state.setWindowMaximized);
 
   const isMac = platform === "macos";
   const showWindowControls = isDesktopHost() && !isMac;
@@ -39,7 +45,7 @@ export function WindowControls() {
         },
       },
     );
-  }, [showWindowControls]);
+  }, [showWindowControls, setMaximized]);
 
   if (!showWindowControls) return null;
 
