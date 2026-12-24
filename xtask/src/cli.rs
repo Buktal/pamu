@@ -192,6 +192,9 @@ pub struct SeedSmokeDbCliArgs {
     /// Fixture variant to generate.
     #[arg(value_enum, default_value_t = SmokeDbKind::Current)]
     pub kind: SmokeDbKind,
+    /// Optional path where the fixture's lowercase hex SHA-256 digest is written.
+    #[arg(long = "sha256-out", value_name = "PATH")]
+    pub sha256_out: Option<PathBuf>,
 }
 
 /// CLI arguments for `cargo xtask verify-smoke-log`.
@@ -256,24 +259,32 @@ where
     }
 }
 
-/// Dispatches `verify-smoke-log` when compiled with the default `seed-smoke-db` feature.
-#[cfg(feature = "seed-smoke-db")]
+/// Dispatches `verify-smoke-log` (available even with `--no-default-features`).
 fn run_verify_smoke_log(flags: &VerifySmokeLogCliArgs) -> Result<(), String> {
     crate::smoke_log::run_verify_smoke_log(flags)
-}
-
-/// Reports a clear build-feature hint when `verify-smoke-log` is invoked without `seed-smoke-db`.
-#[cfg(not(feature = "seed-smoke-db"))]
-fn run_verify_smoke_log(_flags: &VerifySmokeLogCliArgs) -> Result<(), String> {
-    Err("verify-smoke-log requires building xtask with default feature `seed-smoke-db`".to_string())
 }
 
 /// Dispatches `seed-smoke-db` when compiled with the default `seed-smoke-db` feature.
 #[cfg(feature = "seed-smoke-db")]
 fn run_seed_smoke_db(flags: SeedSmokeDbCliArgs) -> Result<(), String> {
     crate::seed_smoke_db::seed_smoke_db(&flags.output_path, flags.kind)?;
+    let sha256 = collect_package::compute_file_sha256(&flags.output_path)?;
+    if let Some(sha_out) = flags.sha256_out.as_deref() {
+        if let Some(parent) = sha_out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("Failed to create directory {}: {err}", parent.display()))?;
+        }
+        std::fs::write(sha_out, format!("{sha256}\n")).map_err(|err| {
+            format!(
+                "Failed to write fixture digest {}: {err}",
+                sha_out.display()
+            )
+        })?;
+    }
     println!(
-        "Seeded Pamu smoke database at {}",
+        "Seeded Pamu smoke database at {} (sha256={sha256})",
         flags.output_path.display()
     );
     Ok(())

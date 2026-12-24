@@ -19,7 +19,6 @@ seed-smoke-db = [
     "dep:rusqlite",
     "dep:tempfile",
     "dep:tokio",
-    "dep:uuid",
 ]
 
 [dependencies]
@@ -29,6 +28,7 @@ hex = { workspace = true }
 jiff = { workspace = true }
 minisign-verify = { workspace = true }
 pamu-agent-runtime = { workspace = true, optional = true }
+pamu-platform = { workspace = true, default-features = false }
 pamu-provider-api = { workspace = true, optional = true }
 regex = { workspace = true }
 rusqlite = { workspace = true, optional = true }
@@ -40,7 +40,7 @@ tempfile = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
 toml = { workspace = true }
 url = { workspace = true }
-uuid = { workspace = true, optional = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

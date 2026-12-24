@@ -18,26 +18,46 @@ too_many_lines = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
+[features]
+default = ["runtime-primitives"]
+runtime-primitives = [
+    "dep:arc-swap",
+    "dep:dirs",
+    "dep:dunce",
+    "dep:junction",
+    "dep:libc",
+    "dep:process-wrap",
+    "dep:reqwest",
+    "dep:semver",
+    "dep:serde",
+    "dep:tempfile",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tokio-util",
+    "dep:which",
+    "dep:windows-sys",
+]
+
 [dependencies]
-arc-swap = { workspace = true }
-dirs = { workspace = true }
-dunce = { workspace = true }
-process-wrap = { workspace = true }
-reqwest = { workspace = true }
-semver = { workspace = true }
-serde = { workspace = true }
-tempfile = { workspace = true }
-thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
-tokio-util = { workspace = true }
-which = { workspace = true }
+arc-swap = { workspace = true, optional = true }
+dirs = { workspace = true, optional = true }
+dunce = { workspace = true, optional = true }
+process-wrap = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+semver = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"], optional = true }
+tokio-util = { workspace = true, optional = true }
+which = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
-junction = { workspace = true }
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+junction = { workspace = true, optional = true }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = { workspace = true }
+libc = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

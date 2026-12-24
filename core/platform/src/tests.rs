@@ -1,6 +1,8 @@
 //! Unit tests for platform process supervision, outbound HTTP proxy validation, atomic filesystem
 //! retries, directory resolution, and symlink-safe future-path canonicalization.
 
+#![cfg(feature = "runtime-primitives")]
+
 mod process {
     use std::path::{Path, PathBuf};
 

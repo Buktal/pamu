@@ -6972,6 +6972,7 @@ dependencies = [
  "jiff 1.1.1",
  "minisign-verify",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
  "regex",
  "rusqlite",

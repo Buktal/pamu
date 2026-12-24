@@ -1,6 +1,6 @@
 //! Shared startup smoke-log state machine and SQLite immutability verifier for Ubuntu, macOS,
-//! and Windows packaging smoke scripts. Imports `pamu_agent_runtime::diagnostics::stage` directly
-//! at compile time so stage token mismatches fail compilation instead of relying on regex tests.
+//! and Windows packaging smoke scripts. Imports `pamu_platform::diagnostics::stage` directly
+//! at compile time so stage token mismatches fail compilation without depending on `pamu-agent-runtime`.
 
 use std::{
     fs,
@@ -9,12 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pamu_agent_runtime::diagnostics::stage;
+use pamu_platform::diagnostics::stage;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::cli::{SmokeLogExpectation, VerifySmokeLogCliArgs};
+use crate::{
+    cli::{SmokeLogExpectation, VerifySmokeLogCliArgs},
+    collect_package::compute_file_sha256,
+};
 
 /// Polling interval while waiting for the packaged desktop app to emit diagnostic JSONL entries.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -67,18 +69,9 @@ fn inspect_log_file(log_path: &Path) -> LogObservations {
     obs
 }
 
-/// Computes lowercase hex SHA-256 of one file on disk.
-pub fn file_sha256_hex(path: &Path) -> Result<String, String> {
-    let bytes =
-        fs::read(path).map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    Ok(hex::encode(hasher.finalize()))
-}
-
 /// Verifies that `database` matches `expected_sha256` and has no SQLite `-wal` or `-shm` sidecars.
 pub fn verify_database_unchanged(database: &Path, expected_sha256: &str) -> Result<(), String> {
-    let actual = file_sha256_hex(database)?;
+    let actual = compute_file_sha256(database)?;
     if !actual.eq_ignore_ascii_case(expected_sha256.trim()) {
         return Err(format!(
             "Rejected startup modified {}: expected sha256 {}, got {}",

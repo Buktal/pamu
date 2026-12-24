@@ -219,7 +219,20 @@ fn cli_help_and_version_return_success() {
 fn seed_smoke_db_current_roundtrips_through_real_agent_runtime_public_apis() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("agent.sqlite3");
-    run_cli(["xtask", "seed-smoke-db", &db_path.to_string_lossy()]).unwrap();
+    let sha_path = dir.path().join("agent.sqlite3.sha256");
+    run_cli([
+        "xtask",
+        "seed-smoke-db",
+        &db_path.to_string_lossy(),
+        "--sha256-out",
+        &sha_path.to_string_lossy(),
+    ])
+    .unwrap();
+    let emitted_sha = fs::read_to_string(&sha_path).unwrap();
+    assert_eq!(
+        emitted_sha.trim(),
+        crate::collect_package::compute_file_sha256(&db_path).unwrap()
+    );
     assert!(
         !dir.path().join("smoke-workspace").exists(),
         "seed-smoke-db must not leave smoke-workspace behind in the output parent directory"
@@ -1153,14 +1166,13 @@ fn run_cli_dispatches_all_release_subcommands_end_to_end() {
     assert_eq!(parsed_inline["notes"].as_str(), Some("CLI inline release"));
 }
 
-#[cfg(feature = "seed-smoke-db")]
 #[test]
 fn verify_smoke_log_enforces_ready_activation_storage_failure_and_db_immutability() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("pamu.log");
     let db = dir.path().join("agent.sqlite3");
     fs::write(&db, b"sqlite-fixture-bytes").unwrap();
-    let sha = crate::smoke_log::file_sha256_hex(&db).unwrap();
+    let sha = crate::collect_package::compute_file_sha256(&db).unwrap();
 
     fs::write(&log, "{\"stage\":\"ready\",\"level\":\"INFO\"}\n").unwrap();
     run_cli([

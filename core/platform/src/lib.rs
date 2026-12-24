@@ -4,11 +4,18 @@
 //! filesystem I/O and transient lock retry (`fs_atomic`), and canonical/directory path resolution
 //! (`paths`).
 
+pub mod diagnostics;
+#[cfg(feature = "runtime-primitives")]
 pub mod fs_atomic;
+#[cfg(feature = "runtime-primitives")]
 pub mod host;
+#[cfg(feature = "runtime-primitives")]
 pub mod http;
+#[cfg(feature = "runtime-primitives")]
 pub mod paths;
+#[cfg(feature = "runtime-primitives")]
 pub mod process;
+#[cfg(feature = "runtime-primitives")]
 mod process_tree;
 
 #[cfg(test)]
