@@ -21,7 +21,7 @@
 ### 标准件与前端收敛
 
 - **Rust 标准件**：`tauri-plugin-dialog`、`tauri-plugin-opener`、`rusqlite`、`semver`、`tempfile`、`jiff`、`vte`、`which`、`lru`、`ignore`、`grep-searcher`、`notify-debouncer-full`、`tokio-util`（含 `codec`）、`tokio-stream`、`r2d2_sqlite`、`chacha20poly1305`、`shlex`、`dunce`、`aho-corasick`、`regex`、`dirs`、`nucleo-matcher`。
-- **前端栈收敛**：保留 `motion`、`es-toolkit`（`Mutex`/`Semaphore`/`Queue`/`isEqual`/`clamp`）、`cn`、`lru-cache`（Zustand 用 `upsertLruRecord`）、懒加载 `recharts`、`@tanstack/react-virtual`（整轮虚拟行与文件树）、`@base-ui/react`（含 Toast 与 `Mod+K` 命令面板）、`react-error-boundary`、`@leeoniya/ufuzzy`。`ui/features/` 收敛为 8 业务域 + `shell/` 唯一装配根，`.config/dependency-cruiser.cjs` 禁兄弟域互引，零模块导入期 `.subscribe()` 与全局可变回调表。
+- **前端栈收敛**：保留 `motion`、`es-toolkit`（`Mutex`/`Semaphore`/`Queue`/`isEqual`/`clamp`）、`cn`、`lru-cache`（Zustand 用 `upsertLruRecord`）、懒加载 `recharts`、`@tanstack/react-virtual`（整轮虚拟行与文件树）、`@base-ui/react`（含 Toast 与 `Mod+K` 命令面板）、`react-error-boundary`、`@leeoniya/ufuzzy`。`ui/features/` 收敛为 8 业务域 + `shell/` 唯一装配根，`biome.json` 与 `scripts/check-repo-invariants.ts` 守分层、零循环与禁兄弟域互引，零模块导入期 `.subscribe()` 与全局可变回调表。
 
 ## Rejected & Trade-offs
 

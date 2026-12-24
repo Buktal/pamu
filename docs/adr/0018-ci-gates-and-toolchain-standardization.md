@@ -1,22 +1,22 @@
 # ADR 0018 · CI 流水线、静态门禁与多语言工具链标准化
 
-- **Status**: Accepted
+- **Status**: Revised
 - **Scope**: `.config/`、`.github/workflows/`、`scripts/`、`xtask/`、`Cargo.toml`、`biome.json`、`sgconfig.yml`
-- **Context**: 消除手写静态解析器、重复解析无缓存、CI 冗余编译与安全缺口，以主流标准件与编译器单源守护全仓不变式。
+- **Context**: 消除多源路径过滤漂移、跨语言重复脚本、CI 缓存淘汰与 `macos-26` 长排队阻塞，以单一标准件、编译器优先与 `mise` 原生增量路由守护全仓不变式。
 
 ## Decision & Invariants
 
 ### Toolchain & Tasks
 
-- **`mise` + `rust-toolchain.toml` SSOT**：`.config/mise.toml` 与 `.config/mise.lock` 锁定 `bun`/`node`/`ast-grep`/`cargo-nextest`/`cargo-deny`/`cargo-shear`/`git-cliff`/`tauri-cli`/`actionlint`/`gitleaks`/`shellcheck`/`zizmor`；Rust 工具链由 `rust-toolchain.toml` 独占。
-- **任务编排**：全仓命令归 `mise` `[tasks.*]`（入口 `mise run check:all` / `check:fast` / `check:docs` / `check:affected` / `automation-lint`），Cargo 任务串行聚合避 `target/.cargo-lock` 争抢；`pre-push` 走轻量 `scripts/pre-push-check.ts`，CI 走 `dorny/paths-filter`。
+- **`mise` + `rust-toolchain.toml` SSOT**：`.config/mise.toml` 与 `.config/mise.lock` 锁定 `bun`/`node`/`ast-grep`/`cargo-nextest`/`cargo-deny`/`cargo-shear`/`git-cliff`/`tauri-cli`/`actionlint`/`gitleaks`/`shellcheck`/`zizmor` 及 `artifact-signing-cli`（`github:Levminer/artifact-signing-cli`）；Rust 工具链由 `rust-toolchain.toml` 独占。
+- **单源路径路由与任务编排**：全仓命令归 `mise` `[tasks.*]` 并声明显式 `sources`（有产出任务同时声明 `outputs`），移除改名重复的 `package.json` 薄包装（保持 `1:1` 同名入口）。本地日常校验走 `mise run --affected`（纳入未提交与未跟踪改动），`pre-push` 走 `mise run --affected --affected-committed`，CI `changes` 与镜像构建统一消费 `mise run --affected --affected-json`；收窄 `.config/` 触发范围使 `.config/deny.toml`/`.config/nextest.toml` 仅命中 Rust，`.config/cliff.toml` 命中 docs 与 Rust 测试。Cargo 任务在 `rust-all` 内串行引用子任务避 `target/.cargo-lock` 争抢。
 
 ### Compiler & Static Gates
 
-- **Rust**：根 `Cargo.toml` 设 `[workspace.lints.rust] unsafe_code = "forbid"`（仅 `core/platform/Cargo.toml` 设 `"deny"`）、`[workspace.lints.clippy] too_many_lines = "deny"`（`100` 行）、`allow_attributes = "deny"`、`allow_attributes_without_reason = "deny"`（强制 `#[expect(..., reason = "...")]`）。全库 `doctest = false` 且禁文档代码围栏；`ProviderCapabilities` 加 `#[non_exhaustive]`；启用 `cargo-deny` 与 `cargo-shear`。`[profile.dev.package."*"] debug = false`、`build-override opt-level = 0`（仅热点包按需 `opt-level = 2`）。
-- **TS / JS / CSS**：Biome 内置规则强校验 `noRestrictedElements`、`noExcessiveLinesPerFile`（`800`）与分级 `noExcessiveLinesPerFunction`（纯逻辑 `100` / `*.tsx` `200` / UI `index.ts(x)` `30`，测试 override 放行，生成目录排除）；接入 `bun audit --audit-level=high`。
-- **`ast-grep` 与边界/密钥/死代码**：单规则单文件校验设计令牌、CSS Color 4/命名色、非 `App.css` `--*`、禁 `*.tsx` 顶层 `use*`、禁生产测试钩子、UI 门面禁 `class`/`enum`、禁 `as unknown as T`/`as any as T`/`JSON.parse(...) as T`、Rust `#[cfg(test)]` 隔离、`ProviderAccentColor::*` 与文档代码围栏。`.config/dependency-cruiser.cjs`（`--cache`）守 UI 分层与域隔离；`gitleaks`（`.gitleaks.toml`）拦密钥与私有路径；`knip --cache` 查死代码。
-- **极薄不变式与脚本/文档**：`scripts/check-repo-invariants.ts` 守单文件 `<= 800`、单目录 `<= 15`、测试隔离、禁残留 `.d.ts`、`Bun.TOML.parse` 14-crate 传递依赖矩阵、`[lints] workspace = true` 与 `doctest = false`。`scripts/` 零 `.mjs`；`shellcheck` + PSScriptAnalyzer（`PSUseCompatibleSyntax` 5.1/7.0）。`remark`/`mdast` + `@pamu/contracts` 校验 `docs/` 单父树、ADR 范围与参考同步。
+- **Rust**：根 `Cargo.toml` 设 `[workspace.lints.rust] unsafe_code = "forbid"`（仅 `core/platform/Cargo.toml` 设 `"deny"`）、`[workspace.lints.clippy] too_many_lines = "deny"`（`100` 行）、`allow_attributes = "deny"`、`allow_attributes_without_reason = "deny"`（强制 `#[expect(..., reason = "...")]`）。全库 `doctest = false` 且禁文档代码围栏；`ProviderCapabilities` 加 `#[non_exhaustive]`；启用 `cargo-deny`（本地 `rust-all` 默认 `--offline`，CI 与 `Cargo.lock`/`.config/deny.toml` 变动强制在线禁缓存）与 `cargo-shear`。`[profile.dev.package."*"] debug = false`、`build-override opt-level = 0`（仅热点包按需 `opt-level = 2`）；`apps/desktop/src-tauri/build.rs` 仅在 `debug` profile 缺失时创建空资源桩（移除 `tauri-resource-stubs` 与非测试 Rust 作业内的 Node 24）。`rust-check-prod` 精准聚焦存在 dev-dep 特性放大的生产目标并在三平台对称执行；`.config/nextest.toml` 拆分 `[profile.ci]`（`heavy-git-io = 4`）与本地高吞吐 `[profile.default]`。
+- **TS / JS / CSS**：Biome 2.6 内置规则强校验 `noRestrictedElements`、`noExcessiveLinesPerFile`（`800`）、分级 `noExcessiveLinesPerFunction`（纯逻辑 `100` / `*.tsx` `200` / UI `index.ts(x)` `30`，测试 override 放行，生成目录排除）、`style/noEnum`（UI `index.ts(x)`），以及经 `overrides` + `style/noRestrictedImports` 承接的静态 UI 分层与 `@tauri-apps/api/*` 仅限 `ui/agent/bridge.ts` 约束（每条 override 保留 `../` 与 `#test/*` 禁令）。循环依赖由独立 `mise run biome-cycles`（Biome `suspicious/noImportCycles`）在 `pre-push` 与 CI 守门；接入 `bun audit --audit-level=high`。
+- **`ast-grep` 与边界/密钥/死代码**：启用 `sgconfig.yml` `utilDirs` 抽净 `in-class-context`、CSS 颜色与 Rust `cfg(test)` 共享谓词；合并 TS/JS 测试钩子规则并删除已被 Biome 覆盖的 `as any as` 与 `enum` 分支；`ast-grep test` 按 `sources` 增量触发。`gitleaks`（`.gitleaks.toml`）拦密钥与私有路径（自定义规则测试独立成文件）；`knip --cache` 查死代码。
+- **极薄不变式与脚本/文档**：`scripts/check-repo-invariants.ts` 守单文件 `<= 800`、单目录 `<= 15`、测试隔离、禁残留 `.d.ts`、动态兄弟 `ui/features/*` 互引禁令（排除 `features/shell/`）、`scripts/` 零 `.mjs`、始终执行的 `Bun.TOML.parse` 传递依赖矩阵（删除僵尸 `--no-cargo` 与 `repo-invariants-docs`，`pre-commit` 即拦截；删掉与 Cargo 原生重复的环检测）、`[lints] workspace = true` 与 `doctest = false`。`shellcheck` + PSScriptAnalyzer（`PSUseCompatibleSyntax` 5.1/7.0）。`remark`/`mdast` + `@pamu/contracts` 校验 `docs/` 单父树、HTML 链接、ADR 范围与参考同步（不重复 `remark-validate-links` 的相对 Markdown 链接存在性断言；`test:docs` 不混入发布/模板测试）。
 
 ### Typecheck & IPC Contracts
 
@@ -25,15 +25,15 @@
 
 ### CI Governance & Release Pipeline
 
-- **`ci.yml`**：聚合门禁 `re-actors/alls-green`，`CARGO_INCREMENTAL=0`，`fetch-depth: 1`，`changes` + 单机合并 `fast-checks`；`docker/ci.Dockerfile` 以 `@sha256:...` digest 固定（`container-images.yml` 重建 + Renovate 维护）；全部三端走 `.github/actions/setup-toolchain`。接入 `actionlint`、`zizmor --offline .github`、`commitlint`。`Swatinem/rust-cache` 设 `cache-bin: false`/`cache-on-failure: false`；`js-audit` 与 `cargo-deny` 禁缓存；`release.yml` 无缓存收窄投毒面。`rust-platform-checks` 单条 `nextest --workspace --lib` + `-E` filterset 防 feature 分裂重编。分支保护要求 `ci-gate` + up-to-date。
-- **打包与发布**：`desktop-packages.yml` 经 `workflow_call` 串联在 `ci-gate` 后（防并发抢占稀缺 `macos-26` 配额）；macOS 单台 `macos-26` 串行产 `arm64` + `x64`。原子 `release.yml` 含 `preflight`（`CI Gate` 校验）→ `build-frontend-assets` → 三平台构建 → `publish`（`actions/attest-build-provenance`、`git-cliff`）。`xtask`（`--no-default-features` 可脱离 runtime 编译）统一承载 `verify-sig`（`minisign-verify` Ed25519 真验签）、`check-release-signing`、`collect-desktop-package`、`build-update-manifest`、`generate-release-notes`、`seed-smoke-db` 与 `verify-smoke-log`。
+- **`ci.yml`**：聚合门禁 `re-actors/alls-green`，`CARGO_INCREMENTAL=0`，`fetch-depth: 1`，`changes` 基于 `mise run --affected --affected-json`（`push: main` 同享路径过滤，纯文档合入免跑 Rust 与三平台）。合并 `fast-checks` 上传 `claude-bridge.mjs` 与前端构建产物；Ubuntu `rust-lint` 与 `rust-test` 合并为单一 `rust-ci` 作业（共享 `1` 次 `pamu-ci` 容器拉取与 `1` 份 Rust 缓存，消费桥接 artifact，Rust CI 零 Bun、非测试 Rust 作业零 Node 24）。`docker/ci.Dockerfile` 以 `@sha256:...` digest 固定并内联 Ubuntu 构建依赖（`container-images.yml` 声明式路径过滤重建 + Renovate 维护，移除与 Dockerfile 重复的冒烟 `docker run`）；统一 `mise` 工具集至每 OS `1` 份缓存。普通 PR `CI Gate` 由 Ubuntu + Windows 守门，`macos-arm64` 于 `push: main` 命中 OS 路径、PR 打 `run-macos` 标签、每日定时打包与发版执行；`rust-platform-checks` 单条 `nextest --workspace --lib` + `-E` filterset 覆盖 `xtask` 并对称执行精准版 `rust-check-prod`。接入 `actionlint`、`zizmor --offline .github`、`commitlint`。`Swatinem/rust-cache` 设 `cache-bin: false`/`cache-on-failure: false`；`js-audit` 与 CI `cargo-deny` 禁缓存；`release.yml` 零缓存、零 Bun。分支保护要求 `ci-gate` + up-to-date。
+- **打包与发布**：`desktop-packages.yml` 经 `workflow_call` 串联在 `ci-gate` 后，透传 `fast-checks` 前端产物跳过重复构建，`preflight` 仅在 `schedule` 运行；`Smoke Ubuntu (24.04 + 26.04)` 合并为单 Job 并内联容器启动脚本。`diagnostics::stage` 常量下沉至叶 crate `pamu-platform`（`core/runtime` 透明重导出），使 `xtask --no-default-features` 原生含 `verify-smoke-log` 并复用流式 `compute_file_sha256`；Linux 单次生成 SQLite 冒烟夹具（直接输出摘要）并分发给三端，Win/macOS 打包仅构建轻量 `xtask --no-default-features`。macOS 单台 `macos-26` 串行产 `arm64` + `x64`。原子 `release.yml` 含 `preflight`（`xtask preflight-release` 含目标 GitHub Release Tag 已存在秒级 Fail-Fast、`CI Gate` 校验、标准化输出并上传运行内 Linux `xtask` artifact）→ `build-frontend-assets` → 三平台构建（Ubuntu 复用 `xtask` artifact，不再保留重复的发布 Shell 胶水）→ `publish`（复用 `xtask` 执行单遍哈希 `prepare-release` 含 `git-cliff` 与进程内 Ed25519 验签、`actions/attest-build-provenance`、薄 `gh release create`）。`xtask` 统一 `tauri.conf.json` 解析，移除零调用方 `verify-sig` CLI 与重型 `regex` 依赖；三端 OS 原生冒烟与 Win/macOS 原生签名适配保持薄接口。
 
 ### Bounds & Deferred Triggers
 
-- GHA 缓存按 key 版本管理受 10 GB LRU 淘汰（PR 不回写主缓存）；容器每周重建；打包上传分设 `timeout-minutes`。
-- `sccache` 仅在 `rust-cache` 恢复 `> 30s` 或命中率 `< 60%` 时立项；`cargo-hakari` 仅在增量 `-p` 占总编译 `> 30%` 时立项。
+- GHA 缓存按 key 版本管理受 10 GB LRU 淘汰（PR 不回写主缓存，目标稳态 `< 7 GB`）；容器每周重建；打包上传分设 `timeout-minutes`。
+- `sccache` 暂不引入（GitHub Actions Cache v2 易触发 `429` 限流退化）；仅当单仓 `Swatinem/rust-cache` 无法压回 `< 7 GB` 或迁移至自有 S3/GCS 后端时再评估。`cargo-hakari` 仅在增量 `-p` 占总编译 `> 30%` 时立项。
 
 ## Rejected & Trade-offs
 
-- **Rejected**: `moon` 与 `scripts/ci-plan.ts` 路由胶水；`ts.createSourceFile` 手写解析器；`tauri-action`（规避四端并发写 `latest.json` 竞态）；跨机 Remote Cache 编排器（15+ 独立子包后再评）。
-- **Trade-off**: 依赖标准工具集合（`mise`、`ast-grep`、`depcruise`、`knip`、`cargo-deny`），换取零自研解析器负担与稳定增量反馈。
+- **Rejected**: `moon`、`scripts/ci-plan.ts` 与 `scripts/pre-push-check.ts` 路由胶水；`dependency-cruiser`（由 Biome 2.6 + `check-repo-invariants.ts` 取代）；`--no-cargo` 僵尸参数；`xtask verify-sig` 死 CLI 子命令；`sccache` GHA Cache v2 后端；`ts.createSourceFile` 手写解析器；`tauri-action`（规避四端并发写 `latest.json` 竞态）；跨机 Remote Cache 编排器（15+ 独立子包后再评）。
+- **Trade-off**: 收敛至更小的标准工具集合（`mise`、Biome 2.6、`ast-grep`、`gitleaks`、`knip`、`cargo-deny`、`cargo-shear`），以单源规则与原生增量反馈替代多语言脚本与重叠门禁。

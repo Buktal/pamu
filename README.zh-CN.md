@@ -92,9 +92,9 @@ bun run check:all
 # 或按需分项执行：
 bun run build:claude
 cargo test --locked --workspace
-bun run build:contracts
+mise run contracts-build
 bun test
-bun run check:ast
+mise run ast-grep
 bun run lint
 bun run build
 ```

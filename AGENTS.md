@@ -31,7 +31,7 @@
 
 ### 分层、寻址与布局
 
-- **单向分层**：自上而下单向依赖、零循环。Rust 叶 crate（`core/platform/`、`core/provider-api/`）零内部工作区依赖，Runtime 与具体适配器解耦；前端 `ui/lib/`、`ui/state/` 零反向导入上层，`ui/components/`、`ui/agent/` 零导入 `features/`，`ui/features/*` 禁兄弟域互引并统一由 `features/shell/` 装配，`@tauri-apps/api/*` 仅限 `ui/agent/bridge.ts`（`.config/dependency-cruiser.cjs`、`scripts/check-repo-invariants.ts` 强校验）。
+- **单向分层**：自上而下单向依赖、零循环。Rust 叶 crate（`core/platform/`、`core/provider-api/`）零内部工作区依赖，Runtime 与具体适配器解耦；前端 `ui/lib/`、`ui/state/` 零反向导入上层，`ui/components/`、`ui/agent/` 零导入 `features/`，`ui/features/*` 禁兄弟域互引并统一由 `features/shell/` 装配，`@tauri-apps/api/*` 仅限 `ui/agent/bridge.ts`（`biome.json`、`scripts/check-repo-invariants.ts` 强校验）。
 - **单源路径寻址**：
   - TS/TSX：同目录用 `./`，跨目录用包级锚点（`@/*`、`#scripts/*`，测试专用 `#test/*`）或 `@pamu/*`，禁 `../`。
   - Rust：内部 crate 路径仅在根 `Cargo.toml` `[workspace.dependencies]` 声明一次，子 crate 用 `{ workspace = true }`；生产代码跨 ≥ 2 层模块用 `crate::`，禁 `super::super::`。
@@ -78,5 +78,5 @@
 - **验证命令**（`.config/mise.toml` 单源编排，`.config/lefthook.yml` 挂钩本地钩子；部分任务在 `package.json` 提供 `bun run` 别名）：
   - 日常迭代：`mise run check:fast`（秒级静态门禁）；仅改文档：`mise run check:docs`；分支增量：`mise run check:affected`。
   - 推送或合入 `main` 前：必须通过 `mise run check:all`。
-- **新增门禁原则**：可静态判定的约束优先固化到编译器（Rust/TS）或现有标准工具（Biome、`ast-grep`、`gitleaks`、`dependency-cruiser`、`knip`、`cargo-deny`/`cargo-shear`）；仅确认生态无标准件的极简元约束才以 `scripts/check-repo-invariants.ts` 或 `xtask` 承载并接入 CI。
+- **新增门禁原则**：可静态判定的约束优先固化到编译器（Rust/TS）或现有标准工具（Biome、`ast-grep`、`gitleaks`、`knip`、`cargo-deny`/`cargo-shear`）；仅确认生态无标准件的极简元约束才以 `scripts/check-repo-invariants.ts` 或 `xtask` 承载并接入 CI。
 - **提交信息**：单行正式英文 Conventional Commits（`type: <summary>`，≤ 100 字符，零正文与页脚，由 `commitlint` 强校验）。

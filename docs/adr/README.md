@@ -19,5 +19,5 @@ AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边�
 - [ADR 0015 · 规则技能、摘要信任与外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md) — **触发域**：只读规则/技能、`disabledUserSkills`、SHA-256 摘要信任、`.mcp.json`、原生直传 MCP、OpenCode `ServerKey`、`rmcp` 探活
 - [ADR 0016 · 单源用量、动态定价与配额](0016-usage-telemetry-pricing-and-runtime-status.md) — **触发域**：`usage_records`、`models.dev` 纳美元定价、`CostConfidence`、`usage_daily_rollups`、范围索引、带内 `quota_windows`
 - [ADR 0017 · 退出屏障、快照灾备与卸载边界](0017-complete-exit-recovery-and-uninstall.md) — **触发域**：`ExitCoordinator`、`rusqlite::backup`、冷替换、启动损坏/锁冲突原生弹窗、`hooks.nsi` 保留 `worktrees/`
-- [ADR 0018 · CI 门禁与多语言工具链](0018-ci-gates-and-toolchain-standardization.md) — **触发域**：`mise`、Clippy/Biome/`ast-grep`/`depcruise`/`gitleaks`/`knip`、`tsc -b`、CI `paths-filter`/`nextest`/`workflow_call`、`release.yml`、`xtask`
+- [ADR 0018 · CI 门禁与多语言工具链](0018-ci-gates-and-toolchain-standardization.md) — **触发域**：`mise --affected`/Clippy/Biome/`ast-grep`/`gitleaks`/`knip`、`tsc -b`、CI `rust-ci`/`nextest`/`workflow_call`、`release.yml`、`xtask`
 - [ADR 0019 · `core/platform`、`DesktopHost` 与零阻塞锁](0019-platform-layer-desktop-host-and-state-lock.md) — **触发域**：`pamu-platform` 单向 DAG、`DesktopHost`、`StreamSubscriptionRegistry`、`Mutex<State>` 零阻塞 I/O、共享 `GitCli`、`LinesCodec`
