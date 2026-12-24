@@ -511,13 +511,13 @@ impl AcpConversation {
             .clone()
             .or_else(|| self.default_model_id.clone());
 
-        let (outcome, failure, response_usage) = match result {
+        let (outcome, failure) = match result {
             Ok(response) => {
                 let outcome = match response.stop_reason {
                     StopReason::Cancelled => NativeOutcome::Interrupted,
                     _ => NativeOutcome::Completed,
                 };
-                (outcome, None, response.usage)
+                (outcome, None)
             }
             Err(_) if self.dead.load(Ordering::Acquire) => {
                 // In-flight request failure caused by process death: let Disconnected rule the turn failed.
@@ -526,11 +526,12 @@ impl AcpConversation {
             Err(error) => {
                 let structured = events::classify_acp_provider_failure(&error);
                 let summary = structured.summary.clone();
-                (NativeOutcome::Failed(summary), Some(structured), None)
+                (NativeOutcome::Failed(summary), Some(structured))
             }
         };
-        if let Some(usage_report) =
-            events::normalize_acp_prompt_usage(response_usage.as_ref(), observed_model, cost_delta)
+        if let Some(usage_report) = current
+            .observed_token_usage
+            .into_report(observed_model, cost_delta)
         {
             session::emit(
                 &self.events,

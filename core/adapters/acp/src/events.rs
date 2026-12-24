@@ -23,6 +23,58 @@ use pamu_provider_api::{
     classify_tool_kind_with_hint,
 };
 
+/// Accumulated non-overlapping token counts observed across `SessionUpdate::TokenUsage` events in one turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct AccumulatedTokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub model_id: Option<String>,
+}
+
+impl AccumulatedTokenUsage {
+    /// Accumulates one ACP `TokenUsage` update into this turn's non-overlapping token totals.
+    pub(super) fn record(&mut self, update: &agent_client_protocol::v1::schema::TokenUsage) {
+        let (input, output, cache_read, cache_write, reasoning) =
+            split_non_overlapping_usage(&update.usage);
+        self.input_tokens = self.input_tokens.saturating_add(input);
+        self.output_tokens = self.output_tokens.saturating_add(output);
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(cache_read);
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(cache_write);
+        self.reasoning_tokens = self.reasoning_tokens.saturating_add(reasoning);
+        if let Some(model) = update
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            self.model_id = Some(model.to_string());
+        }
+    }
+
+    /// Converts accumulated token counts and optional cost delta into a `TurnUsageReport`.
+    pub(super) fn into_report(
+        self,
+        fallback_model_id: Option<String>,
+        turn_cost_delta_usd: Option<f64>,
+    ) -> Option<TurnUsageReport> {
+        let clean_cost = turn_cost_delta_usd.filter(|c| c.is_finite() && *c > 0.0);
+        let report = TurnUsageReport {
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            cache_write_tokens: self.cache_write_tokens,
+            reasoning_tokens: self.reasoning_tokens,
+            model_id: self.model_id.or(fallback_model_id),
+            provider_reported_cost_usd: clean_cost,
+            duration_ms: None,
+        };
+        (!report.is_empty()).then_some(report)
+    }
+}
+
 /// Active turn state carried by the ACP session loop for structured event ordering,
 /// combining `TurnDriver` lifecycle/tool tracking with ACP's unkeyed sequential thought blocks.
 pub(super) struct Turn {
@@ -32,6 +84,7 @@ pub(super) struct Turn {
     pub is_compaction: bool,
     pub compaction_summary: String,
     pub observed_cumulative_cost_usd: Option<f64>,
+    pub observed_token_usage: AccumulatedTokenUsage,
 }
 
 impl Turn {
@@ -44,6 +97,7 @@ impl Turn {
             is_compaction: false,
             compaction_summary: String::new(),
             observed_cumulative_cost_usd: None,
+            observed_token_usage: AccumulatedTokenUsage::default(),
         }
     }
 
@@ -56,6 +110,7 @@ impl Turn {
             is_compaction: true,
             compaction_summary: String::new(),
             observed_cumulative_cost_usd: None,
+            observed_token_usage: AccumulatedTokenUsage::default(),
         }
     }
 
@@ -155,53 +210,30 @@ pub(super) fn translate_update(turn: &mut Turn, update: SessionUpdate) -> Vec<Pr
                 turn.observed_cumulative_cost_usd = Some(cost.amount);
             }
         }
+        SessionUpdate::TokenUsage(token_usage) => {
+            turn.observed_token_usage.record(&token_usage);
+        }
         _ => {}
     }
     out
 }
 
-/// Normalizes an ACP `PromptResponse.usage` + optional USD cost delta into a non-overlapping `TurnUsageReport`.
-pub(super) fn normalize_acp_prompt_usage(
-    usage: Option<&agent_client_protocol::v1::schema::Usage>,
-    model_id: Option<String>,
-    turn_cost_delta_usd: Option<f64>,
-) -> Option<TurnUsageReport> {
-    let clean_cost = turn_cost_delta_usd.filter(|c| c.is_finite() && *c > 0.0);
-    let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens) =
-        if let Some(u) = usage {
-            let cache_read = u.cached_read_tokens.unwrap_or(0);
-            let cache_write = u.cached_write_tokens.unwrap_or(0);
-            let thought = u.thought_tokens.unwrap_or(0);
-            let raw_sum = u
-                .input_tokens
-                .saturating_add(u.output_tokens)
-                .saturating_add(cache_read)
-                .saturating_add(cache_write)
-                .saturating_add(thought);
-            // If raw buckets exceed `total_tokens`, subtract overlapping cache/thought tokens cleanly.
-            let (input, output) = if u.total_tokens > 0 && raw_sum > u.total_tokens {
-                (
-                    u.input_tokens.saturating_sub(cache_read),
-                    u.output_tokens.saturating_sub(thought),
-                )
-            } else {
-                (u.input_tokens, u.output_tokens)
-            };
-            (input, output, cache_read, cache_write, thought)
-        } else {
-            (0, 0, 0, 0, 0)
-        };
-    let report = TurnUsageReport {
-        input_tokens,
-        output_tokens,
-        cache_read_tokens,
-        cache_write_tokens,
-        reasoning_tokens,
-        model_id,
-        provider_reported_cost_usd: clean_cost,
-        duration_ms: None,
-    };
-    (!report.is_empty()).then_some(report)
+/// Splits an ACP `Usage` payload into non-overlapping `(input, output, cache_read, cache_write, reasoning)`.
+/// Per the ACP schema contract, `cachedReadTokens` and `cachedWriteTokens` are subsets of `inputTokens`,
+/// and `thoughtTokens` is a subset of `outputTokens`.
+fn split_non_overlapping_usage(
+    u: &agent_client_protocol::v1::schema::Usage,
+) -> (u64, u64, u64, u64, u64) {
+    let cache_read = u.cached_read_tokens.unwrap_or(0);
+    let cache_write = u.cached_write_tokens.unwrap_or(0);
+    let thought = u.thought_tokens.unwrap_or(0);
+    let raw_input = u.input_tokens.unwrap_or(0);
+    let raw_output = u.output_tokens.unwrap_or(0);
+    let input = raw_input
+        .saturating_sub(cache_read)
+        .saturating_sub(cache_write);
+    let output = raw_output.saturating_sub(thought);
+    (input, output, cache_read, cache_write, thought)
 }
 
 /// Converts an ACP JSON-RPC error into a structured `ProviderFailure`.

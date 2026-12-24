@@ -2,8 +2,6 @@
 //! Maps native error codes, HTTP statuses, JSON-RPC codes, and error messages into Pamu's
 //! `ProviderFailure` contract before runtime redaction and error numbering.
 
-use std::fmt;
-
 use pamu_platform::process::{ProcessProbeError, ProcessProbeErrorKind};
 use pamu_provider_api::{FailureCategory, ProviderError, ProviderFailure, ProviderUnavailableKind};
 use serde_json::Value;
@@ -11,7 +9,8 @@ use serde_json::Value;
 /// Typed CLI resolution or version-probe failure carrying the structured
 /// `ProviderUnavailableKind` alongside its display message. Converts losslessly from
 /// `pamu_platform::process::ProcessProbeError` and into plain `String` error chains.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{message}")]
 pub struct CliProbeError {
     /// Structured readiness classification matching the formatted failure message.
     pub kind: ProviderUnavailableKind,
@@ -28,15 +27,6 @@ impl CliProbeError {
         }
     }
 }
-
-impl fmt::Display for CliProbeError {
-    /// Renders the underlying failure message.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for CliProbeError {}
 
 impl From<ProcessProbeError> for CliProbeError {
     /// Maps platform process probe failure kinds onto provider unavailability classifications.

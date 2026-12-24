@@ -102,8 +102,7 @@ export interface RecoverFailedSubmissionParams {
 }
 
 export type RecoverFailedSubmissionResult =
-  | { action: "restored" }
-  | { action: "toasted"; copyText: string };
+  { action: "restored" } | { action: "toasted"; copyText: string };
 
 // Writes text to the system clipboard when available in the desktop/browser runtime.
 async function defaultCopyText(text: string): Promise<void> {

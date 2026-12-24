@@ -9,7 +9,10 @@ use serde_json::Value;
 
 use pamu_adapter_support::{auth::format_provider_list, failure::CliProbeError};
 use pamu_platform::{
-    http::{shared_loopback_http_client, shared_no_redirect_http_client},
+    http::{
+        BoundedHttpError, read_bounded_response, shared_loopback_http_client,
+        shared_no_redirect_http_client,
+    },
     process,
 };
 use pamu_provider_api::{
@@ -24,26 +27,28 @@ const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
 const MAX_JSON_BODY_BYTES: usize = 32 * 1024 * 1024;
 
-/// Reads an HTTP response body into memory while enforcing a hard byte cap.
+/// Reads an HTTP response body into memory while enforcing a hard byte cap via `pamu_platform`.
 async fn read_bounded_body(
-    mut response: Response,
+    response: Response,
     status: u16,
     max_bytes: usize,
 ) -> Result<Vec<u8>, HttpError> {
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| HttpError {
-        status: None,
-        message: describe_transport_error(&error),
-    })? {
-        if bytes.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(HttpError {
+    read_bounded_response(response, max_bytes)
+        .await
+        .map_err(|err| match err {
+            BoundedHttpError::TooLarge { max_bytes, .. } => HttpError {
                 status: Some(status),
                 message: format!("OpenCode 响应体超过 {max_bytes} 字节上限"),
-            });
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+            },
+            BoundedHttpError::Stream(stream_err) => HttpError {
+                status: None,
+                message: describe_transport_error(&stream_err),
+            },
+            other => HttpError {
+                status: None,
+                message: other.to_string(),
+            },
+        })
 }
 
 /// Diagnostic code emitted whenever a local CLI or remote server reports OpenCode 1.x.

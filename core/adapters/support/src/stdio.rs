@@ -3,7 +3,7 @@
 
 use std::{
     collections::VecDeque,
-    fmt, io,
+    io,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -57,32 +57,12 @@ const STDERR_READ_CHUNK_BYTES: usize = 1024;
 const STDERR_SETTLE_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// Error returned by [`BoundedLineReader`] on underlying I/O failure or single-line overflow.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum BoundedLineError {
-    Io(io::Error),
+    #[error("{0}")]
+    Io(#[source] io::Error),
+    #[error("单行输出超过 {limit_bytes} 字节上限")]
     LineTooLong { limit_bytes: usize },
-}
-
-impl fmt::Display for BoundedLineError {
-    /// Renders a user-safe diagnostic describing either the I/O error or line-length overflow.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(error) => write!(f, "{error}"),
-            Self::LineTooLong { limit_bytes } => {
-                write!(f, "单行输出超过 {limit_bytes} 字节上限")
-            }
-        }
-    }
-}
-
-impl std::error::Error for BoundedLineError {
-    /// Returns the underlying `io::Error` when present.
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(error) => Some(error),
-            Self::LineTooLong { .. } => None,
-        }
-    }
 }
 
 /// Cancel-safe bounded UTF-8 line reader backed by `tokio_util::codec::{FramedRead, LinesCodec}`.

@@ -24,19 +24,21 @@ import {
   markStarted,
   type Turn,
 } from "@/turns";
-import { asRecord, compactTitle, formatPayload } from "@/util";
+import {
+  asRecord,
+  compactTitle,
+  extractToolResultText,
+  formatPayload,
+} from "@/util";
 import { hydrateClaudeSubagentHistory } from "./history";
 import {
   buildPromptPreview,
   emitSubagentItemDelta,
-  extractNestedToolResultText,
   type SubagentItemDeltaPatch,
 } from "./protocol";
 
 type ClaudeTaskSystemMessage =
-  | SDKTaskStartedMessage
-  | SDKTaskProgressMessage
-  | SDKTaskNotificationMessage;
+  SDKTaskStartedMessage | SDKTaskProgressMessage | SDKTaskNotificationMessage;
 
 interface TrackedSubagent {
   nativeSubagentId: string;
@@ -370,7 +372,7 @@ export class ClaudeSubagentTracker {
       if (!callId) continue;
       const meta = subagent.toolMeta.get(callId);
       const isError = block.is_error === true;
-      const outputText = extractNestedToolResultText(block.content);
+      const outputText = extractToolResultText(block.content);
       const status: ToolCallStatus = isError ? "failed" : "completed";
       this.emitSubagentDelta(turn, subagent, {
         itemId: `tool:${callId}`,

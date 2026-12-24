@@ -57,8 +57,7 @@ import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
 import { useExtensionsScope } from "./useWorkspaceExtensions";
 
 export type OpenExtensionFileTarget =
-  | { workspaceId: string; relativePath: string }
-  | { userExtensionPath: string };
+  { workspaceId: string; relativePath: string } | { userExtensionPath: string };
 
 export interface RulesAndSkillsSectionBodyProps {
   workspaces: readonly Workspace[];

@@ -27,3 +27,27 @@ export function formatPayload(value: unknown): string | null {
     return String(value);
   }
 }
+
+// Extracts readable text from an Anthropic `tool_result` content field (string or content block array).
+export function extractToolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return formatPayload(content) ?? "";
+  const parts: string[] = [];
+  for (const item of content) {
+    if (typeof item === "string") {
+      parts.push(item);
+      continue;
+    }
+    const record = asRecord(item);
+    if (!record) continue;
+    if (record.type === "text" && typeof record.text === "string") {
+      parts.push(record.text);
+    } else if (typeof record.content === "string") {
+      parts.push(record.content);
+    } else {
+      const formatted = formatPayload(record);
+      if (formatted) parts.push(formatted);
+    }
+  }
+  return parts.join("\n").trim();
+}

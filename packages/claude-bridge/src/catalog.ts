@@ -2,6 +2,7 @@
 // SlashCommand records to Pamu contracts and supports standalone on-demand probing without
 // sending any LLM prompt.
 import { PassThrough } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type Query,
   query,
@@ -139,25 +140,31 @@ export async function probeStandaloneClaudeCatalog(
     }
   })();
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutAbort = new AbortController();
+  const timeoutPromise = delay(STANDALONE_CATALOG_TIMEOUT_MS, undefined, {
+    signal: timeoutAbort.signal,
+  }).then(() => {
+    throw new Error("Claude 模型目录查询超时");
+  });
+  // Suppress expected AbortError rejection when the catalog probe settles before the deadline.
+  timeoutPromise.catch(() => {});
   try {
-    const catalog = await Promise.race([
+    return await Promise.race([
       collectCatalogFromQuery(handle),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("Claude 模型目录查询超时")),
-          STANDALONE_CATALOG_TIMEOUT_MS,
-        );
-      }),
+      timeoutPromise,
     ]);
-    return catalog;
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    timeoutAbort.abort();
     prompts.end();
     abort.abort();
-    await Promise.race([
-      drain,
-      new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
-    ]);
+    const drainAbort = new AbortController();
+    try {
+      await Promise.race([
+        drain,
+        delay(1_000, undefined, { signal: drainAbort.signal }).catch(() => {}),
+      ]);
+    } finally {
+      drainAbort.abort();
+    }
   }
 }

@@ -3,7 +3,7 @@
  * for the workspace/global thread search dialog.
  */
 import type { ThreadSearchHit } from "@pamu/contracts";
-import { escapeRegExp, uniq } from "es-toolkit";
+import { escapeRegExp, partition, uniq } from "es-toolkit";
 
 export type ThreadSearchScope = "current" | "all";
 
@@ -35,15 +35,10 @@ export function searchHitKey(hit: ThreadSearchHit): string {
 export function groupSearchHits(
   hits: readonly ThreadSearchHit[],
 ): GroupedThreadSearchHits {
-  const titleHits: ThreadSearchHit[] = [];
-  const messageHits: ThreadSearchHit[] = [];
-  for (const hit of hits) {
-    if (hit.kind === "title") {
-      titleHits.push(hit);
-    } else {
-      messageHits.push(hit);
-    }
-  }
+  const [titleHits, messageHits] = partition(
+    hits,
+    (hit) => hit.kind === "title",
+  );
   return {
     titleHits,
     messageHits,

@@ -3,6 +3,7 @@
  * Retains at most 64 tabs and 32 MiB of preview payloads; inactive payloads reload on selection.
  */
 import type { WorkspaceFilePreview } from "@pamu/contracts";
+import { minBy } from "es-toolkit";
 import { create } from "zustand";
 import { readWorkspaceFilePreview } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
@@ -259,11 +260,11 @@ class FilePreviewActions {
       root.tabs.map((tab) => ({ rootKey, tab })),
     );
     if (allTabs.length === MAX_TABS) {
-      const oldest = allTabs.reduce((left, right) =>
-        left.tab.lastUsed < right.tab.lastUsed ? left : right,
-      );
-      this.reads.cancel(oldest.rootKey, oldest.tab.relativePath);
-      byRoot = removeTab(byRoot, oldest.rootKey, oldest.tab.relativePath);
+      const oldest = minBy(allTabs, (entry) => entry.tab.lastUsed);
+      if (oldest) {
+        this.reads.cancel(oldest.rootKey, oldest.tab.relativePath);
+        byRoot = removeTab(byRoot, oldest.rootKey, oldest.tab.relativePath);
+      }
     }
     const root = byRoot[target.rootKey] ?? {
       target,

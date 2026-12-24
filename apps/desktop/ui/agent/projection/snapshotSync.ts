@@ -8,6 +8,7 @@ import type {
   ThreadSnapshot,
   TurnItemDetail,
 } from "@pamu/contracts";
+import { delay } from "es-toolkit";
 import {
   fetchThreadSnapshot,
   getTurnItemDetail,
@@ -225,7 +226,7 @@ async function recoverStreamGap(
     for (let attempt = 1; attempt <= MAX_GAP_RECOVERY_ATTEMPTS; attempt++) {
       if (ctx.session.generation !== expectedGen) return;
       if (attempt > 2) {
-        await new Promise((resolve) => setTimeout(resolve, 50 * (attempt - 2)));
+        await delay(50 * (attempt - 2));
         if (ctx.session.generation !== expectedGen) return;
       }
 

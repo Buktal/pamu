@@ -14,11 +14,7 @@ import { create } from "zustand";
 import { upsertLruRecord } from "@/lib/utils";
 
 export type ThreadLiveStatus =
-  | "pending-approval"
-  | "running"
-  | "unread-failed"
-  | "unread-complete"
-  | "idle";
+  "pending-approval" | "running" | "unread-failed" | "unread-complete" | "idle";
 
 export type ThreadUnreadOutcome = "completed" | "failed";
 

@@ -7,10 +7,11 @@ use std::{
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use arc_swap::ArcSwap;
 use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
@@ -157,7 +158,7 @@ impl PendingSettings {
         };
         let store = SettingsStore {
             path: self.path,
-            current: RwLock::new(Arc::new(settings)),
+            current: ArcSwap::from_pointee(settings),
             write_lock: Mutex::new(()),
             mutation_lock: Mutex::new(()),
         };
@@ -165,11 +166,11 @@ impl PendingSettings {
     }
 }
 
-/// Manages lock-free-style snapshot reads and serialized atomic disk persistence for `settings.json`.
-/// Readers take a short read lock on `current` and never block on disk fsync or retry backoffs.
+/// Manages wait-free `ArcSwap` snapshot reads and serialized atomic disk persistence for `settings.json`.
+/// Readers load an immutable snapshot directly and never block on disk fsync or retry backoffs.
 pub struct SettingsStore {
     path: PathBuf,
-    current: RwLock<Arc<DesktopSettings>>,
+    current: ArcSwap<DesktopSettings>,
     write_lock: Mutex<()>,
     mutation_lock: Mutex<()>,
 }
@@ -218,14 +219,14 @@ impl SettingsStore {
         )
     }
 
-    /// Returns a snapshot of the current desktop settings without blocking on disk writes.
+    /// Returns a snapshot of the current desktop settings without locking or blocking on disk writes.
     pub fn current(&self) -> DesktopSettings {
-        (**self.current.read().expect("lock poisoned")).clone()
+        (**self.current.load()).clone()
     }
 
-    /// Projects a slice of the current settings from an `Arc` snapshot without blocking on disk writes.
+    /// Projects a slice of the current settings from a wait-free `ArcSwap` snapshot.
     pub fn with_current<R>(&self, project: impl FnOnce(&DesktopSettings) -> R) -> R {
-        let snapshot = Arc::clone(&self.current.read().expect("lock poisoned"));
+        let snapshot = self.current.load();
         project(&snapshot)
     }
 
@@ -251,13 +252,12 @@ impl SettingsStore {
         E: From<SettingsError>,
     {
         let _write_guard = self.write_lock.lock().expect("lock poisoned");
-        let mut next = (**self.current.read().expect("lock poisoned")).clone();
+        let mut next = (**self.current.load()).clone();
         let output = mutate(&mut next)?;
         next.version = CURRENT_SETTINGS_VERSION;
         validate_settings(&next)?;
         write_atomic(&self.path, &next)?;
-        let committed = Arc::new(next.clone());
-        *self.current.write().expect("lock poisoned") = committed;
+        self.current.store(Arc::new(next.clone()));
         Ok((next, output))
     }
 }

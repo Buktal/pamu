@@ -20,7 +20,7 @@ use std::{
 
 use chacha20poly1305::{
     Key, XChaCha20Poly1305, XNonce,
-    aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
+    aead::{Aead, Generate, KeyInit, Payload},
 };
 use pamu_agent_runtime::{
     CommandFailureCode,
@@ -86,7 +86,8 @@ impl Drop for SecretVaultPayload {
 }
 
 /// Controlled error type returned by `InstanceSecretStore` without leaking secret values or host paths.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{}", self.summary())]
 pub enum SecretStoreError {
     InvalidRef,
     ValueTooLarge,
@@ -128,14 +129,6 @@ impl SecretStoreError {
         }
     }
 }
-
-impl fmt::Display for SecretStoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.summary())
-    }
-}
-
-impl std::error::Error for SecretStoreError {}
 
 /// Zeroizing 32-byte vault master key cached in memory.
 type MasterKey = Zeroizing<[u8; 32]>;
@@ -211,13 +204,9 @@ pub trait MasterKeyProvider: Send + Sync {
 struct OsKeyringMasterKeyProvider;
 
 impl OsKeyringMasterKeyProvider {
-    /// Logs a controlled diagnostic summary for an OS keyring failure without exposing secret material.
-    fn log_keyring_error(
-        operation: &'static str,
-        summary: &'static str,
-        err: &keyring::Error,
-    ) -> SecretStoreError {
-        let kind = match err {
+    /// Classifies a `keyring::Error` into a stable diagnostic kind tag without secret or host payloads.
+    fn classify_keyring_error(err: &keyring::Error) -> &'static str {
+        match err {
             keyring::Error::NoStorageAccess(_) => "no_storage_access",
             keyring::Error::PlatformFailure(_) => "platform_failure",
             keyring::Error::BadEncoding(_) => "bad_encoding",
@@ -225,7 +214,23 @@ impl OsKeyringMasterKeyProvider {
             keyring::Error::Invalid(_, _) => "invalid",
             keyring::Error::Ambiguous(_) => "ambiguous",
             keyring::Error::NoEntry => "no_entry",
+            keyring::Error::NoDefaultStore => "no_default_store",
             _ => "other",
+        }
+    }
+
+    /// Logs a controlled diagnostic summary for an OS keyring failure without exposing secret material.
+    fn log_keyring_error(
+        operation: &'static str,
+        summary: &'static str,
+        err: &keyring::Error,
+    ) -> SecretStoreError {
+        let kind = match err {
+            keyring::Error::NoDefaultStore => match keyring::Entry::store_status() {
+                Err(init_err) => Self::classify_keyring_error(init_err),
+                Ok(()) => "no_default_store",
+            },
+            other => Self::classify_keyring_error(other),
         };
         let error_id = diagnostics::failure(stage::STORAGE, summary);
         let error_id_text = error_id.to_string();
@@ -474,7 +479,7 @@ impl InstanceSecretStore {
             let loaded = match self.key_provider.load_key()? {
                 Some(existing) => Zeroizing::new(existing),
                 None => {
-                    let generated = XChaCha20Poly1305::generate_key(&mut OsRng);
+                    let generated = Key::generate();
                     let mut raw = Zeroizing::new([0u8; 32]);
                     raw.copy_from_slice(generated.as_slice());
                     self.key_provider.store_key(&raw)?;
@@ -552,12 +557,13 @@ impl InstanceSecretStore {
         }
         let nonce_start = VAULT_HEADER.len();
         let ciphertext_start = nonce_start + NONCE_BYTES;
-        let nonce = XNonce::from_slice(&bytes[nonce_start..ciphertext_start]);
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
+        let nonce = XNonce::try_from(&bytes[nonce_start..ciphertext_start])
+            .map_err(|_| SecretStoreError::DecryptionFailed)?;
+        let cipher = XChaCha20Poly1305::new(key.into());
         let plaintext = Zeroizing::new(
             cipher
                 .decrypt(
-                    nonce,
+                    &nonce,
                     Payload {
                         msg: &bytes[ciphertext_start..],
                         aad: VAULT_HEADER,
@@ -580,8 +586,8 @@ impl InstanceSecretStore {
         vault: &SecretVaultPayload,
     ) -> Result<(), SecretStoreError> {
         let payload = Zeroizing::new(serde_json::to_vec(vault).map_err(|_| SecretStoreError::Io)?);
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
+        let nonce = XNonce::generate();
+        let cipher = XChaCha20Poly1305::new(key.into());
         let ciphertext = cipher
             .encrypt(
                 &nonce,

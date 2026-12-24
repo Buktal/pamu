@@ -266,12 +266,7 @@ export function matchesExecutionRootEvent(
 
 /** Optional Git working-tree status badge color classification for file tree rows. */
 export type GitFileStatusKind =
-  | "modified"
-  | "added"
-  | "deleted"
-  | "untracked"
-  | "conflicted"
-  | "ignored";
+  "modified" | "added" | "deleted" | "untracked" | "conflicted" | "ignored";
 
 // Normalizes a workspace-relative path to POSIX forward slashes with no leading `./` or trailing `/`.
 export function normalizeRelativePath(raw: string): string {

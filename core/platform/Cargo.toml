@@ -19,6 +19,7 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
 [dependencies]
+arc-swap = { workspace = true }
 dirs = { workspace = true }
 dunce = { workspace = true }
 process-wrap = { workspace = true }
@@ -26,6 +27,7 @@ reqwest = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
 which = { workspace = true }

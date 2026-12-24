@@ -12,23 +12,16 @@ import {
   type MarketplaceVersionState,
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
+import { partition } from "es-toolkit";
 import { createDefaultProviderConfig } from "@/features/providers";
 import type { TranslationKey } from "@/i18n";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
 
 export type MarketplaceFilterKey =
-  | "all"
-  | "installed"
-  | "upgradeable"
-  | "builtin"
-  | "external";
+  "all" | "installed" | "upgradeable" | "builtin" | "external";
 
 export type MarketplaceCardPrimaryAction =
-  | "install"
-  | "upgrade"
-  | "website"
-  | "add_to_pamu"
-  | "manage";
+  "install" | "upgrade" | "website" | "add_to_pamu" | "manage";
 
 export interface MarketplaceVersionBadgeSpec {
   labelKey: TranslationKey;
@@ -190,15 +183,10 @@ export function groupMarketplaceEntries(
   builtin: MarketplaceAgentEntry[];
   external: MarketplaceAgentEntry[];
 } {
-  const builtin: MarketplaceAgentEntry[] = [];
-  const external: MarketplaceAgentEntry[] = [];
-  for (const entry of entries) {
-    if (entry.origin === "builtin") {
-      builtin.push(entry);
-    } else {
-      external.push(entry);
-    }
-  }
+  const [builtin, external] = partition(
+    entries,
+    (entry) => entry.origin === "builtin",
+  );
   return { builtin, external };
 }
 

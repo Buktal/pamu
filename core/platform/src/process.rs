@@ -4,7 +4,6 @@
 use std::{
     env,
     ffi::OsStr,
-    fmt,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -37,7 +36,8 @@ pub enum ProcessProbeErrorKind {
 }
 
 /// Typed CLI resolution or version-probe failure carrying its structured kind and display message.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{message}")]
 pub struct ProcessProbeError {
     pub kind: ProcessProbeErrorKind,
     pub message: String,
@@ -52,15 +52,6 @@ impl ProcessProbeError {
         }
     }
 }
-
-impl fmt::Display for ProcessProbeError {
-    /// Renders the underlying failure message.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for ProcessProbeError {}
 
 impl From<ProcessProbeError> for String {
     /// Flattens the typed error into its display message for message-only call chains.
@@ -111,8 +102,33 @@ pub fn sanitize_configured_path(raw: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Resolves an executable command name or explicit path on the local host (`PATH` / `PATHEXT` via `which`).
-pub fn find_executable_in_path(candidate: &str) -> Option<PathBuf> {
+pub fn find_executable_in_path(candidate: impl AsRef<OsStr>) -> Option<PathBuf> {
     which::which(candidate).ok()
+}
+
+/// Searches `path_env` followed by `extra_dirs` (filtering out Windows `Microsoft\WindowsApps`
+/// execution-alias directories) for the first launchable binary matching any name in `binary_names`.
+pub fn find_first_executable_in_dirs(
+    binary_names: &[String],
+    path_env: Option<&OsStr>,
+    extra_dirs: &[PathBuf],
+) -> Option<PathBuf> {
+    let search_dirs: Vec<PathBuf> = path_env
+        .map(env::split_paths)
+        .into_iter()
+        .flatten()
+        .chain(extra_dirs.iter().cloned())
+        .filter(|dir| !dir.as_os_str().is_empty() && !is_windows_apps_dir(dir))
+        .collect();
+    let joined = env::join_paths(&search_dirs).ok()?;
+    for bin_name in binary_names {
+        if let Ok(mut matches) = which::which_in_global(bin_name, Some(&joined))
+            && let Some(found) = matches.next()
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Returns whether `path` points inside Windows' `Microsoft\WindowsApps` execution-alias directory.

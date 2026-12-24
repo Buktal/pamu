@@ -27,11 +27,7 @@ export const MAX_CACHED_ITEM_DETAILS_PER_THREAD = 64;
 export { AUTO_THREAD_TITLE_MAX_CHARS };
 
 export type ThreadConnectionStatus =
-  | "idle"
-  | "connecting"
-  | "live"
-  | "recovering"
-  | "error";
+  "idle" | "connecting" | "live" | "recovering" | "error";
 
 export interface TurnItemDetailEntry {
   status: "loading" | "loaded" | "error";

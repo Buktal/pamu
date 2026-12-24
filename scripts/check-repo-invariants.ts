@@ -5,7 +5,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as parseToml } from "smol-toml";
 
 export const MAX_PROD_LINES = 800;
 export const MAX_DIR_FILES = 15;
@@ -43,10 +42,10 @@ const DEP_KINDS = [
   ["build-dependencies", "build"],
 ] as const;
 
-// Parses workspace member Cargo.toml manifests via smol-toml without spawning Cargo.
+// Parses workspace member Cargo.toml manifests via Bun.TOML.parse without spawning Cargo.
 export function loadWorkspaceCargoPackages(rootDir: string): CargoPackage[] {
   const root = asObj(
-    parseToml(fs.readFileSync(path.join(rootDir, "Cargo.toml"), "utf8")),
+    Bun.TOML.parse(fs.readFileSync(path.join(rootDir, "Cargo.toml"), "utf8")),
   );
   const members = asObj(root.workspace).members;
   const patterns = Array.isArray(members)
@@ -60,7 +59,7 @@ export function loadWorkspaceCargoPackages(rootDir: string): CargoPackage[] {
   return dirs.flatMap((member) => {
     const manifestPath = path.join(rootDir, member, "Cargo.toml");
     if (!fs.existsSync(manifestPath)) return [];
-    const rec = asObj(parseToml(fs.readFileSync(manifestPath, "utf8")));
+    const rec = asObj(Bun.TOML.parse(fs.readFileSync(manifestPath, "utf8")));
     const name = asObj(rec.package).name;
     if (typeof name !== "string") return [];
     const deps: Array<{ name: string; kind: string | null }> = [];
@@ -137,7 +136,7 @@ function checkCargoManifest(
   text: string,
   violations: string[],
 ): void {
-  const rec = asObj(parseToml(text));
+  const rec = asObj(Bun.TOML.parse(text));
   const lints = asObj(rec.lints);
   const c = asObj(lints.clippy);
   const okPlatform =

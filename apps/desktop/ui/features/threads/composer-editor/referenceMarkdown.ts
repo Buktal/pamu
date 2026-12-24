@@ -7,6 +7,7 @@ import type {
   WorkspaceReferenceIssue,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
+import { uniqBy } from "es-toolkit";
 import type { TranslationKey } from "@/i18n";
 
 /** Shared Lexical update tag suppressing user-edit feedback loops on programmatic draft loads. */
@@ -88,17 +89,15 @@ export function buildInvalidReferenceIssueMap(
 export function deduplicateWorkspaceReferences(
   references: readonly WorkspaceReference[],
 ): WorkspaceReference[] {
-  const seen = new Set<string>();
-  const unique: WorkspaceReference[] = [];
+  const normalized: WorkspaceReference[] = [];
   for (const ref of references) {
     const key = normalizeWorkspaceRelativePath(ref.relativePath);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    unique.push({
+    if (!key) continue;
+    normalized.push({
       relativePath: key,
       label: ref.label.trim() || workspaceReferenceLabelFromPath(key),
       kind: ref.kind,
     });
   }
-  return unique;
+  return uniqBy(normalized, (ref) => ref.relativePath);
 }

@@ -60,10 +60,7 @@ export interface PendingCreationExecutionSettings {
 
 /** UI phase of an in-flight or failed new-worktree thread launch on the Home stage. */
 export type PendingWorktreeCreationPhase =
-  | "creating"
-  | "starting_session"
-  | "failed"
-  | "cancelled";
+  "creating" | "starting_session" | "failed" | "cancelled";
 
 /** Complete state rendered by `WorktreeCreationStage` during creation and 3-way recovery. */
 export interface PendingWorktreeCreationState {

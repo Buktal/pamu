@@ -102,11 +102,8 @@ mod process {
             std::fs::set_permissions(&fake_bin, perms).unwrap();
         }
 
-        assert_eq!(
-            find_executable_in_path(&fake_bin.to_string_lossy()),
-            Some(fake_bin.clone())
-        );
-        assert_eq!(find_executable_in_path(&dir.path().to_string_lossy()), None);
+        assert_eq!(find_executable_in_path(&fake_bin), Some(fake_bin.clone()));
+        assert_eq!(find_executable_in_path(dir.path()), None);
         assert_eq!(
             find_executable_in_path("pamu-definitely-nonexistent-binary-xyz-999"),
             None

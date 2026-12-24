@@ -2,6 +2,7 @@
  * Builds the 52-week local usage heatmap grid for Settings -> Usage Stats.
  */
 import type { CostConfidence, UsageHeatmapDay } from "@pamu/contracts";
+import { chunk } from "es-toolkit";
 
 export interface HeatmapCell {
   date: string;
@@ -63,11 +64,7 @@ export function buildHeatmapGrid(
     });
   }
 
-  const weeks: HeatmapCell[][] = [];
-  for (let offset = 0; offset < cells.length; offset += 7) {
-    weeks.push(cells.slice(offset, offset + 7));
-  }
-  return weeks;
+  return chunk(cells, 7);
 }
 
 export interface HeatmapMonthSpan {

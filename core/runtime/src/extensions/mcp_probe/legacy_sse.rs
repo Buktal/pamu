@@ -8,6 +8,7 @@ use std::{
 };
 
 use futures_util::StreamExt;
+use pamu_platform::http::{BoundedHttpError, read_bounded_response};
 use reqwest::header::{HeaderMap, HeaderValue};
 use rmcp::{
     RoleClient,
@@ -35,26 +36,17 @@ async fn read_bounded_response_bytes(
     resp: reqwest::Response,
     max_bytes: usize,
 ) -> Result<Vec<u8>, LegacySseError> {
-    if let Some(len) = resp.content_length()
-        && len > max_bytes as u64
-    {
-        return Err(LegacySseError(format!(
-            "HTTP POST response exceeded {max_bytes}-byte limit"
-        )));
-    }
-    let mut stream = resp.bytes_stream();
-    let mut buf = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk
-            .map_err(|err| LegacySseError(format!("Failed reading HTTP POST response: {err}")))?;
-        if buf.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(LegacySseError(format!(
+    read_bounded_response(resp, max_bytes)
+        .await
+        .map_err(|err| match err {
+            BoundedHttpError::TooLarge { max_bytes, .. } => LegacySseError(format!(
                 "HTTP POST response exceeded {max_bytes}-byte limit"
-            )));
-        }
-        buf.extend_from_slice(&chunk);
-    }
-    Ok(buf)
+            )),
+            BoundedHttpError::Stream(stream_err) => {
+                LegacySseError(format!("Failed reading HTTP POST response: {stream_err}"))
+            }
+            other => LegacySseError(format!("Failed reading HTTP POST response: {other}")),
+        })
 }
 
 /// Transport error emitted by the legacy HTTP+SSE transport layer.

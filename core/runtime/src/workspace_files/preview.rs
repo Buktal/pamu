@@ -180,10 +180,7 @@ fn classify_text_or_binary(
     extension: Option<String>,
 ) -> Result<WorkspaceFilePreview, RuntimeError> {
     if bytes.contains(&0) {
-        let mime_type = extension
-            .as_deref()
-            .and_then(binary_hint_mime_type)
-            .map(str::to_string);
+        let mime_type = binary_hint_mime_type(bytes, extension.as_deref());
         return Ok(WorkspaceFilePreview::Binary {
             relative_path,
             byte_length: total_byte_length,
@@ -202,10 +199,7 @@ fn classify_text_or_binary(
     };
 
     let Some(text) = decoded else {
-        let mime_type = extension
-            .as_deref()
-            .and_then(binary_hint_mime_type)
-            .map(str::to_string);
+        let mime_type = binary_hint_mime_type(bytes, extension.as_deref());
         return Ok(WorkspaceFilePreview::Binary {
             relative_path,
             byte_length: total_byte_length,
@@ -249,22 +243,13 @@ fn raster_image_mime_type(ext: &str) -> Option<&'static str> {
     }
 }
 
-/// Provides optional MIME hints for common non-text binary file extensions.
-fn binary_hint_mime_type(ext: &str) -> Option<&'static str> {
-    match ext {
-        "pdf" => Some("application/pdf"),
-        "zip" => Some("application/zip"),
-        "gz" | "tgz" => Some("application/gzip"),
-        "wasm" => Some("application/wasm"),
-        "mp3" => Some("audio/mpeg"),
-        "wav" => Some("audio/wav"),
-        "mp4" => Some("video/mp4"),
-        "webm" => Some("video/webm"),
-        "ttf" => Some("font/ttf"),
-        "otf" => Some("font/otf"),
-        "woff" => Some("font/woff"),
-        "woff2" => Some("font/woff2"),
-        "sqlite" | "sqlite3" | "db" => Some("application/vnd.sqlite3"),
-        _ => None,
-    }
+/// Detects optional MIME hints for binary files via `infer` magic bytes, falling back to non-text `mime_guess`.
+fn binary_hint_mime_type(bytes: &[u8], ext: Option<&str>) -> Option<String> {
+    infer::get(bytes)
+        .map(|kind| kind.mime_type().to_string())
+        .or_else(|| {
+            ext.and_then(|value| mime_guess::from_ext(value).first_raw())
+                .filter(|mime| !mime.starts_with("text/"))
+                .map(str::to_string)
+        })
 }

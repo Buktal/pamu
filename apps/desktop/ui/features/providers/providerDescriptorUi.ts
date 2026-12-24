@@ -7,6 +7,7 @@ import type {
   ProviderInstanceConfig,
   ProviderKind,
 } from "@pamu/contracts";
+import { partition } from "es-toolkit";
 import type { TranslationKey } from "@/i18n";
 import {
   ALL_PROVIDER_IDS,
@@ -167,16 +168,10 @@ export function groupProviderInstances(
   const providerRank = new Map<string, number>(
     BUILTIN_PROVIDER_IDS.map((id, index) => [id, index]),
   );
-  const builtin: ProviderInstanceConfig[] = [];
-  const acp: ProviderInstanceConfig[] = [];
-
-  for (const instance of instances) {
-    if (instance.providerKind === "acp") {
-      acp.push(instance);
-    } else {
-      builtin.push(instance);
-    }
-  }
+  const [acp, builtin] = partition(
+    instances,
+    (instance) => instance.providerKind === "acp",
+  );
 
   builtin.sort((a, b) => {
     const rankDiff =

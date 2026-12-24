@@ -269,27 +269,16 @@ fn feed_remote_transport_hash(
 }
 
 /// Typed failure returned by `ExternalMcpResolver::resolve_for_connection` when hydration fails.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ExternalMcpResolveError {
+    #[error("{message}")]
     MissingCredentials {
         missing_fields: Vec<String>,
         message: String,
     },
+    #[error("{0}")]
     InvalidConfig(String),
 }
-
-impl std::fmt::Display for ExternalMcpResolveError {
-    /// Renders the underlying resolution error message.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::MissingCredentials { message, .. } | Self::InvalidConfig(message) => {
-                f.write_str(message)
-            }
-        }
-    }
-}
-
-impl std::error::Error for ExternalMcpResolveError {}
 
 /// Host-injected dependency-inversion port supplying user-level external MCP server definitions
 /// and on-demand in-memory secret hydration without coupling `core/runtime` to desktop storage.

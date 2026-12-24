@@ -14,9 +14,7 @@ import {
 export { DEFAULT_PROVIDER_CAPABILITIES, getDefaultProviderCapabilities };
 
 export type CapabilitySupportState =
-  | "supported"
-  | "unsupported"
-  | "negotiated-pending";
+  "supported" | "unsupported" | "negotiated-pending";
 
 export interface CapabilityMatrixItem {
   key: keyof ProviderCapabilities;

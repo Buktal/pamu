@@ -31,11 +31,7 @@ export interface UsageTrendChartProps {
 }
 
 export type TokenSeriesKey =
-  | "input"
-  | "output"
-  | "cacheRead"
-  | "cacheWrite"
-  | "reasoning";
+  "input" | "output" | "cacheRead" | "cacheWrite" | "reasoning";
 
 export interface UsageTrendDatum {
   date: string;

@@ -21,7 +21,12 @@ import {
   markStarted,
   type Turn,
 } from "./turns";
-import { asRecord, compactTitle, formatPayload } from "./util";
+import {
+  asRecord,
+  compactTitle,
+  extractToolResultText,
+  formatPayload,
+} from "./util";
 
 export type StreamBlockState =
   | { kind: "thinking"; itemId: string }
@@ -342,30 +347,6 @@ export function handleToolUseSummary(
     title: refined,
     status: null,
   });
-}
-
-// Extracts readable text from an Anthropic `tool_result` content field (string or content block array).
-function extractToolResultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return formatPayload(content) ?? "";
-  const parts: string[] = [];
-  for (const item of content) {
-    if (typeof item === "string") {
-      parts.push(item);
-      continue;
-    }
-    const record = asRecord(item);
-    if (!record) continue;
-    if (record.type === "text" && typeof record.text === "string") {
-      parts.push(record.text);
-    } else if (typeof record.content === "string") {
-      parts.push(record.content);
-    } else {
-      const formatted = formatPayload(record);
-      if (formatted) parts.push(formatted);
-    }
-  }
-  return parts.join("\n").trim();
 }
 
 // Translates top-level user `tool_result` blocks into `toolCallCompleted` events.

@@ -17,7 +17,7 @@ import {
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  type PersistedWorkspaceDefaultsTuple,
+  createPersistedWorkspaceDefaultsCache,
   persistWorkspacePresetSerialized,
   pruneScopedWorkspaceOverrides,
   pruneWorkspaceInstanceOverride,
@@ -304,7 +304,7 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
   });
 
   test("reconciles cross-workspace persisted defaults across workspace switches with bounded eviction", () => {
-    const cache = new Map<string, PersistedWorkspaceDefaultsTuple>();
+    const cache = createPersistedWorkspaceDefaultsCache();
     expect(
       reconcilePersistedWorkspaceDefaults(cache, {
         workspaceId: "ws-a",
