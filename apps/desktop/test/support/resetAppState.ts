@@ -5,6 +5,10 @@
  */
 
 import { threadProjectionStore } from "@/agent/projection";
+import { resetUiFailureReporting } from "@/agent/startup";
+import { disposeDiffWorkerPool } from "@/components/code-view/useDiffWorkerPool";
+import { clearMaterialFileIconCache } from "@/components/file-icon/materialFileIcons";
+import { clearCodeHighlightCache } from "@/components/markdown/shikiHighlighter";
 import { useExtensionUnreadStore } from "@/features/extensions";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
 import {
@@ -16,9 +20,14 @@ import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { DEFAULT_TERMINAL_DRAWER_SIZE } from "@/features/terminal/terminalStoreState";
 import { checkpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { clearTurnAttachmentPreviewCache } from "@/features/threads/composer-attachments/TurnAttachmentsList";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
 import { useProviderSwitchStore } from "@/features/threads/provider-switch";
 import { useFollowupQueueStore } from "@/features/threads/submission";
+import { clearEditAndResendValidation } from "@/features/threads/submission/editAndResend";
+import { threadSubmitRegistry } from "@/features/threads/submission/turnSubmitGuard";
+import { threadViewMemory } from "@/features/threads/threadViewMemory";
+import { timelineRowHeightCache } from "@/features/threads/timeline/timelineRowHeightCache";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
 import { fileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
@@ -30,6 +39,7 @@ import { useWorkspaceCommandStore } from "@/features/workspace/workspaceCommands
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { clearAppQueryClient } from "@/lib/queryClient";
+import { appShortcutRegistry } from "@/lib/shortcuts";
 import {
   appToast,
   DEFAULT_SIDE_PANE_SIZE,
@@ -170,19 +180,23 @@ export function resetAppStateForTests(): void {
   gitWorkflowStore.getState().reset();
   useManagedWorktreesDialogStore.getState().reset();
 
-  resetStoreState(threadProjectionStore);
+  threadProjectionStore.getState().reset();
+  resetUiFailureReporting();
+  threadViewMemory.clear();
+  threadSubmitRegistry.clearAll();
+  timelineRowHeightCache.clear();
+  appShortcutRegistry.clear();
+  clearEditAndResendValidation();
+  clearTurnAttachmentPreviewCache();
+  clearCodeHighlightCache();
+  disposeDiffWorkerPool();
+  clearMaterialFileIconCache();
   useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);
   useQuestionDraftStore.setState(useQuestionDraftStore.getInitialState(), true);
   useThreadActivityStore.setState(
     useThreadActivityStore.getInitialState(),
     true,
   );
-  useWorkspaceFilePreviewStore.setState(
-    useWorkspaceFilePreviewStore.getInitialState(),
-    true,
-  );
-  workspaceFileSyncStore.setState(
-    workspaceFileSyncStore.getInitialState(),
-    true,
-  );
+  useWorkspaceFilePreviewStore.getState().reset();
+  workspaceFileSyncStore.getState().reset();
 }

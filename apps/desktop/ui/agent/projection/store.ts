@@ -72,6 +72,7 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   subscribeMetadataChanges: (
     listener: (threadId: string) => void,
   ) => () => void;
+  reset: () => void;
 }
 
 type ProjectionStoreSet = StoreApi<ThreadProjectionStoreState>["setState"];
@@ -251,6 +252,46 @@ async function evictThreadProjection(
   });
 }
 
+// Removes one thread entry from `activeMutatingExecutionRoots` when present.
+function clearActiveMutatingRootState(
+  set: ProjectionStoreSet,
+  threadId: string,
+): void {
+  set((state) => {
+    if (!(threadId in state.activeMutatingExecutionRoots)) {
+      return state;
+    }
+    const nextActiveMutatingRoots = {
+      ...state.activeMutatingExecutionRoots,
+    };
+    delete nextActiveMutatingRoots[threadId];
+    return { activeMutatingExecutionRoots: nextActiveMutatingRoots };
+  });
+}
+
+// Bumps session generation, releases active handles, clears transient caches, and resets store slices.
+function resetProjectionStoreState(
+  streamCtx: ProjectionStreamContext,
+  set: ProjectionStoreSet,
+): void {
+  streamCtx.session.generation += 1;
+  streamCtx.deltaBatcher.clear();
+  void releaseActiveHandle(streamCtx.session);
+  streamCtx.session.recoveringGeneration = null;
+  streamCtx.session.highestGapSeq = 0;
+  streamCtx.session.pendingAnchor = null;
+  streamCtx.session.metadataListeners.clear();
+  set(
+    {
+      activeThreadId: null,
+      projections: {},
+      projectionOrder: [],
+      activeMutatingExecutionRoots: {},
+    },
+    false,
+  );
+}
+
 // Assembles the Zustand state slice and actions bound to one projection store session.
 function buildProjectionStoreState(params: {
   session: ProjectionStoreSession;
@@ -356,16 +397,7 @@ function buildProjectionStoreState(params: {
     evictThread: (threadId) =>
       evictThreadProjection(streamCtx, set, get, threadId),
     clearActiveMutatingRoot: (threadId) =>
-      set((state) => {
-        if (!(threadId in state.activeMutatingExecutionRoots)) {
-          return state;
-        }
-        const nextActiveMutatingRoots = {
-          ...state.activeMutatingExecutionRoots,
-        };
-        delete nextActiveMutatingRoots[threadId];
-        return { activeMutatingExecutionRoots: nextActiveMutatingRoots };
-      }),
+      clearActiveMutatingRootState(set, threadId),
     retryActiveSubscription: async () => {
       const threadId = get().activeThreadId;
       if (!threadId) return;
@@ -381,6 +413,7 @@ function buildProjectionStoreState(params: {
         session.metadataListeners.delete(listener);
       };
     },
+    reset: () => resetProjectionStoreState(streamCtx, set),
   };
 }
 

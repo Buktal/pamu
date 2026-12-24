@@ -66,6 +66,7 @@ export interface WorkspaceFilePreviewStoreState {
   ) => void;
   toggleTabWrapLines: (rootKey: string, relativePath: string) => void;
   setFileTreeCollapsed: (collapsed: boolean) => void;
+  reset: () => void;
 }
 
 interface StoreAccess {
@@ -359,6 +360,18 @@ class FilePreviewActions {
     }
   };
 
+  // Cancels queued preview reads, invalidates in-flight tokens, and clears all tab slices.
+  reset = (): void => {
+    this.reads.cancelAll();
+    this.token += 1;
+    this.clock = 0;
+    this.store.set({
+      byRoot: {},
+      activeRootKey: null,
+      fileTreeCollapsed: false,
+    });
+  };
+
   // Refreshes retained contents, keeping already-evicted inactive payloads unloaded.
   refreshExecutionRoot = async (
     rootKey: string,
@@ -446,6 +459,7 @@ export function createWorkspaceFilePreviewStore() {
           })),
         }),
       setFileTreeCollapsed: (fileTreeCollapsed) => set({ fileTreeCollapsed }),
+      reset: actions.reset,
     };
   });
 }

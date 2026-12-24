@@ -20,6 +20,11 @@ const previewCache = new LRUCache<string, { url: string | null }>({
   max: MAX_PREVIEW_CACHE_ENTRIES,
 });
 
+// Clears cached historical turn image attachment preview URLs.
+export function clearTurnAttachmentPreviewCache(): void {
+  previewCache.clear();
+}
+
 // Renders one historical image thumbnail tile with lazy on-demand preview hydration when needed.
 function HistoryImageAttachment({
   threadId,

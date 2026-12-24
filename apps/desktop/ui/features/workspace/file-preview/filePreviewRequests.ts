@@ -106,6 +106,19 @@ export class PreviewReadQueue {
     });
   }
 
+  // Cancels all queued non-started preview reads without interrupting any active transport call.
+  cancelAll(): void {
+    const pending = this.queued;
+    this.queued = [];
+    for (const item of pending) {
+      if (!item.started) {
+        item.cancelled = true;
+        this.pendingByToken.delete(item.request.token);
+        item.resolve();
+      }
+    }
+  }
+
   // Drains queued entries serially under a single semaphore permit so no microtask enqueue can slip untracked.
   private async drain(initial: PendingRead): Promise<void> {
     await this.semaphore.acquire();

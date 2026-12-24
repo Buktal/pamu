@@ -121,6 +121,11 @@ export class TurnSubmitRegistry {
   clear(threadId: string): void {
     this.guards.delete(threadId);
   }
+
+  // Clears all cached submit guards across threads.
+  clearAll(): void {
+    this.guards.clear();
+  }
 }
 
 /** Shared bounded per-thread submit guard registry for Home-to-Thread handoff and thread composers. */

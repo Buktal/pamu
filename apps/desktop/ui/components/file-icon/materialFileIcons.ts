@@ -42,6 +42,12 @@ const ICON_LOADERS: Record<string, () => Promise<string>> =
 const loadedIconUrlCache = new Map<string, string>();
 const inflightIconPromises = new Map<string, Promise<string | null>>();
 
+// Clears cached material file icon URLs and pending lazy-load promises.
+export function clearMaterialFileIconCache(): void {
+  loadedIconUrlCache.clear();
+  inflightIconPromises.clear();
+}
+
 // Resolves a `material-icon-theme` icon definition key for one file or directory name and theme mode.
 export function resolveMaterialIconKey(params: {
   name: string;

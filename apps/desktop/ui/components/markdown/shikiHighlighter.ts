@@ -47,6 +47,7 @@ const highlightCache = new LRUCache<string, HighlightedCodeResult>({
 });
 
 // Fallback local Shiki core instance used solely when Web Workers are unavailable (e.g. Bun tests).
+let cacheEpoch = 0;
 let fallbackHighlighterPromise: Promise<HighlighterCore> | null = null;
 const fallbackLoadedLanguages = new Set<string>();
 const fallbackPendingLoads = new Map<string, Promise<boolean>>();
@@ -61,6 +62,38 @@ interface PendingWorkerRequest {
 }
 
 const pendingWorkerRequests = new Map<number, PendingWorkerRequest>();
+
+// Clears the idle timer, terminates any live worker, and cancels pending highlight promises.
+function terminateSharedWorker(): void {
+  if (workerIdleTimer !== null) {
+    clearTimeout(workerIdleTimer);
+    workerIdleTimer = null;
+  }
+  if (sharedWorker) {
+    sharedWorker.terminate();
+    sharedWorker = null;
+  }
+  for (const entry of pendingWorkerRequests.values()) {
+    clearTimeout(entry.timer);
+    entry.resolve(null);
+  }
+  pendingWorkerRequests.clear();
+}
+
+// Clears cached Shiki highlight results, fallback highlighter state, and any active worker.
+export function clearCodeHighlightCache(): void {
+  cacheEpoch += 1;
+  highlightCache.clear();
+  const previousPromise = fallbackHighlighterPromise;
+  fallbackHighlighterPromise = null;
+  fallbackLoadedLanguages.clear();
+  fallbackPendingLoads.clear();
+  terminateSharedWorker();
+  void previousPromise?.then(
+    (highlighter) => highlighter.dispose(),
+    () => {},
+  );
+}
 
 // Normalizes a code fence language identifier to a canonical lowercase name or "text".
 export function normalizeCodeLanguage(raw?: string): string {
@@ -95,19 +128,7 @@ function scheduleWorkerIdleTeardown(): void {
 
 // Resolves all pending worker calls with null and discards a crashed worker instance.
 function resetCrashedWorker(): void {
-  if (workerIdleTimer !== null) {
-    clearTimeout(workerIdleTimer);
-    workerIdleTimer = null;
-  }
-  if (sharedWorker) {
-    sharedWorker.terminate();
-    sharedWorker = null;
-  }
-  for (const entry of pendingWorkerRequests.values()) {
-    clearTimeout(entry.timer);
-    entry.resolve(null);
-  }
-  pendingWorkerRequests.clear();
+  terminateSharedWorker();
 }
 
 // Lazily creates and returns the shared Shiki Web Worker when running in a browser/WebView.
@@ -176,6 +197,7 @@ function highlightInWorker(
 // Lazily initializes the headless fallback Shiki core instance via dynamic import so main-thread bundles stay Shiki-free.
 function getFallbackHighlighter(): Promise<HighlighterCore> {
   if (!fallbackHighlighterPromise) {
+    const epoch = cacheEpoch;
     fallbackHighlighterPromise = Promise.all([
       import("shiki/core"),
       import("shiki/engine/javascript"),
@@ -197,7 +219,7 @@ function getFallbackHighlighter(): Promise<HighlighterCore> {
           }),
       )
       .catch((error) => {
-        fallbackHighlighterPromise = null;
+        if (epoch === cacheEpoch) fallbackHighlighterPromise = null;
         throw error;
       });
   }
@@ -208,11 +230,13 @@ function getFallbackHighlighter(): Promise<HighlighterCore> {
 async function ensureFallbackLanguage(
   highlighter: HighlighterCore,
   language: CuratedLanguageId,
+  epoch: number,
 ): Promise<boolean> {
   if (fallbackLoadedLanguages.has(language)) return true;
   const { bundledLanguages } = await import(
     "@/components/code-view/shikiSubset"
   );
+  if (epoch !== cacheEpoch) return false;
   const loader = bundledLanguages[language];
 
   const inflight = fallbackPendingLoads.get(language);
@@ -221,12 +245,14 @@ async function ensureFallbackLanguage(
   const task = highlighter
     .loadLanguage(loader())
     .then(() => {
-      fallbackLoadedLanguages.add(language);
-      fallbackPendingLoads.delete(language);
-      return true;
+      if (epoch === cacheEpoch) {
+        fallbackLoadedLanguages.add(language);
+        fallbackPendingLoads.delete(language);
+      }
+      return epoch === cacheEpoch;
     })
     .catch(() => {
-      fallbackPendingLoads.delete(language);
+      if (epoch === cacheEpoch) fallbackPendingLoads.delete(language);
       return false;
     });
   fallbackPendingLoads.set(language, task);
@@ -261,14 +287,16 @@ export async function highlightCodeToTokens(
   if (cached) return cached;
 
   const theme = SHIKI_THEMES[themeMode];
+  const epoch = cacheEpoch;
   const worker = getSharedWorker();
   let result: HighlightedCodeResult | null = null;
   if (worker) {
     result = await highlightInWorker(worker, code, language, theme);
   } else if (!import.meta.env?.PROD) {
     const highlighter = await getFallbackHighlighter();
-    const ready = await ensureFallbackLanguage(highlighter, language);
-    if (!ready) return null;
+    if (epoch !== cacheEpoch) return null;
+    const ready = await ensureFallbackLanguage(highlighter, language, epoch);
+    if (!ready || epoch !== cacheEpoch) return null;
     const tokensResult = highlighter.codeToTokens(code, {
       lang: language,
       theme,
@@ -286,7 +314,7 @@ export async function highlightCodeToTokens(
     };
   }
 
-  if (result) {
+  if (result && epoch === cacheEpoch) {
     highlightCache.set(cacheKey, result);
   }
   return result;

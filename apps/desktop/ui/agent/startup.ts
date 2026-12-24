@@ -59,6 +59,13 @@ export function watchUiFailures(): () => void {
   return dispose;
 }
 
+// Clears recorded UI failure categories and tears down any active global failure listeners.
+export function resetUiFailureReporting(): void {
+  disposeUiFailureWatch?.();
+  disposeUiFailureWatch = null;
+  reported.clear();
+}
+
 // Notifies the host after React commits the first screen.
 export function notifyMainWindowReady(): void {
   onDesktopHost(() => {
