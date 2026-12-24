@@ -14,7 +14,7 @@ actionlint = "1.7.12"
 gitleaks = "8.30.1"
 shellcheck = "0.12.0"
 zizmor = "1.33.1"
-"github:Levminer/artifact-signing-cli" = "0.12.0"
+"github:Levminer/artifact-signing-cli" = { version = "0.12.0", os = ["windows"] }
 
 [tasks."build:claude"]
 description = "Bundle Claude SDK bridge and stage copy for Tauri packaging."
@@ -448,7 +448,7 @@ sources = [
   "apps/desktop/src-tauri/**",
   "xtask/**",
 ]
-run = "cargo nextest run --locked --workspace --lib -P ci --no-fail-fast -E '(package(pamu) & not test(=ipc::tests::export_contracts)) | (package(pamu-agent-runtime) & test(/(^|::)(terminal|workspace|workspace_files|worktrees|checkpoints|git|pull_requests|storage|support)::/)) | package(pamu-platform) | package(pamu-provider-api) | package(pamu-adapter-support) | package(pamu-adapter-acp) | package(pamu-adapter-antigravity) | package(pamu-adapter-opencode) | package(pamu-adapter-pi) | package(xtask)'"
+run = "cargo nextest run --locked --workspace --lib -P ci-platform --no-fail-fast"
 
 [tasks."ci:packaging"]
 description = "Route main-branch desktop packaging runs when packaging inputs change."

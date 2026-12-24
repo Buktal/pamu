@@ -12,6 +12,7 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: "0"
+  MISE_AUTO_INSTALL: "false"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'run-macos' && '-label-noop' || '' }}

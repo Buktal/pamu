@@ -88,3 +88,18 @@ filter = """
   | package(pamu-adapter-acp)
 """
 test-group = "heavy-git-io-ci"
+
+[profile.ci-platform]
+inherits = "ci"
+default-filter = """
+    (package(pamu) & not test(=ipc::tests::export_contracts))
+  | (package(pamu-agent-runtime) & test(/(^|::)(terminal|workspace|workspace_files|worktrees|checkpoints|git|pull_requests|storage|support)::/))
+  | package(pamu-platform)
+  | package(pamu-provider-api)
+  | package(pamu-adapter-support)
+  | package(pamu-adapter-acp)
+  | package(pamu-adapter-antigravity)
+  | package(pamu-adapter-opencode)
+  | package(pamu-adapter-pi)
+  | package(xtask)
+"""
